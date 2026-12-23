@@ -7,19 +7,26 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { CapeButton } from '@amberite/ui/components/skin/CapeButton'
 import { CapeLikeTextButton } from '@amberite/ui/components/skin/CapeLikeTextButton'
 import { SkinPreviewRenderer } from '@amberite/ui/components/skin/SkinPreviewRenderer'
+import type { VIntl } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Schema from 'effect/Schema'
 import type { Html } from 'effect/ui/html'
 
+import { editorMessages, skinMessages } from './messages.ts'
+
+/** A picked texture, as PNG data URLs: the file as it was, which is kept, and as 64x64 to show. */
+export const Upload = Schema.Struct({ original: Schema.String, preview: Schema.String })
+
 /** What the edit dialog holds while it is open, and while it closes. */
 export const Editor = Schema.Struct({
 	/** The skin being edited, none while adding a new one. */
 	skin: Schema.NullOr(Skin),
-	/** A texture picked in the dialog, as a 64x64 PNG data URL. */
-	upload: Schema.NullOr(Schema.String),
+	upload: Schema.NullOr(Upload),
 	variant: SkinVariant,
 	capeId: Schema.NullOr(Schema.String),
 	saving: Schema.Boolean,
@@ -32,16 +39,16 @@ const hasEdits = ({ skin, upload, variant, capeId }: Editor) =>
 		? upload !== null
 		: upload !== null || variant !== skin.variant || capeId !== skin.capeId
 
-/** Why Save is off, as the old dialog's tooltip said it. */
+/** Why Save is off. */
 const saveBlocker = (editor: Editor, demo: boolean) =>
 	editor.saving
-		? 'Saving...'
+		? editorMessages.saving
 		: demo
-			? 'Sign in to save skins.'
+			? editorMessages.demoSave
 			: editor.skin === null && editor.upload === null
-				? 'Upload a skin first!'
+				? editorMessages.uploadFirst
 				: !hasEdits(editor)
-					? 'Make an edit to the skin first!'
+					? editorMessages.makeEditFirst
 					: undefined
 
 const FADE =
@@ -55,6 +62,7 @@ const FADE =
 export const EditSkinModal = <M>(
 	h: Html.H<M>,
 	{
+		intl,
 		open,
 		editor,
 		capes,
@@ -62,6 +70,7 @@ export const EditSkinModal = <M>(
 		textureSrc,
 		on,
 	}: {
+		readonly intl: VIntl
 		readonly open: boolean
 		readonly editor: Editor | null
 		readonly capes: ReadonlyArray<Cape>
@@ -78,6 +87,7 @@ export const EditSkinModal = <M>(
 		}
 	},
 ) => {
+	const t = intl.formatMessage
 	const adding = editor?.skin === null
 	const canEditTexture = editor !== null && editor.skin?.source !== 'default'
 	const cape = capes.find(({ id }) => id === editor?.capeId)
@@ -106,26 +116,26 @@ export const EditSkinModal = <M>(
 						!adding &&
 							canEditTexture &&
 							h.section.children(
-								heading('Texture'),
+								heading(t(editorMessages.texture)),
 								Button(h, {})
 									.on('click', on.replaceTexture)
-									.children(UploadIcon(h), 'Replace texture'),
+									.children(UploadIcon(h), t(editorMessages.replaceTexture)),
 							),
 						canEditTexture &&
 							h.section.children(
-								heading('Arm style'),
+								heading(t(editorMessages.armStyle)),
 								RadioButtons(h, {
 									key: 'arm-style',
 									value: editor.variant === 'SLIM' ? 'SLIM' : 'CLASSIC',
 									items: ['CLASSIC', 'SLIM'],
-									label: 'Arm style',
+									label: t(editorMessages.armStyle),
 									row: true,
 									onInput: (value) => on.pickVariant(value === 'SLIM' ? 'SLIM' : 'CLASSIC'),
-									item: (value) => (value === 'SLIM' ? 'Slim' : 'Wide'),
+									item: (value) => t(value === 'SLIM' ? editorMessages.slim : editorMessages.wide),
 								}),
 							),
 						h.section.children(
-							heading('Cape'),
+							heading(t(editorMessages.cape)),
 							h.div.class('group relative w-fit max-w-full').children(
 								h.div.class(
 									FADE,
@@ -138,16 +148,16 @@ export const EditSkinModal = <M>(
 									.onMount(ScrollFadesMount({}))
 									.children(
 										CapeLikeTextButton(h, {
-											tooltip: 'No cape',
+											tooltip: t(editorMessages.noCape),
 											highlighted: cape === undefined,
 											onClick: on.pickCape(null),
 											icon: XIcon(h),
-											label: 'None',
+											label: t(editorMessages.none),
 										}),
 										...sortedCapes.map((entry) =>
 											CapeButton(h, {
 												id: entry.id,
-												name: entry.name || 'Cape',
+												name: entry.name || t(editorMessages.unnamedCape),
 												texture: entry.texture,
 												selected: entry.id === cape?.id,
 												onSelect: on.pickCape(entry.id),
@@ -170,20 +180,23 @@ export const EditSkinModal = <M>(
 		slots: {
 			title: h.span
 				.class('text-lg font-extrabold text-contrast')
-				.children(adding ? 'Adding a skin' : 'Editing skin'),
+				.children(t(adding ? editorMessages.addTitle : editorMessages.editTitle)),
 			body,
 			actions: h.div.class('flex justify-end gap-2').children(
 				Button(h, { type: 'outlined' })
 					.disabled(editor?.saving === true)
 					.on('click', on.hide)
-					.children(XIcon(h), 'Cancel'),
+					.children(XIcon(h), t(commonMessages.cancelButton)),
 				Tooltip(h, {
 					key: 'save',
-					text: blocker,
+					text: blocker && t(blocker),
 					trigger: Button(h, { type: 'colored', color: 'brand' })
 						.disabled(blocker !== undefined)
 						.on('click', on.save)
-						.children(adding ? CheckIcon(h) : SaveIcon(h), adding ? 'Add skin' : 'Save skin'),
+						.children(
+							(editor?.saving ? SpinnerIcon : adding ? CheckIcon : SaveIcon)(h),
+							t(adding ? skinMessages.addSkin : editorMessages.save),
+						),
 				}),
 			),
 		},

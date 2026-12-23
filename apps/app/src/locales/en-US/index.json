@@ -3533,6 +3533,9 @@
   "app.skins.dropped-file-error.title": {
     "message": "Error processing file"
   },
+  "app.skins.drop-to-add": {
+    "message": "Drop a skin file to add it"
+  },
   "app.skins.ears-feature-notice": {
     "message": "This skin uses features from the {ears} mod"
   },
@@ -3607,6 +3610,9 @@
   },
   "app.skins.reorder-error.title": {
     "message": "Failed to reorder skins"
+  },
+  "app.skins.search-placeholder": {
+    "message": "Search skins"
   },
   "app.skins.section.builders-and-biomes": {
     "message": "Builders & Biomes"

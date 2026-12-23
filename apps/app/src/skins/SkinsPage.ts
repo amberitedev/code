@@ -1,4 +1,5 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
+import { MinecraftUnreachable } from '@amberite/contracts/accounts'
 import { Cape, InvalidSkinTexture, Skin } from '@amberite/contracts/skins'
 import {
 	WatchClientSettings,
@@ -7,12 +8,15 @@ import {
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { SkinPreviewRenderer } from '@amberite/ui/components/skin/SkinPreviewRenderer'
 import { SkinButton } from '@amberite/ui/components/skin/SkinButton'
-import { SkinLikeTextButton } from '@amberite/ui/components/skin/SkinLikeTextButton'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import type { VIntl } from '@amberite/ui/composables/i18n'
+import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import WindowsIcon from '@modrinth/assets/external/windows.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
@@ -21,21 +25,30 @@ import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
+import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
+import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Base64 from 'effect/encoding/Base64'
+import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { AsyncResult } from 'effect/reactivity'
 import { RpcClientError } from 'effect/rpc'
-import { Command, Component, Head, Query, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Command, Component, Head, Mount, Query, Subscription, UiSchema } from 'effect/ui'
+import { Html, HtmlSubscription } from 'effect/ui/html'
+import { FileDrop } from 'effect/ui/kit'
 
 import { SignInToMinecraft } from '../account/components/MinecraftAccounts.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { Editor, EditSkinModal } from './EditSkinModal.ts'
+import { Editor, EditSkinModal, Upload } from './EditSkinModal.ts'
+import { failureReasons, failureTitles, sectionMessages, skinMessages } from './messages.ts'
+import { sameSkin, SAVED_SECTION, skinKey, skinSections } from './skins.ts'
 
 const RpcError = Schema.instanceOf(RpcClientError.RpcClientError)
 
@@ -66,13 +79,12 @@ class SkinPreview extends Query.Service<SkinPreview>()('skins/SkinPreview', {
 		Effect.map(
 			Desktop,
 			(desktop) => (args) =>
-				Effect.map(
-					desktop.RenderSkinPreview(args),
-					(png) => `data:image/png;base64,${Base64.encode(png)}`,
-				),
+				Effect.map(desktop.RenderSkinPreview(args), (png) => `${PNG_URL}${Base64.encode(png)}`),
 		),
 	)
 }
+
+const PNG_URL = 'data:image/png;base64,'
 
 /** A skin's 64x64 texture as a data URL for the 3D preview, as the old App normalized it. */
 class SkinTexture extends Query.Service<SkinTexture>()('skins/SkinTexture', {
@@ -87,7 +99,7 @@ class SkinTexture extends Query.Service<SkinTexture>()('skins/SkinTexture', {
 			(desktop) =>
 				({ skin }) =>
 					desktop.NormalizeSkinTexture({ url: skin.texture, path: null }).pipe(
-						Effect.map((png) => `data:image/png;base64,${Base64.encode(png)}`),
+						Effect.map((png) => `${PNG_URL}${Base64.encode(png)}`),
 						// A texture already in hand, such as one just picked, shows as it is.
 						Effect.catch((error) =>
 							skin.texture.startsWith('data:image/')
@@ -99,7 +111,24 @@ class SkinTexture extends Query.Service<SkinTexture>()('skins/SkinTexture', {
 	)
 }
 
+/** Whether Minecraft's servers answer. While they don't, skins can be looked at but not changed. */
+class MinecraftReachable extends Query.Service<MinecraftReachable>()('skins/MinecraftReachable', {
+	success: Schema.Void,
+	error: Schema.Union([RpcError, MinecraftUnreachable]),
+	staleTime: 0,
+	refetchInterval: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(Desktop, (desktop) => () => desktop.CheckMinecraftReachable()),
+	)
+}
+
+const FailureReason = Schema.Literals(['rateLimit', 'noAccount', 'notASkin', 'other'])
+
 const Message = UiSchema.TaggedEnum({
+	Searched: { search: Schema.String },
+	ChangedConnectivity: { online: Schema.Boolean },
+	ChangedWorn: {},
 	PickedSkin: { skin: Skin },
 	ClickedReset: {},
 	ClickedApply: {},
@@ -107,47 +136,43 @@ const Message = UiSchema.TaggedEnum({
 	HidEdit: {},
 	EditHidden: {},
 	ClickedAdd: {},
-	DroppedSkin: { file: Schema.instanceOf(File) },
-	DraggedSkin: { over: Schema.Boolean },
+	DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	ClickedReplaceTexture: {},
-	PickedTexture: { texture: Schema.String, variant: Schema.Literals(['CLASSIC', 'SLIM']) },
+	PickedTexture: { upload: Upload, variant: Schema.Literals(['CLASSIC', 'SLIM']) },
 	PickedVariant: { variant: Schema.Literals(['CLASSIC', 'SLIM']) },
 	PickedCape: { capeId: Schema.NullOr(Schema.String) },
 	ClickedSave: {},
-	Saved: {},
+	Saved: { skin: Skin },
 	ClickedRemove: { skin: Skin },
 	ConfirmedRemove: {},
 	HidRemove: {},
 	ToggledSection: { key: Schema.String, open: Schema.Boolean },
 	ClickedSignIn: {},
-	Failed: { title: Schema.String, detail: Schema.String },
+	Failed: {
+		during: Schema.Literals(['equip', 'file', 'save', 'remove', 'signIn']),
+		reason: FailureReason,
+		detail: Schema.String,
+	},
 	Done: {},
 })
 
-/** Why a skin change failed, in words. */
-const failed = (title: string) => (error: { readonly _tag: string; readonly message: string }) =>
-	error.message.includes('429')
-		? Message.Failed({
-				title: 'Slow down!',
-				detail:
-					"You're changing your skin too frequently. Mojang's servers have temporarily blocked further requests. Please wait a moment before trying again.",
-			})
-		: Message.Failed({
-				title,
-				detail:
-					error._tag === 'NoMinecraftAccount'
-						? 'Sign in to a Minecraft account to change your skin.'
-						: error._tag === 'InvalidSkinTexture'
-							? 'A skin is a PNG of 64 by 64 or 64 by 32 pixels.'
-							: error.message,
-			})
+type Failed = Extract<typeof Message.Type, { readonly _tag: 'Failed' }>
 
-const settle = (title: string) =>
-	Effect.matchEffect({
-		onSuccess: () => Effect.succeed(Message.Done()),
-		onFailure: (error: { readonly _tag: string; readonly message: string }) =>
-			Effect.succeed(failed(title)(error)),
-	})
+const reasonOf = (error: unknown, detail: string): Failed['reason'] => {
+	if (/429 Too Many Requests|client error \(429/.test(detail)) return 'rateLimit'
+	if (Predicate.isTagged(error, 'NoMinecraftAccount')) return 'noAccount'
+	return Predicate.isTagged(error, 'InvalidSkinTexture') ? 'notASkin' : 'other'
+}
+
+/** Ends a skin change that failed as `Failed`. The host answers a broken PNG with a defect. */
+const orFailed = (during: Failed['during']) => {
+	const failed = (error: unknown) => {
+		const detail = error instanceof Error ? error.message : String(error)
+		return Effect.succeed(Message.Failed({ during, reason: reasonOf(error, detail), detail }))
+	}
+	return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+		effect.pipe(Effect.catch(failed), Effect.catchDefect(failed))
+}
 
 /** Wears a skin. Mojang hears of it a few seconds later. */
 export class EquipSkin extends Command.Service<EquipSkin>()('skins/EquipSkin', {
@@ -159,7 +184,7 @@ export class EquipSkin extends Command.Service<EquipSkin>()('skins/EquipSkin', {
 			Desktop,
 			(desktop) =>
 				({ skin }) =>
-					desktop.EquipSkin({ skin }).pipe(settle('Could not change your skin')),
+					desktop.EquipSkin({ skin }).pipe(Effect.as(Message.Done()), orFailed('equip')),
 		),
 	)
 }
@@ -188,44 +213,38 @@ const armsOf = (texture: string) =>
 	}).pipe(Effect.orElseSucceed(() => 'CLASSIC' as const))
 
 /** Reads a skin PNG, from the file picker or dropped on the page, for the edit dialog. */
-class PickSkinTexture extends Command.Service<PickSkinTexture>()('skins/PickSkinTexture', {
+export class PickSkinTexture extends Command.Service<PickSkinTexture>()('skins/PickSkinTexture', {
 	args: { file: Schema.NullOr(Schema.instanceOf(File)) },
 	success: Message,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Desktop, Dialog.Dialog]),
-			([desktop, dialog]) =>
+			Effect.all([Desktop, Dialog.Dialog, FileSystem.FileSystem]),
+			([desktop, dialog, fs]) =>
 				({ file }) =>
 					Effect.gen(function* () {
-						const source =
+						const bytes =
 							file === null
-								? {
-										url: null,
-										path: yield* dialog.openFile({
-											filters: [{ name: 'PNG', extensions: ['png'] }],
-										}),
-									}
-								: {
-										url: `data:image/png;base64,${Base64.encode(
-											new Uint8Array(yield* Effect.promise(() => file.arrayBuffer())),
-										)}`,
-										path: null,
-									}
-						if (source.url === null && source.path === undefined) return Message.Done()
-						const png = yield* desktop.NormalizeSkinTexture({
-							url: source.url,
-							path: source.path ?? null,
+								? yield* Effect.flatMap(
+										dialog.openFile({ filters: [{ name: 'PNG', extensions: ['png'] }] }),
+										(path) => (path === undefined ? Effect.undefined : fs.readFile(path)),
+									)
+								: new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()))
+						if (bytes === undefined) return Message.Done()
+						const original = `${PNG_URL}${Base64.encode(bytes)}`
+						const png = yield* desktop.NormalizeSkinTexture({ url: original, path: null })
+						return Message.PickedTexture({
+							upload: { original, preview: `${PNG_URL}${Base64.encode(png)}` },
+							// The host fills the arms' clear columns, so only the file itself tells a slim skin.
+							variant: yield* armsOf(original),
 						})
-						const texture = `data:image/png;base64,${Base64.encode(png)}`
-						return Message.PickedTexture({ texture, variant: yield* armsOf(texture) })
-					}).pipe(Effect.catch((error) => Effect.succeed(failed('Error processing file')(error)))),
+					}).pipe(orFailed('file')),
 		),
 	)
 }
 
 /**
- * Keeps what the edit dialog holds, as the old dialog saved it: a new skin joins the saved ones
+ * Keeps what the edit dialog holds, as Modrinth's dialog does: a new skin joins the saved ones
  * without being worn, and an edited one is worn again if it was worn.
  */
 export class SaveSkin extends Command.Service<SaveSkin>()('skins/SaveSkin', {
@@ -238,11 +257,13 @@ export class SaveSkin extends Command.Service<SaveSkin>()('skins/SaveSkin', {
 			(desktop) =>
 				({ editor: { skin, upload, variant }, cape }) =>
 					Effect.gen(function* () {
-						const url = upload ?? skin?.texture
+						const url = upload?.original ?? skin?.texture
 						if (url === undefined) return Message.Done()
-						const texture = yield* desktop.NormalizeSkinTexture({ url, path: null })
+						const texture = url.startsWith(PNG_URL)
+							? yield* Effect.fromResult(Base64.decode(url.slice(PNG_URL.length)))
+							: yield* desktop.NormalizeSkinTexture({ url, path: null })
 						if (skin === null) {
-							yield* desktop.SaveCustomSkin({
+							const added = yield* desktop.SaveCustomSkin({
 								skin: {
 									textureKey: '',
 									name: null,
@@ -258,7 +279,7 @@ export class SaveSkin extends Command.Service<SaveSkin>()('skins/SaveSkin', {
 								variant,
 								cape,
 							})
-							return Message.Saved()
+							return Message.Saved({ skin: added })
 						}
 						const saved = yield* desktop.SaveCustomSkin({
 							skin,
@@ -269,10 +290,8 @@ export class SaveSkin extends Command.Service<SaveSkin>()('skins/SaveSkin', {
 						})
 						// Mojang hears of a change only through an equip.
 						if (skin.isEquipped) yield* desktop.EquipSkin({ skin: saved })
-						return Message.Saved()
-					}).pipe(
-						Effect.catch((error) => Effect.succeed(failed('Could not save the skin')(error))),
-					),
+						return Message.Saved({ skin: saved })
+					}).pipe(orFailed('save')),
 		),
 	)
 }
@@ -286,7 +305,7 @@ export class RemoveSkin extends Command.Service<RemoveSkin>()('skins/RemoveSkin'
 			Desktop,
 			(desktop) =>
 				({ skin }) =>
-					desktop.RemoveCustomSkin({ skin }).pipe(settle('Could not remove the skin')),
+					desktop.RemoveCustomSkin({ skin }).pipe(Effect.as(Message.Done()), orFailed('remove')),
 		),
 	)
 }
@@ -294,96 +313,81 @@ export class RemoveSkin extends Command.Service<RemoveSkin>()('skins/RemoveSkin'
 /** Signs in to Minecraft, as the demo banner offers. A closed window is no failure. */
 const SignIn = SignInToMinecraft
 
-/** A card's skin picture, which the host renders once. It stays a skeleton, then fades in. */
+/** Ends once the element is in view of the page's scroller, or 200px from it. */
+const InView = Mount.make('SkinInView', {}, (element: HTMLElement) =>
+	Effect.callback<void>((resume) => {
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (!entries.some(({ isIntersecting }) => isIntersecting)) return
+				observer.disconnect()
+				resume(Effect.void)
+			},
+			{ root: element.closest('[data-overlayscrollbars-viewport]'), rootMargin: '200px' },
+		)
+		observer.observe(element)
+		return Effect.sync(() => observer.disconnect())
+	}),
+)
+
+const PictureMessage = UiSchema.TaggedEnum({ CameIntoView: {} })
+
+/**
+ * A card's skin picture, which the host renders once, when the card first comes into view. It
+ * stays a skeleton, then fades in.
+ */
 const SkinPicture = Html.component({
 	name: 'SkinPicture',
 	props: Schema.Struct({
 		skin: Skin,
 		capeTexture: Schema.NullOr(Schema.String),
 	}),
-	model: Schema.Null,
-	message: UiSchema.TaggedEnum({}),
+	model: Schema.Struct({ seen: Schema.Boolean }),
+	message: PictureMessage,
+	reads: { intl: I18n },
 	queries: {
 		preview: {
-			query: SkinPreview,
-			args: ({ props }) => ({ skin: props.skin, capeTexture: props.capeTexture }),
+			queryMany: SkinPreview,
+			args: ({ props, model }) =>
+				model.seen ? [{ skin: props.skin, capeTexture: props.capeTexture }] : [],
 		},
 	},
 }).make({
-	init: () => null,
-	update: ($) => $.model,
-	view: (h) =>
-		AsyncResult.isSuccess(h.queries.preview)
-			? h.img
-					.attrs({ src: h.queries.preview.value, alt: '' })
-					.class('size-full object-contain [image-rendering:pixelated]', 'skin-button__fade-in')
-			: AsyncResult.isFailure(h.queries.preview)
-				? h.div
-						.class(
-							'flex size-full items-center justify-center rounded-xl bg-button-bg p-2 text-center text-sm text-secondary',
-						)
-						.children('No preview')
-				: h.div.class('size-full', 'skin-button__skeleton'),
+	init: () => ({ seen: false }),
+	update: { CameIntoView: ($) => $.evolve({ seen: true }) },
+	view: (h) => {
+		const preview = h.queries.preview[0]?.result ?? AsyncResult.initial()
+		return h.div
+			.class('absolute inset-0')
+			.onMount(InView({}).pipe(Mount.map(() => PictureMessage.CameIntoView())))
+			.children(
+				AsyncResult.isSuccess(preview)
+					? h.img
+							.attrs({ src: preview.value, alt: '' })
+							.class('size-full object-contain [image-rendering:pixelated]', 'skin-button__fade-in')
+					: AsyncResult.isFailure(preview)
+						? h.div
+								.class(
+									'flex size-full items-center justify-center rounded-xl bg-button-bg p-2 text-center text-sm text-secondary',
+								)
+								.children(h.reads.intl.formatMessage(skinMessages.noPreview))
+						: h.div.class('size-full', 'skin-button__skeleton'),
+			)
+	},
 })
 
 const capeTextureOf = (skin: Skin, capes: ReadonlyArray<Cape>) =>
 	capes.find(({ id }) => id === skin.capeId)?.texture ?? null
 
-const DEFAULT_SECTION = 'Default skins'
+const wornOf = (skins: AsyncResult.AsyncResult<ReadonlyArray<Skin>, unknown>) =>
+	AsyncResult.isSuccess(skins) ? skins.value.find(({ isEquipped }) => isEquipped) : undefined
 
-/** The account's skins: those the App keeps, and one worn from elsewhere. */
-const isOwn = ({ source }: Skin) => source !== 'default'
+const isPng = ({ name, type }: File) => type === 'image/png' || name.toLowerCase().endsWith('.png')
 
-/** The same skin, with the same arms and cape. */
-const same = (a: Skin | undefined, b: Skin | undefined) =>
-	a !== undefined &&
-	b !== undefined &&
-	a.source === b.source &&
-	a.textureKey === b.textureKey &&
-	a.variant === b.variant &&
-	a.capeId === b.capeId
-
-/** The arms each named default skin shows; the launcher lists every default with both. */
-const DEFAULT_MODELS: Readonly<Record<string, Skin['variant']>> = {
-	Steve: 'CLASSIC',
-	Alex: 'SLIM',
-	Zuri: 'CLASSIC',
-	Sunny: 'CLASSIC',
-	Noor: 'SLIM',
-	Makena: 'SLIM',
-	Kai: 'CLASSIC',
-	Efe: 'SLIM',
-	Ari: 'CLASSIC',
-}
-const DEFAULT_ORDER = ['Steve', 'Alex']
-
-/** The default skins as the old App showed them: one variant each, Steve and Alex first. */
-export const defaultSkins = (skins: ReadonlyArray<Skin>) =>
-	skins
-		.filter(
-			({ source, name, variant }) =>
-				source === 'default' &&
-				(name === null || !Object.hasOwn(DEFAULT_MODELS, name) || variant === DEFAULT_MODELS[name]),
-		)
-		.toSorted((a, b) => rank(a) - rank(b))
-
-const rank = ({ name }: Skin) => {
-	const index = name === null ? -1 : DEFAULT_ORDER.indexOf(name)
-	return index === -1 ? DEFAULT_ORDER.length : index
-}
-
-/** Groups the default skins by their section, "Default skins" first, as the old App sorted them. */
-const sectionsOf = (skins: ReadonlyArray<Skin>) => {
-	const sections = new Map<string, Array<Skin>>()
-	for (const skin of defaultSkins(skins)) {
-		const name = skin.section ?? DEFAULT_SECTION
-		// Modrinth Pride skins are for donors, which the App cannot tell yet.
-		if (name === 'Modrinth Pride') continue
-		sections.set(name, [...(sections.get(name) ?? []), skin])
-	}
-	return [...sections].sort(
-		([a], [b]) => Number(b === DEFAULT_SECTION) - Number(a === DEFAULT_SECTION),
-	)
+const titleOf = (intl: VIntl) => (key: string) => {
+	if (key === SAVED_SECTION) return intl.formatMessage(skinMessages.savedSkins)
+	return Object.hasOwn(sectionMessages, key)
+		? intl.formatMessage(sectionMessages[key as keyof typeof sectionMessages])
+		: key
 }
 
 const GRID =
@@ -393,6 +397,7 @@ const CARD = 'relative aspect-[31/40] w-full min-w-0 box-border rounded-xl'
 /**
  * The skin selector: the skin worn now, previewed beside the account's own skins and Minecraft's
  * defaults. A click previews one, Apply wears it. Kept skins change arms and cape under Edit skin.
+ * A PNG dropped anywhere on the list adds a skin.
  */
 export const SkinsPageNoDeps = Html.component({
 	name: 'SkinsPage',
@@ -403,12 +408,14 @@ export const SkinsPageNoDeps = Html.component({
 		/** What the edit dialog holds; it outlives `editOpen` while the dialog closes. */
 		editor: Schema.NullOr(Editor),
 		editOpen: Schema.Boolean,
-		/** A file is dragged over the Add skin tile. */
-		dragging: Schema.Boolean,
+		search: Schema.String,
+		online: Schema.Boolean,
 		closedSections: Schema.Array(Schema.String),
 	}),
 	message: Message,
+	reads: { intl: I18n },
 	queries: {
+		reachable: { query: MinecraftReachable, args: () => ({}) },
 		skins: { query: WatchSkins, args: () => ({}) },
 		capes: { query: WatchCapes, args: () => ({}) },
 		accounts: { query: WatchMinecraftAccounts, args: () => ({}) },
@@ -417,8 +424,7 @@ export const SkinsPageNoDeps = Html.component({
 		texture: {
 			queryMany: SkinTexture,
 			args: ({ model, queries }) => {
-				const skins = AsyncResult.isSuccess(queries.skins) ? queries.skins.value : []
-				const shown = model.previewing ?? skins.find(({ isEquipped }) => isEquipped)
+				const shown = model.previewing ?? wornOf(queries.skins)
 				return shown === undefined ? [] : [{ skin: shown }]
 			},
 		},
@@ -435,21 +441,30 @@ export const SkinsPageNoDeps = Html.component({
 		previewing: null,
 		editor: null,
 		editOpen: false,
-		dragging: false,
+		search: '',
+		online: true,
 		closedSections: [],
 	}),
 	update: {
-		PickedSkin: ($, { skin }) => {
-			const worn = AsyncResult.isSuccess($.queries.skins)
-				? $.queries.skins.value.find(({ isEquipped }) => isEquipped)
-				: undefined
-			return $.evolve({ previewing: same(worn, skin) ? null : skin })
+		Searched: ($, { search }) => {
+			// A closed section that a search hides comes back open, as in Modrinth.
+			const listed = skinSections(
+				AsyncResult.isSuccess($.queries.skins) ? $.queries.skins.value : [],
+				search,
+				titleOf($.reads.intl),
+			).map(({ key }) => key)
+			return $.evolve({
+				search,
+				closedSections: $.model.closedSections.filter((key) => listed.includes(key)),
+			})
 		},
+		ChangedConnectivity: ($, { online }) => $.evolve({ online }),
+		ChangedWorn: ($) => $.evolve({ previewing: null }),
+		PickedSkin: ($, { skin }) =>
+			$.evolve({ previewing: sameSkin(wornOf($.queries.skins), skin) ? null : skin }),
 		ClickedReset: ($) => $.evolve({ previewing: null }),
 		ClickedApply: ($) =>
-			$.model.previewing === null
-				? $.model
-				: $.evolve({ previewing: null }).run(EquipSkin.make({ skin: $.model.previewing })),
+			$.model.previewing === null ? $.model : $.run(EquipSkin.make({ skin: $.model.previewing })),
 		ClickedEdit: ($, { skin }) =>
 			$.evolve({
 				editor: { skin, upload: null, variant: skin.variant, capeId: skin.capeId, saving: false },
@@ -458,14 +473,16 @@ export const SkinsPageNoDeps = Html.component({
 		HidEdit: ($) => $.evolve({ editOpen: false }),
 		EditHidden: ($) => ($.model.editOpen ? $.model : $.evolve({ editor: null })),
 		ClickedAdd: ($) => $.run(PickSkinTexture.make({ file: null })),
-		DroppedSkin: ($, { file }) => $.evolve({ dragging: false }).run(PickSkinTexture.make({ file })),
-		DraggedSkin: ($, { over }) => $.evolve({ dragging: over }),
+		DroppedFiles: ($, { files }) => {
+			const file = files.find(isPng)
+			return file === undefined ? $.model : $.run(PickSkinTexture.make({ file }))
+		},
 		ClickedReplaceTexture: ($) => $.run(PickSkinTexture.make({ file: null })),
-		PickedTexture: ($, { texture, variant }) =>
+		PickedTexture: ($, { upload, variant }) =>
 			$.model.editOpen && $.model.editor?.skin
-				? $.evolve({ editor: { ...$.model.editor, upload: texture } })
+				? $.evolve({ editor: { ...$.model.editor, upload } })
 				: $.evolve({
-						editor: { skin: null, upload: texture, variant, capeId: null, saving: false },
+						editor: { skin: null, upload, variant, capeId: null, saving: false },
 						editOpen: true,
 					}),
 		PickedVariant: ($, { variant }) =>
@@ -480,13 +497,22 @@ export const SkinsPageNoDeps = Html.component({
 				SaveSkin.make({ editor, cape: capes.find(({ id }) => id === editor.capeId) ?? null }),
 			)
 		},
-		Saved: ($) => $.evolve({ editOpen: false }),
+		Saved: ($, { skin }) => {
+			const edited = $.model.editor?.skin
+			return $.evolve({
+				editOpen: false,
+				previewing: sameSkin($.model.previewing, edited) ? skin : $.model.previewing,
+			})
+		},
 		ClickedRemove: ($, { skin }) => $.evolve({ removing: skin }),
 		HidRemove: ($) => $.evolve({ removing: null }),
 		ConfirmedRemove: ($) =>
 			$.model.removing === null
 				? $.model
-				: $.evolve({ removing: null }).run(RemoveSkin.make({ skin: $.model.removing })),
+				: $.evolve({
+						removing: null,
+						previewing: sameSkin($.model.previewing, $.model.removing) ? null : $.model.previewing,
+					}).run(RemoveSkin.make({ skin: $.model.removing })),
 		ToggledSection: ($, { key, open }) =>
 			$.evolve({
 				closedSections: open
@@ -499,26 +525,50 @@ export const SkinsPageNoDeps = Html.component({
 					Command.match({
 						onSuccess: () => Message.Done(),
 						onFailure: (failure) =>
-							Message.Failed({ title: 'Could not sign in', detail: failure.detail }),
+							Message.Failed({ during: 'signIn', reason: 'other', detail: failure.detail }),
 					}),
 				),
 			),
-		Failed: ($, { title, detail }) =>
-			$.evolve({
+		Failed: ($, { during, reason, detail }) => {
+			const { intl } = $.reads
+			return $.evolve({
 				editor: $.model.editor === null ? null : { ...$.model.editor, saving: false },
 			}).send(
 				Notifications,
-				NotificationChange.Added({ notification: { title, text: detail, type: 'error' } }),
-			),
+				NotificationChange.Added({
+					notification: {
+						title: intl.formatMessage(
+							reason === 'rateLimit' ? failureReasons.rateLimitTitle : failureTitles[during],
+						),
+						text: reason === 'other' ? detail : intl.formatMessage(failureReasons[reason]),
+						type: 'error',
+					},
+				}),
+			)
+		},
 		Done: ($) => $.model,
 	},
+	subscriptions: ({ queries }) => [
+		HtmlSubscription.onConnectivity((online) => Message.ChangedConnectivity({ online })),
+		// Applying a skin, or switching account, ends the preview once the worn skin is another.
+		Subscription.make('worn', skinKey(wornOf(queries.skins)), () =>
+			Stream.make(Message.ChangedWorn()),
+		),
+	],
 	head: () => [Head.title('Skins')],
 	view: (h, model) => {
+		const { intl } = h.reads
+		const t = intl.formatMessage
 		const skins = AsyncResult.isSuccess(h.queries.skins) ? h.queries.skins.value : []
 		const capes = AsyncResult.isSuccess(h.queries.capes) ? h.queries.capes.value : []
 		const demo = AsyncResult.isSuccess(h.queries.accounts) && h.queries.accounts.value.length === 0
-		const worn = skins.find(({ isEquipped }) => isEquipped)
-		const shown = model.previewing ?? worn
+		const signedIn = AsyncResult.isSuccess(h.queries.accounts) && !demo
+		const readOnly = signedIn && (!model.online || AsyncResult.isFailure(h.queries.reachable))
+		const applying = h.isRunning(EquipSkin)
+		const signingIn = h.isRunning(SignIn)
+		const worn = wornOf(h.queries.skins)
+		// The listed skin says whether it is one of the account's own now.
+		const shown = skins.find((skin) => sameSkin(skin, model.previewing)) ?? model.previewing ?? worn
 		const textureResult = h.queries.texture[0]?.result
 		const editTextureResult = h.queries.editTexture[0]?.result
 		const settings = AsyncResult.isSuccess(h.queries.settings)
@@ -528,29 +578,33 @@ export const SkinsPageNoDeps = Html.component({
 			? h.queries.accounts.value.find(({ active }) => active)?.name
 			: undefined
 		const nametag = settings?.hideNametagSkinsPage === true ? undefined : accountName
-		const pending = model.previewing !== null && !same(model.previewing, worn)
+		const pending = model.previewing !== null && !sameSkin(model.previewing, worn)
 		const picture = (skin: Skin) =>
 			SkinPicture(h, {
-				key: `card:${skin.textureKey}:${skin.variant}:${skin.capeId ?? ''}`,
+				key: `card:${skinKey(skin)}`,
 				props: { skin, capeTexture: capeTextureOf(skin, capes) },
 			})
 		const editButton = (skin: Skin) =>
 			Button(h, { type: 'colored', color: 'brand' })
-				.attr('aria-label', 'Edit skin')
+				.attr('aria-label', t(skinMessages.editSkin))
 				.class('pointer-events-auto')
 				.on('click', Message.ClickedEdit({ skin }))
-				.children(EditIcon(h), 'Edit')
+				.children(EditIcon(h), t(commonMessages.editButton))
 		const card = (skin: Skin) =>
 			h.div
-				.key(`${skin.source}:${skin.textureKey}:${skin.variant}:${skin.capeId ?? ''}`)
+				.key(`${skin.source}:${skinKey(skin)}`)
 				.class(CARD)
 				.children(
 					SkinButton(h, {
 						key: skin.textureKey,
-						label: skin.name === null ? 'Select skin' : `Select ${skin.name}`,
+						label:
+							skin.name === null
+								? t(skinMessages.selectSkin)
+								: t(skinMessages.selectNamedSkin, { name: skin.name }),
 						tooltip: skin.source === 'default' ? (skin.name ?? undefined) : undefined,
-						selected: same(shown, skin),
-						active: pending && same(worn, skin),
+						selected: sameSkin(shown, skin),
+						active: pending && sameSkin(worn, skin),
+						disabled: readOnly,
 						onSelect: Message.PickedSkin({ skin }),
 						image: picture(skin),
 						overlayButtons: h.span.class('contents').children(
@@ -559,8 +613,12 @@ export const SkinsPageNoDeps = Html.component({
 								!skin.isEquipped &&
 								Tooltip(h, {
 									key: `delete:${skin.textureKey}`,
-									text: 'Delete skin',
-									trigger: IconButton(h, { label: 'Delete skin', type: 'colored', color: 'red' })
+									text: t(skinMessages.deleteSkin),
+									trigger: IconButton(h, {
+										label: t(skinMessages.deleteSkin),
+										type: 'colored',
+										color: 'red',
+									})
 										.class('pointer-events-auto')
 										.on('click', Message.ClickedRemove({ skin }))
 										.children(TrashIcon(h)),
@@ -571,7 +629,7 @@ export const SkinsPageNoDeps = Html.component({
 		const section = (
 			key: string,
 			title: string,
-			children: ReadonlyArray<unknown>,
+			cards: ReadonlyArray<ReturnType<typeof card>>,
 			first: boolean,
 		) => {
 			const open = !model.closedSections.includes(key)
@@ -586,6 +644,7 @@ export const SkinsPageNoDeps = Html.component({
 							buttonClass:
 								'group flex w-full items-center gap-[6px] bg-transparent m-0 p-0 border-none cursor-pointer text-left',
 							contentClass: 'pt-2',
+							overflowVisible: true,
 							hasButton: true,
 						},
 						onEmit: {
@@ -597,67 +656,33 @@ export const SkinsPageNoDeps = Html.component({
 								.class('contents')
 								.children(
 									DropdownIcon(h).class(
-										'size-6 shrink-0 text-primary transition-transform duration-300',
+										'size-6 shrink-0 text-primary transition-[transform,color] duration-300 group-hover:text-contrast',
 										open && 'rotate-180',
 									),
 									h.span
-										.class('min-w-0 text-xl font-semibold leading-7 text-primary')
+										.class(
+											'min-w-0 text-xl font-semibold leading-7 text-primary transition-colors duration-300 group-hover:text-contrast',
+										)
 										.children(title),
 								),
-							body: h.div.class(GRID).children(...(children as never[])),
+							body: h.div.class(GRID).children(...cards),
 						},
 					}),
 				)
 		}
-		const own = skins.filter(isOwn)
 		const sections = AsyncResult.isFailure(h.queries.skins)
 			? [
 					h.div
 						.class('flex flex-col gap-1 rounded-2xl bg-bg-raised p-4')
 						.attr('role', 'alert')
 						.children(
-							h.span.class('font-semibold text-contrast').children('Could not load your skins'),
+							h.span.class('font-semibold text-contrast').children(t(skinMessages.loadFailed)),
 							h.span.class('text-secondary').children(causeMessage(h.queries.skins.cause)),
 						),
 				]
-			: [
-					section(
-						'saved-skins',
-						'Saved skins',
-						[
-							h.div
-								.key('add')
-								.class(`${CARD} *:size-full`)
-								.children(
-									SkinLikeTextButton(h, {
-										key: 'add',
-										dropzone: true,
-										dragActive: model.dragging,
-										onDragEnter: Message.DraggedSkin({ over: true }),
-										onDragLeave: Message.DraggedSkin({ over: false }),
-										icon: PlusIcon(h).class('size-8'),
-										label: 'Add skin',
-										subtitle: 'Drag and drop',
-										onClick: Message.ClickedAdd(),
-										onDrop: ({ files }) => {
-											const file = files.find(
-												({ name, type }) =>
-													type === 'image/png' || name.toLowerCase().endsWith('.png'),
-											)
-											return file === undefined
-												? Message.DraggedSkin({ over: false })
-												: Message.DroppedSkin({ file })
-										},
-									}),
-								),
-							...own.map(card),
-						],
-						true,
-					),
-					...sectionsOf(skins).map(([name, list]) =>
-						section(`default-skins-${name}`, name, list.map(card), false),
-					),
-				]
+			: skinSections(skins, model.search, titleOf(intl)).map(({ key, title, skins }, index) =>
+					section(key, title, skins.map(card), index === 0),
+				)
 		const bigButton = (kind: 'base' | 'colored') =>
 			Button(
 				h,
@@ -671,47 +696,53 @@ export const SkinsPageNoDeps = Html.component({
 				pending
 					? h.div.class('flex w-full flex-wrap items-center justify-center gap-1.5').children(
 							bigButton('base')
-								.attr('aria-label', 'Reset')
+								.attr('aria-label', t(commonMessages.resetButton))
+								.disabled(applying || readOnly)
 								.on('click', Message.ClickedReset())
-								.children(RotateCounterClockwiseIcon(h), h.span.children('Reset')),
+								.children(
+									RotateCounterClockwiseIcon(h),
+									h.span.children(t(commonMessages.resetButton)),
+								),
 							Tooltip(h, {
 								key: 'apply',
-								text: demo ? 'Sign in to apply skins.' : undefined,
+								text: demo ? t(skinMessages.demoApply) : undefined,
 								trigger: bigButton('colored')
-									.attr('aria-label', 'Apply')
-									.disabled(demo)
+									.attr('aria-label', t(skinMessages.apply))
+									.disabled(demo || applying || readOnly)
 									.on('click', Message.ClickedApply())
-									.children(CheckIcon(h), h.span.children('Apply')),
+									.children(
+										applying ? SpinnerIcon(h) : CheckIcon(h),
+										h.span.children(t(skinMessages.apply)),
+									),
 							}),
 						)
 					: bigButton('base')
-							.disabled(shown === undefined)
+							.disabled(shown === undefined || readOnly)
 							.on(
 								'click',
 								shown === undefined ? Message.Done() : Message.ClickedEdit({ skin: shown }),
 							)
-							.children(EditIcon(h), 'Edit skin'),
+							.children(EditIcon(h), t(skinMessages.editSkin)),
 			)
 		return h.div.class('contents').children(
 			PageLayout(h, {
 				main: h.div.class('contents').children(
 					h.div
 						.class(
-							'box-border grid grow grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)] gap-10 p-4 max-[700px]:grid-cols-1',
-							demo && 'pb-40',
+							'box-border grid grow grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)] gap-10 p-6 max-[700px]:grid-cols-1',
 						)
 						.children(
-							h.div.class('sticky top-6 self-start p-2 pt-0').children(
+							h.div.class('sticky top-6 self-start').children(
 								h.h1
-									.class('m-0 flex items-center gap-2 text-2xl font-bold')
-									.children('Skin selector'),
+									.class('m-0 flex items-center gap-2 text-2xl font-semibold text-contrast')
+									.children(t(skinMessages.title)),
 								h.div
 									.class(
-										'ml-5 mt-4 flex h-[calc(80vh-1rem)] items-center justify-center max-[700px]:h-[calc(50vh-1rem)]',
+										'ml-5 mt-3 flex h-[calc(80vh-1rem)] items-center justify-center max-[700px]:h-[calc(50vh-1rem)]',
 										// The demo banner covers Edit skin in a short window, or a narrow one where its text
 										// wraps, so there the preview stops above the banner.
 										demo &&
-											'[@media(max-width:1199px),(max-height:764px)]:max-h-[calc(100vh-15rem)]',
+											'[@media(max-width:1199px),(max-height:824px)]:max-h-[calc(100vh-17rem)]',
 									)
 									.children(
 										SkinPreviewRenderer(h, {
@@ -735,53 +766,103 @@ export const SkinsPageNoDeps = Html.component({
 													.class(
 														'flex items-center justify-center gap-1.5 rounded-full border border-solid border-brand-blue bg-bg-blue px-3 py-1 text-base font-semibold leading-6 text-brand-blue',
 													)
-													.children(EyeIcon(h).class('size-5 shrink-0'), 'Previewing'),
+													.children(
+														EyeIcon(h).class('size-5 shrink-0'),
+														t(skinMessages.previewing),
+													),
 											},
 										}),
 									),
 							),
-							h.div.class('pt-2').children(...sections),
-						),
-					demo &&
-						h.div
-							.class('sticky bottom-0 z-20 w-full p-4 pt-0')
-							.children(
-								h.div
-									.class(
-										'mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4',
-									)
-									.children(
-										h.div
-											.class('flex min-w-0 grow items-start gap-3')
-											.children(
-												InfoIcon(h).class('size-6 shrink-0 text-blue'),
-												h.div
-													.class('flex min-w-0 flex-col gap-1')
-													.children(
-														h.p
-															.class('m-0 text-lg font-semibold leading-6 text-contrast')
-															.children('Editing with a demo account'),
-														h.p
-															.class('m-0 text-base leading-6 text-primary')
-															.children(
-																'Sign in to your Minecraft account to save and apply skins!',
-															),
-													),
-											),
-										Button(h, { type: 'colored', color: 'brand' })
-											.on('click', Message.ClickedSignIn())
-											.children(WindowsIcon(h), 'Sign in to Microsoft'),
+							FileDrop(h, {
+								key: 'drop',
+								props: { multiple: true, disabled: readOnly },
+								onEmit: {
+									Picked: ({ files }) => Message.DroppedFiles({ files }),
+									Rejected: () => undefined,
+								},
+								view: (drop) =>
+									drop.root(h.div.class('relative flex flex-col gap-4')).children(
+										h.div.class('flex w-full flex-row items-center justify-end gap-2').children(
+											Input(h, {
+												key: 'search',
+												value: model.search,
+												onInput: (value) => Message.Searched({ search: String(value ?? '') }),
+												icon: SearchIcon,
+												autocomplete: 'off',
+												size: 'medium',
+												wrapperClass: 'w-full md:w-72',
+												inputClass: 'text-sm!',
+												clearable: true,
+												clearLabel: t(commonMessages.clearButton),
+												placeholder: t(skinMessages.searchPlaceholder),
+												inputAttrs: { 'aria-label': t(skinMessages.searchPlaceholder) },
+											}),
+											Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+												.disabled(readOnly)
+												.on('click', Message.ClickedAdd())
+												.children(PlusIcon(h).attr('aria-hidden', 'true'), t(skinMessages.addSkin)),
+										),
+										h.div.children(...sections),
+										drop.dragOver &&
+											h.div
+												.class(
+													'pointer-events-none absolute -inset-3 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand bg-surface-1/80',
+												)
+												.children(
+													h.div
+														.class('flex flex-col items-center gap-2 text-contrast')
+														.children(
+															UploadIcon(h).class('size-12'),
+															h.p
+																.class('m-0 text-xl font-semibold')
+																.children(t(skinMessages.dropToAddSkin)),
+														),
+												),
 									),
-							),
+							}),
+							demo &&
+								h.div.class('sticky bottom-6 z-20 col-span-full').children(
+									h.div
+										.class(
+											'mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4',
+										)
+										.children(
+											h.div
+												.class('flex min-w-0 grow items-start gap-3')
+												.children(
+													InfoIcon(h).class('size-6 shrink-0 text-blue'),
+													h.div
+														.class('flex min-w-0 flex-col gap-1')
+														.children(
+															h.p
+																.class('m-0 text-lg font-semibold leading-6 text-contrast')
+																.children(t(skinMessages.demoTitle)),
+															h.p
+																.class('m-0 text-base leading-6 text-primary')
+																.children(t(skinMessages.demoDescription)),
+														),
+												),
+											Button(h, { type: 'colored', color: 'brand' })
+												.disabled(signingIn)
+												.on('click', Message.ClickedSignIn())
+												.children(
+													signingIn ? SpinnerIcon(h) : WindowsIcon(h),
+													t(skinMessages.signIn),
+												),
+										),
+								),
+						),
 				),
 			}),
 			EditSkinModal(h, {
+				intl,
 				open: model.editOpen,
 				editor: model.editor,
 				capes,
 				demo,
 				textureSrc:
-					model.editor?.upload ??
+					model.editor?.upload?.preview ??
 					(editTextureResult !== undefined && AsyncResult.isSuccess(editTextureResult)
 						? editTextureResult.value
 						: ''),
@@ -798,10 +879,9 @@ export const SkinsPageNoDeps = Html.component({
 				key: 'remove',
 				props: {
 					open: model.removing !== null,
-					title: 'Are you sure you want to delete this skin?',
-					description:
-						'This will permanently delete the selected skin. This action cannot be undone.',
-					proceedLabel: 'Delete',
+					title: t(skinMessages.deleteTitle),
+					description: t(skinMessages.deleteDescription),
+					proceedLabel: t(commonMessages.deleteLabel),
 				},
 				onEmit: {
 					Proceed: () => Message.ConfirmedRemove(),
@@ -816,6 +896,7 @@ export const SkinsPageNoDeps = Html.component({
 export const SkinsPage = SkinsPageNoDeps.pipe(
 	Component.provide(
 		Layer.mergeAll(
+			MinecraftReachable.layer,
 			WatchSkins.layer,
 			WatchCapes.layer,
 			WatchMinecraftAccounts.layer,
