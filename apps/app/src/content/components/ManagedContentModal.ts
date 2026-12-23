@@ -1,4 +1,5 @@
 import { Where } from '@amberite/client-runtime/instances'
+import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
 import type { ContentItem } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
@@ -10,12 +11,15 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
 import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component, UiSchema } from 'effect/ui'
+import { Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
+import { ActionFailed } from '../../playing/commands.ts'
 import { AppRoute } from '../../routes.ts'
 import { ContentType } from '../content.ts'
 import { ContentSummary, ContentVersion, type SummarizedContent } from './ContentSummary.ts'
@@ -43,6 +47,66 @@ const messages = defineMessages({
 	},
 })
 
+/** Whose modpack it is: an instance's, or a version on Modrinth that no instance needs to have. */
+const Source = Schema.TaggedUnion({
+	Instance: { where: Where, instanceId: Schema.String },
+	Version: { versionId: Schema.String },
+})
+
+/** What a modpack version on Modrinth names as its content. */
+class VersionContent extends Query.Service<VersionContent>()('content/VersionContent', {
+	args: { versionId: Schema.String },
+	success: Schema.Array(
+		Schema.Struct({
+			type: ContentType,
+			title: Schema.String,
+			iconUrl: Schema.NullOr(Schema.String),
+			projectId: Schema.NullOr(Schema.String),
+			version: Schema.NullOr(Schema.Struct({ id: Schema.String, number: Schema.String })),
+			fileName: Schema.String,
+		}),
+	),
+	error: ActionFailed,
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ versionId }) =>
+					Effect.gen(function* () {
+						const { dependencies } = yield* modrinth.getVersion(versionId)
+						return yield* Effect.forEach(
+							dependencies,
+							Effect.fnUntraced(function* ({ projectId, versionId, fileName }) {
+								const [project, version] = yield* Effect.all(
+									[
+										projectId == null
+											? Effect.succeed(null)
+											: modrinth.getProject(projectId).pipe(Effect.orElseSucceed(() => null)),
+										versionId == null
+											? Effect.succeed(null)
+											: modrinth.getVersion(versionId).pipe(Effect.orElseSucceed(() => null)),
+									],
+									{ concurrency: 'unbounded' },
+								)
+								const title = project?.title ?? fileName ?? 'Unknown'
+								return {
+									type: ContentType.literals.find((type) => type === project?.projectType) ?? 'mod',
+									title,
+									iconUrl: project?.iconUrl ?? null,
+									projectId: project?.id ?? null,
+									version: version && { id: version.id, number: version.versionNumber },
+									fileName: version?.files[0]?.filename ?? fileName ?? title,
+								}
+							}),
+							{ concurrency: 'unbounded' },
+						)
+					}).pipe(Effect.mapError((error) => new ActionFailed({ reason: error.message }))),
+		),
+	)
+}
+
 const Message = UiSchema.TaggedEnum({
 	Searched: { search: Schema.String },
 	SelectedType: { type: ContentType },
@@ -53,13 +117,12 @@ const ManagedContentModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 const COLUMNS = 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 px-6'
 
-/** The files the instance's modpack brings, by type. The parent sets `open` false on `Closed`. */
+/** The files a modpack brings, by type. The parent sets `open` false on `Closed`. */
 export const ManagedContentModal = Html.component({
 	name: 'ManagedContentModal',
 	props: Schema.Struct({
 		open: Schema.Boolean,
-		where: Where,
-		instanceId: Schema.String,
+		source: Source,
 		title: Schema.String,
 		sourceName: Schema.String,
 		sourceIconUrl: Schema.NullOr(Schema.String),
@@ -71,7 +134,15 @@ export const ManagedContentModal = Html.component({
 	queries: {
 		content: {
 			query: LinkedModpackContent,
-			args: ({ props: { open, where, instanceId } }) => (open ? { where, instanceId } : undefined),
+			args: ({ props: { open, source } }) =>
+				open && source._tag === 'Instance'
+					? { where: source.where, instanceId: source.instanceId }
+					: undefined,
+		},
+		version: {
+			query: VersionContent,
+			args: ({ props: { open, source } }) =>
+				open && source._tag === 'Version' ? { versionId: source.versionId } : undefined,
 		},
 	},
 })
@@ -86,10 +157,13 @@ export const ManagedContentModal = Html.component({
 			const intl = h.reads.intl
 			const t = intl.formatMessage
 			const { props, queries } = h
+			const { source } = props
 			const search =
-				props.where._tag === 'Core'
-					? { i: props.instanceId, core: props.where.coreId }
-					: { i: props.instanceId }
+				source._tag === 'Version'
+					? {}
+					: source.where._tag === 'Core'
+						? { i: source.instanceId, core: source.where.coreId }
+						: { i: source.instanceId }
 			const summarize = ({
 				project,
 				version,
@@ -126,10 +200,35 @@ export const ManagedContentModal = Html.component({
 						: AppRoute.Version.href({ params: { id: project.id, version: version.id }, search }),
 				fileName: item.file_name,
 			})
-			const all = AsyncResult.isSuccess(queries.content)
-				? queries.content.value
-						.map((item) => ({ id: item.id, content: summarize(item) }))
-						.toSorted((a, b) => a.content.title.localeCompare(b.content.title))
+			const summarizeNamed = ({
+				projectId,
+				version,
+				...item
+			}: (typeof VersionContent.success.Type)[number]): SummarizedContent => ({
+				...item,
+				tintBy: projectId ?? item.fileName,
+				projectHref:
+					projectId === null ? undefined : AppRoute.Description.href({ params: { id: projectId } }),
+				uploaded: false,
+				enabled: true,
+				versionNumber: version?.number,
+				versionHref:
+					projectId === null || version === null
+						? undefined
+						: AppRoute.Version.href({ params: { id: projectId, version: version.id } }),
+			})
+			const result: AsyncResult.AsyncResult<
+				ReadonlyArray<{ readonly id: string; readonly content: SummarizedContent }>,
+				unknown
+			> = source._tag === 'Instance'
+				? AsyncResult.map(queries.content, (items) =>
+						items.map((item) => ({ id: item.id, content: summarize(item) })),
+					)
+				: AsyncResult.map(queries.version, (items) =>
+						items.map((item, index) => ({ id: `${index}`, content: summarizeNamed(item) })),
+					)
+			const all = AsyncResult.isSuccess(result)
+				? result.value.toSorted((a, b) => a.content.title.localeCompare(b.content.title))
 				: []
 			const types = ContentType.literals.filter((type) =>
 				all.some(({ content }) => content.type === type),
@@ -187,9 +286,9 @@ export const ManagedContentModal = Html.component({
 									},
 								}),
 							),
-						AsyncResult.isFailure(queries.content)
-							? centered.key('failed').children(causeMessage(queries.content.cause))
-							: AsyncResult.isInitial(queries.content)
+						AsyncResult.isFailure(result)
+							? centered.key('failed').children(causeMessage(result.cause))
+							: AsyncResult.isInitial(result)
 								? centered.key('loading').children(t(messages.loading))
 								: all.length === 0
 									? centered
@@ -265,4 +364,4 @@ export const ManagedContentModal = Html.component({
 			})
 		},
 	})
-	.pipe(Component.provide(LinkedModpackContent.layer))
+	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, VersionContent.layer)))

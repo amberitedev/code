@@ -1287,7 +1287,7 @@ export const ProjectPage = Html.component({
 								AddServerToInstanceModal(h, {
 									key: 'add-server-modal',
 									props: { adding: model.addingServer },
-									onEmit: { Closed: () => Message.ClosedAddServer(), Added: () => undefined },
+									onEmit: { Closed: () => Message.ClosedAddServer() },
 								}),
 								MinecraftRequiredModal(h, {
 									key: 'minecraft-required',

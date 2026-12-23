@@ -1299,10 +1299,7 @@ export const BrowsePage = Html.component({
 					AddServerToInstanceModal(h, {
 						key: 'add-server',
 						props: { adding: model.addingServer },
-						onEmit: {
-							Closed: () => Message.ClosedAddServer(),
-							Added: ({ projectId }) => Message.AddedServer({ projectId }),
-						},
+						onEmit: { Closed: () => Message.ClosedAddServer() },
 					}),
 					MinecraftRequiredModal(h, {
 						key: 'minecraft-required',

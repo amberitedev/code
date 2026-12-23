@@ -402,8 +402,7 @@ export const LinkedModpackCard = Html.component({
 						key: 'view',
 						props: {
 							open: model.viewing,
-							where,
-							instanceId,
+							source: { _tag: 'Instance', where, instanceId },
 							title: intl.formatMessage(messages.modpackContent),
 							sourceName: project.title,
 							sourceIconUrl: project.iconUrl ?? null,

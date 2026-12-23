@@ -36,6 +36,7 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
+import { InstallToPlayCard } from '../../content/components/InstallToPlayCard.ts'
 import { ActionFailed } from '../../playing/commands.ts'
 import { drawnIcon } from '../../playing/components/DrawnIcon.ts'
 import { enableSandbox, offersSandbox } from '../../playing/sandbox.ts'
@@ -267,31 +268,26 @@ export const JoinShareNoDeps = Html.component({
 				),
 				h.div.class('flex flex-col gap-2.5').children(
 					h.span.class('font-semibold text-contrast').children(t(messages.sharedInstance)),
-					h.div.class('flex items-center gap-3 rounded-2xl bg-surface-2 p-3').children(
-						icon === undefined
-							? Avatar(h, {
-									key: 'icon',
-									props: {
-										src: preview.instanceIconUrl ?? preview.iconUrl,
-										alt: preview.name,
-										size: '56px',
-										noShadow: true,
-										padTransparentCorners: true,
-									},
-								})
-							: h.div.class('size-14 shrink-0 overflow-hidden rounded-2xl').children(icon),
-						h.div
-							.class('flex min-w-0 flex-col gap-0.5')
-							.children(
-								h.span.class('truncate font-semibold text-contrast').children(preview.name),
-								h.span
-									.class('truncate text-sm font-medium text-secondary')
-									.children(
-										`${formatLoaderLabel(preview.loader)} ${preview.gameVersion}`,
-										preview.modCount > 0 && ` · ${t(messages.mods, { count: preview.modCount })}`,
-									),
-							),
-					),
+					InstallToPlayCard(h, {
+						icon:
+							icon === undefined
+								? Avatar(h, {
+										key: 'icon',
+										props: {
+											src: preview.instanceIconUrl ?? preview.iconUrl,
+											alt: preview.name,
+											size: '56px',
+											noShadow: true,
+											padTransparentCorners: true,
+										},
+									})
+								: h.div.class('size-14 shrink-0 overflow-hidden rounded-2xl').children(icon),
+						name: preview.name,
+						details: [
+							`${formatLoaderLabel(preview.loader)} ${preview.gameVersion}`,
+							...(preview.modCount > 0 ? [t(messages.mods, { count: preview.modCount })] : []),
+						].join(' · '),
+					}),
 				),
 				warns &&
 					Admonition(h, {
