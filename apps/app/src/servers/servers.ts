@@ -65,7 +65,3 @@ export const answer = <A, B>(done: () => A, failed: (message: string) => B) =>
 		onSuccess: done,
 		onFailure: (cause) => failed(causeMessage(cause)),
 	})
-
-/** "ServerCrashed" as "server crashed". */
-export const actionWords = (tag: string): string =>
-	tag.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()

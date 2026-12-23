@@ -3,6 +3,7 @@ import {
 	BackupsQueue,
 	Health,
 	Server,
+	SortOrder,
 	StorageStatus,
 	TICKET_HEADER,
 } from '@amberite/contracts/core'
@@ -173,9 +174,15 @@ const ActivityArgs = Schema.Struct({
 	serverId: Schema.String,
 	actions: Schema.NullOr(Schema.Array(Schema.String)),
 	users: Schema.NullOr(Schema.Array(Schema.String)),
+	from: Schema.NullOr(Schema.DateTimeUtc),
+	to: Schema.NullOr(Schema.DateTimeUtc),
+	order: SortOrder,
 })
 
-/** What people did on a server, newest first, 50 at a time. `actions` and `users` narrow it; null means all. */
+/** The most entries a Core answers with at once. */
+const ACTIVITY_PAGE = 100
+
+/** What people did on a server, by time, a page at a time. The rest narrow it; null means all. */
 export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 	'servers/ServerActivity',
 	{
@@ -200,11 +207,11 @@ export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 							serverId: args.serverId,
 							users: args.users,
 							actions: args.actions,
-							limit: null,
+							limit: ACTIVITY_PAGE,
 							offset: Option.getOrNull(offset),
-							order: null,
-							from: null,
-							to: null,
+							order: args.order,
+							from: args.from,
+							to: args.to,
 						}),
 					),
 				).pipe(Effect.mapError(lost)),
