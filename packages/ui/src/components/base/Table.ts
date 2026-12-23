@@ -5,6 +5,7 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import { TransitionGroup } from '../../transition.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { Checkbox } from './Checkbox.ts'
 
 export type TableColumnAlign = 'left' | 'center' | 'right'
@@ -380,7 +381,14 @@ export const Table = <
 															(isSorted || reservesSortIcon) && '-mr-1',
 														)
 														.children(
-															h.span.class('min-w-0 truncate').children(column.label ?? ''),
+															Tooltip(h, {
+																key: `label:${column.key}`,
+																text: column.label,
+																truncated: true,
+																trigger: h.a
+																	.class('min-w-0 truncate text-inherit no-underline')
+																	.children(column.label ?? ''),
+															}),
 															column.enableSorting &&
 																isSorted &&
 																(sortDirection === 'asc'

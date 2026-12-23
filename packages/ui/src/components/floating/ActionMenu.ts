@@ -2,7 +2,8 @@ import './ActionMenu.css'
 
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
-import type { View } from 'effect/ui'
+import * as Effect from 'effect/Effect'
+import { Component, Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
@@ -16,12 +17,37 @@ export const menuPopupClass =
 export const menuItemClass =
 	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50'
 
+/**
+ * Mounted on a list: Shift+Enter in an element with `data-shift-enter-menu` opens the menu that
+ * element has with `context`, as the context menu key does. A link would open a window instead.
+ */
+export const OpenMenusOnShiftEnter = Mount.make('OpenMenusOnShiftEnter', {}, (list: HTMLElement) =>
+	Effect.acquireUseRelease(
+		Effect.sync(() => {
+			const open = (event: KeyboardEvent) => {
+				if (event.key !== 'Enter' || !event.shiftKey || !(event.target instanceof Element)) return
+				const owner = event.target.closest('[data-shift-enter-menu]')
+				if (owner === null) return
+				event.preventDefault()
+				event.stopPropagation()
+				owner.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }))
+			}
+			list.addEventListener('keydown', open)
+			return () => list.removeEventListener('keydown', open)
+		}),
+		() => Effect.never,
+		(stop) => Effect.sync(stop),
+	).pipe(Effect.as(Component.noop)),
+)
+
 export interface ActionMenuOption<M> {
 	readonly id: string
 	readonly label: string
 	readonly icon?: Icon | undefined
 	/** Drawn in red, for removing and blocking. */
 	readonly danger?: boolean | undefined
+	/** Drawn in orange, for giving something up that can be had again. */
+	readonly warning?: boolean | undefined
 	/** Drawn in the brand color, for the main action, such as Play. */
 	readonly brand?: boolean | undefined
 	/** A link to follow, in place of a message. */
@@ -207,6 +233,8 @@ const optionsMenu = <M, R>(
 const toneClass = (option: ActionMenuOption<unknown>) =>
 	option.danger === true
 		? 'text-red [&>svg]:text-red'
-		: option.brand === true
-			? 'text-brand [&>svg]:text-brand'
-			: 'text-contrast [&>svg]:text-primary'
+		: option.warning === true
+			? 'text-orange [&>svg]:text-orange'
+			: option.brand === true
+				? 'text-brand [&>svg]:text-brand'
+				: 'text-contrast [&>svg]:text-primary'
