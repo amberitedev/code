@@ -5,6 +5,7 @@ import { UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Select } from 'effect/ui/kit'
 
+import { type Icon, IconSchema } from '../../icons/Icon.ts'
 import { ButtonFrame } from './buttons/ButtonFrame.ts'
 
 const Message = UiSchema.TaggedEnum({
@@ -16,10 +17,16 @@ const Message = UiSchema.TaggedEnum({
 const Events = UiSchema.TaggedEnum({ Selected: { value: Schema.String } })
 
 // The kit's Select keeping its own `open`, so a caller adds a select without a Model field for it.
-const OwnedSelect = Html.component({
+export const OwnedSelect = Html.component({
 	name: 'Combobox',
 	props: Schema.Struct({
-		options: Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+		options: Schema.Array(
+			Schema.Struct({
+				value: Schema.String,
+				label: Schema.String,
+				icon: Schema.optional(IconSchema),
+			}),
+		),
 		value: Schema.String,
 		label: Schema.optional(Schema.String),
 		size: Schema.optional(Schema.Literals(['md', 'lg'])),
@@ -44,7 +51,7 @@ const OwnedSelect = Html.component({
 		return Select(h, {
 			props: {
 				open,
-				items: options,
+				items: options.map((option) => ({ value: option.value, label: option.label })),
 				value,
 				modal: false,
 				alignItemWithTrigger: false,
@@ -111,16 +118,25 @@ const OwnedSelect = Html.component({
 																: 'bg-surface-4 text-contrast hover:brightness-115 data-[highlighted]:brightness-115',
 														)
 														.children(
-															select
-																.itemText(
-																	h.div.class(
-																		'leading-tight',
-																		selected
-																			? 'font-semibold text-contrast'
-																			: 'font-medium text-primary',
-																	),
-																)
-																.children(option.label),
+															h.div
+																.class('flex min-w-0 items-center gap-2')
+																.children(
+																	option.icon !== undefined &&
+																		option
+																			.icon(h)
+																			.attr('aria-hidden', 'true')
+																			.class('size-5 shrink-0 text-primary'),
+																	select
+																		.itemText(
+																			h.div.class(
+																				'leading-tight',
+																				selected
+																					? 'font-semibold text-contrast'
+																					: 'font-medium text-primary',
+																			),
+																		)
+																		.children(option.label),
+																),
 															selected &&
 																CheckIcon(h)
 																	.attr('aria-hidden', 'true')
@@ -155,7 +171,11 @@ export const Combobox = <M, V extends string | number>(
 		maxHeight,
 	}: {
 		readonly key: string
-		readonly options: ReadonlyArray<{ readonly value: V; readonly label: string }>
+		readonly options: ReadonlyArray<{
+			readonly value: V
+			readonly label: string
+			readonly icon?: Icon | undefined
+		}>
 		readonly value: V
 		readonly onSelect: (value: V) => M
 		/** Drawn before the picked option's label, such as an icon or "Sort by:". */
@@ -174,7 +194,7 @@ export const Combobox = <M, V extends string | number>(
 	OwnedSelect(h, {
 		key,
 		props: {
-			options: options.map((option) => ({ value: String(option.value), label: option.label })),
+			options: options.map(({ value, label, icon }) => ({ value: String(value), label, icon })),
 			value: String(value),
 			label,
 			size,

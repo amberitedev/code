@@ -32,7 +32,7 @@ const MAX_IMAGE_DIMENSION = 4096
 const Loaded = Schema.Literals(['ready', 'tooLarge', 'failed'])
 
 /** Draws the blob in the image, and tells how that went. */
-export const ShowBlob = Mount.makeStream(
+const ShowBlob = Mount.makeStream(
 	'ShowBlob',
 	{ args: { blob: Schema.instanceOf(Blob) } },
 	(image: HTMLImageElement, { blob }) =>

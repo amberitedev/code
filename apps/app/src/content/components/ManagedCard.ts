@@ -2,8 +2,10 @@ import type { ContentItem } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
@@ -15,6 +17,7 @@ import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
+import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
 import * as DateTime from 'effect/DateTime'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type { Html } from 'effect/ui/html'
@@ -23,6 +26,7 @@ import { ContentType } from '../content.ts'
 import { MenuItem } from './ContentRow.ts'
 
 const messages = defineMessages({
+	settings: { id: 'content.managed-card.settings', defaultMessage: 'Installation settings' },
 	viewContent: { id: 'content.managed-card.view-content', defaultMessage: 'View content' },
 	moreActions: { id: 'content.managed-card.more-actions', defaultMessage: 'More actions' },
 	providedBy: { id: 'content.managed-card.provided-by', defaultMessage: 'Provided by' },
@@ -118,6 +122,7 @@ export const ManagedCard = <M>(
 		installing = false,
 		disabled = false,
 		onView,
+		onSettings,
 		action,
 		menu = [],
 	}: {
@@ -136,6 +141,8 @@ export const ManagedCard = <M>(
 		readonly installing?: boolean | undefined
 		readonly disabled?: boolean | undefined
 		readonly onView: M
+		/** Opens the page of its settings that changes what provides the content. */
+		readonly onSettings?: M | undefined
 		readonly action?:
 			| {
 					readonly label: string
@@ -199,6 +206,19 @@ export const ManagedCard = <M>(
 							.class('grow')
 							.on('click', onView)
 							.children(EyeIcon(h).attr('aria-hidden', 'true'), t(messages.viewContent)),
+						onSettings !== undefined &&
+							Tooltip(h, {
+								key: 'settings',
+								text: t(messages.settings),
+								trigger: IconButton(h, {
+									label: t(messages.settings),
+									type: 'outlined',
+									size: 'lg',
+									disabled,
+								})
+									.on('click', onSettings)
+									.children(WrenchIcon(h)),
+							}),
 						menu.length > 0 &&
 							FloatingMenu(h, {
 								key: 'more',

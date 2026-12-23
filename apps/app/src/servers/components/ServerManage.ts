@@ -38,9 +38,11 @@ import { Backups } from './Backups.ts'
 import { ConfigPushPrompt } from './ConfigPushPrompt.ts'
 import { ServerBanners } from './ServerBanners.ts'
 import { ServerHeader } from './ServerHeader.ts'
+import { ServerOnboarding } from './ServerOnboarding.ts'
 import { hasPackCard, ServerPackCard } from './ServerPackCard.ts'
 import { ServerPlay } from './ServerPlay.ts'
-import { ServerSettingsModal } from './ServerSettingsModal.ts'
+import { ServerSettingsModal, ServerSettingsTab } from './ServerSettingsModal.ts'
+import { ServerSetupModal } from './ServerSetupModal.ts'
 import { ServerStats } from './ServerStats.ts'
 
 export const ServerTab = Schema.Literals([
@@ -54,11 +56,11 @@ export const ServerTab = Schema.Literals([
 ])
 export type ServerTab = typeof ServerTab.Type
 
-const SettingsTab = Schema.Literals(['general', 'backups'])
-
 const Message = UiSchema.TaggedEnum({
-	OpenedSettings: { tab: SettingsTab },
+	OpenedSettings: { tab: ServerSettingsTab },
 	ClosedSettings: {},
+	ClickedSetUp: {},
+	ClosedSetup: {},
 	WroteFile: { path: Schema.String },
 	AnsweredPush: {},
 	ClickedRetry: {},
@@ -299,7 +301,8 @@ export const ServerManage = Html.component({
 	}),
 	model: Schema.Struct({
 		/** The tab the settings window opens on. It stays while the window closes. */
-		settings: Schema.Struct({ open: Schema.Boolean, tab: SettingsTab }),
+		settings: Schema.Struct({ open: Schema.Boolean, tab: ServerSettingsTab }),
+		settingUp: Schema.Boolean,
 		/** A file just saved in the Files tab, until the user says whether players get it. */
 		wrote: Schema.NullOr(Schema.String),
 	}),
@@ -327,10 +330,12 @@ export const ServerManage = Html.component({
 	},
 })
 	.make({
-		init: () => ({ settings: { open: false, tab: 'general' }, wrote: null }),
+		init: () => ({ settings: { open: false, tab: 'general' }, settingUp: false, wrote: null }),
 		update: {
 			OpenedSettings: ($, { tab }) => $.evolve({ settings: { open: true, tab } }),
 			ClosedSettings: ($) => $.evolve({ settings: { ...$.model.settings, open: false } }),
+			ClickedSetUp: ($) => $.evolve({ settingUp: true }),
+			ClosedSetup: ($) => $.evolve({ settingUp: false }),
 			WroteFile: ($, { path }) => $.evolve({ wrote: path }),
 			AnsweredPush: ($) => $.evolve({ wrote: null }),
 			ClickedRetry: ($) => $.run(RetryServers.make({})),
@@ -371,6 +376,7 @@ export const ServerManage = Html.component({
 						)
 			const unchangeable = server.installing ? t(messages.installing) : busy
 			const up = isUp(server.power)
+			const settingUp = server.needsSetup && !server.installing
 			const tab = h.props.tab
 			const coreName = h.props.cores.find((core) => core.id === coreId)?.name ?? ''
 			const where = { _tag: 'Core' as const, coreId, name: coreName }
@@ -405,127 +411,149 @@ export const ServerManage = Html.component({
 							onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'general' }) },
 						}),
 					),
-					h.div.class('-mb-3', fill && 'shrink-0').children(
-						NavTabs(h, {
-							key: 'tabs',
-							props: {
-								links: tabs(t, h.props.serverId, history !== null),
-								replace: true,
-								pageNav: true,
-								// A type's own address is still the Content tab.
-								...(tab === 'content'
-									? {
-											route: AppRoute.ServerManageContent.href({
-												params: { id: h.props.serverId },
-											}),
-										}
-									: {}),
-							},
-						}),
-					),
-					h.div.class('flex w-full flex-1 flex-col gap-4').children(
-						!live &&
-							h.div
-								.attr('role', 'status')
-								.class(
-									'flex w-full flex-row items-center gap-4 rounded-2xl bg-bg-orange p-4 text-sm text-contrast',
-								)
-								.children(t(messages.reconnecting)),
-						ServerBanners(h, {
-							key: `banners-${server.serverId}`,
-							props: { coreId, server, isOwner },
-						}),
-						tab === 'overview' &&
-							h.div.class('relative flex flex-1 flex-col gap-4').children(
-								ServerStats(h, { key: `stats-${server.serverId}`, props: { server } }),
-								h.div.class('flex flex-1 flex-col gap-2').children(
-									h.span
-										.class('shrink-0 text-2xl font-semibold text-contrast')
-										.children(t(messages.console)),
-									InstanceLogs(h, {
-										key: `console-${server.serverId}`,
-										props: {
-											instanceId: server.serverId,
-											server: { coreId, running: server.power === 'running' },
-										},
-									}),
-								),
-							),
-						tab === 'play' && [
-							ServerPlay(h, {
-								key: `play-${server.serverId}`,
+					settingUp &&
+						h.div.class(fill ? 'my-auto' : 'mt-16').children(
+							ServerOnboarding(h, {
+								intl: h.reads.intl,
+								isOwner,
+								onSetUp: Message.ClickedSetUp(),
+							}),
+						),
+					!settingUp &&
+						h.div.class('-mb-3', fill && 'shrink-0').children(
+							NavTabs(h, {
+								key: 'tabs',
+								props: {
+									links: tabs(t, h.props.serverId, history !== null),
+									replace: true,
+									pageNav: true,
+									// A type's own address is still the Content tab.
+									...(tab === 'content'
+										? {
+												route: AppRoute.ServerManageContent.href({
+													params: { id: h.props.serverId },
+												}),
+											}
+										: {}),
+								},
+							}),
+						),
+					!settingUp &&
+						h.div.class('flex w-full flex-1 flex-col gap-4').children(
+							!live &&
+								h.div
+									.attr('role', 'status')
+									.class(
+										'flex w-full flex-row items-center gap-4 rounded-2xl bg-bg-orange p-4 text-sm text-contrast',
+									)
+									.children(t(messages.reconnecting)),
+							ServerBanners(h, {
+								key: `banners-${server.serverId}`,
 								props: { coreId, server, isOwner },
 							}),
-							reach(h, coreId, server, h.isRunning(CheckServerReach)),
-						],
-						tab === 'backups' &&
-							Backups(h, {
-								key: `backups-${server.serverId}`,
-								props: {
-									coreId,
-									serverId: server.serverId,
-									name: server.name,
-									running: up,
-									installing: server.installing,
-								},
-								onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'backups' }) },
-							}),
-						tab === 'access' &&
-							Activity(h, {
-								key: `activity-${server.serverId}`,
-								props: { coreId, serverId: server.serverId },
-							}),
-						tab === 'history' &&
-							history !== null &&
-							ShareHistory(h, {
-								key: `history-${server.serverId}`,
-								props: {
-									where: history.where === 'Local' ? { _tag: 'Local' } : where,
-									instanceId: history.instanceId,
-								},
-							}),
-						tab === 'content' &&
-							hasPackCard(server) &&
-							ServerPackCard(h, {
-								key: `pack-${server.serverId}`,
-								props: {
-									coreId,
-									server,
-									isOwner,
-									...(unchangeable === null ? {} : { busy: unchangeable }),
-								},
-							}),
-						tab === 'content' &&
-							ContentList(h, {
-								key: `content-${server.serverId}`,
-								props: {
-									where,
-									instanceId: server.serverId,
-									...(h.props.projectType === undefined
-										? {}
-										: { projectType: h.props.projectType }),
-									provided: hasPackCard(server),
-									...(unchangeable === null ? {} : { busy: unchangeable }),
-								},
-							}),
-						tab === 'files' && [
-							FileList(h, {
-								key: `files-${server.serverId}`,
-								props: {
-									where,
-									instanceId: server.serverId,
-									...h.props.files,
-									...(unchangeable === null ? {} : { busy: unchangeable }),
-								},
-								onEmit: { Wrote: ({ path }) => Message.WroteFile({ path }) },
-							}),
-							ConfigPushPrompt(h, {
-								key: `config-push-${server.serverId}`,
-								props: { coreId, server, isOwner, wrote: model.wrote },
-								onEmit: { Closed: () => Message.AnsweredPush() },
-							}),
-						],
-					),
+							tab === 'overview' &&
+								h.div.class('relative flex flex-1 flex-col gap-4').children(
+									ServerStats(h, { key: `stats-${server.serverId}`, props: { server } }),
+									h.div.class('flex flex-1 flex-col gap-2').children(
+										h.span
+											.class('shrink-0 text-2xl font-semibold text-contrast')
+											.children(t(messages.console)),
+										InstanceLogs(h, {
+											key: `console-${server.serverId}`,
+											props: {
+												instanceId: server.serverId,
+												server: { coreId, running: server.power === 'running' },
+											},
+										}),
+									),
+								),
+							tab === 'play' && [
+								ServerPlay(h, {
+									key: `play-${server.serverId}`,
+									props: { coreId, server, isOwner },
+								}),
+								reach(h, coreId, server, h.isRunning(CheckServerReach)),
+							],
+							tab === 'backups' &&
+								Backups(h, {
+									key: `backups-${server.serverId}`,
+									props: {
+										coreId,
+										serverId: server.serverId,
+										name: server.name,
+										running: up,
+										installing: server.installing,
+									},
+									onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'backups' }) },
+								}),
+							tab === 'access' &&
+								Activity(h, {
+									key: `activity-${server.serverId}`,
+									props: { coreId, serverId: server.serverId },
+								}),
+							tab === 'history' &&
+								history !== null &&
+								ShareHistory(h, {
+									key: `history-${server.serverId}`,
+									props: {
+										where: history.where === 'Local' ? { _tag: 'Local' } : where,
+										instanceId: history.instanceId,
+									},
+								}),
+							tab === 'content' &&
+								hasPackCard(server) &&
+								ServerPackCard(h, {
+									key: `pack-${server.serverId}`,
+									props: {
+										coreId,
+										server,
+										isOwner,
+										...(unchangeable === null ? {} : { busy: unchangeable }),
+									},
+									onEmit: {
+										OpenedInstallation: () => Message.OpenedSettings({ tab: 'installation' }),
+									},
+								}),
+							tab === 'content' &&
+								ContentList(h, {
+									key: `content-${server.serverId}`,
+									props: {
+										where,
+										instanceId: server.serverId,
+										...(h.props.projectType === undefined
+											? {}
+											: { projectType: h.props.projectType }),
+										provided: hasPackCard(server),
+										installationSettings: true,
+										...(unchangeable === null ? {} : { busy: unchangeable }),
+									},
+									onEmit: {
+										OpenedInstallation: () => Message.OpenedSettings({ tab: 'installation' }),
+									},
+								}),
+							tab === 'files' && [
+								FileList(h, {
+									key: `files-${server.serverId}`,
+									props: {
+										where,
+										instanceId: server.serverId,
+										...h.props.files,
+										...(unchangeable === null ? {} : { busy: unchangeable }),
+									},
+									onEmit: { Wrote: ({ path }) => Message.WroteFile({ path }) },
+								}),
+								ConfigPushPrompt(h, {
+									key: `config-push-${server.serverId}`,
+									props: { coreId, server, isOwner, wrote: model.wrote },
+									onEmit: { Closed: () => Message.AnsweredPush() },
+								}),
+							],
+						),
+					ServerSetupModal(h, {
+						key: 'setup',
+						props: { open: model.settingUp, coreId, coreName, server },
+						onEmit: { Done: () => undefined, Closed: () => Message.ClosedSetup() },
+					}),
 					ServerSettingsModal(h, {
 						key: 'settings',
 						props: { ...model.settings, coreId, coreName, server },

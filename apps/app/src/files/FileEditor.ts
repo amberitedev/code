@@ -107,7 +107,7 @@ export const searchFile = (
 }
 
 /** The search opens with the caret in its field. */
-export const FocusField = Mount.make('FocusFileSearch', {}, (field: HTMLElement) =>
+const FocusField = Mount.make('FocusFileSearch', {}, (field: HTMLElement) =>
 	Effect.sync(() => {
 		field.querySelector('input')?.focus()
 		return Component.noop

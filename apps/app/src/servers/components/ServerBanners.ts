@@ -206,7 +206,7 @@ type Operation = {
 }
 
 /** What is queued or runs, then what ended last on each backup and nobody dismissed. */
-export const backupOperations = ({
+const backupOperations = ({
 	activeOperations,
 	backups,
 }: Pick<BackupsQueue, 'activeOperations' | 'backups'>): ReadonlyArray<Operation> => {

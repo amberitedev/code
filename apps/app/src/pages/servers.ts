@@ -58,7 +58,7 @@ export const ServersPage = Html.component({
 		head: () => [Head.title('Servers')],
 		view: (h, model) => {
 			const cores = AsyncResult.getOrElse(h.queries.cores, () => null) ?? []
-			const listed = cores.map(({ id, name }) => ({ id, name }))
+			const listed = cores.map(({ id, name, address }) => ({ id, name, address }))
 			const centered = 'flex min-h-[60vh] grow items-center justify-center'
 			return PageLayout(h, {
 				main: h.div.class('relative mx-auto flex h-full w-full flex-col p-6').children(

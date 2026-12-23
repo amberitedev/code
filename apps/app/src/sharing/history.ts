@@ -1,5 +1,73 @@
-import type { SharedInstanceUpdateDiff } from '@amberite/contracts/engine'
+import type { ServerOnCore } from '@amberite/client-runtime/instanceList'
+import type { Where } from '@amberite/client-runtime/instances'
+import type { Instance, SharedInstanceUpdateDiff } from '@amberite/contracts/engine'
 import type { AvatarGroupItem } from '@amberite/ui/components/base/AvatarGroup'
+
+/** Where a share's versions are, and whether they can be restored and deleted from here. */
+export interface HistorySource {
+	readonly where: Where
+	readonly instanceId: string
+	readonly editable: boolean
+	/** An install holds what a restore would change. */
+	readonly installing: boolean
+}
+
+/** The server's own share that a Play instance follows. Null for any other instance. */
+export const playShareId = (instance: Instance | null | undefined) =>
+	instance?.sharedInstance?.role === 'member' && instance.sharedInstance.serverManagerName !== null
+		? instance.sharedInstance.id
+		: null
+
+/**
+ * An instance's history: what its owner pushed from this computer. A Play instance has its
+ * server's, read-only, when the user's own Cores (`servers`) hold that server. Any other has none.
+ */
+export const instanceHistory = (
+	instance: Instance | null | undefined,
+	servers: ReadonlyArray<ServerOnCore>,
+): HistorySource | null => {
+	if (instance?.sharedInstance?.role === 'owner')
+		return {
+			where: { _tag: 'Local' },
+			instanceId: instance.id,
+			editable: true,
+			installing: instance.installStage !== 'installed',
+		}
+	const share = playShareId(instance)
+	// A server that follows an instance reports the instance's share, which is not its own.
+	const found =
+		share !== null &&
+		servers.find(
+			({ server }) => server.linkedInstance === null && server.sharedInstanceId === share,
+		)
+	return found
+		? {
+				where: { _tag: 'Core', coreId: found.coreId, name: found.coreName },
+				instanceId: found.server.serverId,
+				editable: false,
+				installing: false,
+			}
+		: null
+}
+
+/**
+ * A server's history: its own share's, on its Core. One that follows an instance shows what this
+ * computer pushed from the instance, read-only, as restoring and pushing happen there.
+ */
+export const serverHistory = ({ coreId, coreName, server }: ServerOnCore): HistorySource =>
+	server.linkedInstance === null
+		? {
+				where: { _tag: 'Core', coreId, name: coreName },
+				instanceId: server.serverId,
+				editable: true,
+				installing: server.installing,
+			}
+		: {
+				where: { _tag: 'Local' },
+				instanceId: server.linkedInstance.id,
+				editable: false,
+				installing: false,
+			}
 
 export interface ChangedItem extends AvatarGroupItem {
 	/** The version it moved to, the one it left, or both for an update. */

@@ -60,7 +60,6 @@ export const ContentTable = (
 	const paths = readOnly ? [] : list.shown.map(({ row }) => row.path)
 	const allSelected = paths.length > 0 && paths.every((path) => selected.includes(path))
 	const someSelected = !allSelected && paths.some((path) => selected.includes(path))
-	const dragged = list.shown.filter(({ row }) => selected.includes(row.path))
 	const columnHeader = (label: string) =>
 		h.span.attr('role', 'columnheader').class('font-semibold text-secondary').children(label)
 
@@ -124,6 +123,7 @@ export const ContentTable = (
 					onEmit: {
 						Toggled: () => ContentMessage.ToggledSection({ id }),
 						Renamed: ({ name }) => ContentMessage.RenamedGroup({ groupId: id, name }),
+						RefusedName: () => undefined,
 						Renaming: () => ContentMessage.StartedRename({ groupId: id }),
 						MovedUp: () => ContentMessage.ShiftedGroup({ groupId: id, by: -1 }),
 						MovedDown: () => ContentMessage.ShiftedGroup({ groupId: id, by: 1 }),
@@ -235,26 +235,29 @@ export const ContentTable = (
 													),
 											),
 									),
-									draggable &&
-										dragged[0] !== undefined &&
-										dragged.length > 1 &&
-										rows.preview(h.div.key('preview')).children(
+									rows.preview(h.div.key('preview')).children(
+										rows.held !== null &&
 											DragPreviewStack(h, {
-												count: dragged.length,
-												content: h.div
-													.class(
-														'relative grid w-[34rem] max-w-[calc(100vw-2rem)] grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 rounded-2xl border border-solid border-surface-5 bg-surface-2 px-3 py-3 opacity-95 shadow-lg',
-													)
-													.children(
-														ContentSummary(h, {
-															key: 'dragged',
-															intl,
-															content: summarize(dragged[0]),
-														}),
-														ContentVersion(h, summarize(dragged[0])),
-													),
+												held: rows.held,
+												count: rows.dragging.length,
+												sourceWidth: false,
+												duration: 350,
+												fadeLead: 150,
+												draw: (path) => {
+													const entry = list.shown.find(({ row }) => row.path === path)
+													if (entry === undefined) return undefined
+													const content = summarize(entry)
+													return h.div
+														.class(
+															'relative grid w-[34rem] max-w-[calc(100vw-2rem)] grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 rounded-2xl border border-solid border-surface-5 bg-surface-2 px-3 py-3 opacity-95 shadow-lg',
+														)
+														.children(
+															ContentSummary(h, { key: `dragged:${path}`, intl, content }),
+															ContentVersion(h, content),
+														)
+												},
 											}),
-										),
+									),
 								),
 						}),
 			)

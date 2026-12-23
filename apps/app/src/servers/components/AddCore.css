@@ -1,0 +1,33 @@
+.core-code-refused {
+	animation: core-code-shake 300ms ease-in-out;
+}
+
+.core-code-refused input {
+	animation: core-code-refused 600ms ease-in-out;
+}
+
+@keyframes core-code-shake {
+	0%,
+	100% {
+		transform: translateX(0);
+	}
+	33% {
+		transform: translateX(-0.25rem);
+	}
+	66% {
+		transform: translateX(0.25rem);
+	}
+}
+
+@keyframes core-code-refused {
+	0%,
+	42%,
+	100% {
+		border-color: var(--color-red);
+		box-shadow: 0 0 0 4px var(--color-red);
+		opacity: 1;
+	}
+	21% {
+		opacity: 0.45;
+	}
+}

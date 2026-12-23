@@ -42,6 +42,7 @@ export const ContentMessage = UiSchema.TaggedEnum({
 	ClearedSelection: {},
 	ClickedCopyLink: { url: Schema.String },
 	ClickedRefresh: {},
+	ClickedInstallation: {},
 	ClickedUpdateAll: { items: Schema.Array(UpdateItem) },
 	ClosedUpdateAll: {},
 	ClickedSwitchVersion: { target: SwitchTarget },

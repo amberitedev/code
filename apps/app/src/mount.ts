@@ -6,6 +6,7 @@ import { BrowserHost, BrowserRouter } from 'effect/ui/html'
 import { App } from './app.ts'
 import { Platform } from './platform.ts'
 import { AppRoute } from './routes.ts'
+import { crashOf, CrashScreen } from './shell/CrashScreen.ts'
 import { storedTheme } from './shell/theme.ts'
 
 /** Mounts the App on the page with `clients`, the services every feature shares. */
@@ -19,6 +20,12 @@ export const mountApp = <A, E, R>(clients: Layer.Layer<A, E, R>) =>
 				windowControls: '__TAURI_INTERNALS__' in globalThis && !navigator.userAgent.includes('Mac'),
 			})),
 			document.getElementById('app')!,
+			{
+				fallback: (failure, h) =>
+					CrashScreen(h, {
+						props: { ...crashOf(failure), route: location.pathname, canRetry: false },
+					}),
+			},
 		),
 	).pipe(
 		Layer.provide(clients),

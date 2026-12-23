@@ -59,6 +59,8 @@ export const BreadcrumbMarquee = Mount.make('BreadcrumbMarquee', {}, (outer: HTM
 				outer.style.setProperty('--scroll-distance', `-${overflow + 12}px`)
 			} else {
 				delete outer.dataset.overflowing
+				delete outer.dataset.scrolling
+				stopping = false
 				outer.style.removeProperty('--scroll-distance')
 			}
 		}

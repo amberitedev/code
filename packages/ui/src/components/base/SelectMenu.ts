@@ -10,6 +10,7 @@ import { Menu, MenuItem } from 'effect/ui/kit'
 import { AnimateWidth } from '../../composables/animated-size.ts'
 import type { Icon } from '../../icons/Icon.ts'
 import { menuItemClass, menuPopupClass, menuPositionerClass } from '../floating/ActionMenu.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { Button } from './buttons/Button.ts'
 import { tabFrameClass, tabFrameSliderClass, tabFrameTabClass } from './TabFrame.ts'
 
@@ -74,6 +75,8 @@ export interface SelectMenuOptions<M, V extends string> {
 	/** Names the button and the menu for a screen reader, such as "Sort: Name, A-Z". */
 	readonly label: string
 	readonly icon: Icon
+	/** Shown while the button is hovered. */
+	readonly tooltip?: string | undefined
 	readonly options: ReadonlyArray<SelectMenuOption<V>>
 	readonly value: V
 	readonly onSelect: (value: V) => M
@@ -110,6 +113,7 @@ export const SelectMenu = <M, V extends string, T extends string = never>(
 		key,
 		label,
 		icon,
+		tooltip,
 		options,
 		value,
 		onSelect,
@@ -150,18 +154,21 @@ export const SelectMenu = <M, V extends string, T extends string = never>(
 		},
 		view: (menu) =>
 			h.span.class('contents').children(
-				menu
-					.trigger({
-						element: Button(h, { size: 'lg' })
-							.attr('aria-label', label)
-							.class('overflow-hidden')
-							.onMount(AnimateWidth({})),
-					})
-					.children(
-						icon(h).attr('aria-hidden', 'true'),
-						options.find((option) => option.value === value)?.label ?? '',
-						ChevronsUpDownIcon(h).attr('aria-hidden', 'true'),
-					),
+				Tooltip(h, {
+					text: tooltip,
+					trigger: menu
+						.trigger({
+							element: Button(h, { size: 'lg' })
+								.attr('aria-label', label)
+								.class('overflow-hidden')
+								.onMount(AnimateWidth({})),
+						})
+						.children(
+							icon(h).attr('aria-hidden', 'true'),
+							options.find((option) => option.value === value)?.label ?? '',
+							ChevronsUpDownIcon(h).attr('aria-hidden', 'true'),
+						),
+				}),
 				menu.mounted &&
 					menu.positioner(h.div.class(menuPositionerClass)).children(
 						menu

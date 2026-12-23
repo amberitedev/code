@@ -47,7 +47,7 @@ const messages = defineMessages({
 })
 
 /** Whether a server's share can carry the file at `path`. */
-export const isShareableConfig = (path: string) => {
+const isShareableConfig = (path: string) => {
 	const [folder, ...entries] = path.split('/').filter((part) => part !== '')
 	const name = entries.at(-1)
 	return (

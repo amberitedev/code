@@ -62,6 +62,7 @@ const preview = {
 	gameVersion: '1.21.1',
 	iconUrl: null,
 	modCount: 3,
+	contentVersionIds: [],
 	externalFiles: [],
 	managerId: null,
 	serverManagerName: null,

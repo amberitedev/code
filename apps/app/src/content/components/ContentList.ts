@@ -29,7 +29,7 @@ import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
@@ -245,6 +245,11 @@ const updatesOf = (entries: ReadonlyArray<ContentEntry>, names: Names) =>
 				],
 	)
 
+const ContentListEvents = UiSchema.TaggedEnum({
+	/** The user asked for the page's installation settings. */
+	OpenedInstallation: {},
+})
+
 /**
  * An instance's content tab, wherever the instance lives: its linked modpack, then the files
  * outside it on a tab per type, with search, filters, groups, selection and the changes each file
@@ -258,11 +263,14 @@ export const ContentListNoDeps = Html.component({
 		projectType: Schema.optional(Schema.String),
 		/** The page says above the list what provides part of the content. */
 		provided: Schema.optional(Schema.Boolean),
+		/** Whether the page opens the installation settings on `OpenedInstallation`. */
+		installationSettings: Schema.optional(Schema.Boolean),
 		/** Why nothing can change now, for a reason the page already shows. */
 		busy: Schema.optional(Schema.String),
 	}),
 	model: ContentListModel,
 	message: ContentMessage,
+	events: ContentListEvents,
 	reads: { intl: I18n },
 	queries: {
 		instance: {
@@ -312,6 +320,17 @@ export const ContentListNoDeps = Html.component({
 				].map((id) => ({ id })),
 		},
 	},
+	// Leaving ends a running change, so nothing would tell this page that it finished.
+	restore: (model) => ({
+		...model,
+		busy: [],
+		bulk: null,
+		groupPending: null,
+		updatingAll: false,
+		switching: null,
+		removing: { ...model.removing, open: false },
+		deletingGroup: { ...model.deletingGroup, open: false },
+	}),
 	// Bound so a run they start outlives a re-render that moves them, such as the lock appearing.
 	children: ($) => {
 		const { where, instanceId } = $.props
@@ -326,14 +345,27 @@ export const ContentListNoDeps = Html.component({
 		return {
 			linkedCard:
 				linked !== null &&
-				Component.child(LinkedModpackCard, { props: { where, instanceId, linked, readOnly } }),
+				Component.child(LinkedModpackCard, {
+					props: {
+						where,
+						instanceId,
+						name: AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value.name : '',
+						linked,
+						readOnly,
+						settings: $.props.installationSettings === true,
+					},
+					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
+				}),
 			updateAll: Component.child(UpdateAllModal, {
 				props: { open: $.model.updatingAll, where, instanceId, items: $.model.updateItems },
 				onEmit: { Closed: () => ContentMessage.ClosedUpdateAll() },
 			}),
 			switchVersion: Component.child(SwitchVersionModal, {
 				props: { where, instanceId, target: $.model.switching },
-				onEmit: { Closed: () => ContentMessage.ClosedSwitchVersion() },
+				onEmit: {
+					Closed: () => ContentMessage.ClosedSwitchVersion(),
+					PickedPack: () => undefined,
+				},
 			}),
 		}
 	},
@@ -456,6 +488,7 @@ export const ContentListNoDeps = Html.component({
 		SelectedAll: ($, { paths }) => $.evolve({ selected: paths }),
 		ClearedSelection: ($) => $.evolve({ selected: [] }),
 		ClickedCopyLink: ($, { url }) => $.run(CopyLink.make({ url })),
+		ClickedInstallation: ($) => $.emit(ContentListEvents.OpenedInstallation()),
 		ClickedRefresh: ($) => $.evolve({ retained: [] }).run(RefreshUpdates.make(at($.props))),
 		ClickedUpdateAll: ($, { items }) => $.evolve({ updatingAll: true, updateItems: items }),
 		ClosedUpdateAll: ($) => $.evolve({ updatingAll: false }),

@@ -1,5 +1,6 @@
 import { Where } from '@amberite/client-runtime/instances'
 import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
+import { ShareContent } from '@amberite/client-runtime/queries/sharing'
 import type { ContentItem } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
@@ -10,6 +11,7 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
 import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
+import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
@@ -53,13 +55,34 @@ const ManagedContentModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 const COLUMNS = 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 px-6'
 
-/** The files the instance's modpack brings, by type. The parent sets `open` false on `Closed`. */
+/** Whose content it lists: an instance's modpack, or a share that is not installed. */
+const Source = Schema.TaggedUnion({
+	Modpack: { where: Where, instanceId: Schema.String },
+	Share: {
+		versionIds: Schema.Array(Schema.String),
+		externalFiles: Schema.Array(
+			Schema.Struct({ fileName: Schema.String, fileType: Schema.String }),
+		),
+	},
+})
+
+interface ListedContent {
+	readonly id: string
+	readonly content: SummarizedContent
+}
+
+const isContentType = Schema.is(ContentType)
+
+/** A mod when it is a type this doesn't list. */
+const contentTypeOf = (projectType: string): ContentType =>
+	isContentType(projectType) ? projectType : 'mod'
+
+/** The files a modpack or a share brings, by type. The parent sets `open` false on `Closed`. */
 export const ManagedContentModal = Html.component({
 	name: 'ManagedContentModal',
 	props: Schema.Struct({
 		open: Schema.Boolean,
-		where: Where,
-		instanceId: Schema.String,
+		source: Source,
 		title: Schema.String,
 		sourceName: Schema.String,
 		sourceIconUrl: Schema.NullOr(Schema.String),
@@ -71,7 +94,15 @@ export const ManagedContentModal = Html.component({
 	queries: {
 		content: {
 			query: LinkedModpackContent,
-			args: ({ props: { open, where, instanceId } }) => (open ? { where, instanceId } : undefined),
+			args: ({ props: { open, source } }) =>
+				open && source._tag === 'Modpack'
+					? { where: source.where, instanceId: source.instanceId }
+					: undefined,
+		},
+		share: {
+			query: ShareContent,
+			args: ({ props: { open, source } }) =>
+				open && source._tag === 'Share' ? { versionIds: source.versionIds } : undefined,
 		},
 	},
 })
@@ -86,10 +117,13 @@ export const ManagedContentModal = Html.component({
 			const intl = h.reads.intl
 			const t = intl.formatMessage
 			const { props, queries } = h
+			const { source } = props
 			const search =
-				props.where._tag === 'Core'
-					? { i: props.instanceId, core: props.where.coreId }
-					: { i: props.instanceId }
+				source._tag === 'Share'
+					? {}
+					: source.where._tag === 'Core'
+						? { i: source.instanceId, core: source.where.coreId }
+						: { i: source.instanceId }
 			const summarize = ({
 				project,
 				version,
@@ -126,10 +160,44 @@ export const ManagedContentModal = Html.component({
 						: AppRoute.Version.href({ params: { id: project.id, version: version.id }, search }),
 				fileName: item.file_name,
 			})
-			const all = AsyncResult.isSuccess(queries.content)
-				? queries.content.value
-						.map((item) => ({ id: item.id, content: summarize(item) }))
-						.toSorted((a, b) => a.content.title.localeCompare(b.content.title))
+			const listed: AsyncResult.AsyncResult<ReadonlyArray<ListedContent>, unknown> = source._tag ===
+			'Modpack'
+				? AsyncResult.map(queries.content, (items) =>
+						items.map((item) => ({ id: item.id, content: summarize(item) })),
+					)
+				: AsyncResult.map(queries.share, (found) => [
+						...source.externalFiles.map(({ fileName, fileType }) => ({
+							id: `external:${fileType}:${fileName}`,
+							content: {
+								type: contentTypeOf(fileType),
+								title: fileName,
+								iconUrl: null,
+								tintBy: fileName,
+								uploaded: true,
+								enabled: true,
+								versionNumber: undefined,
+								fileName,
+							},
+						})),
+						...found.map(({ version, project }) => {
+							const fileName = version.files[0]?.filename ?? project?.title ?? version.name
+							return {
+								id: version.id,
+								content: {
+									type: contentTypeOf(project?.projectType ?? 'mod'),
+									title: project?.title ?? version.name,
+									iconUrl: project?.iconUrl ?? null,
+									tintBy: version.projectId,
+									uploaded: false,
+									enabled: true,
+									versionNumber: version.versionNumber,
+									fileName,
+								},
+							}
+						}),
+					])
+			const all = AsyncResult.isSuccess(listed)
+				? listed.value.toSorted((a, b) => a.content.title.localeCompare(b.content.title))
 				: []
 			const types = ContentType.literals.filter((type) =>
 				all.some(({ content }) => content.type === type),
@@ -187,9 +255,9 @@ export const ManagedContentModal = Html.component({
 									},
 								}),
 							),
-						AsyncResult.isFailure(queries.content)
-							? centered.key('failed').children(causeMessage(queries.content.cause))
-							: AsyncResult.isInitial(queries.content)
+						AsyncResult.isFailure(listed)
+							? centered.key('failed').children(causeMessage(listed.cause))
+							: AsyncResult.isInitial(listed)
 								? centered.key('loading').children(t(messages.loading))
 								: all.length === 0
 									? centered
@@ -265,4 +333,4 @@ export const ManagedContentModal = Html.component({
 			})
 		},
 	})
-	.pipe(Component.provide(LinkedModpackContent.layer))
+	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, ShareContent.layer)))

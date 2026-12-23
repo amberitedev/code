@@ -1,6 +1,5 @@
 import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { Server } from '@amberite/contracts/core'
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
@@ -11,9 +10,10 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { UnlinkModpack } from '../../content/components/LinkedModpackCard.ts'
 import { ManagedCard } from '../../content/components/ManagedCard.ts'
 import { ManagedContentModal } from '../../content/components/ManagedContentModal.ts'
+import { ConfirmInstallation } from '../../installation/ConfirmInstallation.ts'
+import { UnlinkModpack } from '../../installation/modpack.ts'
 import { AppRoute } from '../../routes.ts'
 import { FollowServer } from './ServerPush.ts'
 
@@ -41,12 +41,6 @@ const messages = defineMessages({
 		defaultMessage: 'Last update failed',
 	},
 	unlinkHeader: { id: 'content.confirm-unlink.header', defaultMessage: 'Unlink modpack' },
-	unlinkBody: {
-		id: 'content.confirm-unlink.admonition-body',
-		defaultMessage:
-			'Mods and content will be merged with what you added on top of the modpack, and it will stop receiving updates.',
-	},
-	unlinkButton: { id: 'content.confirm-unlink.unlink-button', defaultMessage: 'Unlink' },
 	unlinkFailed: {
 		id: 'hosting.content.failed-to-unlink',
 		defaultMessage: 'Failed to unlink modpack',
@@ -60,9 +54,12 @@ const Message = UiSchema.TaggedEnum({
 	ClickedUnlink: {},
 	ClosedUnlink: {},
 	ConfirmedUnlink: {},
+	ClickedSettings: {},
 	Done: {},
 	Failed: { action: Schema.Literals(['apply', 'unlink']), reason: Schema.String },
 })
+
+const ServerPackCardEvents = UiSchema.TaggedEnum({ OpenedInstallation: {} })
 
 /** Whether `ServerPackCard` has something to show for the server. */
 export const hasPackCard = (server: Server) =>
@@ -83,6 +80,7 @@ export const ServerPackCard = Html.component({
 	}),
 	model: Schema.Struct({ viewing: Schema.Boolean, unlinking: Schema.Boolean }),
 	message: Message,
+	events: ServerPackCardEvents,
 	reads: { intl: I18n },
 	queries: {
 		content: {
@@ -130,13 +128,13 @@ export const ServerPackCard = Html.component({
 						where: { _tag: 'Core', coreId: $.props.coreId, name: '' },
 						instanceId: $.props.server.serverId,
 					}).pipe(
-						Command.map((outcome) =>
-							outcome._tag === 'Failed'
-								? Message.Failed({ action: 'unlink', reason: outcome.reason })
-								: Message.Done(),
-						),
+						Command.match({
+							onSuccess: () => Message.Done(),
+							onFailure: ({ reason }) => Message.Failed({ action: 'unlink', reason }),
+						}),
 					),
 				),
+			ClickedSettings: ($) => $.emit(ServerPackCardEvents.OpenedInstallation()),
 			Done: ($) => $.model,
 			Failed: ($, { action, reason }) =>
 				$.send(
@@ -173,6 +171,7 @@ export const ServerPackCard = Html.component({
 				content: h.queries.content,
 				disabled,
 				onView: Message.ClickedView(),
+				onSettings: Message.ClickedSettings(),
 			}
 			const actionLabel =
 				followed?.state === 'pending'
@@ -223,28 +222,29 @@ export const ServerPackCard = Html.component({
 									]
 								: [],
 						}),
-				ConfirmModal(h, {
+				ConfirmInstallation(h, {
 					key: 'unlink',
 					props: {
-						open: model.unlinking,
-						title: t(messages.unlinkHeader),
-						description: t(messages.unlinkBody),
-						proceedLabel: t(messages.unlinkButton),
-						proceedIcon: UnlinkIcon,
-						markdown: false,
+						action: model.unlinking ? 'unlink' : null,
+						of: { _tag: 'Server', coreId, serverId: server.serverId },
+						packTitle: name,
+						followsInstance: false,
+						shiftSkips: false,
 					},
 					onEmit: {
-						Proceed: () => Message.ConfirmedUnlink(),
-						Hide: () => Message.ClosedUnlink(),
-						AfterHide: () => undefined,
+						Confirmed: () => Message.ConfirmedUnlink(),
+						Cancelled: () => Message.ClosedUnlink(),
 					},
 				}),
 				ManagedContentModal(h, {
 					key: 'view',
 					props: {
 						open: model.viewing,
-						where: { _tag: 'Core', coreId, name: '' },
-						instanceId: server.serverId,
+						source: {
+							_tag: 'Modpack',
+							where: { _tag: 'Core', coreId, name: '' },
+							instanceId: server.serverId,
+						},
 						title: t(followed ? messages.instanceContent : messages.modpackContent),
 						sourceName: name,
 						sourceIconUrl: null,

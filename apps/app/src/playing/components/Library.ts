@@ -71,6 +71,7 @@ import {
 	UseInstanceFolder,
 } from '../commands.ts'
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
+import { isPlaying } from '../instance.ts'
 import { KeptLibraryView, SaveLibraryView } from '../keptLibraryView.ts'
 import {
 	defaultLibraryView,
@@ -224,6 +225,22 @@ const ownGroups = (groups: Loaded['groups']) =>
 const instancesOf = (entries: ReadonlyArray<ListedInstance>) =>
 	entries.flatMap((entry) => (entry._tag === 'Local' ? [entry.instance] : []))
 
+/** The view once a new group is first, with the ungrouped instances still after the same groups. */
+const withNewGroup = (view: LibraryView) => {
+	const { ungroupedAt } = view.displays[view.tab]
+	return ungroupedAt === undefined ? view : changeDisplay(view, { ungroupedAt: ungroupedAt + 1 })
+}
+
+const deleteGroup = ({ groups }: Pick<Loaded, 'groups'>, id: string) => {
+	const index = ownGroups(groups).findIndex((group) => group.id === id)
+	return DeleteInstanceGroup.make({ id }).pipe(
+		Command.match({
+			onSuccess: () => Message.DeletedGroup({ index }),
+			onFailure: ({ reason }) => Message.FailedAction({ reason }),
+		}),
+	)
+}
+
 /** Moves instances between groups, and says when they are there. Without changes there is no move. */
 const place = (updates: ReadonlyArray<GroupMembership>, placed: () => Message) =>
 	updates.length === 0
@@ -252,8 +269,11 @@ const Model = Schema.Struct({
 	selection: LibrarySelection,
 	/** Shift is held, followed only while a selection or a menu needs it. */
 	shift: Schema.Boolean,
-	/** The world each instance was last started into from Jump in, by instance id. */
-	startedWorlds: Schema.Record(Schema.String, Schema.String),
+	/** The world each instance was started into from Jump in, by instance id, until the game ends. */
+	startedWorlds: Schema.Record(
+		Schema.String,
+		Schema.Struct({ key: Schema.String, seen: Schema.Boolean }),
+	),
 	/** How many of Jump in's cards fit beside each other. */
 	jumpColumns: Schema.Number,
 	/** The open right-click menu, and the one open inside it. */
@@ -462,7 +482,9 @@ export const LibraryNoDeps = Html.component({
 			)
 		},
 		ClickedPlayWorld: ($, { recent: { instanceId, world } }) =>
-			$.evolve({ startedWorlds: { ...$.model.startedWorlds, [instanceId]: world.key } }).run(
+			$.evolve({
+				startedWorlds: { ...$.model.startedWorlds, [instanceId]: { key: world.key, seen: false } },
+			}).run(
 				PlayInstance.make({
 					instanceId,
 					quickPlay:
@@ -551,9 +573,9 @@ export const LibraryNoDeps = Html.component({
 		ClickedRepair: ($, { instanceId }) => $.run(RepairInstance.make({ instanceId }).pipe(finished)),
 		SetGroups: ($, { instanceId, groupIds }) =>
 			$.run(SetGroupMemberships.make({ updates: [{ instanceId, groupIds }] }).pipe(finished)),
-		MovedCards: ($, { cards, to }) => {
+		MovedCards: ($, { cards, to, copy }) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
-			return $.run(...place(moveCards(memberships, cards, to), Message.PlacedCards))
+			return $.run(...place(moveCards(memberships, cards, to, copy), Message.PlacedCards))
 		},
 		AddedToGroup: ($, { instanceIds, to }) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
@@ -650,7 +672,7 @@ export const LibraryNoDeps = Html.component({
 			if (editor?.groupId !== null) return done
 			// A new group shows once the library groups by them, which only Installed does.
 			const view = changeDisplay(
-				{ ...viewOf($.model, $.queries), tab: 'installed' },
+				withNewGroup({ ...viewOf($.model, $.queries), tab: 'installed' }),
 				{ groupBy: 'group' },
 			)
 			return done.evolve({ view }).run(SaveLibraryView.make({ view }))
@@ -677,7 +699,12 @@ export const LibraryNoDeps = Html.component({
 				),
 			)
 		},
-		GroupedPicks: ($, { id }) => $.evolve({ selection: noSelection, renaming: id }),
+		GroupedPicks: ($, { id }) => {
+			const view = withNewGroup(viewOf($.model, $.queries))
+			return $.evolve({ view, selection: noSelection, renaming: id }).run(
+				SaveLibraryView.make({ view }),
+			)
+		},
 		ClickedUngroupPicks: ($) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
 			const { picks } = $.model.selection
@@ -692,17 +719,31 @@ export const LibraryNoDeps = Html.component({
 		// The header starts the renaming itself, and only its end takes the group back out.
 		ChangedRenaming: ($, { renaming }) => (renaming ? $.model : $.evolve({ renaming: null })),
 		RenamedGroup: ($, { id, name }) => $.run(RenameInstanceGroup.make({ id, name }).pipe(finished)),
+		RefusedGroupName: ($, { name }) => {
+			const { intl } = $.reads
+			return $.send(
+				Notifications,
+				failure(
+					intl,
+					intl.formatMessage(name === '' ? messages.groupNameEmpty : messages.groupNameReserved),
+					intl.formatMessage(messages.renameGroupFailed),
+				),
+			)
+		},
 		ClickedDeleteGroup: ($, { id, ask }) =>
-			ask
-				? $.evolve({ deletingGroup: id })
-				: $.run(DeleteInstanceGroup.make({ id }).pipe(finished)),
+			ask ? $.evolve({ deletingGroup: id }) : $.run(deleteGroup($.queries, id)),
 		CancelledDeleteGroup: ($) => $.evolve({ deletingGroup: null }),
 		ConfirmedDeleteGroup: ($) =>
 			$.model.deletingGroup === null
 				? $.model
-				: $.evolve({ deletingGroup: null }).run(
-						DeleteInstanceGroup.make({ id: $.model.deletingGroup }).pipe(finished),
-					),
+				: $.evolve({ deletingGroup: null }).run(deleteGroup($.queries, $.model.deletingGroup)),
+		DeletedGroup: ($, { index }) => {
+			const before = viewOf($.model, $.queries)
+			const { ungroupedAt } = before.displays[before.tab]
+			if (ungroupedAt === undefined || index >= ungroupedAt) return $.model
+			const view = changeDisplay(before, { ungroupedAt: ungroupedAt - 1 })
+			return $.evolve({ view }).run(SaveLibraryView.make({ view }))
+		},
 		ClickedInstall: ($, { shares }) => {
 			const pending = pendingIds($.model)
 			const queue = shares.filter(({ id }) => !pending.has(id))
@@ -741,6 +782,17 @@ export const LibraryNoDeps = Html.component({
 			}).send(Notifications, failure($.reads.intl, reason)),
 		ChangedRuns: ($) =>
 			$.evolve({ installs: installsAfter($.model.installs, heldOr($.queries.runs, [])) }),
+		ChangedProcesses: ($) => {
+			const processes = heldOr($.queries.processes, [])
+			return $.evolve({
+				startedWorlds: Object.fromEntries(
+					Object.entries($.model.startedWorlds).flatMap(([id, started]) => {
+						const running = isPlaying(processes, id)
+						return !running && started.seen ? [] : [[id, { ...started, seen: running }] as const]
+					}),
+				),
+			})
+		},
 		ClickedGiveUp: ($, { shares }) => $.evolve({ givingUp: shares }),
 		CancelledGiveUp: ($) => $.evolve({ givingUp: [] }),
 		ConfirmedGiveUp: ($) =>
@@ -773,6 +825,12 @@ export const LibraryNoDeps = Html.component({
 					'runs',
 					heldOr(queries.runs, []).map((run) => `${run.instanceId}:${run.status._tag}`),
 					() => Stream.make(Message.ChangedRuns()),
+				),
+			Object.keys(model.startedWorlds).length > 0 &&
+				Subscription.make(
+					'processes',
+					heldOr(queries.processes, []).map(({ instanceId }) => instanceId),
+					() => Stream.make(Message.ChangedProcesses()),
 				),
 			(welcomes(queries) || followsShift) &&
 				HtmlSubscription.onDocument(

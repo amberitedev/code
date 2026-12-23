@@ -386,7 +386,7 @@ const Message = UiSchema.TaggedEnum({
 	CheckedExtract: { item: InstanceFileItem, conflicts: Schema.Array(Schema.String) },
 	/** Looking for conflicts takes long enough to say so. */
 	CheckingTookLong: {},
-	CheckExtractFailed: { reason: Schema.String },
+	CheckExtractFailed: { path: Schema.String, reason: Schema.String },
 	ClickedZip: { item: InstanceFileItem },
 	SelectedRow: { path: Schema.String, selected: Schema.Boolean },
 	SelectedAll: { paths: Schema.Array(Schema.String) },
@@ -415,7 +415,7 @@ const Message = UiSchema.TaggedEnum({
 	Ignored: {},
 })
 
-export const FileListEvents = UiSchema.TaggedEnum({
+const FileListEvents = UiSchema.TaggedEnum({
 	/** The user saved a file here. */
 	Wrote: { path: Schema.String },
 })
@@ -709,7 +709,8 @@ export class CheckExtract extends Command.Service<CheckExtract>()('files/CheckEx
 						Effect.match({
 							onSuccess: (dry) =>
 								Message.CheckedExtract({ item, conflicts: dry?.conflicting_files ?? [] }),
-							onFailure: (error) => Message.CheckExtractFailed({ reason: error.message }),
+							onFailure: (error) =>
+								Message.CheckExtractFailed({ path: item.path, reason: error.message }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -718,7 +719,7 @@ export class CheckExtract extends Command.Service<CheckExtract>()('files/CheckEx
 }
 
 /** Puts a log's text on mclo.gs and copies the link. */
-export class ShareFile extends Command.Service<ShareFile>()('files/ShareFile', {
+class ShareFile extends Command.Service<ShareFile>()('files/ShareFile', {
 	args: { text: Schema.String },
 	success: Message,
 }) {
@@ -776,7 +777,7 @@ export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTex
 }
 
 /** Saves a file of the instance through the page's own download. */
-export class DownloadFile extends Command.Service<DownloadFile>()('files/DownloadFile', {
+class DownloadFile extends Command.Service<DownloadFile>()('files/DownloadFile', {
 	args: { ...At, path: Schema.String, name: Schema.String },
 	success: Message,
 }) {
@@ -1176,8 +1177,8 @@ export const FileList = Html.component({
 				),
 			CheckingTookLong: ($) =>
 				$.evolve({ checking: $.model.checking && { ...$.model.checking, slow: true } }),
-			CheckExtractFailed: ($, { reason }) =>
-				$.evolve({ checking: null }).send(
+			CheckExtractFailed: ($, { path, reason }) =>
+				$.evolve({ checking: $.model.checking?.path === path ? null : $.model.checking }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {

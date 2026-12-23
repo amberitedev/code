@@ -1,8 +1,10 @@
 import './ActionMenu.css'
 
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
-import type { View } from 'effect/ui'
+import * as Effect from 'effect/Effect'
+import { Component, Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
@@ -16,12 +18,64 @@ export const menuPopupClass =
 export const menuItemClass =
 	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50'
 
+/**
+ * Mounted on a list: Shift+Enter in an element with `data-shift-enter-menu` opens the menu that
+ * element has with `context`, as the context menu key does. A link would open a window instead.
+ */
+export const OpenMenusOnShiftEnter = Mount.make('OpenMenusOnShiftEnter', {}, (list: HTMLElement) =>
+	Effect.acquireUseRelease(
+		Effect.sync(() => {
+			const open = (event: KeyboardEvent) => {
+				if (event.key !== 'Enter' || !event.shiftKey || !(event.target instanceof Element)) return
+				const owner = event.target.closest('[data-shift-enter-menu]')
+				if (owner === null) return
+				event.preventDefault()
+				event.stopPropagation()
+				owner.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }))
+			}
+			list.addEventListener('keydown', open)
+			return () => list.removeEventListener('keydown', open)
+		}),
+		() => Effect.never,
+		(stop) => Effect.sync(stop),
+	).pipe(Effect.as(Component.noop)),
+)
+
+/** The keyboard's way to a row's trailing button: Right moves to it, and Left moves back. */
+export const TrailingKeys = Mount.make('ActionMenuTrailingKeys', {}, (row: HTMLElement) =>
+	Effect.suspend(() => {
+		const onKeydown = (event: KeyboardEvent) => {
+			const button = row.querySelector<HTMLElement>('.button-menu-trailing')
+			const inside = event.target === button
+			if (inside ? event.key === 'ArrowLeft' : event.key === 'ArrowRight') {
+				event.preventDefault()
+				event.stopPropagation()
+				;(inside ? row.querySelector<HTMLElement>('[role="menuitem"]') : button)?.focus()
+			} else if (inside && (event.key === 'Enter' || event.key === ' ')) event.stopPropagation()
+		}
+		row.addEventListener('keydown', onKeydown)
+		return Effect.never.pipe(
+			Effect.ensuring(Effect.sync(() => row.removeEventListener('keydown', onKeydown))),
+		)
+	}),
+)
+
 export interface ActionMenuOption<M> {
 	readonly id: string
 	readonly label: string
 	readonly icon?: Icon | undefined
+	/** Drawn before the label in place of an icon, such as an avatar. */
+	readonly leading?: View.Content<M> | undefined
+	/** Whether this is the picked one of a set, which gets a check. */
+	readonly selected?: boolean | undefined
+	/** A second action at the end of the row, shown while the row is hovered. It keeps the menu open. */
+	readonly trailing?:
+		| { readonly label: string; readonly icon: Icon; readonly onPick: M }
+		| undefined
 	/** Drawn in red, for removing and blocking. */
 	readonly danger?: boolean | undefined
+	/** Drawn in orange, for giving something up that can be had again. */
+	readonly warning?: boolean | undefined
 	/** Drawn in the brand color, for the main action, such as Play. */
 	readonly brand?: boolean | undefined
 	/** A link to follow, in place of a message. */
@@ -62,7 +116,9 @@ export const ActionMenu = <M, R = never>(
 	h: Html.H<M>,
 	{
 		view,
+		side = 'bottom',
 		align = 'end',
+		sideOffset = 8,
 		...menu
 	}: {
 		readonly key: string
@@ -73,11 +129,15 @@ export const ActionMenu = <M, R = never>(
 		readonly view: (triggers: ActionMenuTriggers) => View.Content<M, R>
 		/** Which edge lines up with the opener, or with the pointer for a right-click: `end` unless set. */
 		readonly align?: 'start' | 'end'
+		/** Where the menu opens: `bottom` unless set. */
+		readonly side?: 'bottom' | 'right'
+		/** The gap to the opener in pixels. */
+		readonly sideOffset?: number
 	},
 ) =>
 	optionsMenu(h, {
 		...menu,
-		position: { side: 'bottom', align, sideOffset: 8 },
+		position: { side, align, sideOffset },
 		opener: view,
 	})
 
@@ -104,7 +164,11 @@ const optionsMenu = <M, R>(
 		readonly options: ReadonlyArray<ActionMenuOption<M>>
 		readonly onOpenChange: (open: boolean) => M
 		readonly position:
-			| { readonly side: 'bottom'; readonly align: 'start' | 'end'; readonly sideOffset: number }
+			| {
+					readonly side: 'bottom' | 'right'
+					readonly align: 'start' | 'end'
+					readonly sideOffset: number
+			  }
 			| {
 					readonly parentItem: string
 					readonly sideOffset: number
@@ -134,9 +198,12 @@ const optionsMenu = <M, R>(
 			const itemOf = (option: ActionMenuOption<M>): View.Content<M> => {
 				const { submenu } = option
 				const children = [
-					option.icon?.(h).attr('aria-hidden', 'true'),
+					option.leading ?? option.icon?.(h).attr('aria-hidden', 'true'),
 					option.label,
 					option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
+					option.selected === true &&
+						option.trailing === undefined &&
+						CheckIcon(h).class('ml-auto !text-brand').attr('aria-hidden', 'true'),
 				]
 				if (submenu !== undefined)
 					return optionsMenu<M, never>(h, {
@@ -153,11 +220,16 @@ const optionsMenu = <M, R>(
 									ChevronRightIcon(h).class('ml-auto !text-secondary').attr('aria-hidden', 'true'),
 								),
 					})
-				if (option.href === undefined && option.tooltip === undefined)
-					return menu
+				if (option.href === undefined && option.tooltip === undefined) {
+					const item = menu
 						.item({ element: h.div.key(option.id), value: option.id })
+						.attr('aria-current', option.selected === true ? 'true' : undefined)
 						.class(menuItemClass, toneClass(option))
 						.children(children)
+					return option.trailing === undefined
+						? item
+						: withTrailing(h, option, option.trailing, item)
+				}
 				const link = menu
 					.linkItem({
 						element: h.a
@@ -204,9 +276,51 @@ const optionsMenu = <M, R>(
 		},
 	})
 
+/** A row with its trailing action, whose place holds the selected row's check until it is hovered. */
+const withTrailing = <M>(
+	h: Html.H<M>,
+	option: ActionMenuOption<M>,
+	trailing: NonNullable<ActionMenuOption<M>['trailing']>,
+	item: View.Content<M>,
+) =>
+	h.div
+		.key(`${option.id}:row`)
+		.class('group/button-menu-item relative flex items-center')
+		.onMount(TrailingKeys({}))
+		.children(
+			h.div.class('min-w-0 flex-1').children(item),
+			Tooltip(h, {
+				key: `${option.id}:trailing`,
+				text: trailing.label,
+				trigger: h.button
+					.attrs({
+						type: 'button',
+						tabindex: '-1',
+						'aria-label': `${trailing.label} ${option.label}`,
+					})
+					.style({ '--button-menu-trailing-color': 'var(--color-red)' })
+					.class(
+						"button-menu-trailing relative flex size-10 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 opacity-0 pointer-events-none before:pointer-events-none before:absolute before:size-8 before:rounded-full before:content-[''] focus-visible:outline-none group-hover/button-menu-item:pointer-events-auto group-hover/button-menu-item:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [&>svg]:relative [&>svg]:z-[1] [&>svg]:size-5",
+					)
+					.on('click', trailing.onPick)
+					.children(trailing.icon(h).attr('aria-hidden', 'true')),
+			}),
+			option.selected === true &&
+				h.span
+					.attr('aria-hidden', 'true')
+					.class(
+						'pointer-events-none absolute right-0 flex size-10 items-center justify-center text-brand group-hover/button-menu-item:opacity-0 group-has-[.button-menu-trailing:focus-visible]/button-menu-item:opacity-0',
+					)
+					.children(CheckIcon(h).class('size-5')),
+		)
+
 const toneClass = (option: ActionMenuOption<unknown>) =>
 	option.danger === true
 		? 'text-red [&>svg]:text-red'
-		: option.brand === true
-			? 'text-brand [&>svg]:text-brand'
-			: 'text-contrast [&>svg]:text-primary'
+		: option.warning === true
+			? 'text-orange [&>svg]:text-orange'
+			: option.brand === true
+				? 'text-brand [&>svg]:text-brand'
+				: option.selected === false
+					? 'text-primary hover:text-contrast data-[highlighted]:text-contrast [&>svg]:text-primary'
+					: 'text-contrast [&>svg]:text-primary'
