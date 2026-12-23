@@ -13,11 +13,8 @@ const CLOUD: Readonly<Record<string, { name: string; owner: string }>> = {
 	'shared-weekend': { name: 'Weekend adventure', owner: FRIEND.id },
 	'shared-old': { name: 'Old laptop', owner: USER.id },
 }
-const cloud = (id: string) => {
-	const share = CLOUD[id]
-	if (!share) throw new Error(`There is no shared instance ${id}`)
-	return share
-}
+/** Any other share is one the account made here itself. */
+const cloud = (id: string) => CLOUD[id] ?? { name: 'Shared from here', owner: USER.id }
 
 const WEEK = 7 * 24 * 60 * 60
 

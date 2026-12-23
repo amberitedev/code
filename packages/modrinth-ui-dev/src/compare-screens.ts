@@ -16,6 +16,7 @@ export type Screen = {
 	readonly modrinthAnswers?: Readonly<Record<string, (answer: unknown) => unknown>>
 }
 
+// The cards of both apps lie under a link that takes the click, so clicks on their text are forced.
 const button = (page: Page, name: string | RegExp) =>
 	page.getByRole('button', { name }).first().click()
 const search = (page: Page, text: string) =>
@@ -69,7 +70,11 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		path: '/',
 		shows: 'Plain vanilla',
 		act: (page) =>
-			page.locator('.app-viewport').getByText('Cozy survival').last().click({ button: 'right' }),
+			page
+				.locator('.app-viewport')
+				.getByText('Cozy survival')
+				.last()
+				.click({ button: 'right', force: true }),
 	},
 	{
 		name: 'library-search',
@@ -100,7 +105,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 			const only = page.locator('.app-viewport').getByText('Weekend adventure').last()
 			// Hidden already when this ran before.
 			if (!(await only.isVisible())) return
-			await only.click({ button: 'right' })
+			await only.click({ button: 'right', force: true })
 			await page.getByRole('menuitem', { name: /hide from library/i }).click()
 		},
 	},
@@ -115,7 +120,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 				.locator('.app-viewport')
 				.getByText('Weekend adventure')
 				.last()
-				.click({ button: 'right' })
+				.click({ button: 'right', force: true })
 		},
 	},
 	{
@@ -147,8 +152,12 @@ export const SCREENS: ReadonlyArray<Screen> = [
 	{ name: 'discover-mods', path: '/browse/mod', shows: 'Fabric API' },
 	{
 		name: 'discover-search-empty',
-		path: '/browse/mod?q=zzzzqqqqzzzz',
-		shows: 'No results',
+		path: '/browse/mod',
+		shows: 'Fabric API',
+		act: async (page) => {
+			await search(page, 'zzzzqqqqzzzz')
+			await page.getByText('No results').first().waitFor()
+		},
 	},
 	{ name: 'project', path: '/project/sodium', shows: 'Compatibility' },
 	{ name: 'project-versions', path: '/project/sodium/versions', shows: 'Date published' },
@@ -198,7 +207,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 	{
 		name: 'content-empty',
 		path: '/instance/{Plain vanilla}',
-		shows: 'Plain vanilla',
+		shows: 'No content installed',
 	},
 	{ name: 'content-modpack', path: '/instance/{Fabulously Optimized}', shows: 'modpack' },
 
@@ -213,7 +222,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		name: 'files-row-menu',
 		path: files,
 		shows: 'options.txt',
-		act: (page) => page.getByText('options.txt').first().click({ button: 'right' }),
+		act: (page) => page.getByText('options.txt').first().click({ button: 'right', force: true }),
 	},
 	{ name: 'files-selected', path: files, shows: 'options.txt', act: (page) => select(page, 2) },
 	{
@@ -259,7 +268,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 
 	{ name: 'servers', path: '/hosting/manage', shows: 'Running server' },
 	{ name: 'server-content', path: `${server}/content`, shows: 'Lithium' },
-	{ name: 'server-files', path: `${server}/files`, shows: 'server.properties' },
+	{ name: 'server-files', path: `${server}/files`, shows: 'mods' },
 	{ name: 'server-backups', path: `${server}/backups`, shows: 'Before the update' },
 	{
 		name: 'server-access',
@@ -289,7 +298,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 			if (side === 'modrinth') return
 			await button(page, /new instance/i)
 			await button(page, /custom setup/i)
-			await button(page, /^create/i)
+			await page.getByRole('button', { name: 'Create instance' }).last().click()
 		},
 	},
 ]

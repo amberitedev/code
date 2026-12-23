@@ -46,6 +46,9 @@ await Promise.all(
 	}),
 )
 
+const pack = (await (
+	await fetch('https://api.modrinth.com/v2/project/fabulously-optimized')
+).json()) as { icon_url: string }
 await finished(
 	alice,
 	await engine(alice, (rpc) =>
@@ -56,7 +59,7 @@ await finished(
 				projectId: '1KVo5zza',
 				versionId: 'N276l2ON',
 				title: 'Fabulously Optimized',
-				iconUrl: null,
+				iconUrl: pack.icon_url,
 			},
 			link: null,
 		}),
@@ -74,9 +77,6 @@ const old = {
 	instanceId: (await instance(alice, { name: 'Old laptop', gameVersion: '1.21.1' })).id,
 }
 await engine(alice, (rpc) => rpc.EnsureSharedInstance(old))
-await engine(alice, (rpc) =>
-	rpc.PublishSharedInstance({ ...old, filePaths: [], removedPaths: [], serverCoreId: null }),
-)
 await engine(alice, (rpc) =>
 	rpc.WatchInstances().pipe(
 		Stream.take(1),

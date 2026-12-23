@@ -7,7 +7,7 @@ import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
 
 import { type App, type Core, FixtureError, state, step, until } from '../src/context.ts'
-import { engine } from '../src/engine.ts'
+import { desktop, engine } from '../src/engine.ts'
 import { sql } from '../src/rows.ts'
 import { pinnedVersion } from './mods.ts'
 
@@ -181,6 +181,18 @@ export async function instance(
 		}
 		await engine(member, (rpc) =>
 			rpc.AcceptPendingSharedInstanceInvite({ sharedInstanceId: share.id }),
+		)
+		// As in the App, where an accepted invite stops showing.
+		await desktop(member, (rpc) =>
+			rpc.WatchNotifications().pipe(
+				Stream.take(1),
+				Stream.flatMap((notifications) =>
+					Stream.fromIterable(
+						notifications.filter(({ body }) => body['shared_instance_id'] === share.id),
+					),
+				),
+				Stream.runForEach(({ id }) => rpc.ReadNotification({ id })),
+			),
 		)
 		await step(`${member.name} joins "${spec.name}"`, async () =>
 			finished(
