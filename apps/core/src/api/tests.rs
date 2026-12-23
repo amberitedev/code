@@ -27,7 +27,7 @@ use crate::{
     core_rpcs::*,
     daemon::{folders, paths::Paths},
     db,
-    servers::Servers,
+    servers::{ServerError, Servers},
     update::Updater,
 };
 
@@ -35,7 +35,7 @@ rsfx::import!({
     Action, BackupStatus, LinkedPackState, OperationState, OperationType,
     PowerAction, ServerState
 } from "@amberite/contracts/core");
-rsfx::import!({ ReleaseChannel } from "@amberite/contracts/engine");
+rsfx::import!({ Instance, InstanceInstallStage, ReleaseChannel } from "@amberite/contracts/engine");
 
 type Client = RpcClient<CoreRpcs>;
 
@@ -1349,17 +1349,23 @@ async fn a_version_that_failed_is_refused_a_second_and_applies_on_a_retry() {
     assert_eq!(stub::left(&core.server), 0);
 }
 
-/// Retries the server's failed update, as the App's download manager does.
-async fn retry_update(core: &Core) {
-    rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
-    use engine_rpcs::{ApplyShareResume, WatchWorkflows};
+rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
+use engine_rpcs::{ApplyShareResume, WatchInstances, WatchWorkflows};
 
+/// The owner's client of the server's engine, and the install it works on.
+async fn engine_run(core: &Core) -> (RpcClient<EngineRpcs>, String) {
     let token = core.sign_in("owner").await;
     let client = rpc_socket::<EngineRpcs>(&core.router, Some(&token))
         .await
         .unwrap();
     let runs = client.stream(WatchWorkflows {}).next().await.unwrap();
     let execution_id = runs.unwrap().remove(0).execution_id;
+    (client, execution_id)
+}
+
+/// Retries the server's failed update, as the App's download manager does.
+async fn retry_update(core: &Core) {
+    let (client, execution_id) = engine_run(core).await;
     client
         .call(ApplyShareResume { execution_id })
         .await
@@ -1431,6 +1437,60 @@ async fn a_failed_loader_install_leaves_the_server_as_it_was() {
     assert!(!core.state.servers.engine_installing(&core.server));
     let now = platform::platform(engine, &core.server).await.unwrap();
     assert_eq!(now, Some(before));
+}
+
+/// It would open its world with a version whose install was cancelled.
+#[tokio::test]
+async fn a_version_change_core_stopped_during_cannot_start_once_cancelled() {
+    use crate::servers::platform::{self, Platform};
+
+    let core = core().await;
+    let engine = &core.state.engine;
+    let vanilla = |game_version: &str| Platform {
+        loader: engine::state::ModLoader::Vanilla,
+        game_version: game_version.into(),
+        loader_version: None,
+    };
+    platform::set(engine, &core.server, &vanilla("1.21.1"))
+        .await
+        .unwrap();
+    stub::installs(&core.server, [Install::Hang]);
+    let install = tokio::spawn({
+        let (engine, id) = (Arc::clone(engine), core.server.clone());
+        async move { platform::install(&engine, &id, &vanilla("1.21.4")).await }
+    });
+    let token = core.sign_in("owner").await;
+    let client = rpc_socket::<EngineRpcs>(&core.router, Some(&token))
+        .await
+        .unwrap();
+    let mut instances = client.stream(WatchInstances {});
+    let installing = |list: &[Instance]| {
+        list.iter().any(|instance| {
+            instance.install_stage == InstanceInstallStage::MinecraftInstalling
+        })
+    };
+    while !installing(&instances.next().await.unwrap().unwrap()) {}
+    // The engine takes the install up again after a restart; what waited for it is gone.
+    install.abort();
+    let _ = install.await;
+    let (_, execution_id) = engine_run(&core).await;
+    // The cancel would put its files over the restored ones.
+    let restore = core
+        .state
+        .backups
+        .restore(&core.server, "backup", None)
+        .await;
+    assert!(matches!(
+        restore,
+        Err(crate::backups::Error::Server(ServerError::Installing))
+    ));
+    engine::install::cancel(engine, &execution_id).await;
+
+    let instance = engine::instance::get(engine, &core.server).await.unwrap();
+    assert_eq!(
+        instance.unwrap().instance.install_stage,
+        engine::state::InstanceInstallStage::NotInstalled
+    );
 }
 
 #[tokio::test]

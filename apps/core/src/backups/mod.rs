@@ -288,6 +288,15 @@ impl Backups {
         Ok((backup.id, operation))
     }
 
+    /// Refuses a server an install works on, one that failed and waits included: cancelling it
+    /// would put files from before it over the restored world.
+    fn not_installing(&self, server_id: &str) -> Result<(), Error> {
+        if self.servers.engine_installing(server_id) {
+            return Err(ServerError::Installing.into());
+        }
+        Ok(())
+    }
+
     /// Queue a restore of a backup over the server's worlds. The server must be stopped.
     pub async fn restore(
         &self,
@@ -295,6 +304,7 @@ impl Backups {
         backup_id: &str,
         user_id: Option<&str>,
     ) -> Result<i64, Error> {
+        self.not_installing(server_id)?;
         let backup = records::backup(&self.db, server_id, backup_id)
             .await?
             .filter(|backup| backup.state == records::State::Done)
@@ -548,15 +558,14 @@ impl Backups {
             // until it is done.
             Some(Phase::Installing) => (false, None),
             None => {
-                let hold =
-                    self.servers.hold(server_id).map_err(
-                        |error| match error {
-                            ServerError::AlreadyRunning => Error::Conflict(
-                                "The server started; back it up again.".into(),
-                            ),
-                            error => error.into(),
-                        },
-                    )?;
+                let hold = self.servers.hold_for_backup(server_id).map_err(
+                    |error| match error {
+                        ServerError::AlreadyRunning => Error::Conflict(
+                            "The server started; back it up again.".into(),
+                        ),
+                        error => error.into(),
+                    },
+                )?;
                 (false, Some(hold))
             }
             Some(Phase::Unmanaged(_)) => {
@@ -631,6 +640,7 @@ impl Backups {
                 ),
                 error => error.into(),
             })?;
+        self.not_installing(server_id)?;
         let _copying = self.copying.lock().await;
         let zip = self.file(server_id, &operation.backup_id);
         let root = self.paths.server(server_id);

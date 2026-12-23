@@ -13,6 +13,7 @@ use anyhow::bail;
 use chrono::{DateTime, TimeZone, Utc};
 use rsfx::sql::Transaction;
 use rsfx::sql_sqlite::SqliteClient;
+use serde::{Deserialize, Serialize};
 use sqlx::{Executor, Sqlite};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -131,13 +132,14 @@ impl TryFrom<InstanceFileRow> for InstanceFile {
     }
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, Deserialize, Serialize, sqlx::FromRow)]
 pub(crate) struct ContentEntryRow {
     pub id: String,
     pub instance_id: String,
     pub content_set_id: String,
     pub file_id: Option<String>,
-    pub project_type: String,
+    /// `None` for a pack file of a server outside a content folder, such as a config.
+    pub project_type: Option<String>,
     pub project_id: Option<String>,
     pub version_id: Option<String>,
     pub source_kind: String,
@@ -159,7 +161,9 @@ impl TryFrom<ContentEntryRow> for ContentEntry {
             instance_id: row.instance_id,
             content_set_id: row.content_set_id,
             file_id: row.file_id,
-            project_type: project_type_from_str(&row.project_type)?,
+            project_type: project_type_from_str(
+                row.project_type.as_deref().unwrap_or_default(),
+            )?,
             project_id: row.project_id,
             version_id: row.version_id,
             source_kind: ContentSourceKind::parse(&row.source_kind)?,
@@ -708,25 +712,9 @@ pub(crate) async fn upsert_instance_file(
 }
 
 async fn insert_content_entry(
-    entry: &ContentEntry,
+    entry: &ContentEntryRow,
     tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
-    let id = entry.id.as_str();
-    let instance_id = entry.instance_id.as_str();
-    let content_set_id = entry.content_set_id.as_str();
-    let file_id = entry.file_id.as_deref();
-    let project_type = entry.project_type.get_name();
-    let project_id = entry.project_id.as_deref();
-    let version_id = entry.version_id.as_deref();
-    let source_kind = entry.source_kind.as_str();
-    let server_requirement = entry.server_requirement.as_str();
-    let client_requirement = entry.client_requirement.as_str();
-    let enabled = i64::from(entry.enabled);
-    let sides_unlocked = i64::from(entry.sides_unlocked);
-    let server_override = i64::from(entry.server_override);
-    let added_at = entry.added_at.timestamp();
-    let modified_at = entry.modified_at.timestamp();
-
     sqlx::query(
         "
 		INSERT INTO instance_content_entries (
@@ -749,31 +737,44 @@ async fn insert_content_entry(
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		",
     )
-    .bind(id)
-    .bind(instance_id)
-    .bind(content_set_id)
-    .bind(file_id)
-    .bind(project_type)
-    .bind(project_id)
-    .bind(version_id)
-    .bind(source_kind)
-    .bind(server_requirement)
-    .bind(client_requirement)
-    .bind(enabled)
-    .bind(sides_unlocked)
-    .bind(server_override)
-    .bind(added_at)
-    .bind(modified_at)
+    .bind(&entry.id)
+    .bind(&entry.instance_id)
+    .bind(&entry.content_set_id)
+    .bind(&entry.file_id)
+    .bind(&entry.project_type)
+    .bind(&entry.project_id)
+    .bind(&entry.version_id)
+    .bind(&entry.source_kind)
+    .bind(&entry.server_requirement)
+    .bind(&entry.client_requirement)
+    .bind(entry.enabled)
+    .bind(entry.sides_unlocked)
+    .bind(entry.server_override)
+    .bind(entry.added_at)
+    .bind(entry.modified_at)
     .execute(&mut *tx)
     .await?;
 
     Ok(())
 }
 
+/// Every content entry of the instance as stored, for a backup.
+pub(crate) async fn content_entry_rows(
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> crate::Result<Vec<ContentEntryRow>> {
+    Ok(sqlx::query_as(
+        "SELECT * FROM instance_content_entries WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub(crate) async fn restore_instance_content_snapshot(
     instance_id: &str,
     files: &[InstanceFile],
-    entries: &[ContentEntry],
+    entries: &[ContentEntryRow],
     pool: &SqliteClient,
 ) -> crate::Result<()> {
     pool.with_transaction(async |tx| {

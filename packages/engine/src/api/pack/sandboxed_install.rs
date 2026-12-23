@@ -493,7 +493,7 @@ fn step_path(step: &Step) -> &str {
 }
 
 /// The `.mrpack` a server instance follows.
-fn kept_pack(state: &Engine, instance_id: &str) -> PathBuf {
+pub(crate) fn kept_pack(state: &Engine, instance_id: &str) -> PathBuf {
     state
         .directories
         .config_dir
@@ -1119,23 +1119,27 @@ mod server_pack_tests {
         jar.finish().unwrap().into_inner()
     }
 
+    /// The pack with index `files` and archive `entries`.
+    fn pack(files: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("modrinth.index.json", options).unwrap();
+        write!(
+            writer,
+            r#"{{"formatVersion":1,"game":"minecraft","versionId":"1","name":"p","dependencies":{{"minecraft":"1.21.1","fabric-loader":"0.16.0"}},"files":[{files}]}}"#
+        )
+        .unwrap();
+        for (name, bytes) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
     impl Server {
         /// Make the pack with index `files` and archive `entries` the one the server follows,
         /// and install it.
         async fn install(&self, files: &str, entries: &[(&str, &[u8])]) {
-            let mut writer =
-                zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-            let options = zip::write::SimpleFileOptions::default();
-            writer.start_file("modrinth.index.json", options).unwrap();
-            write!(
-                writer,
-                r#"{{"formatVersion":1,"game":"minecraft","versionId":"1","name":"p","dependencies":{{"minecraft":"1.21.1","fabric-loader":"0.16.0"}},"files":[{files}]}}"#
-            )
-            .unwrap();
-            for (name, bytes) in entries {
-                writer.start_file(*name, options).unwrap();
-                writer.write_all(bytes).unwrap();
-            }
             let kept = self
                 .state
                 .directories
@@ -1143,8 +1147,7 @@ mod server_pack_tests {
                 .join("packs")
                 .join(format!("{ID}.mrpack"));
             std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
-            std::fs::write(kept, writer.finish().unwrap().into_inner())
-                .unwrap();
+            std::fs::write(kept, pack(files, entries)).unwrap();
             repair_content(&self.state, ID).await.unwrap();
         }
 
@@ -1446,6 +1449,83 @@ mod server_pack_tests {
         was.sort();
         is.sort();
         assert_eq!(is, was);
+    }
+
+    /// A backup holds what the pack writes, and a cancel puts all of that back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pack_writes_its_server_files_and_not_the_world_a_server_has() {
+        use crate::api::pack::install_from::CreatePackFile;
+        use crate::api::pack::install_mrpack::mrpack_instance_paths;
+        use crate::install::runner::without_server_files;
+
+        let server = server().await;
+        server.write("world/level.dat", "mine");
+        let pack = CreatePackFile::Bytes(
+            pack(
+                "",
+                &[
+                    ("overrides/world/level.dat", b"pack"),
+                    ("overrides/ops.json", b"[]"),
+                    ("server-overrides\\kubejs\\a.js", b"a"),
+                    ("client-overrides/options.txt", b"fov"),
+                ],
+            )
+            .into(),
+        );
+        let paths = mrpack_instance_paths(&pack, Side::Server).await.unwrap();
+        let paths = without_server_files(&server.state, ID, paths)
+            .await
+            .unwrap();
+        assert_eq!(paths, ["icon.png", "ops.json", "kubejs/a.js"]);
+    }
+
+    /// The world may hold blocks a dropped script adds, and Repair installs the kept pack.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_update_puts_back_what_the_new_pack_dropped_and_the_old_pack()
+     {
+        use crate::install::recovery;
+
+        const SCRIPT: &str = "kubejs/blocks.js";
+        let server = server().await;
+        let state = &server.state;
+        server
+            .install("", &[("overrides/kubejs/blocks.js", b"one")])
+            .await;
+        #[cfg(unix)]
+        let mods = {
+            use std::os::unix::fs::PermissionsExt;
+            let mods = server.dir.join("mods");
+            std::fs::create_dir_all(&mods).unwrap();
+            let shared = std::fs::Permissions::from_mode(0o770);
+            std::fs::set_permissions(&mods, shared).unwrap();
+            move || {
+                std::fs::metadata(&mods).unwrap().permissions().mode() & 0o777
+            }
+        };
+        let metadata = super::instance_metadata(state, ID).await.unwrap();
+        let backup = recovery::prepare_instance_update_backup(
+            "run",
+            &metadata,
+            Some(vec!["mods".to_owned()]),
+            state,
+        )
+        .await
+        .unwrap();
+        server.install("", &[]).await;
+        assert_eq!(server.read(SCRIPT), None);
+
+        recovery::restore_instance_update(&backup, &metadata, state)
+            .await
+            .unwrap();
+
+        assert_eq!(server.read(SCRIPT).as_deref(), Some("one"));
+        #[cfg(unix)]
+        assert_eq!(mods(), 0o770, "the server's programs write there");
+        let row = content_rows::tracked_file(&state.pool, ID, SCRIPT).await;
+        assert!(row.unwrap().unwrap().0.by_pack(), "the next pack drops it");
+        std::fs::remove_file(server.dir.join(SCRIPT)).unwrap();
+        repair_content(state, ID).await.unwrap();
+        assert_eq!(server.read(SCRIPT).as_deref(), Some("one"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
