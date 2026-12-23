@@ -1,4 +1,4 @@
-name: Dev programs
+name: Dev Build
 
 # Builds the App and Core the way a checkout's dev stack runs them, under the key prewarm gives
 # that build, so `scripts/dev-runner.ts` downloads them instead of compiling. It builds main and
