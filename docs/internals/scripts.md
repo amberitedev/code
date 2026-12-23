@@ -133,7 +133,7 @@ The six most recently used keys are kept, and always the one a checkout of `orig
 edit builds never push out the programs a new checkout starts with.
 
 When the key has no program here, the runner looks for one CI built before it compiles. The
-[Dev programs](../../.github/workflows/dev-programs.yml) workflow builds every Rust change on `main`,
+[Dev Build](../../.github/workflows/dev-programs.yml) workflow builds every Rust change on `main`,
 and the newest push of every branch, for Windows. It keeps both programs in an artifact named after
 the key, which `gh` downloads: `main`'s for 90 days, a branch's for 14. So a checkout whose Rust is
 `main`'s or its pushed branch's compiles nothing, even on a machine that never built it. A downloaded program's backtraces name functions but not lines, which keeps the download small.
