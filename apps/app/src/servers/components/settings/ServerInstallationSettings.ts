@@ -1,8 +1,11 @@
 import { LinkedModpack } from '@amberite/client-runtime/queries/content/InstanceContent'
 import type { Server } from '@amberite/contracts/core'
+import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
+import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
@@ -19,6 +22,8 @@ import { UnlinkModpack } from '../../../installation/modpack.ts'
 import type { ActionFailed } from '../../../playing/commands.ts'
 import { AppRoute } from '../../../routes.ts'
 import { ChangeInstallation, RepairServer } from '../../installCommands.ts'
+import { ServerModpackUploadModal } from '../ServerModpackUploadModal.ts'
+import { ServerSetupModal } from '../ServerSetupModal.ts'
 import { PageEvents, pageProps, toast } from './calls.ts'
 
 const messages = defineMessages({
@@ -35,6 +40,16 @@ const messages = defineMessages({
 		id: 'hosting.loader.failed-to-repair',
 		defaultMessage: 'Failed to repair server',
 	},
+	resetTitle: { id: 'hosting.loader.reset-server', defaultMessage: 'Reset server' },
+	resetDescription: {
+		id: 'hosting.loader.reset-server-description',
+		defaultMessage:
+			'Removes all data on your server, including your worlds, mods, and configuration files. Backups will remain and can be restored. Invited players will keep their access.',
+	},
+	packLocked: {
+		id: 'content.managed-card.update-on-core',
+		defaultMessage: "Update this server's modpack from the Core's own computer.",
+	},
 	unlinkFailed: {
 		id: 'hosting.loader.failed-to-unlink',
 		defaultMessage: 'Failed to unlink modpack',
@@ -43,6 +58,8 @@ const messages = defineMessages({
 
 const Failure = Schema.Literals(['saveFailed', 'repairFailed', 'unlinkFailed'])
 
+const Upload = Schema.NullOr(Schema.Literals(['change', 'reinstall']))
+
 const Message = UiSchema.TaggedEnum({
 	Saved: { installation: Installation, content: ContentChange },
 	Installed: {},
@@ -50,6 +67,9 @@ const Message = UiSchema.TaggedEnum({
 	Repaired: {},
 	ClickedUnlink: {},
 	Unlinked: {},
+	OpenedSetup: { open: Schema.Boolean },
+	OpenedUpload: { upload: Upload },
+	StartedInstall: {},
 	Failed: { what: Failure, reason: Schema.String },
 })
 
@@ -75,7 +95,7 @@ const isUp = ({ power }: Server) =>
 export const ServerInstallationSettings = Html.component({
 	name: 'ServerInstallationSettings',
 	props: Schema.Struct(pageProps),
-	model: Schema.Struct({}),
+	model: Schema.Struct({ settingUp: Schema.Boolean, upload: Upload }),
 	message: Message,
 	events: PageEvents,
 	reads: { intl: I18n },
@@ -93,7 +113,7 @@ export const ServerInstallationSettings = Html.component({
 	},
 })
 	.make({
-		init: () => ({}),
+		init: () => ({ settingUp: false, upload: null }),
 		update: ($, message) =>
 			Message.match(message, {
 				Saved: ({ installation, content }) =>
@@ -150,11 +170,15 @@ export const ServerInstallationSettings = Html.component({
 					)
 				},
 				Unlinked: () => $.model,
+				OpenedSetup: ({ open }) => $.evolve({ settingUp: open }),
+				OpenedUpload: ({ upload }) => $.evolve({ upload }),
+				StartedInstall: () => $.emit(PageEvents.Closed()),
 				Failed: ({ what, reason }) =>
 					$.send(Notifications, toast('error', $.reads.intl.formatMessage(messages[what]), reason)),
 			}),
-		view: (h) => {
-			const { coreId, server } = h.props
+		view: (h, model) => {
+			const t = h.reads.intl.formatMessage
+			const { coreId, coreName, server } = h.props
 			const { serverId } = server
 			const linked = AsyncResult.isSuccess(h.queries.modpack) ? h.queries.modpack.value : null
 			const none = { iconUrl: null, link: null, filename: null, versionNumber: null, owner: null }
@@ -198,6 +222,15 @@ export const ServerInstallationSettings = Html.component({
 						}
 			}
 			const up = isUp(server)
+			const installed = pack()
+			const running = h.isRunning(ChangeInstallation)
+				? 'save'
+				: h.isRunning(RepairServer)
+					? 'repair'
+					: h.isRunning(UnlinkModpack)
+						? 'unlink'
+						: null
+			const why = up ? 'Stop the server first.' : null
 			return InstallationSettings(h, {
 				props: {
 					of: { _tag: 'Server', coreId, serverId },
@@ -206,26 +239,55 @@ export const ServerInstallationSettings = Html.component({
 						gameVersion: server.gameVersion,
 						loaderVersion: server.loaderVersion,
 					},
-					pack: pack(),
+					pack: installed,
 					managed: false,
 					busy: server.installing || up,
-					busyMessage: up ? 'Stop the server first.' : null,
-					packLocked: null,
-					running: h.isRunning(ChangeInstallation)
-						? 'save'
-						: h.isRunning(RepairServer)
-							? 'repair'
-							: h.isRunning(UnlinkModpack)
-								? 'unlink'
-								: null,
+					busyMessage: why,
+					packLocked: installed?.kind === 'modrinth' ? t(messages.packLocked) : null,
+					running,
 				},
 				onEmit: {
 					Saved: ({ installation, content }) => Message.Saved({ installation, content }),
 					Repaired: () => Message.ClickedRepair(),
-					Reinstalled: () => undefined,
+					Reinstalled: () => Message.OpenedUpload({ upload: 'reinstall' }),
 					Unlinked: () => Message.ClickedUnlink(),
-					ChangeVersion: () => undefined,
-					Reset: () => undefined,
+					ChangeVersion: () => Message.OpenedUpload({ upload: 'change' }),
+					Reset: () => Message.OpenedSetup({ open: true }),
+				},
+				slots: {
+					extra: h.section.class('flex flex-col gap-2.5').children(
+						h.h2.class('m-0 text-lg font-semibold text-contrast').children(t(messages.resetTitle)),
+						h.div.children(
+							Button(h, {
+								type: 'colored',
+								color: 'red',
+								disabled: server.installing || up || running !== null,
+							})
+								.attr('title', why ?? undefined)
+								.on('click', Message.OpenedSetup({ open: true }))
+								.children(
+									RotateCounterClockwiseIcon(h).class('size-5').attr('aria-hidden', 'true'),
+									t(commonMessages.resetServerButton),
+								),
+						),
+						h.span.class('text-primary').children(t(messages.resetDescription)),
+						ServerSetupModal(h, {
+							key: 'setup',
+							props: { open: model.settingUp, coreId, coreName, server },
+							onEmit: {
+								Done: () => Message.StartedInstall(),
+								Closed: () => Message.OpenedSetup({ open: false }),
+							},
+						}),
+						ServerModpackUploadModal(h, {
+							key: 'upload',
+							props: { open: model.upload, coreId, serverId },
+							onEmit: {
+								Uploaded: () => Message.StartedInstall(),
+								Closed: () => Message.OpenedUpload({ upload: null }),
+							},
+						}),
+					),
 				},
 			})
 		},
