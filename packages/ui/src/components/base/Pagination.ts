@@ -3,6 +3,7 @@ import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import EllipsisVerticalIcon from '@modrinth/assets/icons/ellipsis-vertical.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { AnimateWidth } from '../../composables/animated-size.ts'
 import { defineMessages, type VIntlFormatters } from '../../composables/i18n.ts'
 import { Button } from './buttons/Button.ts'
 import { IconButton } from './buttons/IconButton.ts'
@@ -13,18 +14,19 @@ const messages = defineMessages({
 	nextPage: { id: 'ui.pagination.next-page', defaultMessage: 'Next page' },
 })
 
-/** The numbers a pager shows around `page` (1-based), `'-'` standing for a gap. */
+/**
+ * The numbers a pager shows, `'-'` standing for a gap: `page` (1-based) and the one after it, with
+ * the first and the last.
+ */
 export const pageItems = (page: number, count: number): ReadonlyArray<number | '-'> => {
 	const items: Array<number | '-'> = []
-	const prev = page - 1
-	const next = page + 1
-	if (prev > 1) items.push(1)
-	if (prev > 2) items.push('-')
-	if (prev >= 1) items.push(prev)
-	items.push(page)
-	if (next <= count) items.push(next)
-	if (next < count - 1) items.push('-')
-	if (next < count) items.push(count)
+	const start = page === count ? Math.max(1, page - 1) : page
+	const end = Math.min(count, start + 1)
+	if (start > 1) items.push(1)
+	if (start > 2) items.push('-')
+	for (let shown = start; shown <= end; shown++) items.push(shown)
+	if (end < count - 1) items.push('-')
+	if (end < count) items.push(count)
 	return items
 }
 
@@ -40,6 +42,7 @@ export const Pagination = <M>(
 		count,
 		onPage,
 		onGap,
+		animateWidth = false,
 		class: className,
 	}: {
 		readonly intl: VIntlFormatters
@@ -47,6 +50,8 @@ export const Pagination = <M>(
 		readonly count: number
 		readonly onPage: (page: number) => M
 		readonly onGap?: (() => M) | undefined
+		/** Glides as its width changes, so the buttons beside it don't jump. */
+		readonly animateWidth?: boolean
 		readonly class?: string | undefined
 	},
 ) => {
@@ -59,8 +64,11 @@ export const Pagination = <M>(
 		.class(
 			'grid place-content-center rotate-90 cursor-pointer border-0 bg-transparent text-primary',
 		)
-	return h.nav
-		.class('flex items-center gap-1', className)
+	const nav = animateWidth
+		? h.nav.class('-m-1 justify-end overflow-hidden p-1').onMount(AnimateWidth({}))
+		: h.nav
+	return nav
+		.class('flex items-center gap-1 tabular-nums', className)
 		.attr('aria-label', 'Pagination')
 		.children(
 			page > 1 &&
@@ -83,10 +91,11 @@ export const Pagination = <M>(
 							.attr('aria-current', page === item ? 'page' : undefined)
 							.class(
 								'!min-w-9 !rounded-full',
-								page === item && '!bg-button-bgSelected !text-button-textSelected font-semibold',
+								page === item &&
+									'!cursor-default !bg-button-bgSelected font-semibold !text-button-textSelected',
 								item > 99 && 'shrink',
 							)
-							.on('click', onPage(item))
+							.on('click', () => (page === item ? undefined : onPage(item)))
 							.children(String(item)),
 			),
 			page < count &&

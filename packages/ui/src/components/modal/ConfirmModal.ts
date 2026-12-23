@@ -6,14 +6,12 @@ import { Html } from 'effect/ui/html'
 import MarkdownIt from 'markdown-it'
 
 import { InnerHtml } from '../../directives/html.ts'
-import type { Icon } from '../../icons/Icon.ts'
+import { IconSchema } from '../../icons/Icon.ts'
 import { Button } from '../base/buttons/Button.ts'
 import { Input } from '../base/inputs/Input.ts'
 import { NewModal } from './NewModal.ts'
 
 const markdown = new MarkdownIt('default', { html: false, linkify: true, breaks: false })
-
-const IconSchema = Schema.declare((input: unknown): input is Icon => typeof input === 'function')
 
 const Message = UiSchema.TaggedEnum({
 	Typed: { value: Schema.String },

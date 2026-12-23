@@ -55,8 +55,8 @@
 	box-shadow:
 		var(--shadow-card),
 		0 24px 64px #0000004d;
-	max-height: calc(100% - 2 * var(--gap-lg));
-	max-width: min(var(--modal-max-width), 100% - 2 * var(--gap-lg));
+	max-height: calc(100dvh - 6rem);
+	max-width: min(var(--modal-max-width), calc(100vw - 6rem));
 	width: var(--modal-width);
 	pointer-events: auto;
 	transition:
@@ -92,6 +92,8 @@
 @media screen and (width <= 640px) {
 	.modal-container > .modal-body {
 		width: calc(100% - 2 * var(--gap-lg));
+		max-height: calc(100% - 2 * var(--gap-lg));
+		max-width: min(var(--modal-max-width), calc(100% - 2 * var(--gap-lg)));
 	}
 }
 .sheet-handle {
@@ -107,6 +109,9 @@
 		border-radius: 20px 20px 0 0;
 		inset: 2.5rem 0 0;
 		scale: 1;
+		transition:
+			translate 0.3s cubic-bezier(0.32, 0.72, 0, 1),
+			opacity 0.2s ease-in-out;
 	}
 	.modal-container.mobile-sheet > .modal-body > [data-modal-content] {
 		flex-direction: column;

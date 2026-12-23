@@ -1,7 +1,9 @@
-/* Illustrations layer surface tones from dark to light; on the light page that order must flip. */
-.light-mode .empty-illustration {
-	--surface-1: #ebe8e3;
-	--surface-2: #e2ded8;
-	--surface-3: #d3cec7;
-	--surface-4: #b3ada5;
+.empty-state-dots {
+	background-image: radial-gradient(circle, #d9d9d9 0.5px, transparent 1px);
+	background-size: 9px 9px;
+	mask-image: radial-gradient(closest-side, black, transparent);
+}
+
+:is(.dark-mode, .oled-mode, .retro-mode, .cocoa-mode) .empty-state-dots {
+	opacity: 0.1;
 }

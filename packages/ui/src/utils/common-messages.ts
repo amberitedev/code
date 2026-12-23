@@ -725,6 +725,65 @@ export const commonMessages = defineMessages({
 		defaultMessage:
 			'{count} {countPlural, plural, one {recent play} other {recent plays}} from Modrinth in the past 2 weeks',
 	},
+	noResultsFoundLabel: {
+		id: 'label.no-results-found',
+		defaultMessage: 'No results found',
+	},
+	showLessButton: {
+		id: 'button.show-less',
+		defaultMessage: 'Less',
+	},
+	addFilterButton: {
+		id: 'button.add-filter',
+		defaultMessage: 'Add filter',
+	},
+})
+
+export const groupingMessages = defineMessages({
+	group: {
+		id: 'grouping.group',
+		defaultMessage: 'Group',
+	},
+	newGroup: {
+		id: 'grouping.new-group',
+		defaultMessage: 'New group',
+	},
+	defaultName: {
+		id: 'grouping.default-name',
+		defaultMessage: 'Group {number}',
+	},
+	ungrouped: {
+		id: 'grouping.ungrouped',
+		defaultMessage: 'Ungrouped',
+	},
+	ungroup: {
+		id: 'grouping.ungroup',
+		defaultMessage: 'Ungroup',
+	},
+	noGrouping: {
+		id: 'grouping.none',
+		defaultMessage: 'No grouping',
+	},
+	deleteGroup: {
+		id: 'grouping.delete',
+		defaultMessage: 'Delete group',
+	},
+	moveGroupUp: {
+		id: 'grouping.move-up',
+		defaultMessage: 'Move group up',
+	},
+	moveGroupDown: {
+		id: 'grouping.move-down',
+		defaultMessage: 'Move group down',
+	},
+	collapseGroup: {
+		id: 'grouping.collapse',
+		defaultMessage: 'Collapse group',
+	},
+	expandGroup: {
+		id: 'grouping.expand',
+		defaultMessage: 'Expand group',
+	},
 })
 
 export const formFieldLabels = defineMessages({

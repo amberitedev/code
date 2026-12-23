@@ -882,6 +882,8 @@ const ContentListNoDeps = Html.component({
 													Changed: ({ key, values }) =>
 														ContentListMessage.ChangedMetadata({ key, values }),
 													ClearedAll: () => ContentListMessage.ClearedMetadata(),
+													Toggled: () => undefined,
+													Hovered: () => undefined,
 												},
 											}),
 										),

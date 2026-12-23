@@ -70,7 +70,7 @@ export const ConfirmLeaveModal = Html.component({
 						type: admonitionType,
 						header: h.props.header ?? formatMessage(messages.header),
 						children: [` ${h.props.body ?? formatMessage(messages.body)} `],
-					}),
+					}).class('shadow-none'),
 				),
 				actions: h.div.class('flex justify-end gap-2').children(
 					Button(h, { type: 'outlined' })
