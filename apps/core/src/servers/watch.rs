@@ -520,8 +520,17 @@ mod tests {
             .after_crash(&server, &run, servers.generation(&server))
             .await;
         assert_eq!(servers.retries().len(), 1);
-        let (retried, ()) =
-            tokio::join!(servers.retry(&server, &run), async { drop(hold) });
+        // A restart that did not wait has read what it reads by then, and meets the hold.
+        let backup = async {
+            for _ in 0..2 {
+                servers.crash_restart_on(&server).await;
+                let row =
+                    server_rows::get(&servers.db, &servers.engine, &server);
+                row.await.unwrap();
+            }
+            drop(hold);
+        };
+        let (retried, ()) = tokio::join!(servers.retry(&server, &run), backup);
         // The EULA stops the start, so it tried.
         assert!(matches!(retried, Some(Err(ServerError::Eula))));
     }
