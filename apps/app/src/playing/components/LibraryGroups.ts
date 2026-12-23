@@ -322,6 +322,7 @@ const groupSection = (
 						onPick: LibraryMessage.ClickedDeleteGroup({ id, ask: entries.length > 0 }),
 					},
 				],
+				align: 'start',
 				view: ({ context }) => section(context(area.attr('tabindex', '-1')).class('outline-none')),
 			})
 		: section(area)

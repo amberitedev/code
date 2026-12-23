@@ -1439,6 +1439,7 @@ const withMenu = (
 				onPick: Message.ClickedCopyLink({ url }),
 			},
 		],
+		align: 'start',
 		view: ({ context }) => context(h.div.class('contents')).children(card),
 	})
 }

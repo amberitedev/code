@@ -166,6 +166,7 @@ const withMenu = <R>(
 		open: menu === key,
 		onOpenChange: (open) => LibraryMessage.ToggledMenu({ id: key, open }),
 		options: options.filter((option) => option !== false),
+		align: 'start',
 		// The card itself is no tab stop: its link or button is.
 		view: ({ context }) => context(card.attr('tabindex', '-1')),
 	})

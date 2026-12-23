@@ -1,13 +1,13 @@
 .tab-frame {
 	--tab-frame-edge: 200ms cubic-bezier(0.4, 0, 0.2, 1);
 	--tab-frame-stagger: 100ms;
-	--tab-frame-active: color-mix(in srgb, var(--color-brand) 30%, var(--surface-3));
-	--tab-frame-stroke: transparent;
+	/* Modrinth mixes in its brand green here. Orange over a dark surface reads as brown. */
+	--tab-frame-active: var(--color-brand-highlight);
+	--tab-frame-stroke: var(--surface-5);
 }
 
 .tab-frame[data-color='neutral'] {
 	--tab-frame-active: var(--surface-4);
-	--tab-frame-stroke: var(--surface-5);
 }
 
 .tab-frame-slider {

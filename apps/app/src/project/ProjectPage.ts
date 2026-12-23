@@ -1035,6 +1035,7 @@ export const ProjectPage = Html.component({
 											onPick: Message.ClickedCopyLink(),
 										},
 									],
+									align: 'start',
 									view: ({ context }) =>
 										context(h.div).children(
 											ProjectPageHeader(h, {

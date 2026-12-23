@@ -724,6 +724,7 @@ export const LibraryNoDeps = Html.component({
 				open: model.menu === PAGE_MENU,
 				onOpenChange: (open) => Message.ToggledMenu({ id: PAGE_MENU, open }),
 				options: newOptions(intl),
+				align: 'start',
 				view: ({ context }) =>
 					context(h.div.attr('tabindex', '-1'))
 						.class('flex min-h-[500px] flex-col gap-3 p-6 pb-22 outline-none')
