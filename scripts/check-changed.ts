@@ -150,8 +150,8 @@ for (const pack of PACKAGES) {
 	}
 }
 // The root test run (vite.config.ts): scripts/ and the unit tests of every package but the backend.
-// Vitest runs each test that imports a changed file, however far away. Nothing imports these types.
-if (touched.some((file) => !/\.(?:rs|toml|md)$|^Cargo\.lock$/.test(file))) {
+// Vitest runs each test that imports a changed file, however far away. No test reads these types.
+if (touched.some((file) => !/\.(?:rs|md)$|^Cargo\.lock$/.test(file))) {
 	steps.push({
 		name: 'unit tests',
 		command: 'vp',

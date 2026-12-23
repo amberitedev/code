@@ -5,7 +5,7 @@ import { sameCode } from './rust-source.ts'
 describe('sameCode', () => {
 	it.each([
 		['a comment', 'fn a() {}', '// why\nfn a() { /* nothing /* yet */ */ }'],
-		['a doc comment', '/// Old.\nfn a() {}', '/// New.\nfn a() {}'],
+		['the words of a doc comment', '/// Old.\nfn a() {}', '/// New,\n/// longer.\nfn a() {}'],
 		['line breaks', 'a.b(c, "d").e()', 'a\n\t.b(\n\t\tc,\n\t\t"d"\n\t)\n\t.e()'],
 	])('ignores %s', (_, before, after) => {
 		expect(sameCode(before, after)).toBe(true)
@@ -21,6 +21,7 @@ describe('sameCode', () => {
 		['words that joined', 'let mut a = b', 'letmut a = b'],
 		['operators that joined', 'a & &b', 'a && b'],
 		['a one-element tuple', '(a,)', '(a)'],
+		['a comment made a doc comment', '{\n// b\na }', '{\n/// b\na }'],
 	])('sees %s', (_, before, after) => {
 		expect(sameCode(before, after)).toBe(false)
 	})

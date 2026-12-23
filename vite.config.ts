@@ -29,10 +29,12 @@ export default defineConfig({
 	},
 	test: {
 		// `--changed` follows imports. These reach tests without one, so a change to them runs every test:
-		// installed packages, rsfx (a submodule, which Git lists as its folder) and the icon plugin above.
+		// installed packages, the manifests `cargo metadata` reads, rsfx (a submodule, which Git lists as its
+		// folder) and the icon plugin above.
 		forceRerunTriggers: [
 			...configDefaults.forceRerunTriggers,
 			'**/pnpm-lock.yaml',
+			'**/Cargo.toml',
 			'**/packages/effect-rs',
 			'**/packages/ui/src/icons/vite.ts',
 		],

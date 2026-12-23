@@ -37,7 +37,7 @@ function spans(source: string): ReadonlyArray<Span> {
 			end++
 		} else if (source[i] === "'") {
 			// A character literal closes within a few characters; a lifetime never does.
-			const char = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'])'/.exec(
+			const char = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'])'/u.exec(
 				source.slice(i, i + 12),
 			)
 			if (!char) {
@@ -71,14 +71,20 @@ export function sameCode(before: string, after: string): boolean {
 	return normalized(before) === normalized(after)
 }
 
+const DOC_COMMENT = /^(?:\/\/\/(?!\/)|\/\/!|\/\*\*(?![*/])|\/\*!)/
+
 function normalized(source: string): string {
 	const texts: string[] = []
 	const code = replaceSpans(source, ({ kind, from, to }) => {
-		if (kind === 'comment') return ' '
+		// Rust compiles a doc comment as an attribute, so where one stands is code. Its words are not.
+		if (kind === 'comment') return ` ${DOC_COMMENT.exec(source.slice(from, to))?.[0] ?? ''} `
 		texts.push(source.slice(from, to))
 		return '\0'
 	})
-	const laidOut = code.replace(/\s+/g, ' ').replace(/ ?([(){}[\];,.]) ?/g, '$1')
+	const laidOut = code
+		.replace(/\s+/g, ' ')
+		.replace(/(\/\/[/!] )\1+/g, '$1')
+		.replace(/ ?([(){}[\];,.]) ?/g, '$1')
 	return JSON.stringify([laidOut.trim(), texts])
 }
 
