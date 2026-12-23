@@ -1509,6 +1509,96 @@ async fn a_cancelled_update_of_a_server_restores_its_plugins_and_not_its_world()
     }
 }
 
+/// Version `id` of project `p`, whose file holds `body`, as Modrinth's API answers it.
+fn modrinth_version(
+    api: &str,
+    id: &str,
+    body: &str,
+    published: &str,
+) -> serde_json::Value {
+    use sha1::Digest;
+
+    serde_json::json!({
+        "id": id, "project_id": "p", "author_id": "a", "name": id,
+        "version_number": id, "version_type": "release", "status": "listed",
+        "featured": false, "date_published": published, "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+        "files": [{
+            "url": format!("{api}files/{id}.jar"), "filename": format!("a-{id}.jar"),
+            "primary": true, "size": body.len(),
+            "hashes": {
+                "sha1": hex::encode(sha1::Sha1::digest(body)),
+                "sha512": hex::encode(sha2::Sha512::digest(body)),
+            },
+        }],
+    })
+}
+
+/// A server would open its world with the version it never got.
+#[tokio::test]
+async fn a_pack_that_never_downloaded_leaves_the_game_version_alone() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(api.clone());
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:undownloaded";
+    add_instance(&engine, id, "undownloaded").await;
+    std::fs::create_dir_all(
+        engine.directories.instances_dir().join("undownloaded"),
+    )
+    .unwrap();
+    let mut version =
+        modrinth_version(&api, "v2", "pack", "2026-02-01T00:00:00Z");
+    version["game_versions"] = serde_json::json!(["1.21.4"]);
+    modrinth.answer("/v2/versions", 200, serde_json::json!([version]));
+    modrinth.answer("/v2/files/v2.jar", 500, "down");
+    let game_version = async || {
+        let metadata =
+            crate::state::instances::commands::get_instance_metadata(
+                id,
+                &engine.pool,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        metadata.applied_content_set.game_version
+    };
+    assert_eq!(game_version().await, "1.21.1");
+
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(
+            InstallPackToExistingInstance {
+                run_id: "undownloaded".into(),
+                instance_id: id.into(),
+                location: PackLocation::FromVersionId {
+                    project_id: "p".into(),
+                    version_id: "v2".into(),
+                    title: "Pack".into(),
+                    icon_url: None,
+                },
+            },
+        ))
+        .await
+        .unwrap();
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert!(error.cause.0.to_string().contains("500"), "{error:?}");
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(game_version().await, "1.21.1");
+}
+
 #[tokio::test]
 async fn an_update_whose_download_failed_installs_on_retry() {
     use sha1::Digest;
@@ -1541,28 +1631,12 @@ async fn an_update_whose_download_failed_installs_on_retry() {
         .await
         .unwrap();
 
-    let version = |id: &str, body: &str, published: &str| {
-        serde_json::json!({
-            "id": id, "project_id": "p", "author_id": "a", "name": id,
-            "version_number": id, "version_type": "release", "status": "listed",
-            "featured": false, "date_published": published, "downloads": 0,
-            "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
-            "files": [{
-                "url": format!("{api}files/{id}.jar"), "filename": format!("a-{id}.jar"),
-                "primary": true, "size": body.len(),
-                "hashes": {
-                    "sha1": hex::encode(sha1::Sha1::digest(body)),
-                    "sha512": hex::encode(sha2::Sha512::digest(body)),
-                },
-            }],
-        })
-    };
     modrinth.answer(
         "/v2/versions",
         200,
         serde_json::json!([
-            version("v1", "version 1", "2026-01-01T00:00:00Z"),
-            version("v2", "version 2", "2026-02-01T00:00:00Z"),
+            modrinth_version(&api, "v1", "version 1", "2026-01-01T00:00:00Z"),
+            modrinth_version(&api, "v2", "version 2", "2026-02-01T00:00:00Z"),
         ]),
     );
     modrinth.answer("/v2/version_files/update_many", 200, "{}");

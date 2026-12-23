@@ -27,7 +27,7 @@ use crate::{
     core_rpcs::*,
     daemon::{folders, paths::Paths},
     db,
-    servers::Servers,
+    servers::{ServerError, Servers},
     update::Updater,
 };
 
@@ -1474,6 +1474,16 @@ async fn a_version_change_core_stopped_during_cannot_start_once_cancelled() {
     install.abort();
     let _ = install.await;
     let (_, execution_id) = engine_run(&core).await;
+    // The cancel would put its files over the restored ones.
+    let restore = core
+        .state
+        .backups
+        .restore(&core.server, "backup", None)
+        .await;
+    assert!(matches!(
+        restore,
+        Err(crate::backups::Error::Server(ServerError::Installing))
+    ));
     engine::install::cancel(engine, &execution_id).await;
 
     let instance = engine::instance::get(engine, &core.server).await.unwrap();
