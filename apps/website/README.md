@@ -4,7 +4,7 @@ The landing page, the App and Core pages, and the pages links open. It is Effect
 files and served by Cloudflare with no Worker code, so a visit costs no request.
 
 `vp run dev` here runs it locally, with sample releases. `vp run deploy` publishes it, signed in with
-`vp exec wrangler login`; the `Website deploy` workflow runs it on a push to main.
+`vp exec wrangler login`; the `Website` workflow runs it on a push to main.
 `.env.production` holds the site's address, which is where the install command on the page gets its
 host: change it there when the domain moves.
 

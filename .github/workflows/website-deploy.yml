@@ -1,4 +1,4 @@
-name: Website deploy
+name: Website
 
 # Publishes apps/website to Cloudflare on a push to main. A release deploys again, because a page
 # names the newest release when it is built. A release a workflow publishes fires no `release`
