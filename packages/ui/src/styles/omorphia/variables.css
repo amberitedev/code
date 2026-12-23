@@ -10,6 +10,7 @@ html {
 	--surface-3: #f4efe8;
 	--surface-4: #fbf8f4;
 	--surface-5: #d3c9bd;
+	--color-skin-card-shade: rgba(37, 39, 45, 0.05);
 	--color-red-50: #fff1f1;
 	--color-red-100: #ffe1e1;
 	--color-red-200: #ffc8c8;
@@ -222,6 +223,7 @@ html {
 	--surface-3: #2b2825;
 	--surface-4: #35322e;
 	--surface-5: #45413c;
+	--color-skin-card-shade: rgba(37, 39, 45, 0.2);
 	--color-red-50: #fff1f1;
 	--color-red-100: #ffe1e1;
 	--color-red-200: #ffc8c8;

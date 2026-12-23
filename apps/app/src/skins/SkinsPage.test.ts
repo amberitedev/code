@@ -1,14 +1,17 @@
 import type { Skin } from '@amberite/contracts/skins'
+import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { I18n } from '@amberite/ui/providers/i18n'
 import { ScrollFadesMount } from '@amberite/ui/components/modal/scroll-fades'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { RadioGroup } from 'effect/ui/kit'
+import { FileDrop, RadioGroup } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
-import { defaultSkins, EquipSkin, RemoveSkin, SaveSkin, SkinsPageNoDeps } from './SkinsPage.ts'
+import { englishIntl } from '../i18n.ts'
+import { EquipSkin, PickSkinTexture, RemoveSkin, SaveSkin, SkinsPageNoDeps } from './SkinsPage.ts'
 
 const skin = (textureKey: string, overrides: Partial<Skin> = {}): Skin => ({
 	textureKey,
@@ -30,6 +33,8 @@ const wornMine = { ...mine, isEquipped: true }
 const sceneWith = (skins: ReadonlyArray<Skin>) =>
 	Effect.map(HtmlScene.make(SkinsPageNoDeps, {}), (scene) =>
 		scene
+			.shared(I18n, englishIntl)
+			.loaded('reachable', undefined)
 			.loaded('skins', skins)
 			.loaded('capes', [])
 			.keepPending('settings')
@@ -37,6 +42,7 @@ const sceneWith = (skins: ReadonlyArray<Skin>) =>
 			.loaded('accounts', [
 				{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', active: true },
 			])
+			.expectMount(FocusInputOnClick({}))
 			// The page scrolls with OverlayScrollbars.
 			.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } })),
 	)
@@ -50,8 +56,7 @@ it.effect('a click previews the skin and Apply wears it', () =>
 			.expectNone()
 			.click(HtmlLocator.role('button', { name: 'Apply' }))
 			.expectExact(EquipSkin.make({ skin: alex }))
-			.resolve(EquipSkin, { _tag: 'Done' })
-			.keepPending('texture'),
+			.resolve(EquipSkin, { _tag: 'Done' }),
 	),
 )
 
@@ -109,20 +114,29 @@ it.effect('editing a saved skin saves its new arms only once they change', () =>
 					cape: null,
 				}),
 			)
-			.resolve(SaveSkin, { _tag: 'Saved' }),
+			.resolve(SaveSkin, { _tag: 'Saved', skin: { ...wornMine, variant: 'SLIM' } }),
 	),
 )
 
-it('shows each default skin with its own arms once, Steve and Alex first', () => {
-	const kai = skin('Kai')
-	const shown = defaultSkins([
-		kai,
-		skin('Kai', { variant: 'SLIM' }),
-		alex,
-		skin('Alex'),
-		skin('Steve', { variant: 'SLIM' }),
-		steve,
-		mine,
-	])
-	expect(shown).toEqual([steve, alex, kai])
-})
+it.effect('a PNG dropped among other files is added, and other files are ignored', () =>
+	Effect.map(scene, (scene) => {
+		const png = new File([], 'Me.PNG')
+		return scene
+			.childEmit(FileDrop, 'drop', { _tag: 'Picked', files: [new File([], 'notes.txt')] })
+			.expectNone()
+			.childEmit(FileDrop, 'drop', { _tag: 'Picked', files: [new File([], 'notes.txt'), png] })
+			.expectExact(PickSkinTexture.make({ file: png }))
+			.resolve(PickSkinTexture, { _tag: 'Done' })
+	}),
+)
+
+it.effect('skins cannot be changed while offline', () =>
+	Effect.map(scene, (scene) =>
+		scene
+			.connectivity(false)
+			.expect(HtmlLocator.role('button', { name: 'Select Alex' }))
+			.toBeDisabled()
+			.expect(HtmlLocator.role('button', { name: 'Add skin' }))
+			.toBeDisabled(),
+	),
+)
