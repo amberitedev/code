@@ -1867,7 +1867,7 @@ pub(crate) async fn skipped_files(
         .collect())
 }
 
-fn project_type_from_str(value: &str) -> crate::Result<ProjectType> {
+pub(super) fn project_type_from_str(value: &str) -> crate::Result<ProjectType> {
     ProjectType::from_name(value).ok_or(
         ErrorKind::InputError(format!("unknown content project type {value}"))
             .into(),

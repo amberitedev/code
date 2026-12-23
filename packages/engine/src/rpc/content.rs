@@ -7,27 +7,33 @@ use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use super::engine_rpcs::{
     AddProjectFromVersion, AddProjectFromVersionError, CheckProjectInstalled,
     CheckProjectInstalledError, CountLinkedModpackContent,
-    CountLinkedModpackContentError, GetLinkedModpack, GetLinkedModpackError,
-    InstallProjectWithDependencies, InstallProjectWithDependenciesError,
-    ListDependencyContentItems, ListDependencyContentItemsError,
-    ListInstallCandidates, ListInstallCandidatesError, ListInstalledProjectIds,
+    CountLinkedModpackContentError, CreateContentGroup,
+    CreateContentGroupError, DeleteContentGroup, DeleteContentGroupError,
+    GetLinkedModpack, GetLinkedModpackError, InstallProjectWithDependencies,
+    InstallProjectWithDependenciesError, ListDependencyContentItems,
+    ListDependencyContentItemsError, ListInstallCandidates,
+    ListInstallCandidatesError, ListInstalledProjectIds,
     ListInstalledProjectIdsError, ListInstanceProjects,
     ListInstanceProjectsError, ListLinkedModpackContent,
     ListLinkedModpackContentError, ListPackExportCandidates,
-    ListPackExportCandidatesError, RefreshContentUpdates,
-    RefreshContentUpdatesError, RemoveProject, RemoveProjectError,
-    RepairContent, RepairContentError, SetProjectLocked, SetProjectLockedError,
-    SetSide, SetSideError, SetSidesUnlocked, SetSidesUnlockedError,
-    SwitchProjectVersion, SwitchProjectVersionError, SyncContentFiles,
-    SyncContentFilesError, ToggleProject, ToggleProjectError, UnlinkModpack,
-    UnlinkModpackError, UpdateProject, UpdateProjectError, WatchContent,
-    WatchContentError,
+    ListPackExportCandidatesError, OrderContentGroups, OrderContentGroupsError,
+    RefreshContentUpdates, RefreshContentUpdatesError, RemoveProject,
+    RemoveProjectError, RenameContentGroup, RenameContentGroupError,
+    RepairContent, RepairContentError, SetContentGroup, SetContentGroupError,
+    SetProjectLocked, SetProjectLockedError, SetSide, SetSideError,
+    SetSidesUnlocked, SetSidesUnlockedError, SwitchProjectVersion,
+    SwitchProjectVersionError, SyncContentFiles, SyncContentFilesError,
+    ToggleProject, ToggleProjectError, UnlinkModpack, UnlinkModpackError,
+    UpdateProject, UpdateProjectError, WatchContent, WatchContentError,
+    WatchContentGroups, WatchContentGroupsError,
 };
 use super::shared::{
     cause, die, fail, from_wire, modrinth, problem, to_engine_project_type,
     to_wire,
 };
-use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
+use super::{
+    EngineRpcs, Handlers, input_reason, inside_instance, streams, unary,
+};
 use crate::util::{io::IOError, sandbox};
 use crate::{
     Engine, instance,
@@ -35,6 +41,7 @@ use crate::{
 };
 
 import!({
+    ContentGroup, ContentGroupRefused,
     ContentDamaged, ContentLockReason, ContentLocked, ContentNotFound, ContentRow, ContentSide,
     DownloadReason, FileBusy, InstanceNotFound,
     FollowsNoPack, FollowsSharedInstance, InvalidPath, ManagedBySharedInstance,
@@ -48,7 +55,7 @@ pub(super) fn register(
     builder: RpcServerBuilder<EngineRpcs>,
     rpc: &Handlers,
 ) -> RpcServerBuilder<EngineRpcs> {
-    let builder = streams!(builder, rpc, [watch_content]);
+    let builder = streams!(builder, rpc, [watch_content, watch_content_groups]);
     unary!(
         builder,
         rpc,
@@ -75,6 +82,11 @@ pub(super) fn register(
             set_side,
             set_sides_unlocked,
             repair_content,
+            create_content_group,
+            rename_content_group,
+            delete_content_group,
+            order_content_groups,
+            set_content_group,
         ]
     )
 }
@@ -133,6 +145,16 @@ fn busy<E: From<FileBusy>>(
             cause: cause(held),
         })
     })
+}
+
+/// A content group call the engine refused, which every `InputError` of those calls is.
+fn group_failure<E: From<ContentGroupRefused>>(
+    error: crate::Error,
+) -> Failure<E> {
+    match input_reason(&error) {
+        Some(reason) => fail(ContentGroupRefused { reason }),
+        None => other(&error),
+    }
 }
 
 fn path_in<E: From<InvalidPath>>(path: &str) -> Result<&str, Failure<E>> {
@@ -613,6 +635,130 @@ impl Handlers {
                 }),
                 _ => offline(&error).unwrap_or_else(|| other(&error)),
             })
+    }
+
+    fn watch_content_groups(
+        &self,
+        WatchContentGroups { instance_id }: WatchContentGroups,
+        call: RpcContext,
+    ) -> impl Stream<
+        Item = Result<Vec<ContentGroup>, Failure<WatchContentGroupsError>>,
+    > + Send
+    + use<> {
+        let rpc = self.clone();
+        stream::once(async move {
+            rpc.on_existing_instance(&call, &instance_id).await?;
+            let groups =
+                instance::watch_content_groups(&rpc.engine, &instance_id);
+            Ok::<_, Failure<WatchContentGroupsError>>(groups.map(
+                move |groups| match groups {
+                    Ok(Some(groups)) => Ok(groups),
+                    Ok(None) => Err(fail(InstanceNotFound {
+                        instance_id: instance_id.clone(),
+                    })),
+                    Err(error) => Err(other(&error)),
+                },
+            ))
+        })
+        .try_flatten()
+    }
+
+    async fn create_content_group(
+        &self,
+        CreateContentGroup {
+            instance_id,
+            project_type,
+            name,
+            item_keys,
+        }: CreateContentGroup,
+        call: RpcContext,
+    ) -> Result<ContentGroup, Failure<CreateContentGroupError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
+        instance::create_content_group(
+            &self.engine,
+            &instance_id,
+            to_engine_project_type(project_type),
+            &name,
+            item_keys,
+        )
+        .await
+        .map_err(group_failure)
+    }
+
+    async fn rename_content_group(
+        &self,
+        RenameContentGroup {
+            instance_id,
+            group_id,
+            name,
+        }: RenameContentGroup,
+        call: RpcContext,
+    ) -> Result<(), Failure<RenameContentGroupError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
+        instance::rename_content_group(
+            &self.engine,
+            &instance_id,
+            &group_id,
+            &name,
+        )
+        .await
+        .map_err(group_failure)
+    }
+
+    async fn delete_content_group(
+        &self,
+        DeleteContentGroup {
+            instance_id,
+            group_id,
+        }: DeleteContentGroup,
+        call: RpcContext,
+    ) -> Result<(), Failure<DeleteContentGroupError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
+        instance::delete_content_group(&self.engine, &instance_id, &group_id)
+            .await
+            .map_err(group_failure)
+    }
+
+    async fn order_content_groups(
+        &self,
+        OrderContentGroups {
+            instance_id,
+            project_type,
+            group_ids,
+        }: OrderContentGroups,
+        call: RpcContext,
+    ) -> Result<(), Failure<OrderContentGroupsError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
+        instance::set_content_group_order(
+            &self.engine,
+            &instance_id,
+            to_engine_project_type(project_type),
+            &group_ids,
+        )
+        .await
+        .map_err(group_failure)
+    }
+
+    async fn set_content_group(
+        &self,
+        SetContentGroup {
+            instance_id,
+            project_type,
+            item_keys,
+            group_id,
+        }: SetContentGroup,
+        call: RpcContext,
+    ) -> Result<(), Failure<SetContentGroupError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
+        instance::set_content_group_memberships(
+            &self.engine,
+            &instance_id,
+            to_engine_project_type(project_type),
+            item_keys,
+            group_id.as_deref(),
+        )
+        .await
+        .map_err(group_failure)
     }
 }
 

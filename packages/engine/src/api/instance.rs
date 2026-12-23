@@ -1,6 +1,7 @@
 //! Theseus instance management interface
 
 mod content;
+mod content_groups;
 mod export_mrpack;
 mod files;
 pub(crate) use files::{InstanceFileWriter, ManagedPaths};
@@ -25,6 +26,11 @@ pub use self::content::{
     list_content_sets, refresh_content_updates, repair_content,
     set_content_side, set_content_sides_unlocked, sync_content_files,
     watch_content,
+};
+pub use self::content_groups::{
+    create_content_group, delete_content_group, rename_content_group,
+    set_content_group_memberships, set_content_group_order,
+    watch_content_groups,
 };
 pub(crate) use self::export_mrpack::get_mrpack_environment;
 pub use self::export_mrpack::{

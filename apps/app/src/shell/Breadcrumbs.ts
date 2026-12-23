@@ -190,6 +190,7 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'ServerManageOverview':
 				case 'ServerManagePlay':
 				case 'ServerManageContent':
+				case 'ServerManageContentFilter':
 				case 'ServerManageFiles':
 				case 'ServerManageBackups':
 				case 'ServerManageAccess':

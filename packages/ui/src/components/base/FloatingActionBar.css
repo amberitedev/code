@@ -1,3 +1,26 @@
+/* Without room for the labels only the icons stay. */
+.floating-action-bar-icon {
+	display: none;
+}
+
+@container (width < 640px) {
+	.floating-action-bar-label {
+		display: none;
+	}
+	.floating-action-bar-icon {
+		display: block;
+	}
+}
+
+@container (width < 1040px) {
+	.floating-action-bar[data-long] .floating-action-bar-label {
+		display: none;
+	}
+	.floating-action-bar[data-long] .floating-action-bar-icon {
+		display: block;
+	}
+}
+
 @media (prefers-reduced-motion: no-preference) {
 	.floating-action-bar {
 		animation: floating-action-bar-enter 0.25s cubic-bezier(0.15, 1.4, 0.64, 0.96);

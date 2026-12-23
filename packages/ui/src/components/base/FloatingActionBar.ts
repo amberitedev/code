@@ -17,10 +17,6 @@ const messages = defineMessages({
 	},
 })
 
-// Below this the labels would overflow the bar, so only the icons stay.
-const WIDE = 'hidden @[640px]:inline'
-const NARROW = '@[640px]:hidden'
-
 export const FloatingActionBarDivider = <M>(h: Html.H<M>) =>
 	h.div.class('mx-1 h-6 w-px shrink-0 bg-surface-5').attr('aria-hidden', 'true')
 
@@ -35,7 +31,10 @@ export const FloatingActionBarButton = <M>(
 ) =>
 	Button(h, { ...button, type: 'quiet' })
 		.attr('aria-label', label)
-		.children(icon(h).attr('aria-hidden', 'true'), h.span.class(WIDE).children(label))
+		.children(
+			icon(h).attr('aria-hidden', 'true'),
+			h.span.class('floating-action-bar-label').children(label),
+		)
 
 /**
  * The bar of actions on what is selected, floating at the bottom of the page. The caller draws it
@@ -49,6 +48,7 @@ export const FloatingActionBar = <M, R = never>(
 		count,
 		onClear,
 		clearDisabled = false,
+		long = false,
 		actions,
 	}: {
 		readonly intl: VIntlFormatters
@@ -57,11 +57,13 @@ export const FloatingActionBar = <M, R = never>(
 		readonly count: number
 		readonly onClear: M
 		readonly clearDisabled?: boolean
+		/** Has so many actions that only a wide page has room for their labels. */
+		readonly long?: boolean
 		readonly actions: View.Children<M, R>
 	},
 ) =>
 	h.div
-		.attr('aria-live', 'polite')
+		.attrs({ 'aria-live': 'polite', 'data-long': long ? '' : undefined })
 		.class(
 			'floating-action-bar pointer-events-none fixed bottom-0 left-[var(--left-bar-width,0px)] right-[var(--right-bar-width,0px)] z-20 p-4 drop-shadow-2xl @container',
 		)
@@ -81,8 +83,10 @@ export const FloatingActionBar = <M, R = never>(
 							.attr('aria-label', intl.formatMessage(commonMessages.clearButton))
 							.on('click', onClear)
 							.children(
-								XIcon(h).class(NARROW).attr('aria-hidden', 'true'),
-								h.span.class(WIDE).children(intl.formatMessage(commonMessages.clearButton)),
+								XIcon(h).class('floating-action-bar-icon').attr('aria-hidden', 'true'),
+								h.span
+									.class('floating-action-bar-label')
+									.children(intl.formatMessage(commonMessages.clearButton)),
 							),
 					),
 					h.div.class('ml-auto flex items-center gap-0.5').children(actions),

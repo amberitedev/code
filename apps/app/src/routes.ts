@@ -32,6 +32,9 @@ export const AppRoute = Route.union(
 		ServerManageOverview: Route.make('/hosting/manage/:id', id),
 		ServerManagePlay: Route.make('/hosting/manage/:id/play', id),
 		ServerManageContent: Route.make('/hosting/manage/:id/content', id),
+		ServerManageContentFilter: Route.make('/hosting/manage/:id/content/:type', {
+			params: { id: Schema.String, type: Schema.String },
+		}),
 		ServerManageFiles: Route.make('/hosting/manage/:id/files', id),
 		ServerManageBackups: Route.make('/hosting/manage/:id/backups', id),
 		ServerManageAccess: Route.make('/hosting/manage/:id/access', id),

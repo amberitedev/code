@@ -203,7 +203,11 @@ const tabs = (id: string) => {
 	return [
 		{ label: 'Overview', href: AppRoute.ServerManageOverview.href(params) },
 		{ label: 'Play', href: AppRoute.ServerManagePlay.href(params) },
-		{ label: 'Content', href: AppRoute.ServerManageContent.href(params) },
+		{
+			label: 'Content',
+			href: AppRoute.ServerManageContent.href(params),
+			subpages: [`/hosting/manage/${id}/content/`],
+		},
 		{ label: 'Files', href: AppRoute.ServerManageFiles.href(params) },
 		{ label: 'Backups', href: AppRoute.ServerManageBackups.href(params) },
 		{ label: 'Access', href: AppRoute.ServerManageAccess.href(params) },
@@ -281,6 +285,8 @@ export const ServerManage = Html.component({
 		cores: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
 		serverId: Schema.String,
 		tab: ServerTab,
+		/** The one kind of content the Content tab lists. */
+		projectType: Schema.optional(Schema.String),
 	}),
 	model: Schema.Struct({
 		/** Players on the server while the restart question is open. */
@@ -522,7 +528,16 @@ export const ServerManage = Html.component({
 								progress: run.progress === null ? undefined : fraction(run.progress),
 							}).key(run.executionId),
 				),
-				NavTabs(h, { key: 'tabs', props: { links: tabs(h.props.serverId) } }),
+				NavTabs(h, {
+					key: 'tabs',
+					props: {
+						links: tabs(h.props.serverId),
+						// A type's own address is still the Content tab.
+						...(tab === 'content'
+							? { route: AppRoute.ServerManageContent.href({ params: { id: h.props.serverId } }) }
+							: {}),
+					},
+				}),
 				tab === 'overview' &&
 					h.div.class('flex flex-col gap-4').children(
 						h.div.class('grid grid-cols-1 gap-4 md:grid-cols-3').children(
@@ -578,7 +593,11 @@ export const ServerManage = Html.component({
 				tab === 'content' &&
 					ContentList(h, {
 						key: `content-${server.serverId}`,
-						props: { where, instanceId: server.serverId },
+						props: {
+							where,
+							instanceId: server.serverId,
+							...(h.props.projectType === undefined ? {} : { projectType: h.props.projectType }),
+						},
 					}),
 				tab === 'files' &&
 					FileList(h, {

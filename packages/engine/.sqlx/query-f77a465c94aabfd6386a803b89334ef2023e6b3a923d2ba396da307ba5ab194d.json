@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tSELECT\n\t\t\tcontent_group.id,\n\t\t\tcontent_group.content_type,\n\t\t\tcontent_group.name,\n\t\t\tmembership.item_key AS \"item_key?\"\n\t\tFROM instance_content_groups content_group\n\t\tLEFT JOIN instance_content_group_memberships membership\n\t\t\tON membership.group_id = content_group.id\n\t\tWHERE content_group.instance_id = ?\n\t\tORDER BY\n\t\t\tcontent_group.content_type,\n\t\t\tcontent_group.display_order,\n\t\t\tcontent_group.rowid,\n\t\t\tmembership.item_key\n\t\t",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_content_groups",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "content_type",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_content_groups",
+            "name": "content_type"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_content_groups",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "item_key?",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_content_group_memberships",
+            "name": "item_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f77a465c94aabfd6386a803b89334ef2023e6b3a923d2ba396da307ba5ab194d"
+}

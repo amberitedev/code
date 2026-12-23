@@ -14,6 +14,8 @@ pub const TABLES: &[&str] = &[
     "engine_metadata",
     "engine_migrations",
     "instance_content_entries",
+    "instance_content_group_memberships",
+    "instance_content_groups",
     "instance_content_locks",
     "instance_content_set_remote_refs",
     "instance_content_set_sync_state",

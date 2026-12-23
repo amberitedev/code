@@ -13,6 +13,7 @@ export const pageOf = (route: typeof AppRoute.Type): string => {
 		case 'ServerManageOverview':
 		case 'ServerManagePlay':
 		case 'ServerManageContent':
+		case 'ServerManageContentFilter':
 		case 'ServerManageFiles':
 		case 'ServerManageBackups':
 		case 'ServerManageAccess':

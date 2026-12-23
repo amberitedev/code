@@ -35,6 +35,7 @@ const SERVER_PAGES: ReadonlySet<Route['_tag']> = new Set([
 	'ServerManageOverview',
 	'ServerManagePlay',
 	'ServerManageContent',
+	'ServerManageContentFilter',
 	'ServerManageFiles',
 	'ServerManageBackups',
 	'ServerManageAccess',

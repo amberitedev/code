@@ -134,6 +134,7 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
 
     if let Some(instance) = instance {
         crate::changes::instance(state, &instance.id);
+        crate::changes::content_groups(state, &instance.id);
     }
 
     Ok(())

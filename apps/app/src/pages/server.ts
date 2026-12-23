@@ -11,7 +11,11 @@ import { PageLayout } from '../shell/page-layout.ts'
 /** `/hosting/manage/:id` and its tabs: one server of the account's Cores. */
 export const ServerPage = Html.component({
 	name: 'ServerPage',
-	props: Schema.Struct({ id: Schema.String, tab: ServerTab }),
+	props: Schema.Struct({
+		id: Schema.String,
+		tab: ServerTab,
+		projectType: Schema.optional(Schema.String),
+	}),
 	model: Schema.Null,
 	message: UiSchema.TaggedEnum({}),
 	queries: { cores: { query: AccountCores, args: () => ({}) } },
@@ -38,6 +42,9 @@ export const ServerPage = Html.component({
 									cores: (value ?? []).map(({ id, name }) => ({ id, name })),
 									serverId: h.props.id,
 									tab: h.props.tab,
+									...(h.props.projectType === undefined
+										? {}
+										: { projectType: h.props.projectType }),
 								},
 							}),
 					}),

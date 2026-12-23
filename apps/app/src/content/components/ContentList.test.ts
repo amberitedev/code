@@ -2,17 +2,20 @@ import { type ContentRow, type Instance, InstanceNotFound } from '@amberite/cont
 import type { Project } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
+import { AnimateWidth } from '@amberite/ui/composables/animated-size'
+import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Locator } from 'effect/ui/testing'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Checkbox, CheckboxEvents } from 'effect/ui/kit/Checkbox'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { ChangeContent, ContentList, RefreshUpdates } from './ContentList.ts'
+import { ChangeContent, RefreshUpdates } from '../commands.ts'
+import { defaultContentView } from '../content-view.ts'
+import { ContentList } from './ContentList.ts'
 
 const file = (path: string): ContentRow => ({
 	path,
@@ -82,11 +85,16 @@ it.effect(
 				.shared(I18n, englishIntl)
 				.loaded('instance', instance('installed'))
 				.loaded('runs', [])
+				.loaded('groups', [])
+				.loaded('view', defaultContentView)
 				.loaded('content', [file('mods/a.jar'), file('mods/b.jar')])
 				.loaded('linked', null)
+				.expectMount(StickyObserverMount({ label: 'ContentTable' }))
 				.expectMount(FocusInputOnClick({}))
-				.childEmit(Checkbox, 'select:mods/a.jar', CheckboxEvents.Toggled({ checked: true }))
-				.childEmit(Checkbox, 'select:mods/b.jar', CheckboxEvents.Toggled({ checked: true }))
+				.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({}))
+				.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
+				.click(HtmlLocator.role('checkbox', { name: 'Select a.jar' }))
+				.click(HtmlLocator.role('checkbox', { name: 'Select b.jar' }))
 				.click(deleteSelected)
 				.expectNone()
 				.childEmit(ConfirmModal, 'remove', ConfirmModalEvents.Proceed())
@@ -109,9 +117,14 @@ it.effect('a file the running server holds says to stop it, and the list stays',
 			.shared(I18n, englishIntl)
 			.loaded('instance', instance('installed'))
 			.loaded('runs', [])
+			.loaded('groups', [])
+			.loaded('view', defaultContentView)
 			.loaded('content', [file('mods/lithium.jar')])
 			.loaded('linked', null)
+			.expectMount(StickyObserverMount({ label: 'ContentTable' }))
 			.expectMount(FocusInputOnClick({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
 			.click(HtmlLocator.role('switch', { name: 'lithium.jar' }))
 			.expectExact(
 				ChangeContent.make({ ...server, paths: ['mods/lithium.jar'], change: 'disable' }),
@@ -142,9 +155,14 @@ it.effect('an instance still installing shows why its content cannot change', ()
 			.shared(I18n, englishIntl)
 			.loaded('instance', instance('packInstalling'))
 			.loaded('runs', [])
+			.loaded('groups', [])
+			.loaded('view', defaultContentView)
 			.loaded('content', [file('mods/a.jar')])
 			.loaded('linked', null)
+			.expectMount(StickyObserverMount({ label: 'ContentTable' }))
 			.expectMount(FocusInputOnClick({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
 			.expect(
 				Locator.text('Content cannot be changed while the instance is installing or updating.'),
 			)
@@ -183,6 +201,8 @@ it.effect('a modpack with nothing added on top can still look for its own update
 			.shared(I18n, englishIntl)
 			.loaded('instance', instance('installed'))
 			.loaded('runs', [])
+			.loaded('groups', [])
+			.loaded('view', defaultContentView)
 			.loaded('content', [])
 			.loaded('linked', {
 				project: pack,
@@ -204,6 +224,8 @@ it.effect('an instance that does not exist says so and links home', () =>
 			.shared(I18n, englishIntl)
 			.loadFailed('instance', new InstanceNotFound({ instanceId: 'local:survival' }))
 			.loaded('runs', [])
+			.loaded('groups', [])
+			.loaded('view', defaultContentView)
 			.loadFailed('content', new InstanceNotFound({ instanceId: 'local:survival' }))
 			.loaded('linked', null)
 			.expect(Locator.text('This instance doesn’t exist'))
