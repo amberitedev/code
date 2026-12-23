@@ -31,6 +31,7 @@ import ToggleRightIcon from '@modrinth/assets/icons/toggle-right.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
+import AppLogo from '@modrinth/assets/branding/logo.svg?view'
 import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -41,8 +42,9 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { ChecklistDismissed, SetChecklistDismissed } from '../account/components/Onboarding.ts'
+import { CopyText } from '../CopyText.ts'
+import { SystemMemory } from '../java/java.ts'
 import { SandboxSettingsForm } from '../playing/components/SandboxSettingsForm.ts'
-import AppLogo from '../shell/app-logo.svg?view'
 import { CoresSettings } from '../servers/components/CoresSettings.ts'
 import { RestartApp } from '../shell/app-update.ts'
 import { PickedTheme, Theme } from '../shell/theme.ts'
@@ -117,6 +119,14 @@ const messages = defineMessages({
 	developerModeButton: {
 		id: 'app.settings.developer-mode-button.label',
 		defaultMessage: 'Toggle developer mode',
+	},
+	pathCopied: {
+		id: 'app.settings.resource-management.app-directory.path-copied-title',
+		defaultMessage: 'Path copied',
+	},
+	pathCopiedText: {
+		id: 'app.settings.resource-management.app-directory.path-copied-text',
+		defaultMessage: 'The app directory path has been copied to your clipboard.',
 	},
 	developerModeEnabled: {
 		id: 'app.settings.developer-mode-enabled',
@@ -247,6 +257,12 @@ const Model = Schema.Struct({
 		jvmArgs: Schema.optional(Schema.String),
 		envVars: Schema.optional(Schema.String),
 	}),
+	sliding: Schema.Struct({
+		quickInstanceCount: Schema.optional(Schema.Number),
+		memory: Schema.optional(Schema.Number),
+		maxConcurrentDownloads: Schema.optional(Schema.Number),
+		maxConcurrentWrites: Schema.optional(Schema.Number),
+	}),
 	flagQuery: Schema.String,
 	languageQuery: Schema.String,
 	exporting: Schema.Boolean,
@@ -326,7 +342,12 @@ const platformName = (intl: VIntl, info: AppInfo) =>
  */
 export const SettingsModalNoDeps = Html.component({
 	name: 'SettingsModal',
-	props: Schema.Struct({ open: Schema.Boolean, tab: SettingsTab }),
+	props: Schema.Struct({
+		open: Schema.Boolean,
+		tab: SettingsTab,
+		/** Opened onto the tab, which a phone shows as its page instead of the list of tabs. */
+		page: Schema.optional(Schema.Boolean),
+	}),
 	model: Model,
 	message: SettingsMessage,
 	events: SettingsModalEvents,
@@ -339,11 +360,13 @@ export const SettingsModalNoDeps = Html.component({
 		info: { query: GetAppInfo, args: () => ({}) },
 		directory: { query: WatchAppDirectory, args: () => ({}) },
 		checklistDismissed: { query: ChecklistDismissed, args: () => ({}) },
+		memory: { query: SystemMemory, args: () => ({}) },
 	},
 }).make({
 	init: () => ({
 		logoClicks: 0,
 		drafts: {},
+		sliding: {},
 		flagQuery: '',
 		languageQuery: '',
 		exporting: false,
@@ -389,9 +412,38 @@ export const SettingsModalNoDeps = Html.component({
 					: { ...shared.value, envVars: parseEnvVars(text) }
 			return cleared.run(SaveSharedSettings.make({ settings }))
 		},
+		Slid: ($, { field, value }) =>
+			$.evolve({ sliding: (sliding) => ({ ...sliding, [field]: value }) }),
+		Rested: ($, { field, value }) => {
+			const rested = $.evolve({ sliding: (sliding) => ({ ...sliding, [field]: undefined }) })
+			const { client, shared } = $.queries
+			if (field === 'memory') {
+				return AsyncResult.isSuccess(shared)
+					? rested.run(
+							SaveSharedSettings.make({
+								settings: { ...shared.value, memory: { maximum: value } },
+							}),
+						)
+					: rested
+			}
+			return AsyncResult.isSuccess(client)
+				? rested.run(SaveClientSettings.make({ settings: { ...client.value, [field]: value } }))
+				: rested
+		},
 		SearchedFlags: ($, { query }) => $.evolve({ flagQuery: () => query }),
 		SearchedLanguages: ($, { query }) => $.evolve({ languageQuery: () => query }),
 		ClickedOpenFolder: ($, { folder }) => $.run(OpenAppFolder.make({ folder })),
+		ClickedCopyDirectory: ($, { path }) =>
+			$.run(CopyText.make({ text: path })).send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(messages.pathCopied),
+						text: $.reads.intl.formatMessage(messages.pathCopiedText),
+						type: 'success',
+					},
+				}),
+			),
 		ClickedChangeDirectory: ($) => $.run(ChangeDirectory.make({ reset: false })),
 		ClickedDefaultDirectory: ($) => $.run(ChangeDirectory.make({ reset: true })),
 		ClickedCancelMove: ($) => $.run(CancelMove.make()),
@@ -424,7 +476,10 @@ export const SettingsModalNoDeps = Html.component({
 				intl,
 				client: client.value,
 				theme: h.reads.theme.preferred,
+				systemTheme: h.reads.theme.system,
 				signedIn: userId !== null,
+				developerMode,
+				sliding: model.sliding,
 			}
 			const forAccount = <C>(description: string, tab: (userId: string) => C) =>
 				userId === null
@@ -438,6 +493,9 @@ export const SettingsModalNoDeps = Html.component({
 				client: client.value,
 				shared: shared.value,
 				drafts: model.drafts,
+				sliding: model.sliding,
+				systemMemory: AsyncResult.isSuccess(h.queries.memory) ? h.queries.memory.value : undefined,
+				platform: AsyncResult.isSuccess(info) ? info.value.platform : undefined,
 			}
 			switch (selected) {
 				case 'appearance':
@@ -503,6 +561,8 @@ export const SettingsModalNoDeps = Html.component({
 			props: {
 				open: h.props.open,
 				header: intl.formatMessage(commonMessages.settingsLabel),
+				hasFooter: true,
+				...(h.props.page === undefined ? {} : { opensOnPage: h.props.page }),
 				selected,
 				tabs: tabs.map((tab) => ({
 					value: tab.value,
@@ -578,6 +638,8 @@ export const SettingsModal = SettingsModalNoDeps.pipe(
 			WatchAppDirectory.layer,
 			ChecklistDismissed.layer,
 			SetChecklistDismissed.layer,
+			SystemMemory.layer,
+			CopyText.layer,
 			SaveClientSettings.layer,
 			SaveSharedSettings.layer,
 			OpenAppFolder.layer,

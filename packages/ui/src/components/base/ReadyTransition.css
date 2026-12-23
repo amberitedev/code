@@ -1,0 +1,21 @@
+.ready-transition-pending {
+	width: 100%;
+	height: 100%;
+}
+
+/* Transitions, not keyframes, as the old App's Vue <Transition> ran them. */
+.ready-transition-fade {
+	width: 100%;
+	transition: opacity 200ms ease-in-out;
+	@starting-style {
+		opacity: 0;
+	}
+}
+
+.ready-transition-leave {
+	opacity: 0;
+	transition: opacity 200ms ease-in-out;
+	@starting-style {
+		opacity: 1;
+	}
+}

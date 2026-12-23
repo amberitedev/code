@@ -1,4 +1,3 @@
-import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -14,6 +13,7 @@ import type { Html } from 'effect/ui/html'
 
 import { QuickInstances } from '../playing/components/QuickInstances.ts'
 import { AppRoute } from '../routes.ts'
+import { NavButton } from './nav-button.ts'
 
 const messages = defineMessages({
 	home: { id: 'app.nav.home', defaultMessage: 'Home' },
@@ -42,47 +42,25 @@ const SERVER_PAGES: ReadonlySet<Route['_tag']> = new Set([
 ])
 
 /**
- * One square button of the rail: a link when `href` is given, else a button sending `onClick`.
- * `primary` is the page itself, `subpage` one under it.
+ * What Browse or a project page installs to, which the rail lights as the page above it: an
+ * instance's under Home, a server's under Servers. Null for plain browsing and other pages.
  */
-const NavButton = <M>(
-	h: Html.H<M>,
-	{
-		label,
-		href,
-		onClick,
-		primary = false,
-		subpage = false,
-		disabled = false,
-	}: {
-		readonly label: string
-		readonly href?: string
-		readonly onClick?: M
-		readonly primary?: boolean
-		readonly subpage?: boolean
-		readonly disabled?: boolean
-	},
-	...icon: View.Children<M, never>
-) =>
-	Tooltip(h, {
-		key: label,
-		text: label,
-		side: 'right',
-		trigger: (href !== undefined
-			? h.a.attr('href', href)
-			: onClick !== undefined
-				? h.button.attr('type', 'button').disabled(disabled).on('click', onClick)
-				: h.button.attr('type', 'button').disabled(disabled)
-		)
-			.class(
-				'nav-button flex h-12 w-12 cursor-pointer items-center justify-center rounded border-none bg-transparent text-2xl text-secondary transition-colors hover:bg-button-bg hover:text-contrast',
-				primary && 'nav-button--active',
-				subpage && 'bg-button-bg text-contrast',
-				disabled && 'disabled',
-			)
-			.attrs({ draggable: 'false', 'aria-label': label })
-			.children(...icon),
-	})
+const browsingFor = (route: Route) => {
+	switch (route._tag) {
+		case 'Browse':
+		case 'Description':
+		case 'Versions':
+		case 'Version':
+		case 'Gallery':
+			return route.search.i === undefined
+				? null
+				: route.search.core === undefined
+					? 'instance'
+					: 'server'
+		default:
+			return null
+	}
+}
 
 /** The rail on the window's left: the App's sections, a new instance, settings and the account. */
 export const NavRail = <M, R>(
@@ -100,8 +78,9 @@ export const NavRail = <M, R>(
 		readonly onOpenSettings: M
 		readonly account: View.Child<M, R>
 	},
-) =>
-	h.nav
+) => {
+	const target = browsingFor(route)
+	return h.nav
 		.class(
 			'app-grid-navbar flex w-(--left-bar-width) flex-col gap-1 bg-bg-chrome p-2 pt-0 [&>*]:shrink-0',
 		)
@@ -112,6 +91,7 @@ export const NavRail = <M, R>(
 					label: intl.formatMessage(messages.home),
 					href: AppRoute.Home.href(),
 					primary: route._tag === 'Home',
+					subpage: target === 'instance',
 				},
 				PlayIcon(h).class('ml-0.5'),
 			),
@@ -120,8 +100,8 @@ export const NavRail = <M, R>(
 				{
 					label: intl.formatMessage(commonMessages.discoverContentLabel),
 					href: AppRoute.Browse.href({ params: { projectType: 'modpack' } }),
-					primary: route._tag === 'Browse',
-					subpage: PROJECT_PAGES.has(route._tag),
+					primary: route._tag === 'Browse' && target === null,
+					subpage: PROJECT_PAGES.has(route._tag) && target === null,
 				},
 				CompassIcon(h),
 			),
@@ -150,7 +130,7 @@ export const NavRail = <M, R>(
 					label: intl.formatMessage(messages.modrinthHosting),
 					href: AppRoute.Servers.href(),
 					primary: route._tag === 'Servers',
-					subpage: SERVER_PAGES.has(route._tag),
+					subpage: SERVER_PAGES.has(route._tag) || target === 'server',
 				},
 				ServerStackIcon(h),
 			),
@@ -177,3 +157,4 @@ export const NavRail = <M, R>(
 			),
 			account,
 		)
+}

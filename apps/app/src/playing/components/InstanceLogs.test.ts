@@ -7,7 +7,7 @@ import { it } from '@effect/vitest'
 import { englishIntl } from '../../i18n.ts'
 import { InstanceLogsNoDeps, ShowLog } from './InstanceLogs.ts'
 
-it.effect('shows the live log of the instance, with nothing to share before it has lines', () =>
+it.effect('shows the live log of the instance, and offers no Share before it has lines', () =>
 	Effect.map(HtmlScene.make(InstanceLogsNoDeps, { instanceId: 'Survival' }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
@@ -23,6 +23,6 @@ it.effect('shows the live log of the instance, with nothing to share before it h
 				}),
 			)
 			.expect(HtmlLocator.role('button', { name: 'Share' }))
-			.toBeDisabled(),
+			.toBeAbsent(),
 	),
 )

@@ -3,6 +3,7 @@ import { WatchFriends } from '@amberite/client-runtime/queries/friends'
 import { FriendPrivacy, InvitePrivacy, SocialPreferences } from '@amberite/contracts/backend'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Chips } from '@amberite/ui/components/base/Chips'
+import { Table } from '@amberite/ui/components/base/Table'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -58,6 +59,8 @@ const messages = defineMessages({
 		defaultMessage: 'Invite you to shared instances',
 	},
 	unblock: { id: 'settings.social.blocked-users.unblock', defaultMessage: 'Unblock' },
+	userColumn: { id: 'settings.social.blocked-users.column.user', defaultMessage: 'User' },
+	actionsColumn: { id: 'settings.social.blocked-users.column.actions', defaultMessage: 'Actions' },
 	unblockUser: {
 		id: 'settings.social.blocked-users.unblock-user',
 		defaultMessage: 'Unblock {username}',
@@ -272,37 +275,39 @@ export const SocialTabNoDeps = Html.component({
 								h.li.children(t(messages.sharedInstancesRestriction)),
 							),
 					),
-				h.div
-					.class(
-						'flex max-h-[20.5rem] flex-col overflow-y-auto rounded-2xl border border-solid border-surface-4',
-					)
-					.children(
-						blocked.length === 0
-							? h.div
-									.class('flex h-40 items-center justify-center px-4 text-center text-secondary')
-									.children(t(messages.noBlocked))
-							: blocked.map((person) =>
-									h.div
-										.key(person.userId)
-										.class(
-											'flex items-center gap-3 border-0 border-b border-solid border-surface-4 px-4 py-3 last:border-b-0',
-										)
-										.children(
-											UserAvatar(h, {
-												key: `blocked-${person.userId}`,
-												src: person.avatarUrl,
-												size: '2rem',
-											}),
-											h.span
-												.class('min-w-0 flex-1 truncate font-semibold text-contrast')
-												.children(person.username),
-											Button(h, { type: 'outlined', nativeType: 'button' })
-												.attr('aria-label', t(messages.unblockUser, { username: person.username }))
-												.on('click', Message.ClickedUnblock({ userId: person.userId }))
-												.children(t(messages.unblock)),
-										),
-								),
-					),
+				Table(h, {
+					columns: [
+						{ key: 'user', label: t(messages.userColumn) },
+						{ key: 'actions', label: t(messages.actionsColumn), align: 'right', width: '8rem' },
+					],
+					data: blocked,
+					rowKey: 'userId',
+					emptyState: [
+						h.div
+							.class('flex h-40 items-center justify-center px-4 text-center text-secondary')
+							.children(t(messages.noBlocked)),
+					],
+					cells: {
+						user: ({ row }) => [
+							h.div.class('flex min-w-0 items-center gap-3').children(
+								UserAvatar(h, {
+									key: `blocked-${row.userId}`,
+									src: row.avatarUrl,
+									size: '2rem',
+								}),
+								h.span.class('truncate font-semibold text-contrast').children(row.username),
+							),
+						],
+						actions: ({ row }) => [
+							h.div.class('flex justify-end').children(
+								Button(h, { type: 'outlined', nativeType: 'button' })
+									.attr('aria-label', t(messages.unblockUser, { username: row.username }))
+									.on('click', Message.ClickedUnblock({ userId: row.userId }))
+									.children(t(messages.unblock)),
+							),
+						],
+					},
+				}),
 			),
 		)
 	},

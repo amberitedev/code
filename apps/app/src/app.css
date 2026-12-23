@@ -112,10 +112,24 @@
 	opacity: 1;
 }
 
+.nav-button--subpage {
+	color: var(--color-contrast);
+	background-color: var(--color-button-bg);
+}
+
 .app-sidebar {
 	background: var(--brand-gradient-bg);
 	--color-button-bg: var(--brand-gradient-button);
 	--surface-4: var(--brand-gradient-button);
 	--color-button-bg-hover: var(--brand-gradient-border);
 	--surface-5: var(--brand-gradient-border);
+}
+
+.sidebar-scroll-fade {
+	background: var(--brand-gradient-fade-out-color);
+}
+
+/* A page's own sidebar content takes the place of the default parts, as the old App's teleport did. */
+.app-sidebar:has(.sidebar-teleport-content:not(:empty)) .sidebar-default-content {
+	display: none;
 }

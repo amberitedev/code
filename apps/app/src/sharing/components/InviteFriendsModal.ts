@@ -100,7 +100,7 @@ const InviteFriendsModalNoDeps = Html.component({
 												.children(UserPlusIcon(h), t(messages.invite))
 										: h.span
 												.class('text-sm text-secondary')
-												.children(t(member.joined ? messages.joined : messages.invited)),
+												.children(t(member.joinedAt !== null ? messages.joined : messages.invited)),
 								)
 						}),
 					),

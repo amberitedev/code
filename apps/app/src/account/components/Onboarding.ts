@@ -124,8 +124,9 @@ const steps = (onboarding: Onboarding) =>
 	] as const
 
 /**
- * The sidebar's default top: the Getting started checklist while a new user has steps left, and
- * "Playing as" with the Minecraft accounts once they signed in to Minecraft.
+ * The sidebar's top: the Getting started checklist while a new user has steps left, and "Playing
+ * as" with the Minecraft accounts once they signed in to Minecraft, which a page's own sidebar
+ * content replaces.
  */
 export const OnboardingSidebarNoDeps = Html.component({
 	name: 'OnboardingSidebar',
@@ -139,7 +140,7 @@ export const OnboardingSidebarNoDeps = Html.component({
 }).make({
 	init: () => ({ failure: null }),
 	update: {
-		ClickedCreateInstance: ($) => $.send(NewInstance, OpenedNewInstance({ tab: 'custom' })),
+		ClickedCreateInstance: ($) => $.send(NewInstance, OpenedNewInstance({ tab: 'setup-type' })),
 		ClickedSignInToMinecraft: ($) =>
 			$.run(
 				SignInToMinecraft.make().pipe(
@@ -244,7 +245,7 @@ export const OnboardingSidebarNoDeps = Html.component({
 			onboarding.signedIntoMinecraft &&
 				h.div
 					.key('playing-as')
-					.class('border-0 border-b border-solid border-divider p-4')
+					.class('sidebar-default-content border-0 border-b border-solid border-divider p-4')
 					.children(
 						h.h3
 							.class('m-0 text-base font-medium text-primary')

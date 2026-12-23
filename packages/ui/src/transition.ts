@@ -1,6 +1,6 @@
 /**
  * Vue 3's `<Transition>` and `<TransitionGroup>` for Effect UI, with Vue's class order and frame
- * timing, so the parity harness sees the same transitions start in the same frames. The DOM half
+ * timing, so transitions start in the same frames as in Modrinth's App. The DOM half
  * copies runtime-dom's `Transition.ts` and `TransitionGroup.ts` and runtime-core's
  * `BaseTransition.ts`; read them for the sequence.
  */

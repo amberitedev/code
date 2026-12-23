@@ -4,6 +4,8 @@ import {
 	InstanceFiles,
 	InstanceFilesTag,
 } from '@amberite/client-runtime/queries/content/InstanceFiles'
+import { Desktop } from '@amberite/client-runtime/desktop'
+import { ReadyTransition } from '@amberite/ui/components/base/ReadyTransition'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -13,11 +15,28 @@ import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { getFileExtensionIcon } from '@amberite/ui/utils/auto-icons'
 import { getFileExtension, isEditableFile } from '@amberite/ui/utils/file-extensions'
+import BracesIcon from '@modrinth/assets/icons/braces.svg?view'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
+import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import EditIcon from '@modrinth/assets/icons/edit.svg?view'
+import FolderCogIcon from '@modrinth/assets/icons/folder-cog.svg?view'
+import GlassesIcon from '@modrinth/assets/icons/glasses.svg?view'
+import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
+import PackageOpenIcon from '@modrinth/assets/icons/package-open.svg?view'
+import PaintbrushIcon from '@modrinth/assets/icons/paintbrush.svg?view'
+import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
+import BoxIcon from '@modrinth/assets/icons/box.svg?view'
+import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
+import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
+import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
+import ChevronUpIcon from '@modrinth/assets/icons/chevron-up.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import FileIcon from '@modrinth/assets/icons/file.svg?view'
 import FolderArchiveIcon from '@modrinth/assets/icons/folder-archive.svg?view'
@@ -35,9 +54,12 @@ import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
+import { Opener } from '@rsfx/platform-tauri'
+
+import './FileList.css'
 
 import { MenuItem } from '../content/components/ContentRow.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
@@ -149,6 +171,8 @@ const FileAction = Schema.TaggedUnion({
 	Zip: { request: InstanceZipRequest },
 	Write: { path: Schema.String, text: Schema.String },
 	Upload: { folder: Schema.String, files: Schema.Array(Schema.instanceOf(File)) },
+	/** Lists the folders again, changing nothing. */
+	Refresh: {},
 })
 type FileAction = typeof FileAction.Type
 
@@ -173,6 +197,26 @@ const Editing = Schema.Struct({
 	readOnly: Schema.Boolean,
 })
 
+/** A row held down: it drags once the pointer has moved a few pixels, and `target` is the folder row under it. */
+const Drag = Schema.Struct({
+	item: InstanceFileItem,
+	startX: Schema.Number,
+	startY: Schema.Number,
+	x: Schema.Number,
+	y: Schema.Number,
+	started: Schema.Boolean,
+	target: Schema.NullOr(Schema.String),
+})
+type Drag = typeof Drag.Type
+
+const DRAG_THRESHOLD = 5
+
+/** The path of the folder row under the point, if one is. */
+const folderAt = (x: number, y: number) => {
+	const row = document.elementFromPoint(x, y)?.closest('[data-file-type="directory"]')
+	return row instanceof HTMLElement ? (row.dataset.filePath ?? null) : null
+}
+
 const Message = UiSchema.TaggedEnum({
 	Opened: { path: Schema.String },
 	Searched: { search: Schema.String },
@@ -184,6 +228,10 @@ const Message = UiSchema.TaggedEnum({
 	ConfirmedDelete: {},
 	ConfirmedOverwrite: {},
 	ClickedItem: { item: InstanceFileItem },
+	PressedRow: { item: InstanceFileItem, x: Schema.Number, y: Schema.Number },
+	MovedPointer: { x: Schema.Number, y: Schema.Number, target: Schema.NullOr(Schema.String) },
+	ReleasedPointer: {},
+	CanceledPointer: {},
 	ClickedDownload: { item: InstanceFileItem },
 	ClickedExtract: { item: InstanceFileItem },
 	CheckedExtract: { item: InstanceFileItem, conflicts: Schema.Array(Schema.String) },
@@ -204,7 +252,12 @@ const Message = UiSchema.TaggedEnum({
 	ClosedEditor: {},
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	Done: { action: Schema.String },
+	Copied: { title: Schema.String },
+	SettledRefresh: {},
 	Failed: { title: Schema.String, reason: Schema.String },
+	ClickedRefresh: {},
+	ClickedOpenFolder: { path: Schema.String },
+	ClickedCopy: { path: Schema.String, use: Schema.Literals(['name', 'path']) },
 	Ignored: {},
 })
 
@@ -279,8 +332,64 @@ const run = Effect.fn('files.run')(function* (
 				'files',
 				action.files.map((file) => ({ path: join(action.folder, file.name), file })),
 			)
+		case 'Refresh':
+			return
 	}
 })
+
+/** Waits out the Refresh button's spinner. */
+class SettleRefresh extends Command.Service<SettleRefresh>()('files/SettleRefresh', {
+	args: {},
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() => Effect.sleep('1 second').pipe(Effect.as(Message.SettledRefresh()))),
+	)
+}
+
+/**
+ * Copies a file's name or full path, or shows it in the system's file manager. Only an instance
+ * on this computer has a folder to show; a Core's paths are the instance's own.
+ */
+class UseFilePath extends Command.Service<UseFilePath>()('files/UseFilePath', {
+	args: {
+		...At,
+		path: Schema.String,
+		use: Schema.Literals(['name', 'path', 'open']),
+		copied: Schema.String,
+	},
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const desktop = yield* Desktop
+			const opener = yield* Opener.Opener
+			return ({ where, instanceId, path, use, copied }) =>
+				Effect.gen(function* () {
+					const full =
+						where._tag === 'Local'
+							? join(yield* desktop.GetInstancePath({ instanceId }), path)
+							: path
+					if (use === 'open') {
+						yield* opener.revealItemInDir(full)
+						return Message.Ignored()
+					}
+					yield* Effect.tryPromise({
+						try: () =>
+							navigator.clipboard.writeText(
+								use === 'name' ? (path.split('/').at(-1) ?? path) : full,
+							),
+						catch: () => ({ message: 'The clipboard refused it.' }),
+					})
+					return Message.Copied({ title: copied })
+				}).pipe(
+					Effect.catch((error: { readonly message: string }) =>
+						Effect.succeed(Message.Failed({ title: 'failed', reason: error.message })),
+					),
+				)
+		}),
+	)
+}
 
 /** Changes an instance's files, then lists its folders again. */
 export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFiles', {
@@ -387,7 +496,10 @@ export class DownloadFile extends Command.Service<DownloadFile>()('files/Downloa
 					onEngine(where, (engine) => readAll(engine, instanceId, path)).pipe(
 						Effect.map((blob) => {
 							const url = URL.createObjectURL(blob)
-							const link = Object.assign(document.createElement('a'), { href: url, download: name })
+							const link = Object.assign(document.createElement('a'), {
+								href: url,
+								download: name,
+							})
 							link.click()
 							URL.revokeObjectURL(url)
 						}),
@@ -401,20 +513,21 @@ export class DownloadFile extends Command.Service<DownloadFile>()('files/Downloa
 	)
 }
 
-const formatSize = (bytes: number) =>
-	new Intl.NumberFormat(undefined, {
-		style: 'unit',
-		unit: 'byte',
-		notation: 'compact',
-		unitDisplay: 'narrow',
-	}).format(bytes)
-
 const formatDate = (seconds: number) =>
-	new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-		seconds * 1000,
-	)
+	new Intl.DateTimeFormat(undefined, {
+		year: '2-digit',
+		month: '2-digit',
+		day: '2-digit',
+		hour: 'numeric',
+		minute: 'numeric',
+	}).format(seconds * 1000)
 
-const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_7rem_11rem_11rem_3rem] items-center gap-x-4 px-4'
+// The old table's columns: size shows from 640px of table width, modified from 500px, created
+// from 900px.
+const NAME_CELL = 'flex min-w-0 flex-[2.5_1_0%] items-center gap-3'
+const SIZE_CELL = 'hidden min-w-[100px] flex-[0.5_1_0%] @[640px]:flex'
+const CREATED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[900px]:flex'
+const MODIFIED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[500px]:flex'
 
 /**
  * An instance's files, wherever the instance lives: a folder at a time, with creating, renaming,
@@ -422,7 +535,7 @@ const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_7rem_11rem_11rem_3rem] items-cent
  */
 export const FileList = Html.component({
 	name: 'FileList',
-	props: Schema.Struct(At),
+	props: Schema.Struct({ ...At, showRefreshButton: Schema.optional(Schema.Boolean) }),
 	model: Schema.Struct({
 		path: Schema.String,
 		search: Schema.String,
@@ -432,6 +545,11 @@ export const FileList = Html.component({
 		editing: Schema.NullOr(Editing),
 		/** Paths of the open folder's items picked for the selection bar. */
 		selected: Schema.Array(Schema.String),
+		/** The Refresh button spins for a second after a click. */
+		refreshing: Schema.Boolean,
+		drag: Schema.NullOr(Drag),
+		/** A drag just ended, so the click that follows its release is not a click on the row. */
+		dragged: Schema.Boolean,
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -455,6 +573,9 @@ export const FileList = Html.component({
 			name: '',
 			editing: null,
 			selected: [],
+			refreshing: false,
+			drag: null,
+			dragged: false,
 		}),
 		update: {
 			Opened: ($, { path }) => $.evolve({ path, search: '', editing: null, selected: [] }),
@@ -533,27 +654,64 @@ export const FileList = Html.component({
 				if (dialog._tag !== 'Conflicts') return $.model
 				return $.evolve({ dialog: { _tag: 'None' } }).run(extract($.props, dialog.item))
 			},
+			PressedRow: ($, { item, x, y }) =>
+				$.evolve({
+					drag: { item, startX: x, startY: y, x, y, started: false, target: null },
+					dragged: false,
+				}),
+			MovedPointer: ($, { x, y, target }) => {
+				const { drag } = $.model
+				if (drag === null) return $.model
+				const started =
+					drag.started ||
+					Math.abs(x - drag.startX) >= DRAG_THRESHOLD ||
+					Math.abs(y - drag.startY) >= DRAG_THRESHOLD
+				return started ? $.evolve({ drag: { ...drag, started, x, y, target } }) : $.model
+			},
+			ReleasedPointer: ($) => {
+				const { drag } = $.model
+				if (drag === null) return $.model
+				const { item, target } = drag
+				const next = $.evolve({ drag: null, dragged: drag.started })
+				const into =
+					drag.started &&
+					target !== null &&
+					target !== item.path &&
+					!(item.type === 'directory' && target.startsWith(`${item.path}/`))
+				return into
+					? next.run(
+							ChangeFiles.make({
+								where: $.props.where,
+								instanceId: $.props.instanceId,
+								action: { _tag: 'Move', source: item.path, destination: join(target, item.name) },
+							}),
+						)
+					: next
+			},
+			CanceledPointer: ($) => $.evolve({ drag: null, dragged: $.model.drag?.started ?? false }),
 			ClickedItem: ($, { item }) =>
-				item.type === 'directory'
-					? $.evolve({ path: item.path, search: '', selected: [] })
-					: opensAsText(item.name)
-						? $.run(
-								ReadTextFile.make({
-									where: $.props.where,
-									instanceId: $.props.instanceId,
-									path: item.path,
-									name: item.name,
-									readOnly: item.readOnly,
-								}),
-							)
-						: $.run(
-								DownloadFile.make({
-									where: $.props.where,
-									instanceId: $.props.instanceId,
-									path: item.path,
-									name: item.name,
-								}),
-							),
+				$.model.dragged
+					? $.evolve({ dragged: false })
+					: item.type === 'directory'
+						? $.evolve({ path: item.path, search: '', selected: [] })
+						: opensAsText(item.name)
+							? $.run(
+									ReadTextFile.make({
+										where: $.props.where,
+										instanceId: $.props.instanceId,
+										path: item.path,
+										name: item.name,
+										readOnly: item.readOnly,
+									}),
+								)
+							: $.run(
+									DownloadFile.make({
+										where: $.props.where,
+										instanceId: $.props.instanceId,
+										path: item.path,
+										name: item.name,
+									}),
+								),
 			ClickedDownload: ($, { item }) =>
 				$.run(
 					DownloadFile.make({
@@ -645,6 +803,44 @@ export const FileList = Html.component({
 						},
 					}),
 				),
+			ClickedRefresh: ($) =>
+				$.evolve({ refreshing: true })
+					.run(
+						ChangeFiles.make({
+							where: $.props.where,
+							instanceId: $.props.instanceId,
+							action: { _tag: 'Refresh' },
+						}),
+					)
+					.run(SettleRefresh.make({})),
+			SettledRefresh: ($) => $.evolve({ refreshing: false }),
+			Copied: ($, { title }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({ notification: { title, type: 'success' } }),
+				),
+			ClickedOpenFolder: ($, { path }) =>
+				$.run(
+					UseFilePath.make({
+						where: $.props.where,
+						instanceId: $.props.instanceId,
+						path,
+						use: 'open',
+						copied: '',
+					}),
+				),
+			ClickedCopy: ($, { path, use }) =>
+				$.run(
+					UseFilePath.make({
+						where: $.props.where,
+						instanceId: $.props.instanceId,
+						path,
+						use,
+						copied: $.reads.intl.formatMessage(
+							use === 'name' ? commonMessages.copiedFilenameLabel : commonMessages.copiedPathLabel,
+						),
+					}),
+				),
 			Ignored: ($) => $.model,
 		},
 		view: (h, model) => {
@@ -664,71 +860,133 @@ export const FileList = Html.component({
 			const deleting = dialog._tag === 'Delete' ? dialog.items : []
 			const [onlyDeleting] = deleting
 			return h.div.class('flex flex-col gap-4 pb-6').children(
-				Navbar(h, intl, model.search, segments, model.editing?.name),
-				model.editing !== null
-					? Editor(h, intl, model.editing)
-					: FileDrop(h, {
-							key: 'drop',
-							props: { multiple: true },
-							onEmit: {
-								Picked: ({ files }) => Message.ChoseFiles({ files }),
-								Rejected: () => undefined,
-							},
-							view: (drop) =>
-								drop
-									.root(
-										h.div.class(
-											'overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
-										),
-									)
-									.children(
-										h.div.class(COLUMNS, 'h-12 bg-surface-3 font-semibold text-secondary').children(
-											h.div.class('flex min-w-0 items-center gap-4').children(
-												Checkbox(h, {
-													key: 'select-all',
-													value: allSelected,
-													indeterminate: !allSelected && selected.length > 0,
-													description: intl.formatMessage(commonMessages.selectAllLabel),
-													onInput: (all) =>
-														Message.SelectedAll({
-															paths: all ? shown.map((item) => item.path) : [],
-														}),
-												}),
-												SortHeader(h, intl.formatMessage(messages.name), 'name', model.sort),
-											),
-											SortHeader(h, intl.formatMessage(messages.size), 'size', model.sort),
-											SortHeader(h, intl.formatMessage(messages.created), 'created', model.sort),
-											SortHeader(h, intl.formatMessage(messages.modified), 'modified', model.sort),
-											h.span,
-										),
-										AsyncResult.match(h.queries.files, {
-											onInitial: () => h.div.class('h-24'),
-											onFailure: ({ cause }) =>
-												LoadFailed(
-													h,
-													intl,
-													h.props.where,
-													intl.formatMessage(messages.errorTitle),
-													cause,
+				// The old App fades the whole tab in, its bar too, not only the rows.
+				ReadyTransition(h, {
+					key: 'ready',
+					pending: AsyncResult.isInitial(h.queries.files),
+					content: h.div.class('flex flex-col gap-4').children(
+						Navbar(
+							h,
+							intl,
+							model.search,
+							segments,
+							model.editing?.name,
+							h.props.showRefreshButton === true,
+							model.refreshing,
+						),
+						model.editing !== null
+							? Editor(h, intl, model.editing)
+							: FileDrop(h, {
+									key: 'drop',
+									props: { multiple: true },
+									onEmit: {
+										Picked: ({ files }) => Message.ChoseFiles({ files }),
+										Rejected: () => undefined,
+									},
+									view: (drop) =>
+										drop
+											.root(
+												h.div.class(
+													'@container relative flex flex-col overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
 												),
-											onSuccess: () =>
-												shown.length === 0
-													? EmptyState(h, {
-															type: 'empty-inbox',
-															heading: intl.formatMessage(messages.emptyTitle),
-															description: intl.formatMessage(messages.emptyDescription),
-														})
-													: h.div
-															.class('flex flex-col divide-y divide-surface-4 bg-surface-2')
-															.children(
-																shown.map((item) =>
-																	Row(h, intl, item, model.selected.includes(item.path)),
-																),
-															),
-										}),
-									),
-						}),
+											)
+											.children(
+												h.div
+													.class(
+														'flex h-12 w-full select-none items-center justify-between gap-4 bg-surface-3 pl-3 pr-4 font-medium',
+													)
+													.children(
+														h.div.class(NAME_CELL).children(
+															Checkbox(h, {
+																key: 'select-all',
+																value: allSelected,
+																indeterminate: !allSelected && selected.length > 0,
+																description: intl.formatMessage(commonMessages.selectAllLabel),
+																onInput: (all) =>
+																	Message.SelectedAll({
+																		paths: all ? shown.map((item) => item.path) : [],
+																	}),
+															}),
+															SortHeader(h, intl.formatMessage(messages.name), 'name', model.sort),
+														),
+														SortHeader(
+															h,
+															intl.formatMessage(messages.size),
+															'size',
+															model.sort,
+															SIZE_CELL,
+														),
+														SortHeader(
+															h,
+															intl.formatMessage(messages.created),
+															'created',
+															model.sort,
+															CREATED_CELL,
+														),
+														SortHeader(
+															h,
+															intl.formatMessage(messages.modified),
+															'modified',
+															model.sort,
+															MODIFIED_CELL,
+														),
+														h.span
+															.class(
+																'min-w-[51px] shrink-0 text-nowrap text-right font-semibold text-secondary @[900px]:ml-8',
+															)
+															.children(intl.formatMessage(commonMessages.actionsLabel)),
+													),
+												AsyncResult.match(h.queries.files, {
+													onInitial: () => h.div.class('h-24'),
+													onFailure: ({ cause }) =>
+														LoadFailed(
+															h,
+															intl,
+															h.props.where,
+															intl.formatMessage(messages.errorTitle),
+															cause,
+														),
+													onSuccess: () =>
+														shown.length === 0
+															? EmptyState(h, {
+																	type: 'empty-inbox',
+																	heading: intl.formatMessage(messages.emptyTitle),
+																	description: intl.formatMessage(messages.emptyDescription),
+																})
+															: h.div
+																	.class('flex flex-col')
+																	.children(
+																		shown.map((item, index) =>
+																			Row(
+																				h,
+																				intl,
+																				item,
+																				model.selected.includes(item.path),
+																				index,
+																				h.props.where._tag === 'Local',
+																				model.drag,
+																			),
+																		),
+																	),
+												}),
+											),
+								}),
+					),
+				}),
 				model.editing === null && selected.length > 0 && SelectionBar(h, intl, selected),
+				model.drag !== null &&
+					model.drag.started &&
+					h.div
+						.key('drag-ghost')
+						.class(
+							'pointer-events-none fixed z-[99999] flex max-w-[500px] items-center gap-3 truncate rounded-lg bg-bg-raised p-3 font-bold text-contrast shadow-lg',
+						)
+						.style({
+							left: `${model.drag.x}px`,
+							top: `${model.drag.y - 10}px`,
+							transform: 'translate(-50%, -100%)',
+						})
+						.children(model.drag.item.name),
 				CreateOrRename(h, intl, dialog, model.name),
 				ConfirmModal(h, {
 					key: 'delete',
@@ -763,6 +1021,8 @@ export const FileList = Html.component({
 			Layer.mergeAll(
 				InstanceFiles.layer,
 				ChangeFiles.layer,
+				SettleRefresh.layer,
+				UseFilePath.layer,
 				CheckExtract.layer,
 				ReadTextFile.layer,
 				DownloadFile.layer,
@@ -772,37 +1032,130 @@ export const FileList = Html.component({
 
 type H = Html.H<typeof Message.Type>
 
-/** Home, the folders down to the one open, search and the create menu. */
+/**
+ * Breadcrumbs too long for the bar fade at the edges, and drift to the end and back while the
+ * pointer is over them. After the pointer leaves, the drift finishes its round first. The state
+ * sits in data attributes (`data-overflowing`, `data-scrolling`) that FileList.css reads.
+ */
+export const BreadcrumbMarquee = Mount.make('BreadcrumbMarquee', {}, (outer: HTMLElement) =>
+	Effect.suspend(() => {
+		const inner = outer.firstElementChild
+		if (!(inner instanceof HTMLElement)) return Effect.never.pipe(Effect.as(Component.noop))
+		let hovered = false
+		let stopping = false
+		const measure = () => {
+			const overflow = inner.scrollWidth - outer.clientWidth
+			if (overflow > 0) {
+				outer.dataset.overflowing = ''
+				outer.style.setProperty('--scroll-distance', `-${overflow + 12}px`)
+			} else {
+				delete outer.dataset.overflowing
+				outer.style.removeProperty('--scroll-distance')
+			}
+		}
+		const enter = () => {
+			hovered = true
+			stopping = false
+			if ('overflowing' in outer.dataset) outer.dataset.scrolling = ''
+		}
+		const leave = () => {
+			hovered = false
+			if ('scrolling' in outer.dataset) stopping = true
+		}
+		const iteration = () => {
+			if (stopping && !hovered) {
+				delete outer.dataset.scrolling
+				stopping = false
+			}
+		}
+		const resize = new ResizeObserver(measure)
+		resize.observe(outer)
+		resize.observe(inner)
+		// A folder opened or left changes the width after the next frame.
+		const children = new MutationObserver(() => requestAnimationFrame(measure))
+		children.observe(inner, { childList: true })
+		outer.addEventListener('mouseenter', enter)
+		outer.addEventListener('mouseleave', leave)
+		inner.addEventListener('animationiteration', iteration)
+		measure()
+		return Effect.never.pipe(
+			Effect.as(Component.noop),
+			Effect.ensuring(
+				Effect.sync(() => {
+					resize.disconnect()
+					children.disconnect()
+					outer.removeEventListener('mouseenter', enter)
+					outer.removeEventListener('mouseleave', leave)
+					inner.removeEventListener('animationiteration', iteration)
+				}),
+			),
+		)
+	}),
+)
+
+/**
+ * Home, the folders down to the one open, search and the create menu. Below 800px search
+ * gets a full-width row of its own, as the old FileNavbar did.
+ */
 const Navbar = (
 	h: H,
 	intl: VIntl,
 	search: string,
 	segments: ReadonlyArray<string>,
 	editing: string | undefined,
+	showRefreshButton: boolean,
+	refreshing: boolean,
 ) =>
-	h.header.class('flex items-center justify-between gap-2').children(
-		h.nav.class('flex min-w-0 items-center gap-1 text-contrast').children(
+	h.header.class('@container flex flex-wrap items-center gap-x-2 gap-y-4').children(
+		h.nav.class('flex min-w-0 flex-1 items-center gap-1 text-contrast').children(
 			IconButton(h, { label: intl.formatMessage(messages.backToHome) })
 				.class('mr-2 bg-surface-4')
 				.on('click', Message.Opened({ path: '' }))
 				.children(HomeIcon(h)),
-			segments.map((segment, index) =>
-				h.span
-					.key(`${index}:${segment}`)
-					.class('flex shrink-0 items-center')
-					.children(
-						Button(h, { type: 'quiet' })
-							.class(index === segments.length - 1 && editing === undefined && '!text-contrast')
-							.on('click', Message.Opened({ path: segments.slice(0, index + 1).join('/') }))
-							.children(segment),
-						(index < segments.length - 1 || editing !== undefined) &&
-							ChevronRightIcon(h).class('size-4 text-secondary'),
+			h.div
+				.class('breadcrumbs flex min-w-0 flex-shrink items-center overflow-hidden')
+				.onMount(BreadcrumbMarquee())
+				.children(
+					h.div.class('relative flex w-fit items-center').children(
+						segments.map((segment, index) =>
+							h.span
+								.key(`${index}:${segment}`)
+								.class('breadcrumb flex shrink-0 items-center')
+								.children(
+									Button(h, { type: 'quiet' })
+										.class(
+											index === segments.length - 1 && editing === undefined && '!text-contrast',
+										)
+										.on('click', Message.Opened({ path: segments.slice(0, index + 1).join('/') }))
+										.children(segment),
+									(index < segments.length - 1 || editing !== undefined) &&
+										ChevronRightIcon(h).class('size-4 text-secondary'),
+								),
+						),
 					),
-			),
+				),
 			editing !== undefined && h.span.class('px-2 font-semibold').children(editing),
 		),
 		editing === undefined &&
-			h.div.class('flex items-center gap-2').children(
+			Input(h, {
+				key: 'search',
+				value: search,
+				icon: SearchIcon,
+				type: 'search',
+				size: 'medium',
+				wrapperClass: 'order-first w-full @[800px]:order-none @[800px]:w-[280px]',
+				placeholder: intl.formatMessage(messages.searchFiles),
+				onInput: (value) => Message.Searched({ search: String(value ?? '') }),
+			}),
+		editing === undefined &&
+			h.div.class('flex shrink-0 items-center gap-2').children(
+				showRefreshButton &&
+					Button(h, { type: 'outlined', size: 'lg', disabled: refreshing })
+						.on('click', Message.ClickedRefresh())
+						.children(
+							RefreshCwIcon(h).class('h-5 w-5 transition-transform', refreshing && 'animate-spin'),
+							intl.formatMessage(commonMessages.refreshButton),
+						),
 				FileDrop(h, {
 					key: 'upload',
 					props: { multiple: true },
@@ -811,47 +1164,55 @@ const Navbar = (
 						Rejected: () => undefined,
 					},
 					view: (drop) =>
-						drop
-							.trigger(Button(h, { type: 'outlined' }))
-							.children(UploadIcon(h), intl.formatMessage(messages.uploadFile)),
-				}),
-				Input(h, {
-					key: 'search',
-					value: search,
-					icon: SearchIcon,
-					type: 'search',
-					size: 'medium',
-					placeholder: intl.formatMessage(messages.searchFiles),
-					onInput: (value) => Message.Searched({ search: String(value ?? '') }),
-				}),
-				FloatingMenu(h, {
-					key: 'create',
-					props: {
-						label: intl.formatMessage(messages.createNew),
-						align: 'end',
-						closeOnClick: true,
-						class:
-							'inline-flex h-10 items-center gap-2 rounded-xl border-0 bg-brand px-4 font-semibold text-[var(--color-accent-contrast)]',
-					},
-					slots: {
-						default: [PlusIcon(h).class('size-5'), intl.formatMessage(messages.createNew)],
-						popper: h.div.class('flex flex-col gap-1 p-1').children(
-							MenuItem(h)
-								.on('click', Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'file' } }))
-								.children(FileIcon(h).class('size-5'), intl.formatMessage(messages.newFile)),
-							MenuItem(h)
-								.on(
-									'click',
-									Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'directory' } }),
-								)
-								.children(FolderIcon(h).class('size-5'), intl.formatMessage(messages.newFolder)),
+						drop.root(h.div.class('contents')).children(
+							FloatingMenu(h, {
+								key: 'create',
+								props: {
+									label: intl.formatMessage(messages.createNew),
+									align: 'end',
+									closeOnClick: true,
+									class:
+										'button-frame--outlined inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-button-bg px-2.5 text-base font-medium text-contrast [&>svg]:size-5 [&>svg]:text-primary',
+								},
+								slots: {
+									default: [PlusIcon(h), DropdownIcon(h)],
+									popper: h.div.class('flex flex-col gap-1 p-1').children(
+										MenuItem(h)
+											.on(
+												'click',
+												Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'file' } }),
+											)
+											.children(BoxIcon(h).class('size-5'), intl.formatMessage(messages.newFile)),
+										MenuItem(h)
+											.on(
+												'click',
+												Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'directory' } }),
+											)
+											.children(
+												FolderIcon(h).class('size-5'),
+												intl.formatMessage(messages.newFolder),
+											),
+										drop
+											.trigger(MenuItem(h))
+											.children(
+												UploadIcon(h).class('size-5'),
+												intl.formatMessage(messages.uploadFile),
+											),
+									),
+								},
+							}),
 						),
-					},
 				}),
 			),
 	)
 
-const SortHeader = (h: H, label: string, field: FileSortField, sort: FileSortState) =>
+const SortHeader = (
+	h: H,
+	label: string,
+	field: FileSortField,
+	sort: FileSortState,
+	cell?: string,
+) =>
 	h.button
 		.attr('type', 'button')
 		.attr(
@@ -859,90 +1220,195 @@ const SortHeader = (h: H, label: string, field: FileSortField, sort: FileSortSta
 			sort.sortField === field ? (sort.sortDesc ? 'descending' : 'ascending') : 'none',
 		)
 		.class(
-			'cursor-pointer truncate border-0 bg-transparent p-0 text-left font-semibold text-secondary hover:text-contrast',
+			'cursor-pointer appearance-none items-center justify-start gap-1 truncate border-0 bg-transparent p-0 text-left font-semibold text-secondary hover:text-primary',
+			cell ?? 'flex',
 			sort.sortField === field && '!text-contrast',
 		)
 		.on('click', Message.Sorted({ field }))
-		.children(label)
+		.children(
+			h.span.children(label),
+			sort.sortField === field &&
+				(sort.sortDesc ? ChevronDownIcon : ChevronUpIcon)(h)
+					.class('h-4 w-4')
+					.attr('aria-hidden', 'true'),
+		)
 
-const Row = (h: H, intl: VIntl, item: InstanceFileItem, selected: boolean) => {
+const folderIcon = (name: string) =>
+	name === 'config'
+		? FolderCogIcon
+		: name === 'world' || name === 'saves'
+			? GlobeIcon
+			: name === 'mods'
+				? BoxIcon
+				: name === 'resourcepacks'
+					? PaintbrushIcon
+					: name === 'shaderpacks'
+						? GlassesIcon
+						: name === 'datapacks'
+							? BracesIcon
+							: FolderIcon
+
+/** One divider between the groups of a row's menu. */
+const Divider = (h: H) => h.div.class('my-1 h-px bg-surface-5').attr('aria-hidden', 'true')
+
+const Row = (
+	h: H,
+	intl: VIntl,
+	item: InstanceFileItem,
+	selected: boolean,
+	index: number,
+	local: boolean,
+	drag: Drag | null,
+) => {
+	const dragging = drag?.started === true
+	const isSource = dragging && drag.item.path === item.path
+	const isDropTarget = dragging && item.type === 'directory' && drag.target === item.path
+	const formatBytes = useFormatBytes(intl)
+	const zip = item.name.toLowerCase().endsWith('.zip')
+	const opens = item.type === 'directory' || opensAsText(item.name)
+	const entry = (icon: typeof FileIcon, label: string) =>
+		MenuItem(h).children(icon(h).class('size-5'), label)
 	const actions = [
-		item.name.toLowerCase().endsWith('.zip') &&
-			MenuItem(h)
-				.on('click', Message.ClickedExtract({ item }))
-				.children(intl.formatMessage(commonMessages.extractButton)),
+		entry(ClipboardCopyIcon, intl.formatMessage(commonMessages.copyFilenameButton)).on(
+			'click',
+			Message.ClickedCopy({ path: item.path, use: 'name' }),
+		),
+		entry(ClipboardCopyIcon, intl.formatMessage(commonMessages.copyFullPathButton)).on(
+			'click',
+			Message.ClickedCopy({ path: item.path, use: 'path' }),
+		),
+		local &&
+			entry(FolderIcon, intl.formatMessage(commonMessages.openInFolderButton)).on(
+				'click',
+				Message.ClickedOpenFolder({ path: item.path }),
+			),
+		Divider(h),
+		zip &&
+			entry(PackageOpenIcon, intl.formatMessage(commonMessages.extractButton)).on(
+				'click',
+				Message.ClickedExtract({ item }),
+			),
+		zip && Divider(h),
 		item.type === 'directory' &&
-			MenuItem(h)
-				.on('click', Message.ClickedZip({ item }))
-				.children(intl.formatMessage(messages.createZip)),
+			entry(FolderArchiveIcon, intl.formatMessage(messages.createZip)).on(
+				'click',
+				Message.ClickedZip({ item }),
+			),
+		item.type === 'directory' && Divider(h),
 		!item.readOnly &&
-			MenuItem(h)
-				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }))
-				.children(intl.formatMessage(commonMessages.renameButton)),
+			entry(EditIcon, intl.formatMessage(commonMessages.renameButton)).on(
+				'click',
+				Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }),
+			),
 		!item.readOnly &&
-			MenuItem(h)
-				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Move', item } }))
-				.children(intl.formatMessage(commonMessages.moveButton)),
+			entry(RightArrowIcon, intl.formatMessage(commonMessages.moveButton)).on(
+				'click',
+				Message.OpenedDialog({ dialog: { _tag: 'Move', item } }),
+			),
 		item.type === 'file' &&
-			MenuItem(h)
-				.on('click', Message.ClickedDownload({ item }))
-				.children(intl.formatMessage(commonMessages.downloadButton)),
+			entry(DownloadIcon, intl.formatMessage(commonMessages.downloadButton)).on(
+				'click',
+				Message.ClickedDownload({ item }),
+			),
 		!item.readOnly &&
-			MenuItem(h)
+			entry(TrashIcon, intl.formatMessage(commonMessages.deleteLabel))
 				.class('!text-red')
-				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: [item] } }))
-				.children(intl.formatMessage(commonMessages.deleteLabel)),
+				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: [item] } })),
 	].filter((action) => action !== false)
+	const icon =
+		item.type === 'directory'
+			? folderIcon(item.name)
+			: getFileExtensionIcon(getFileExtension(item.name))
+	// The whole row opens the item. The checkbox and the menu sit in guards that send nothing:
+	// the host gives an event only to the innermost handler, so the row never sees it.
+	const guard = (classes: string) =>
+		h.div
+			.class(classes)
+			.on('click', () => undefined)
+			.on('pointerdown', () => undefined)
 	return h.div
 		.key(item.path)
-		.class(COLUMNS, 'h-12 hover:bg-surface-3')
+		.attr('role', 'button')
+		.attr('tabindex', '0')
+		.attr('data-file-path', item.path)
+		.attr('data-file-type', item.type)
+		.class(
+			'group m-0 flex w-full select-none items-center justify-between gap-4 overflow-hidden border-0 border-t border-solid border-surface-4 py-3 pl-3 pr-4 transition-colors duration-100 focus:!outline-none',
+			isDropTarget
+				? '!bg-brand-highlight'
+				: selected
+					? 'bg-surface-2.5'
+					: index % 2 === 0
+						? 'bg-surface-2'
+						: 'bg-surface-1.5',
+			isSource && 'opacity-50',
+			opens && 'cursor-pointer hover:bg-surface-2.5',
+		)
+		.on('keydown', ({ key }) => (key === 'Enter' ? Message.ClickedItem({ item }) : undefined))
+		.on('click', Message.ClickedItem({ item }))
+		.on(
+			'pointerdown',
+			({ button, x, y }) =>
+				button === 0 && !item.readOnly ? Message.PressedRow({ item, x, y }) : undefined,
+			{ capturePointer: true },
+		)
+		.on('pointermove', ({ x, y }) =>
+			drag === null ? undefined : Message.MovedPointer({ x, y, target: folderAt(x, y) }),
+		)
+		.on('pointerup', () => (drag === null ? undefined : Message.ReleasedPointer()))
+		.on('pointercancel', () => (drag === null ? undefined : Message.CanceledPointer()))
 		.children(
-			h.div.class('flex min-w-0 items-center gap-4').children(
-				Checkbox(h, {
-					key: `select:${item.path}`,
-					value: selected,
-					description: intl.formatMessage(messages.selectItem, { name: item.name }),
-					onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
-				}),
-				h.button
-					.attr('type', 'button')
-					.class(
-						'flex min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left font-semibold text-contrast hover:underline',
-					)
-					.on('click', Message.ClickedItem({ item }))
-					.children(
-						(item.type === 'directory' ? FolderIcon : FileIcon)(h).class(
-							'size-5 shrink-0 text-secondary',
-						),
-						h.span.class('truncate').children(item.name),
-					),
+			h.div.class(NAME_CELL, 'pointer-events-none truncate').children(
+				guard('pointer-events-auto flex').children(
+					Checkbox(h, {
+						key: `select:${item.path}`,
+						value: selected,
+						description: intl.formatMessage(messages.selectItem, { name: item.name }),
+						onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
+					}),
+				),
+				h.div
+					.class('flex size-5 items-center justify-center')
+					.children(icon(h).class('size-5 group-hover:text-contrast group-focus:text-contrast')),
+				h.span
+					.class('truncate group-hover:text-contrast group-focus:text-contrast')
+					.children(item.name),
 			),
 			h.span
-				.class('truncate text-secondary tabular-nums')
+				.class(SIZE_CELL, 'block text-nowrap text-sm text-secondary')
 				.children(
 					item.type === 'directory'
 						? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
 						: item.size === null
 							? ''
-							: formatSize(item.size),
+							: formatBytes(item.size),
 				),
-			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.created)),
-			h.span.class('truncate text-secondary tabular-nums').children(formatDate(item.modified)),
-			actions.length > 0 &&
+			h.span
+				.class(CREATED_CELL, 'block text-nowrap text-sm text-secondary')
+				.children(formatDate(item.created)),
+			h.span
+				.class(MODIFIED_CELL, 'block text-nowrap text-sm text-secondary')
+				.children(formatDate(item.modified)),
+			guard('grid min-w-[51px] shrink-0 items-center justify-items-end @[900px]:ml-8').children(
+				h.span
+					.attr('aria-hidden', 'true')
+					.class('invisible col-start-1 row-start-1 text-nowrap font-semibold')
+					.children(intl.formatMessage(commonMessages.actionsLabel)),
 				FloatingMenu(h, {
 					key: `more:${item.path}`,
 					props: {
-						label: intl.formatMessage(commonMessages.moreOptionsButton),
+						label: intl.formatMessage(commonMessages.actionsLabel),
 						align: 'end',
 						closeOnClick: true,
 						class:
-							'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent text-primary hover:bg-button-bg',
+							'button-frame--quiet col-start-1 row-start-1 inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-primary hover:bg-button-bg',
 					},
 					slots: {
 						default: MoreVerticalIcon(h).class('size-5'),
-						popper: h.div.class('flex flex-col gap-1 p-1').children(actions),
+						popper: h.div.class('flex min-w-48 flex-col gap-1 p-1').children(actions),
 					},
 				}),
+			),
 		)
 }
 

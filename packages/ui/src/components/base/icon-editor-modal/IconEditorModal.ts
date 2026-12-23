@@ -111,6 +111,17 @@ const randomPick = (current: Selection): Selection | undefined => {
 	return pairs[Math.floor(Math.random() * pairs.length)]
 }
 
+/** A random generated icon, drawn from `symbolAsset`, that differs from `current` in both parts. */
+export const randomIcon = (current: IconConfig | null) => {
+	const pick = randomPick(selectionOf(current))
+	if (pick === undefined) return undefined
+	const { background, symbol } = optionsOf(pick)
+	return {
+		config: { background: { ...background.background }, symbol: symbol.id },
+		symbolAsset: symbol.asset,
+	}
+}
+
 const backgroundKey = (background: IconBackground) =>
 	background.type === 'color'
 		? `color-${background.value}`

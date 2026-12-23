@@ -1,10 +1,13 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
+import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { InstanceWorld } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { FilterPills } from '@amberite/ui/components/base/FilterPills'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
@@ -16,6 +19,10 @@ import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
+import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
+import ServerPlusIcon from '@modrinth/assets/icons/server-plus.svg?view'
+import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
@@ -32,24 +39,32 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { AppRoute } from '../../routes.ts'
 import { type ActionFailed, PlayInstance } from '../commands.ts'
 import { isListed, isPlaying } from '../instance.ts'
 import { shownWorlds, WorldFilter } from '../worlds.ts'
+import { CreateServerFromInstanceView } from './CreateServerFromInstance.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
 const messages = defineMessages({
-	search: { id: 'app.instance.worlds.search', defaultMessage: 'Search worlds' },
+	search: {
+		id: 'app.instance.worlds.search-worlds-placeholder',
+		defaultMessage: 'Search {count} worlds...',
+	},
 	all: { id: 'app.instance.worlds.filter-all', defaultMessage: 'All' },
 	singleplayer: { id: 'app.instance.worlds.filter-singleplayer', defaultMessage: 'Singleplayer' },
 	server: { id: 'app.instance.worlds.filter-server', defaultMessage: 'Servers' },
 	addServer: { id: 'app.instance.worlds.add-server', defaultMessage: 'Add server' },
+	addByAddress: { id: 'app.instance.worlds.add-by-address', defaultMessage: 'Add by address' },
+	createServer: { id: 'app.instance.worlds.create-server', defaultMessage: 'Create server' },
+	browseServers: { id: 'app.instance.worlds.browse-servers', defaultMessage: 'Browse servers' },
 	emptyHeading: {
-		id: 'app.instance.worlds.empty-heading',
+		id: 'app.instance.worlds.no-worlds-heading',
 		defaultMessage: 'No servers or worlds added',
 	},
 	emptyDescription: {
-		id: 'app.instance.worlds.empty-description',
-		defaultMessage: 'Create a world in game, or add a server to get started',
+		id: 'app.instance.worlds.no-worlds-description',
+		defaultMessage: 'Add a server or browse to get started',
 	},
 	noResults: { id: 'app.instance.worlds.no-results', defaultMessage: 'No matching worlds' },
 	play: { id: 'app.instance.worlds.play', defaultMessage: 'Play' },
@@ -196,7 +211,7 @@ const Ping = Schema.Struct({
 })
 
 /** Each server's ping, by address. An unreachable server is null. */
-class ServerPings extends Query.Service<ServerPings>()('playing/ServerPings', {
+export class ServerPings extends Query.Service<ServerPings>()('playing/ServerPings', {
 	args: { addresses: Schema.Array(Schema.String) },
 	success: Schema.Record(Schema.String, Schema.NullOr(Ping)),
 	staleTime: '1 minute',
@@ -242,6 +257,9 @@ const Message = UiSchema.TaggedEnum({
 	ConfirmedRemove: {},
 	CancelledRemove: {},
 	ClickedAddServer: {},
+	ToggledAddMenu: { open: Schema.Boolean },
+	ClickedCreateServer: {},
+	ClosedCreateServer: {},
 	ChangedNewServer: { server: NewServer },
 	SubmittedServer: {},
 	ClosedAddServer: {},
@@ -265,12 +283,15 @@ export const InstanceWorldsNoDeps = Html.component({
 		filter: WorldFilter,
 		removing: Schema.NullOr(Removal),
 		newServer: Schema.NullOr(NewServer),
+		addMenuOpen: Schema.Boolean,
+		creatingServer: Schema.Boolean,
 		renaming: Schema.NullOr(Schema.Struct({ world: Schema.String, name: Schema.String })),
 		minecraftRequired: Schema.Boolean,
 	}),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
+		instances: { query: LocalInstances, args: () => ({}) },
 		worlds: { query: Worlds, args: ({ props }) => ({ instanceId: props.instanceId }) },
 		processes: { query: Processes, args: () => ({}) },
 		launching: { query: Launching, args: () => ({}) },
@@ -292,6 +313,8 @@ export const InstanceWorldsNoDeps = Html.component({
 		filter: 'all',
 		removing: null,
 		newServer: null,
+		addMenuOpen: false,
+		creatingServer: false,
 		renaming: null,
 		minecraftRequired: false,
 	}),
@@ -345,7 +368,10 @@ export const InstanceWorldsNoDeps = Html.component({
 				}).pipe(finished),
 			)
 		},
-		ClickedAddServer: ($) => $.evolve({ newServer: { name: '', address: '' } }),
+		ClickedAddServer: ($) => $.evolve({ newServer: { name: '', address: '' }, addMenuOpen: false }),
+		ToggledAddMenu: ($, { open }) => $.evolve({ addMenuOpen: open }),
+		ClickedCreateServer: ($) => $.evolve({ creatingServer: true, addMenuOpen: false }),
+		ClosedCreateServer: ($) => $.evolve({ creatingServer: false }),
 		ChangedNewServer: ($, { server }) => $.evolve({ newServer: server }),
 		ClosedAddServer: ($) => $.evolve({ newServer: null }),
 		SubmittedServer: ($) => {
@@ -381,48 +407,103 @@ export const InstanceWorldsNoDeps = Html.component({
 		const shown = worlds === null ? [] : shownWorlds(worlds, model.search, model.filter)
 		const busy = isListed(h.queries.launching, h.props.instanceId) || h.isRunning(PlayInstance)
 		const pings = AsyncResult.isSuccess(h.queries.pings) ? h.queries.pings.value : undefined
-		return h.div.class('flex flex-col gap-3').children(
-			h.div.class('flex flex-wrap items-center gap-2').children(
-				Input(h, {
-					key: 'search',
-					value: model.search,
-					icon: SearchIcon,
-					type: 'text',
-					placeholder: intl.formatMessage(messages.search),
-					clearable: true,
-					wrapperClass: 'min-w-[16rem] flex-1',
-					onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
-					onClear: Message.ChangedSearch({ search: '' }),
-				}),
-				Button(h, {})
-					.on('click', Message.ClickedAddServer())
-					.children(PlusIcon(h), intl.formatMessage(messages.addServer)),
-			),
-			FilterPills(h, {
-				value: model.filter === 'all' ? [] : [model.filter],
+		const addButtons = [
+			ActionMenu(h, {
+				key: 'add-server',
+				label: intl.formatMessage(messages.addServer),
+				open: model.addMenuOpen,
+				onOpenChange: (open) => Message.ToggledAddMenu({ open }),
 				options: [
-					{ id: 'singleplayer', label: intl.formatMessage(messages.singleplayer) },
-					{ id: 'server', label: intl.formatMessage(messages.server) },
+					{
+						id: 'add-by-address',
+						label: intl.formatMessage(messages.addByAddress),
+						icon: GlobeIcon,
+						onPick: Message.ClickedAddServer(),
+					},
+					{
+						id: 'create-server',
+						label: intl.formatMessage(messages.createServer),
+						icon: ServerPlusIcon,
+						onPick: Message.ClickedCreateServer(),
+					},
 				],
-				all: intl.formatMessage(messages.all),
-				onInput: (filters) => Message.PickedFilter({ filters }),
+				view: ({ button }) =>
+					button(Button(h, { type: 'outlined', size: 'lg' })).children(
+						PlusIcon(h).class('size-5'),
+						intl.formatMessage(messages.addServer),
+						DropdownIcon(h).class('size-5'),
+					),
 			}),
+			ButtonLink(h, {
+				href: AppRoute.Browse.href({
+					params: { projectType: 'server' },
+					search: { i: h.props.instanceId },
+				}),
+				type: 'colored',
+				color: 'brand',
+				size: 'lg',
+			}).children(CompassIcon(h).class('size-5'), intl.formatMessage(messages.browseServers)),
+		]
+		const empty = worlds !== null && worlds.length === 0
+		const instance = AsyncResult.isSuccess(h.queries.instances)
+			? h.queries.instances.value.find((candidate) => candidate.id === h.props.instanceId)
+			: undefined
+		return h.div.class('flex flex-col gap-2').children(
+			instance !== undefined &&
+				CreateServerFromInstanceView(h, {
+					key: 'create-server',
+					props: {
+						open: model.creatingServer,
+						instanceId: h.props.instanceId,
+						instanceName: instance.name,
+						shared: instance.sharedInstance !== null,
+					},
+					onEmit: { Hide: () => Message.ClosedCreateServer() },
+				}),
+			empty &&
+				EmptyState(h, {
+					type: 'empty-inbox',
+					heading: intl.formatMessage(messages.emptyHeading),
+					description: intl.formatMessage(messages.emptyDescription),
+					actions: addButtons,
+				}),
+			!empty &&
+				h.div.class('flex flex-wrap items-center gap-2').children(
+					Input(h, {
+						key: 'search',
+						value: model.search,
+						icon: SearchIcon,
+						type: 'text',
+						size: 'medium',
+						placeholder: intl.formatMessage(messages.search, { count: worlds?.length ?? 0 }),
+						clearable: true,
+						wrapperClass: 'min-w-0 flex-1',
+						onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
+						onClear: Message.ChangedSearch({ search: '' }),
+					}),
+					h.div.class('flex gap-2').children(...addButtons),
+				),
+			!empty &&
+				FilterPills(h, {
+					value: model.filter === 'all' ? [] : [model.filter],
+					options: [
+						{ id: 'singleplayer', label: intl.formatMessage(messages.singleplayer) },
+						{ id: 'server', label: intl.formatMessage(messages.server) },
+					],
+					all: intl.formatMessage(messages.all),
+					onInput: (filters) => Message.PickedFilter({ filters }),
+				}),
 			worlds !== null &&
+				!empty &&
 				shown.length === 0 &&
 				h.div
 					.key('empty')
 					.class('flex items-center justify-center py-12')
 					.children(
-						worlds.length === 0
-							? EmptyState(h, {
-									type: 'no-documents',
-									heading: intl.formatMessage(messages.emptyHeading),
-									description: intl.formatMessage(messages.emptyDescription),
-								})
-							: EmptyState(h, {
-									type: 'no-search-result',
-									heading: intl.formatMessage(messages.noResults),
-								}),
+						EmptyState(h, {
+							type: 'no-search-result',
+							heading: intl.formatMessage(messages.noResults),
+						}),
 					),
 			shown.length > 0 &&
 				h.div
@@ -653,6 +734,7 @@ export const InstanceWorlds = InstanceWorldsNoDeps.pipe(
 		Layer.mergeAll(
 			Worlds.layer,
 			Processes.layer,
+			LocalInstances.layer,
 			Launching.layer,
 			PlayInstance.layer,
 			RemoveWorld.layer,

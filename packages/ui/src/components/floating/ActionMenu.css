@@ -1,0 +1,43 @@
+/* The old button menu's caret: a bordered diamond centered on the edge that faces the trigger. */
+.action-menu-arrow {
+	width: 0;
+	height: 0;
+	pointer-events: none;
+}
+.action-menu-arrow::before {
+	position: absolute;
+	width: 10px;
+	height: 10px;
+	content: '';
+	background-color: var(--surface-3);
+	transform: translate(-50%, -50%) rotate(45deg);
+}
+.action-menu-arrow[data-side='bottom'] {
+	top: 0;
+}
+.action-menu-arrow[data-side='bottom']::before {
+	border-top: 1px solid var(--surface-5);
+	border-left: 1px solid var(--surface-5);
+	border-radius: 0 0 99999px 0;
+}
+.action-menu-arrow[data-side='top'] {
+	bottom: 0;
+}
+.action-menu-arrow[data-side='top']::before {
+	border-right: 1px solid var(--surface-5);
+	border-bottom: 1px solid var(--surface-5);
+}
+.action-menu-arrow[data-side='right'] {
+	left: 0;
+}
+.action-menu-arrow[data-side='right']::before {
+	border-bottom: 1px solid var(--surface-5);
+	border-left: 1px solid var(--surface-5);
+}
+.action-menu-arrow[data-side='left'] {
+	right: 0;
+}
+.action-menu-arrow[data-side='left']::before {
+	border-top: 1px solid var(--surface-5);
+	border-right: 1px solid var(--surface-5);
+}

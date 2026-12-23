@@ -30,6 +30,7 @@ it.effect('looks up the code the Core shows, then approves that Core', () =>
 			.click(button('Approve'))
 			.expectExact(ApproveCode.make({ code: 'MZUXD576' }))
 			.resolve(ApproveCode, { _tag: 'Approved' })
+			.emitted(AddCoreEvents.Added())
 			.emitted(AddCoreEvents.Hide())
 			// The form is back, empty, for the next time it opens.
 			.expectMount(FocusInputOnClick({}))

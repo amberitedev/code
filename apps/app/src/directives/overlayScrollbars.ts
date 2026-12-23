@@ -29,12 +29,20 @@ const Options = Schema.declare(
 
 /**
  * The old `v-overlay-scrollbars` directive: `h.div.onMount(OverlayScrollbarsMount({ options }))`.
- * `self` keeps the element as its own scroller, for code that reads its scroll offset.
+ * `self` keeps the element as its own scroller, for code that reads its scroll offset. `fade` marks
+ * the parent with `data-fade-top` and `data-fade-bottom` while there is more to scroll that way, so
+ * a `group` parent can show fade overlays (the old sidebar's `useScrollIndicator`).
  */
 export const OverlayScrollbarsMount = Mount.make(
 	'OverlayScrollbars',
-	{ args: { options: Schema.optional(Options), self: Schema.optional(Schema.Boolean) } },
-	(element: HTMLElement, { options, self }, changes) =>
+	{
+		args: {
+			options: Schema.optional(Options),
+			self: Schema.optional(Schema.Boolean),
+			fade: Schema.optional(Schema.Boolean),
+		},
+	},
+	(element: HTMLElement, { options, self, fade }, changes) =>
 		Effect.gen(function* () {
 			const instance = yield* Effect.acquireRelease(
 				Effect.sync(() =>
@@ -45,6 +53,26 @@ export const OverlayScrollbarsMount = Mount.make(
 				),
 				(instance) => Effect.sync(() => instance.destroy()),
 			)
+			const parent = element.parentElement
+			if (fade && parent !== null) {
+				const viewport = instance.elements().viewport
+				const update = () => {
+					parent.toggleAttribute('data-fade-top', viewport.scrollTop > 0)
+					parent.toggleAttribute(
+						'data-fade-bottom',
+						viewport.scrollTop + viewport.clientHeight < viewport.scrollHeight - 1,
+					)
+				}
+				yield* Effect.acquireRelease(
+					Effect.sync(() => instance.on('updated', update)),
+					(off) => Effect.sync(off),
+				)
+				viewport.addEventListener('scroll', update, { passive: true })
+				yield* Effect.addFinalizer(() =>
+					Effect.sync(() => viewport.removeEventListener('scroll', update)),
+				)
+				update()
+			}
 			yield* Stream.runForEach(changes, (next) =>
 				Effect.sync(() => instance.options(mergeOptions(next.options))),
 			)

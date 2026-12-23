@@ -17,12 +17,11 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
-import { Command, Component, Router, Subscription, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui/kit'
 
 import { AccountButton } from './account/components/AccountButton.ts'
-import { Clients } from './clients.ts'
 import { englishIntl, LoadLocale } from './i18n.ts'
 import { BrowsePage } from './browse/BrowsePage.ts'
 import { ProjectPage, type ProjectTab } from './project/ProjectPage.ts'
@@ -34,7 +33,8 @@ import { ScreenshotsPage } from './pages/ScreenshotsPage.ts'
 import { ServerPage } from './pages/server.ts'
 import { ServersPage } from './pages/servers.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
-import { NewInstanceModal, NewInstanceTab } from './playing/components/NewInstanceModal.ts'
+import { NewInstanceModal } from './playing/components/NewInstanceModal.ts'
+import { ModpackAlreadyInstalledModal } from './content/components/ModpackAlreadyInstalledModal.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
 import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
@@ -42,9 +42,18 @@ import { SkinsPage } from './skins/SkinsPage.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
+import { pageOf, PageReady, PENDING_PAGE } from './shell/page-hold.ts'
+import { PageLoadingBar } from './shell/page-layout.ts'
+import { Sidebar } from './shell/sidebar.ts'
 import {
 	ClosedNewInstance,
+	ConfirmedDuplicateInstance,
+	CreateNewInstance,
+	DismissedDuplicateInstance,
 	NewInstance,
+	NewInstanceLayer,
+	NewInstanceRequest,
+	NewInstanceTab,
 	OpenedNewInstance,
 	ProvideNewInstance,
 } from './shell/new-instance.ts'
@@ -71,12 +80,21 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ClickedForward: {},
 	OpenedNewInstance: { tab: NewInstanceTab },
 	ClosedNewInstance: {},
+	RequestedCreate: { request: NewInstanceRequest },
+	ConfirmedDuplicate: {},
+	DismissedDuplicate: {},
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
-	OpenedSettings: { tab: SettingsTab },
+	/** `tab` null reopens the tab last shown, on its list of tabs on a phone, as the old App did. */
+	OpenedSettings: { tab: Schema.NullOr(SettingsTab) },
+	SelectedSettingsTab: { tab: SettingsTab },
 	ClosedSettings: {},
 	FailedToSync: {},
 	ChangedHideSidebar: { hidden: Schema.Boolean },
 	ToggledSidebar: {},
+	ChangedHistory: { index: Schema.Number, action: Schema.String },
+	FollowedRoute: {},
+	/** The page `page` names has rendered and finished loading out of sight. */
+	ShowedPage: { page: Schema.String },
 })
 
 /** Discover, project and user pages keep their sidebar, as in the old App. */
@@ -102,30 +120,66 @@ const ShellView = Html.component({
 		userId: Schema.NullOr(Schema.String),
 		settingsOpen: Schema.Boolean,
 		settingsTab: SettingsTab,
+		/** Whether the settings opened on a given tab, which a phone shows as that tab's page. */
+		settingsPage: Schema.Boolean,
 		/** "Hide right sidebar": the sidebar starts closed, and the title bar can open it. */
 		hideSidebar: Schema.Boolean,
 		sidebarOpen: Schema.Boolean,
+		/** Where the window sits in its history and how far it reaches, for the back and forward buttons. */
+		historyIndex: Schema.Number,
+		historyLast: Schema.Number,
+		/**
+		 * The route whose page is on screen. While the route names another page, that page loads
+		 * unseen and this one stays, as the old App's `<Suspense>` kept it.
+		 */
+		shown: AppRoute,
 	}),
 	message: ShellMessage,
 	reads: { intl: I18n, newInstance: NewInstance },
 }).make({
-	init: () => ({
+	init: ($) => ({
+		shown: $.props.route,
 		userId: null,
 		settingsOpen: false,
 		settingsTab: 'appearance' as const,
+		settingsPage: false,
 		hideSidebar: false,
 		sidebarOpen: true,
+		historyIndex: 0,
+		historyLast: 0,
 	}),
 	update: {
 		ClickedBack: ($) => $.run(Router.Back.make({}).pipe(Command.asNoop)),
 		ClickedForward: ($) => $.run(Router.Forward.make({}).pipe(Command.asNoop)),
 		OpenedNewInstance: ($, { tab }) => $.send(NewInstance, OpenedNewInstance({ tab })),
 		ClosedNewInstance: ($) => $.send(NewInstance, ClosedNewInstance()),
+		RequestedCreate: ($, { request }) => $.send(NewInstance, CreateNewInstance({ request })),
+		ConfirmedDuplicate: ($) => $.send(NewInstance, ConfirmedDuplicateInstance()),
+		DismissedDuplicate: ($) => $.send(NewInstance, DismissedDuplicateInstance()),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
-		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
+		OpenedSettings: ($, { tab }) =>
+			$.evolve({
+				settingsOpen: true,
+				settingsTab: tab ?? $.model.settingsTab,
+				settingsPage: tab !== null,
+			}),
+		SelectedSettingsTab: ($, { tab }) => $.evolve({ settingsTab: tab }),
 		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
 		ChangedHideSidebar: ($, { hidden }) => $.evolve({ hideSidebar: hidden, sidebarOpen: !hidden }),
 		ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
+		FollowedRoute: ($) =>
+			pageOf($.props.route) === pageOf($.model.shown)
+				? $.evolve({ shown: $.props.route })
+				: $.model,
+		ShowedPage: ($, { page }) =>
+			page === pageOf($.props.route) ? $.evolve({ shown: $.props.route }) : $.model,
+		// A push drops the entries ahead; going back or forward keeps them.
+		ChangedHistory: ($, { index, action }) =>
+			$.evolve({
+				historyIndex: index,
+				historyLast:
+					action === 'pop' || action === 'replace' ? Math.max($.model.historyLast, index) : index,
+			}),
 		FailedToSync: ($) =>
 			$.send(
 				Notifications,
@@ -157,7 +211,18 @@ const ShellView = Html.component({
 		),
 		// A link in settings, such as a share's history, leaves settings for its page.
 		Subscription.make('route', AppRoute.print(props.route), () =>
-			Stream.make(ShellMessage.ClosedSettings()),
+			Stream.make(ShellMessage.ClosedSettings(), ShellMessage.FollowedRoute()),
+		),
+		// Scroll, focus and announcements wait for the page that shows.
+		pageOf(props.route) !== pageOf(model.shown) && Router.unsettled,
+		Subscription.make('history', null, () =>
+			Stream.unwrap(
+				Effect.map(Router.Router, ({ changes }) =>
+					Stream.map(changes, ({ index, action }) =>
+						ShellMessage.ChangedHistory({ index, action }),
+					),
+				),
+			),
 		),
 		Subscription.make('account', null, () =>
 			Stream.unwrap(
@@ -171,15 +236,99 @@ const ShellView = Html.component({
 	],
 	view: (h, model) => {
 		const { route, windowControls } = h.props
+		const instanceSettingsTab = (tab: SettingsTab) => ShellMessage.OpenedSettings({ tab })
 		const intl = h.reads.intl
 		const sidebarShown = model.sidebarOpen || sidebarAlwaysShown(route)
+		const pending = pageOf(route) === pageOf(model.shown) ? null : route
+		const onScreen = pending === null ? route : model.shown
+		// One case per page, keyed by its path where a new path starts it fresh. Each page draws
+		// itself in a `PageLayout`, which sends any sidebar content of its own to the `Sidebar`.
+		const page = (route: typeof AppRoute.Type) =>
+			AppRoute.match(route, {
+				Home: () =>
+					HomePage(h, {
+						onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'setup-type' }),
+						onImport: ShellMessage.OpenedNewInstance({ tab: 'import-instance' }),
+					}),
+				Servers: () =>
+					ServersPage(h, {
+						key: 'servers',
+						props: {},
+						onEmit: { CoreSettings: () => ShellMessage.OpenedSettings({ tab: 'cores' }) },
+					}),
+				ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
+				ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
+				ServerManageContent: ({ params }) => server(h, params.id, 'content'),
+				ServerManageFiles: ({ params }) => server(h, params.id, 'files'),
+				ServerManageBackups: ({ params }) => server(h, params.id, 'backups'),
+				ServerManageAccess: ({ params }) => server(h, params.id, 'access'),
+				ServerManageHistory: ({ params }) => server(h, params.id, 'history'),
+				Browse: (route) =>
+					BrowsePage(h, {
+						key: AppRoute.print(route),
+						props: {
+							projectType: route.params.projectType,
+							...(route.search.i === undefined ? {} : { instanceId: route.search.i }),
+							...(route.search.core === undefined ? {} : { coreId: route.search.core }),
+							filters: [...(route.search.f ?? []), ...(route.search.g ?? [])],
+							dependencies: route.search.dep ?? [],
+							hideInstalled: route.search.ai === 'true',
+						},
+					}),
+				Skins: () => SkinsPage(h, {}),
+				Screenshots: () => ScreenshotsPage(h),
+				User: (route) =>
+					UserPage(h, {
+						key: `user:${route.params.user}`,
+						props: { user: route.params.user },
+						onEmit: { EditProfile: () => ShellMessage.OpenedSettings({ tab: 'profile' }) },
+					}),
+				UserProjects: (route) =>
+					UserPage(h, {
+						key: `user:${route.params.user}`,
+						props: { user: route.params.user, projectType: route.params.projectType },
+						onEmit: { EditProfile: () => ShellMessage.OpenedSettings({ tab: 'profile' }) },
+					}),
+				Description: (route) => projectPage(h, 'description', route),
+				Versions: (route) => projectPage(h, 'versions', route),
+				Version: (route) => projectPage(h, 'version', route, route.params.version),
+				Gallery: (route) => projectPage(h, 'gallery', route),
+				InstanceContent: (route) => InstancePage(h, route, instanceSettingsTab),
+				InstanceWorlds: (route) => InstancePage(h, route, instanceSettingsTab),
+				InstanceShare: (route) => InstancePage(h, route, instanceSettingsTab),
+				InstanceHistory: (route) => InstancePage(h, route, instanceSettingsTab),
+				InstanceContentFilter: (route) => InstancePage(h, route, instanceSettingsTab),
+				InstanceFiles: (route) => InstancePage(h, route, instanceSettingsTab),
+				InstanceScreenshots: (route) => InstancePage(h, route, instanceSettingsTab),
+				InstanceLogs: (route) => InstancePage(h, route, instanceSettingsTab),
+				ShareInvite: (route) =>
+					ShareInvitePage(h, {
+						key: AppRoute.printPath(route),
+						props: { inviteId: route.params.inviteId },
+					}),
+				NotFound: (route) =>
+					NotFoundPage(h, {
+						key: AppRoute.printPath(route),
+						props: { path: AppRoute.print(route) },
+					}),
+			})
+		// Each page in its own cell of the grid, so a page loading unseen lays out as it will show.
+		const pageSlot = (route: typeof AppRoute.Type, waiting: boolean) =>
+			h.div
+				.key(pageOf(route))
+				.class(
+					'relative flex min-h-0 min-w-0 flex-col [grid-area:1/1]',
+					waiting && 'pointer-events-none invisible',
+				)
+				.attr(PENDING_PAGE, waiting ? '' : undefined)
+				.children(page(route))
 		return h.div.class('contents').children(
 			h.div.class('app-grid-layout relative').children(
 				NavRail(h, {
 					route,
 					intl,
-					onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
-					onOpenSettings: ShellMessage.OpenedSettings({ tab: 'appearance' }),
+					onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'setup-type' }),
+					onOpenSettings: ShellMessage.OpenedSettings({ tab: null }),
 					account: AccountButton(h, {
 						onEmit: {
 							OpenFeatureFlags: () => ShellMessage.OpenedSettings({ tab: 'featureFlags' }),
@@ -190,6 +339,8 @@ const ShellView = Html.component({
 					intl,
 					route,
 					windowControls,
+					canGoBack: model.historyIndex > 0,
+					canGoForward: model.historyIndex < model.historyLast,
 					onBack: ShellMessage.ClickedBack(),
 					onForward: ShellMessage.ClickedForward(),
 					sidebarToggle:
@@ -199,80 +350,45 @@ const ShellView = Html.component({
 				}),
 			),
 			h.div.class('app-contents', sidebarShown && 'sidebar-enabled').children(
-				// One case per page, keyed by its path where a new path starts it fresh. Each page draws
-				// itself in a `PageLayout`.
-				AppRoute.match(route, {
-					Home: () =>
-						HomePage(h, {
-							onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'custom' }),
-							onImport: ShellMessage.OpenedNewInstance({ tab: 'launcher' }),
-						}),
-					Servers: () => ServersPage(h, { key: 'servers', props: {} }),
-					ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
-					ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
-					ServerManageContent: ({ params }) => server(h, params.id, 'content'),
-					ServerManageFiles: ({ params }) => server(h, params.id, 'files'),
-					ServerManageBackups: ({ params }) => server(h, params.id, 'backups'),
-					ServerManageAccess: ({ params }) => server(h, params.id, 'access'),
-					ServerManageHistory: ({ params }) => server(h, params.id, 'history'),
-					Browse: (route) =>
-						BrowsePage(h, {
-							key: AppRoute.print(route),
-							props: {
-								projectType: route.params.projectType,
-								...(route.search.i === undefined ? {} : { instanceId: route.search.i }),
-								...(route.search.core === undefined ? {} : { coreId: route.search.core }),
-							},
-						}),
-					Skins: () => SkinsPage(h, {}),
-					Screenshots: () => ScreenshotsPage(h),
-					User: (route) =>
-						UserPage(h, { key: `user:${route.params.user}`, props: { user: route.params.user } }),
-					UserProjects: (route) =>
-						UserPage(h, {
-							key: `user:${route.params.user}`,
-							props: { user: route.params.user, projectType: route.params.projectType },
-						}),
-					Description: (route) => projectPage(h, 'description', route),
-					Versions: (route) => projectPage(h, 'versions', route),
-					Version: (route) => projectPage(h, 'version', route, route.params.version),
-					Gallery: (route) => projectPage(h, 'gallery', route),
-					InstanceContent: (route) => InstancePage(h, route),
-					InstanceWorlds: (route) => InstancePage(h, route),
-					InstanceShare: (route) => InstancePage(h, route),
-					InstanceHistory: (route) => InstancePage(h, route),
-					InstanceContentFilter: (route) => InstancePage(h, route),
-					InstanceFiles: (route) => InstancePage(h, route),
-					InstanceScreenshots: (route) => InstancePage(h, route),
-					InstanceLogs: (route) => InstancePage(h, route),
-					ShareInvite: (route) =>
-						ShareInvitePage(h, {
-							key: AppRoute.printPath(route),
-							props: { inviteId: route.params.inviteId },
-						}),
-					NotFound: (route) =>
-						NotFoundPage(h, {
-							key: AppRoute.printPath(route),
-							props: { path: AppRoute.print(route) },
-						}),
-				}),
+				pageSlot(onScreen, false),
+				pending !== null &&
+					pageSlot(pending, true).onMount(
+						PageReady().pipe(Mount.map(() => ShellMessage.ShowedPage({ page: pageOf(pending) }))),
+					),
+				h.div
+					.key('hold-bar')
+					.class('contents')
+					.children(PageLoadingBar(h, pending !== null)),
+				Sidebar(h).key('sidebar'),
 			),
 			ShareInvites(h, {}),
 			windowControls && WindowControls(h, {}),
 			SettingsModal(h, {
-				props: { open: model.settingsOpen, tab: model.settingsTab },
+				props: { open: model.settingsOpen, tab: model.settingsTab, page: model.settingsPage },
 				onEmit: {
 					Hide: () => ShellMessage.ClosedSettings(),
-					Selected: ({ tab }) => ShellMessage.OpenedSettings({ tab }),
+					Selected: ({ tab }) => ShellMessage.SelectedSettingsTab({ tab }),
 				},
 			}),
 			NewInstanceModal(h, {
 				key: `new-instance:${h.reads.newInstance.run}`,
 				props: {
 					open: h.reads.newInstance.tab !== null,
-					tab: h.reads.newInstance.tab ?? 'custom',
+					tab: h.reads.newInstance.tab ?? 'setup-type',
+					project: h.reads.newInstance.project,
 				},
-				onEmit: { Closed: () => ShellMessage.ClosedNewInstance() },
+				onEmit: {
+					Closed: () => ShellMessage.ClosedNewInstance(),
+					Create: ({ request }) => ShellMessage.RequestedCreate({ request }),
+				},
+			}),
+			ModpackAlreadyInstalledModal(h, {
+				key: 'new-instance-duplicate',
+				props: { found: h.reads.newInstance.duplicate },
+				onEmit: {
+					Duplicate: () => ShellMessage.ConfirmedDuplicate(),
+					Closed: () => ShellMessage.DismissedDuplicate(),
+				},
 			}),
 		)
 	},
@@ -461,7 +577,7 @@ export const App = Html.component({
 				LoadLocale.layer,
 				SetDecorations.layer,
 				Toaster.layer,
-				Clients,
+				NewInstanceLayer,
 			),
 		),
 	)
