@@ -7,9 +7,8 @@ use super::engine_rpcs::{
     GetSystemMemorySuccess, InstallJava, InstallJavaError, SetJavaVersion,
     SetJavaVersionError,
 };
-use super::shared::{cause, die, fail, problem};
+use super::shared::{cause, die, fail};
 use super::{EngineRpcs, Handlers, unary};
-use crate::jre::JavaProblem;
 use crate::{jre, state};
 
 import!({
@@ -119,7 +118,7 @@ fn install_failure<E>(version: u32, error: crate::Error) -> Failure<E>
 where
     E: From<JavaNotAvailable> + From<JavaDownloadFailed>,
 {
-    if problem(&error) == Some(JavaProblem::NoPackage) {
+    if let Some(mcrun::JavaError::NoJava(_)) = error.downcast_ref() {
         fail(JavaNotAvailable { version })
     } else if crate::error_code(&error) == "network_error" {
         fail(JavaDownloadFailed {
@@ -142,15 +141,15 @@ mod tests {
     fn an_install_fails_as_the_call_declares() {
         use super::super::engine_rpcs::InstallJavaError as Error;
 
-        let none =
-            crate::Error::from(JavaProblem::NoPackage).context("no package");
+        let none = crate::Error::from(mcrun::JavaError::NoJava(99));
         assert!(matches!(
             install_failure::<Error>(99, none),
             Failure::Fail(Error::JavaNotAvailable(JavaNotAvailable {
                 version: 99
             }))
         ));
-        let down = crate::Error::from(ErrorKind::ApiIsDownError(5));
+        let down =
+            crate::Error::from(mcrun::JavaError::Download("cut off".into()));
         assert!(matches!(
             install_failure::<Error>(21, down),
             Failure::Fail(Error::JavaDownloadFailed(_))

@@ -39,6 +39,7 @@ indexmap = { workspace = true }
 infer = { workspace = true }
 itertools = { workspace = true }
 json5 = { workspace = true }
+mcrun = { workspace = true }
 minecraft-meta-manifest = { workspace = true }
 modrinth-content-management = { workspace = true }
 modrinth-sandbox = { workspace = true }
@@ -94,7 +95,6 @@ sqlx = { workspace = true, features = [
   "uuid",
 ] }
 sysinfo = { workspace = true, features = ["disk", "system"] }
-tar = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = [
@@ -130,7 +130,6 @@ rustix = { workspace = true, features = ["fs"] }
 
 [target."cfg(windows)".dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
-winreg = { workspace = true }
 
 [features]
 # `sharing::backend::fake` and `install::stub`, for the App's and Core's tests.

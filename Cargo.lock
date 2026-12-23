@@ -2410,6 +2410,7 @@ dependencies = [
  "infer 0.22.0",
  "itertools 0.15.0",
  "json5",
+ "mcrun",
  "minecraft-meta-manifest",
  "modrinth-content-management",
  "modrinth-sandbox",
@@ -2443,7 +2444,6 @@ dependencies = [
  "shlex",
  "sqlx",
  "sysinfo",
- "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2454,7 +2454,6 @@ dependencies = [
  "uuid 1.28.0",
  "whoami",
  "windows 0.61.3",
- "winreg",
  "zip",
 ]
 
