@@ -515,7 +515,7 @@ mod tests {
         let (_dir, servers) = servers().await;
         let server = servers.create("A").await.unwrap().id;
         let run = crashed(&servers.db, &server, now()).await;
-        let hold = servers.hold_for_backup(&server).unwrap();
+        let hold = servers.hold_for_core(&server).unwrap();
         servers
             .after_crash(&server, &run, servers.generation(&server))
             .await;
