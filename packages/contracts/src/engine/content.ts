@@ -304,6 +304,30 @@ export class NoCompatibleVersion extends Schema.TaggedError<NoCompatibleVersion>
 	}
 }
 
+/**
+ * A group the user sorts one kind of an instance's content into. An item is in one group at most.
+ * Its key is `project:<project id>`, or `file:<file name>` without `.disabled` for a file Modrinth
+ * does not know, so it stays in its group when it is updated or turned off. A key may name content
+ * that is gone.
+ */
+export const ContentGroup = Schema.Struct({
+	id: Schema.String,
+	projectType: ProjectType,
+	name: Schema.String,
+	itemKeys: Schema.Array(Schema.String),
+})
+export type ContentGroup = typeof ContentGroup.Type
+
+/** A content group call that changed nothing, such as an empty name. `reason` is for the user. */
+export class ContentGroupRefused extends Schema.TaggedError<ContentGroupRefused>()(
+	'ContentGroupRefused',
+	{ reason: Schema.String },
+) {
+	override get message(): string {
+		return this.reason
+	}
+}
+
 const access = [SessionEnded, Forbidden, InstanceNotFound] as const
 const host = [SessionEnded, Forbidden] as const
 /** What a call that changes an instance's content fails with when the content is not open to change. */
@@ -312,6 +336,7 @@ const change = [...access, ContentLocked] as const
 const Instance = { instanceId: Schema.String }
 /** A content file's path in the instance, such as `mods/sodium.jar`. */
 const Project = { instanceId: Schema.String, projectPath: Schema.String }
+const Group = { instanceId: Schema.String, groupId: Schema.String }
 
 export const ContentRpcs = RpcGroup.make(
 	/** The instance's content files, keyed by their path in the instance. */
@@ -503,5 +528,47 @@ export const ContentRpcs = RpcGroup.make(
 	Rpc.make('RepairContent', {
 		payload: Instance,
 		error: Schema.Union([...access, ModrinthUnavailable, NotForThisKind, FollowsNoPack]),
+	}).annotate(Remote, true),
+	/** The instance's content groups in the order they are shown, now and after each change. */
+	Rpc.make('WatchContentGroups', {
+		payload: Instance,
+		success: Schema.Array(ContentGroup),
+		error: Schema.Union([...access]),
+		stream: true,
+	}).annotate(Remote, true),
+	/** A new group, first among its kind, holding the items given. */
+	Rpc.make('CreateContentGroup', {
+		payload: {
+			...Instance,
+			projectType: ProjectType,
+			name: Schema.String,
+			itemKeys: Schema.Array(Schema.String),
+		},
+		success: ContentGroup,
+		error: Schema.Union([...access, ContentGroupRefused]),
+	}).annotate(Remote, true),
+	Rpc.make('RenameContentGroup', {
+		payload: { ...Group, name: Schema.String },
+		error: Schema.Union([...access, ContentGroupRefused]),
+	}).annotate(Remote, true),
+	/** Its items stay, in no group. */
+	Rpc.make('DeleteContentGroup', {
+		payload: Group,
+		error: Schema.Union([...access, ContentGroupRefused]),
+	}).annotate(Remote, true),
+	/** Orders the groups of one kind. `groupIds` names each of them once. */
+	Rpc.make('OrderContentGroups', {
+		payload: { ...Instance, projectType: ProjectType, groupIds: Schema.Array(Schema.String) },
+		error: Schema.Union([...access, ContentGroupRefused]),
+	}).annotate(Remote, true),
+	/** Puts the items in the group, or in none when `groupId` is null. */
+	Rpc.make('SetContentGroup', {
+		payload: {
+			...Instance,
+			projectType: ProjectType,
+			itemKeys: Schema.Array(Schema.String),
+			groupId: Schema.NullOr(Schema.String),
+		},
+		error: Schema.Union([...access, ContentGroupRefused]),
 	}).annotate(Remote, true),
 )

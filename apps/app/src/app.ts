@@ -255,6 +255,7 @@ const ShellView = Html.component({
 				ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
 				ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
 				ServerManageContent: ({ params }) => server(h, params.id, 'content'),
+				ServerManageContentFilter: ({ params }) => server(h, params.id, 'content', params.type),
 				ServerManageFiles: ({ params }) => server(h, params.id, 'files'),
 				ServerManageBackups: ({ params }) => server(h, params.id, 'backups'),
 				ServerManageAccess: ({ params }) => server(h, params.id, 'access'),
@@ -397,8 +398,11 @@ const Shell = Component.provide(ShellView, {
 })
 
 /** A server's page, keyed by the server so switching tabs keeps its state. */
-const server = <M>(h: Html.H<M>, id: string, tab: ServerTab) =>
-	ServerPage(h, { key: `server/${id}`, props: { id, tab } })
+const server = <M>(h: Html.H<M>, id: string, tab: ServerTab, projectType?: string) =>
+	ServerPage(h, {
+		key: `server/${id}`,
+		props: { id, tab, ...(projectType === undefined ? {} : { projectType }) },
+	})
 
 // One page per project and target, so switching its tabs keeps what it loaded.
 const projectPage = <M>(
