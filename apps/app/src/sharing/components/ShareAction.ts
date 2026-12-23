@@ -8,11 +8,12 @@ import { Command, UiSchema } from 'effect/ui'
 const ShareChange = Schema.TaggedUnion({
 	/** Shares the instance first when it has no share yet. */
 	Invite: { userIds: Schema.Array(Schema.String) },
-	/** `othersPending` tells the backend friends invited but not joined still keep the share. */
-	Remove: { userId: Schema.String, othersPending: Schema.Boolean },
+	Remove: { userId: Schema.String },
 	/** Shares the instance first when it has no share yet. */
 	CreateLink: {},
 	RevokeLink: { inviteId: Schema.String },
+	/** Everyone loses access; the instance stays as it is. */
+	StopSharing: {},
 	/** Leaves a share the instance is a member of; the instance keeps its files. */
 	Leave: { sharedInstanceId: Schema.String },
 })
@@ -33,11 +34,10 @@ export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAc
 		Effect.map(Engine, (engine) => ({ instanceId, change }) => {
 			const run = ShareChange.match(change, {
 				Invite: ({ userIds }) => engine.InviteSharedInstanceUsers({ instanceId, userIds }),
-				Remove: ({ userId, othersPending }) =>
+				Remove: ({ userId }) =>
 					engine.RemoveSharedInstanceUsers({
 						instanceId,
 						userIds: [userId],
-						hasPendingRecipients: othersPending,
 					}),
 				CreateLink: () =>
 					engine.CreateSharedInstanceInviteLink({
@@ -47,6 +47,7 @@ export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAc
 						replaceInviteId: null,
 					}),
 				RevokeLink: ({ inviteId }) => engine.RevokeSharedInstanceInvite({ instanceId, inviteId }),
+				StopSharing: () => engine.UnpublishSharedInstance({ instanceId }),
 				Leave: ({ sharedInstanceId }) =>
 					Effect.andThen(
 						engine.LeaveRemoteSharedInstance({ sharedInstanceId }),

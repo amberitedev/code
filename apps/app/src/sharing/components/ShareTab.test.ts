@@ -94,24 +94,37 @@ it.effect('offers to invite friends to an instance with no share', () =>
 	),
 )
 
-it.effect(
-	'an owner removes a member once they confirm, telling the backend someone invited is still pending',
-	() =>
-		scene((s) =>
-			s
-				.loaded('instance', instance('owner'))
-				.loaded('members', [ana, bo])
-				.expectMount(FocusInputOnClick({}))
-				.click(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
-				.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
-				.expectExact(
-					ShareAction.make({
-						instanceId: 'mine',
-						change: { _tag: 'Remove', userId: 'ana', othersPending: true },
-					}),
-				)
-				.resolve(ShareAction, { _tag: 'Acted' }),
-		),
+it.effect('an owner removes a member once they confirm', () =>
+	scene((s) =>
+		s
+			.loaded('instance', instance('owner'))
+			.loaded('members', [ana, bo])
+			.expectMount(FocusInputOnClick({}))
+			.click(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
+			.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
+			.expectExact(
+				ShareAction.make({
+					instanceId: 'mine',
+					change: { _tag: 'Remove', userId: 'ana' },
+				}),
+			)
+			.resolve(ShareAction, { _tag: 'Acted' }),
+	),
+)
+
+it.effect('an owner stops sharing once they confirm', () =>
+	scene((s) =>
+		s
+			.loaded('instance', instance('owner'))
+			.loaded('members', [])
+			.expectMount(FocusInputOnClick({}))
+			.click(HtmlLocator.role('button', { name: 'Stop sharing' }))
+			.childEmit(ConfirmModal, 'stop', { _tag: 'Proceed' })
+			.expectExact(
+				ShareAction.make({ instanceId: 'mine', change: { _tag: 'StopSharing' } }),
+			)
+			.resolve(ShareAction, { _tag: 'Acted' }),
+	),
 )
 
 it.effect('a member leaves once they confirm', () =>

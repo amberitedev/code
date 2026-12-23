@@ -94,7 +94,7 @@ impl Servers {
 
     /// How many owner actions the server has seen. Crash processing takes it as a run ends and
     /// queues nothing when it moved meanwhile.
-    pub(super) fn generation(&self, id: &str) -> u64 {
+    pub(crate) fn generation(&self, id: &str) -> u64 {
         self.owner_actions
             .lock()
             .expect("not poisoned")
@@ -181,7 +181,7 @@ impl Servers {
             {
                 // Under the lock starts and owner actions take.
                 let live = self.live();
-                // A backup may hold the server meanwhile; the restart waits for it.
+                // Core may hold the server meanwhile, such as for a backup; the restart waits.
                 let started = live
                     .get(id)
                     .is_some_and(|live| live.phase != Phase::Installing);

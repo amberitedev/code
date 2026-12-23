@@ -181,7 +181,6 @@ async fn a_member_cannot_manage_the_share() {
     let remove = RemoveSharedInstanceUsers {
         instance_id: "mine".into(),
         user_ids: vec![],
-        has_pending_recipients: false,
     };
     assert_eq!(failed(client.call(remove).await), "NotShareOwner");
     let revoke = RevokeSharedInstanceInvite {
@@ -551,6 +550,37 @@ async fn a_member_plays_and_leaves_a_share_that_is_gone() {
     client.call(leave()).await.unwrap();
     client.call(leave()).await.unwrap();
     assert_eq!(failed(client.call(leave()).await), "BackendRefused");
+}
+
+rsfx::rpc::rpc_group!(struct Members { RemoveInstanceUsers, ListInstanceUsers, DeleteSharedInstance });
+
+/// The member list leaves out the servers that follow the share, so an empty one never means the
+/// share has no use.
+#[tokio::test]
+async fn removing_the_last_friend_keeps_the_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.succeed::<ListInstanceUsers>(
+        serde_json::json!({ "users": [], "tokens": 0 }),
+    );
+    let server = fake
+        .server::<Members>()
+        .handle(fake.handler::<RemoveInstanceUsers>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .handle(fake.handler::<DeleteSharedInstance>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    attach(&engine, SharedInstanceRole::Owner).await;
+
+    let remove = RemoveSharedInstanceUsers {
+        instance_id: "mine".into(),
+        user_ids: vec!["ana".into()],
+    };
+    client.call(remove).await.unwrap();
+    assert_eq!(fake.tags(), ["RemoveInstanceUsers", "ListInstanceUsers"]);
+    assert!(shared(&engine).await.is_some());
 }
 
 /// What `mine` is attached to.

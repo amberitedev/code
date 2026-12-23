@@ -598,7 +598,7 @@ impl Servers {
         let server = loop {
             // A server that exited during a hot backup, such as a crash restart, starts once the
             // copy is done. A copy ends within the shim's ten-minute hold. A crash restart also
-            // waits for a backup that holds the server stopped.
+            // waits for what Core holds the server stopped for.
             self.until(|servers| {
                 !servers.is_copying(id)
                     && (crashed.is_none()
@@ -609,6 +609,9 @@ impl Servers {
                 .await?
                 .ok_or_else(|| ServerError::NotFound(id.into()))?;
             if self.engine_installing(id) {
+                if crashed.is_some() {
+                    self.retries().remove(id);
+                }
                 return Err(ServerError::Installing);
             }
             let mut live = self.live();
@@ -1101,8 +1104,9 @@ impl Servers {
         self.hold_locked(live, id)
     }
 
-    /// As [`hold`](Self::hold), for a backup, which only reads: a crash restart waits for it.
-    pub fn hold_for_backup(
+    /// As [`hold`](Self::hold), for what Core does by itself, such as a backup or a pack update
+    /// that waited: a crash restart waits for it.
+    pub fn hold_for_core(
         self: &Arc<Self>,
         id: &str,
     ) -> Result<Hold, ServerError> {

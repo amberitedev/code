@@ -327,7 +327,6 @@ export const SharingRpcs = RpcGroup.make(
 		payload: {
 			...Instance,
 			userIds: Schema.Array(Schema.String),
-			hasPendingRecipients: Schema.Boolean,
 		},
 		success: SharedInstanceUsers,
 		error: Schema.Union([...access, ...remote, NotShareOwner]),

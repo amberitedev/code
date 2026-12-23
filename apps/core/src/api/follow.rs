@@ -162,7 +162,7 @@ async fn take_up(state: &Arc<CoreState>) {
 /// Apply the version waiting for server `id`, when one waits and the server is stopped. Another
 /// change to its content is waited for, so it never costs the version.
 pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
-    // Read before the hold, which would cancel the restart of a server that crashed.
+    // Read before the hold, so a stop with nothing waiting does not show as an install.
     let waits: sqlx::Result<bool> = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM follows WHERE server_id = ? AND pending)",
     )
@@ -173,7 +173,7 @@ pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
         return;
     }
     let hold = loop {
-        match state.servers.hold(&id) {
+        match state.servers.hold_for_core(&id) {
             Ok(hold) => break hold,
             Err(ServerError::Installing) => {
                 state

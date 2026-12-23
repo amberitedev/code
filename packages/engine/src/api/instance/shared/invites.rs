@@ -172,7 +172,6 @@ pub async fn remove_shared_instance_users(
     state: &Engine,
     instance_id: &str,
     user_ids: Vec<String>,
-    has_pending_recipients: bool,
 ) -> crate::Result<SharedInstanceUsers> {
     state
         .instance_locks
@@ -190,23 +189,6 @@ pub async fn remove_shared_instance_users(
 
             let remaining_users =
                 get_remote_users(&attachment.id, state).await?;
-            if !has_shared_instance_recipients(
-                &remaining_users,
-                &attachment,
-                has_pending_recipients,
-                state,
-            )
-            .await?
-            {
-                delete_remote_instance(&attachment.id, state).await?;
-                crate::state::clear_shared_instance(instance_id, &state.pool)
-                    .await?;
-                crate::changes::instance(state, instance_id);
-                crate::changes::share(state, instance_id);
-
-                return Ok(SharedInstanceUsers::empty());
-            }
-
             crate::changes::instance(state, instance_id);
             crate::changes::share(state, instance_id);
 

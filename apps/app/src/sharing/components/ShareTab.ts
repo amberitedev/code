@@ -15,6 +15,7 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
+import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
@@ -74,6 +75,12 @@ const messages = defineMessages({
 	},
 	pushUpdate: { id: 'sharing.tab.push-update', defaultMessage: 'Push update' },
 	inviteFriendsTable: { id: 'app.instance.share.invite-friends', defaultMessage: 'Invite friends' },
+	stopSharing: { id: 'sharing.tab.stop-sharing', defaultMessage: 'Stop sharing' },
+	stopSharingDescription: {
+		id: 'sharing.tab.stop-sharing-description',
+		defaultMessage:
+			'Everyone you shared this instance with loses access to its updates. Your instance stays as it is.',
+	},
 	leave: { id: 'sharing.tab.leave', defaultMessage: 'Leave' },
 	leaveTitle: { id: 'sharing.tab.leave-title', defaultMessage: 'Leave shared instance' },
 	leaveDescription: {
@@ -84,7 +91,7 @@ const messages = defineMessages({
 	failed: { id: 'sharing.tab.failed', defaultMessage: 'Could not change the shared instance' },
 })
 
-const Modal = Schema.Literals(['invite', 'publish', 'update', 'leave', 'signIn'])
+const Modal = Schema.Literals(['invite', 'publish', 'update', 'stop', 'leave', 'signIn'])
 
 /** What the members table shows: its search, sort and invite-method filter. */
 const MembersView = Schema.Struct({
@@ -98,13 +105,13 @@ const MembersView = Schema.Struct({
 const Removing = Schema.Struct({
 	userId: Schema.String,
 	username: Schema.String,
-	othersPending: Schema.Boolean,
 })
 
 const Message = UiSchema.TaggedEnum({
 	Opened: { modal: Modal },
 	ClosedModal: {},
 	ChangedMembersView: { view: MembersView },
+	ConfirmedStop: {},
 	ConfirmedLeave: { sharedInstanceId: Schema.String },
 	ClickedRemove: { member: Removing },
 	ConfirmedRemove: {},
@@ -115,7 +122,7 @@ const Message = UiSchema.TaggedEnum({
 
 /**
  * An instance's Share tab: who its share reaches and the owner's invite links, with pushing,
- * inviting and stopping for its owner, and updating and leaving for a member.
+ * inviting and stopping for its owner, leaving for a member, and updating for both.
  */
 export const ShareTabNoDeps = Html.component({
 	name: 'ShareTab',
@@ -138,6 +145,8 @@ export const ShareTabNoDeps = Html.component({
 		Opened: ($, { modal }) => $.evolve({ modal }),
 		ClosedModal: ($) => $.evolve({ modal: null, removing: null }),
 		ChangedMembersView: ($, { view }) => $.evolve({ membersView: view }),
+		ConfirmedStop: ($) =>
+			$.run(ShareAction.make({ instanceId: $.props.instanceId, change: { _tag: 'StopSharing' } })),
 		ConfirmedLeave: ($, { sharedInstanceId }) =>
 			$.run(
 				ShareAction.make({
@@ -149,11 +158,11 @@ export const ShareTabNoDeps = Html.component({
 		ConfirmedRemove: ($) => {
 			const removing = $.model.removing
 			if (removing === null) return $.model
-			const { userId, othersPending } = removing
+			const { userId } = removing
 			return $.evolve({ removing: null }).run(
 				ShareAction.make({
 					instanceId: $.props.instanceId,
-					change: { _tag: 'Remove', userId, othersPending },
+					change: { _tag: 'Remove', userId },
 				}),
 			)
 		},
@@ -208,6 +217,22 @@ export const ShareTabNoDeps = Html.component({
 				key: 'signIn',
 				props: { open: model.modal === 'signIn' },
 				onEmit: { Hide: () => Message.ClosedModal(), SignedIn: () => Message.ClosedModal() },
+			}),
+			ConfirmModal(h, {
+				key: 'stop',
+				props: {
+					open: model.modal === 'stop',
+					title: t(messages.stopSharing),
+					description: t(messages.stopSharingDescription),
+					proceedIcon: UnlinkIcon,
+					proceedLabel: t(messages.stopSharing),
+					markdown: false,
+				},
+				onEmit: {
+					Proceed: () => Message.ConfirmedStop(),
+					Hide: () => Message.ClosedModal(),
+					AfterHide: () => undefined,
+				},
 			}),
 			ConfirmModal(h, {
 				key: 'remove',
@@ -312,27 +337,28 @@ export const ShareTabNoDeps = Html.component({
 							member: {
 								userId: row.id,
 								username: row.username,
-								othersPending: value.some(
-									(other) => other.id !== row.id && other.joinedAt === null,
-								),
 							},
 						}),
 				}),
 		})
 
 		return h.div.class('flex flex-col gap-4').children(
-			!owner &&
-				h.div.class('flex flex-wrap items-center gap-2').children(
+			h.div.class('flex flex-wrap items-center justify-end gap-2').children(
+				!owner &&
 					h.span.class('min-w-0 flex-1 text-sm text-secondary').children(t(messages.member)),
-					Button(h, { disabled: busy })
-						.on('click', Message.Opened({ modal: 'leave' }))
-						.children(LogOutIcon(h), t(messages.leave)),
-					UpdateButton(h, {
-						key: 'update',
-						props: { instanceId: instance.id },
-						onEmit: { Clicked: () => Message.Opened({ modal: 'update' }) },
-					}),
-				),
+				owner
+					? Button(h, { disabled: busy })
+							.on('click', Message.Opened({ modal: 'stop' }))
+							.children(UnlinkIcon(h), t(messages.stopSharing))
+					: Button(h, { disabled: busy })
+							.on('click', Message.Opened({ modal: 'leave' }))
+							.children(LogOutIcon(h), t(messages.leave)),
+				UpdateButton(h, {
+					key: 'update',
+					props: { instanceId: instance.id },
+					onEmit: { Clicked: () => Message.Opened({ modal: 'update' }) },
+				}),
+			),
 			members,
 			owner &&
 				h.div

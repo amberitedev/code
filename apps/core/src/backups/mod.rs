@@ -548,7 +548,7 @@ impl Backups {
             // until it is done.
             Some(Phase::Installing) => (false, None),
             None => {
-                let hold = self.servers.hold_for_backup(server_id).map_err(
+                let hold = self.servers.hold_for_core(server_id).map_err(
                     |error| match error {
                         ServerError::AlreadyRunning => Error::Conflict(
                             "The server started; back it up again.".into(),
