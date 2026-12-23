@@ -361,7 +361,10 @@ impl Package {
         let mut archive = Vec::new();
         let mut part = vec![0; 256 * 1024];
         loop {
-            let length = body.read(&mut part)?;
+            // Not `Error::Io`, which would look like a problem with the disk.
+            let length = body
+                .read(&mut part)
+                .map_err(|error| Error::Download(error.to_string()))?;
             if length == 0 {
                 break;
             }
@@ -390,4 +393,31 @@ fn unpack(archive: &[u8], folder: &Path) -> std::io::Result<()> {
 #[cfg(unix)]
 fn unpack(archive: &[u8], folder: &Path) -> std::io::Result<()> {
     tar::Archive::new(flate2::read::GzDecoder::new(archive)).unpack(folder)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{io::Write, net::TcpListener};
+
+    use super::*;
+
+    #[test]
+    fn a_dropped_connection_is_a_failed_download() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let package = Package {
+            download_url: format!("http://{}", server.local_addr().unwrap()),
+            java_version: Vec::new(),
+            sha256_hash: String::new(),
+            size: 100,
+        };
+        thread::spawn(move || {
+            let (mut connection, _) = server.accept().unwrap();
+            let _ = connection.read(&mut [0; 4096]);
+            let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf";
+            connection.write_all(answer).unwrap();
+        });
+        let web = Agent::config_builder().proxy(None).build().into();
+        let error = package.download(&web, &mut |_, _| ()).unwrap_err();
+        assert!(matches!(error, Error::Download(_)), "{error:?}");
+    }
 }

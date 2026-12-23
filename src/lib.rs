@@ -34,6 +34,7 @@ pub enum Error {
     NotJava { path: PathBuf, reason: String },
     #[error("there is no Java {0} to download for this computer")]
     NoJava(u32),
+    /// The connection or the website failed, so another try may work.
     #[error("could not download Java: {0}")]
     Download(String),
     #[error(transparent)]
