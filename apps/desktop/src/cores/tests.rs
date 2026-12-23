@@ -3,11 +3,12 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use http_body_util::Full;
+use futures::StreamExt as _;
+use http_body_util::{BodyExt, Empty, StreamBody, combinators::BoxBody};
 use hyper::{
     HeaderMap, Request, Response, StatusCode,
-    body::Incoming,
-    header::{AUTHORIZATION, CONNECTION, UPGRADE},
+    body::{Frame, Incoming},
+    header::{AUTHORIZATION, CONNECTION, CONTENT_DISPOSITION, UPGRADE},
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
@@ -27,7 +28,7 @@ type Seen = (String, HeaderMap);
 /// A Core on a random port that reports every request it gets, refusing every connection after
 /// the first `connections`, as a Core on another network does once the backend's introduction
 /// has run out. `/rpc` switches protocols and echoes what it is sent, unless it carries
-/// [`ENDED`], a session that ended. Returns its address, fingerprint, and the reports.
+/// [`ENDED`], a session that ended. A download breaks off after its first bytes. Returns its address, fingerprint, and the reports.
 async fn core_admitting(
     connections: usize,
 ) -> (String, String, mpsc::UnboundedReceiver<Seen>) {
@@ -61,6 +62,10 @@ async fn core_admitting(
     (address, fingerprint, reports)
 }
 
+fn empty() -> BoxBody<Bytes, std::io::Error> {
+    Empty::new().map_err(|never| match never {}).boxed()
+}
+
 /// One HTTP connection of a stand-in Core.
 async fn serve(stream: connect::Stream, seen: mpsc::UnboundedSender<Seen>) {
     let service = service_fn(move |mut request: Request<Incoming>| {
@@ -75,7 +80,21 @@ async fn serve(stream: connect::Stream, seen: mpsc::UnboundedSender<Seen>) {
             {
                 return Ok(Response::builder()
                     .status(StatusCode::UNAUTHORIZED)
-                    .body(Full::<Bytes>::default())
+                    .body(empty())
+                    .unwrap());
+            }
+            if request.uri().path().starts_with("/files/") {
+                let first = Ok(Frame::data(Bytes::from_static(b"half")));
+                let broken = futures::stream::iter([first]).chain(
+                    futures::stream::once(async {
+                        // hyper sends what it has only once the body makes it wait.
+                        tokio::task::yield_now().await;
+                        Err(std::io::Error::other("the Core went away"))
+                    }),
+                );
+                return Ok(Response::builder()
+                    .header(CONTENT_DISPOSITION, "attachment")
+                    .body(BodyExt::boxed(StreamBody::new(broken)))
                     .unwrap());
             }
             let upgraded = hyper::upgrade::on(&mut request);
@@ -90,7 +109,7 @@ async fn serve(stream: connect::Stream, seen: mpsc::UnboundedSender<Seen>) {
                     .status(StatusCode::SWITCHING_PROTOCOLS)
                     .header(CONNECTION, "upgrade")
                     .header(UPGRADE, shared::RPC_PROTOCOL)
-                    .body(Full::<Bytes>::default())
+                    .body(empty())
                     .unwrap(),
             )
         }
@@ -180,4 +199,37 @@ async fn connecting_again_reuses_the_tunnel() {
         assert_eq!(route.reached, Some(Reached::Local));
     }
     assert_eq!(cores.tunnels.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_download_that_breaks_off_keeps_the_file_it_would_replace() {
+    let (address, fingerprint, _reports) = core_admitting(1).await;
+    let cores = Cores::new();
+    connect_to(&cores, &address, &fingerprint, Some("core-session")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("world.zip");
+    std::fs::write(&path, "an earlier download").unwrap();
+
+    let result = cores
+        .download(DownloadCoreFile {
+            core_id: address,
+            account: "account".into(),
+            file: CoreFile::World {
+                server_id: "server".into(),
+            },
+            path: path.to_string_lossy().into_owned(),
+        })
+        .await;
+    assert!(
+        matches!(
+            result,
+            Err(Failure::Fail(DownloadCoreFileError::CoreUnanswered(_)))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "an earlier download"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

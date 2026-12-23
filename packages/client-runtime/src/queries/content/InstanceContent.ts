@@ -20,7 +20,7 @@ import { Query } from 'effect/ui'
 
 import { Cores } from '../../core.ts'
 import { Engine } from '../../engine.ts'
-import { engineAt, Where } from '../../instances.ts'
+import { engineAt, feedKeys, Where } from '../../instances.ts'
 
 /** What reading an instance's content can fail with. */
 export const ContentReadError = Schema.Union([
@@ -39,7 +39,12 @@ const At = { where: Where, instanceId: Schema.String }
  */
 export class InstanceContent extends Query.StreamService<InstanceContent>()(
 	'content/InstanceContent',
-	{ args: At, success: Schema.Array(ContentRow), error: ContentReadError },
+	{
+		args: At,
+		reactivityKeys: ({ where }) => feedKeys(where),
+		success: Schema.Array(ContentRow),
+		error: ContentReadError,
+	},
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -62,6 +67,7 @@ export const LinkedModpackTag = Query.Tag('content/linked-modpack')
  */
 export class LinkedModpack extends Query.StreamService<LinkedModpack>()('content/LinkedModpack', {
 	args: At,
+	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Schema.NullOr(LinkedModpackInfo),
 	error: Schema.Union([...ContentReadError.members, ProjectNotFound, ModrinthUnavailable]),
 }) {
@@ -113,6 +119,7 @@ export class LinkedModpackContent extends Query.Service<LinkedModpackContent>()(
 /** One instance, again after each change; it fails once the instance is gone. */
 export class InstanceInfo extends Query.StreamService<InstanceInfo>()('content/InstanceInfo', {
 	args: At,
+	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Instance,
 	error: ContentReadError,
 }) {

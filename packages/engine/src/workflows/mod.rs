@@ -15,8 +15,8 @@ mod install_existing_instance;
 mod install_pack_to_existing_instance;
 mod new_instance;
 mod runs;
-#[cfg(test)]
-pub(crate) mod stub;
+#[cfg(any(test, feature = "testing"))]
+pub mod stub;
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -32,8 +32,8 @@ use rsfx::workflow::{
 use tokio::sync::watch;
 
 pub use self::host::{
-    apply_followed_share, idle, install_existing_instance, install_pack_file,
-    installing, settled,
+    Unfinished, apply_followed_share, applying_share, cancel, idle,
+    install_existing_instance, install_pack_file, installing, resumed, settled,
 };
 pub(crate) use self::runs::{RunProgress, Runs};
 use crate::Engine;
@@ -112,7 +112,8 @@ impl Workflows {
     }
 
     /// Lists a new run before it is called, so a cancel right after finds it. A run that makes
-    /// its instance must take a free id: cancelling the run deletes the instance.
+    /// its instance must take a free id: cancelling the run deletes the instance. No run starts
+    /// while an earlier one on its instance failed and waits.
     pub(crate) async fn begin<K: Kind>(
         &self,
         engine: &Engine,
@@ -133,6 +134,9 @@ impl Workflows {
                 ))
                 .into());
             }
+        }
+        if !started && self.runs.paused(payload.instance_id()) {
+            return Err(crate::ErrorKind::InstallPaused.into());
         }
         self.runs.begin(payload.row(&execution_id));
         Ok(())
@@ -198,6 +202,13 @@ async fn register<K: Kind>(engine: &Arc<Engine>) {
                         let runs = engine.workflows.runs.clone();
                         runs.begin(payload.row(&execution_id));
                         let steps = Steps { runs, execution_id };
+                        steps
+                            .step(backup::refuse_other(
+                                &engine,
+                                &instance_id,
+                                workflow.execution_id(),
+                            ))
+                            .await?;
                         // Boxed, as install stages are: their futures outgrow a test thread's stack.
                         Box::pin(payload.run(
                             Arc::clone(&engine),

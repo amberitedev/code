@@ -114,7 +114,7 @@ export const NewModal = Html.component({
 	slots: ['title', 'headerActions', 'body', 'actions'],
 	reads: {
 		intl: I18n,
-		behavior: { owner: ModalBehavior, optional: true },
+		behavior: { provider: ModalBehavior, optional: true },
 	},
 }).make({
 	init: () => null,

@@ -8,6 +8,7 @@ export {
 	ensureProgram,
 	type ProgramBuild,
 	programKey,
+	inputContents,
 	programsArtifact,
 	programsBuild,
 } from './programs.ts'

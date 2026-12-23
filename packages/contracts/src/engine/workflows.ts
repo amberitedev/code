@@ -47,6 +47,19 @@ export class InstanceRunning extends Schema.TaggedError<InstanceRunning>()('Inst
 	}
 }
 
+/**
+ * An earlier run on the instance failed and waits, so another was not started: retrying or
+ * cancelling the earlier one puts its backup back, over what the other changed.
+ */
+export class EarlierInstallFailed extends Schema.TaggedError<EarlierInstallFailed>()(
+	'EarlierInstallFailed',
+	{ instanceId: Schema.String },
+) {
+	override get message(): string {
+		return 'An earlier install of this instance failed. Retry or cancel it first.'
+	}
+}
+
 /** The caller may use the whole engine, as its owner does. */
 export class HostAccess extends RpcMiddleware.Service<HostAccess>()('amberite/engine/HostAccess', {
 	error: Schema.Union([SessionEnded, Forbidden]),
@@ -258,10 +271,10 @@ export const BulkUpdateContent = install(
 
 /**
  * A workflow's call and its `Discard`, as `WorkflowProxy` makes them, also failing with
- * `InstanceRunning`: a run on an instance that exists is refused before it starts while the
- * instance's game is open.
+ * `InstanceRunning` and `EarlierInstallFailed`: a run on an instance that exists is refused before
+ * it starts while the instance's game is open or an earlier run on it failed and waits.
  */
-const refusedWhileRunning = <
+const refusedWhileBusy = <
 	Tag extends string,
 	Payload extends Workflow.AnyStructSchema,
 	Success extends Schema.Top,
@@ -273,12 +286,12 @@ const refusedWhileRunning = <
 		Rpc.make(workflow._tag, {
 			payload: workflow.payloadSchema,
 			success: workflow.successSchema,
-			error: Schema.Union([workflow.errorSchema, InstanceRunning]),
+			error: Schema.Union([workflow.errorSchema, InstanceRunning, EarlierInstallFailed]),
 		}).annotateMerge(workflow.annotations),
 		Rpc.make(`${workflow._tag}Discard`, {
 			payload: workflow.payloadSchema,
 			success: Schema.String,
-			error: InstanceRunning,
+			error: Schema.Union([InstanceRunning, EarlierInstallFailed]),
 		}).annotateMerge(workflow.annotations),
 	] as const
 
@@ -326,10 +339,10 @@ export const InstallWorkflowRpcs = WorkflowProxy.toRpcGroup([
 		'BulkUpdateContentResume',
 	)
 	.add(
-		...refusedWhileRunning(InstallExistingInstance),
-		...refusedWhileRunning(InstallPackToExistingInstance),
-		...refusedWhileRunning(ApplyShare),
-		...refusedWhileRunning(BulkUpdateContent),
+		...refusedWhileBusy(InstallExistingInstance),
+		...refusedWhileBusy(InstallPackToExistingInstance),
+		...refusedWhileBusy(ApplyShare),
+		...refusedWhileBusy(BulkUpdateContent),
 		remoteResume(InstallExistingInstance),
 		remoteResume(InstallPackToExistingInstance),
 		remoteResume(ApplyShare),

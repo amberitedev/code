@@ -112,7 +112,9 @@ fn parse_link(link: &str) -> Option<OpenRequest> {
     let (path, query) = link.split_once('?').unwrap_or((link, ""));
     let (kind, rest) = path.split_once('/')?;
     let rest = urlencoding::decode(rest).ok()?.into_owned();
-    if rest.is_empty() {
+    // Each id becomes part of a route, and Effect's router throws on these.
+    let no_id = |id: &str| matches!(id, "" | "." | "..");
+    if no_id(&rest) {
         return None;
     }
     Some(match kind {
@@ -135,7 +137,7 @@ fn parse_link(link: &str) -> Option<OpenRequest> {
         "hosting" => {
             let (server_id, world_id) = rest.split_once('/')?;
             let world_id = uuid::Uuid::parse_str(world_id).ok()?;
-            if server_id.is_empty() {
+            if no_id(server_id) {
                 return None;
             }
             OpenRequest::PlayHostingServer {
@@ -145,6 +147,9 @@ fn parse_link(link: &str) -> Option<OpenRequest> {
         }
         "launch" => {
             let instance_id = rest.strip_prefix("instance/")?.to_owned();
+            if no_id(&instance_id) {
+                return None;
+            }
             let mut server = None;
             let mut singleplayer_world = None;
             for (key, value) in form_urlencoded::parse(query.as_bytes()) {
@@ -207,6 +212,12 @@ mod tests {
                 }),
             ),
             ("amberite://approve/not;a;code", None),
+            ("modrinth://share/..", None),
+            ("modrinth://launch/instance/?server=play.example.com", None),
+            (
+                "modrinth://hosting/../0e2ff1f5-7a5b-4b43-9d5c-3f0c3d1b8a11",
+                None,
+            ),
             (
                 "modrinth://launch/instance/one?server=play.example.com",
                 Some(OpenRequest::LaunchInstance {

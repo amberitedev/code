@@ -17,7 +17,7 @@ import * as Stream from 'effect/Stream'
 
 import { runAll, summarize } from './check-steps.ts'
 import { sameCode } from './rust-source.ts'
-import { importedPackages, submodules } from '@amberite/prewarm'
+import { importedPackages, inputContents, submodules } from '@amberite/prewarm'
 
 const root = git(['rev-parse', '--show-toplevel'])
 const base = git(['merge-base', 'HEAD', process.argv[2] ?? 'origin/main'])
@@ -307,19 +307,8 @@ function shareBuildInfo(file: string, direction: 'in' | 'out'): void {
  */
 function checkoutHash(): string {
 	const hash = NodeCrypto.createHash('sha256')
-	hash.update(git(['ls-files', '-s', '-z'])).update('\0')
-	const dirty = [...new Set(git(['ls-files', '-m', '-o', '--exclude-standard', '-z']).split('\0'))]
-		.filter(Boolean)
-		.sort()
-	const present = dirty.filter((file) => NodeFS.existsSync(NodePath.join(root, file)))
-	const blobs = new Map(
-		present.length > 0
-			? git(['hash-object', '--stdin-paths'], present.join('\n'))
-					.split('\n')
-					.map((blob, index) => [present[index]!, blob.trim()] as const)
-			: [],
-	)
-	for (const file of dirty) hash.update(`${file}\0${blobs.get(file) ?? 'deleted'}\0`)
+	for (const [file, blob] of inputContents(root, { inputs: ['.'] }))
+		hash.update(`${file}\0${blob}\0`)
 	const installed = NodePath.join(root, 'node_modules', '.pnpm', 'lock.yaml')
 	hash.update(NodeFS.existsSync(installed) ? NodeFS.readFileSync(installed) : 'none').update('\0')
 	hash.update(JSON.stringify(Object.entries(process.env).sort(([a], [b]) => (a < b ? -1 : 1))))

@@ -6,7 +6,7 @@ import { Query } from 'effect/ui'
 
 import type { Cores } from '../../core.ts'
 import type { Engine } from '../../engine.ts'
-import { engineAt, Where } from '../../instances.ts'
+import { engineAt, feedKeys, Where } from '../../instances.ts'
 import { ContentReadError } from './InstanceContent.ts'
 
 /** The groups an instance's content is sorted into, in the order they are shown, live. */
@@ -14,6 +14,7 @@ export class ContentGroups extends Query.StreamService<ContentGroups>()('content
 	args: { where: Where, instanceId: Schema.String },
 	success: Schema.Array(ContentGroup),
 	error: ContentReadError,
+	reactivityKeys: ({ where }) => feedKeys(where),
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(

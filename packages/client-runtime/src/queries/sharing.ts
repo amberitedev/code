@@ -27,7 +27,7 @@ import { Query } from 'effect/ui'
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
 import { Engine } from '../engine.ts'
-import { Where } from '../instances.ts'
+import { feedKeys, Where } from '../instances.ts'
 import { Session } from '../session.ts'
 
 /** A share the account can install, and whether it owns it. */
@@ -375,6 +375,7 @@ export class ShareUpdatePreview extends Query.StreamService<ShareUpdatePreview>(
  */
 export class ShareHistory extends Query.StreamService<ShareHistory>()('sharing/ShareHistory', {
 	args: { where: Where, instanceId: Schema.String },
+	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Schema.Array(SharedInstanceHistoryEntry),
 	error: EngineError,
 }) {

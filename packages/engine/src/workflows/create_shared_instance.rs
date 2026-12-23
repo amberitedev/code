@@ -123,7 +123,7 @@ async fn install(
     engine
         .installs
         .run(async {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             if let Some(step) = super::stub::next(instance_id) {
                 return step.run().await;
             }

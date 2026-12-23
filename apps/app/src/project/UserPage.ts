@@ -724,9 +724,12 @@ export const UserPage = Html.component({
 											key: 'tabs',
 											props: {
 												links,
-												route: AppRoute.UserProjects.href({
-													params: { user: h.props.user, projectType: h.props.projectType ?? '' },
-												}),
+												route:
+													h.props.projectType === undefined
+														? AppRoute.User.href({ params: { user: h.props.user } })
+														: AppRoute.UserProjects.href({
+																params: { user: h.props.user, projectType: h.props.projectType },
+															}),
 												replace: true,
 												pageNav: true,
 											},

@@ -95,7 +95,7 @@ async fn install(
         .run(async {
             let id = &payload.instance_id;
             crate::install::runner::lock_instance(id, engine).await?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             if let Some(step) = super::stub::next(id) {
                 return step.run().await;
             }

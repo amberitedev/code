@@ -4,7 +4,7 @@ import { Html } from 'effect/ui/html'
 
 const ModalBehaviorValue = Schema.Struct({ noblur: Schema.Boolean })
 
-/** What modals read: `reads: { behavior: { owner: ModalBehavior, optional: true } }`. */
+/** What modals read: `reads: { behavior: { provider: ModalBehavior, optional: true } }`. */
 export const ModalBehavior = Component.sharedKey({
 	name: 'ModalBehavior',
 	schema: ModalBehaviorValue,

@@ -1,6 +1,7 @@
 //! Installs a host starts itself, as a Core does for its servers, and waits for.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use rsfx::Exit;
 use rsfx::workflow::WorkflowResult;
@@ -11,8 +12,12 @@ use crate::Engine;
 
 rsfx::import!({
     ApplyShare, InstallExistingInstance, InstallFailed,
-    InstallPackToExistingInstance, PackLocation, ShareVersion, WorkflowStatus
+    InstallPackToExistingInstance, PackLocation, ShareVersion, WorkflowName,
+    WorkflowStatus
 } from "@amberite/contracts/engine");
+
+/// How long [`cancel`] waits: a cleanup gives up on its own well before.
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Installs Minecraft for an existing instance, or reinstalls it with `force`. Answers the run's
 /// execution id.
@@ -95,12 +100,29 @@ pub async fn idle(engine: &Engine, instance_id: &str) {
         .await;
 }
 
-/// Waits until run `execution_id` finishes, or fails and waits for a resume or a cancel. Answers
-/// why when it did not finish.
+/// The execution id of the run applying a share to the instance, a failed one included.
+pub fn applying_share(engine: &Engine, instance_id: &str) -> Option<String> {
+    engine
+        .workflows
+        .runs
+        .find(instance_id, WorkflowName::ApplyShare)
+}
+
+/// Why a run did not finish.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Unfinished {
+    /// It failed and waits for a resume or a cancel.
+    #[error("{0}")]
+    Failed(String),
+    #[error("The install was cancelled.")]
+    Cancelled,
+}
+
+/// Waits until run `execution_id` finishes, or fails and waits for a resume or a cancel.
 pub async fn settled(
     engine: &Engine,
     execution_id: &str,
-) -> Result<(), String> {
+) -> Result<(), Unfinished> {
     let runs = &engine.workflows.runs;
     loop {
         let failed = runs
@@ -111,7 +133,7 @@ pub async fn settled(
             })
             .await;
         if let Some(error) = failed {
-            return Err(message(&error));
+            return Err(Unfinished::Failed(message(&error)));
         }
         // Every kind ends with `()` or `InstallFailed`, so any of them reads the result.
         match engine
@@ -124,11 +146,37 @@ pub async fn settled(
                 exit: Exit::Success { .. },
             }) => return Ok(()),
             Some(WorkflowResult::Complete { .. }) => {
-                return Err("The install was cancelled.".to_owned());
+                return Err(Unfinished::Cancelled);
             }
             // Not listed yet: it has not ended.
             _ => runs.until(|runs| runs.status(execution_id).map(drop)).await,
         }
+    }
+}
+
+/// Waits until failed run `execution_id` is resumed or cancelled.
+pub async fn resumed(engine: &Engine, execution_id: &str) {
+    engine
+        .workflows
+        .runs
+        .until(|runs| {
+            let status = runs.status(execution_id);
+            (!matches!(status, Some(WorkflowStatus::Failed { .. })))
+                .then_some(())
+        })
+        .await;
+}
+
+/// Cancels run `execution_id` and waits until it put back what it changed. A cleanup that keeps
+/// failing leaves the run waiting for another cancel.
+pub async fn cancel(engine: &Engine, execution_id: &str) {
+    engine.workflows.engine.interrupt_unsafe(execution_id).await;
+    let gone = engine
+        .workflows
+        .runs
+        .until(|runs| runs.status(execution_id).is_none().then_some(()));
+    if rsfx::clock::timeout(CLEANUP_TIMEOUT, gone).await.is_err() {
+        tracing::warn!(execution_id, "A cancelled install is not cleaned up");
     }
 }
 

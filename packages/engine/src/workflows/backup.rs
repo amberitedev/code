@@ -8,7 +8,6 @@ use std::sync::Arc;
 use rsfx::workflow::WorkflowInstance;
 
 use super::{Kind, Steps};
-use crate::Engine;
 use crate::install::recovery::{
     discard_instance_update_backup, instance_update_backup_dir,
     instance_update_backup_is_complete, prepare_instance_update_backup,
@@ -16,6 +15,7 @@ use crate::install::recovery::{
 };
 use crate::install::runner::lock_instance;
 use crate::state::InstanceMetadata;
+use crate::{Engine, ErrorKind};
 
 rsfx::import!({ InstallFailed } from "@amberite/contracts/engine");
 
@@ -38,6 +38,23 @@ pub(super) async fn guard<K: Kind>(
         )
         .await
         .map(drop)
+}
+
+/// Refuses run `owner` while another run on the instance still has its backup: retrying or
+/// cancelling that one restores it, over what this one would change. A run that waited for the
+/// instance's lock finds out only here that the one before it failed.
+pub(super) async fn refuse_other(
+    engine: &Engine,
+    instance_id: &str,
+    owner: &str,
+) -> crate::Result<()> {
+    for run in engine.workflows.runs.for_instance(instance_id) {
+        let staging = instance_update_backup_dir(&run, &engine.directories);
+        if run != owner && instance_update_backup_is_complete(&staging).await? {
+            return Err(ErrorKind::InstallPaused.into());
+        }
+    }
+    Ok(())
 }
 
 /// Backs up `scope`, the instance paths the change can write, never its worlds.

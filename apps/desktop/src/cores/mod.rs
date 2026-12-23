@@ -314,18 +314,20 @@ impl Cores {
                 .into(),
             )
         };
-        let mut file = tokio::fs::File::create(&path)
-            .await
-            .map_err(|error| Failure::die(format!("{error:#}")))?;
+        let broken = |error: std::io::Error| Failure::die(format!("{error:#}"));
+        // Beside the file it becomes, so a download that breaks off never replaces it. Dropped,
+        // it deletes itself.
+        let partial = tempfile::TempPath::try_from_path(format!("{path}.part"))
+            .map_err(broken)?;
+        let mut file =
+            tokio::fs::File::create(&partial).await.map_err(broken)?;
         while let Some(chunk) = body.chunk().await {
             let chunk = chunk.map_err(|error| lost(error.to_string()))?;
-            file.write_all(&chunk)
-                .await
-                .map_err(|error| Failure::die(format!("{error:#}")))?;
+            file.write_all(&chunk).await.map_err(broken)?;
         }
-        file.flush()
-            .await
-            .map_err(|error| Failure::die(format!("{error:#}")))
+        file.flush().await.map_err(broken)?;
+        drop(file);
+        partial.persist(&path).map_err(|error| broken(error.error))
     }
 
     async fn upload(

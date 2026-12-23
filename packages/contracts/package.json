@@ -28,10 +28,10 @@
 	},
 	"dependencies": {
 		"@rsfx/effect": "workspace:*",
-		"effect": "4.2.0"
+		"effect": "4.2.2"
 	},
 	"devDependencies": {
-		"@effect/vitest": "4.2.0",
+		"@effect/vitest": "4.2.2",
 		"@rsfx/codegen": "workspace:*",
 		"@types/node": "^24",
 		"typescript": "^7.0.2"
