@@ -162,7 +162,8 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
     let changed: Vec<_> = test
         .regions()
         .into_iter()
-        .filter(|file| !before.contains(file))
+        // Minecraft makes an empty file when it looks for something that was never saved.
+        .filter(|file| file.1 > 0 && !before.contains(file))
         .collect();
     assert!(changed.is_empty(), "{name}: {changed:?}");
     server.resume_saving().unwrap();
@@ -446,8 +447,12 @@ impl Test {
 impl Drop for Test {
     /// A failed test leaves no server behind.
     fn drop(&mut self) {
-        if let Ok(Some(server)) = Server::find(&self.run_folder()) {
+        if let Ok(Some(mut server)) = Server::find(&self.run_folder()) {
             let _ = server.kill();
+            let killed = Instant::now();
+            while server.is_running() && killed.elapsed() < Duration::from_secs(10) {
+                sleep(Duration::from_millis(100));
+            }
         }
     }
 }
