@@ -47,16 +47,20 @@ impl Process {
 mod platform {
     pub use super::unix::kill_tree;
 
-    /// The boot, and field 22 of `/proc/<pid>/stat`: clock ticks from that boot to the start.
+    /// The boot, and field 22 of `/proc/<pid>/stat`: clock ticks from that boot to the start. Field
+    /// 20 is the number of threads.
     pub fn started(pid: u32) -> Option<String> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         // The name in field 2 may hold spaces and parentheses; fields after it do not.
         let mut fields = stat[stat.rfind(')')? + 1..].split_whitespace();
-        // A zombie has ended, and stays listed until its parent asks about it.
-        if fields.next()? == "Z" {
+        let zombie = fields.next()? == "Z";
+        let threads = fields.nth(16)?;
+        // Stays listed until its parent asks about it. With more threads than the first, it is
+        // still ending.
+        if zombie && matches!(threads, "0" | "1") {
             return None;
         }
-        let ticks = fields.nth(18)?;
+        let ticks = fields.nth(1)?;
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
         Some(format!("{}:{ticks}", boot.trim()))
     }
