@@ -97,22 +97,22 @@ final class Remote {
     }
 
     private void serve(Socket socket) {
-        try (Socket open = socket) {
-            open.setTcpNoDelay(true);
-            open.setSoTimeout(10_000);
-            DataInputStream in = new DataInputStream(open.getInputStream());
-            OutputStream out = open.getOutputStream();
+        // A frozen server never answers a command. On a thread of their own, answers do not keep us
+        // from seeing that the other end is gone.
+        BlockingQueue<Packet> requests = new LinkedBlockingQueue<>();
+        thread("mcrun answers", () -> answerAll(requests, socket));
+        try {
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(10_000);
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            OutputStream out = socket.getOutputStream();
             Packet login = Packet.read(in, LOGIN_BYTES);
             if (login.type != LOGIN || !MessageDigest.isEqual(login.body, password)) {
                 new Packet(-1, COMMAND, new byte[0]).write(out);
                 return;
             }
             new Packet(login.id, COMMAND, new byte[0]).write(out);
-            open.setSoTimeout(0);
-            // A frozen server never answers a command. On a thread of their own, answers do not keep
-            // us from seeing that the other end is gone.
-            BlockingQueue<Packet> requests = new LinkedBlockingQueue<>();
-            thread("mcrun answers", () -> answerAll(requests, open));
+            socket.setSoTimeout(0);
             count(1);
             try {
                 while (true) {
@@ -120,14 +120,15 @@ final class Remote {
                 }
             } finally {
                 count(-1);
-                requests.add(DISCONNECTED);
             }
         } catch (IOException disconnected) {
             // The other end is gone, which is how every connection ends.
+        } finally {
+            requests.add(DISCONNECTED);
         }
     }
 
-    /** Closes the connection when it ends, so the other end never waits for an answer in vain. */
+    /** The only one to close the connection, once every request before the end has its answer. */
     private static void answerAll(BlockingQueue<Packet> requests, Socket socket) {
         try (Socket open = socket;
                 OutputStream out = open.getOutputStream()) {
@@ -163,9 +164,10 @@ final class Remote {
                 new Packet(request.id, STATE, Minecraft.state()).write(out);
                 break;
             case STOP:
-                new Packet(request.id, STOP, new byte[0]).write(out);
-                // On its own thread, because it waits while the server loads.
+                // On its own thread, because it waits while the server loads. Before the answer, which
+                // fails when the other end is gone already.
                 thread("mcrun stop", Remote::stop);
+                new Packet(request.id, STOP, new byte[0]).write(out);
                 break;
             default:
                 // Clients send a packet like this after a command to learn where its answer ends.
@@ -216,12 +218,14 @@ final class Remote {
                 Thread.sleep(100);
             }
             if (Minecraft.ready()) {
-                if (!Minecraft.stopping()) {
-                    Minecraft.run("stop");
-                }
+                Minecraft.run("stop");
                 return;
             }
         } catch (Throwable error) {
+            // Asked twice. Exiting now would get in the way of the last save.
+            if (Minecraft.stopping()) {
+                return;
+            }
             System.err.println("[mcrun] The stop command failed, exiting instead: " + error);
         }
         System.exit(0);

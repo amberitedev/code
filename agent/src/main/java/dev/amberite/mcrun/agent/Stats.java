@@ -15,6 +15,9 @@ final class Stats {
     /** Minecraft keeps how long each of its last 100 ticks took, each in the place of the oldest. */
     private static final int TICKS = 100;
 
+    /** After this long without a sample, whatever takes them waits for a frozen server. */
+    private static final long OLD_NANOS = 5_000_000_000L;
+
     /** Ticks per second are counted over this many samples, a second apart. */
     private static final int SAMPLES = 5;
 
@@ -97,7 +100,8 @@ final class Stats {
         synchronized (samples) {
             long[] first = samples.get(0);
             long[] last = samples.get(samples.size() - 1);
-            return last == first ? 0 : (last[1] - first[1]) * 1e9 / (last[0] - first[0]);
+            boolean old = System.nanoTime() - last[0] > OLD_NANOS;
+            return last == first || old ? 0 : (last[1] - first[1]) * 1e9 / (last[0] - first[0]);
         }
     }
 

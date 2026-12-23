@@ -29,8 +29,8 @@ const UTF_8: [&str; 5] = [
 ];
 
 /// How to start a server or a game. Its run folder is where mcrun keeps what it needs to find it
-/// again, and `output.log`, everything it prints. Give each its own. On Windows its path can only
-/// have letters of the language of Windows, or it is an [`Error::UnreadableFolder`].
+/// again, and `output.log`, everything it prints. Give each its own. Its path can only have
+/// letters of the computer's language, and no `=`, or it is an [`Error::UnreadableFolder`].
 pub struct Start {
     java: PathBuf,
     folder: PathBuf,
@@ -257,14 +257,14 @@ impl Server {
     /// How the last server in `run_folder` ended, no matter which program started it. `None` while
     /// it runs, and when there never was one.
     pub fn ended(run_folder: &Path) -> Result<Option<End>> {
-        if Self::find(run_folder)?.is_some() || !run_folder.join("process").exists() {
-            return Ok(None);
-        }
         let recorded = || fs::read_to_string(run_folder.join("process")).ok();
         let before = recorded();
+        if before.is_none() || Self::find(run_folder)?.is_some() {
+            return Ok(None);
+        }
         let end = End::read(run_folder)?;
         // Another program may have started it again in the middle of this.
-        Ok((before.is_some() && before == recorded()).then_some(end))
+        Ok((before == recorded()).then_some(end))
     }
 
     pub fn pid(&self) -> u32 {
