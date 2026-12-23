@@ -32,8 +32,8 @@ const systems = [...new Set(release?.files.map((file) => osNames[file.os]))].joi
 		</span>
 	) : (
 		<span class="download">
-			<a class:list={['btn', className]} href={REPOSITORY_URL}>
-				Read the source
+			<a class:list={['btn', className]} href={`${REPOSITORY_URL}/releases`}>
+				Releases on GitHub
 			</a>
 			<span class="label">Not released yet</span>
 		</span>

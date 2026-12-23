@@ -113,7 +113,7 @@ Each group is about one chat.
 - **Now, side by side:** the whitelist, the two-servers fix, the Core's first release, the App's release
   pipeline.
 - **After the Core's first release:** setting up a Core from the App.
-- **After the domain and the card:** deploying the backend, the website.
+- **After the domain and the card:** deploying the backend, the website on its domain.
 - **Last before the alpha:** the freeze, the full pass, friends.
 - **Between the alpha and the release:** playing without port forwarding, identity, translations.
 

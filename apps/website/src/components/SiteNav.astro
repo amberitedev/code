@@ -6,7 +6,8 @@ const links = [
 	{ href: '/core', text: 'Core' },
 	{ href: REPOSITORY_URL, text: 'Source' },
 ]
-const path = Astro.url.pathname.replace(/\/$/, '')
+// A build names the page's file, `/app.html`.
+const path = Astro.url.pathname.replace(/\.html$/, '')
 ---
 
 <header>

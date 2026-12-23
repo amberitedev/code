@@ -15,7 +15,7 @@ packages/engine           Rust. What the App and a Core both do to an instance
 packages/connect          Rust leaf. Direct connections to a Core
 packages/sharing-storage  Rust leaf. A Core's storage for shares
 packages/(Modrinth's)     Rust leaves such as modrinth-content-management
-packages/client-runtime   TypeScript. The Effect services the App and the website call
+packages/client-runtime   TypeScript. The Effect services the App and `apps/web` call
 packages/ui               Effect UI components. Looks only
 apps/backend              Effect on Cloudflare Workers
 apps/desktop              Rust and Tauri host
@@ -32,7 +32,7 @@ almost everything imports `shared`.
 - **TypeScript:** `shared`, then `ui` and `client-runtime`, then `app` and `web`. The `backend`
   imports only `contracts` and `shared`.
 
-- **`client-runtime` exists for the website.** The website will control servers too, so
+- **`client-runtime` exists for `apps/web`.** That website will control servers too, so
   everything both UIs need (the clients for the backend, the desktop host, Cores and Modrinth,
   sign-in, queries and the service methods behind writes) lives here, not in the App.
 - **`ui` never imports `client-runtime`.** Components take values and send messages. Logic sits at

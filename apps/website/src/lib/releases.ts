@@ -74,24 +74,22 @@ function isRelease(value: unknown): value is GithubRelease {
 }
 
 function newest(product: Product, published: GithubRelease[]): Release | null {
-	const stable = published
+	const [latest] = published
 		.filter((release) => !release.draft)
 		.flatMap((release) => {
 			const version = product.tag.exec(release.tag_name)?.[1]
-			return version ? [{ version, assets: release.assets }] : []
+			if (!version) return []
+			const files = product.files.flatMap(({ match, ...file }) => {
+				const asset = release.assets.find((asset) => match.test(asset.name))
+				return asset
+					? [{ ...file, name: asset.name, url: asset.browser_download_url, bytes: asset.size }]
+					: []
+			})
+			// A release whose files are still uploading has nothing to download yet.
+			return files.length > 0 ? [{ version, files }] : []
 		})
 		.sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))
-	const [latest] = stable
-	if (!latest) return null
-	return {
-		version: latest.version,
-		files: product.files.flatMap(({ match, ...file }) => {
-			const asset = latest.assets.find((asset) => match.test(asset.name))
-			return asset
-				? [{ ...file, name: asset.name, url: asset.browser_download_url, bytes: asset.size }]
-				: []
-		}),
-	}
+	return latest ?? null
 }
 
 async function fromGithub(): Promise<Releases> {
