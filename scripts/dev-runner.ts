@@ -1516,7 +1516,9 @@ function setupIsRunning(data: string): boolean {
 		)
 		if (!isRecord(setup) || setup.status !== 'running' || typeof setup.pid !== 'number')
 			return false
-		return processIsRunning(setup.pid)
+		// As long as setup-worktree.ts itself believes a PID.
+		const recent = Date.now() - Date.parse(String(setup.startedAt)) < 30 * 60_000
+		return recent && processIsRunning(setup.pid)
 	} catch {
 		return false
 	}

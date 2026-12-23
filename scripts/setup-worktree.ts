@@ -41,15 +41,15 @@ const last = readStatus()
 let keepRsfx = false
 if (ifNeeded) {
 	const settled = await settledSetup()
-	// Set up by hand, as the primary checkout can be.
-	if (!settled) process.exit(0)
-	if (settled.status === 'done' && settled.dependencies === dependencies()) process.exit(0)
+	const installedByHand = !settled && NodeFS.existsSync(NodePath.join(worktree, 'node_modules'))
+	if (installedByHand) process.exit(0)
+	if (settled?.status === 'done' && settled.dependencies === dependencies()) process.exit(0)
 	// Setup leaves rsfx on no branch, so one means someone is working on it.
 	keepRsfx = rsfxBranch() !== ''
 	console.log(
-		settled.status === 'done'
+		settled?.status === 'done'
 			? '[setup] this checkout has other dependencies than setup installed; installing them'
-			: '[setup] the last setup did not finish; running it again',
+			: '[setup] this checkout is not set up; doing it now',
 	)
 }
 

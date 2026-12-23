@@ -474,12 +474,15 @@ async function downloadPrograms(
 		const fetching = () =>
 			NodeFS.existsSync(staging) &&
 			NodeFS.readdirSync(staging).some((entry) => {
-				const [theirs, pid] = entry.split('.')
-				return theirs === key && Number(pid) !== process.pid && processIsRunning(Number(pid))
+				const [theirs, pid, archive] = entry.split('.')
+				return (
+					!archive && theirs === key && Number(pid) !== process.pid && processIsRunning(Number(pid))
+				)
 			})
 		// Not for longer than a download may take: Windows can give a killed runner's PID to another.
 		const giveUp = Date.now() + 6 * 60_000
-		if (fetching()) log('info', 'waiting for the App and Core another process is downloading')
+		if (!programsReady(build, key) && fetching())
+			log('info', 'waiting for the App and Core another process is downloading')
 		while (!programsReady(build, key) && fetching() && Date.now() < giveUp) {
 			if (stopped()) return false
 			await new Promise((resolve) => setTimeout(resolve, 250))
