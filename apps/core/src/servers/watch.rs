@@ -486,7 +486,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_backup_after_a_crash_keeps_the_restart() {
+    async fn a_backup_is_not_an_owner_action() {
         let (dir, servers) = servers().await;
         let server = servers.create("A").await.unwrap().id;
         let world = servers.paths().server(&server).join("world");
@@ -500,18 +500,30 @@ mod tests {
         )
         .await
         .unwrap();
+        let zip = dir.path().join("backup.zip");
+        let generation = servers.generation(&server);
+        backups.snapshot(&server, &zip, |_| {}).await.unwrap();
+        assert_eq!(
+            servers.generation(&server),
+            generation,
+            "it would cancel a crash restart"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_crash_restart_waits_for_a_backup() {
+        let (_dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
         let run = crashed(&servers.db, &server, now()).await;
+        let hold = servers.hold_for_backup(&server).unwrap();
         servers
             .after_crash(&server, &run, servers.generation(&server))
             .await;
-
-        let zip = dir.path().join("backup.zip");
-        backups.snapshot(&server, &zip, |_| {}).await.unwrap();
+        assert_eq!(servers.retries().len(), 1);
+        let (retried, ()) =
+            tokio::join!(servers.retry(&server, &run), async { drop(hold) });
         // The EULA stops the start, so it tried.
-        assert!(matches!(
-            servers.retry(&server, &run).await,
-            Some(Err(ServerError::Eula))
-        ));
+        assert!(matches!(retried, Some(Err(ServerError::Eula))));
     }
 
     #[tokio::test]

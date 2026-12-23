@@ -129,6 +129,11 @@ pub(crate) async fn prepare_instance_update_backup(
                     .instances_dir()
                     .join(&metadata.instance.path)
                     .join(crate::state::content_store::content_file_path(file));
+                // Turned off or on by hand, it is on disk under its other name only.
+                if symlink_metadata(&path).await?.is_none() {
+                    missing_file_ids.insert(file.id.clone());
+                    continue;
+                }
                 let hashes =
                     crate::state::content_store::hash_file(&path).await?;
                 copied_files.insert(file.id.clone(), hashes.sha512);
@@ -172,7 +177,9 @@ pub(crate) async fn prepare_instance_update_backup(
                                     continue;
                                 };
                                 for addon in &addons {
-                                    if !skipped.contains(addon) {
+                                    if !skipped.contains(addon)
+                                        && !paths.contains(addon)
+                                    {
                                         copy_path(
                                             &instance_path.join(addon),
                                             &backup_path.join(addon),
@@ -713,7 +720,7 @@ pub(crate) async fn reset_orphaned_install_stages(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::engine;
+    use crate::state::tests::{add_instance, engine};
 
     /// Keeps the file at `path` from being deleted until the answer drops.
     #[cfg(windows)]
@@ -741,6 +748,73 @@ mod tests {
         let read_only = std::fs::Permissions::from_mode(0o555);
         std::fs::set_permissions(&folder, read_only).unwrap();
         Held(folder)
+    }
+
+    /// The record keeps the hash the App stored, which a server never updates.
+    #[tokio::test]
+    async fn a_file_changed_on_disk_since_it_was_stored_is_restored() {
+        crate::install_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        add_instance(&engine, "local:changed", "changed").await;
+        let mods = engine.directories.instances_dir().join("changed/mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let stored = engine.content_store.store_bytes(b"stored").await.unwrap();
+        let now = Utc::now();
+        let file = InstanceFile {
+            id: "file".into(),
+            instance_id: "local:changed".into(),
+            relative_path: "mods/a.jar".into(),
+            file_name: "a.jar".into(),
+            enabled: true,
+            sha1: String::new(),
+            size: 6,
+            missing: false,
+            added_at: now,
+            modified_at: now,
+        };
+        engine
+            .pool
+            .with_transaction(async |tx| {
+                content_rows::upsert_instance_file(&file, &mut *tx).await?;
+                crate::state::content_store::set_file_storage(
+                    &mut *tx,
+                    "file",
+                    &stored.metadata.sha512,
+                    crate::state::content_store::FileStorageKind::Copy,
+                )
+                .await?;
+                Ok::<_, crate::Error>(())
+            })
+            .await
+            .unwrap();
+        let metadata =
+            crate::state::instances::commands::get_instance_metadata(
+                "local:changed",
+                &engine.pool,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        for name in ["a.jar", "a.jar.disabled"] {
+            std::fs::write(mods.join(name), "mine").unwrap();
+            let backup = prepare_instance_update_backup(
+                name,
+                &metadata,
+                Some(vec!["mods".into()]),
+                &engine,
+            )
+            .await
+            .unwrap();
+            std::fs::write(mods.join(name), "half an update").unwrap();
+            restore_instance_update(&backup, &metadata, &engine)
+                .await
+                .unwrap();
+            let restored = std::fs::read_to_string(mods.join(name)).unwrap();
+            assert_eq!(restored, "mine", "{name}");
+            std::fs::remove_file(mods.join(name)).unwrap();
+        }
     }
 
     /// Restoring what is left of it would delete the rest from the instance.
