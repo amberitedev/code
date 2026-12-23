@@ -34,7 +34,7 @@ const Message = UiSchema.TaggedEnum({
 	RequestedClose: {},
 })
 
-export const ServerSettingsModalEvents = UiSchema.TaggedEnum({
+const ServerSettingsModalEvents = UiSchema.TaggedEnum({
 	/** The user closed it, or its server is gone. The parent sets `open` false. */
 	Closed: {},
 })

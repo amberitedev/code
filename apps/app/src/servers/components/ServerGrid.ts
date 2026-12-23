@@ -4,6 +4,8 @@ import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { defineMessages } from '@amberite/ui/composables/i18n'
+import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
@@ -23,6 +25,17 @@ import { GhostBlock } from '@amberite/ui/components/base/GhostBlock'
 import { ServerListing } from './ServerListing.ts'
 import { CoreRef, CoreRemoval, RemoveCore } from '../removeCore.ts'
 import { listed } from '../servers.ts'
+
+const messages = defineMessages({
+	title: { id: 'servers.list.title', defaultMessage: 'Servers' },
+	search: {
+		id: 'servers.manage.search-placeholder',
+		defaultMessage: 'Search {count} {count, plural, one {server} other {servers}}...',
+	},
+	newServer: { id: 'servers.manage.new-server-button', defaultMessage: 'New server' },
+	yourServers: { id: 'servers.manage.your-servers-title', defaultMessage: 'Your servers' },
+	noMatches: { id: 'servers.list.no-matches', defaultMessage: 'No servers match your search.' },
+})
 
 const Message = UiSchema.TaggedEnum({
 	...CoreRemoval,
@@ -63,6 +76,7 @@ export const ServerGrid = Html.component({
 	}),
 	message: Message,
 	events: ServerGridEvents,
+	reads: { intl: I18n },
 	queries: {
 		servers: {
 			queryMany: CoreServers,
@@ -103,6 +117,7 @@ export const ServerGrid = Html.component({
 			const reveal = model.waited
 				? 'transition-opacity duration-150 motion-reduce:transition-none [@starting-style]:opacity-0'
 				: undefined
+			const t = h.reads.intl.formatMessage
 			const { reachable, servers } = h.queries
 			const { cores } = h.props
 			const gone = cores.filter((core) => reachOf(reachable, core.id) === 'notOnAccount')
@@ -120,7 +135,7 @@ export const ServerGrid = Html.component({
 			const unreachable = live > 0 && offline === live
 			const loading = servers.some(({ result }) => AsyncResult.isInitial(result))
 			const centered = 'flex min-h-[60vh] grow items-center justify-center'
-			const hasServers = !unreachable && all.length > 0
+			const listing = !unreachable && (loading ? model.waited : all.length > 0)
 			return h.div.class('flex grow flex-col').children(
 				gone.map((core) =>
 					Admonition(h, {
@@ -134,26 +149,32 @@ export const ServerGrid = Html.component({
 						],
 					}).key(`gone-${core.id}`),
 				),
-				hasServers &&
-					h.div.class('mb-4 flex w-full flex-row items-center justify-between gap-2').children(
-						h.h1.class('m-0 text-2xl font-semibold text-contrast').children('Servers'),
-						h.div.class('flex items-center gap-2').children(
-							Input(h, {
-								key: 'search',
-								value: h.props.search,
-								icon: SearchIcon,
-								size: 'medium',
-								clearable: true,
-								wrapperClass: 'w-72 !bg-transparent',
-								inputClass: '!text-sm',
-								placeholder: `Search ${all.length} ${all.length === 1 ? 'server' : 'servers'}...`,
-								onInput: (value) => Message.UpdatedSearch({ search: String(value ?? '') }),
-							}),
-							Button(h, { type: 'colored', color: 'brand', size: 'lg' })
-								.on('click', Message.ClickedNewServer())
-								.children(PlusIcon(h).attr('aria-hidden', 'true'), 'New server'),
+				listing &&
+					h.div
+						.class('mb-4 flex h-fit w-full flex-col items-center justify-between md:flex-row')
+						.children(
+							h.h1
+								.class('m-0 w-full text-2xl font-semibold text-contrast')
+								.children(t(messages.title)),
+							h.div.class('flex w-full flex-row items-center justify-end gap-2').children(
+								Input(h, {
+									key: 'search',
+									value: h.props.search,
+									icon: SearchIcon,
+									size: 'medium',
+									clearable: true,
+									disabled: loading,
+									wrapperClass:
+										'w-full md:w-72 !bg-transparent !shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
+									inputClass: '!text-sm',
+									placeholder: t(messages.search, { count: all.length }),
+									onInput: (value) => Message.UpdatedSearch({ search: String(value ?? '') }),
+								}),
+								Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+									.on('click', Message.ClickedNewServer())
+									.children(PlusIcon(h).attr('aria-hidden', 'true'), t(messages.newServer)),
+							),
 						),
-					),
 				unreachable
 					? h.div.class(centered).children(
 							EmptyState(h, {
@@ -217,11 +238,13 @@ export const ServerGrid = Html.component({
 													? "Can't reach one of your Cores. Its servers show as last seen."
 													: `Can't reach ${offline} of your Cores. Their servers show as last seen.`,
 											),
+									all.length > 0 &&
+										h.h2
+											.class('m-0 text-xl font-semibold text-primary')
+											.children(t(messages.yourServers)),
 									shown.length === 0
-										? EmptyState(h, {
-												type: 'no-search-result',
-												heading: 'No servers match your search',
-											})
+										? all.length > 0 &&
+												h.div.class('text-secondary').children(t(messages.noMatches))
 										: shown.map((each) =>
 												ServerListing(h, {
 													key: each.server.serverId,

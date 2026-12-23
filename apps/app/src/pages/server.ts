@@ -1,13 +1,17 @@
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
-import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { I18n } from '@amberite/ui/providers/i18n'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
-import { Component, Head, UiSchema } from 'effect/ui'
+import { Command, Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { FilesPlace } from '../files/FileList.ts'
-import { ServerManage, ServerTab } from '../servers/components/ServerManage.ts'
+import { serverError, ServerManage, ServerTab } from '../servers/components/ServerManage.ts'
+import { RetryCores } from '../servers/retryCores.ts'
 import { PageLayout } from '../shell/page-layout.ts'
+
+const Message = UiSchema.TaggedEnum({ ClickedRetry: {} })
 
 /** `/hosting/manage/:id` and its tabs: one server of the account's Cores. */
 export const ServerPage = Html.component({
@@ -19,24 +23,20 @@ export const ServerPage = Html.component({
 		projectType: Schema.optional(Schema.String),
 	}),
 	model: Schema.Null,
-	message: UiSchema.TaggedEnum({}),
+	message: Message,
+	reads: { intl: I18n },
 	queries: { cores: { query: AccountCores, args: () => ({}) } },
 })
 	.make({
 		init: () => null,
-		update: ($) => $.model,
+		update: { ClickedRetry: ($) => $.run(RetryCores.make({}).pipe(Command.asNoop)) },
 		head: () => [Head.title('Server')],
 		view: (h) =>
 			PageLayout(h, {
 				main: h.div.class('contents').children(
 					AsyncResult.match(h.queries.cores, {
 						onInitial: () => null,
-						onFailure: () =>
-							EmptyState(h, {
-								type: 'no-connection',
-								heading: 'Could not load your Cores',
-								description: 'Check your connection, then try again.',
-							}),
+						onFailure: () => serverError(h, h.reads.intl, true, Message.ClickedRetry()),
 						onSuccess: ({ value }) =>
 							ServerManage(h, {
 								key: 'server',
@@ -54,4 +54,4 @@ export const ServerPage = Html.component({
 				),
 			}),
 	})
-	.pipe(Component.provide(AccountCores.layer))
+	.pipe(Component.provide(Layer.mergeAll(AccountCores.layer, RetryCores.layer)))

@@ -127,6 +127,7 @@ export const layOut = ({
 	groups,
 	retained,
 	createdGroups,
+	sides = false,
 }: {
 	readonly where: Where
 	readonly instance: Pick<Instance, 'loader' | 'sharedInstance'> | null
@@ -141,6 +142,8 @@ export const layOut = ({
 	readonly retained: ReadonlyArray<string>
 	/** Groups made while filtering, which show though they are empty. */
 	readonly createdGroups: ReadonlyArray<string>
+	/** Each file can be turned on or off for the server and for its players. */
+	readonly sides?: boolean
 }) => {
 	const base = baseTypes(where, instance)
 	const types = [
@@ -160,7 +163,7 @@ export const layOut = ({
 
 	const items = entries.filter((entry) => entry.type === type)
 	const member = instance?.sharedInstance?.role === 'member'
-	const options = filterOptions(items, member)
+	const options = filterOptions(items, { member, sides })
 	const filters = offeredFilters(view.filters[type] ?? {}, options)
 	const search = searches[type] ?? ''
 	const filtering = search.trim() !== '' || Object.keys(filters).length > 0
@@ -198,6 +201,7 @@ export const layOut = ({
 		filtering,
 		sort,
 		sortFields: sortFields(items),
+		sides,
 		/** What the search and filters leave, in order. */
 		shown,
 		groupable,

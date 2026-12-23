@@ -1,33 +1,24 @@
 import type { Server } from '@amberite/contracts/core'
+import type { Instance } from '@amberite/contracts/engine'
 import { reachOf } from '@amberite/client-runtime/instanceList'
 import { Cores } from '@amberite/client-runtime/core'
-import { GetProject } from '@amberite/client-runtime/queries/modrinth'
-import { CoreReachable, CoreServers, ServerInstalls } from '@amberite/client-runtime/servers'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
-import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { WatchAccounts } from '@amberite/client-runtime/queries/desktop'
+import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
+import { CoreReachable, CoreServers, ServerBackups } from '@amberite/client-runtime/servers'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { SplitButton } from '@amberite/ui/components/base/buttons/SplitButton'
 import { CopyCode } from '@amberite/ui/components/base/CopyCode'
-import { EmptyState } from '@amberite/ui/components/base/EmptyState'
-import { PageHeader } from '@amberite/ui/components/base/page-header/index'
-import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/metadata/index'
-import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
-import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
-import { NewModal } from '@amberite/ui/components/modal/NewModal'
-import { InlineEditableText } from '@amberite/ui/components/base/InlineEditableText'
+import { ErrorInformationCard } from '@amberite/ui/components/base/ErrorInformationCard'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
-import { ServerStatCard } from '@amberite/ui/components/servers/ServerStatCard'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import CpuIcon from '@modrinth/assets/icons/cpu.svg?view'
-import LinkIcon from '@modrinth/assets/icons/link.svg?view'
-import MemoryIcon from '@modrinth/assets/icons/memory-stick.svg?view'
+import BoxesIcon from '@modrinth/assets/icons/boxes.svg?view'
+import DatabaseBackupIcon from '@modrinth/assets/icons/database-backup.svg?view'
+import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
+import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
+import LayoutTemplateIcon from '@modrinth/assets/icons/layout-template.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
-import SlashIcon from '@modrinth/assets/icons/slash.svg?view'
-import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
-import TimerIcon from '@modrinth/assets/icons/timer.svg?view'
-import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
-import UsersIcon from '@modrinth/assets/icons/users.svg?view'
+import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -39,15 +30,20 @@ import { Html } from 'effect/ui/html'
 import { AppRoute } from '../../routes.ts'
 import { ContentList } from '../../content/components/ContentList.ts'
 import { FileList, FilesPlace } from '../../files/FileList.ts'
-import { PublishModal } from '../../sharing/components/PublishModal.ts'
+import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
-import { DownloadFromCore, InstallModpackOnCore, Transfer } from '../files.ts'
-import { answer, isUp, joinAddress, powerLabel, powerTone, runs } from '../servers.ts'
+import { answer, isUp, joinAddress } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
-import { Console } from './Console.ts'
-import { ServerIcon } from './ServerIcon.ts'
-import { Uptime } from './Uptime.ts'
+import { ConfigPushPrompt } from './ConfigPushPrompt.ts'
+import { ServerBanners } from './ServerBanners.ts'
+import { ServerHeader } from './ServerHeader.ts'
+import { ServerOnboarding } from './ServerOnboarding.ts'
+import { hasPackCard, ServerPackCard } from './ServerPackCard.ts'
+import { ServerPlay } from './ServerPlay.ts'
+import { ServerSettingsModal, ServerSettingsTab } from './ServerSettingsModal.ts'
+import { ServerSetupModal } from './ServerSetupModal.ts'
+import { ServerStats } from './ServerStats.ts'
 
 export const ServerTab = Schema.Literals([
 	'overview',
@@ -60,138 +56,27 @@ export const ServerTab = Schema.Literals([
 ])
 export type ServerTab = typeof ServerTab.Type
 
-/** What a server is told to apply after a push: the latest version of its instance's share. */
-const Follow = Schema.Struct({
-	coreId: Schema.String,
-	instanceId: Schema.String,
-	instanceName: Schema.String,
-	sharedInstanceId: Schema.String,
-})
-
 const Message = UiSchema.TaggedEnum({
-	ClickedPower: {
-		coreId: Schema.String,
-		action: Schema.Literals(['start', 'stop', 'restart', 'kill']),
-	},
-	ToggledPowerMenu: { open: Schema.Boolean },
-	ClickedCopyAddress: { address: Schema.String },
-	CopiedAddress: {},
-	ChangedPower: {},
-	FailedPower: { message: Schema.String },
-	Renamed: { coreId: Schema.String, name: Schema.String },
-	ClickedDownload: { coreId: Schema.String, file: Schema.Literals(['World', 'Modpack']) },
-	ClickedInstallModpack: { coreId: Schema.String },
-	Transferred: { title: Schema.String, transfer: Transfer },
-	ClickedCancelInstall: { coreId: Schema.String, executionId: Schema.String },
-	Failed: { title: Schema.String, message: Schema.String },
+	OpenedSettings: { tab: ServerSettingsTab },
+	ClosedSettings: {},
+	ClickedSetUp: {},
+	ClosedSetup: {},
+	WroteFile: { path: Schema.String },
+	AnsweredPush: {},
+	ClickedRetry: {},
+	Retried: {},
 	ClickedCheckReach: { coreId: Schema.String },
 	CheckedReach: {},
 	FailedCheckReach: { message: Schema.String },
-	ClickedPush: { players: Schema.Number },
-	ClosedPush: { follow: Schema.NullOr(Follow) },
-	AnsweredRestart: { restart: Schema.NullOr(Schema.Boolean) },
-	Followed: { restart: Schema.Boolean },
 })
 
-/** Has the server apply the share's latest version, now with a restart or when it next stops. */
-export class FollowServer extends Command.Service<FollowServer>()('servers/FollowServer', {
-	args: { serverId: Schema.String, follow: Follow, restart: Schema.Boolean },
+/** Asks every Core for its servers again. */
+export class RetryServers extends Command.Service<RetryServers>()('servers/RetryServers', {
+	args: {},
 	success: Message,
+	invalidates: () => [CoreServers],
 }) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ serverId, follow: { coreId, instanceId, instanceName, sharedInstanceId }, restart }) =>
-					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) =>
-							core.FollowInstance({
-								serverId,
-								instanceId,
-								instanceName,
-								sharedInstanceId,
-								restart,
-							}),
-						),
-					).pipe(
-						answer(
-							() => Message.Followed({ restart }),
-							(message) => Message.Failed({ title: 'Server not updated', message }),
-						),
-					),
-		),
-	)
-}
-
-export class SetServerPower extends Command.Service<SetServerPower>()('servers/SetPower', {
-	args: {
-		coreId: Schema.String,
-		serverId: Schema.String,
-		action: Schema.Literals(['start', 'stop', 'restart', 'kill']),
-	},
-	success: Message,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId, serverId, action }) =>
-					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) => core.SetPower({ serverId, action })),
-					).pipe(
-						answer(
-							() => Message.ChangedPower(),
-							(message) => Message.FailedPower({ message }),
-						),
-					),
-		),
-	)
-}
-
-/** Renames the server; the new name arrives on the Core's server list. */
-class RenameServer extends Command.Service<RenameServer>()('servers/RenameServer', {
-	args: { coreId: Schema.String, serverId: Schema.String, name: Schema.String },
-	success: Message,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId, serverId, name }) =>
-					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) =>
-							core.EditServer({ serverId, name, updateChannel: null }),
-						),
-					).pipe(
-						answer(
-							() => Message.ChangedPower(),
-							(message) => Message.Failed({ title: 'Could not rename the server', message }),
-						),
-					),
-		),
-	)
-}
-
-/** Stops an install and undoes what it did. */
-export class CancelInstall extends Command.Service<CancelInstall>()('servers/CancelInstall', {
-	args: { coreId: Schema.String, executionId: Schema.String },
-	success: Message,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId, executionId }) =>
-					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) => core.CancelWorkflow({ executionId })),
-					).pipe(
-						answer(
-							() => Message.ChangedPower(),
-							(message) => Message.Failed({ title: 'Could not cancel the install', message }),
-						),
-					),
-		),
-	)
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Retried())))
 }
 
 /** Asks the Core to test the server from the internet; the report arrives on the server's feed. */
@@ -216,45 +101,107 @@ export class CheckServerReach extends Command.Service<CheckServerReach>()('serve
 	)
 }
 
-const CopyAddress = Command.make(
-	'servers/CopyAddress',
-	{ args: { address: Schema.String } },
-	({ address }) =>
-		Effect.promise(() => navigator.clipboard.writeText(address)).pipe(
-			Effect.as(Message.CopiedAddress()),
-		),
-)
+const messages = defineMessages({
+	overview: { id: 'servers.manage.tab.overview', defaultMessage: 'Overview' },
+	play: { id: 'servers.manage.tab.play', defaultMessage: 'Play' },
+	console: { id: 'servers.manage.console', defaultMessage: 'Console' },
+	content: { id: 'servers.manage.tab.content', defaultMessage: 'Content' },
+	files: { id: 'servers.manage.tab.files', defaultMessage: 'Files' },
+	backups: { id: 'servers.manage.tab.backups', defaultMessage: 'Backups' },
+	activity: { id: 'servers.manage.tab.activity', defaultMessage: 'Activity' },
+	history: { id: 'servers.manage.tab.history', defaultMessage: 'History' },
+	installing: { id: 'servers.busy.installing', defaultMessage: 'Server is installing' },
+	backupCreating: {
+		id: 'servers.busy.backup-creating',
+		defaultMessage: 'Backup creation in progress',
+	},
+	backupRestoring: {
+		id: 'servers.busy.backup-restoring',
+		defaultMessage: 'Backup restore in progress',
+	},
+	reconnecting: {
+		id: 'servers.manage.reconnecting',
+		defaultMessage: "Hang on, we're reconnecting to your server.",
+	},
+	unreachable: { id: 'servers.manage.unreachable', defaultMessage: "Can't reach your Core" },
+	unreachableDescription: {
+		id: 'servers.manage.unreachable-description',
+		defaultMessage: "Check that your Core is running and that you're online, then try again.",
+	},
+	notFound: { id: 'servers.manage.not-found', defaultMessage: 'Server not found' },
+	notFoundDescription: {
+		id: 'servers.manage.not-found-description',
+		defaultMessage: 'None of your Cores has this server.',
+	},
+	tryAgain: { id: 'servers.manage.try-again', defaultMessage: 'Try again' },
+})
 
-const tabs = (id: string) => {
+const tabs = (t: VIntl['formatMessage'], id: string, history: boolean) => {
 	const params = { params: { id } }
 	return [
-		{ label: 'Overview', href: AppRoute.ServerManageOverview.href(params) },
-		{ label: 'Play', href: AppRoute.ServerManagePlay.href(params) },
 		{
-			label: 'Content',
+			label: t(messages.overview),
+			href: AppRoute.ServerManageOverview.href(params),
+			icon: LayoutTemplateIcon,
+		},
+		{ label: t(messages.play), href: AppRoute.ServerManagePlay.href(params), icon: PlayIcon },
+		{
+			label: t(messages.content),
 			href: AppRoute.ServerManageContent.href(params),
+			icon: BoxesIcon,
 			subpages: [`/hosting/manage/${id}/content/`],
 		},
-		{ label: 'Files', href: AppRoute.ServerManageFiles.href(params) },
-		{ label: 'Backups', href: AppRoute.ServerManageBackups.href(params) },
-		{ label: 'Access', href: AppRoute.ServerManageAccess.href(params) },
-		{ label: 'History', href: AppRoute.ServerManageHistory.href(params) },
+		{
+			label: t(messages.files),
+			href: AppRoute.ServerManageFiles.href(params),
+			icon: FolderOpenIcon,
+		},
+		{
+			label: t(messages.backups),
+			href: AppRoute.ServerManageBackups.href(params),
+			icon: DatabaseBackupIcon,
+		},
+		{
+			label: t(messages.activity),
+			href: AppRoute.ServerManageAccess.href(params),
+			icon: HistoryIcon,
+		},
+		{
+			label: t(messages.history),
+			href: AppRoute.ServerManageHistory.href(params),
+			icon: HistoryIcon,
+			shown: history,
+		},
 	]
 }
 
-const fraction = ({ current, total }: { readonly current: number; readonly total: number }) =>
-	total === 0 ? 0 : current / total
-
-const memory = (server: Server) =>
-	server.memoryUsedMb === null
-		? `${(server.memoryMb / 1024).toFixed(1)} GB`
-		: `${(server.memoryUsedMb / 1024).toFixed(1)} / ${(server.memoryMb / 1024).toFixed(1)} GB`
+/**
+ * Where a server's pushed versions are kept, for its owner: on its Core for its own share, or in
+ * the instance it follows, if this machine has it. Null when it has none to show.
+ */
+export const historyOf = (
+	coreId: string,
+	server: Server,
+	userId: string | null,
+	instances: ReadonlyArray<Instance>,
+) => {
+	if (userId === null || server.ownerId !== userId) return null
+	const linked = server.linkedInstance
+	if (linked === null)
+		return server.sharedInstanceId === null
+			? null
+			: { where: 'Core' as const, coreId, instanceId: server.serverId }
+	const instance = instances.find((each) => each.id === linked.id)
+	return instance === undefined || instance.sharedInstance?.role === 'member'
+		? null
+		: { where: 'Local' as const, instanceId: linked.id }
+}
 
 const CARD =
 	'flex flex-col gap-2 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow'
 
-/** The Play tab: where players join, and who is on. */
-const play = (
+/** Whether players reach the server from the internet, and who is on. */
+const reach = (
 	h: Html.H<typeof Message.Type>,
 	coreId: string,
 	server: Server,
@@ -263,7 +210,6 @@ const play = (
 	const address = joinAddress(server)
 	const report = server.reachability
 	return h.div.class('flex flex-col gap-4').children(
-		h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Play'),
 		h.div.class(CARD).children(
 			h.span.class('font-semibold text-contrast').children('Server address'),
 			address === null
@@ -324,6 +270,21 @@ const findServer = (feeds: Feeds, serverId: string) => {
 	return null
 }
 
+/** Fills the page in place of a server: its Core can't be reached, or none of the Cores has it. */
+export const serverError = <M>(h: Html.H<M>, intl: VIntl, unreachable: boolean, retry: M) =>
+	h.div.class('flex min-h-[calc(100vh-4rem)] items-center justify-center text-contrast').children(
+		ErrorInformationCard(h, {
+			icon: TriangleAlertIcon,
+			title: intl.formatMessage(unreachable ? messages.unreachable : messages.notFound),
+			description: intl.formatMessage(
+				unreachable ? messages.unreachableDescription : messages.notFoundDescription,
+			),
+			action: Button(h, { type: 'colored', color: 'brand', size: 'xl' })
+				.on('click', retry)
+				.children(intl.formatMessage(messages.tryAgain)),
+		}),
+	)
+
 /**
  * A server's page under its header and tabs. It finds the server among the Cores' live lists, so
  * a rename or a start shows at once, and passes its Core to each tab.
@@ -339,13 +300,14 @@ export const ServerManage = Html.component({
 		files: FilesPlace,
 	}),
 	model: Schema.Struct({
-		/** Players on the server while the restart question is open. */
-		asking: Schema.NullOr(Schema.Number),
-		/** Whether the server restarts to apply, while the push is open. */
-		pushing: Schema.NullOr(Schema.Struct({ restart: Schema.Boolean })),
-		powerMenuOpen: Schema.Boolean,
+		/** The tab the settings window opens on. It stays while the window closes. */
+		settings: Schema.Struct({ open: Schema.Boolean, tab: ServerSettingsTab }),
+		settingUp: Schema.Boolean,
+		/** A file just saved in the Files tab, until the user says whether players get it. */
+		wrote: Schema.NullOr(Schema.String),
 	}),
 	message: Message,
+	reads: { intl: I18n },
 	queries: {
 		servers: {
 			queryMany: CoreServers,
@@ -356,113 +318,31 @@ export const ServerManage = Html.component({
 			queryMany: CoreReachable,
 			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
 		},
-		installs: {
-			queryMany: ServerInstalls,
-			args: ({ props }) =>
-				props.cores.map((core) => ({ coreId: core.id, serverId: props.serverId })),
-		},
-		project: {
-			query: GetProject,
+		backups: {
+			query: ServerBackups,
 			args: ({ props, queries }) => {
-				const upstream = findServer(queries.servers, props.serverId)?.server.upstream
-				return upstream ? { id: upstream.projectId } : undefined
+				const found = findServer(queries.servers, props.serverId)
+				return found === null ? undefined : { coreId: found.coreId, serverId: props.serverId }
 			},
 		},
+		accounts: { query: WatchAccounts, args: () => ({}) },
+		instances: { query: LocalInstances, args: () => ({}) },
 	},
 })
 	.make({
-		init: () => ({ asking: null, pushing: null, powerMenuOpen: false }),
+		init: () => ({ settings: { open: false, tab: 'general' }, settingUp: false, wrote: null }),
 		update: {
-			ClickedPush: ($, { players }) =>
-				players > 0 ? $.evolve({ asking: players }) : $.evolve({ pushing: { restart: true } }),
-			AnsweredRestart: ($, { restart }) =>
-				$.evolve({ asking: null, pushing: restart === null ? null : { restart } }),
-			ClosedPush: ($, { follow }) => {
-				const pushing = $.model.pushing
-				if (follow === null || pushing === null) return $.evolve({ pushing: null })
-				return $.evolve({ pushing: null }).run(
-					FollowServer.make({ serverId: $.props.serverId, follow, restart: pushing.restart }),
-				)
-			},
-			Followed: ($, { restart }) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: 'Update pushed',
-							text: restart
-								? 'A running server restarts to apply it.'
-								: 'A running server takes it the next time it stops.',
-							type: 'success',
-						},
-					}),
-				),
-			ClickedPower: ($, { coreId, action }) =>
-				$.run(SetServerPower.make({ coreId, serverId: $.props.serverId, action })),
-			ChangedPower: ($) => $.model,
-			ToggledPowerMenu: ($, { open }) => $.evolve({ powerMenuOpen: open }),
-			ClickedCopyAddress: ($, { address }) => $.run(CopyAddress.make({ address })),
-			CopiedAddress: ($) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: 'Server address copied',
-							text: "Your server's address has been copied to your clipboard.",
-							type: 'success',
-						},
-					}),
-				),
+			OpenedSettings: ($, { tab }) => $.evolve({ settings: { open: true, tab } }),
+			ClosedSettings: ($) => $.evolve({ settings: { ...$.model.settings, open: false } }),
+			ClickedSetUp: ($) => $.evolve({ settingUp: true }),
+			ClosedSetup: ($) => $.evolve({ settingUp: false }),
+			WroteFile: ($, { path }) => $.evolve({ wrote: path }),
+			AnsweredPush: ($) => $.evolve({ wrote: null }),
+			ClickedRetry: ($) => $.run(RetryServers.make({})),
+			Retried: ($) => $.model,
 			ClickedCheckReach: ($, { coreId }) =>
 				$.run(CheckServerReach.make({ coreId, serverId: $.props.serverId })),
 			CheckedReach: ($) => $.model,
-			Renamed: ($, { coreId, name }) =>
-				name.trim() === ''
-					? $.model
-					: $.run(RenameServer.make({ coreId, serverId: $.props.serverId, name: name.trim() })),
-			ClickedDownload: ($, { coreId, file }) =>
-				$.run(
-					DownloadFromCore.make({
-						coreId,
-						file: { _tag: file, serverId: $.props.serverId },
-						name: file === 'World' ? 'world' : 'modpack',
-						extension: file === 'World' ? 'zip' : 'mrpack',
-					}).pipe(
-						Command.map((transfer) =>
-							Message.Transferred({
-								title:
-									file === 'World'
-										? 'Could not download the world'
-										: 'Could not export the modpack',
-								transfer,
-							}),
-						),
-					),
-				),
-			ClickedInstallModpack: ($, { coreId }) =>
-				$.run(
-					InstallModpackOnCore.make({ coreId, serverId: $.props.serverId }).pipe(
-						Command.map((transfer) =>
-							Message.Transferred({ title: 'Could not install the modpack', transfer }),
-						),
-					),
-				),
-			Transferred: ($, { title, transfer }) =>
-				transfer._tag === 'Failed'
-					? $.send(
-							Notifications,
-							NotificationChange.Added({
-								notification: { title, text: transfer.message, type: 'error' },
-							}),
-						)
-					: $.model,
-			ClickedCancelInstall: ($, { coreId, executionId }) =>
-				$.run(CancelInstall.make({ coreId, executionId })),
-			Failed: ($, { title, message }) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({ notification: { title, text: message, type: 'error' } }),
-				),
 			FailedCheckReach: ($, { message }) =>
 				$.send(
 					Notifications,
@@ -470,329 +350,218 @@ export const ServerManage = Html.component({
 						notification: { title: 'Could not check the server', text: message, type: 'error' },
 					}),
 				),
-			FailedPower: ($, { message }) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: "Could not change the server's power",
-							text: message,
-							type: 'error',
-						},
-					}),
-				),
 		},
 		view: (h, model) => {
-			const found = findServer(h.queries.servers, h.props.serverId)
-			if (found === null)
-				return h.queries.servers.some(({ result }) => AsyncResult.isInitial(result))
-					? h.div()
-					: EmptyState(h, {
-							type: 'no-search-result',
-							heading: 'Server not found',
-							description: 'It may have been deleted, or its Core is not one of yours.',
-						})
+			const t = h.reads.intl.formatMessage
+			const { servers } = h.queries
+			const found = findServer(servers, h.props.serverId)
+			if (found === null) {
+				if (servers.some(({ result }) => AsyncResult.isInitial(result)))
+					return h.div.class('contents')
+				const unreachable = servers.some(({ result }) => AsyncResult.isFailure(result))
+				return serverError(h, h.reads.intl, unreachable, Message.ClickedRetry())
+			}
 			const { coreId, server, told } = found
 			const live = told && reachOf(h.queries.reachable, coreId) === 'online'
-			const installs = h.queries.installs.flatMap(({ args, result }) =>
-				args.coreId === coreId && AsyncResult.isSuccess(result) ? result.value : [],
-			)
+			const backingUp = AsyncResult.isSuccess(h.queries.backups)
+				? h.queries.backups.value.activeOperations[0]
+				: undefined
+			const busy =
+				backingUp === undefined
+					? null
+					: t(
+							backingUp.operationType === 'create'
+								? messages.backupCreating
+								: messages.backupRestoring,
+						)
+			const unchangeable = server.installing ? t(messages.installing) : busy
 			const up = isUp(server.power)
-			const busy = h.isRunning(SetServerPower) || server.installing || !live
+			const settingUp = server.needsSetup && !server.installing
 			const tab = h.props.tab
-			const where = {
-				_tag: 'Core' as const,
+			const coreName = h.props.cores.find((core) => core.id === coreId)?.name ?? ''
+			const where = { _tag: 'Core' as const, coreId, name: coreName }
+			const userId = AsyncResult.isSuccess(h.queries.accounts)
+				? (h.queries.accounts.value.signedIn?.userId ?? null)
+				: null
+			const isOwner = userId !== null && server.ownerId === userId
+			const history = historyOf(
 				coreId,
-				name: h.props.cores.find((core) => core.id === coreId)?.name ?? '',
-			}
-			const address = joinAddress(server)
-			const project = AsyncResult.isSuccess(h.queries.project) ? h.queries.project.value : null
-			const stopping = server.power === 'stopping'
-			const stop = { type: 'colored', color: 'red', size: 'xl' } as const
-			return h.div.class('flex flex-col gap-4 p-6').children(
-				PageHeader(h, {
-					title: server.name,
-					divider: false,
-					bottomPadding: false,
-					rowClass: 'md:items-center',
-					leading: [
-						ServerIcon(h, {
-							key: 'icon',
+				server,
+				userId,
+				AsyncResult.isSuccess(h.queries.instances) ? h.queries.instances.value : [],
+			)
+			// The console fills what is left of the page; the other tabs grow past it.
+			const fill = tab === 'overview'
+			const page = h.div.class(
+				'relative mx-auto box-border flex w-full min-w-0 flex-col gap-4 px-6 pb-6',
+				fill ? 'flex-1' : 'min-h-[calc(100svh-100px)]',
+			)
+			return h.div.class('w-full pt-6', fill ? 'flex min-h-full flex-col' : 'h-full').children(
+				page.children(
+					h.div.class('w-full', fill && 'shrink-0').children(
+						ServerHeader(h, {
+							key: `header-${server.serverId}`,
 							props: {
 								coreId,
-								coreName: where.name,
-								serverId: server.serverId,
-								icon: server.icon,
+								coreName,
+								server,
+								live,
+								busy,
 							},
-						}),
-					],
-					titleSlot: [
-						InlineEditableText(h, {
-							key: `name-${server.serverId}`,
-							props: {
-								value: server.name,
-								maxLength: 64,
-								activationMode: 'icon',
-								editLabel: 'Rename',
-							},
-							onEmit: {
-								Input: () => undefined,
-								Change: ({ value }) => Message.Renamed({ coreId, name: value }),
-								Invalid: () => undefined,
-								Editing: () => undefined,
-							},
-						}),
-					],
-					metadata: [
-						PageHeaderMetadata(h).children(
-							PageHeaderMetadataItem(h, {
-								key: 'power',
-								children: [
-									h.span
-										.class('font-semibold', powerTone(server))
-										.children(
-											live ? powerLabel(server) : `${powerLabel(server)}, Core not reachable`,
-										),
-								],
-							}),
-							runs(server) !== null &&
-								PageHeaderMetadataItem(h, {
-									key: 'runs',
-									icon: getLoaderIcon(server.loader ?? 'vanilla'),
-									children: [runs(server)],
-								}),
-							address !== null &&
-								PageHeaderMetadataItem(h, {
-									key: 'address',
-									icon: LinkIcon,
-									tooltip: 'Copy server address',
-									action: Message.ClickedCopyAddress({ address }),
-									children: [address],
-								}),
-							server.power === 'running' &&
-								server.runningSince !== null &&
-								PageHeaderMetadataItem(h, {
-									key: 'uptime',
-									icon: TimerIcon,
-									class: 'tabular-nums',
-									children: [
-										Uptime(h, {
-											key: 'uptime',
-											props: { since: server.runningSince.epochMilliseconds },
-										}),
-									],
-								}),
-							project !== null &&
-								PageHeaderMetadataItem(h, {
-									key: 'project',
-									to: AppRoute.Description.href({
-										params: { id: project.id },
-										search: { i: server.serverId, core: coreId },
-									}),
-									class: '!text-primary',
-									children: [
-										'Linked to',
-										Avatar(h, {
-											key: 'project',
-											props: { src: project.iconUrl ?? null, alt: project.title, size: '24px' },
-										}),
-										project.title,
-									],
-								}),
-						),
-					],
-					actions: [
-						h.div.class('flex shrink-0 flex-wrap items-center gap-2').children(
-							server.linkedInstance !== null &&
-								Button(h, { size: 'xl', disabled: !live })
-									.on('click', Message.ClickedPush({ players: server.players?.length ?? 0 }))
-									.children(UploadIcon(h).attr('aria-hidden', 'true'), 'Push update'),
-							up &&
-								Button(h, { type: 'colored', color: 'orange', size: 'xl', disabled: busy })
-									.on('click', Message.ClickedPower({ coreId, action: 'restart' }))
-									.children(UpdatedIcon(h).attr('aria-hidden', 'true'), 'Restart'),
-							up || stopping
-								? SplitButton(h, {
-										key: 'stop',
-										...stop,
-										disabled: h.isRunning(SetServerPower) || !live,
-										primary: Button(h, { ...stop, disabled: busy || stopping })
-											.on('click', Message.ClickedPower({ coreId, action: 'stop' }))
-											.children(
-												StopCircleIcon(h).attr('aria-hidden', 'true'),
-												stopping ? 'Stopping' : 'Stop',
-											),
-										menuLabel: 'Force stop options',
-										open: model.powerMenuOpen,
-										onOpenChange: (open) => Message.ToggledPowerMenu({ open }),
-										options: [
-											{
-												id: 'kill',
-												label: 'Kill server',
-												icon: SlashIcon,
-												danger: true,
-												onPick: Message.ClickedPower({ coreId, action: 'kill' }),
-											},
-										],
-									})
-								: Button(h, {
-										type: 'colored',
-										color: 'brand',
-										size: 'xl',
-										disabled: busy || server.needsSetup,
-									})
-										.on('click', Message.ClickedPower({ coreId, action: 'start' }))
-										.children(PlayIcon(h).attr('aria-hidden', 'true'), 'Start'),
-						),
-					],
-				}),
-				installs.map((run) =>
-					run.status._tag === 'Failed'
-						? Admonition(h, {
-								type: 'critical',
-								header: 'The install failed',
-								body: run.status.error.message,
-								actions: [
-									Button(h, { loading: h.isRunning(CancelInstall) })
-										.on(
-											'click',
-											Message.ClickedCancelInstall({ coreId, executionId: run.executionId }),
-										)
-										.children('Cancel install'),
-								],
-							}).key(run.executionId)
-						: Admonition(h, {
-								type: 'info',
-								header: 'Installing',
-								body: run.progress === null ? '' : `${Math.round(fraction(run.progress) * 100)}%`,
-								progress: run.progress === null ? undefined : fraction(run.progress),
-							}).key(run.executionId),
-				),
-				NavTabs(h, {
-					key: 'tabs',
-					props: {
-						links: tabs(h.props.serverId),
-						// A type's own address is still the Content tab.
-						...(tab === 'content'
-							? { route: AppRoute.ServerManageContent.href({ params: { id: h.props.serverId } }) }
-							: {}),
-					},
-				}),
-				tab === 'overview' &&
-					h.div.class('flex flex-col gap-4').children(
-						h.div.class('grid grid-cols-1 gap-4 md:grid-cols-3').children(
-							ServerStatCard(h, {
-								title: 'CPU',
-								icon: CpuIcon,
-								value: server.cpuPercent === null ? '-' : `${server.cpuPercent.toFixed(0)}%`,
-							}),
-							ServerStatCard(h, { title: 'Memory', icon: MemoryIcon, value: memory(server) }),
-							ServerStatCard(h, {
-								title: 'Players',
-								icon: UsersIcon,
-								value: String(server.players?.length ?? 0),
-							}),
-						),
-						h.div.class('flex flex-wrap gap-2').children(
-							Button(h, { loading: h.isRunning(DownloadFromCore) })
-								.on('click', Message.ClickedDownload({ coreId, file: 'World' }))
-								.children('Download world'),
-							Button(h, { disabled: server.needsSetup })
-								.on('click', Message.ClickedDownload({ coreId, file: 'Modpack' }))
-								.children('Export modpack'),
-							Button(h, {
-								disabled: up || server.installing,
-								loading: h.isRunning(InstallModpackOnCore),
-							})
-								.attr('title', up ? 'Stop the server to install a modpack' : undefined)
-								.on('click', Message.ClickedInstallModpack({ coreId }))
-								.children('Install modpack'),
-						),
-						h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Console'),
-						Console(h, {
-							key: `console-${server.serverId}`,
-							props: { coreId, serverId: server.serverId, running: server.power === 'running' },
+							onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'general' }) },
 						}),
 					),
-				tab === 'play' && play(h, coreId, server, h.isRunning(CheckServerReach)),
-				tab === 'backups' &&
-					Backups(h, {
-						key: `backups-${server.serverId}`,
-						props: { coreId, serverId: server.serverId, running: up },
-					}),
-				tab === 'access' &&
-					Activity(h, {
-						key: `activity-${server.serverId}`,
-						props: { coreId, serverId: server.serverId },
-					}),
-				tab === 'history' &&
-					ShareHistory(h, {
-						key: `history-${server.serverId}`,
-						props: { where, instanceId: server.serverId },
-					}),
-				tab === 'content' &&
-					ContentList(h, {
-						key: `content-${server.serverId}`,
-						props: {
-							where,
-							instanceId: server.serverId,
-							...(h.props.projectType === undefined ? {} : { projectType: h.props.projectType }),
-						},
-					}),
-				tab === 'files' &&
-					FileList(h, {
-						key: `files-${server.serverId}`,
-						props: { where, instanceId: server.serverId, ...h.props.files },
-					}),
-				model.pushing !== null &&
-					server.linkedInstance !== null &&
-					PublishModal(h, {
-						key: 'push',
-						props: { instanceId: server.linkedInstance.id, serverCoreId: coreId },
-						onEmit: {
-							Closed: ({ pushed }) =>
-								Message.ClosedPush({
-									follow:
-										pushed === null || server.linkedInstance === null
-											? null
-											: {
-													coreId,
-													instanceId: server.linkedInstance.id,
-													instanceName: server.linkedInstance.name,
-													sharedInstanceId: pushed,
-												},
-								}),
-						},
-					}),
-				model.asking !== null &&
-					NewModal(h, {
-						key: 'players',
-						props: { open: true, header: 'Players are online', maxWidth: '30rem' },
-						onEmit: {
-							Hide: () => Message.AnsweredRestart({ restart: null }),
-							AfterHide: () => undefined,
-						},
-						slots: {
-							body: h.div.class('flex flex-col gap-6').children(
-								h.p
-									.class('m-0')
-									.children(
-										`${model.asking === 1 ? '1 player is' : `${model.asking} players are`} on the server. Restarting now disconnects them.`,
+					settingUp &&
+						h.div.class(fill ? 'my-auto' : 'mt-16').children(
+							ServerOnboarding(h, {
+								intl: h.reads.intl,
+								isOwner,
+								onSetUp: Message.ClickedSetUp(),
+							}),
+						),
+					!settingUp &&
+						h.div.class('-mb-3', fill && 'shrink-0').children(
+							NavTabs(h, {
+								key: 'tabs',
+								props: {
+									links: tabs(t, h.props.serverId, history !== null),
+									replace: true,
+									pageNav: true,
+									// A type's own address is still the Content tab.
+									...(tab === 'content'
+										? {
+												route: AppRoute.ServerManageContent.href({
+													params: { id: h.props.serverId },
+												}),
+											}
+										: {}),
+								},
+							}),
+						),
+					!settingUp &&
+						h.div.class('flex w-full flex-1 flex-col gap-4').children(
+							!live &&
+								h.div
+									.attr('role', 'status')
+									.class(
+										'flex w-full flex-row items-center gap-4 rounded-2xl bg-bg-orange p-4 text-sm text-contrast',
+									)
+									.children(t(messages.reconnecting)),
+							ServerBanners(h, {
+								key: `banners-${server.serverId}`,
+								props: { coreId, server, isOwner },
+							}),
+							tab === 'overview' &&
+								h.div.class('relative flex flex-1 flex-col gap-4').children(
+									ServerStats(h, { key: `stats-${server.serverId}`, props: { server } }),
+									h.div.class('flex flex-1 flex-col gap-2').children(
+										h.span
+											.class('shrink-0 text-2xl font-semibold text-contrast')
+											.children(t(messages.console)),
+										InstanceLogs(h, {
+											key: `console-${server.serverId}`,
+											props: {
+												instanceId: server.serverId,
+												server: { coreId, running: server.power === 'running' },
+											},
+										}),
 									),
-								h.div.class('flex flex-wrap justify-end gap-2').children(
-									Button(h, {})
-										.on('click', Message.AnsweredRestart({ restart: null }))
-										.children('Cancel'),
-									Button(h, {})
-										.on('click', Message.AnsweredRestart({ restart: false }))
-										.children('Apply on next stop'),
-									Button(h, { type: 'colored', color: 'brand' })
-										.on('click', Message.AnsweredRestart({ restart: true }))
-										.children('Restart now'),
 								),
-							),
-						},
+							tab === 'play' && [
+								ServerPlay(h, {
+									key: `play-${server.serverId}`,
+									props: { coreId, server, isOwner },
+								}),
+								reach(h, coreId, server, h.isRunning(CheckServerReach)),
+							],
+							tab === 'backups' &&
+								Backups(h, {
+									key: `backups-${server.serverId}`,
+									props: {
+										coreId,
+										serverId: server.serverId,
+										name: server.name,
+										running: up,
+										installing: server.installing,
+									},
+									onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'backups' }) },
+								}),
+							tab === 'access' &&
+								Activity(h, {
+									key: `activity-${server.serverId}`,
+									props: { coreId, serverId: server.serverId },
+								}),
+							tab === 'history' &&
+								history !== null &&
+								ShareHistory(h, {
+									key: `history-${server.serverId}`,
+									props: {
+										where: history.where === 'Local' ? { _tag: 'Local' } : where,
+										instanceId: history.instanceId,
+									},
+								}),
+							tab === 'content' &&
+								hasPackCard(server) &&
+								ServerPackCard(h, {
+									key: `pack-${server.serverId}`,
+									props: {
+										coreId,
+										server,
+										isOwner,
+										...(unchangeable === null ? {} : { busy: unchangeable }),
+									},
+									onEmit: {
+										OpenedInstallation: () => Message.OpenedSettings({ tab: 'installation' }),
+									},
+								}),
+							tab === 'content' &&
+								ContentList(h, {
+									key: `content-${server.serverId}`,
+									props: {
+										where,
+										instanceId: server.serverId,
+										...(h.props.projectType === undefined
+											? {}
+											: { projectType: h.props.projectType }),
+										provided: hasPackCard(server),
+										installationSettings: true,
+										// Its instance decides where each file goes.
+										sides: server.linkedInstance === null,
+										...(unchangeable === null ? {} : { busy: unchangeable }),
+									},
+									onEmit: {
+										OpenedInstallation: () => Message.OpenedSettings({ tab: 'installation' }),
+									},
+								}),
+							tab === 'files' && [
+								FileList(h, {
+									key: `files-${server.serverId}`,
+									props: {
+										where,
+										instanceId: server.serverId,
+										...h.props.files,
+										...(unchangeable === null ? {} : { busy: unchangeable }),
+									},
+									onEmit: { Wrote: ({ path }) => Message.WroteFile({ path }) },
+								}),
+								ConfigPushPrompt(h, {
+									key: `config-push-${server.serverId}`,
+									props: { coreId, server, isOwner, wrote: model.wrote },
+									onEmit: { Closed: () => Message.AnsweredPush() },
+								}),
+							],
+						),
+					ServerSetupModal(h, {
+						key: 'setup',
+						props: { open: model.settingUp, coreId, coreName, server },
+						onEmit: { Done: () => undefined, Closed: () => Message.ClosedSetup() },
 					}),
+					ServerSettingsModal(h, {
+						key: 'settings',
+						props: { ...model.settings, coreId, coreName, server },
+						onEmit: { Closed: () => Message.ClosedSettings() },
+					}),
+				),
 			)
 		},
 	})
@@ -801,15 +570,11 @@ export const ServerManage = Html.component({
 			Layer.mergeAll(
 				CoreServers.layer,
 				CoreReachable.layer,
-				GetProject.layer,
-				ServerInstalls.layer,
-				SetServerPower.layer,
-				FollowServer.layer,
+				ServerBackups.layer,
+				WatchAccounts.layer,
+				LocalInstances.layer,
+				RetryServers.layer,
 				CheckServerReach.layer,
-				RenameServer.layer,
-				CancelInstall.layer,
-				DownloadFromCore.layer,
-				InstallModpackOnCore.layer,
 			),
 		),
 	)

@@ -22,7 +22,6 @@ import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
-import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
@@ -36,6 +35,7 @@ import type { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
+import { ServerIcon } from '../../servers/components/ServerIcon.ts'
 import { runs } from '../../servers/servers.ts'
 import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
 import { isPicked, type LibrarySelection, pickKey, UNGROUPED } from '../library.ts'
@@ -517,7 +517,7 @@ const instanceCard = (
 const serverCard = (
 	h: Html.H<LibraryMessage>,
 	{ intl, compact, selection, dragging }: LibraryCardsState,
-	{ server, coreName, online }: ServerOnCore,
+	{ server, coreId, coreName, online }: ServerOnCore,
 ) =>
 	LibraryCard(h, {
 		key: server.serverId,
@@ -531,9 +531,12 @@ const serverCard = (
 			label: intl.formatMessage(messages.openWithName, { name: server.name }),
 			href: AppRoute.ServerManageOverview.href({ params: { id: server.serverId } }),
 		},
-		picture: h.div
-			.class('flex size-full items-center justify-center bg-button-bg', !online && 'opacity-50')
-			.children(ServerIcon(h).class(compact ? 'size-6' : 'size-1/2', 'text-secondary')),
+		picture: h.div.class('flex size-full', !online && 'opacity-50').children(
+			ServerIcon(h, {
+				key: `icon:${server.serverId}`,
+				props: { coreId, coreName, serverId: server.serverId, icon: server.icon, size: 'fill' },
+			}),
+		),
 	})
 
 /** A share this computer does not have: the card installs it, and its menu gives it up. */

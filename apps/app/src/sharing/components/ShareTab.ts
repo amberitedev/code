@@ -85,7 +85,7 @@ const messages = defineMessages({
 const Modal = Schema.Literals(['invite', 'update', 'leave', 'signIn'])
 
 /** What the members table shows: its search, sort and invite-method filter. */
-const MembersView = Schema.Struct({
+export const MembersView = Schema.Struct({
 	search: Schema.String,
 	sortColumn: Schema.Literals(['username', 'joined', 'lastPlayed', 'actions']),
 	sortDirection: Schema.Literals(['asc', 'desc']),
