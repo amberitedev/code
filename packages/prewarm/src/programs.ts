@@ -182,7 +182,10 @@ export function programKey(
  * Every file the build reads, relative to the checkout with `/`, and its content as Git would
  * store it, so the same content gives the same hash whether it is committed, staged, edited, or new.
  */
-function inputContents(worktree: string, build: Pick<ProgramBuild, 'inputs'>): Map<string, string> {
+export function inputContents(
+	worktree: string,
+	build: Pick<ProgramBuild, 'inputs'>,
+): Map<string, string> {
 	const contents = new Map<string, string>()
 	for (const entry of git(['ls-files', '-s', '-z', '--', ...build.inputs], worktree).split('\0')) {
 		const [details, file] = entry.split('\t')
@@ -196,7 +199,9 @@ function inputContents(worktree: string, build: Pick<ProgramBuild, 'inputs'>): M
 		.filter(Boolean)
 	// Git lists a submodule as one commit, which misses its edits, so its own files are hashed.
 	const within = submodules(worktree).filter((submodule) =>
-		build.inputs.some((input) => submodule === input || submodule.startsWith(`${input}/`)),
+		build.inputs.some(
+			(input) => input === '.' || submodule === input || submodule.startsWith(`${input}/`),
+		),
 	)
 	const present = edited.filter(
 		(file) => !within.includes(file) && NodeFS.existsSync(NodePath.join(worktree, file)),

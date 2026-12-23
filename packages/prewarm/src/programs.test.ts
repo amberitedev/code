@@ -80,8 +80,10 @@ describe('program keys', () => {
 			expect(importedPackages(app, ['crate'])).toEqual(['contracts'])
 			const inputs = ['crate', 'vendor/rsfx', ...importedPackages(app, ['crate'])]
 			const key = programKey(app, { ...build, inputs })
+			const checkoutKey = programKey(app, { ...build, inputs: ['.'] })
 			write(NodePath.join(app, 'vendor', 'rsfx', 'src', 'lib.rs'), 'library edited')
 			expect(programKey(app, { ...build, inputs })).not.toBe(key)
+			expect(programKey(app, { ...build, inputs: ['.'] })).not.toBe(checkoutKey)
 			write(NodePath.join(app, 'vendor', 'rsfx', 'src', 'lib.rs'), 'library')
 			expect(programKey(app, { ...build, inputs })).toBe(key)
 			write(NodePath.join(app, 'contracts', 'todos.ts'), 'todos edited')
