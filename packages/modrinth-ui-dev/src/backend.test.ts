@@ -66,7 +66,9 @@ describe('requests without a handler', () => {
 	it('gets an empty answer of the right type where the real API wants an account', async () => {
 		const { reports, send } = setup(401)
 		expect(await (await send('GET', '/v2/project/sodium')).json()).toEqual({ id: '' })
-		expect(reports).toEqual(['No handler for GET labrinth /v2/project/sodium (client.ts:1)'])
+		expect(reports).toEqual([
+			'No handler for GET labrinth /v2/project/*, so the app gets {"id":""} (client.ts:1)',
+		])
 	})
 })
 

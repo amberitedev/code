@@ -100,7 +100,10 @@ function loadContract({ folder }: Checkout): Contract {
 	if (NodeFS.existsSync(file)) return JSON.parse(NodeFS.readFileSync(file, 'utf8')) as Contract
 	console.log('Reading what this version asks for from its source, once per version.')
 	const contract = readContract(folder)
-	NodeFS.writeFileSync(file, JSON.stringify(contract))
+	// Renamed into place, since another checkout may start on this version at the same time.
+	const partial = `${file}.${process.pid}`
+	NodeFS.writeFileSync(partial, JSON.stringify(contract))
+	NodeFS.renameSync(partial, file)
 	return contract
 }
 
@@ -250,6 +253,8 @@ function toRequest(incoming: NodeHttp.IncomingMessage): Request {
 }
 
 function writeResponse(response: Response, outgoing: NodeHttp.ServerResponse): void {
+	// The page left before its answer was ready.
+	if (outgoing.destroyed) return void response.body?.cancel()
 	outgoing.writeHead(response.status, Object.fromEntries(response.headers))
 	if (!response.body) {
 		outgoing.end()

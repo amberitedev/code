@@ -12,12 +12,13 @@ The package reads them, with their argument and answer types, from the chosen ve
 each time ([`contract.ts`](../../packages/modrinth-ui-dev/src/contract.ts)). That gives three things:
 
 - Anything without a handler answers with an empty value of the right type, so a new screen opens.
-- A handler returns only the fields that matter; the rest are filled in from the type. A field we
-  did not know was filled in is reported like a wrong answer, since `0` or `false` may mean
-  something. The ones where empty is right are in
-  [`accepted-gaps.txt`](../../packages/modrinth-ui-dev/src/accepted-gaps.txt).
+- A handler returns only the fields that matter; the rest are filled in from the type.
 - An answer that no longer fits its type, or a handler reading an argument the app stopped sending,
   is printed in the terminal and fails the live test.
+
+Empty has the right type but can have the wrong meaning: a limit of `0` closes the screen it is on.
+So everything answered empty is printed and fails the live test as well, unless
+[`accepted-gaps.txt`](../../packages/modrinth-ui-dev/src/accepted-gaps.txt) says empty is right.
 
 So write no full responses, and never copy a type of Modrinth's here.
 
@@ -31,15 +32,15 @@ So write no full responses, and never copy a type of Modrinth's here.
 
 ## Reaching something new
 
-The terminal names each command or route the UI used that has no handler. If its empty answer is not
-enough, add an entry under that name in the matching file of `handlers`. Look at the frontend's use
+The terminal names each command or route the UI used that has no handler, with the empty answer it
+got. If that is right, add the line to `accepted-gaps.txt`. If not, add an entry under that name in the matching file of `handlers`. Look at the frontend's use
 of it in `.repos/modrinth`, return only what the screen needs, and keep changes in the state that is
 already there.
 
 ## When Modrinth changes
 
-`vp test run --project live packages/modrinth-ui-dev` runs the real app at Modrinth's `main` and
-names every handler that no longer fits. Beyond handlers, the package relies on three seams: the
+`vp test run --project live packages/modrinth-ui-dev` runs the real app at Modrinth's `main`, opens
+its pages in Chrome, and names every handler that no longer fits. Beyond handlers, the package relies on three seams: the
 script injected before the app's entry, the replaced `@tauri-apps/plugin-http` and event decoder, and
 the environment variables Modrinth reads its API addresses from. The same test covers those.
 

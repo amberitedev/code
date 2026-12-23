@@ -1,6 +1,7 @@
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
+import * as NodeSqlite from 'node:sqlite'
 
 const LANGUAGE_COVERAGE =
 	'packages/ui/src/layouts/wrapped/settings/language-settings/language-settings-coverage.generated.ts'
@@ -19,12 +20,28 @@ export function sharedFolder(worktree: string): string {
 
 /** Modrinth's source at `ref`, installed and ready for Vite. `store` keeps one per commit. */
 export async function prepareCheckout(ref: string, store: string): Promise<Checkout> {
-	const commit = resolveCommit(ref)
+	const commit = resolveCommit(ref, store)
 	const folder = NodePath.join(store, commit.slice(0, 12))
 	const ready = NodePath.join(folder, '.ready')
 	if (NodeFS.existsSync(ready)) return { folder, commit }
 
-	console.log(`Preparing Modrinth ${ref} (${commit.slice(0, 12)}), once per version.`)
+	console.log(
+		`Preparing Modrinth ${ref} (${commit.slice(0, 12)}), once per version. If another checkout already is, this waits for it.`,
+	)
+	NodeFS.mkdirSync(store, { recursive: true })
+	// A SQLite lock, since the system lets go of it however the process holding it ends.
+	const lock = new NodeSqlite.DatabaseSync(`${folder}.lock`, { timeout: 15 * 60_000 })
+	try {
+		lock.exec('BEGIN EXCLUSIVE')
+		if (!NodeFS.existsSync(ready)) await prepare(commit, folder)
+		NodeFS.writeFileSync(ready, commit)
+	} finally {
+		lock.close()
+	}
+	return { folder, commit }
+}
+
+async function prepare(commit: string, folder: string): Promise<void> {
 	await downloadSource(commit, folder)
 	run(
 		'pnpm install --frozen-lockfile --ignore-scripts --filter @modrinth/monorepo --filter @modrinth/app-frontend...',
@@ -35,8 +52,6 @@ export async function prepareCheckout(ref: string, store: string): Promise<Check
 	if (manifest.includes('"i18n:coverage"')) {
 		run(`node scripts/run.mjs coverage-i18n --write ${LANGUAGE_COVERAGE} --quiet`, folder)
 	}
-	NodeFS.writeFileSync(ready, commit)
-	return { folder, commit }
 }
 
 /** Unpacks the parts of Modrinth's monorepo the app's UI builds from. */
@@ -65,26 +80,39 @@ async function downloadSource(commit: string, folder: string): Promise<void> {
 	if (status !== 0) throw new Error(`Could not unpack Modrinth's source: ${stderr}`)
 }
 
-/** The commit a branch, tag or full `refs/…` name of Modrinth's points at now. */
-function resolveCommit(ref: string): string {
+/** The commit a branch, tag or full `refs/…` name of Modrinth's points at, now or when last online. */
+function resolveCommit(ref: string, store: string): string {
 	if (/^[0-9a-f]{40}$/.test(ref)) return ref
+	const last = NodePath.join(store, 'refs', encodeURIComponent(ref))
+	const listed = listRefs(ref)
+	if (listed === undefined) {
+		if (!NodeFS.existsSync(last)) throw new Error(`Could not ask GitHub which commit ${ref} is.`)
+		console.log(`GitHub did not answer, so this is ${ref} as of the last start.`)
+		return NodeFS.readFileSync(last, 'utf8')
+	}
+	const commit = listed.find((entry) => entry.commit)?.commit
+	if (!commit) {
+		throw new Error(`Modrinth has no branch or tag "${ref}". Commits need all 40 characters.`)
+	}
+	NodeFS.mkdirSync(NodePath.dirname(last), { recursive: true })
+	NodeFS.writeFileSync(last, commit)
+	return commit
+}
+
+/** What `ref` can name in Modrinth's repository, best first, or `undefined` with no connection. */
+function listRefs(ref: string) {
 	const name = ref.replace(/^modrinth\//, '')
 	const names = name.startsWith('refs/')
 		? [name]
 		: [`refs/tags/${name}^{}`, `refs/tags/${name}`, `refs/heads/${name}`]
-	const listed = NodeChildProcess.execFileSync(
+	const { status, stdout } = NodeChildProcess.spawnSync(
 		'git',
 		['ls-remote', 'https://github.com/modrinth/code', ...names],
 		{ encoding: 'utf8', windowsHide: true },
 	)
-	const commits = new Map(
-		listed.split('\n').map((line) => line.split('\t').toReversed() as [string, string]),
-	)
-	const commit = names.map((entry) => commits.get(entry)).find(Boolean)
-	if (!commit) {
-		throw new Error(`Modrinth has no branch or tag "${name}". Commits need all 40 characters.`)
-	}
-	return commit
+	if (status !== 0) return undefined
+	const lines = stdout.split('\n').map((line) => line.split('\t'))
+	return names.map((entry) => ({ commit: lines.find(([, found]) => found === entry)?.[0] }))
 }
 
 function run(command: string, cwd: string): void {

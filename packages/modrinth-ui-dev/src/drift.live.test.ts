@@ -1,6 +1,7 @@
 import * as NodeNet from 'node:net'
 import * as NodePath from 'node:path'
 
+import { type Browser, chromium } from 'playwright-core'
 import { afterAll, beforeAll, expect, it } from 'vite-plus/test'
 import { WebSocket } from 'ws'
 
@@ -21,6 +22,7 @@ const WORLD = '/v1/servers/running/worlds/running-world'
 const worktree = NodePath.resolve(import.meta.dirname, '../../..')
 const reports: Array<string> = []
 let server: Awaited<ReturnType<typeof startServer>>
+let browser: Browser
 
 // Vite works in this process, and Node gives up on `::1` if that keeps it busy for 250 ms.
 NodeNet.setDefaultAutoSelectFamilyAttemptTimeout(10_000)
@@ -34,15 +36,17 @@ beforeAll(async () => {
 		cacheFolder: NodePath.join(shared, 'api'),
 		report: (message) => reports.push(message),
 	})
+	browser = await chromium.launch({ channel: 'chrome' })
 })
-afterAll(() => server?.close())
+afterAll(async () => {
+	await browser?.close()
+	await server?.close()
+})
 
 /** Fails on anything the server said about its own answers since the last look. */
 function expectRightAnswers() {
-	const wrong = reports.splice(0).filter((message) => !message.startsWith('No handler for'))
-	const advice =
-		'Fix these in src/handlers, or see src/accepted-gaps.txt for a field left out on purpose'
-	expect(wrong, advice).toEqual([])
+	const advice = 'Fix these in src/handlers, or see src/accepted-gaps.txt where empty is right'
+	expect(reports.splice(0), advice).toEqual([])
 }
 
 async function ask(path: string, init?: RequestInit) {
@@ -205,6 +209,61 @@ it('follows a server over its socket and its stream of changes', async () => {
 
 	expect((await reader?.read())?.value).toContain('protocol.reset')
 	await reader?.cancel()
+	expectRightAnswers()
+})
+
+/** The pages of the app, each with something only its own data puts there. */
+const PAGES = {
+	'/': 'Cozy survival',
+	'/browse/mod': 'Fabric API',
+	'/project/sodium': 'Compatibility',
+	'/project/sodium/versions': 'Date published',
+	'/instance/survival': 'Mod Menu',
+	'/instance/survival/files': 'options.txt',
+	'/instance/survival/worlds': 'A public server',
+	'/instance/survival/share': 'Invite friends',
+	'/instance/survival/logs': 'receiving live logs',
+	'/instance/modpack': 'Fabulously Optimized',
+	'/skins': 'Default skins',
+	'/screenshots': 'Cozy survival',
+	'/user/ui-dev': 'A made-up account',
+	'/hosting/manage/new': 'Setup server',
+	'/hosting/manage/': 'Suspended server',
+	'/hosting/manage/running': 'Press the green start button',
+	'/hosting/manage/running/content': 'Lithium',
+	'/hosting/manage/running/files': 'server.properties',
+	'/hosting/manage/running/backups': 'Before the update',
+	'/hosting/manage/running/access': 'ui-dev',
+}
+
+it('opens every page with its content, no error and nothing missing', async () => {
+	const page = await browser.newPage({ viewport: { width: 1400, height: 850 } })
+	const problems: Array<string> = []
+	let current = '/'
+	page.on('pageerror', (error) => problems.push(`${current}: ${error.message}`))
+	page.on('response', (response) => {
+		if (response.status() >= 500) {
+			problems.push(`${current}: ${response.status()} ${response.url()}`)
+		}
+	})
+	await page.goto(server.origin, { waitUntil: 'commit' })
+	for (const [path, content] of Object.entries(PAGES)) {
+		current = path
+		// Moves inside the app, as its links do. Loading it anew each time takes most of a minute.
+		await page.evaluate((to) => {
+			if (to === window.location.pathname) return
+			window.history.pushState({}, '', to)
+			window.dispatchEvent(new PopStateEvent('popstate', { state: {} }))
+		}, path)
+		await page
+			.locator('.app-viewport')
+			.getByText(content)
+			.first()
+			.waitFor()
+			.catch(() => problems.push(`${path} never showed "${content}"`))
+	}
+	await page.close()
+	expect(problems).toEqual([])
 	expectRightAnswers()
 })
 

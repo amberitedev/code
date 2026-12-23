@@ -76,7 +76,7 @@ export type BackendOptions = {
 	readonly publicApi: PublicApi
 	/** Says what the app asked for that has no answer here, or where an answer looks wrong. */
 	readonly report: (message: string) => void
-	/** Reports of fields a handler leaves out that are fine as they are. */
+	/** Reports of empty answers that are fine as they are. */
 	readonly accepted: ReadonlySet<string>
 	/** Whether a request names our made-up account, which the real API must never see. */
 	readonly isPrivate: (path: string) => boolean
@@ -88,19 +88,21 @@ export type Backend = ReturnType<typeof createBackend>
 export function createBackend(options: BackendOptions) {
 	const { contract, commands, routes, publicApi, isPrivate } = options
 	const reported = new Set<string>()
-	const report = (message: string) => {
-		if (reported.has(message)) return
+	/** Says `message` once, unless it is accepted. `at` is where Modrinth asks, which moves often. */
+	const report = (message: string, at?: string) => {
+		if (reported.has(message) || options.accepted.has(message)) return
 		reported.add(message)
-		options.report(message)
+		options.report(at ? `${message} (${at})` : message)
 	}
+	const unhandled = (name: string, value: unknown, at?: string) =>
+		report(`No handler for ${name}, so the app gets ${JSON.stringify(value)}`, at)
 
 	const finish = (name: string, schema: Schema, value: unknown) => {
 		if (value instanceof Exact) return value.value
 		const { definitions } = contract
 		const problems = value === undefined ? [] : mismatches(schema, value, definitions)
 		for (const { path, problem } of problems) {
-			const message = `${name} answers ${path.replace(/\[\d+\]/g, '[]') || 'a value'}: ${problem}`
-			if (!options.accepted.has(message)) report(message)
+			report(`${name} answers ${path.replace(/\[\d+\]/g, '[]') || 'a value'}: ${problem}`)
 		}
 		return complete(schema, value, definitions)
 	}
@@ -108,7 +110,6 @@ export function createBackend(options: BackendOptions) {
 	const invoke = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
 		const command = contract.commands[name]
 		const handler = commands[name]
-		if (!handler) report(`No handler for ${name}${command ? ` (${command.at})` : ''}`)
 		const known = command?.args
 		const checked = new Proxy(args, {
 			get: (target, key) => {
@@ -119,7 +120,9 @@ export function createBackend(options: BackendOptions) {
 			},
 		})
 		const value = await handler?.(checked as never)
-		return finish(name, command?.result ?? { kind: 'unknown' }, value)
+		const result = finish(name, command?.result ?? { kind: 'unknown' }, value) ?? null
+		if (!handler) unhandled(name, result, command?.at)
+		return result
 	}
 
 	const request = async (
@@ -130,7 +133,6 @@ export function createBackend(options: BackendOptions) {
 	): Promise<Response> => {
 		const { method } = incoming
 		const query = new URL(incoming.url).searchParams
-		const name = `${method} ${api} ${path}`
 		const matching = <Entry extends Pick<ApiRequest, 'api' | 'method' | 'path'>>(
 			entries: ReadonlyArray<Entry>,
 		) =>
@@ -149,16 +151,11 @@ export function createBackend(options: BackendOptions) {
 			const response = await publicApi.get(MODRINTH_API + path + search)
 			if (response.status !== 401 && response.status !== 403) return response
 		}
-		if (!handler && !known) {
-			report(`No handler for ${name}, and its type is unknown`)
+		const name = `${method} ${api} ${known?.path ?? path}`
+		// A file, such as a server's icon, has no empty version, and neither has an unknown route.
+		if (!handler && (!known || (method === 'GET' && known.result.kind === 'unknown'))) {
+			unhandled(name, 404, known?.at)
 			return Response.json({ error: 'not_found', description: name }, { status: 404 })
-		}
-		if (!handler) {
-			report(`No handler for ${name} (${known?.at})`)
-			// A file, such as a server's icon, has no empty version.
-			if (method === 'GET' && known?.result.kind === 'unknown') {
-				return Response.json({ error: 'not_found' }, { status: 404 })
-			}
 		}
 
 		const bytes = new Uint8Array(await incoming.arrayBuffer())
@@ -169,8 +166,8 @@ export function createBackend(options: BackendOptions) {
 			{ query, body, bytes, node } as RouteCall<never>,
 		)
 		if (value instanceof Response) return value
-		const pattern = `${method} ${api} ${known?.path ?? path}`
-		const result = finish(pattern, known?.result ?? { kind: 'unknown' }, value)
+		const result = finish(name, known?.result ?? { kind: 'unknown' }, value)
+		if (!handler) unhandled(name, result ?? null, known?.at)
 		return value === undefined && known?.result.kind === 'null'
 			? new Response(null, { status: 204 })
 			: Response.json(result)
