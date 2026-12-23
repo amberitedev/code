@@ -60,6 +60,7 @@ export async function startMojang(
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 	server.unref()
 	const address = server.address()
-	if (address === null || typeof address === 'string') throw new Error('No port for the fake Mojang')
+	if (address === null || typeof address === 'string')
+		throw new Error('No port for the fake Mojang')
 	return { url: `http://127.0.0.1:${address.port}`, key: mojang.key }
 }
