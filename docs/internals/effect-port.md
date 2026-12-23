@@ -21,6 +21,7 @@ apps/backend              Effect on Cloudflare Workers
 apps/desktop              Rust and Tauri host
 apps/core                 the Core
 apps/app                  the Effect UI App
+apps/website              Astro. The landing, download and install pages, with no sign-in
 apps/web                  later: website with server control
 ```
 

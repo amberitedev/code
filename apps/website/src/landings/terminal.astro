@@ -12,8 +12,10 @@ const session: { text: string; kind?: 'cmd' | 'ok' | 'dim' }[] = [
 	{ text: 'Installed Copal 1.0.0 to ~/.local/bin/copal' },
 	{ text: 'Set it up as a service with: sudo ~/.local/bin/copal setup', kind: 'dim' },
 	{ text: 'sudo ~/.local/bin/copal setup', kind: 'cmd' },
-	{ text: 'Open Amberite, go to Settings > Cores > Add Core, and enter K7QD-4MXR.' },
-	{ text: 'The code works for 10 minutes.', kind: 'dim' },
+	{ text: 'Set up. Next, as yourself and without sudo: copal login', kind: 'dim' },
+	{ text: 'copal login', kind: 'cmd' },
+	{ text: 'Your one-time code' },
+	{ text: 'K7QD-4MXR   expires in 15 minutes' },
 	{ text: 'Signed in as maya.', kind: 'ok' },
 	{ text: 'cat bill.txt', kind: 'cmd' },
 ]
@@ -50,7 +52,7 @@ const specs = [
 	},
 	{
 		part: 'Core',
-		does: 'Server manager. One command installs it. Pair it by entering the code it prints into the App.',
+		does: 'Server manager. One command installs it. Pair it by entering the code it shows into the App.',
 		on: 'Home PC, old laptop, VPS',
 		href: '/core',
 	},
@@ -155,7 +157,10 @@ const specs = [
 			</li>
 			<li>
 				<span class="n">03</span>
-				<p>Enter the code it prints into the App. Create a server and share it.</p>
+				<p>
+					<a href="/core">Set it up</a>, then enter the code it shows into the App. Create a server and
+					share it.
+				</p>
 			</li>
 		</ol>
 		<p class="more label">

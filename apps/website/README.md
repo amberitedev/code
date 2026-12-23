@@ -3,8 +3,8 @@
 The landing page, the App and Core pages, and the pages links open. It is Astro, built to plain
 files and served by Cloudflare with no Worker code, so a visit costs no request.
 
-`pnpm dev` runs it locally, with sample releases. `pnpm run deploy` publishes it, signed in with
-`pnpm exec wrangler login`; the `Website deploy` workflow runs it on a push to main. The script
+`vp run dev` here runs it locally, with sample releases. `vp run deploy` publishes it, signed in with
+`vp exec wrangler login`; the `Website deploy` workflow runs it on a push to main. The script
 passes the site's address as `--site`, which is where the install command on the page gets its
 host: change it there when the domain moves.
 

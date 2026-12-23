@@ -96,17 +96,25 @@ function newest(product: Product, published: GithubRelease[]): Release | null {
 
 async function fromGithub(): Promise<Releases> {
 	const token = process.env.GITHUB_TOKEN
-	const response = await fetch(`https://api.github.com/repos/${REPOSITORY}/releases?per_page=100`, {
-		headers: {
-			Accept: 'application/vnd.github+json',
-			...(token ? { Authorization: `Bearer ${token}` } : {}),
-		},
-	})
-	// A page that names the wrong release is worse than no deploy.
-	if (!response.ok) throw new Error(`GitHub answered ${response.status} for the release list`)
-	const body: unknown = await response.json()
-	if (!Array.isArray(body)) throw new Error('GitHub did not answer with a list of releases')
-	const published = body.filter(isRelease)
+	const published: GithubRelease[] = []
+	// The App, the Core and their betas share one list, so a stable release may be pages back.
+	for (let page = 1, last = false; !last; page++) {
+		const response = await fetch(
+			`https://api.github.com/repos/${REPOSITORY}/releases?per_page=100&page=${page}`,
+			{
+				headers: {
+					Accept: 'application/vnd.github+json',
+					...(token ? { Authorization: `Bearer ${token}` } : {}),
+				},
+			},
+		)
+		// A page that names the wrong release is worse than no deploy.
+		if (!response.ok) throw new Error(`GitHub answered ${response.status} for the release list`)
+		const body: unknown = await response.json()
+		if (!Array.isArray(body)) throw new Error('GitHub did not answer with a list of releases')
+		published.push(...body.filter(isRelease))
+		last = body.length < 100
+	}
 	return { app: newest(products.app, published), core: newest(products.core, published) }
 }
 
