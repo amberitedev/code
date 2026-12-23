@@ -1,12 +1,19 @@
 .collapsible-panel {
 	height: var(--collapsible-panel-height);
 	overflow: hidden;
-	transition: height 0.3s ease-in-out;
+	transition:
+		height var(--collapsible-duration, 300ms) ease-in-out,
+		opacity var(--collapsible-duration, 300ms) ease-in-out;
 }
 
 .collapsible-panel[data-starting-style],
 .collapsible-panel[data-ending-style] {
 	height: 0;
+}
+
+.collapsible-panel.fade[data-starting-style],
+.collapsible-panel.fade[data-ending-style] {
+	opacity: 0;
 }
 
 .collapsible-panel.overflow-visible {

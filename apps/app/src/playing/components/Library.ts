@@ -839,6 +839,8 @@ const toolbar = (
 					Changed: ({ key, values }) =>
 						isLibraryFilter(key) ? Message.ChangedFilter({ filter: key, values }) : undefined,
 					ClearedAll: () => Message.ClearedFilters(),
+					Toggled: () => undefined,
+					Hovered: () => undefined,
 				},
 			}),
 		),

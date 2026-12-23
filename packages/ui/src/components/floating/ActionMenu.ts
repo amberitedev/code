@@ -8,6 +8,13 @@ import { Menu } from 'effect/ui/kit'
 import type { Icon } from '../../icons/Icon.ts'
 import { Tooltip } from './Tooltip.ts'
 
+// The look every menu shares, for one drawn on the kit's `Menu` elsewhere, such as `SelectMenu`.
+export const menuPositionerClass = 'z-[9999] m-0 overflow-visible border-0 bg-transparent p-0'
+export const menuPopupClass =
+	'floating-expand relative flex flex-col rounded-lg bg-surface-3 p-2 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]'
+export const menuItemClass =
+	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50'
+
 export interface ActionMenuOption<M> {
 	readonly id: string
 	readonly label: string
@@ -92,7 +99,7 @@ export const ActionMenu = <M, R = never>(
 				if (option.href === undefined && option.tooltip === undefined)
 					return menu
 						.item({ element: h.div.key(option.id), value: option.id })
-						.class(...itemClass(option))
+						.class(menuItemClass, toneClass(option))
 						.children(children)
 				const link = menu
 					.linkItem({
@@ -101,7 +108,7 @@ export const ActionMenu = <M, R = never>(
 							.attrs({ href: option.disabled === true ? undefined : option.href }),
 						value: option.id,
 					})
-					.class(...itemClass(option))
+					.class(menuItemClass, toneClass(option))
 					.children(children)
 				return option.tooltip === undefined
 					? link
@@ -113,37 +120,29 @@ export const ActionMenu = <M, R = never>(
 					context: (element) => menu.contextTrigger(element),
 				}),
 				menu.mounted &&
-					menu
-						.positioner(h.div.class('z-[9999] m-0 overflow-visible border-0 bg-transparent p-0'))
-						.children(
-							menu
-								.popup(
-									h.div.class(
-										'floating-expand relative flex flex-col rounded-lg bg-surface-3 p-2 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]',
-									),
-								)
-								.attr('aria-label', label)
-								.children(
-									menu.arrow(h.div.class('action-menu-arrow')),
-									options.flatMap((option) => [
-										option.divided === true &&
-											h.div
-												.key(`${option.id}:divider`)
-												.attr('role', 'separator')
-												.class('my-1 h-px bg-surface-5'),
-										itemOf(option),
-									]),
-								),
-						),
+					menu.positioner(h.div.class(menuPositionerClass)).children(
+						menu
+							.popup(h.div.class(menuPopupClass))
+							.attr('aria-label', label)
+							.children(
+								menu.arrow(h.div.class('action-menu-arrow')),
+								options.flatMap((option) => [
+									option.divided === true &&
+										h.div
+											.key(`${option.id}:divider`)
+											.attr('role', 'separator')
+											.class('my-1 h-px bg-surface-5'),
+									itemOf(option),
+								]),
+							),
+					),
 			)
 		},
 	})
 
-const itemClass = (option: ActionMenuOption<unknown>) => [
-	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50',
+const toneClass = (option: ActionMenuOption<unknown>) =>
 	option.danger === true
 		? 'text-red [&>svg]:text-red'
 		: option.brand === true
 			? 'text-brand [&>svg]:text-brand'
-			: 'text-contrast [&>svg]:text-primary',
-]
+			: 'text-contrast [&>svg]:text-primary'

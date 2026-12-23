@@ -9,6 +9,7 @@ import { I18n } from '../../providers/i18n.ts'
 import { Admonition } from '../base/Admonition.ts'
 import { Button } from '../base/buttons/Button.ts'
 import { Checkbox } from '../base/Checkbox.ts'
+import { ScrollFade } from '../base/ScrollFade.ts'
 import { Table } from '../base/Table.ts'
 import { NewModal } from './NewModal.ts'
 import { UnknownFileSandboxNotice } from './UnknownFileSandboxNotice.ts'
@@ -131,15 +132,18 @@ export const UnknownFileWarningModal = Html.component({
 							h.span.class('font-medium text-contrast').children(fileName),
 							formatMessage(modpack ? messages.modpackWarningBody : messages.modWarningBody),
 						],
-					}).class('w-full'),
+					}).class('w-full shadow-none'),
 					!offerSandbox &&
 						h.p
 							.class('m-0 w-full leading-6 text-primary')
 							.children(formatMessage(messages.reviewedFiles)),
 					modpack &&
 						externalFiles.length > 0 &&
-						h.div.class('max-h-[242px] w-full overflow-y-auto rounded-2xl shadow-sm').children(
-							Table(h, {
+						ScrollFade(h, {
+							maxHeight: '242px',
+							size: '0.5rem',
+							class: 'w-full rounded-2xl',
+							content: Table(h, {
 								columns: [
 									{
 										key: 'name',
@@ -151,7 +155,7 @@ export const UnknownFileWarningModal = Html.component({
 								virtualized: true,
 								virtualRowHeight: 48,
 							}),
-						),
+						}),
 					offerSandbox && UnknownFileSandboxNotice(h, { intl: h.reads.intl }),
 					!offerSandbox &&
 						h.p

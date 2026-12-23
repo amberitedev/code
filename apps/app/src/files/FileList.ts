@@ -952,6 +952,7 @@ export const FileList = Html.component({
 																	type: 'empty-inbox',
 																	heading: intl.formatMessage(messages.emptyTitle),
 																	description: intl.formatMessage(messages.emptyDescription),
+																	hidePattern: true,
 																})
 															: h.div
 																	.class('flex flex-col')

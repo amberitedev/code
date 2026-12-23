@@ -1,3 +1,4 @@
+import * as Schema from 'effect/Schema'
 import type { Html } from 'effect/ui/html'
 
 /**
@@ -6,3 +7,6 @@ import type { Html } from 'effect/ui/html'
  * Vite plugin (`./vite.ts`) turns into this. `@modrinth/assets` names each icon after its file.
  */
 export type Icon = <M>(h: Html.H<M>) => Html.SvgElement<M, never, SVGSVGElement, 'svg'>
+
+/** An `Icon` in a component's props. */
+export const IconSchema = Schema.declare((u: unknown): u is Icon => typeof u === 'function')

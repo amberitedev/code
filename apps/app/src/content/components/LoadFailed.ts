@@ -46,5 +46,10 @@ export const LoadFailed = <M>(
 					),
 			],
 		})
-	return EmptyState(h, { type: 'error', heading: title, description: causeMessage(cause) })
+	return EmptyState(h, {
+		type: 'error',
+		heading: title,
+		description: causeMessage(cause),
+		hidePattern: true,
+	})
 }

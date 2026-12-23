@@ -1,72 +1,87 @@
 import './EmptyState.css'
 
-import DoneIllustration from '@modrinth/assets/illustrations/done.svg?view'
-import EmptyInboxIllustration from '@modrinth/assets/illustrations/empty-inbox.svg?view'
-import EmptyIllustration from '@modrinth/assets/illustrations/empty.svg?view'
-import ErrorIllustration from '@modrinth/assets/illustrations/error.svg?view'
-import NoConnectionIllustration from '@modrinth/assets/illustrations/no-connection.svg?view'
-import NoCreditCardIllustration from '@modrinth/assets/illustrations/no-credit-card.svg?view'
-import NoDocumentsIllustration from '@modrinth/assets/illustrations/no-documents.svg?view'
-import NoGPSIllustration from '@modrinth/assets/illustrations/no-gps.svg?view'
-import NoImagesIllustration from '@modrinth/assets/illustrations/no-images.svg?view'
-import NoItemsCartIllustration from '@modrinth/assets/illustrations/no-items-cart.svg?view'
-import NoMessagesIllustration from '@modrinth/assets/illustrations/no-messages.svg?view'
-import NoSearchResultIllustration from '@modrinth/assets/illustrations/no-search-result.svg?view'
-import NoTasksIllustration from '@modrinth/assets/illustrations/no-tasks.svg?view'
+import BoxesIcon from '@modrinth/assets/icons/boxes.svg?view'
+import CloudAlertIcon from '@modrinth/assets/icons/cloud-alert.svg?view'
+import FileQuestionMarkIcon from '@modrinth/assets/icons/file-question-mark.svg?view'
+import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
+import ImageOffIcon from '@modrinth/assets/icons/image-off.svg?view'
+import RouteOffIcon from '@modrinth/assets/icons/route-off.svg?view'
+import SearchXIcon from '@modrinth/assets/icons/search-x.svg?view'
+import UnplugIcon from '@modrinth/assets/icons/unplug.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-const ILLUSTRATIONS = {
-	done: DoneIllustration,
-	empty: EmptyIllustration,
-	'empty-inbox': EmptyInboxIllustration,
-	error: ErrorIllustration,
-	'no-connection': NoConnectionIllustration,
-	'no-credit-card': NoCreditCardIllustration,
-	'no-documents': NoDocumentsIllustration,
-	'no-gps': NoGPSIllustration,
-	'no-images': NoImagesIllustration,
-	'no-items-cart': NoItemsCartIllustration,
-	'no-messages': NoMessagesIllustration,
-	'no-search-result': NoSearchResultIllustration,
-	'no-tasks': NoTasksIllustration,
+import type { Icon } from '../../icons/Icon.ts'
+
+const ICONS = {
+	empty: BoxesIcon,
+	'empty-inbox': FolderOpenIcon,
+	error: CloudAlertIcon,
+	'no-connection': UnplugIcon,
+	'no-documents': FileQuestionMarkIcon,
+	'no-gps': RouteOffIcon,
+	'no-images': ImageOffIcon,
+	'no-search-result': SearchXIcon,
 }
 
-export type EmptyStateType = keyof typeof ILLUSTRATIONS
+export type EmptyStateType = keyof typeof ICONS
 
 type Slot<M, R> = View.Content<M, R> | string
 
 /**
- * A centered illustration, heading, description and actions, for a list with nothing in it.
- * `illustration` replaces the one `type` picks, as the old `#illustration` slot did.
+ * A centered icon, heading, description and actions over a faint dot pattern, for a list with
+ * nothing in it. Give an `icon` that fits the page, or a `type` for a common case. `illustration`
+ * draws something else in its place.
  */
 export const EmptyState = <M, R = never>(
 	h: Html.H<M>,
 	{
 		type,
+		icon = type && ICONS[type],
 		illustration,
 		heading,
 		description,
 		actions,
+		hidePattern = false,
 	}: {
 		readonly type?: EmptyStateType
+		readonly icon?: Icon | undefined
 		readonly illustration?: Slot<M, R> | undefined
 		readonly heading?: Slot<M, R> | undefined
 		readonly description?: Slot<M, R> | undefined
 		readonly actions?: View.Children<M, R> | undefined
+		/** No dots and less room around it, for one inside a card or a small panel. */
+		readonly hidePattern?: boolean
 	},
 ) =>
 	h.div
-		.class('mx-auto flex max-w-full flex-col items-center p-6 text-center')
+		.class(
+			'relative mx-auto flex w-full max-w-[448px] flex-col items-center overflow-hidden px-4 text-center',
+			hidePattern ? 'py-16' : 'pt-[160px] pb-[63px]',
+		)
 		.children(
-			illustration ??
-				(type &&
-					ILLUSTRATIONS[type](h).class('empty-illustration', 'h-[200px]', 'w-auto', 'max-w-full')),
+			!hidePattern &&
+				h.div
+					.attr('aria-hidden', 'true')
+					.class(
+						'empty-state-dots pointer-events-none absolute top-[-31px] left-1/2 h-[478px] w-[415px] -translate-x-1/2',
+					),
+			illustration !== undefined
+				? h.div.class('relative').children(illustration)
+				: icon?.(h)
+						.class('relative size-[72px] stroke-[1.5px] text-primary')
+						.attr('aria-hidden', 'true'),
 			h.div
-				.class('flex flex-col items-center gap-1.5')
+				.class(
+					'relative flex flex-col items-center gap-2',
+					illustration === undefined && icon !== undefined && 'mt-6',
+				)
 				.children(
-					h.span.class('text-2xl font-semibold text-contrast').children(heading),
-					description !== undefined && h.span.class('text-secondary').children(description),
+					heading !== undefined &&
+						h.h2.class('m-0 text-2xl leading-8 font-semibold text-contrast').children(heading),
+					description !== undefined &&
+						h.p.class('m-0 text-base leading-6 text-primary').children(description),
 				),
-			actions && h.div.class('mt-8 flex gap-2').children(...actions),
+			actions &&
+				h.div.class('relative mt-6 flex flex-wrap justify-center gap-2').children(...actions),
 		)

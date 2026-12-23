@@ -7,11 +7,9 @@ import { Command, Component, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Tabs } from 'effect/ui/kit'
 
-import type { Icon } from '../../icons/Icon.ts'
+import { IconSchema } from '../../icons/Icon.ts'
 
 // Icons compare by identity.
-const IconSchema = Schema.declare((u: unknown): u is Icon => typeof u === 'function')
-
 const Tab = Schema.Struct({
 	label: Schema.String,
 	href: Schema.String,

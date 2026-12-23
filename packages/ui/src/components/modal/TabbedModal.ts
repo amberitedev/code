@@ -14,7 +14,7 @@ import { Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { defineMessages } from '../../composables/i18n.ts'
-import type { Icon } from '../../icons/Icon.ts'
+import { IconSchema } from '../../icons/Icon.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
@@ -26,8 +26,6 @@ const messages = defineMessages({
 	collapseSidebar: { id: 'modal.tabbed.collapse-sidebar', defaultMessage: 'Collapse sidebar' },
 	collapse: { id: 'modal.tabbed.collapse', defaultMessage: 'Collapse' },
 })
-
-const IconSchema = Schema.declare((input: unknown): input is Icon => typeof input === 'function')
 
 /** One tab of a `TabbedModal`, in its sidebar under `category`. */
 export const TabbedModalTab = Schema.Struct({
@@ -208,11 +206,11 @@ export const TabbedModal = Html.component({
 			? 'flex flex-1 flex-col'
 			: rail
 				? [
-						'grid h-[min(65vh,640px)] transition-[grid-template-columns]',
+						'grid flex-1 transition-[grid-template-columns]',
 						RAIL_TRANSITION,
 						railExpanded ? 'grid-cols-[250px_minmax(0,1fr)]' : 'grid-cols-[76px_minmax(0,1fr)]',
 					]
-				: 'grid h-[min(65vh,640px)] grid-cols-[250px_minmax(0,1fr)]'
+				: 'grid flex-1 grid-cols-[250px_minmax(0,1fr)]'
 		const sidebarClass = mobile
 			? 'flex-1 gap-4 p-4'
 			: rail
@@ -390,12 +388,17 @@ export const TabbedModal = Html.component({
 			props: {
 				open,
 				...(hasBreadcrumb ? {} : { header }),
-				maxWidth: '928px',
-				width: '928px',
+				maxWidth: '1200px',
+				width: '1200px',
 				noPadding: true,
 				hideHeader: mobile,
 				mobileSheet: true,
-				bodyClass: mobile ? '!bg-surface-3' : '!bg-surface-3 !rounded-xl',
+				bodyClass: [
+					'!bg-surface-3 [&>[data-modal-content]]:flex [&>[data-modal-content]]:flex-1',
+					!mobile && 'h-[min(1024px,calc(100dvh-6rem))] !rounded-xl',
+				]
+					.filter(Boolean)
+					.join(' '),
 				...(mobile ? { ariaLabelledby: headingId } : {}),
 			},
 			onEmit: { Hide: () => Message.Hid(), AfterHide: () => Message.AfterHid() },
@@ -403,13 +406,13 @@ export const TabbedModal = Html.component({
 				title:
 					hasBreadcrumb &&
 					h.span
-						.class('flex min-w-0 items-center gap-2 text-lg font-semibold text-primary')
+						.class('flex min-w-0 items-center gap-2.5 text-2xl font-semibold text-primary')
 						.children(
-							h.span.class('flex min-w-0 items-center gap-2').children(h.slots.breadcrumb),
-							ChevronRightIcon(h).class('shrink-0').attr('aria-hidden', 'true'),
-							h.span.class('font-extrabold text-contrast').children(header),
+							h.span.class('flex min-w-0 items-center gap-2.5').children(h.slots.breadcrumb),
+							ChevronRightIcon(h).class('size-6 shrink-0').attr('aria-hidden', 'true'),
+							h.span.class('text-contrast').children(header),
 						),
-				body: h.div.children(
+				body: h.div.class('flex min-h-0 min-w-0 flex-1 flex-col').children(
 					mobile &&
 						open &&
 						h.span
