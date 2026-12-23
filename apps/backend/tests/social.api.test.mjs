@@ -165,6 +165,50 @@ NodeTest.test(
 )
 
 NodeTest.test(
+	'an account that hides its activity looks offline to its friends and still sees theirs',
+	async () => {
+		const backend = await startBackend('activity-privacy')
+		try {
+			for (const user of ['alice', 'bob']) await backend.account(user)
+			await backend.db
+				.prepare(
+					"INSERT INTO friends (user_id,friend_id,accepted,created) VALUES ('alice','bob',1,'2026-01-01')",
+				)
+				.run()
+			const show = (activityPrivacy) =>
+				backend.call(
+					'EditPreferences',
+					{ id: 'alice', social: { activityPrivacy } },
+					{ token: 'mra_alice' },
+				)
+			const status = (user, profileName) => (message) =>
+				message._tag === 'StatusUpdate' &&
+				message.status.userId === user &&
+				message.status.profileName === profileName
+			await show('none')
+			const alice = await connect(backend, 'alice')
+			const bob = await connect(backend, 'bob')
+			const synced = await bob.next((message) => message._tag === 'FriendStatuses')
+			NodeAssert.deepEqual(synced.statuses, [])
+			await alice.next(status('bob', null))
+
+			// Showing it again tells her friends at once, and hiding it takes her offline for them.
+			alice.socket.send(JSON.stringify({ _tag: 'StatusUpdate', profileName: 'Survival' }))
+			await show('friends')
+			await bob.next(status('alice', 'Survival'))
+			await show('none')
+			await bob.next((message) => message._tag === 'UserOffline' && message.id === 'alice')
+			bob.socket.send(JSON.stringify({ _tag: 'StatusUpdate', profileName: 'Skyblock' }))
+			await alice.next(status('bob', 'Skyblock'))
+			alice.socket.close()
+			bob.socket.close()
+		} finally {
+			await backend.dispose()
+		}
+	},
+)
+
+NodeTest.test(
 	'each friends change reaches the other side and every installation of the account that made it',
 	async () => {
 		const backend = await startBackend('friend-changes')

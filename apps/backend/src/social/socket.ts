@@ -12,11 +12,19 @@ import * as Schema from 'effect/Schema'
 import { Headers as HttpHeaders } from 'effect/http'
 
 import { accountFor, tokenOf } from '../common/auth'
+import { activityHidden } from './preferences'
 import { all, Bindings, requestServices, run, type Services } from '../common/services'
 import type { Env } from '../common/types'
 
 /** What each socket keeps through hibernation. */
-type Connection = { userId: string; sessionId: string; expires: string; presence: UserStatus }
+type Connection = {
+	userId: string
+	sessionId: string
+	expires: string
+	presence: UserStatus
+	/** The account shows its friends nothing of its presence. */
+	hidden: boolean
+}
 
 const encodeMessage = Schema.encodeSync(
 	Schema.fromJsonString(Schema.toCodecJson(FriendsServerMessage)),
@@ -32,7 +40,11 @@ const decodeMessage = Schema.decodeUnknownOption(
  * change calls only the objects of friends who are online.
  */
 export class FriendsHub extends DurableObject<Env> {
+	/** The last change of the account's activity setting, for a socket opening meanwhile. */
+	private activityChange: { readonly hidden: boolean } | null = null
+
 	async fetch(request: Request): Promise<Response> {
+		const changeBefore = this.activityChange
 		const account = await this.run(accountFor(tokenOf(HttpHeaders.fromInput(request.headers))))
 		const pair = new WebSocketPair()
 		const connection: Connection = {
@@ -40,6 +52,10 @@ export class FriendsHub extends DurableObject<Env> {
 			sessionId: account.session_id,
 			expires: account.expires,
 			presence: { userId: account.id, profileName: null, lastUpdate: iso(nowMillis()) },
+			hidden:
+				this.activityChange !== null && this.activityChange !== changeBefore
+					? this.activityChange.hidden
+					: activityHidden(account),
 		}
 		pair[1].serializeAttachment(connection)
 		// Accepted before the account is listed online, so a friend who finds it there is heard.
@@ -47,18 +63,26 @@ export class FriendsHub extends DurableObject<Env> {
 		await this.scheduleExpiry()
 		await this.run(setOnline(account.id))
 		// The same call that tells each friend this account is online answers with their presence.
-		const statuses = await this.broadcast(account.id, {
-			_tag: 'StatusUpdate',
-			status: connection.presence,
-		})
+		const statuses = await this.broadcast(account.id)
 		pair[1].send(encodeMessage({ _tag: 'FriendStatuses', statuses }))
 		return new Response(null, { status: 101, webSocket: pair[0] })
 	}
 
-	/** This account's presence, or null when none of its installations is online. */
+	/** This account's presence as its friends see it: null when it is offline or hides it. */
 	status(): UserStatus | null {
 		const [socket] = this.online()
-		return socket ? attachment(socket).presence : null
+		if (!socket) return null
+		const { hidden, presence } = attachment(socket)
+		return hidden ? null : presence
+	}
+
+	/** The account `userId` began or stopped hiding its activity: its friends see it go or come. */
+	async hideActivity(userId: string, hidden: boolean): Promise<void> {
+		this.activityChange = { hidden }
+		const sockets = this.online()
+		if (!sockets.length) return
+		for (const socket of sockets) socket.serializeAttachment({ ...attachment(socket), hidden })
+		await this.broadcast(userId, { _tag: 'UserOffline', id: userId })
 	}
 
 	/** Sends each message to every online installation of this account. */
@@ -71,14 +95,16 @@ export class FriendsHub extends DurableObject<Env> {
 
 	/**
 	 * A friend's presence changed: passes it on and answers with the presence of this account,
-	 * `userId`. One with no installation left is listed online only because its object lost its
-	 * sockets without a close event, as a deploy does, so it takes itself off.
+	 * `userId`. A friend who hides theirs only asks, with no message. An account with no socket left
+	 * is still listed when a deploy dropped its sockets without a close event, so it takes itself off.
 	 */
-	async friendPresence(userId: string, message: FriendsServerMessage): Promise<UserStatus | null> {
-		this.notify(message)
-		const status = this.status()
-		if (!status) await this.takeOffline(userId)
-		return status
+	async friendPresence(
+		userId: string,
+		message: FriendsServerMessage | null,
+	): Promise<UserStatus | null> {
+		if (message) this.notify(message)
+		if (!this.online().length) await this.takeOffline(userId)
+		return this.status()
 	}
 
 	async webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): Promise<void> {
@@ -104,13 +130,13 @@ export class FriendsHub extends DurableObject<Env> {
 			lastUpdate: iso(nowMillis()),
 		}
 		socket.serializeAttachment(connection)
-		await this.broadcast(connection.userId, { _tag: 'StatusUpdate', status: connection.presence })
+		if (!connection.hidden) await this.broadcast(connection.userId)
 	}
 
 	async webSocketClose(socket: WebSocket): Promise<void> {
 		const connection = attachment(socket)
 		socket.close()
-		if (!this.status()) await this.wentOffline(connection.userId)
+		if (!this.online().length) await this.wentOffline(connection)
 	}
 
 	async webSocketError(socket: WebSocket): Promise<void> {
@@ -127,7 +153,7 @@ export class FriendsHub extends DurableObject<Env> {
 					socket.readyState === WebSocket.OPEN && Date.parse(attachment(socket).expires) <= now,
 			)
 		for (const socket of expired) socket.close(4001, 'Session expired')
-		if (expired[0] && !this.status()) await this.wentOffline(attachment(expired[0]).userId)
+		if (expired[0] && !this.online().length) await this.wentOffline(attachment(expired[0]))
 		await this.scheduleExpiry()
 	}
 
@@ -143,7 +169,7 @@ export class FriendsHub extends DurableObject<Env> {
 		const live = new Set(results.map((row) => row.id))
 		const revoked = sockets.filter((socket) => !live.has(attachment(socket).sessionId))
 		for (const socket of revoked) socket.close(4001, 'Session expired')
-		if (revoked[0] && !this.status()) await this.wentOffline(attachment(revoked[0]).userId)
+		if (revoked[0] && !this.online().length) await this.wentOffline(attachment(revoked[0]))
 	}
 
 	private run<A, E>(effect: Effect.Effect<A, E, Services>): Promise<A> {
@@ -165,9 +191,9 @@ export class FriendsHub extends DurableObject<Env> {
 			)
 	}
 
-	private async wentOffline(userId: string): Promise<void> {
+	private async wentOffline({ userId, hidden }: Connection): Promise<void> {
 		await this.takeOffline(userId)
-		if (this.online().length) return
+		if (hidden || this.online().length) return
 		await this.broadcast(userId, { _tag: 'UserOffline', id: userId })
 	}
 
@@ -177,9 +203,18 @@ export class FriendsHub extends DurableObject<Env> {
 		if (this.online().length) await this.run(setOnline(userId))
 	}
 
-	/** Sends a presence message to every friend online, and returns each one's own presence. */
-	private async broadcast(userId: string, message: FriendsServerMessage): Promise<UserStatus[]> {
+	/**
+	 * Sends every friend online this account's presence, or `gone` when it shows none, and returns
+	 * each one's own. The presence is read once the friends are known, so a change of the activity
+	 * setting meanwhile counts.
+	 */
+	private async broadcast(
+		userId: string,
+		gone: FriendsServerMessage | null = null,
+	): Promise<UserStatus[]> {
 		const friends = await this.run(onlineFriends(userId))
+		const status = this.status()
+		const message: FriendsServerMessage | null = status ? { _tag: 'StatusUpdate', status } : gone
 		const statuses = await Promise.all(
 			friends.map((id) => this.env.FRIENDS.getByName(id).friendPresence(id, message)),
 		)
