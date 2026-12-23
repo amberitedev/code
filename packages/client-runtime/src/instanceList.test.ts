@@ -27,11 +27,14 @@ describe('serversOnCores', () => {
 				{ args: { coreId: 'off' }, result: lost },
 				{ args: { coreId: 'gone' }, result: AsyncResult.success([server('c')]) },
 			],
-			[{ args: { coreId: 'gone' }, result: AsyncResult.success('notOnAccount') }],
+			[
+				{ args: { coreId: 'off' }, result: AsyncResult.success('offline') },
+				{ args: { coreId: 'gone' }, result: AsyncResult.success('notOnAccount') },
+			],
 		)
-		expect(servers.map((each) => [each.server.serverId, each.coreName])).toEqual([
-			['a', 'Core on'],
-			['b', 'Core off'],
+		expect(servers.map((each) => [each.server.serverId, each.coreName, each.online])).toEqual([
+			['a', 'Core on', true],
+			['b', 'Core off', false],
 		])
 	})
 })
@@ -40,7 +43,7 @@ describe('instanceList', () => {
 	it('lists instances, servers, then only the shares no instance here follows', () => {
 		const list = instanceList({
 			local: [instance('mine', null), instance('joined', 'installed')],
-			servers: [{ coreId: 'on', coreName: 'Core on', server: server('lobby') }],
+			servers: [{ coreId: 'on', coreName: 'Core on', online: true, server: server('lobby') }],
 			shares: [share('installed'), share('other')],
 		})
 		expect(list.map((each) => [each._tag, each.id])).toEqual([

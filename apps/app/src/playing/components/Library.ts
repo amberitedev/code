@@ -161,6 +161,7 @@ const messages = defineMessages({
 		id: 'app.library.filter.instance-type.not-installed',
 		defaultMessage: 'Not installed',
 	},
+	coreOffline: { id: 'app.library.server.core-offline', defaultMessage: 'Offline · {name}' },
 	notSetUp: { id: 'app.library.server.not-set-up', defaultMessage: 'Not set up' },
 	install: { id: 'app.library.share.install', defaultMessage: 'Install' },
 	installWithName: { id: 'app.library.share.install-with-name', defaultMessage: 'Install {name}' },
@@ -1086,24 +1087,26 @@ const instanceCard = (
 	})
 }
 
-/** A server on one of the account's Cores: the card opens its page. */
+/** A server on one of the account's Cores: the card opens its page. Dimmed while its Core is off. */
 const serverCard = (
 	h: Html.H<Message>,
 	intl: VIntl,
-	{ server, coreName }: ServerOnCore,
+	{ server, coreName, online }: ServerOnCore,
 	compact: boolean,
 ) =>
 	LibraryCard(h, {
 		key: server.serverId,
 		name: server.name,
-		about: [runs(server) ?? intl.formatMessage(messages.notSetUp), coreName].join(' · '),
+		about: online
+			? [runs(server) ?? intl.formatMessage(messages.notSetUp), coreName].join(' · ')
+			: intl.formatMessage(messages.coreOffline, { name: coreName }),
 		compact,
 		link: {
 			href: AppRoute.ServerManageOverview.href({ params: { id: server.serverId } }),
 			label: intl.formatMessage(messages.openWithName, { name: server.name }),
 		},
 		picture: h.div
-			.class('flex size-full items-center justify-center bg-button-bg')
+			.class('flex size-full items-center justify-center bg-button-bg', !online && 'opacity-50')
 			.children(ServerIcon(h).class(compact ? 'size-6' : 'size-1/2', 'text-secondary')),
 	})
 

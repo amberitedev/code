@@ -17,6 +17,7 @@ const server = (overrides: Partial<Server>): Server =>
 const on = (overrides: Partial<Server>): ServerOnCore => ({
 	coreId: 'core',
 	coreName: 'Home',
+	online: true,
 	server: server(overrides),
 })
 

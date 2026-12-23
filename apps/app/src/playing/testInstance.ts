@@ -50,6 +50,7 @@ export const instance = (name: string, fields: Partial<Instance> = {}): Instance
 export const onCore = (name: string, fields: Partial<Server> = {}): ServerOnCore => ({
 	coreId: 'home',
 	coreName: 'Home',
+	online: true,
 	server: {
 		serverId: name,
 		name,

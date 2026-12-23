@@ -24,8 +24,9 @@ type PushStorage = {
 }
 
 /**
- * How near a push comes to the storage limits. An estimate, so it warns and never blocks: the
- * preview gives no size for mods Modrinth does not have, so they count as in the latest version.
+ * How near a push comes to the storage limits. An estimate, so it warns and never blocks. The
+ * preview gives no size for mods Modrinth does not have, nor the old size of a changed file, and
+ * nothing says what dropping the oldest kept version would free.
  */
 export const pushStorage = (
 	preview: SharedInstancePublishPreview,

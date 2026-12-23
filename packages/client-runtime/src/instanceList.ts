@@ -7,10 +7,11 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type { Reach } from './core.ts'
 import type { AccessibleShare } from './queries/sharing.ts'
 
-/** A server and the Core that runs it. */
+/** A server and the Core that runs it. Not `online`, it shows as last seen. */
 export type ServerOnCore = {
 	readonly coreId: string
 	readonly coreName: string
+	readonly online: boolean
 	readonly server: Server
 }
 
@@ -50,6 +51,7 @@ export const serversOnCores = (
 			return Option.getOrElse(held, () => []).map((server) => ({
 				coreId: core.id,
 				coreName: core.name,
+				online: reachOf(reachable, core.id) === 'online',
 				server,
 			}))
 		})

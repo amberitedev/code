@@ -37,16 +37,14 @@ export const AccessibleShare = Schema.Struct({
 })
 export type AccessibleShare = typeof AccessibleShare.Type
 
-/** The backend could not list the account's shares. */
-export class SharesUnlisted extends Schema.TaggedError<SharesUnlisted>()('SharesUnlisted', {}) {}
-
 /**
- * Every share the account can install, on this machine already or not; none while signed out.
- * Nothing pushes a change made elsewhere, so a command that changes them invalidates this.
+ * Every share the account can install, on this machine already or not; none while signed out or
+ * the backend cannot be reached, when none could be installed. Nothing pushes a change made
+ * elsewhere, so a command that changes them invalidates this, and reopening the list asks again.
  */
 export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
 	'sharing/AccessibleShares',
-	{ success: Schema.Array(AccessibleShare), error: SharesUnlisted },
+	{ success: Schema.Array(AccessibleShare), idleTimeToLive: '30 seconds' },
 ) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
@@ -65,10 +63,10 @@ export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
 												owned: share.ownerId === account.userId,
 											})),
 										),
-										Effect.tapError((error) =>
-											Effect.logWarning('Could not list the shares', error),
+										// Failing would close the stream, which then misses the next sign-in or sign-out.
+										Effect.catch((error) =>
+											Effect.as(Effect.logWarning('Could not list the shares', error), []),
 										),
-										Effect.mapError(() => new SharesUnlisted()),
 									),
 								),
 					),

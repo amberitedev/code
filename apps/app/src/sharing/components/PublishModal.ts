@@ -41,12 +41,12 @@ const messages = defineMessages({
 	overShare: {
 		id: 'sharing.publish.storage.over-share',
 		defaultMessage:
-			'This push is over the {limit} one shared instance can hold. Untick some files to push it.',
+			'This push may be over the {limit} one shared instance can hold. Untick some files if it is refused.',
 	},
 	overAccount: {
 		id: 'sharing.publish.storage.over-account',
 		defaultMessage:
-			'This push needs more than your {limit} of shared storage. Untick some files, or free space in Settings > Sharing.',
+			'This push may need more than your {limit} of shared storage. Untick some files, or free space in Settings > Sharing.',
 	},
 	failed: { id: 'sharing.publish.failed', defaultMessage: 'Could not push the update' },
 	openSettings: {

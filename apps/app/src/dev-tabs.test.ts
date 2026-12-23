@@ -26,7 +26,13 @@ it('tells the tabs of the App that started again, once per start', async () => {
 		plugins: [reloadTabsOnRestart()],
 	})
 	cleanups.push(() => server.close())
-	const send = vi.spyOn(server.ws, 'send')
+	const told: Array<unknown> = []
+	let heard = Promise.withResolvers<void>()
+	vi.spyOn(server.ws, 'send').mockImplementation((...[event, host]: ReadonlyArray<unknown>) => {
+		if (event !== 'amberite:app-restarted') return
+		told.push(host)
+		heard.resolve()
+	})
 	await server.listen()
 	const address = server.httpServer?.address()
 	if (typeof address !== 'object' || address === null) throw new Error('The dev server has no port')
@@ -34,19 +40,19 @@ it('tells the tabs of the App that started again, once per start', async () => {
 	cleanups.push(() =>
 		NodeFS.rmSync(NodePath.dirname(handoff('localhost')), { recursive: true, force: true }),
 	)
-	const start = (host: string, secret: string) =>
+	/** Writes the App's handoff as its start does, and waits until its tabs are told. */
+	const start = (host: string, secret: string) => {
+		heard = Promise.withResolvers()
 		NodeFS.writeFileSync(handoff(host), JSON.stringify({ port: 1, secret }))
-	const told = () =>
-		send.mock.calls.flatMap(([event, host]: ReadonlyArray<unknown>) =>
-			event === 'amberite:app-restarted' ? [host] : [],
-		)
+		return heard.promise
+	}
 
-	start('alice.localhost', 'first')
-	await expect.poll(told).toEqual(['alice.localhost'])
+	await start('alice.localhost', 'first')
+	expect(told).toEqual(['alice.localhost'])
 	// Half a handoff reaches no tab: a page served now would get no secret at all.
 	NodeFS.writeFileSync(handoff('bob.localhost'), '')
-	start('alice.localhost', 'second')
-	await expect.poll(told).toEqual(['alice.localhost', 'alice.localhost'])
-	start('bob.localhost', 'third')
-	await expect.poll(told).toEqual(['alice.localhost', 'alice.localhost', 'bob.localhost'])
+	await start('alice.localhost', 'second')
+	expect(told).toEqual(['alice.localhost', 'alice.localhost'])
+	await start('bob.localhost', 'third')
+	expect(told).toEqual(['alice.localhost', 'alice.localhost', 'bob.localhost'])
 })

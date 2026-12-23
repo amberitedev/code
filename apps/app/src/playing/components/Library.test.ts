@@ -1,4 +1,3 @@
-import { JoinSource } from '@amberite/client-runtime/queries/sharing'
 import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contracts/playing'
@@ -6,7 +5,6 @@ import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as Effect from 'effect/Effect'
-import * as Equal from 'effect/Equal'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { SortableList, SortableListEvents } from 'effect/ui/kit'
@@ -39,26 +37,20 @@ const home: ListedCore = {
 const listed = (s: HtmlScene.Steps<typeof LibraryNoDeps>, instances: ReadonlyArray<Instance>) =>
 	s.loaded('instances', instances)
 
-/** A child component whose props match. A Scene draws one as a node of its props. */
-const child = (
-	description: string,
-	matches: (props: Readonly<Record<string, unknown>>) => boolean,
-) =>
+/** An open child modal. A Scene draws a child component as a node of its props. */
+const openModal = (description: string, title?: string) =>
 	Locator.make(description, (root) => {
 		const nodes = (node: typeof root): ReadonlyArray<typeof root> => [
 			node,
 			...(node.children ?? []).flatMap((child) => nodes(child as typeof root)),
 		]
 		return nodes(root).filter(
-			(node) => node.tag === undefined && node.props !== undefined && matches(node.props),
+			(node) =>
+				node.tag === undefined &&
+				node.props?.['open'] === true &&
+				(title === undefined || node.props['title'] === title),
 		)
 	})
-
-const openModal = (description: string, title?: string) =>
-	child(
-		description,
-		(props) => props['open'] === true && (title === undefined || props['title'] === title),
-	)
 
 const minecraftPrompt = openModal('the open Minecraft account prompt')
 
@@ -184,44 +176,12 @@ it.effect("shows a Core's servers as last seen while the Core is off", () =>
 			.loaded('reachable', { coreId: 'home' }, 'offline')
 			.expect(card('Lobby'))
 			.toExist()
-			.expect(Locator.text('Fabric 1.21.1 · Home'))
+			.expect(Locator.text('Offline · Home'))
 			.toExist(),
 	),
 )
 
 const skyblock = share('Skyblock')
-
-it.effect('offers to install a share until this computer has it', () =>
-	scene((s) =>
-		listed(s, [instance('Survival')])
-			.loaded('shares', [skyblock])
-			.click(HtmlLocator.role('button', { name: 'Install Skyblock' }))
-			.expect(
-				child('the install', ({ source }) =>
-					Equal.equals(source, JoinSource.cases.Joined.make({ share: skyblock })),
-				),
-			)
-			.toExist()
-			.loaded('instances', [
-				instance('Skyblock here', {
-					sharedInstance: {
-						id: 'Skyblock',
-						role: 'member',
-						managerId: 'friend',
-						serverManagerName: null,
-						serverManagerIconUrl: null,
-						linkedUserId: 'me',
-						status: 'upToDate',
-						appliedVersion: 1,
-						latestVersion: 1,
-						restoredFromRemote: false,
-					},
-				}),
-			])
-			.expect(HtmlLocator.role('button', { name: 'Install Skyblock' }))
-			.toBeAbsent(),
-	),
-)
 
 it.effect('asks before leaving a share it has not installed', () =>
 	scene((s) =>

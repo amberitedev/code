@@ -75,7 +75,7 @@ it.effect('warns before a push goes over the account storage, and links there on
 	Effect.map(
 		HtmlScene.make(PublishModalNoDeps, { instanceId: 'mine', serverCoreId: null }),
 		(scene) => {
-			const warning = Locator.text('This push needs more than your 3 GiB', { exact: false })
+			const warning = Locator.text('This push may need more than your 3 GiB', { exact: false })
 			const refusal = 'This push needs more than your 3 GB of shared storage.'
 			scene
 				.shared(I18n, englishIntl)
