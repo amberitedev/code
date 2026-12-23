@@ -1,7 +1,10 @@
 package dev.amberite.mcrun.agent;
 
 import java.io.File;
+import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
+import java.nio.file.Files;
+import java.util.Properties;
 
 /** Loaded by Java before Minecraft. Its one argument is the run folder. */
 public final class Agent {
@@ -13,8 +16,19 @@ public final class Agent {
             // The output is a file. Paper would look for a terminal anyway, even while it shuts down,
             // and that can crash Java.
             System.setProperty("terminal.jline", "false");
-            instrumentation.addTransformer(new ServerTransformer());
-            Remote.start(new File(runFolder));
+            File folder = new File(runFolder);
+            Properties settings = new Properties();
+            try (InputStream file = Files.newInputStream(new File(folder, "agent.properties").toPath())) {
+                settings.load(file);
+            }
+            End.watch(folder);
+            if (Boolean.parseBoolean(settings.getProperty("game"))) {
+                Minecraft.isGame();
+            } else {
+                instrumentation.addTransformer(new ServerTransformer());
+            }
+            Output.keepSmall(folder, Long.parseLong(settings.getProperty("output-limit")));
+            Remote.start(folder, settings);
         } catch (Throwable error) {
             System.err.println("[mcrun] Not connected to this server: " + error);
         }

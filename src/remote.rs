@@ -15,12 +15,16 @@ const STATE: i32 = 100;
 const STOP: i32 = 101;
 const FAILED: i32 = 102;
 const STATS: i32 = 103;
+const PAUSE_SAVING: i32 = 104;
+const RESUME_SAVING: i32 = 105;
+const STACK_TRACE: i32 = 106;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     Starting,
     Ready,
-    /// This Minecraft version cannot take commands from us. The server itself runs normally.
+    /// This is a game, or a Minecraft version that cannot take commands from us. It runs normally
+    /// otherwise.
     Misfit(String),
 }
 
@@ -40,6 +44,9 @@ pub struct Stats {
     pub memory_used: u64,
     /// Bytes Java may use for the game, as set with `-Xmx`.
     pub memory_limit: u64,
+    /// How long Minecraft's main thread has not reacted. A few milliseconds are normal. Minecraft
+    /// itself gives up and crashes after 60 seconds, unless `max-tick-time` says otherwise.
+    pub frozen_for: Duration,
 }
 
 impl Stats {
@@ -54,6 +61,7 @@ impl Stats {
             longest_tick: Duration::from_nanos(number()?),
             memory_used: number()?,
             memory_limit: number()?,
+            frozen_for: Duration::from_nanos(number()?),
             players: lines.map(str::to_owned).collect(),
         })
     }
@@ -87,6 +95,20 @@ impl Remote {
     /// server takes, unless `timeout` is given.
     pub fn run(&mut self, command: &str, timeout: Option<Duration>) -> Result<String> {
         self.ask(COMMAND, command, timeout)
+    }
+
+    pub fn pause_saving(&mut self, at_most: Duration) -> Result<()> {
+        self.ask(PAUSE_SAVING, &at_most.as_millis().to_string(), None)?;
+        Ok(())
+    }
+
+    pub fn resume_saving(&mut self) -> Result<()> {
+        self.ask(RESUME_SAVING, "", None)?;
+        Ok(())
+    }
+
+    pub fn stack_trace(&mut self) -> Result<String> {
+        self.ask(STACK_TRACE, "", Some(Duration::from_secs(5)))
     }
 
     pub fn stats(&mut self) -> Result<Stats> {

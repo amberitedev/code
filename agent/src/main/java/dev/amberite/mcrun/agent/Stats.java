@@ -20,6 +20,7 @@ final class Stats {
     private final Object server;
     private final Method playerNames;
     private final Field tickTimes;
+    private final MainThread main;
     private long[] seen;
     private final List<long[]> samples = new ArrayList<>();
 
@@ -28,6 +29,7 @@ final class Stats {
         playerNames = Minecraft.onlyMethod(server, String[].class);
         playerNames.setAccessible(true);
         tickTimes = findTickTimes(server);
+        main = new MainThread(server);
         seen = tickTimes();
         samples.add(new long[] {System.nanoTime(), 0});
         Remote.thread("mcrun ticks", this::countTicks);
@@ -62,6 +64,7 @@ final class Stats {
         try {
             while (true) {
                 Thread.sleep(1000);
+                main.ask();
                 long[] now = tickTimes();
                 long changed = 0;
                 for (int tick = 0; tick < TICKS; tick++) {
@@ -89,7 +92,10 @@ final class Stats {
         }
     }
 
-    /** Ticks per second, average and longest tick in nanoseconds, used and most memory in bytes, then a name a line. */
+    /**
+     * Ticks per second, average and longest tick in nanoseconds, used and most memory in bytes, for how long it is frozen in
+     * nanoseconds, then a name a line.
+     */
     String read() throws ReflectiveOperationException {
         long sum = 0;
         long longest = 0;
@@ -105,7 +111,8 @@ final class Stats {
                 .append(sum / Math.max(ticks, 1)).append(' ')
                 .append(longest).append(' ')
                 .append(java.totalMemory() - java.freeMemory()).append(' ')
-                .append(java.maxMemory());
+                .append(java.maxMemory()).append(' ')
+                .append(main.frozenNanos());
         for (String name : (String[]) playerNames.invoke(server)) {
             // Old servers that do not check accounts let any name in.
             text.append('\n').append(name.replace('\n', ' '));

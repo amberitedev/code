@@ -3,7 +3,6 @@ package dev.amberite.mcrun.agent;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -28,6 +27,9 @@ final class Remote {
     private static final int STOP = 101;
     private static final int FAILED = 102;
     private static final int STATS = 103;
+    private static final int PAUSE_SAVING = 104;
+    private static final int RESUME_SAVING = 105;
+    private static final int STACK_TRACE = 106;
 
     /** What RCON clients expect at most in one answer packet. */
     private static final int ANSWER_BYTES = 4096;
@@ -47,11 +49,7 @@ final class Remote {
         forceMillis = Long.parseLong(settings.getProperty("force-stop-millis"));
     }
 
-    static void start(File folder) throws IOException {
-        Properties settings = new Properties();
-        try (InputStream file = Files.newInputStream(new File(folder, "agent.properties").toPath())) {
-            settings.load(file);
-        }
+    static void start(File folder, Properties settings) throws IOException {
         Remote remote = new Remote(settings);
         ServerSocket socket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
         thread("mcrun remote", () -> remote.accept(socket));
@@ -65,10 +63,11 @@ final class Remote {
     }
 
     /** Daemon threads, so they never keep Java alive after Minecraft has ended. */
-    static void thread(String name, Runnable body) {
+    static Thread thread(String name, Runnable body) {
         Thread thread = new Thread(body, name);
         thread.setDaemon(true);
         thread.start();
+        return thread;
     }
 
     private void accept(ServerSocket server) {
@@ -112,10 +111,20 @@ final class Remote {
     private static void answer(Packet request, OutputStream out) throws IOException {
         switch (request.type) {
             case COMMAND:
-                answer(request, out, () -> Minecraft.run(new String(request.body, StandardCharsets.UTF_8)));
+                answerWhenReady(request, out, () -> Minecraft.run(new String(request.body, StandardCharsets.UTF_8)));
                 break;
             case STATS:
-                answer(request, out, Minecraft::stats);
+                answerWhenReady(request, out, Minecraft::stats);
+                break;
+            case PAUSE_SAVING:
+                long most = Long.parseLong(new String(request.body, StandardCharsets.UTF_8));
+                answerWhenReady(request, out, () -> Saving.pause(most));
+                break;
+            case RESUME_SAVING:
+                answerWhenReady(request, out, Saving::resume);
+                break;
+            case STACK_TRACE:
+                answer(request, out, MainThread::stackTrace);
                 break;
             case STATE:
                 new Packet(request.id, STATE, Minecraft.state()).write(out);
@@ -136,12 +145,16 @@ final class Remote {
         String ask() throws Throwable;
     }
 
-    /** Asks a server that is ready, and splits its answer over as many packets as it needs. */
-    private static void answer(Packet request, OutputStream out, Question question) throws IOException {
-        if (!Minecraft.ready()) {
+    private static void answerWhenReady(Packet request, OutputStream out, Question question) throws IOException {
+        if (Minecraft.ready()) {
+            answer(request, out, question);
+        } else {
             new Packet(request.id, FAILED, "The server is not ready: " + Minecraft.state()).write(out);
-            return;
         }
+    }
+
+    /** Splits the answer over as many packets as it needs. */
+    private static void answer(Packet request, OutputStream out, Question question) throws IOException {
         byte[] answer;
         try {
             answer = question.ask().getBytes(StandardCharsets.UTF_8);
@@ -164,6 +177,7 @@ final class Remote {
      * then too, but it also stops logging, so nobody could tell.
      */
     private static void stop() {
+        End.asked = true;
         try {
             while (Minecraft.loading()) {
                 Thread.sleep(100);

@@ -34,6 +34,10 @@ final class Minecraft {
         serverClass = name;
     }
 
+    static void isGame() {
+        misfit = "A game takes no commands";
+    }
+
     static void misfit(String reason) {
         misfit = reason;
         System.err.println("[mcrun] This Minecraft version does not fit: " + reason);
@@ -49,6 +53,11 @@ final class Minecraft {
     /** Whether it is opening its world, which must not be cut off. */
     static boolean loading() {
         return misfit == null && ServerTransformer.LOADING.equals(System.getProperty(ServerTransformer.STATE));
+    }
+
+    /** Also true when this version does not fit, as then nobody can tell. */
+    static boolean gotReady() {
+        return misfit != null || Boolean.getBoolean(ServerTransformer.STATE);
     }
 
     static boolean ready() {
@@ -119,13 +128,14 @@ final class Minecraft {
         return line -> method.invoke(server, line);
     }
 
-    /** The one method with this shape in the interfaces of the server. */
+    /** The one method with this shape in the interfaces of the server. Null returns whatever. */
     static Method onlyMethod(Object server, Class<?> returns, Class<?>... takes) throws NoSuchMethodException {
         Map<String, Method> found = new LinkedHashMap<>();
         for (Class<?> type = server.getClass(); type != null; type = type.getSuperclass()) {
             for (Class<?> implemented : type.getInterfaces()) {
                 for (Method method : implemented.getMethods()) {
-                    if (method.getReturnType() == returns && Arrays.equals(method.getParameterTypes(), takes)) {
+                    if ((returns == null || method.getReturnType() == returns)
+                            && Arrays.equals(method.getParameterTypes(), takes)) {
                         found.put(method.getName(), method);
                     }
                 }

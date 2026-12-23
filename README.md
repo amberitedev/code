@@ -1,27 +1,45 @@
 # mcrun
 
-Runs Minecraft servers from Rust, and does the hard parts for you.
+Runs Minecraft servers and games from Rust, and does the hard parts for you.
 
 ```rust
-use mcrun::{Server, Start};
+use std::time::Duration;
 
-let mut server = Start::new("java", "servers/survival", "servers/survival/run")
+use mcrun::{Java, Output, Server, Start};
+
+let java = Java::install(21, "java".as_ref(), |done, total| println!("{done} of {total}"))?;
+let run_folder = "servers/survival/run".as_ref();
+
+let mut server = Start::new(java.path, "servers/survival", run_folder)
     .args(["-Xmx4G", "-jar", "server.jar", "nogui"])
     .start()?;
 
 server.state()?; // Starting, then Ready
 server.run("list")?; // "There are 0 of a max of 20 players online:"
-server.stats()?; // who is online, ticks per second, tick times, memory
+server.stats()?; // who is online, ticks per second, memory, whether it is frozen
+Output::last(run_folder, 100)?.read()?; // the last 100 lines, then whatever is new
+
+server.pause_saving(Duration::from_mins(10))?;
+// Copy the world.
+server.resume_saving()?;
+
 server.stop()?;
 
 // Later, from another program:
-let server = Server::find("servers/survival/run".as_ref())?;
+let server = Server::find(run_folder)?;
+let how = Server::ended(run_folder)?; // stopped, crashed, out of memory, ...
 ```
 
 - **It holds nothing.** Your program can exit, crash or update. The server keeps running, and `find` picks it up again.
 - **Commands get their own answers**, over RCON that is on before Minecraft loads. It needs no settings, listens on this computer only and has a new random password every start.
-- **Live players and lag**, read straight from Minecraft. It costs the server next to nothing, prints nothing, and still answers while the server is frozen.
+- **Live players and lag**, read straight from Minecraft. It costs the server next to nothing, prints nothing, and still answers while the server is frozen. `stack_trace` then says what it is stuck on.
+- **How it ended**, even when nobody was watching: stopped, crashed and where the report is, never got ready, out of memory, or killed.
+- **All output, in a file that stays small.** `Output` reads the last lines and every new one, and loses none.
+- **Safe backups.** The world stays untouched while you copy it. Saving comes back by itself if your program does not.
+- **Java**: finds what is installed, and downloads what is missing from [Azul](https://www.azul.com).
 - **Nothing is forgotten.** A server saves and stops when no program has been connected for 10 minutes.
+- **Games too.** `Start::game` runs one, finds it again and closes it.
+- **Your sandbox.** With `start_with` you start Java yourself, such as in a sandbox or as another user, and the rest works the same.
 - **Any version.** If Minecraft changes so much that commands no longer work, the server still runs and `state` says why. If only the stats no longer work, everything else does.
 
 ## How it works
@@ -42,9 +60,7 @@ The agent speaks normal RCON, so other RCON clients work too: the port is in `po
 
 `agent/mcrun-agent.jar` is committed, so using mcrun needs no JDK. After changing the agent, run `./gradlew shadowJar` in `agent/` and commit the jar.
 
-A Minecraft server that crashes ends with exit code 0, the same as one that was stopped. Look for a new file in `crash-reports` instead.
-
-`tests/servers.rs` runs real servers and says how to point it at them.
+`tests/servers.rs` and `tests/game.rs` run real servers and a real game. `tests/get.sh` downloads them, and CI runs some on Linux and macOS.
 
 ## License
 

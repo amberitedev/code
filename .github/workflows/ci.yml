@@ -21,6 +21,52 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: cargo test --test java -- --ignored
+
+  minecraft:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            servers: vanilla-1.8.9 vanilla-1.20.1 vanilla-1.21.11
+          - os: ubuntu-latest
+            servers: vanilla-26.4.1 paper-1.21.1 fabric-1.21.1 neoforge-21.1
+          - os: macos-latest
+            servers: vanilla-1.21.11 paper-1.21.1 vanilla-26.4.1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+            25
+      - run: tests/get.sh "$RUNNER_TEMP/servers" ${{ matrix.servers }}
+      - run: |
+          export MCRUN_SERVERS="$RUNNER_TEMP/servers"
+          filters=()
+          for server in ${{ matrix.servers }}; do filters+=("${server//[-.]/_}::"); done
+          cargo test --test servers -- --ignored --test-threads=2 "${filters[@]}"
+
+  game:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 21
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0 libegl1
+      - run: tests/get.sh "$RUNNER_TEMP" game-1.21.1
+      - run: MCRUN_GAME="$RUNNER_TEMP/game-1.21.1" xvfb-run -a cargo test --test game -- --ignored
 
   agent:
     runs-on: ubuntu-latest

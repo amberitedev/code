@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mcrun::{Error, Server, Start, State};
+use mcrun::{End, Error, Output, Server, Start, State};
 
 const LIMIT: Duration = Duration::from_mins(4);
 
@@ -39,6 +39,12 @@ macro_rules! servers {
             #[ignore = "needs MCRUN_SERVERS"]
             fn stops_when_nobody_is_connected() {
                 super::stops_when_nobody_is_connected($folder, &ONE_AT_A_TIME);
+            }
+
+            #[test]
+            #[ignore = "needs MCRUN_SERVERS"]
+            fn tells_how_it_ended() {
+                super::tells_how_it_ended($folder, &ONE_AT_A_TIME);
             }
         }
     )*};
@@ -73,7 +79,8 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let test = Test::new(name);
-    let mut server = test.start(Duration::ZERO);
+    let launch = test.launch(Duration::ZERO).output_limit(4000);
+    let mut server = launch.start().unwrap();
     assert!(matches!(
         test.launch(Duration::ZERO).start(),
         Err(Error::AlreadyRunning)
@@ -114,6 +121,49 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
         server.stats().unwrap().players.is_empty()
     });
 
+    assert!(
+        stats.frozen_for < Duration::from_secs(1),
+        "{name}: {stats:?}"
+    );
+    let doing = server.stack_trace().unwrap();
+    assert!(doing.starts_with("Server thread"), "{name}: {doing}");
+    assert!(doing.contains("\tat "), "{name}: {doing}");
+
+    // `save-on` says "already" when there was nothing to turn on.
+    let already_on = |server: &mut Server| server.run("save-on").unwrap().contains("already");
+    server.pause_saving(Duration::from_mins(1)).unwrap();
+    assert!(matches!(
+        server.pause_saving(Duration::from_mins(1)),
+        Err(Error::Refused(_))
+    ));
+    assert!(!already_on(&mut server), "{name}");
+    server.run("save-off").unwrap();
+    server.resume_saving().unwrap();
+    assert!(already_on(&mut server), "{name}");
+    server.pause_saving(Duration::from_secs(1)).unwrap();
+    sleep(Duration::from_secs(2));
+    assert!(already_on(&mut server), "{name}");
+    assert!(matches!(server.resume_saving(), Err(Error::Refused(_))));
+
+    // Small enough to start over many times while this goes on.
+    let mut output = Output::last(&test.run_folder(), 0).unwrap();
+    let mut printed = Vec::new();
+    for number in 0..200 {
+        server.run(&format!("say שלום é {number}.")).unwrap();
+        printed.extend(output.read().unwrap());
+        sleep(Duration::from_millis(20));
+    }
+    test.wait(&mut server, "print everything", |_| {
+        printed.extend(output.read().unwrap());
+        printed.iter().any(|line| line.contains("é 199."))
+    });
+    let mut said = printed.iter().filter(|line| line.contains("שלום é"));
+    for number in 0..200 {
+        let line = said.next().unwrap();
+        assert!(line.contains(&format!(" {number}.")), "{name}: {line}");
+    }
+    assert!(test.run_folder().join("output.earlier.log").exists());
+
     // As another program would find it.
     let mut found = Server::find(&test.run_folder())
         .unwrap()
@@ -123,6 +173,7 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
     found.stop().unwrap();
     test.wait(&mut server, "stop", |server| !server.is_running());
     assert_eq!(server.exit_code(), Some(0));
+    assert_eq!(test.ended(), End::Stopped);
     assert!(Server::find(&test.run_folder()).unwrap().is_none());
     assert!(test.folder.join("world/level.dat").is_file());
 }
@@ -140,6 +191,8 @@ fn stops_while_starting(name: &str, one_at_a_time: &Mutex<()>) {
             .contains("Preparing level")
     });
     assert_eq!(server.state().unwrap(), State::Starting);
+    let doing = server.stack_trace().unwrap();
+    assert!(doing.contains("\tat "), "{name}: {doing}");
     server.stop().unwrap();
     test.wait(&mut server, "stop", |server| !server.is_running());
     let output = fs::read_to_string(server.output()).unwrap();
@@ -177,6 +230,50 @@ fn stops_when_nobody_is_connected(name: &str, one_at_a_time: &Mutex<()>) {
     assert!(!output.contains("did not stop"), "{output}");
 }
 
+fn tells_how_it_ended(name: &str, one_at_a_time: &Mutex<()>) {
+    let _guard = one_at_a_time
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let test = Test::new(name);
+
+    let starved = ["-XX:MaxMetaspaceSize=12m".to_owned()];
+    assert_eq!(
+        test.run_to_end(test.launch_with(starved)),
+        End::OutOfMemory,
+        "{name}"
+    );
+
+    let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, test.port)).unwrap();
+    let end = test.run_to_end(test.launch(Duration::ZERO));
+    assert!(matches!(end, End::NeverReady { .. }), "{name}: {end:?}");
+    drop(taken);
+
+    // Paper has its own watchdog, which writes no crash report.
+    if !name.starts_with("paper") {
+        // Minecraft crashes on purpose when one tick takes longer than this.
+        let properties = test.folder.join("server.properties");
+        let mut settings = fs::read_to_string(&properties).unwrap();
+        settings.push_str("max-tick-time=1\n");
+        fs::write(&properties, settings).unwrap();
+        match test.run_to_end(test.launch(Duration::ZERO)) {
+            End::Crashed { report } => {
+                let report = fs::read_to_string(report).unwrap();
+                assert!(report.contains("Minecraft Crash Report"), "{report}");
+            }
+            end => panic!("{name}: {end:?}"),
+        }
+    }
+
+    let test = Test::new(name);
+    let mut server = test.start(Duration::ZERO);
+    test.wait(&mut server, "take a connection", |server| {
+        server.state().is_ok()
+    });
+    server.kill().unwrap();
+    test.wait(&mut server, "stop", |server| !server.is_running());
+    assert_eq!(test.ended(), End::Killed, "{name}");
+}
+
 struct Test {
     name: String,
     folder: PathBuf,
@@ -212,12 +309,29 @@ impl Test {
         self.folder.join("run")
     }
 
+    fn ended(&self) -> End {
+        Server::ended(&self.run_folder()).unwrap().expect("ended")
+    }
+
+    /// Runs a server that ends by itself, and tells how.
+    fn run_to_end(&self, start: Start) -> End {
+        let mut server = start.start().unwrap();
+        assert_eq!(Server::ended(&self.run_folder()).unwrap(), None);
+        self.wait(&mut server, "stop by itself", |server| !server.is_running());
+        self.ended()
+    }
+
     fn launch(&self, idle_stop: Duration) -> Start {
+        self.launch_with([]).idle_stop(idle_stop)
+    }
+
+    fn launch_with(&self, java_args: impl IntoIterator<Item = String>) -> Start {
         let launch = fs::read_to_string(self.folder.join("launch.txt")).unwrap();
         let mut lines = launch.lines();
         Start::new(lines.next().unwrap(), &self.folder, self.run_folder())
+            .args(java_args)
             .args(lines)
-            .idle_stop(idle_stop)
+            .idle_stop(Duration::ZERO)
     }
 
     fn start(&self, idle_stop: Duration) -> Server {

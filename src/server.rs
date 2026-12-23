@@ -8,19 +8,37 @@ use std::{
     time::Duration,
 };
 
-use crate::{Error, Result, State, Stats, process::Process, remote::Remote};
+use crate::{
+    End, Error, Result, State, Stats,
+    end::{JAVA_CRASH, LEFTOVERS},
+    output::OUTPUT,
+    process::Process,
+    remote::Remote,
+};
 
 static AGENT: &[u8] = include_bytes!("../agent/mcrun-agent.jar");
 
-/// How to start a server. Its run folder is where mcrun keeps what it needs to find the server
-/// again, and `output.log`, everything the server prints. Give each server its own.
+/// Java would print in the language of the computer, and turn other letters into question marks. The
+/// last two are for Java 17 and older.
+const UTF_8: [&str; 5] = [
+    "-Dfile.encoding=UTF-8",
+    "-Dstdout.encoding=UTF-8",
+    "-Dstderr.encoding=UTF-8",
+    "-Dsun.stdout.encoding=UTF-8",
+    "-Dsun.stderr.encoding=UTF-8",
+];
+
+/// How to start a server or a game. Its run folder is where mcrun keeps what it needs to find it
+/// again, and `output.log`, everything it prints. Give each its own.
 pub struct Start {
     java: PathBuf,
     folder: PathBuf,
     run_folder: PathBuf,
+    game: bool,
     args: Vec<OsString>,
     idle_stop: Duration,
     force_stop: Duration,
+    output_limit: u64,
 }
 
 impl Start {
@@ -34,9 +52,26 @@ impl Start {
             java: java.into(),
             folder: folder.into(),
             run_folder: run_folder.into(),
+            game: false,
             args: Vec::new(),
             idle_stop: Duration::from_mins(10),
             force_stop: Duration::from_mins(5),
+            output_limit: 16 * 1024 * 1024,
+        }
+    }
+
+    /// A game instead of a server. It takes no commands and has no stats, but the rest of [`Server`]
+    /// works: `stop` closes it and saves the open world. It never stops by itself, unless you set
+    /// [`idle_stop`](Self::idle_stop).
+    pub fn game(
+        java: impl Into<PathBuf>,
+        folder: impl Into<PathBuf>,
+        run_folder: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            game: true,
+            idle_stop: Duration::ZERO,
+            ..Self::new(java, folder, run_folder)
         }
     }
 
@@ -59,7 +94,43 @@ impl Start {
         self
     }
 
+    /// The output starts over when it is bigger than this many bytes, and the part before that is
+    /// kept, so it takes up twice this at most. 16 MiB by default. [`Output`](crate::Output) reads
+    /// on without losing a line.
+    pub fn output_limit(mut self, bytes: u64) -> Self {
+        self.output_limit = bytes;
+        self
+    }
+
     pub fn start(self) -> Result<Server> {
+        let mut started = None;
+        let mut server = self.start_with(|launch| {
+            let mut command = Command::new(launch.java);
+            command
+                .args(launch.args)
+                .current_dir(launch.folder)
+                .stdin(Stdio::null())
+                .stdout(launch.output.try_clone()?)
+                .stderr(launch.output);
+            Ok(started.insert(spawn_detached(&mut command)?).id())
+        });
+        match &mut server {
+            Ok(server) => server.child = started,
+            // It has ended, and on Unix stays listed until somebody asks.
+            Err(_) => {
+                if let Some(mut child) = started {
+                    child.wait()?;
+                }
+            }
+        }
+        server
+    }
+
+    /// Like [`start`](Self::start), but you start Java yourself: in a sandbox or as another user.
+    /// Return the process id of Java, not that of a program around it. It needs to read and write
+    /// the run folder, and has to be in a process group of its own for [`Server::kill`] on Unix.
+    /// `exit_code` stays `None`, as only you can know.
+    pub fn start_with(self, spawn: impl FnOnce(Launch) -> io::Result<u32>) -> Result<Server> {
         fs::create_dir_all(&self.run_folder)?;
         let run_folder = std::path::absolute(&self.run_folder)?;
         // Held until the process is recorded, so two starts at once cannot both see nothing running.
@@ -68,7 +139,7 @@ impl Start {
         if Server::find(&run_folder)?.is_some() {
             return Err(Error::AlreadyRunning);
         }
-        for stale in ["port", "process"] {
+        for stale in LEFTOVERS {
             remove(&run_folder.join(stale))?;
         }
         let agent = run_folder.join("mcrun-agent.jar");
@@ -76,10 +147,12 @@ impl Start {
         let mut settings = String::new();
         let _ = write!(
             settings,
-            "password={}\nidle-stop-millis={}\nforce-stop-millis={}\n",
+            "password={}\nidle-stop-millis={}\nforce-stop-millis={}\noutput-limit={}\ngame={}\n",
             random_password()?,
             self.idle_stop.as_millis(),
             self.force_stop.as_millis(),
+            self.output_limit,
+            self.game,
         );
         write_private(&run_folder.join("agent.properties"), &settings)?;
 
@@ -87,28 +160,49 @@ impl Start {
         option.push(&agent);
         option.push("=");
         option.push(&run_folder);
-        let output = File::create(run_folder.join("output.log"))?;
-        let mut command = Command::new(&self.java);
-        command
-            .arg(option)
-            .args(&self.args)
-            .current_dir(&self.folder)
-            .stdin(Stdio::null())
-            .stdout(output.try_clone()?)
-            .stderr(output);
-        let mut child = spawn_detached(&mut command)?;
-        let Some(process) = Process::running(child.id()) else {
-            let status = child.wait()?;
-            return Err(io::Error::other(format!("Java ended at once with {status}")).into());
-        };
-        fs::write(run_folder.join("process"), process.to_text())?;
+        let mut crash = OsString::from("-XX:ErrorFile=");
+        crash.push(run_folder.join(JAVA_CRASH));
+        let log = run_folder.join(OUTPUT);
+        remove(&log)?;
+        // For appending, so the server goes on at the start when the agent empties it.
+        let output = File::options().append(true).create(true).open(log)?;
+        let mut args = vec![option, crash];
+        args.extend(UTF_8.map(OsString::from));
+        args.extend(self.args);
+        let pid = spawn(Launch {
+            java: self.java,
+            args,
+            folder: self.folder,
+            run_folder: run_folder.clone(),
+            output,
+        })?;
+        let process = Process::running(pid)
+            .ok_or_else(|| io::Error::other(format!("Java, process {pid}, ended at once")))?;
+        if let Err(error) = fs::write(run_folder.join("process"), process.to_text()) {
+            // Nobody could ever find it again.
+            process.kill()?;
+            return Err(error.into());
+        }
         Ok(Server {
             run_folder,
             process,
             remote: None,
-            child: Some(child),
+            child: None,
         })
     }
+}
+
+/// What [`Start::start_with`] asks you to run.
+#[derive(Debug)]
+pub struct Launch {
+    pub java: PathBuf,
+    pub args: Vec<OsString>,
+    /// Where to run it.
+    pub folder: PathBuf,
+    /// Where it writes about itself.
+    pub run_folder: PathBuf,
+    /// For both its output and its errors.
+    pub output: File,
 }
 
 /// A running server, started by this program or an earlier one. Dropping it leaves the server
@@ -136,13 +230,22 @@ impl Server {
         }))
     }
 
+    /// How the last server in `run_folder` ended, no matter which program started it. `None` while
+    /// it runs, and when there never was one.
+    pub fn ended(run_folder: &Path) -> Result<Option<End>> {
+        if Self::find(run_folder)?.is_some() || !run_folder.join("process").exists() {
+            return Ok(None);
+        }
+        Ok(Some(End::read(run_folder)?))
+    }
+
     pub fn pid(&self) -> u32 {
         self.process.pid
     }
 
-    /// Everything the server prints.
+    /// The file with everything the server prints. [`Output`](crate::Output) reads it.
     pub fn output(&self) -> PathBuf {
-        self.run_folder.join("output.log")
+        self.run_folder.join(OUTPUT)
     }
 
     pub fn is_running(&mut self) -> bool {
@@ -176,6 +279,25 @@ impl Server {
     /// asking costs it next to nothing, so ask as often as you like.
     pub fn stats(&mut self) -> Result<Stats> {
         self.with_remote(Remote::stats)
+    }
+
+    /// What the server's main thread is doing right now, as a Java stack trace. When the server is
+    /// frozen, this names what it is stuck on. Also works while it starts.
+    pub fn stack_trace(&mut self) -> Result<String> {
+        self.with_remote(Remote::stack_trace)
+    }
+
+    /// Writes the world to disk and leaves it alone from then on, so you can copy it. Call
+    /// [`resume_saving`](Self::resume_saving) when done. Should your program never get to that, the
+    /// server saves again by itself after `at_most`.
+    pub fn pause_saving(&mut self, at_most: Duration) -> Result<()> {
+        self.with_remote(|remote| remote.pause_saving(at_most))
+    }
+
+    /// Lets the server save again. [`Error::Refused`] when it already did: then the world may have
+    /// changed while you copied it, and the copy may not load.
+    pub fn resume_saving(&mut self) -> Result<()> {
+        self.with_remote(Remote::resume_saving)
     }
 
     /// Asks the server to save and stop, and returns before it has. A server that is loading its
