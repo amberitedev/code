@@ -64,11 +64,10 @@ export class AccountCores extends Query.StreamService<AccountCores>()('cores/Acc
 							? Stream.succeed(null)
 							: Stream.fromEffect(
 									backend.ListCores().pipe(
-										Effect.tap(() =>
-											Effect.sync(() => {
-												failures = 0
-											}),
-										),
+										Effect.tap(() => {
+											failures = 0
+											return FiberHandle.clear(retry)
+										}),
 										Effect.tapError(() => retryLater(account.userId)),
 										Effect.mapError(() => new CoresUnlisted()),
 									),

@@ -146,6 +146,7 @@ async fn take_up(state: &Arc<CoreState>) {
     .unwrap_or_default();
     for (id, update, start_after) in left {
         if let Some(run) = engine::install::applying_share(&state.engine, &id) {
+            applying(state, &id).await;
             tokio::spawn(finish(Arc::clone(state), id, None, run, start_after));
         } else if update == "applying" {
             let _ = sqlx::query(
@@ -283,17 +284,21 @@ async fn finish(
             break;
         };
         engine::install::resumed(&state.engine, &execution_id).await;
-        let _ = sqlx::query(
-            "UPDATE follows SET state = 'applying', error = NULL WHERE server_id = ?",
-        )
-        .bind(&id)
-        .execute(&state.db)
-        .await;
-        state.servers.list_changed();
+        applying(&state, &id).await;
     }
     if start_after && let Err(error) = state.servers.start(&id).await {
         tracing::warn!(server = %id, %error, "could not start the server after its update");
     }
+}
+
+async fn applying(state: &CoreState, id: &str) {
+    let _ = sqlx::query(
+        "UPDATE follows SET state = 'applying', error = NULL WHERE server_id = ?",
+    )
+    .bind(id)
+    .execute(&state.db)
+    .await;
+    state.servers.list_changed();
 }
 
 async fn failed(state: &CoreState, id: &str, error: &str) {
