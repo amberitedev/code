@@ -209,6 +209,9 @@ export type LibraryGroup = {
 /** The `group` grouping's group for entries in none of the user's groups. */
 export const UNGROUPED = 'group:none'
 
+/** The longest group name the desktop host takes. */
+export const MAX_GROUP_NAME_LENGTH = 256
+
 const by = (field: 'lastActive' | 'timePlayed' | 'created' | 'modified') => (a: Facts, b: Facts) =>
 	a[field] - b[field]
 
@@ -332,6 +335,9 @@ export const LibrarySelection = Schema.Struct({
 })
 export type LibrarySelection = typeof LibrarySelection.Type
 
+/** The card's own key: an instance has a card in each of its groups. */
+export const pickKey = ({ groupId, id }: LibraryPick) => `${groupId}:${id}`
+
 export const noSelection: LibrarySelection = { picks: [], anchor: null }
 
 const samePick = (a: LibraryPick | null, b: LibraryPick) =>
@@ -374,6 +380,52 @@ export const keepListed = (
 		anchor: selection.anchor !== null && ids.has(selection.anchor.id) ? selection.anchor : null,
 	}
 }
+
+/** The groups an instance gets, all of them. */
+export const GroupMembership = Schema.Struct({
+	instanceId: Schema.String,
+	groupIds: Schema.Array(Schema.String),
+})
+export type GroupMembership = typeof GroupMembership.Type
+
+/**
+ * What changes when `cards` move to the group `to`, or out of their groups for `UNGROUPED`. An
+ * instance leaves only the groups of its moved cards, and one that is in `to` already stays put.
+ */
+export const moveCards = (
+	memberships: InstanceGroups['memberships'],
+	cards: ReadonlyArray<LibraryPick>,
+	to: string,
+): ReadonlyArray<GroupMembership> =>
+	Array.from(
+		Map.groupBy(cards, ({ id }) => id),
+		([instanceId, moved]) => {
+			const groupIds = memberships[instanceId] ?? []
+			const left = groupIds.filter((id) => !moved.some(({ groupId }) => groupId === id))
+			if (to === UNGROUPED) return left.length < groupIds.length && { instanceId, groupIds: left }
+			return !groupIds.includes(to) && { instanceId, groupIds: [...left, to] }
+		},
+	).filter((change) => change !== false)
+
+/**
+ * What changes so that, of `instanceIds`, only `members` are in the group `to`. For `UNGROUPED` the
+ * members leave every group, and the others stay where they are.
+ */
+export const setMembers = (
+	memberships: InstanceGroups['memberships'],
+	instanceIds: ReadonlyArray<string>,
+	members: ReadonlyArray<string>,
+	to: string,
+): ReadonlyArray<GroupMembership> =>
+	instanceIds.flatMap((instanceId) => {
+		const groupIds = memberships[instanceId] ?? []
+		const member = members.includes(instanceId)
+		if (to === UNGROUPED) return member && groupIds.length > 0 ? [{ instanceId, groupIds: [] }] : []
+		if (groupIds.includes(to) === member) return []
+		return [
+			{ instanceId, groupIds: member ? [...groupIds, to] : groupIds.filter((id) => id !== to) },
+		]
+	})
 
 /** A share on its way in: its instance once the install started, and whether its run was seen. */
 export const ShareInstall = Schema.Struct({

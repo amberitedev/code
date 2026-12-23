@@ -10,6 +10,7 @@ import {
 	type LibraryDisplay,
 	libraryGroups,
 	type LibraryView,
+	moveCards,
 	noSelection,
 	tabEntries,
 	togglePick,
@@ -233,6 +234,28 @@ describe('togglePick', () => {
 		const first = togglePick(noSelection, [], { groupId: 'one', id: 'A' }, false)
 		const second = togglePick(first, [], { groupId: 'two', id: 'A' }, false)
 		expect(second.picks).toHaveLength(2)
+	})
+})
+
+describe('moveCards', () => {
+	const memberships = { A: ['building'], B: ['building', 'farming'], C: ['farming'] }
+
+	it('takes each picked card out of its own group only, and leaves those already there', () => {
+		const picks = [
+			{ groupId: UNGROUPED, id: 'New' },
+			{ groupId: 'building', id: 'A' },
+			{ groupId: 'building', id: 'B' },
+			{ groupId: 'farming', id: 'C' },
+		]
+		expect(moveCards(memberships, picks, 'farming')).toEqual([
+			{ instanceId: 'New', groupIds: ['farming'] },
+			{ instanceId: 'A', groupIds: ['farming'] },
+		])
+		expect(moveCards(memberships, picks, UNGROUPED)).toEqual([
+			{ instanceId: 'A', groupIds: [] },
+			{ instanceId: 'B', groupIds: ['farming'] },
+			{ instanceId: 'C', groupIds: [] },
+		])
 	})
 })
 

@@ -1,7 +1,9 @@
 import { AccessibleShare, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
+import { IconConfig } from '@amberite/contracts/engine'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
+import { SettingsTab } from '../settings/message.ts'
 import {
 	LibraryDisplay,
 	LibraryFilter,
@@ -23,6 +25,8 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ToggledGroup: { id: Schema.String },
 	MovedGroup: { from: Schema.Number, to: Schema.Number },
 	ToggledMenu: { id: Schema.String, open: Schema.Boolean },
+	/** The menu inside the open one. */
+	ToggledSubmenu: { id: Schema.String, open: Schema.Boolean },
 	ToggledPick: { pick: LibraryPick, range: Schema.Boolean },
 	ClearedSelection: {},
 	ClickedPlay: { instanceId: Schema.String },
@@ -32,6 +36,14 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	Duplicated: { name: Schema.String },
 	ClickedCreateShortcut: { instance: InstanceNamed },
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
+	ClickedIcon: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
+	ClickedEditIcon: { instanceId: Schema.String },
+	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
+	ClosedIconEditor: {},
+	ClickedSettings: { instanceId: Schema.String },
+	ClosedSettings: {},
+	OpenedAppSettings: { tab: SettingsTab },
+	ClickedRepair: { instanceId: Schema.String },
 	ClickedHide: { instanceId: Schema.String },
 	SetGroups: { instanceId: Schema.String, groupIds: Schema.Array(Schema.String) },
 	ClickedDelete: { instances: Schema.Array(InstanceNamed) },
@@ -39,13 +51,25 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	CancelledDelete: {},
 	ClickedNewInstance: {},
 	ClickedImport: {},
-	ClickedNewGroup: {},
+	/** Cards were dropped on the group `to`. */
+	MovedCards: { cards: Schema.Array(LibraryPick), to: Schema.String },
+	AddedToGroup: { instanceIds: Schema.Array(Schema.String), to: Schema.String },
+	/** The picked cards are where they were sent. */
+	PlacedCards: {},
+	ClickedNewGroup: { instanceIds: Schema.Array(Schema.String) },
+	ClickedGroupMembers: { id: Schema.String },
+	ClickedGroupName: {},
 	ChangedGroupName: { name: Schema.String },
-	ConfirmedGroupName: {},
-	CancelledGroupName: {},
+	SearchedMembers: { search: Schema.String },
+	ToggledMember: { instanceId: Schema.String },
+	SavedGroupEditor: {},
+	FinishedGroupEditor: {},
+	ClosedGroupEditor: {},
+	HidGroupEditor: {},
 	ClickedGroupPicks: {},
 	GroupedPicks: { id: Schema.String },
 	ClickedUngroupPicks: {},
+	ClickedRename: { id: Schema.String },
 	ChangedRenaming: { renaming: Schema.Boolean },
 	RenamedGroup: { id: Schema.String, name: Schema.String },
 	ClickedDeleteGroup: { id: Schema.String, ask: Schema.Boolean },

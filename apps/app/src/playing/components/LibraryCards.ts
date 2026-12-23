@@ -6,32 +6,40 @@ import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { DragPreviewStack } from '@amberite/ui/components/base/DragPreviewStack'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
-import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
+import PaletteIcon from '@modrinth/assets/icons/palette.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
+import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
+import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
 import StarIcon from '@modrinth/assets/icons/star.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import CloudIcon from '@modrinth/assets/icons/tags/categories/cloud.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
+import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
 import { runs } from '../../servers/servers.ts'
 import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
-import { isPicked, type LibrarySelection, UNGROUPED } from '../library.ts'
+import { isPicked, type LibrarySelection, pickKey, UNGROUPED } from '../library.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
 import { giveUpLabel, messages } from '../libraryText.ts'
 import { drawnIcon } from './DrawnIcon.ts'
@@ -50,12 +58,64 @@ export interface LibraryCardsState {
 	/** The ids of the shares waiting to install. */
 	readonly pending: ReadonlySet<string>
 	readonly selection: LibrarySelection
-	/** The card whose right-click menu is open. */
+	/** The open right-click menu, and the menu open inside it. */
 	readonly menu: string | null
+	readonly submenu: string | null
+	/** The user's own groups, in order. */
+	readonly groups: ReadonlyArray<{ readonly id: string; readonly name: string }>
 	/** Each instance's group ids. */
 	readonly memberships: Readonly<Record<string, ReadonlyArray<string>>>
 	readonly people: ReadonlyArray<Person>
+	readonly repairing: boolean
+	/** The keys of the cards being dragged. */
+	readonly dragging: ReadonlyArray<string>
+	/** Lets the card with this key be dragged to another group. */
+	readonly draggable: <B extends View.PartTarget<'div'>>(
+		card: B,
+		key: string,
+	) => ReturnType<B['attr']>
 }
+
+/** The first of several dragged cards on a stack, with how many instances there are. */
+export const dragPreview = (
+	h: Html.H<LibraryMessage>,
+	{ compact }: Pick<LibraryCardsState, 'compact'>,
+	instances: ReadonlyArray<Instance>,
+) => {
+	const [first] = instances
+	return (
+		first !== undefined &&
+		h.div.class(compact ? 'w-60' : 'w-40').children(
+			DragPreviewStack(h, {
+				count: new Set(instances.map(({ id }) => id)).size,
+				content: LibraryCard(h, {
+					key: 'preview',
+					name: first.name,
+					about: loaderLabel(first),
+					compact,
+					picture: instanceIcon(h, compact, 'icon:preview', first),
+				}).class('shadow-lg'),
+			}),
+		)
+	)
+}
+
+const instanceIcon = (
+	h: Html.H<LibraryMessage>,
+	compact: boolean,
+	key: string,
+	{ id, iconPath }: Instance,
+) =>
+	InstanceIcon(h, {
+		key,
+		props: {
+			instanceId: id,
+			name: '',
+			iconPath,
+			size: '100%',
+			class: compact ? '!rounded-lg' : '!rounded-2xl',
+		},
+	})
 
 /** The card of `entry` in the group `groupId`. */
 export const libraryCard = (
@@ -143,6 +203,15 @@ const waiting = (h: Html.H<LibraryMessage>, compact: boolean) =>
 				.class('relative text-contrast', compact ? 'size-5' : 'size-[30%]'),
 		)
 
+/**
+ * Whether installing the game again finishes a failed install. It brings no content back, so not
+ * for one that stopped before its modpack or its share was in.
+ */
+const canRepair = ({ installStage, contentLocked, link, sharedInstance }: Instance) =>
+	!contentLocked &&
+	(installStage === 'packInstalled' ||
+		(sharedInstance === null && (link === null || link._tag === 'ServerProject')))
+
 /** An instance on this computer: the card opens it, and its button plays or stops it. */
 const instanceCard = (
 	h: Html.H<LibraryMessage>,
@@ -153,7 +222,7 @@ const instanceCard = (
 	const { intl, compact } = state
 	const t = intl.formatMessage
 	const { id, name } = instance
-	const key = `${groupId}:${id}`
+	const key = pickKey({ groupId, id })
 	const select = selectOf(state, groupId, instance)
 	const playing = isPlaying(state.running, id)
 	const starting = state.starting.includes(id)
@@ -173,26 +242,50 @@ const instanceCard = (
 					.on('click', LibraryMessage.ClickedStop({ instanceId: id }))
 					.children(StopCircleIcon(h).attr('aria-hidden', 'true')),
 			})
-		: !installed || select.selecting
+		: select.selecting || installing || (!installed && !canRepair(instance))
 			? undefined
-			: Tooltip(h, {
-					key: `play:${key}`,
-					text: t(commonMessages.playButton),
-					trigger: IconButton(h, {
-						label: t(commonMessages.playButton),
-						type: 'colored',
-						color: 'brand',
-						size,
-						disabled: starting,
+			: installed
+				? Tooltip(h, {
+						key: `play:${key}`,
+						text: t(commonMessages.playButton),
+						trigger: IconButton(h, {
+							label: t(commonMessages.playButton),
+							type: 'colored',
+							color: 'brand',
+							size,
+							disabled: starting,
+						})
+							.class(SHOWN_ON_HOVER)
+							.on('click', LibraryMessage.ClickedPlay({ instanceId: id }))
+							.children(PlayIcon(h).attr('aria-hidden', 'true').class('translate-x-px')),
 					})
-						.class(SHOWN_ON_HOVER)
-						.on('click', LibraryMessage.ClickedPlay({ instanceId: id }))
-						.children(PlayIcon(h).attr('aria-hidden', 'true').class('translate-x-px')),
-				})
+				: Tooltip(h, {
+						key: `repair:${key}`,
+						text: t(messages.repair),
+						trigger: IconButton(h, {
+							label: t(messages.repair),
+							type: 'colored',
+							color: 'brand',
+							size,
+							disabled: state.repairing,
+						})
+							.class(SHOWN_ON_HOVER)
+							.on('click', LibraryMessage.ClickedRepair({ instanceId: id }))
+							.children(DownloadIcon(h).attr('aria-hidden', 'true')),
+					})
 	const groupIds = state.memberships[id] ?? []
 	const favorite = groupIds.includes(FAVORITES_GROUP_ID)
 	const setGroups = (groupIds: ReadonlyArray<string>) =>
 		LibraryMessage.SetGroups({ instanceId: id, groupIds })
+	const submenu = (
+		id: string,
+		options: ReadonlyArray<ActionMenuOption<LibraryMessage> | false>,
+	) => ({
+		open: state.menu === key && state.submenu === id,
+		onOpenChange: (open: boolean) => LibraryMessage.ToggledSubmenu({ id, open }),
+		options: options.filter((option) => option !== false),
+	})
+	const hasIcon = instance.iconPath !== null
 	const shared = instance.sharedInstance
 	const by =
 		shared === null
@@ -237,6 +330,31 @@ const instanceCard = (
 				onPick: LibraryMessage.ClickedOpenFolder({ instanceId: id }),
 			},
 			{
+				id: 'edit-icon',
+				label: t(messages.editIcon),
+				icon: EditIcon,
+				submenu: submenu('edit-icon', [
+					{
+						id: 'pick',
+						label: t(hasIcon ? messages.replaceIcon : messages.selectIcon),
+						icon: UploadIcon,
+						onPick: LibraryMessage.ClickedIcon({ instanceId: id, change: 'pick' }),
+					},
+					{
+						id: 'create',
+						label: t(instance.iconConfig === null ? messages.createIcon : messages.editCreatedIcon),
+						icon: PaletteIcon,
+						onPick: LibraryMessage.ClickedEditIcon({ instanceId: id }),
+					},
+					hasIcon && {
+						id: 'remove',
+						label: t(messages.removeIcon),
+						icon: TrashIcon,
+						onPick: LibraryMessage.ClickedIcon({ instanceId: id, change: 'remove' }),
+					},
+				]),
+			},
+			{
 				id: 'duplicate',
 				label: t(messages.duplicate),
 				icon: CopyIcon,
@@ -248,6 +366,37 @@ const instanceCard = (
 				label: t(messages.createShortcut),
 				icon: ExternalIcon,
 				onPick: LibraryMessage.ClickedCreateShortcut({ instance: { id, name } }),
+			},
+			{
+				id: 'settings',
+				label: t(commonMessages.settingsLabel),
+				icon: SettingsIcon,
+				disabled: installing,
+				onPick: LibraryMessage.ClickedSettings({ instanceId: id }),
+			},
+			{
+				id: 'add-to-group',
+				label: t(messages.addToGroup),
+				icon: SquarePlusIcon,
+				submenu: submenu('add-to-group', [
+					...state.groups.map((group) => {
+						const member = groupIds.includes(group.id)
+						return {
+							id: `group:${group.id}`,
+							label: group.name,
+							icon: member ? CheckIcon : undefined,
+							disabled: member,
+							onPick: setGroups([...groupIds, group.id]),
+						}
+					}),
+					{
+						id: 'new-group',
+						label: t(groupingMessages.newGroup),
+						icon: SquarePlusIcon,
+						divided: state.groups.length > 0,
+						onPick: LibraryMessage.ClickedNewGroup({ instanceIds: [id] }),
+					},
+				]),
 			},
 			groupIds.includes(groupId) &&
 				groupId !== FAVORITES_GROUP_ID &&
@@ -272,42 +421,38 @@ const instanceCard = (
 				onPick: LibraryMessage.ClickedDelete({ instances: [{ id, name }] }),
 			},
 		],
-		LibraryCard(h, {
+		state.draggable(
+			LibraryCard(h, {
+				key,
+				name,
+				about: installing ? t(messages.installing) : loaderLabel(instance),
+				compact,
+				press: {
+					label: t(messages.openWithName, { name }),
+					href: AppRoute.InstanceContent.href({ params: { id } }),
+				},
+				select,
+				picture: h.div
+					.class('contents')
+					.children(
+						instanceIcon(h, compact, `icon:${key}`, instance),
+						by !== undefined && sharedBadge(h, compact, by),
+						(installing || starting) && !playing && waiting(h, compact),
+					),
+				action,
+			}).class(state.dragging.includes(key) && 'opacity-50'),
 			key,
-			name,
-			about: installing ? t(messages.installing) : loaderLabel(instance),
-			compact,
-			press: {
-				label: t(messages.openWithName, { name }),
-				href: AppRoute.InstanceContent.href({ params: { id } }),
-			},
-			select,
-			picture: h.div.class('contents').children(
-				InstanceIcon(h, {
-					key: `icon:${key}`,
-					props: {
-						instanceId: id,
-						name: '',
-						iconPath: instance.iconPath,
-						size: '100%',
-						class: compact ? '!rounded-lg' : '!rounded-2xl',
-					},
-				}),
-				by !== undefined && sharedBadge(h, compact, by),
-				(installing || starting) && !playing && waiting(h, compact),
-			),
-			action,
-		}),
+		),
 	)
 }
 
 /**
  * A server on one of the account's Cores: the card opens its page. Dimmed while its Core is off,
- * and out of reach while instances are picked, as none of what a pick can do suits it.
+ * and out of reach while instances are picked or dragged: it can't be in a group.
  */
 const serverCard = (
 	h: Html.H<LibraryMessage>,
-	{ intl, compact, selection }: LibraryCardsState,
+	{ intl, compact, selection, dragging }: LibraryCardsState,
 	{ server, coreName, online }: ServerOnCore,
 ) =>
 	LibraryCard(h, {
@@ -317,7 +462,7 @@ const serverCard = (
 			? [runs(server) ?? intl.formatMessage(messages.notSetUp), coreName].join(' · ')
 			: intl.formatMessage(messages.coreOffline, { name: coreName }),
 		compact,
-		inert: selection.picks.length > 0,
+		inert: selection.picks.length > 0 || dragging.length > 0,
 		press: {
 			label: intl.formatMessage(messages.openWithName, { name: server.name }),
 			href: AppRoute.ServerManageOverview.href({ params: { id: server.serverId } }),
@@ -336,7 +481,7 @@ const shareCard = (
 ) => {
 	const { intl, compact } = state
 	const t = intl.formatMessage
-	const key = `${groupId}:${share.id}`
+	const key = pickKey({ groupId, id: share.id })
 	const pending = state.pending.has(share.id)
 	const select = selectOf(state, groupId, share)
 	const install = LibraryMessage.ClickedInstall({ shares: [share] })

@@ -20,18 +20,14 @@ import { CoreServers } from '@amberite/client-runtime/servers'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, type InstanceGroups as Groups } from '@amberite/contracts/playing'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { Collapsible } from '@amberite/ui/components/base/Collapsible'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
-import { GroupHeader } from '@amberite/ui/components/base/GroupHeader'
-import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
-import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
-import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
 import ImportIcon from '@modrinth/assets/icons/import.svg?view'
 import LibraryIcon from '@modrinth/assets/icons/library.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
@@ -45,11 +41,12 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
-import { SortableList } from 'effect/ui/kit'
 
+import { SettingsTab } from '../../settings/message.ts'
 import { InstallShare, JoinShare } from '../../sharing/components/JoinShare.ts'
 import {
 	type ActionFailed,
+	ChangeInstanceIcon,
 	CreateInstanceGroup,
 	CreateShortcut,
 	DeleteInstanceGroup,
@@ -58,27 +55,31 @@ import {
 	PlayInstance,
 	RemoveInstance,
 	RenameInstanceGroup,
+	RepairInstance,
+	SetGroupMemberships,
 	SetInstanceGroupOrder,
-	SetInstanceGroups,
 	SetInstanceHidden,
 	StopInstance,
 	UseInstanceFolder,
 } from '../commands.ts'
+import { RecentIcons, SaveEditedIcon } from '../icons.ts'
 import { KeptLibraryView, SaveLibraryView } from '../keptLibraryView.ts'
 import {
 	defaultLibraryView,
 	followHoldings,
+	type GroupMembership,
 	holdingsOf,
 	installsAfter,
 	isNarrowed,
 	keepListed,
 	type LibraryDisplay,
-	type LibraryGroup,
 	libraryGroups,
 	LibraryHoldings,
 	LibrarySelection,
 	LibraryView,
+	moveCards,
 	noSelection,
+	setMembers,
 	ShareInstall,
 	tabEntries,
 	tabFilters,
@@ -88,15 +89,25 @@ import {
 } from '../library.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
 import { giveUpLabel, messages } from '../libraryText.ts'
-import { libraryCard, type LibraryCardsState } from './LibraryCards.ts'
-import { LibrarySelectionBar } from './LibrarySelectionBar.ts'
+import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
+import { GroupEditor, LibraryGroupEditor, selectGroupName } from './LibraryGroupEditor.ts'
+import { LibraryGroups, newOptions } from './LibraryGroups.ts'
+import { GROUP_PICKS_MENU, LibrarySelectionBar } from './LibrarySelectionBar.ts'
 import { LibraryToolbar, newInstanceButton } from './LibraryToolbar.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
 const Message = LibraryMessage
 type Message = LibraryMessage
 
-export const LibraryEvents = UiSchema.TaggedEnum({ RequestedNewInstance: {}, RequestedImport: {} })
+export const LibraryEvents = UiSchema.TaggedEnum({
+	RequestedNewInstance: {},
+	RequestedImport: {},
+	/** An instance's settings asked for the App settings, on the tab its section follows. */
+	RequestedAppSettings: { tab: SettingsTab },
+})
+
+/** The menu a right click on the page opens. */
+const PAGE_MENU = 'page'
 
 const finished = Command.match({
 	onSuccess: () => Message.FinishedAction(),
@@ -158,6 +169,23 @@ const knownHoldings = (queries: Loaded) => {
 const ownGroups = (groups: Loaded['groups']) =>
 	heldOr(groups, noGroups).groups.filter(({ id }) => id !== FAVORITES_GROUP_ID)
 
+/** The instances of this computer that show, the only ones that can be in a group. */
+const instancesOf = (entries: ReadonlyArray<ListedInstance>) =>
+	entries.flatMap((entry) => (entry._tag === 'Local' ? [entry.instance] : []))
+
+/** Moves instances between groups, and says when they are there. Without changes there is no move. */
+const place = (updates: ReadonlyArray<GroupMembership>, placed: () => Message) =>
+	updates.length === 0
+		? []
+		: [
+				SetGroupMemberships.make({ updates }).pipe(
+					Command.match({
+						onSuccess: placed,
+						onFailure: ({ reason }) => Message.FailedAction({ reason }),
+					}),
+				),
+			]
+
 const isShare = (entry: ListedInstance) => entry._tag === 'Share'
 
 const changeDisplay = (view: LibraryView, change: Partial<LibraryDisplay>): LibraryView => ({
@@ -171,15 +199,21 @@ const Model = Schema.Struct({
 	/** Where the entries were, to open Cloud or Installed when that changes. */
 	holdings: Schema.NullOr(LibraryHoldings),
 	selection: LibrarySelection,
-	/** The card whose right-click menu is open. */
+	/** The open right-click menu, and the one open inside it. */
 	menu: Schema.NullOr(Schema.String),
+	submenu: Schema.NullOr(Schema.String),
 	/** The shares left to ask about, the first in the dialog, out of `queued`. */
 	queue: Schema.Array(AccessibleShare),
 	queued: Schema.Number,
 	installs: Schema.Array(ShareInstall),
 	minecraftRequired: Schema.Boolean,
-	/** The name of the group being made. */
-	naming: Schema.NullOr(Schema.String),
+	groupEditor: Schema.NullOr(GroupEditor),
+	/** The instance whose settings show. Each opening has its `run`, so it starts from the instance. */
+	settings: Schema.NullOr(
+		Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean, run: Schema.Number }),
+	),
+	/** The instance whose icon is being drawn. */
+	iconEditor: Schema.NullOr(Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean })),
 	/** The group whose name is being typed over. */
 	renaming: Schema.NullOr(Schema.String),
 	deletingGroup: Schema.NullOr(Schema.String),
@@ -190,10 +224,13 @@ const Model = Schema.Struct({
 const atRest = {
 	selection: noSelection,
 	menu: null,
+	submenu: null,
 	queue: [],
 	queued: 0,
 	minecraftRequired: false,
-	naming: null,
+	groupEditor: null,
+	settings: null,
+	iconEditor: null,
 	renaming: null,
 	deletingGroup: null,
 	deleting: [],
@@ -229,6 +266,10 @@ export const LibraryNoDeps = Html.component({
 		friends: { query: WatchFriends, args: () => ({}) },
 		runs: { query: Workflows, args: () => ({ where: { _tag: 'Local' as const } }) },
 		onboarding: { query: WatchOnboarding, args: () => ({}) },
+		recentIcons: {
+			query: RecentIcons,
+			args: ({ model }) => (model.iconEditor === null ? undefined : {}),
+		},
 		view: { query: KeptLibraryView, args: () => ({}) },
 	},
 	// Going back shows the library at rest, not a dialog or a selection from before.
@@ -284,7 +325,17 @@ export const LibraryNoDeps = Html.component({
 			return $.run(SetInstanceGroupOrder.make({ ids }).pipe(finished))
 		},
 		ToggledMenu: ($, { id, open }) =>
-			open ? $.evolve({ menu: id }) : $.model.menu === id ? $.evolve({ menu: null }) : $.model,
+			open
+				? $.evolve({ menu: id, submenu: null })
+				: $.model.menu === id
+					? $.evolve({ menu: null, submenu: null })
+					: $.model,
+		ToggledSubmenu: ($, { id, open }) =>
+			open
+				? $.evolve({ submenu: id })
+				: $.model.submenu === id
+					? $.evolve({ submenu: null })
+					: $.model,
 		ToggledPick: ($, { pick, range }) => {
 			const entries = entriesOf($.queries)
 			const cards = libraryGroups(
@@ -358,9 +409,55 @@ export const LibraryNoDeps = Html.component({
 					),
 		ClickedHide: ($, { instanceId }) =>
 			$.run(SetInstanceHidden.make({ instanceId, hidden: true }).pipe(finished)),
+		ClickedIcon: ($, { instanceId, change }) =>
+			$.run(ChangeInstanceIcon.make({ instanceId, change }).pipe(finished)),
+		ClickedEditIcon: ($, { instanceId }) => $.evolve({ iconEditor: { instanceId, open: true } }),
+		SavedIcon: ($, { config, symbolAsset }) =>
+			$.model.iconEditor === null
+				? $.model
+				: $.run(
+						SaveEditedIcon.make({
+							instanceId: $.model.iconEditor.instanceId,
+							config,
+							symbolAsset,
+						}).pipe(
+							Command.match({
+								onSuccess: () => Message.ClosedIconEditor(),
+								onFailure: ({ reason }) => Message.FailedAction({ reason }),
+							}),
+						),
+					),
+		ClosedIconEditor: ($) =>
+			$.evolve({ iconEditor: $.model.iconEditor && { ...$.model.iconEditor, open: false } }),
+		ClickedSettings: ($, { instanceId }) =>
+			$.evolve({
+				settings: { instanceId, open: true, run: ($.model.settings?.run ?? 0) + 1 },
+			}),
+		ClosedSettings: ($) =>
+			$.evolve({ settings: $.model.settings && { ...$.model.settings, open: false } }),
+		OpenedAppSettings: ($, { tab }) =>
+			$.evolve({ settings: $.model.settings && { ...$.model.settings, open: false } }).emit(
+				LibraryEvents.RequestedAppSettings({ tab }),
+			),
+		ClickedRepair: ($, { instanceId }) => $.run(RepairInstance.make({ instanceId }).pipe(finished)),
 		SetGroups: ($, { instanceId, groupIds }) =>
-			$.run(SetInstanceGroups.make({ instanceId, groupIds }).pipe(finished)),
-		ClickedDelete: ($, { instances }) => $.evolve({ deleting: instances }),
+			$.run(SetGroupMemberships.make({ updates: [{ instanceId, groupIds }] }).pipe(finished)),
+		MovedCards: ($, { cards, to }) => {
+			const { memberships } = heldOr($.queries.groups, noGroups)
+			return $.run(...place(moveCards(memberships, cards, to), Message.PlacedCards))
+		},
+		AddedToGroup: ($, { instanceIds, to }) => {
+			const { memberships } = heldOr($.queries.groups, noGroups)
+			return $.run(
+				...place(setMembers(memberships, instanceIds, instanceIds, to), Message.PlacedCards),
+			)
+		},
+		PlacedCards: ($) => $.evolve({ selection: noSelection }),
+		ClickedDelete: ($, { instances }) =>
+			$.evolve({
+				deleting: instances,
+				settings: $.model.settings && { ...$.model.settings, open: false },
+			}),
 		CancelledDelete: ($) => $.evolve({ deleting: [] }),
 		ConfirmedDelete: ($) =>
 			$.evolve({ deleting: [] }).run(
@@ -368,19 +465,89 @@ export const LibraryNoDeps = Html.component({
 			),
 		ClickedNewInstance: ($) => $.emit(LibraryEvents.RequestedNewInstance()),
 		ClickedImport: ($) => $.emit(LibraryEvents.RequestedImport()),
-		ClickedNewGroup: ($) => $.evolve({ naming: '' }),
-		ChangedGroupName: ($, { name }) => $.evolve({ naming: name }),
-		CancelledGroupName: ($) => $.evolve({ naming: null }),
-		ConfirmedGroupName: ($) => {
-			const name = $.model.naming
-			if (name === null || name.trim() === '') return $.model
-			// A new group shows once the library groups by them.
-			const view = changeDisplay(viewOf($.model, $.queries), { groupBy: 'group' })
-			return $.evolve({ naming: null, view }).run(
-				SaveLibraryView.make({ view }),
-				CreateInstanceGroup.make({ name, members: [] }).pipe(finished),
+		ClickedNewGroup: ($, { instanceIds }) =>
+			$.evolve({
+				groupEditor: {
+					open: true,
+					groupId: null,
+					name: nextGroupName($.reads.intl, ownGroups($.queries.groups)),
+					search: '',
+					members: instanceIds,
+				},
+			}),
+		ClickedGroupMembers: ($, { id }) => {
+			const { memberships } = heldOr($.queries.groups, noGroups)
+			const members = instancesOf(entriesOf($.queries))
+				.map((instance) => instance.id)
+				.filter((instanceId) => {
+					const groupIds = memberships[instanceId] ?? []
+					return id === UNGROUPED ? groupIds.length === 0 : groupIds.includes(id)
+				})
+			return $.evolve({ groupEditor: { open: true, groupId: id, name: '', search: '', members } })
+		},
+		ClickedGroupName: ($) => $.run(selectGroupName),
+		ChangedGroupName: ($, { name }) =>
+			$.evolve({ groupEditor: $.model.groupEditor && { ...$.model.groupEditor, name } }),
+		SearchedMembers: ($, { search }) =>
+			$.evolve({ groupEditor: $.model.groupEditor && { ...$.model.groupEditor, search } }),
+		ToggledMember: ($, { instanceId }) => {
+			const editor = $.model.groupEditor
+			if (editor === null) return $.model
+			const members = editor.members.includes(instanceId)
+				? editor.members.filter((id) => id !== instanceId)
+				: [...editor.members, instanceId]
+			return $.evolve({ groupEditor: { ...editor, members } })
+		},
+		SavedGroupEditor: ($) => {
+			const editor = $.model.groupEditor
+			if (editor?.open !== true) return $.model
+			const { memberships } = heldOr($.queries.groups, noGroups)
+			const { groupId, members } = editor
+			if (groupId !== null) {
+				const ids = instancesOf(entriesOf($.queries)).map(({ id }) => id)
+				const saving = place(
+					setMembers(memberships, ids, members, groupId),
+					Message.FinishedGroupEditor,
+				)
+				return saving.length === 0
+					? $.evolve({ groupEditor: { ...editor, open: false } })
+					: $.run(...saving)
+			}
+			const name = editor.name.trim()
+			if (name === '') return $.model
+			return $.run(
+				CreateInstanceGroup.make({
+					name,
+					members: members.map((instanceId) => ({
+						instanceId,
+						groupIds: memberships[instanceId] ?? [],
+					})),
+				}).pipe(
+					Command.match({
+						onSuccess: () => Message.FinishedGroupEditor(),
+						onFailure: ({ reason }) => Message.FailedAction({ reason }),
+					}),
+				),
 			)
 		},
+		FinishedGroupEditor: ($) => {
+			const editor = $.model.groupEditor
+			const done = $.evolve({
+				selection: noSelection,
+				groupEditor: editor && { ...editor, open: false },
+			})
+			if (editor?.groupId !== null) return done
+			// A new group shows once the library groups by them, which only Installed does.
+			const view = changeDisplay(
+				{ ...viewOf($.model, $.queries), tab: 'installed' },
+				{ groupBy: 'group' },
+			)
+			return done.evolve({ view }).run(SaveLibraryView.make({ view }))
+		},
+		ClosedGroupEditor: ($) =>
+			$.evolve({ groupEditor: $.model.groupEditor && { ...$.model.groupEditor, open: false } }),
+		HidGroupEditor: ($) =>
+			$.model.groupEditor?.open === true ? $.model : $.evolve({ groupEditor: null }),
 		ClickedGroupPicks: ($) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
 			const { picks } = keepListed($.model.selection, entriesOf($.queries))
@@ -403,22 +570,14 @@ export const LibraryNoDeps = Html.component({
 		ClickedUngroupPicks: ($) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
 			const { picks } = $.model.selection
-			const left = picks.filter(({ id, groupId }) => !memberships[id]?.includes(groupId))
-			const leaving = Map.groupBy(
-				picks.filter((pick) => !left.includes(pick)),
-				({ id }) => id,
-			)
-			return $.evolve({ selection: { picks: left, anchor: null } }).run(
-				...Array.from(leaving, ([instanceId, cards]) =>
-					SetInstanceGroups.make({
-						instanceId,
-						groupIds: (memberships[instanceId] ?? []).filter(
-							(id) => !cards.some(({ groupId }) => groupId === id),
-						),
-					}).pipe(finished),
-				),
-			)
+			return $.evolve({
+				selection: {
+					picks: picks.filter(({ id, groupId }) => !memberships[id]?.includes(groupId)),
+					anchor: null,
+				},
+			}).run(...place(moveCards(memberships, picks, UNGROUPED), Message.FinishedAction))
 		},
+		ClickedRename: ($, { id }) => $.evolve({ renaming: id }),
 		// The header starts the renaming itself, and only its end takes the group back out.
 		ChangedRenaming: ($, { renaming }) => (renaming ? $.model : $.evolve({ renaming: null })),
 		RenamedGroup: ($, { id, name }) => $.run(RenameInstanceGroup.make({ id, name }).pipe(finished)),
@@ -537,7 +696,8 @@ export const LibraryNoDeps = Html.component({
 		const pickedShares = all
 			.filter(isShare)
 			.flatMap(({ id, share }) => (picked.has(id) ? [share] : []))
-		const state: LibraryCardsState = {
+		const instances = instancesOf(all)
+		const state = {
 			intl,
 			compact:
 				AsyncResult.isSuccess(queries.settings) && queries.settings.value.compactInstanceCards,
@@ -546,58 +706,70 @@ export const LibraryNoDeps = Html.component({
 			pending,
 			selection,
 			menu: model.menu,
+			submenu: model.submenu,
+			groups: own,
+			repairing: h.isRunning(RepairInstance),
 			memberships: userGroups.memberships,
 			people: heldOr(queries.friends, null)?.friends ?? [],
 		}
 		const reviewed = model.queue[0]
 		const groups = libraryGroups(all, view, userGroups)
-		return h.div.class('p-6').children(
-			h.section.class('flex min-h-[500px] flex-col gap-3 pb-16').children(
-				h.h2.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.library)),
-				loaded &&
-					h.div.class('flex flex-col gap-4').children(
-						LibraryToolbar(h, {
-							intl,
-							view,
-							entries,
-							emptyInstalled: empty && view.tab === 'installed',
-						}),
-						empty
-							? emptyTab(h, intl, view.tab)
-							: narrowed && groups.length === 0
-								? h.p.class('m-0 text-base text-primary').children(t(messages.noSearchResults))
-								: groupList(h, intl, groups, {
-										// The user's own groups, all of them shown, move by dragging.
-										movable: groupBy === 'group' && !narrowed,
-										section: (group, handle) =>
-											groupSection(h, state, group, {
-												collapsed: !narrowed && collapsed.includes(group.id),
-												// A lone ungrouped section needs no header.
-												showHeader:
-													groupBy !== 'none' && !(groups.length === 1 && group.id === UNGROUPED),
-												own: groupBy === 'group' && isOwnGroup(group.id),
-												index: narrowed ? null : own.findIndex(({ id }) => id === group.id),
-												last: own.length - 1,
-												renaming: model.renaming === group.id,
-												handle,
-											}),
-									}),
-					),
-			),
+		const instanceOf = (id: string | undefined) => instances.find((instance) => instance.id === id)
+		const configured = instanceOf(model.settings?.instanceId)
+		const drawn = instanceOf(model.iconEditor?.instanceId)
+		return h.div.children(
+			ActionMenu(h, {
+				key: 'page-menu',
+				label: t(messages.libraryActions),
+				open: model.menu === PAGE_MENU,
+				onOpenChange: (open) => Message.ToggledMenu({ id: PAGE_MENU, open }),
+				options: newOptions(intl),
+				view: ({ context }) =>
+					context(h.div.attr('tabindex', '-1'))
+						.class('flex min-h-[500px] flex-col gap-3 p-6 pb-22 outline-none')
+						.children(
+							h.h2.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.library)),
+							loaded &&
+								h.div.class('flex flex-col gap-4').children(
+									LibraryToolbar(h, {
+										intl,
+										view,
+										entries,
+										emptyInstalled: empty && view.tab === 'installed',
+										picked: instances.flatMap(({ id }) => (picked.has(id) ? [id] : [])),
+									})
+										// Its own right click, so its search field keeps Paste.
+										.on('contextmenu', () => undefined),
+									empty
+										? emptyTab(h, intl, view.tab)
+										: narrowed && groups.length === 0
+											? h.p
+													.class('m-0 text-base text-primary')
+													.children(t(messages.noSearchResults))
+											: LibraryGroups(h, state, groups, {
+													byGroup: groupBy === 'group',
+													narrowed,
+													headers: groupBy !== 'none',
+													collapsed,
+													renaming: model.renaming,
+												}),
+								),
+						),
+			}),
 			picked.size > 0 &&
 				!hasDialog(model) &&
 				LibrarySelectionBar(h, {
 					intl,
 					count: selection.picks.length,
-					instances: all.flatMap((entry) =>
-						entry._tag === 'Local' && picked.has(entry.id) ? [entry.instance] : [],
-					),
+					instances: instances.filter(({ id }) => picked.has(id)),
 					shares: pickedShares,
 					installable: pickedShares.filter(({ id }) => !pending.has(id)),
 					groupable: groupBy === 'group',
 					grouped: selection.picks.some(({ id, groupId }) =>
 						userGroups.memberships[id]?.includes(groupId),
 					),
+					groups: own,
+					menuOpen: model.menu === GROUP_PICKS_MENU,
 					busy: h.isRunning(RemoveInstance)
 						? 'deleting'
 						: h.isRunning(GiveUpShare)
@@ -625,7 +797,38 @@ export const LibraryNoDeps = Html.component({
 				props: { open: model.minecraftRequired },
 				onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
 			}),
-			newGroupModal(h, intl, model.naming),
+			LibraryGroupEditor(h, {
+				intl,
+				editor: model.groupEditor,
+				instances,
+				groups: userGroups,
+				saving: h.isRunning(CreateInstanceGroup) || h.isRunning(SetGroupMemberships),
+			}),
+			configured !== undefined &&
+				InstanceSettingsModal(h, {
+					key: `settings:${model.settings?.run}`,
+					props: { open: model.settings?.open === true, instance: configured },
+					onEmit: {
+						Closed: () => Message.ClosedSettings(),
+						Duplicate: () => Message.ClickedDuplicate({ instance: configured }),
+						Delete: () => Message.ClickedDelete({ instances: [configured] }),
+						OpenAppSettings: ({ tab }) => Message.OpenedAppSettings({ tab }),
+					},
+				}),
+			drawn !== undefined &&
+				IconEditorModal(h, {
+					key: `icon-editor:${drawn.id}`,
+					props: {
+						open: model.iconEditor?.open === true,
+						config: drawn.iconConfig,
+						recents: heldOr(queries.recentIcons, []),
+						saving: h.isRunning(SaveEditedIcon),
+					},
+					onEmit: {
+						Save: ({ config, symbolAsset }) => Message.SavedIcon({ config, symbolAsset }),
+						Hide: () => Message.ClosedIconEditor(),
+					},
+				}),
 			ConfirmModal(h, {
 				key: 'delete-instance',
 				props: {
@@ -685,7 +888,9 @@ const hasDialog = (model: typeof Model.Type) =>
 	model.deleting.length > 0 ||
 	model.givingUp.length > 0 ||
 	model.deletingGroup !== null ||
-	model.naming !== null ||
+	model.groupEditor?.open === true ||
+	model.settings?.open === true ||
+	model.iconEditor?.open === true ||
 	model.minecraftRequired
 
 const failure = (
@@ -732,38 +937,6 @@ const giveUpDescription = (intl: VIntl, shares: ReadonlyArray<AccessibleShare>) 
 	return [...about(true), ...about(false)].join(' ')
 }
 
-/** Names a new group. */
-const newGroupModal = (h: Html.H<Message>, intl: VIntl, name: string | null) =>
-	NewModal(h, {
-		key: 'group-name',
-		props: {
-			open: name !== null,
-			header: intl.formatMessage(groupingMessages.newGroup),
-			width: '420px',
-			hasActions: true,
-		},
-		onEmit: { Hide: () => Message.CancelledGroupName(), AfterHide: () => undefined },
-		slots: {
-			body: h.form.on('submit', Message.ConfirmedGroupName(), { preventDefault: true }).children(
-				name !== null &&
-					Input(h, {
-						key: 'group-name-input',
-						value: name,
-						placeholder: intl.formatMessage(messages.groupName),
-						onInput: (value) => Message.ChangedGroupName({ name: String(value ?? '') }),
-					}),
-			),
-			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, {})
-					.on('click', Message.CancelledGroupName())
-					.children(intl.formatMessage(commonMessages.cancelButton)),
-				Button(h, { type: 'colored', color: 'brand', disabled: (name?.trim() ?? '') === '' })
-					.on('click', Message.ConfirmedGroupName())
-					.children(intl.formatMessage(messages.save)),
-			),
-		},
-	})
-
 /** A tab with nothing on it, whatever the search and the filters say. */
 const emptyTab = (h: Html.H<Message>, intl: VIntl, tab: LibraryView['tab']) =>
 	tab === 'cloud'
@@ -778,174 +951,6 @@ const emptyTab = (h: Html.H<Message>, intl: VIntl, tab: LibraryView['tab']) =>
 				description: intl.formatMessage(messages.emptyDescription),
 				actions: [newInstanceButton(h, intl)],
 			})
-
-const isOwnGroup = (id: string) => id !== UNGROUPED && id !== FAVORITES_GROUP_ID
-
-type Handle = ReturnType<typeof IconButton<Message>>
-
-/** The library's groups, the user's own between Favorites and the ungrouped instances. */
-const groupList = (
-	h: Html.H<Message>,
-	intl: VIntl,
-	groups: ReadonlyArray<LibraryGroup>,
-	{
-		movable: canMove,
-		section,
-	}: {
-		readonly movable: boolean
-		readonly section: (group: LibraryGroup, handle?: Handle) => ReturnType<typeof groupSection>
-	},
-) => {
-	const movable = groups.filter((group) => isOwnGroup(group.id))
-	if (!canMove || movable.length < 2)
-		return h.div.class('flex flex-col').children(groups.map((group) => section(group)))
-	const nameOf = (id: string) => movable.find((group) => group.id === id)?.name ?? ''
-	return h.div.class('flex flex-col').children(
-		groups.filter((group) => group.id === FAVORITES_GROUP_ID).map((group) => section(group)),
-		SortableList(h, {
-			props: { items: movable.map(({ id }) => id) },
-			onEmit: ({ from, to }) => Message.MovedGroup({ from, to }),
-			view: (list) =>
-				h.div.class('contents').children(
-					list.list(h.div.class('flex flex-col')).children(
-						movable.map((group) =>
-							list
-								.item({ element: h.div, id: group.id })
-								.class(
-									'rounded-xl data-[moving]:opacity-40 data-[drop-position=after]:shadow-[0_2px_0_0_var(--color-brand)] data-[drop-position=before]:shadow-[0_-2px_0_0_var(--color-brand)]',
-								)
-								.children(
-									section(
-										group,
-										list
-											.handle({
-												element: IconButton(h, {
-													label: intl.formatMessage(messages.moveGroup, { name: group.name }),
-													type: 'quiet',
-													size: 'sm',
-												}),
-												id: group.id,
-											})
-											.class(
-												'cursor-grab opacity-0 transition-opacity focus-visible:opacity-100 group-hover/header:opacity-100',
-											)
-											.children(GripVerticalIcon(h)),
-									),
-								),
-						),
-					),
-					list.status(h.div.class('sr-only')).children(
-						list.announcement === undefined
-							? ''
-							: intl.formatMessage(
-									list.announcement._tag === 'PickedUp'
-										? messages.groupPickedUp
-										: messages.groupMoved,
-									{
-										name: nameOf(list.announcement.id),
-										position: list.announcement.position,
-										count: list.announcement.count,
-									},
-								),
-					),
-				),
-		}),
-		groups.filter((group) => group.id === UNGROUPED).map((group) => section(group)),
-	)
-}
-
-/** What `groupSection` needs besides the group and the cards' own state. */
-interface SectionOptions {
-	readonly collapsed: boolean
-	readonly showHeader: boolean
-	/** A group the user made, which they can rename, move and delete. */
-	readonly own: boolean
-	/** Its place among the user's groups, or null when they can't be moved now. */
-	readonly index: number | null
-	readonly last: number
-	readonly renaming: boolean
-	/** Drags the group, when the user can reorder their groups. */
-	readonly handle?: Handle | undefined
-}
-
-const groupSection = (
-	h: Html.H<Message>,
-	state: LibraryCardsState,
-	group: LibraryGroup,
-	{ collapsed, showHeader, own, index, last, renaming, handle }: SectionOptions,
-) => {
-	const { id, entries } = group
-	const moveTo = (to: number) =>
-		index === null ? undefined : Message.MovedGroup({ from: index, to })
-	return h.div
-		.key(id)
-		.class('min-w-0 pb-3')
-		.children(
-			showHeader &&
-				h.div
-					.class(
-						'group/header flex h-10 items-center border-0 border-b border-solid border-surface-5',
-					)
-					.children(
-						GroupHeader(h, {
-							key: `header:${id}`,
-							props: {
-								name: groupName(state.intl, group),
-								count: entries.length,
-								collapsed,
-								editable: own,
-								renaming,
-								canMoveUp: index !== null && index > 0,
-								canMoveDown: index !== null && index < last,
-							},
-							onEmit: {
-								Toggled: () => Message.ToggledGroup({ id }),
-								Renamed: ({ name }) => Message.RenamedGroup({ id, name }),
-								Renaming: ({ renaming }) => Message.ChangedRenaming({ renaming }),
-								MovedUp: () => moveTo((index ?? 0) - 1),
-								MovedDown: () => moveTo((index ?? 0) + 1),
-								RequestedDelete: ({ shift }) =>
-									Message.ClickedDeleteGroup({ id, ask: entries.length > 0 && !shift }),
-							},
-						}),
-						handle,
-					),
-			Collapsible(h, {
-				key: `cards:${id}`,
-				props: { collapsed, durationMs: 200, overflowVisible: true, unmountFolded: true },
-				slots: {
-					body:
-						entries.length === 0
-							? h.p
-									.class('m-0 pl-0.5 pt-3.5 text-base text-secondary opacity-80')
-									.children(state.intl.formatMessage(messages.emptyGroup))
-							: h.div
-									.class(
-										'grid gap-3',
-										showHeader && 'pt-2.5',
-										state.compact
-											? 'grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]'
-											: 'grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]',
-									)
-									.children(entries.map((entry) => libraryCard(h, state, id, entry))),
-				},
-			}),
-		)
-}
-
-const instanceTypes = new Map<string, (typeof messages)['custom' | 'modpack' | 'server']>([
-	['instanceType:custom', messages.custom],
-	['instanceType:modpack', messages.modpack],
-	['instanceType:server', messages.server],
-])
-
-const groupName = (intl: VIntl, { id, name }: LibraryGroup) => {
-	if (id === UNGROUPED) return intl.formatMessage(groupingMessages.ungrouped)
-	const type = instanceTypes.get(id)
-	if (type !== undefined) return intl.formatMessage(type)
-	// A server with nothing installed has no game version or loader.
-	return name === '' ? intl.formatMessage(messages.notSetUp) : name
-}
 
 /** Before the first instance: make one, or bring them over from another launcher. */
 const welcome = (h: Html.H<Message>, intl: VIntl) =>
@@ -1016,7 +1021,11 @@ export const Library = LibraryNoDeps.pipe(
 			DuplicateInstance.layer,
 			CreateShortcut.layer,
 			SetInstanceHidden.layer,
-			SetInstanceGroups.layer,
+			SetGroupMemberships.layer,
+			ChangeInstanceIcon.layer,
+			RepairInstance.layer,
+			RecentIcons.layer,
+			SaveEditedIcon.layer,
 			SetInstanceGroupOrder.layer,
 			CreateInstanceGroup.layer,
 			RenameInstanceGroup.layer,

@@ -56,11 +56,37 @@ export const messages = defineMessages({
 		id: 'app.library.group.moved',
 		defaultMessage: '{name}, position {position} of {count}.',
 	},
+	libraryActions: { id: 'app.library.actions.label', defaultMessage: 'Library actions' },
+	groupActions: { id: 'app.library.group.actions.label', defaultMessage: 'Group actions' },
+	createGroup: { id: 'app.library.group.create', defaultMessage: 'Create group' },
 	groupName: { id: 'app.library.group.name', defaultMessage: 'Group name' },
-	save: { id: 'app.library.group.save', defaultMessage: 'Save' },
+	groupNamePlaceholder: {
+		id: 'app.library.group.name-placeholder',
+		defaultMessage: 'Enter group name',
+	},
+	editGroupName: { id: 'app.library.group.edit-name', defaultMessage: 'Edit group name' },
+	addToGroup: {
+		id: 'app.library.group.context-menu.add-to-group',
+		defaultMessage: 'Add to group',
+	},
+	groupMembers: {
+		id: 'app.library.group.instances-modal.title',
+		defaultMessage: 'Add instances to "{groupName}"',
+	},
+	searchMembers: {
+		id: 'app.library.group.search-instance',
+		defaultMessage: 'Search instance',
+	},
+	noMembersFound: {
+		id: 'app.library.group.no-instances-found',
+		defaultMessage: 'No instances found',
+	},
+	add: { id: 'app.library.group.instance.add', defaultMessage: 'Add' },
+	added: { id: 'app.library.group.instance.added', defaultMessage: 'Added' },
+	addWithName: { id: 'app.library.group.instance.add-with-name', defaultMessage: 'Add {name}' },
 	emptyGroup: {
-		id: 'app.library.group.no-instances',
-		defaultMessage: 'No instances in this group yet.',
+		id: 'app.library.group.empty',
+		defaultMessage: 'Drag and drop to add instances.',
 	},
 	deleteGroupDescription: {
 		id: 'app.library.group.delete.description',
@@ -103,6 +129,28 @@ export const messages = defineMessages({
 	shortcutCreated: {
 		id: 'app.instance.action.shortcut-created',
 		defaultMessage: 'Shortcut created',
+	},
+	repair: { id: 'app.library.instance.repair', defaultMessage: 'Repair' },
+	editIcon: { id: 'instance.settings.tabs.general.edit-icon', defaultMessage: 'Edit icon' },
+	selectIcon: {
+		id: 'instance.settings.tabs.general.edit-icon.select',
+		defaultMessage: 'Select icon',
+	},
+	replaceIcon: {
+		id: 'instance.settings.tabs.general.edit-icon.replace',
+		defaultMessage: 'Replace icon',
+	},
+	createIcon: {
+		id: 'instance.settings.tabs.general.edit-icon.create',
+		defaultMessage: 'Create an icon',
+	},
+	editCreatedIcon: {
+		id: 'instance.settings.tabs.general.edit-icon.edit-created',
+		defaultMessage: 'Edit icon',
+	},
+	removeIcon: {
+		id: 'instance.settings.tabs.general.edit-icon.remove',
+		defaultMessage: 'Remove icon',
 	},
 	removeFromGroup: {
 		id: 'app.library.instance.action.remove-from-group',

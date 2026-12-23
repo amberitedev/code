@@ -3,13 +3,14 @@ import type { AccessibleShare, JoinPreview } from '@amberite/client-runtime/quer
 import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contracts/playing'
+import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/GroupedRows'
 import { GroupHeader, GroupHeaderEvents } from '@amberite/ui/components/base/GroupHeader'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as Effect from 'effect/Effect'
-import { Component } from 'effect/ui'
+import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, SortableList, SortableListEvents, Tabs, TabsEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
@@ -21,10 +22,12 @@ import {
 	CreateInstanceGroup,
 	GiveUpShare,
 	PlayInstance,
+	SetGroupMemberships,
 	SetInstanceGroupOrder,
 } from '../commands.ts'
 import { SaveLibraryView } from '../keptLibraryView.ts'
-import { defaultLibraryView, type LibraryView } from '../library.ts'
+import { defaultLibraryView, type LibraryView, UNGROUPED } from '../library.ts'
+import { LibraryMessage } from '../libraryMessage.ts'
 import { instance, onCore, share } from '../testInstance.ts'
 import { LibraryEvents, LibraryNoDeps } from './Library.ts'
 
@@ -193,11 +196,15 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 				Locator.inside(Locator.tag('form'), Locator.className('self-stretch')),
 				FocusInputOnClick({}),
 			)
+			.expectMount(
+				Locator.inside(Locator.className('h-[400px]'), Locator.className('self-stretch')),
+				FocusInputOnClick({}),
+			)
 			.type(HtmlLocator.role('textbox', { name: 'Group name' }), 'Building')
-			.click(HtmlLocator.role('button', { name: 'Save' }))
-			.expectExact(SaveLibraryView, CreateInstanceGroup)
-			.resolve(SaveLibraryView, Component.noop)
+			.click(HtmlLocator.role('button', { name: 'Create group' }))
+			.expectExact(CreateInstanceGroup)
 			.resolve(CreateInstanceGroup, 'building')
+			.resolve(SaveLibraryView, Component.noop)
 			.loaded('groups', {
 				groups: [
 					{ id: FAVORITES_GROUP_ID, name: 'Favorites' },
@@ -212,6 +219,45 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 			)
 			.expect(openModal('the delete group prompt', 'Delete group'))
 			.toExist(),
+	),
+)
+
+it.effect('moves the dropped cards to the group, all in one go', () =>
+	scene(
+		(s) =>
+			listed(s, [instance('Survival'), instance('Creative')])
+				.loaded('groups', { groups: [{ id: 'building', name: 'Building' }], memberships: {} })
+				.childEmit(
+					GroupedRows,
+					'groups',
+					GroupedRowsEvents.Moved({
+						ids: [`${UNGROUPED}:Survival`, `${UNGROUPED}:Creative`],
+						group: 'building',
+					}),
+				)
+				.expectExact(
+					SetGroupMemberships.make({
+						updates: [
+							{ instanceId: 'Survival', groupIds: ['building'] },
+							{ instanceId: 'Creative', groupIds: ['building'] },
+						],
+					}).pipe(
+						Command.match({
+							onSuccess: LibraryMessage.PlacedCards,
+							onFailure: LibraryMessage.FailedAction,
+						}),
+					),
+				)
+				.resolve(SetGroupMemberships, Component.noop),
+		{
+			view: {
+				...defaultLibraryView,
+				displays: {
+					...defaultLibraryView.displays,
+					installed: { ...defaultLibraryView.displays.installed, groupBy: 'group' },
+				},
+			},
+		},
 	),
 )
 

@@ -127,6 +127,7 @@ export const LibraryToolbar = (
 		view,
 		entries,
 		emptyInstalled,
+		picked,
 	}: {
 		readonly intl: VIntl
 		readonly view: LibraryView
@@ -134,6 +135,8 @@ export const LibraryToolbar = (
 		readonly entries: ReadonlyArray<ListedInstance>
 		/** The Installed tab says it is empty, with a "New instance" button of its own. */
 		readonly emptyInstalled: boolean
+		/** The ids of the picked instances, which a new group starts with. */
+		readonly picked: ReadonlyArray<string>
 	},
 ) => {
 	const t = intl.formatMessage
@@ -151,19 +154,14 @@ export const LibraryToolbar = (
 				value: view.tab,
 				onSelect: (tab: LibraryTab) => LibraryMessage.PickedTab({ tab }),
 			}),
-			h.div
-				.class('ml-auto flex gap-2')
-				.children(
-					view.tab === 'installed' &&
-						entries.length > 0 &&
-						Button(h, { type: 'outlined', size: 'lg' })
-							.on('click', LibraryMessage.ClickedNewGroup())
-							.children(
-								SquarePlusIcon(h).attr('aria-hidden', 'true'),
-								t(groupingMessages.newGroup),
-							),
-					!emptyInstalled && newInstanceButton(h, intl),
-				),
+			h.div.class('ml-auto flex gap-2').children(
+				view.tab === 'installed' &&
+					entries.length > 0 &&
+					Button(h, { type: 'outlined', size: 'lg' })
+						.on('click', LibraryMessage.ClickedNewGroup({ instanceIds: picked }))
+						.children(SquarePlusIcon(h).attr('aria-hidden', 'true'), t(groupingMessages.newGroup)),
+				!emptyInstalled && newInstanceButton(h, intl),
+			),
 		),
 		entries.length > 0 &&
 			ListToolbar(h, {
