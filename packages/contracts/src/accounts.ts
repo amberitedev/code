@@ -4,10 +4,9 @@
  * launch can use them.
  */
 import * as Schema from 'effect/Schema'
-import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from 'effect/http-api'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-/** The person closed the sign-in window or page, or cancelled the wait. */
+/** The person closed Microsoft's sign-in window. */
 export class SignInCanceled extends Schema.TaggedError<SignInCanceled>()('SignInCanceled', {}) {}
 
 /** No saved account has this id. */
@@ -27,14 +26,11 @@ export const Accounts = Schema.Struct({
 })
 export type Accounts = typeof Accounts.Type
 
-export const SignInFlow = Schema.Literals(['signIn', 'signUp'])
-export type SignInFlow = typeof SignInFlow.Type
-
-/** Why a Modrinth sign-in failed. The UI words each one. */
-export const SignInFailure = Schema.Literals(['unreachable', 'badReply', 'browser', 'unknown'])
+/** Why Amberite did not sign the account in. The UI words each one. */
+export const SignInFailure = Schema.Literals(['unreachable', 'refused', 'locked', 'unknown'])
 export type SignInFailure = typeof SignInFailure.Type
 
-/** A Modrinth sign-in failed. `detail` is what went wrong, for a support request. */
+/** The Amberite half of a sign-in failed. `detail` is what went wrong, for a support request. */
 export class SignInFailed extends Schema.TaggedError<SignInFailed>()('SignInFailed', {
 	reason: SignInFailure,
 	detail: Schema.String,
@@ -84,19 +80,46 @@ export const MinecraftAccount = Schema.Struct({
 })
 export type MinecraftAccount = typeof MinecraftAccount.Type
 
+/** A Minecraft account that could not be linked. */
+export const NotLinked = Schema.Struct({
+	id: Schema.String.check(Schema.isUUID()),
+	/** Null when it is linked to someone else's Amberite account. */
+	reason: Schema.NullOr(MinecraftSignInFailure),
+})
+export type NotLinked = typeof NotLinked.Type
+
+/** The Amberite account has no room for them. */
+export class TooManyMinecraftAccounts extends Schema.TaggedError<TooManyMinecraftAccounts>()(
+	'TooManyMinecraftAccounts',
+	{ limit: Schema.Int },
+) {}
+
 export const AccountRpcs = RpcGroup.make(
 	/** The saved Amberite accounts and who is signed in, now and after each change. */
 	Rpc.make('WatchAccounts', { success: Accounts, stream: true }),
 	/**
-	 * Opens the sign-in page in the browser and waits for it to hand back a session, which then
-	 * becomes the signed-in account. `addAccount` keeps the page from reusing a browser session.
+	 * Signs in to Amberite with a Minecraft account of the launcher, or, for null, with the one
+	 * Microsoft's sign-in window signs in to, which is added to the launcher too.
 	 */
 	Rpc.make('SignIn', {
-		payload: { flow: SignInFlow, addAccount: Schema.Boolean },
-		error: Schema.Union([SignInCanceled, SignInFailed]),
+		payload: { minecraftId: Schema.NullOr(Schema.String.check(Schema.isUUID())) },
+		success: Schema.Struct({
+			/** The Minecraft account it signed in with. */
+			minecraftId: Schema.String.check(Schema.isUUID()),
+			/** It was that account's first sign-in, which made the Amberite account. */
+			created: Schema.Boolean,
+		}),
+		error: Schema.Union([SignInCanceled, MinecraftSignInFailed, SignInFailed, AccountNotFound]),
 	}),
-	/** Ends a `SignIn` that is waiting, which then fails with `SignInCanceled`. */
-	Rpc.make('CancelSignIn', {}),
+	/**
+	 * Links Minecraft accounts of the launcher to the signed-in Amberite account. Answers those it
+	 * could not link; the others are linked.
+	 */
+	Rpc.make('LinkMinecraftAccounts', {
+		payload: { ids: Schema.Array(Schema.String.check(Schema.isUUID())) },
+		success: Schema.Array(NotLinked),
+		error: Schema.Union([SignInFailed, TooManyMinecraftAccounts]),
+	}),
 	/** Signs out, keeping every account saved. */
 	Rpc.make('SignOut', {}),
 	Rpc.make('SwitchAccount', { payload: { userId: Schema.String }, error: AccountNotFound }),
@@ -107,7 +130,8 @@ export const AccountRpcs = RpcGroup.make(
 	Rpc.make('WatchMinecraftAccounts', { success: Schema.Array(MinecraftAccount), stream: true }),
 	/**
 	 * Opens Microsoft's sign-in window and adds the account it signs in to, which becomes the
-	 * active one. Closing the window cancels.
+	 * active one. Closing the window cancels. When no Amberite account is signed in, it signs in to
+	 * the Minecraft account's too, if it can.
 	 */
 	Rpc.make('SignInToMinecraft', {
 		success: MinecraftAccount,
@@ -122,18 +146,3 @@ export const AccountRpcs = RpcGroup.make(
 	/** Fails when Mojang's session server cannot be reached. */
 	Rpc.make('CheckMinecraftReachable', { error: MinecraftUnreachable }),
 )
-
-/**
- * The page the browser lands on after a Modrinth sign-in, served on a loopback port for the
- * sign-in's length (RFC 8252). It answers a page saying whether the sign-in went through.
- */
-export class SignInReplyApi extends HttpApi.make('signInReply').add(
-	HttpApiGroup.make('signInReply', { topLevel: true }).add(
-		HttpApiEndpoint.get('reply', '/', {
-			query: { code: Schema.optionalKey(Schema.String), nonce: Schema.optionalKey(Schema.String) },
-			success: Schema.String.pipe(
-				HttpApiSchema.asText({ contentType: 'text/html; charset=utf-8' }),
-			),
-		}),
-	),
-) {}

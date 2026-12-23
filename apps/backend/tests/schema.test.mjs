@@ -5,6 +5,11 @@ import { startBackend } from './worker.mjs'
 
 // Each index, and the shape of a query in `src/` it serves.
 const PLANS = [
+	['minecraft_accounts_user', 'SELECT id FROM minecraft_accounts WHERE user_id = ?'],
+	[
+		'minecraft_accounts_name',
+		'SELECT * FROM users WHERE id = ?1 OR id = (SELECT user_id FROM minecraft_accounts WHERE name = ?1 ORDER BY named DESC LIMIT 1)',
+	],
 	['shared_instances_owner', 'SELECT id FROM shared_instances WHERE owner_id = ?'],
 	[
 		'shared_instances_home',

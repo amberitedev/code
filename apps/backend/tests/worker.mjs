@@ -5,6 +5,7 @@ import * as NodeURL from 'node:url'
 
 import { buckets, databases, durableObjects, worker } from '../src/bindings.ts'
 import { client } from './client.mjs'
+import { minecraftId } from './mojang.mjs'
 
 export { client }
 
@@ -105,11 +106,17 @@ export async function startBackend(name, bindings = {}, outboundService) {
 		 */
 		call: client.caller(meteredFetch),
 		session,
-		async account(user) {
-			await db
-				.prepare('INSERT INTO users (id,username,email,created) VALUES (?,?,?,?)')
-				.bind(user, user, `${user}@local.invalid`, new Date().toISOString())
-				.run()
+		/** Makes an account called `user`, by id and by name, and opens its session. */
+		async account(user, role = 'developer') {
+			const created = new Date().toISOString()
+			await db.batch([
+				db
+					.prepare('INSERT INTO users (id,username,main_minecraft,created,role) VALUES (?,?,?,?,?)')
+					.bind(user, user, minecraftId(user), created, role),
+				db
+					.prepare('INSERT INTO minecraft_accounts (id,user_id,name,named) VALUES (?,?,?,?)')
+					.bind(minecraftId(user), user, user, created),
+			])
 			await session(user)
 		},
 		fetch: meteredFetch,

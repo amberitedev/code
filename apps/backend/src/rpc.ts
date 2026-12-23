@@ -14,6 +14,7 @@ import * as Scope from 'effect/Scope'
 import { Rpc, RpcMessage, type RpcMiddleware, RpcSerialization } from 'effect/rpc'
 
 import { accountHandlers } from './accounts'
+import { MojangKeys } from './accounts/proof'
 import { authLayer } from './common/auth'
 import { around } from './common/r2'
 import { ReportedPath, sentryReporter } from './common/sentry'
@@ -42,7 +43,7 @@ const handlers = Served.toLayer({
 /** Everything a request may use that outlives it, handlers included, with `env`'s bindings. */
 export const isolate = (env: Env) =>
 	Layer.mergeAll(handlers, authLayer, ErrorReporter.layer([sentryReporter])).pipe(
-		Layer.provideMerge(TicketKey.layer),
+		Layer.provideMerge(Layer.merge(TicketKey.layer, MojangKeys.layer)),
 		Layer.provideMerge(isolateServices(env)),
 		Layer.build,
 		Scope.provide(Scope.makeUnsafe()),

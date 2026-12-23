@@ -46,3 +46,6 @@ export const MAX_VERSION_LIST_BYTES = 4194304
  * `vp run backend:cpu`.
  */
 export const PUSH_BATCH_FILES = 256
+
+/** Minecraft proofs in one `LinkMinecraftAccounts`. Each costs over 1 ms of a request's CPU. */
+export const MAX_PROOFS = 3

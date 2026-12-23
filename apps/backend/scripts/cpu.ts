@@ -8,10 +8,8 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeModule from 'node:module'
 import * as NodePath from 'node:path'
 import * as NodeTimersPromises from 'node:timers/promises'
-import * as Password from 'effect/crypto/Password'
-
-import { PASSWORD } from '../src/common/crypto'
 import { client } from '../tests/client.mjs'
+import { fakeMojang, minecraftId } from '../tests/mojang.mjs'
 
 const RUNS = Array.from({ length: 10 }, (_, i) => i)
 const BUDGET_US = { p50: 8_000, p90: 10_000 }
@@ -194,6 +192,8 @@ const quote = (value: string | number | null) =>
 const insert = (table: string, row: Record<string, string | number | null>) =>
 	`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.values(row).map(quote).join(',')});`
 const now = new Date().toISOString()
+/** The Mojang this run's proofs are signed by, which dev is told to trust. */
+const mojang = fakeMojang()
 const FRIENDS = 100
 
 /** A session `sessionId` of `userId`'s: its token, and the statement that makes it. */
@@ -220,9 +220,15 @@ function user(name: string, extra: Record<string, string> = {}) {
 		insert('users', {
 			id: named(name),
 			username: named(name),
-			email: `${named(name)}@cpucheck.invalid`,
+			main_minecraft: minecraftId(named(name)),
 			created: now,
 			...extra,
+		}),
+		insert('minecraft_accounts', {
+			id: minecraftId(named(name)),
+			user_id: named(name),
+			name: named(name),
+			named: now,
 		}),
 		statement,
 	)
@@ -261,12 +267,9 @@ function core(name: string, owner: string, storage = false) {
 		)
 	return key
 }
-const password = (i: number) => `Cpu-check-${run}-${i}-correct-horse-battery`
-const hashed = (plain: string) => {
-	const salt = NodeCrypto.randomBytes(16)
-	const hash = NodeCrypto.pbkdf2Sync(plain, salt, PASSWORD.iterations, 32, 'sha256')
-	return Password.encode({ algorithm: PASSWORD, salt, hash })
-}
+/** The App's proof of the Minecraft account `name`. */
+const proofOf = (name: string) =>
+	mojang.prove({ id: minecraftId(named(name)), name: named(name) }, { origin: new URL(url).origin })
 
 const owner = user('owner')
 const admin = user('admin', { role: 'admin' })
@@ -291,8 +294,7 @@ const many = (name: string, extra?: Record<string, string>) =>
 const strangers = many('stranger')
 const doomed = many('doomed')
 many('target')
-const twoFactor = many('two-factor')
-const changing = many('password', { password_hash: hashed(password(0)) })
+const linking = many('linking')
 const leaving = RUNS.map((i) => core(`leaving${i}`, 'owner'))
 for (const i of RUNS) core(`removed${i}`, 'owner')
 const notifications = Array.from({ length: 6 * RUNS.length }, (_, i) => {
@@ -300,7 +302,7 @@ const notifications = Array.from({ length: 6 * RUNS.length }, (_, i) => {
 		insert('notifications', {
 			id: named(`n${i}`),
 			user_id: named('owner'),
-			body: JSON.stringify({ type: 'two_factor_removed' }),
+			body: JSON.stringify({ type: 'cpu_check' }),
 			created: now,
 		}),
 	)
@@ -332,8 +334,7 @@ async function clean() {
 	}
 	await sql(
 		[
-			`DELETE FROM users WHERE id LIKE 'cpucheck-%' OR email LIKE '%@cpucheck.invalid'`,
-			`DELETE FROM email_outbox WHERE recipient LIKE '%@cpucheck.invalid'`,
+			`DELETE FROM users WHERE id LIKE 'cpucheck-%' OR username LIKE 'cpucheck-%'`,
 			`DELETE FROM core_auth_codes WHERE name LIKE 'cpucheck-%'`,
 			`DELETE FROM core_auth_limits WHERE scope LIKE 'code:cpucheck-%'`,
 		].join('; '),
@@ -359,6 +360,7 @@ const content: Parameters<typeof call<'CreateVersion'>>[1]['content'] = {
 const FILES = 4096
 const SIZE = 20_000
 const BATCH = client.PUSH_BATCH_FILES
+const { MAX_PROOFS } = client
 /** A version's files, `count` of them, each its own object, sorted as a push sends them. */
 const files = (count = FILES) =>
 	Array.from({ length: count }, () => {
@@ -398,20 +400,6 @@ const storage = (versions: { root: string; bytes: number }[]) => ({
 	egressToday: 0,
 	versions,
 })
-/** A TOTP code for a base32 `secret`, as an authenticator shows it now. */
-function totp(secret: string) {
-	const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-	let bits = ''
-	for (const char of secret) bits += alphabet.indexOf(char).toString(2).padStart(5, '0')
-	const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)))
-	const counter = Buffer.alloc(8)
-	counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
-	const hash = NodeCrypto.createHmac('sha1', key).update(counter).digest()
-	const offset = hash[hash.length - 1]! & 15
-	return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0')
-}
-/** Sign-in attempts are throttled per caller; the counters on dev go before each such window. */
-const unthrottle = () => sql(`DELETE FROM auth_attempts WHERE key LIKE 'auth:%'`)
 const coreState = {
 	version: '0.1.0',
 	address: 'https://203.0.113.9:16662',
@@ -509,59 +497,41 @@ async function calls() {
 	await measure('RefreshSession', RUNS, (i) =>
 		attempt('RefreshSession', undefined, sessions[RUNS.length + i]!.token),
 	)
-	await measure('StartTwoFactorSetup', RUNS, (i) =>
-		attempt('StartTwoFactorSetup', undefined, twoFactor[i]),
+	await measure('SignInWithMinecraft (new account)', RUNS, (i) =>
+		attempt('SignInWithMinecraft', { proof: proofOf(`new${i}`) }),
 	)
-	const starts = []
-	for (const token of twoFactor)
-		starts.push({ token, ...(await must('StartTwoFactorSetup', undefined, token)) })
-	const backups: { token: string; code: string }[] = []
-	await measure('EnableTwoFactor', starts, async ({ token, secret, flow }) => {
-		const result = await attempt('EnableTwoFactor', { code: totp(secret), flow }, token)
-		backups.push({ token, code: (result.ok && result.value.backupCodes[0]) || '000000' })
-		return result
-	})
-	await measure('DisableTwoFactor', backups, ({ token, code }) =>
-		attempt('DisableTwoFactor', { code }, token),
+	await measure('SignInWithMinecraft', RUNS, (i) =>
+		attempt('SignInWithMinecraft', { proof: proofOf(`new${i}`) }),
 	)
-	await measure('ResendVerifyEmail', RUNS, () => attempt('ResendVerifyEmail', undefined, owner))
-	await measure('ChangeEmail', RUNS, (i) =>
-		attempt('ChangeEmail', { email: `${named(`changed${i}`)}@cpucheck.invalid` }, strangers[i]),
-	)
-	await measure('VerifyEmail', RUNS, () =>
-		attempt('VerifyEmail', { flow: 'not-a-flow-0000000000' }),
-	)
-	await unthrottle()
-	await measure('ChangePassword (PBKDF2 twice)', RUNS, (i) =>
+	const alts = (i: number) => Array.from({ length: 9 }, (_, alt) => `alt${i}-${alt}`)
+	await measure(`LinkMinecraftAccounts (${MAX_PROOFS})`, RUNS, (i) =>
 		attempt(
-			'ChangePassword',
-			{ oldPassword: password(0), newPassword: password(i + 1) },
-			changing[i],
+			'LinkMinecraftAccounts',
+			{ proofs: alts(i).slice(0, MAX_PROOFS).map(proofOf) },
+			linking[i],
 		),
 	)
-	await unthrottle()
-	const newAccount = (i: number) => ({
-		username: named(`new${i}`),
-		password: password(i),
-		email: `${named(`new${i}`)}@cpucheck.invalid`,
-		accountConsent: true,
-	})
-	await measure('ValidateNewAccount', RUNS, (i) => attempt('ValidateNewAccount', newAccount(i)))
-	await unthrottle()
-	await measure('CreateAccount', RUNS, (i) => attempt('CreateAccount', newAccount(i)))
-	await unthrottle()
-	await measure('LogIn', RUNS, (i) =>
-		attempt('LogIn', { username: named(`password${i}`), password: password(i + 1) }),
+	for (const i of RUNS)
+		for (let from = MAX_PROOFS; from < 9; from += MAX_PROOFS)
+			await must(
+				'LinkMinecraftAccounts',
+				{
+					proofs: alts(i)
+						.slice(from, from + MAX_PROOFS)
+						.map(proofOf),
+				},
+				linking[i],
+			)
+	await measure('ListMinecraftAccounts (10)', RUNS, (i) =>
+		attempt('ListMinecraftAccounts', undefined, linking[i]),
 	)
-	await unthrottle()
-	await measure('LogInTwoFactor', RUNS, () =>
-		attempt('LogInTwoFactor', { code: '000000', flow: 'not-a-flow-0000000000' }),
+	const second = (i: number) => ({ id: minecraftId(named(alts(i)[0]!)) })
+	await measure('SetMainMinecraftAccount', RUNS, (i) =>
+		attempt('SetMainMinecraftAccount', second(i), linking[i]),
 	)
-	await unthrottle()
-	await measure('RequestPasswordReset', RUNS, (i) =>
-		attempt('RequestPasswordReset', { username: named(`target${i}`) }),
+	await measure('UnlinkMinecraftAccount', RUNS, (i) =>
+		attempt('UnlinkMinecraftAccount', { id: minecraftId(named(`linking${i}`)) }, linking[i]),
 	)
-	await unthrottle()
 
 	// Cores.
 	await measure('ListCores', RUNS, () => attempt('ListCores', undefined, owner))
@@ -714,8 +684,6 @@ async function calls() {
 	)
 	await measure('UnlockUser', targets, (id) => attempt('UnlockUser', { id }, admin))
 	await measure('RevokeUserSessions', targets, (id) => attempt('RevokeUserSessions', { id }, admin))
-	await measure('ForcePasswordReset', targets, (id) => attempt('ForcePasswordReset', { id }, admin))
-	await measure('ResetUserTwoFactor', targets, (id) => attempt('ResetUserTwoFactor', { id }, admin))
 
 	// A Core's servers and their shares.
 	const servers: string[] = []
@@ -767,6 +735,7 @@ async function calls() {
 		attempt('InvitePlayers', { ...ref(i), ...followed(i), userIds: [named(`f${i}`)] }, owner),
 	)
 	await measure('ListPlayers', RUNS, (i) => attempt('ListPlayers', ref(i), owner))
+	await measure('ListPlayerAccounts', RUNS, () => attempt('ListPlayerAccounts', undefined, ownKey))
 	const playerLinks: string[] = []
 	await measure('CreatePlayerLink', RUNS, async (i) => {
 		const result = await attempt(
@@ -808,7 +777,7 @@ NodeChildProcess.execFileSync('pnpm', ['run', 'deploy:dev', '--yes'], {
 })
 // A deploy with no changes keeps the warm isolates. A new secret is a new version, so the first
 // calls below meet fresh ones. Alchemy leaves secrets it did not set alone.
-wrangler(['secret', 'put', 'CPU_CHECK_RUN', '--name', WORKER], run)
+wrangler(['secret', 'put', 'TEST_MOJANG_KEY', '--name', WORKER], mojang.key)
 const began = Date.now()
 // An interrupted run's storage Core would take some of this run's shares and never confirm them.
 await clean()

@@ -17,6 +17,11 @@ export type Env = { [Binding in keyof typeof databases]: D1Database } & {
 	SENTRY_ENABLED?: string
 	/** The Ed25519 JWK tickets are signed with, set with `wrangler secret`. See README.md. */
 	TICKET_KEY?: string
+	/**
+	 * A second key, in base64 SPKI, that a `MinecraftProof` may be signed with in Mojang's place, so
+	 * tests and dev stacks need no Minecraft login. Never set in production.
+	 */
+	TEST_MOJANG_KEY?: string
 }
 
 type WorkerEnv = Env
@@ -31,10 +36,8 @@ declare global {
 export interface UserRow {
 	id: string
 	username: string
-	email: string
-	password_hash: string | null
-	email_verified: number
-	totp_secret: string | null
+	main_minecraft: string
+	display_name: string | null
 	avatar_url: string | null
 	bio: string | null
 	created: string
