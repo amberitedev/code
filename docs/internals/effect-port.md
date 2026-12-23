@@ -107,8 +107,9 @@ normal browser tab.
   instance is keyed by a `runId` its caller makes, reused only to retry the same request.
   One that changes its files first backs up what it can change (`install/recovery.rs`, never
   worlds), which a cancel or a retry restores. The instance does not launch while its run waits.
-- **`effect` and `@effect/*` stay on the exact version rsfx tests**, so upgrade rsfx first. rsfx reads
-  Effect internals, and its tests name each one an upgrade breaks.
+- **`effect` and the `@effect/*` packages released with it stay on the exact version rsfx tests**,
+  so upgrade rsfx first. rsfx reads Effect internals, and its tests name each one an upgrade
+  breaks.
 - **AGENTS.md's "Built on Modrinth" section does not apply during the port.** It will be
   rewritten.
 
