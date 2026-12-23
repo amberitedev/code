@@ -72,10 +72,6 @@ export const messages = defineMessages({
 			'Content in "{name}" will become ungrouped. Nothing will be removed from your instance.',
 	},
 	updates: { id: 'content.metadata-filter.quick.updates', defaultMessage: 'Updates' },
-	selectedCount: {
-		id: 'content.selection-bar.selected-count-simple',
-		defaultMessage: '{count, number} selected',
-	},
 	deleteTitle: {
 		id: 'content.confirm-deletion.title',
 		defaultMessage: 'Delete {count, plural, one {# project} other {# projects}}?',
