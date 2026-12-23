@@ -42,6 +42,7 @@ export const messages = defineMessages({
 	modified: { id: 'app.library.sort.date-modified', defaultMessage: 'Date modified' },
 	loader: { id: 'app.library.sort.loader', defaultMessage: 'Loader' },
 	gameVersion: { id: 'app.library.sort.game-version', defaultMessage: 'Game version' },
+	customGroup: { id: 'app.library.group-by.custom-group', defaultMessage: 'Custom group' },
 	instanceType: { id: 'app.library.group-by.instance-type', defaultMessage: 'Instance type' },
 	custom: { id: 'app.library.filter.instance-type.custom', defaultMessage: 'Custom' },
 	modpack: { id: 'app.library.filter.instance-type.modpack', defaultMessage: 'Modpack' },

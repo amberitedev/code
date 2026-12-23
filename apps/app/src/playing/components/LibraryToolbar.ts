@@ -40,7 +40,7 @@ const sortLabels = {
 
 const groupByLabels = {
 	none: groupingMessages.noGrouping,
-	group: groupingMessages.group,
+	group: messages.customGroup,
 	instanceType: messages.instanceType,
 	loader: messages.loader,
 	gameVersion: messages.gameVersion,
