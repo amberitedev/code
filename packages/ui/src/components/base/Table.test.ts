@@ -1,6 +1,46 @@
+import { it } from '@effect/vitest'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 import { describe, expect, test } from 'vite-plus/test'
 
-import { toggleTableRowSelection } from './Table.ts'
+import { Table, toggleTableRowSelection } from './Table.ts'
+
+const Sorted = UiSchema.TaggedEnum({ Sorted: { column: Schema.String } })
+
+const Players = Html.component({
+	name: 'Players',
+	model: Schema.String,
+	message: Sorted,
+}).make({
+	init: () => 'name',
+	update: { Sorted: ($, { column }) => $.set(column) },
+	view: (h, sortColumn) =>
+		Table(h, {
+			columns: [
+				{ key: 'name', label: 'Name', enableSorting: true },
+				{ key: 'joined', label: 'Joined', enableSorting: true },
+			],
+			data: [],
+			tableLayout: 'auto',
+			sortColumn,
+			onSort: (column) => Sorted.Sorted({ column }),
+		}),
+})
+
+const arrows = Locator.tag('svg').pipe(Locator.inside(HtmlLocator.role('columnheader')))
+
+it.effect('every sortable header keeps an arrow of room, whichever column is sorted', () =>
+	Effect.gen(function* () {
+		const play = yield* HtmlPlay.make(Players, {})
+		yield* play.expect(arrows).toHaveCount(2)
+		yield* play.click(HtmlLocator.role('columnheader', { name: 'Joined' }))
+		yield* play.expect(arrows).toHaveCount(2)
+	}).pipe(Effect.provide(TestHost.layer())),
+)
 
 describe('toggleTableRowSelection', () => {
 	const ids = ['a', 'b', 'c', 'd', 'e']

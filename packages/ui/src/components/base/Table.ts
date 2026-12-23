@@ -17,6 +17,10 @@ export interface TableColumn<K extends string = string> {
 	readonly align?: TableColumnAlign | undefined
 	readonly enableSorting?: boolean | undefined
 	readonly defaultSortDirection?: SortDirection | undefined
+	/**
+	 * A plain length or percentage, such as `10rem` or `20%`. WebKit treats calc(), clamp(), min()
+	 * and max() as `auto` on table columns.
+	 */
 	readonly width?: string | undefined
 	readonly headerClass?: string | undefined
 	readonly cellClass?: string | undefined
@@ -344,6 +348,10 @@ export const Table = <
 							...columns.map((column) => {
 								const customHeader = headerCells?.[column.key]
 								const isSorted = sortColumn === column.key
+								// An automatic layout sizes columns by their content, so an unsorted header keeps
+								// the arrow's room and sorting moves nothing.
+								const reservesSortIcon =
+									tableLayout === 'auto' && column.enableSorting === true && !isSorted
 								const defaultDir = column.defaultSortDirection ?? 'asc'
 								const nextDir =
 									isSorted && sortDirection === defaultDir
@@ -365,7 +373,8 @@ export const Table = <
 													h.span
 														.class(
 															'inline-flex min-w-0 max-w-full items-center gap-1 font-semibold',
-															isSorted && 'text-contrast -mr-1',
+															isSorted && 'text-contrast',
+															(isSorted || reservesSortIcon) && '-mr-1',
 														)
 														.children(
 															h.span.class('min-w-0 truncate').children(column.label ?? ''),
@@ -374,6 +383,10 @@ export const Table = <
 																(sortDirection === 'asc'
 																	? ChevronUpIcon(h).class('size-4 shrink-0')
 																	: ChevronDownIcon(h).class('size-4 shrink-0')),
+															reservesSortIcon &&
+																ChevronDownIcon(h)
+																	.class('invisible size-4 shrink-0')
+																	.attr('aria-hidden', 'true'),
 														),
 									)
 								return column.enableSorting && onSort
