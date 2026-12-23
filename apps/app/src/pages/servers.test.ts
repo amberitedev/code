@@ -1,5 +1,4 @@
 import type { ListedCore } from '@amberite/contracts/backend'
-import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
@@ -11,6 +10,7 @@ import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { AppRoute } from '../routes.ts'
 import { NewServer, NewServerEvents } from '../servers/components/NewServer.ts'
+import { ServerGrid, ServerGridEvents } from '../servers/components/ServerGrid.ts'
 import { ServersPage } from './servers.ts'
 
 const home: ListedCore = {
@@ -35,7 +35,6 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof ServersPage>) => void) =>
 		steps(
 			scene
 				.shared(I18n, englishIntl)
-				.expectMount(FocusInputOnClick({}))
 				.expectMount(
 					OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }),
 				),
@@ -59,7 +58,7 @@ it.effect('opens the page of a server once it is made', () =>
 	scene((s) =>
 		s
 			.loaded('cores', [home])
-			.click(button('New server'))
+			.childEmit(ServerGrid, 'servers', ServerGridEvents.NewServer())
 			.childEmit(
 				NewServer,
 				'new-server',

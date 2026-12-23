@@ -1,0 +1,12 @@
+/* A row of versions lifts on hover unless the pointer is on one of its own controls. */
+.version-row-link:hover:not(:has([data-no-row-click]:hover)),
+.version-row-link:hover:not(:has([data-no-row-click]:hover)) + .table-row-below,
+.version-row-link:has(+ .table-row-below:hover),
+.version-row-link:has(+ .table-row-below:hover) + .table-row-below {
+	filter: brightness(115%);
+}
+
+.version-row-link:hover:not(:has([data-no-row-click]:hover)) .version-row-name,
+.version-row-link:has(+ .table-row-below:hover) .version-row-name {
+	text-decoration-line: underline;
+}

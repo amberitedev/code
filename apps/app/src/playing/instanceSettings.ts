@@ -1,104 +1,127 @@
-import {
-	type Instance,
-	type InstanceUpdate,
-	ModLoader,
-	ReleaseChannel,
-	SandboxOverrides,
-} from '@amberite/contracts/engine'
+import type { Instance, InstanceUpdate } from '@amberite/contracts/engine'
 import * as Schema from 'effect/Schema'
 
-/**
- * The settings modal's edits, as its fields hold them. A null field follows the App's settings;
- * launch arguments and environment variables are text, one per line.
- */
-export const SettingsDraft = Schema.Struct({
-	name: Schema.String,
-	gameVersion: Schema.String,
-	loader: ModLoader,
-	/** A loader version's id, or `stable` or `latest` for the newest such one. */
-	loaderVersion: Schema.NullOr(Schema.String),
-	updateChannel: ReleaseChannel,
-	sandbox: SandboxOverrides,
-	javaPath: Schema.NullOr(Schema.String),
-	memory: Schema.NullOr(Schema.Number),
-	launchArgs: Schema.NullOr(Schema.String),
-	envVars: Schema.NullOr(Schema.String),
-	fullscreen: Schema.NullOr(Schema.Boolean),
-	resolution: Schema.NullOr(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
-	hooks: Schema.NullOr(
-		Schema.Struct({ preLaunch: Schema.String, wrapper: Schema.String, postExit: Schema.String }),
-	),
-})
-export type SettingsDraft = typeof SettingsDraft.Type
+/** The instance settings' sections, in their sidebar order. */
+export const SettingsSection = Schema.Literals([
+	'general',
+	'installation',
+	'sandbox',
+	'java',
+	'window',
+	'hooks',
+])
+export type SettingsSection = typeof SettingsSection.Type
 
-export const settingsDraft = (instance: Instance): SettingsDraft => {
-	const { preLaunch, wrapper, postExit } = instance.hooks
-	return {
-		name: instance.name,
-		gameVersion: instance.gameVersion,
-		loader: instance.loader,
-		loaderVersion: instance.loaderVersion,
-		updateChannel: instance.updateChannel,
-		sandbox: instance.sandbox,
-		javaPath: instance.javaPath,
-		memory: instance.memory?.maximum ?? null,
-		launchArgs: instance.extraLaunchArgs?.join('\n') ?? null,
-		envVars:
-			instance.customEnvVars?.map(({ name, value }) => `${name}=${value}`).join('\n') ?? null,
-		fullscreen: instance.forceFullscreen,
-		resolution: instance.gameResolution,
-		hooks:
-			preLaunch === null && wrapper === null && postExit === null
-				? null
-				: { preLaunch: preLaunch ?? '', wrapper: wrapper ?? '', postExit: postExit ?? '' },
+/** The sections that follow the App's settings until the instance customizes them. */
+export const CustomSection = Schema.Literals(['sandbox', 'java', 'window', 'hooks'])
+export type CustomSection = typeof CustomSection.Type
+
+/** A field typed into, which saves when it loses focus. */
+export const DraftField = Schema.Literals([
+	'name',
+	'javaArgs',
+	'envVars',
+	'width',
+	'height',
+	'preLaunch',
+	'wrapper',
+	'postExit',
+])
+export type DraftField = typeof DraftField.Type
+
+/** Whether the instance sets any of the section's values itself. */
+export const customizes = (instance: Instance, section: CustomSection): boolean => {
+	switch (section) {
+		case 'sandbox':
+			return Object.values(instance.sandbox).some((value) => value !== null)
+		case 'java':
+			return (
+				instance.memory !== null ||
+				instance.javaPath !== null ||
+				instance.extraLaunchArgs !== null ||
+				instance.customEnvVars !== null
+			)
+		case 'window':
+			return instance.forceFullscreen !== null || instance.gameResolution !== null
+		case 'hooks':
+			return Object.values(instance.hooks).some((value) => value !== null)
 	}
 }
 
-const lines = (text: string) =>
-	text
-		.split('\n')
-		.map((line) => line.trim())
-		.filter((line) => line !== '')
+/** What returns the section to the App's settings. */
+export const resetSection = (section: CustomSection): InstanceUpdate => {
+	switch (section) {
+		case 'sandbox':
+			return {
+				sandbox: {
+					mode: null,
+					allowNetwork: null,
+					allowDownloads: null,
+					allowDocuments: null,
+					extraPaths: null,
+				},
+			}
+		case 'java':
+			return { memory: null, javaPath: null, extraLaunchArgs: null, customEnvVars: null }
+		case 'window':
+			return { forceFullscreen: null, gameResolution: null }
+		case 'hooks':
+			return { hooks: { preLaunch: null, wrapper: null, postExit: null } }
+	}
+}
 
-const orNull = (text: string) => (text.trim() === '' ? null : text.trim())
+/** Java arguments as one line, split on whitespace, as the old App wrote them. */
+export const formatArgs = (args: ReadonlyArray<string>) => args.join(' ')
+const parseArgs = (text: string) => text.split(/\s+/).filter((arg) => arg !== '')
+
+/** Environment variables as `NAME=value` pairs on one line. */
+export const formatEnvVars = (
+	vars: ReadonlyArray<{ readonly name: string; readonly value: string }>,
+) => vars.map(({ name, value }) => `${name}=${value}`).join(' ')
+const parseEnvVars = (text: string) =>
+	parseArgs(text).flatMap((pair) => {
+		const at = pair.indexOf('=')
+		return at > 0 ? [{ name: pair.slice(0, at), value: pair.slice(at + 1) }] : []
+	})
 
 /**
- * What saving the draft changes. An empty name keeps the instance's, and the installation fields
- * go only when changed, since a new game version or loader installs the instance again.
+ * What saving a typed field changes, or null when the text is not a value it can hold, such as
+ * an empty name or a size that is not a whole number. `fallback` is the window size the instance
+ * runs at while it follows the App, which a new width or height keeps the other side of.
  */
-export const instanceUpdate = (draft: SettingsDraft, instance: Instance): InstanceUpdate => ({
-	...(draft.name.trim() === '' ? {} : { name: draft.name.trim() }),
-	...(draft.gameVersion === instance.gameVersion ? {} : { gameVersion: draft.gameVersion }),
-	...(draft.loader === instance.loader ? {} : { loader: draft.loader }),
-	...(draft.loaderVersion === instance.loaderVersion ? {} : { loaderVersion: draft.loaderVersion }),
-	...(draft.updateChannel === instance.updateChannel ? {} : { updateChannel: draft.updateChannel }),
-	sandbox: draft.sandbox,
-	javaPath: draft.javaPath === null ? null : orNull(draft.javaPath),
-	memory: draft.memory === null ? null : { maximum: Math.max(512, Math.round(draft.memory)) },
-	extraLaunchArgs: draft.launchArgs === null ? null : lines(draft.launchArgs),
-	customEnvVars:
-		draft.envVars === null
-			? null
-			: lines(draft.envVars).map((line) => {
-					const split = line.indexOf('=')
-					return split === -1
-						? { name: line, value: '' }
-						: { name: line.slice(0, split).trim(), value: line.slice(split + 1).trim() }
-				}),
-	forceFullscreen: draft.fullscreen,
-	gameResolution:
-		draft.resolution === null
-			? null
-			: {
-					width: Math.max(1, Math.round(draft.resolution.width)),
-					height: Math.max(1, Math.round(draft.resolution.height)),
-				},
-	hooks:
-		draft.hooks === null
-			? { preLaunch: null, wrapper: null, postExit: null }
-			: {
-					preLaunch: orNull(draft.hooks.preLaunch),
-					wrapper: orNull(draft.hooks.wrapper),
-					postExit: orNull(draft.hooks.postExit),
-				},
-})
+export const draftUpdate = (
+	field: DraftField,
+	text: string,
+	instance: Instance,
+	fallback: { readonly width: number; readonly height: number },
+): InstanceUpdate | null => {
+	const size = (value: string) => {
+		const number = Number(value)
+		return value.trim() !== '' && Number.isInteger(number) && number >= 1 && number <= 65535
+			? number
+			: null
+	}
+	const current = instance.gameResolution ?? fallback
+	switch (field) {
+		case 'name': {
+			const name = text.trim().slice(0, 80)
+			return name === '' ? null : { name }
+		}
+		case 'javaArgs':
+			return { extraLaunchArgs: parseArgs(text) }
+		case 'envVars':
+			return { customEnvVars: parseEnvVars(text) }
+		case 'width': {
+			const width = size(text)
+			return width === null ? null : { gameResolution: { ...current, width } }
+		}
+		case 'height': {
+			const height = size(text)
+			return height === null ? null : { gameResolution: { ...current, height } }
+		}
+		case 'preLaunch':
+		case 'wrapper':
+		case 'postExit':
+			return { hooks: { ...instance.hooks, [field]: text.trim() === '' ? null : text } }
+	}
+}

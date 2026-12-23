@@ -254,7 +254,7 @@ export const CoresSettings = Html.component({
 			const addCore = AddCore(h, {
 				key: 'add-core',
 				props: { open: model.adding },
-				onEmit: { Hide: () => Message.ToggledAdd({ open: false }) },
+				onEmit: { Added: () => undefined, Hide: () => Message.ToggledAdd({ open: false }) },
 			})
 			if (AsyncResult.isFailure(cores))
 				return h.p

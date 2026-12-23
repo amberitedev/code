@@ -26,7 +26,7 @@ export const CheckCircleButton = <M, R = never>(
 		.class(
 			'w-full !justify-between !gap-4 !whitespace-normal !border !border-solid !px-2 !text-left !transition-colors',
 			checked
-				? '!border-brand !bg-brand-highlight !text-contrast'
+				? '!border-[color-mix(in_srgb,var(--color-contrast)_35%,transparent)] !bg-brand-highlight !text-contrast'
 				: '!border-transparent !bg-transparent !text-contrast enabled:hover:!bg-surface-3',
 		)
 		.children(

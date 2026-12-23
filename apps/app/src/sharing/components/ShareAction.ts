@@ -12,8 +12,6 @@ const ShareChange = Schema.TaggedUnion({
 	/** Shares the instance first when it has no share yet. */
 	CreateLink: {},
 	RevokeLink: { inviteId: Schema.String },
-	/** Deletes the share for everyone; the instance keeps its files. */
-	StopSharing: {},
 	/** Leaves a share the instance is a member of; the instance keeps its files. */
 	Leave: { sharedInstanceId: Schema.String },
 })
@@ -46,7 +44,6 @@ export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAc
 						replaceInviteId: null,
 					}),
 				RevokeLink: ({ inviteId }) => engine.RevokeSharedInstanceInvite({ instanceId, inviteId }),
-				StopSharing: () => engine.UnpublishSharedInstance({ instanceId }),
 				Leave: ({ sharedInstanceId }) =>
 					Effect.andThen(
 						engine.LeaveRemoteSharedInstance({ sharedInstanceId }),

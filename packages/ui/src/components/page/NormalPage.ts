@@ -7,12 +7,7 @@ import type { Html } from 'effect/ui/html'
  * A page column with a header, content and an optional sidebar column of its own. In the App,
  * whose window has a sidebar, a page gives its sidebar to the App's `PageLayout` instead.
  */
-export const NormalPage = <
-	M,
-	H extends View.Children<M> = [],
-	C extends View.Children<M> = [],
-	S extends View.Children<M> = [],
->(
+export const NormalPage = <M, RH = never, RC = never, RS = never>(
 	h: Html.H<M>,
 	{
 		sidebar,
@@ -23,9 +18,9 @@ export const NormalPage = <
 	}: {
 		readonly sidebar?: 'right' | 'left' | undefined
 		readonly fullWidth?: boolean
-		readonly header?: H
-		readonly children?: C
-		readonly sidebarContent?: S
+		readonly header?: View.Children<M, RH>
+		readonly children?: View.Children<M, RC>
+		readonly sidebarContent?: View.Children<M, RS>
 	},
 ) =>
 	h.div

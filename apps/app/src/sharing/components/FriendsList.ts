@@ -27,8 +27,9 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Combobox } from 'effect/ui/kit'
 
 import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
 import { AppRoute } from '../../routes.ts'
@@ -74,6 +75,8 @@ const messages = defineMessages({
 	accept: { id: 'friends.requests.accept', defaultMessage: 'Accept' },
 	ignore: { id: 'friends.requests.ignore', defaultMessage: 'Ignore' },
 	requestSent: { id: 'friends.friend.request-sent', defaultMessage: 'Friend request sent' },
+	friendOnline: { id: 'friends.friend.online', defaultMessage: 'Online' },
+	friendOffline: { id: 'friends.friend.offline', defaultMessage: 'Offline' },
 	removeFriend: { id: 'friends.friend.remove-friend', defaultMessage: 'Remove friend' },
 	cancelRequest: { id: 'friends.friend.cancel-request', defaultMessage: 'Cancel request' },
 	viewProfile: { id: 'friends.friend.view-profile', defaultMessage: 'View profile' },
@@ -101,6 +104,9 @@ const FriendAction = Schema.Literals(['add', 'remove', 'block', 'unblock'])
 
 const Message = UiSchema.TaggedEnum({
 	UpdatedSearch: { search: Schema.String },
+	ChangedSearchOpen: { open: Schema.Boolean },
+	/** A friend in the search's dropdown opens their profile; anyone else is sent a request. */
+	PickedMatch: { userId: Schema.String },
 	ToggledMenu: { userId: Schema.String, open: Schema.Boolean },
 	ToggledSection: { section: Section, open: Schema.Boolean },
 	OpenedRequests: {},
@@ -164,7 +170,16 @@ export class ActOnFriend extends Command.Service<ActOnFriend>()('friends/ActOnFr
 	)
 }
 
+/** How a match in the search's dropdown looks. */
+interface Face {
+	readonly avatar: string | null
+	readonly online: boolean
+	readonly add: boolean
+	readonly detail: string | null | undefined
+}
+
 const profile = (username: string) => AppRoute.User.href({ params: { user: username } })
+const navigation = Router.navigable(AppRoute)
 
 /**
  * The account's friends in the sidebar: who is playing, online and offline, requests in and out,
@@ -174,6 +189,7 @@ export const FriendsListNoDeps = Html.component({
 	name: 'FriendsList',
 	model: Schema.Struct({
 		search: Schema.String,
+		searchOpen: Schema.Boolean,
 		menu: Schema.NullOr(Schema.String),
 		requestsOpen: Schema.Boolean,
 		signingIn: Schema.Boolean,
@@ -196,13 +212,28 @@ export const FriendsListNoDeps = Html.component({
 }).make({
 	init: () => ({
 		search: '',
+		searchOpen: false,
 		menu: null,
 		requestsOpen: false,
 		signingIn: false,
 		blockedOpen: false,
 	}),
 	update: {
-		UpdatedSearch: ($, { search }) => $.evolve({ search }),
+		UpdatedSearch: ($, { search }) => $.evolve({ search, searchOpen: search.trim() !== '' }),
+		ChangedSearchOpen: ($, { open }) =>
+			$.evolve({ searchOpen: open && $.model.search.trim() !== '' }),
+		PickedMatch: ($, { userId }) => {
+			const friends = AsyncResult.isSuccess($.queries.friends)
+				? $.queries.friends.value.friends
+				: []
+			const friend = friends.find((candidate) => candidate.userId === userId)
+			const closed = $.evolve({ search: '', searchOpen: false })
+			return friend === undefined
+				? closed.run(ActOnFriend.make({ action: 'add', userId }))
+				: closed.run(
+						navigation.User.push({ params: { user: friend.username } }).pipe(Command.asNoop),
+					)
+		},
 		ToggledMenu: ($, { userId, open }) =>
 			$.evolve({ menu: open ? userId : $.model.menu === userId ? null : $.model.menu }),
 		ToggledSection: ($, { section, open }) =>
@@ -456,6 +487,132 @@ export const FriendsListNoDeps = Html.component({
 				const matches = searchMatches(value, people, model.search, value.userId)
 				const grouped = sections(value.friends)
 				const requestsLabel = t(messages.viewFriendRequests, { count: incoming.length })
+				const faces = new Map<string, Face>([
+					...matches.friends.map((friend): [string, Face] => [
+						friend.userId,
+						{
+							avatar: friend.avatarUrl,
+							online: friend.presence !== null,
+							add: false,
+							detail: !friend.accepted
+								? t(messages.requestSent)
+								: (friend.presence?.playing ??
+									t(friend.presence === null ? messages.friendOffline : messages.friendOnline)),
+						},
+					]),
+					...matches.people.map((person): [string, Face] => [
+						person.id,
+						{ avatar: person.avatarUrl, online: false, add: true, detail: undefined },
+					]),
+				])
+				// As the old App's: matches drop down under the box, friends first, then people to add.
+				const searchBox = () =>
+					Combobox(h, {
+						key: 'search',
+						props: {
+							open: model.searchOpen,
+							value: null,
+							inputValue: model.search,
+							items: [
+								...matches.friends.map((friend) => ({
+									value: friend.userId,
+									label: friend.username,
+								})),
+								...matches.people.map((person) => ({ value: person.id, label: person.username })),
+							],
+							filter: 'none',
+							autoHighlight: true,
+							side: 'bottom',
+							align: 'start',
+							sideOffset: 8,
+						},
+						onEmit: {
+							RequestedOpen: () => Message.ChangedSearchOpen({ open: true }),
+							RequestedClose: () => Message.ChangedSearchOpen({ open: false }),
+							Picked: ({ value: userId }) =>
+								typeof userId === 'string' ? Message.PickedMatch({ userId }) : undefined,
+							RequestedInputValue: ({ inputValue, reason }) =>
+								reason === 'input-change' || reason === 'input-clear' || reason === 'clear-press'
+									? Message.UpdatedSearch({ search: inputValue })
+									: undefined,
+							Highlighted: () => undefined,
+							Settled: () => undefined,
+						},
+						view: (combobox) =>
+							h.div.class('min-w-0 flex-1').children(
+								combobox.inputGroup(h.div).children(
+									Input(h, {
+										key: 'search-input',
+										id: FRIEND_SEARCH_ID,
+										value: model.search,
+										placeholder: t(messages.searchFriends),
+										icon: SearchIcon,
+										type: 'text',
+										autocomplete: 'off',
+										wrapperClass: 'w-full',
+										input: (input) => combobox.input(input),
+									}),
+								),
+								combobox
+									.positioner(
+										h.div.class('z-[9999] m-0 overflow-visible border-0 bg-transparent p-0'),
+									)
+									.children(
+										combobox
+											.popup(
+												h.div
+													.class(
+														'floating-menu flex max-h-72 flex-col overflow-y-auto rounded-lg border border-solid border-(--color-divider-dark) bg-surface-4 shadow-(--shadow-floating)',
+													)
+													.style({ width: 'var(--anchor-width)' }),
+											)
+											.children(
+												combobox
+													.empty(h.div.class('p-4 text-center text-sm text-secondary empty:hidden'))
+													.children(t(searching ? messages.searching : messages.noMatches)),
+												combobox.list(h.div.class('flex flex-col')).children(
+													combobox.items.map((item, index) => {
+														const face = faces.get(String(item.value))
+														return h.div
+															.key(String(item.value))
+															.class('contents')
+															.children(
+																index === matches.friends.length &&
+																	index > 0 &&
+																	h.div.class('h-px bg-surface-5'),
+																combobox
+																	.item({ element: h.div, value: item.value })
+																	.class(
+																		'flex w-full cursor-pointer items-center gap-3 bg-surface-4 px-4 py-3 text-left text-contrast transition-all duration-150 data-[highlighted]:brightness-[115%]',
+																	)
+																	.children(
+																		UserAvatar(h, {
+																			key: `match-${item.value}`,
+																			src: face?.avatar ?? null,
+																			size: '32px',
+																			badge: face?.online ?? false,
+																		}),
+																		h.span
+																			.class('flex min-w-0 flex-1 flex-col')
+																			.children(
+																				h.span
+																					.class('truncate text-base text-contrast')
+																					.children(item.label),
+																				face?.detail != null &&
+																					h.span
+																						.class('truncate text-sm text-secondary')
+																						.children(face.detail),
+																			),
+																		face?.add === true &&
+																			UserPlusIcon(h).class('size-5 shrink-0 text-secondary'),
+																	),
+															)
+													}),
+												),
+											),
+									),
+							),
+					})
 				return h.div.class('flex flex-col gap-3').children(
 					signedIn &&
 						value.connection === 'offline' &&
@@ -465,17 +622,7 @@ export const FriendsListNoDeps = Html.component({
 							.children(t(messages.disconnected)),
 					signedIn &&
 						h.div.class('flex items-center gap-2').children(
-							Input(h, {
-								key: 'search',
-								id: FRIEND_SEARCH_ID,
-								value: model.search,
-								onInput: (search) => Message.UpdatedSearch({ search: String(search ?? '') }),
-								placeholder: t(messages.searchFriends),
-								icon: SearchIcon,
-								clearable: true,
-								type: 'search',
-								wrapperClass: 'min-w-0 flex-1',
-							}),
+							searchBox(),
 							incoming.length > 0 &&
 								IconButton(h, { label: requestsLabel, type: 'quiet' })
 									.class('relative')
@@ -490,62 +637,32 @@ export const FriendsListNoDeps = Html.component({
 											.children(String(incoming.length)),
 									),
 						),
-					model.search.trim() !== ''
-						? h.div.class('flex flex-col').children(
-								matches.friends.map(row),
-								matches.people.map((person) =>
-									h.button
-										.key(`person-${person.id}`)
-										.attrs({
-											type: 'button',
-											'aria-label': `${t(messages.addFriend)}: ${person.username}`,
-										})
-										.class(
-											'-mx-2 grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-3 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left transition-colors hover:bg-button-bg',
-										)
-										.on('click', Message.PickedAction({ action: 'add', userId: person.id }))
-										.children(
-											UserAvatar(h, {
-												key: `person-${person.id}`,
-												src: person.avatarUrl,
-												size: '32px',
-											}),
-											h.span.class('truncate text-base text-contrast').children(person.username),
-											UserPlusIcon(h).class('size-5 shrink-0 text-secondary'),
-										),
-								),
-								matches.friends.length === 0 &&
-									matches.people.length === 0 &&
-									h.p
-										.class('m-0 py-2 text-sm text-secondary')
-										.children(t(searching ? messages.searching : messages.noMatches)),
-							)
-						: !signedIn || !known
-							? empty(signedIn)
-							: h.div
-									.class('flex flex-col gap-3')
-									.children(
-										section('active', t(messages.active), grouped.active, grouped.active.map(row)),
-										section('online', t(messages.online), grouped.online, grouped.online.map(row)),
-										section(
-											'offline',
-											t(messages.offline),
-											grouped.offline,
-											grouped.offline.map(row),
-										),
-										section(
-											'pending',
-											t(messages.pending),
-											grouped.pending,
-											grouped.pending.map(row),
-										),
-										section(
-											'blocked',
-											t(messages.blocked),
-											value.blocked,
-											value.blocked.map(blockedRow),
-										),
+					!signedIn || !known
+						? empty(signedIn)
+						: h.div
+								.class('flex flex-col gap-3')
+								.children(
+									section('active', t(messages.active), grouped.active, grouped.active.map(row)),
+									section('online', t(messages.online), grouped.online, grouped.online.map(row)),
+									section(
+										'offline',
+										t(messages.offline),
+										grouped.offline,
+										grouped.offline.map(row),
 									),
+									section(
+										'pending',
+										t(messages.pending),
+										grouped.pending,
+										grouped.pending.map(row),
+									),
+									section(
+										'blocked',
+										t(messages.blocked),
+										value.blocked,
+										value.blocked.map(blockedRow),
+									),
+								),
 					NewModal(h, {
 						key: 'requests',
 						props: { open: model.requestsOpen, header: t(messages.requestsHeader) },

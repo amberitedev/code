@@ -28,11 +28,11 @@ export const PageHeader = <M, R = never>(
 		metadata,
 		actions,
 	}: PageHeaderProps & {
-		readonly leading?: View.Children<M, R>
-		readonly badges?: View.Children<M, R>
-		readonly summarySlot?: View.Children<M, R>
-		readonly metadata?: View.Children<M, R>
-		readonly actions?: View.Children<M, R>
+		readonly leading?: View.Children<M, R> | undefined
+		readonly badges?: View.Children<M, R> | undefined
+		readonly summarySlot?: View.Children<M, R> | undefined
+		readonly metadata?: View.Children<M, R> | undefined
+		readonly actions?: View.Children<M, R> | undefined
 	},
 ) => {
 	const hasSummary = Boolean(summary) || summarySlot !== undefined

@@ -1,0 +1,39 @@
+/* A folder joins the breadcrumbs by sliding in, as the old TransitionGroup did. Leaving has no
+   animation: Effect UI removes an element at once. */
+.breadcrumb {
+	transition: all 0.2s ease;
+}
+
+@starting-style {
+	.breadcrumb {
+		opacity: 0;
+		transform: translateX(-10px) scale(0.9);
+	}
+}
+
+.breadcrumbs[data-overflowing] {
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		black 12px,
+		black calc(100% - 12px),
+		transparent
+	);
+}
+
+.breadcrumbs[data-scrolling] > * {
+	animation: breadcrumb-scroll 10s ease-in-out infinite;
+}
+
+@keyframes breadcrumb-scroll {
+	0% {
+		transform: translateX(0);
+	}
+	35%,
+	65% {
+		transform: translateX(var(--scroll-distance));
+	}
+	100% {
+		transform: translateX(0);
+	}
+}

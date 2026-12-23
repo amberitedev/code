@@ -1,3 +1,4 @@
+import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import type { Instance, SharedInstanceRole } from '@amberite/contracts/engine'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -73,8 +74,15 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof ShareTabNoDeps>) => void) =
 		),
 	)
 
-const ana = { id: 'ana', username: 'ana', avatarUrl: null, joined: true }
-const bo = { id: 'bo', username: 'bo', avatarUrl: null, joined: false }
+const ana = {
+	id: 'ana',
+	username: 'ana',
+	avatarUrl: null,
+	joinedAt: '2026-01-01T00:00:00Z',
+	lastPlayed: null,
+	method: 'direct' as const,
+}
+const bo = { ...ana, id: 'bo', username: 'bo', joinedAt: null }
 
 it.effect('offers to invite friends to an instance with no share', () =>
 	scene((s) =>
@@ -93,7 +101,8 @@ it.effect(
 			s
 				.loaded('instance', instance('owner'))
 				.loaded('members', [ana, bo])
-				.click(HtmlLocator.role('button', { name: 'Remove ana' }))
+				.expectMount(FocusInputOnClick({}))
+				.click(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
 				.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
 				.expectExact(
 					ShareAction.make({
@@ -110,7 +119,8 @@ it.effect('a member leaves once they confirm', () =>
 		s
 			.loaded('instance', instance('member'))
 			.loaded('members', [ana])
-			.expect(HtmlLocator.role('button', { name: 'Remove ana' }))
+			.expectMount(FocusInputOnClick({}))
+			.expect(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
 			.toBeAbsent()
 			.click(HtmlLocator.role('button', { name: 'Leave' }))
 			.childEmit(ConfirmModal, 'leave', { _tag: 'Proceed' })

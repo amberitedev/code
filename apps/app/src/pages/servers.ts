@@ -1,9 +1,11 @@
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
-import { Input } from '@amberite/ui/components/base/inputs/Input'
-import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import LinkIcon from '@modrinth/assets/icons/link.svg?view'
+import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
+import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
@@ -21,9 +23,26 @@ const Message = UiSchema.TaggedEnum({
 	UpdatedSearch: { search: Schema.String },
 	Opened: { open: Open },
 	CreatedServer: { serverId: Schema.String },
+	ClickedRetry: {},
+	Retried: {},
+	ClickedCoreSettings: {},
+})
+
+const ServersEvents = UiSchema.TaggedEnum({
+	/** The Cores tab of settings was asked for. */
+	CoreSettings: {},
 })
 
 const navigation = Router.navigable(AppRoute)
+
+/** Reads the account's Cores again. */
+class RetryCores extends Command.Service<RetryCores>()('servers/RetryCores', {
+	args: {},
+	success: Message,
+	invalidates: () => [AccountCores.entry({})],
+}) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Retried())))
+}
 
 /** `/hosting/manage`: every server on the account's Cores, and where Cores and servers are added. */
 export const ServersPage = Html.component({
@@ -31,6 +50,7 @@ export const ServersPage = Html.component({
 	props: Schema.Struct({}),
 	model: Schema.Struct({ search: Schema.String, open: Open }),
 	message: Message,
+	events: ServersEvents,
 	queries: { cores: { query: AccountCores, args: () => ({}) } },
 })
 	.make({
@@ -42,64 +62,71 @@ export const ServersPage = Html.component({
 				$.evolve({ open: 'none' }).run(
 					navigation.ServerManageOverview.push({ params: { id: serverId } }).pipe(Command.asNoop),
 				),
+			ClickedRetry: ($) => $.run(RetryCores.make({})),
+			Retried: ($) => $.model,
+			ClickedCoreSettings: ($) => $.emit(ServersEvents.CoreSettings()),
 		},
 		head: () => [Head.title('Servers')],
 		view: (h, model) => {
 			const cores = AsyncResult.getOrElse(h.queries.cores, () => null) ?? []
 			const listed = cores.map(({ id, name }) => ({ id, name }))
-			const addCore = Button(h, { type: 'colored', color: 'brand' })
-				.on('click', Message.Opened({ open: 'addCore' }))
-				.children(PlusIcon(h), 'Add Core')
+			const centered = 'flex min-h-[60vh] grow items-center justify-center'
 			return PageLayout(h, {
-				main: h.div.class('flex flex-col gap-4 p-6').children(
-					h.div.class('flex items-center gap-2').children(
-						h.h1.class('m-0 grow text-2xl font-extrabold text-contrast').children('Servers'),
-						cores.length > 0 &&
-							Button(h, { type: 'colored', color: 'brand' })
-								.on('click', Message.Opened({ open: 'newServer' }))
-								.children(PlusIcon(h), 'New server'),
-					),
-					Input(h, {
-						key: 'search',
-						value: model.search,
-						icon: SearchIcon,
-						placeholder: 'Search servers...',
-						clearable: true,
-						onInput: (value) => Message.UpdatedSearch({ search: String(value ?? '') }),
-						onClear: Message.UpdatedSearch({ search: '' }),
-					}),
+				main: h.div.class('relative mx-auto flex h-full w-full flex-col p-6').children(
 					AsyncResult.match(h.queries.cores, {
 						onInitial: () => null,
 						onFailure: () =>
-							EmptyState(h, {
-								type: 'no-connection',
-								heading: 'Could not load your Cores',
-								description: 'Check your connection, then try again.',
-							}),
+							h.div.class(centered).children(
+								EmptyState(h, {
+									type: 'error',
+									heading: 'Could not load your Cores',
+									description: 'Check your connection, then try again.',
+									actions: [
+										Button(h, { disabled: h.isRunning(RetryCores) })
+											.on('click', Message.ClickedRetry())
+											.children(UpdatedIcon(h), 'Try again'),
+										Button(h)
+											.on('click', Message.ClickedCoreSettings())
+											.children(SettingsIcon(h), 'Core settings'),
+									],
+								}),
+							),
 						onSuccess: ({ value }) =>
 							value === null
-								? EmptyState(h, {
-										type: 'no-documents',
-										heading: 'Sign in to see your servers',
-										description: 'Your servers live on the Cores paired to your account.',
-									})
+								? h.div.class(centered).children(
+										EmptyState(h, {
+											type: 'empty',
+											heading: 'Sign in to see your servers',
+											description: 'Your servers live on the Cores paired to your account.',
+										}),
+									)
 								: value.length === 0
-									? EmptyState(h, {
-											type: 'no-documents',
-											heading: 'Add a Core to host servers',
-											description:
-												'A Core is a computer that runs your servers. Install it, then enter the code it shows.',
-											actions: [addCore],
-										})
+									? h.div.class(centered).children(
+											EmptyState(h, {
+												type: 'empty',
+												heading: 'Add a Core to host servers',
+												description: 'A Core runs your servers on a computer you control.',
+												actions: [
+													Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+														.on('click', Message.Opened({ open: 'addCore' }))
+														.children(LinkIcon(h), 'Add Core'),
+												],
+											}),
+										)
 									: ServerGrid(h, {
 											key: 'servers',
 											props: { cores: listed, search: model.search },
+											onEmit: {
+												UpdatedSearch: ({ search }) => Message.UpdatedSearch({ search }),
+												NewServer: () => Message.Opened({ open: 'newServer' }),
+												CoreSettings: () => Message.ClickedCoreSettings(),
+											},
 										}),
 					}),
 					AddCore(h, {
 						key: 'add-core',
 						props: { open: model.open === 'addCore' },
-						onEmit: { Hide: () => Message.Opened({ open: 'none' }) },
+						onEmit: { Added: () => undefined, Hide: () => Message.Opened({ open: 'none' }) },
 					}),
 					NewServer(h, {
 						key: 'new-server',
@@ -113,4 +140,4 @@ export const ServersPage = Html.component({
 			})
 		},
 	})
-	.pipe(Component.provide(AccountCores.layer))
+	.pipe(Component.provide(Layer.mergeAll(AccountCores.layer, RetryCores.layer)))

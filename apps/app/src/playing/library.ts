@@ -46,7 +46,7 @@ export type LibraryDisplay = typeof LibraryDisplay.Type
 
 export const defaultLibraryDisplay: LibraryDisplay = {
 	sortBy: 'lastPlayed',
-	groupBy: 'none',
+	groupBy: 'group',
 	collapsed: [],
 	filters: { instanceType: [], gameVersion: [], loader: [], sharing: [], owner: [] },
 }

@@ -21,9 +21,41 @@ const SPEC_URLS = [
 	'https://api.modrinth.com/openapi/v3.json',
 ]
 
-// v3's spec leaves these answers blank; the route answers the named component.
+const ref = (name: string): JsonSchema.JsonSchema => ({ $ref: `#/components/schemas/${name}` })
+const arrayOf = (items: JsonSchema.JsonSchema): JsonSchema.JsonSchema => ({ type: 'array', items })
+
+// Answers v3's spec leaves blank, with what the route sends. It has no `Collection` component,
+// so that one is labrinth's `models/v3/collections.rs`.
 const UNDECLARED: Record<string, JsonSchema.JsonSchema> = {
-	'get /v3/organizations': { type: 'array', items: { $ref: '#/components/schemas/Organization' } },
+	'get /v3/organizations': arrayOf(ref('Organization')),
+	'get /v3/user/{}/organizations': arrayOf(ref('Organization')),
+	'get /v3/teams': arrayOf(arrayOf(ref('TeamMember'))),
+	'get /v3/user/{}/collections': arrayOf({
+		type: 'object',
+		required: ['id', 'user', 'name', 'status', 'created', 'updated', 'projects'],
+		properties: {
+			id: { type: 'string' },
+			user: { type: 'string' },
+			name: { type: 'string' },
+			description: { type: ['string', 'null'] },
+			icon_url: { type: ['string', 'null'] },
+			color: { type: ['integer', 'null'], minimum: 0 },
+			status: { type: 'string', enum: ['listed', 'unlisted', 'private', 'rejected', 'unknown'] },
+			created: { type: 'string', format: 'date-time' },
+			updated: { type: 'string', format: 'date-time' },
+			projects: { type: 'array', items: { type: 'string' } },
+		},
+	}),
+}
+
+// Answers Effect can't import: an `allOf` over a `oneOf`. This keeps the `oneOf`, the disclosure
+// itself, and drops the moderation fields beside it, which we don't read.
+const UNIMPORTABLE: Record<string, JsonSchema.JsonSchema> = {
+	'get /v3/project/{}/disclosures': {
+		type: 'object',
+		required: ['disclosures'],
+		properties: { disclosures: arrayOf(ref('ProjectDisclosure')) },
+	},
 }
 
 interface Operation {
@@ -90,7 +122,10 @@ class LiveSpec extends Context.Service<
 
 /** The schema Modrinth's spec gives for an operation's 200 answer. */
 const specSuccess = (spec: Spec, operation: Operation, key: string) => {
-	const root = operation.responses['200']?.content?.['application/json']?.schema ?? UNDECLARED[key]
+	const root =
+		UNIMPORTABLE[key] ??
+		operation.responses['200']?.content?.['application/json']?.schema ??
+		UNDECLARED[key]
 	if (root === undefined) throw new Error('the spec gives no JSON body for 200')
 	const document = JsonSchema.fromSchemaOpenApi3_1({ ...root, $defs: spec.components.schemas })
 	return SchemaRepresentation.fromJsonSchemaDocument(document, {

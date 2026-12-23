@@ -3,7 +3,7 @@ import './NewModal.css'
 
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Schema from 'effect/Schema'
-import { UiSchema } from 'effect/ui'
+import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Dialog, DialogDismissReason, ScrollArea } from 'effect/ui/kit'
 
@@ -12,6 +12,47 @@ import { ModalBehavior } from '../../providers/modal-behavior.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
+import { AnimateResizeMount } from './animate-resize.ts'
+import { SheetDragMount } from './sheet-drag.ts'
+
+/**
+ * Where the page was last pressed, and when. A modal opens sliding in from there, as the old
+ * `NewModal` did from the click event that opened it. A modal opened with no press just before
+ * (the old `show()` with no event) opens from the middle.
+ */
+const lastPress = { x: 0, y: 0, at: Number.NEGATIVE_INFINITY }
+/**
+ * How the page was last used. Like the old `NewModal`, a modal opened by a press focuses without a
+ * ring, so its Close button shows no ring or tooltip, and one opened by a key shows the ring.
+ */
+let lastInput: 'mouse' | 'keyboard' | undefined
+globalThis.addEventListener?.(
+	'pointerdown',
+	(event) => {
+		lastPress.x = event.clientX
+		lastPress.y = event.clientY
+		lastPress.at = performance.now()
+		lastInput = 'mouse'
+	},
+	{ capture: true },
+)
+globalThis.addEventListener?.(
+	'keydown',
+	() => {
+		lastInput = 'keyboard'
+	},
+	{ capture: true },
+)
+/** How the page was last used, for a dialog's `openMethod`. */
+export const lastInputMethod = () => lastInput
+const PRESS_MS = 1000
+const pressOffset = () => {
+	const pressed = performance.now() - lastPress.at < PRESS_MS
+	return {
+		x: pressed ? `calc((-50vw + ${lastPress.x}px) / 16)` : '0px',
+		y: pressed ? `calc((-50vh + ${lastPress.y}px) / 16)` : '0px',
+	}
+}
 
 const Message = UiSchema.TaggedEnum({
 	RequestedClose: { reason: DialogDismissReason },
@@ -63,7 +104,9 @@ export const NewModal = Html.component({
 		 * focus itself with `autofocus`, which the dialog looks for.
 		 */
 		focusHeader: Schema.optional(Schema.Boolean),
-		// PORT: animateResize and the mobile sheet's drag to dismiss.
+		/** The body eases to a new height when its content changes it. On unless `false`. */
+		animateResize: Schema.optional(Schema.Boolean),
+		// PORT: the mobile sheet's drag to dismiss.
 	}),
 	model: Schema.Null,
 	message: Message,
@@ -128,6 +171,7 @@ export const NewModal = Html.component({
 			props: {
 				open,
 				disablePointerDismissal: !closable || h.props.closeOnClickOutside === false,
+				openMethod: open ? lastInput : undefined,
 			},
 			onEmit: {
 				RequestedOpen: () => undefined,
@@ -158,6 +202,8 @@ export const NewModal = Html.component({
 							.style({
 								'--modal-max-width': h.props.maxWidth ?? '60rem',
 								'--modal-width': h.props.width ?? 'fit-content',
+								'--modal-mouse-x-offset': pressOffset().x,
+								'--modal-mouse-y-offset': pressOffset().y,
 							})
 							.children(
 								// The window stays draggable by its top edge while a modal is open.
@@ -172,14 +218,24 @@ export const NewModal = Html.component({
 											.class(
 												'modal-body flex flex-col rounded-2xl border border-solid border-surface-5 bg-bg-raised outline-hidden',
 												h.props.bodyClass,
-											),
+											)
+											.attr(
+												'data-sheet-draggable',
+												mobileSheet && closable && !disableClose ? '' : undefined,
+											)
+											.onMount(AnimateResizeMount({ enabled: h.props.animateResize !== false })),
 									)
 									.children(
 										mobileSheet &&
 											h.div
 												.attr('aria-hidden', 'true')
 												.class('sheet-handle')
-												.attr('data-sheet-drag-handle', ''),
+												.attr('data-sheet-drag-handle', '')
+												.onMount(
+													SheetDragMount({}).pipe(
+														Mount.map(() => Message.RequestedClose({ reason: 'close-press' })),
+													),
+												),
 										!hideHeader &&
 											h.div
 												.attr('data-tauri-drag-region', '')
@@ -191,7 +247,7 @@ export const NewModal = Html.component({
 														.title(
 															h.h2
 																.class(
-																	'm-0 flex min-w-0 items-center gap-3 text-wrap break-words focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow',
+																	'm-0 flex min-w-0 items-center gap-3 text-wrap break-words text-base font-normal focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow',
 																)
 																.attrs(
 																	h.props.focusHeader === true

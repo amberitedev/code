@@ -1,0 +1,93 @@
+.skin-button {
+	aspect-ratio: 31 / 40;
+	border-color: var(--surface-4);
+	border-radius: var(--radius-panel);
+	background: var(--surface-3);
+	isolation: isolate;
+	box-shadow:
+		0 1px 1px rgba(0, 0, 0, 0.25),
+		0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.skin-button::after {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	pointer-events: none;
+	content: '';
+	background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(37, 39, 45, 0.2) 100%);
+}
+
+.skin-button:has(:focus-visible) {
+	outline: 2px solid var(--color-contrast);
+	outline-offset: 2px;
+}
+
+.skin-button:not(.skin-button--disabled):hover,
+.skin-button:not(.skin-button--disabled):focus-within,
+.skin-button--with-actions:hover,
+.skin-button--with-actions:focus-within {
+	border-color: var(--surface-5);
+	background: var(--surface-4);
+	box-shadow:
+		0 1px 2px rgba(0, 0, 0, 0.25),
+		0 1px 4px rgba(0, 0, 0, 0.15);
+}
+
+.skin-button.skin-button--selected,
+.skin-button.skin-button--selected:hover,
+.skin-button.skin-button--selected:focus-within,
+.skin-button.skin-button--selected.skin-button--with-actions:hover,
+.skin-button.skin-button--selected.skin-button--with-actions:focus-within {
+	border-color: color-mix(in srgb, var(--color-text-primary) 40%, transparent);
+	background: var(--surface-3);
+	filter: brightness(1.1);
+}
+
+.skin-button--disabled {
+	opacity: 0.65;
+}
+
+.skin-button--disabled button {
+	cursor: not-allowed;
+}
+
+.skin-button--dragging {
+	pointer-events: none;
+}
+
+.skin-button__image-parent {
+	width: 100%;
+	height: 95%;
+}
+
+.skin-button__image-parent img {
+	transform: translateZ(0);
+	filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.4));
+	transition: filter 200ms ease-in-out;
+}
+
+.skin-button:not(.skin-button--disabled):hover .skin-button__image-parent img {
+	filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
+}
+
+/* The old skeleton pulsed; a pulse repaints forever, so this holds still. */
+.skin-button__skeleton {
+	background: linear-gradient(145deg, var(--surface-2), var(--surface-3));
+}
+
+.skin-button__fade-in {
+	animation: skin-button-fade-in 350ms ease-in-out;
+}
+
+@keyframes skin-button-fade-in {
+	from {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.skin-button__fade-in {
+		animation-duration: 1ms;
+	}
+}

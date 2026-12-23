@@ -1,26 +1,40 @@
 import type { AppDirectory } from '@amberite/contracts/host'
 import type { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
+import { Slider } from '@amberite/ui/components/base/Slider'
+import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
+import {
+	SettingsFieldRow,
+	SettingsToggleRow,
+} from '@amberite/ui/layouts/shared/settings/SettingsRows'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
-import FolderIcon from '@modrinth/assets/icons/folder.svg?view'
+import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { JavaInstallations } from '../java/JavaInstallations.ts'
+import { memorySlider } from '../java/memory-slider.ts'
 import { ContentStorage } from './ContentStorage.ts'
-import { type Draft, SettingsMessage } from './message.ts'
-import { fieldRow, section, toggleRow } from './rows.ts'
+import { type Draft, SettingsMessage, type SlidingValues } from './message.ts'
 
 export interface SystemContext {
 	readonly intl: VIntl
 	readonly client: ClientSettings
 	readonly shared: SharedSettings
 	readonly drafts: { readonly [Field in Draft]?: string | undefined }
+	readonly sliding: SlidingValues
+	/** This computer's memory in KiB, once it is known. */
+	readonly systemMemory: number | undefined
+	/** The platform's name for its file manager, such as File Explorer. */
+	readonly platform: 'windows' | 'macos' | 'linux' | undefined
 }
 
 const setClient = (client: ClientSettings, patch: Partial<ClientSettings>) =>
@@ -47,21 +61,23 @@ const privacyMessages = defineMessages({
 	discordDescription: {
 		id: 'app.settings.privacy.discord-rich-presence.description',
 		defaultMessage:
-			'Show Modrinth App as your current activity on Discord. This does not affect Rich Presence added to instances by mods. Requires an app restart.',
+			'Show Amberite as your current activity on Discord. This does not affect Rich Presence added to instances by mods. Requires an app restart.',
 	},
 })
 
 export const PrivacyTab = (h: Html.H<SettingsMessage>, { intl, client }: SystemContext) =>
-	h.div.class('flex flex-col gap-6').children(
-		toggleRow(h, {
+	h.div.class('flex flex-col gap-4').children(
+		SettingsToggleRow(h, {
 			id: 'telemetry',
+			heading: 'h2',
 			title: intl.formatMessage(privacyMessages.telemetry),
 			description: intl.formatMessage(privacyMessages.telemetryDescription),
 			value: client.telemetry,
 			onInput: (telemetry) => setClient(client, { telemetry }),
 		}),
-		toggleRow(h, {
+		SettingsToggleRow(h, {
 			id: 'discord-rpc',
+			heading: 'h2',
 			title: intl.formatMessage(privacyMessages.discord),
 			description: intl.formatMessage(privacyMessages.discordDescription),
 			value: client.discordRpc,
@@ -150,61 +166,66 @@ const draftInput = (
 
 export const JavaAndMemoryTab = (
 	h: Html.H<SettingsMessage>,
-	{ intl, shared, drafts }: SystemContext,
-) =>
-	h.div.class('flex flex-col').children(
-		section(h, {
-			first: true,
-			title: intl.formatMessage(javaMessages.javaInstallations),
-			children: [JavaInstallations(h, {})],
-		}),
-		h.div
-			.class('mt-6 flex flex-col gap-6 border-0 border-t border-solid border-surface-5 pt-6')
+	{ intl, shared, drafts, sliding, systemMemory }: SystemContext,
+) => {
+	const m = javaMessages
+	return h.div.class('flex flex-col gap-6').children(
+		h.section
+			.class('flex flex-col gap-4')
 			.children(
-				fieldRow(h, {
-					title: intl.formatMessage(javaMessages.memory),
-					description: intl.formatMessage(javaMessages.memoryDescription),
-					control: Input(h, {
-						id: 'max-memory',
-						type: 'number',
-						min: 512,
-						step: 256,
-						value: shared.memory.maximum,
-						suffix: ['MB'],
-						wrapperClass: 'w-48',
-						inputAttrs: { 'aria-label': intl.formatMessage(javaMessages.memory) },
-						onInput: (value) => {
-							const maximum = whole(value)
-							return maximum === undefined || maximum < 512
-								? SettingsMessage.Done()
-								: setShared(shared, { memory: { maximum } })
-						},
-					}),
-				}),
-				fieldRow(h, {
-					title: intl.formatMessage(javaMessages.javaArguments),
-					description: intl.formatMessage(javaMessages.javaArgumentsDescription),
+				h.h2
+					.class('m-0 text-xl font-semibold text-contrast')
+					.children(intl.formatMessage(m.javaInstallations)),
+				JavaInstallations(h, {}),
+			),
+		h.div
+			.class('flex flex-col gap-6 border-0 border-t border-solid border-surface-5 pt-6')
+			.children(
+				h.div.class('flex flex-col gap-2.5').children(
+					h.h2
+						.class('m-0 text-lg font-semibold text-contrast')
+						.children(intl.formatMessage(m.memory)),
+					systemMemory === undefined
+						? h.div
+								.attrs({
+									role: 'status',
+									'aria-label': intl.formatMessage(commonMessages.loadingLabel),
+								})
+								.class('h-10 rounded-lg bg-surface-3')
+						: memorySlider(h, {
+								systemKiB: systemMemory,
+								value: sliding.memory ?? shared.memory.maximum,
+								label: intl.formatMessage(m.memory),
+								onInput: (value) => SettingsMessage.Slid({ field: 'memory', value }),
+								onChange: (value) => SettingsMessage.Rested({ field: 'memory', value }),
+							}),
+					h.p.class('m-0 mt-1 leading-tight').children(intl.formatMessage(m.memoryDescription)),
+				),
+				SettingsFieldRow(h, {
+					title: intl.formatMessage(m.javaArguments),
+					description: intl.formatMessage(m.javaArgumentsDescription),
 					control: draftInput(h, {
 						field: 'jvmArgs',
 						id: 'java-args',
-						label: intl.formatMessage(javaMessages.javaArguments),
-						placeholder: intl.formatMessage(javaMessages.javaArgumentsPlaceholder),
+						label: intl.formatMessage(m.javaArguments),
+						placeholder: intl.formatMessage(m.javaArgumentsPlaceholder),
 						text: drafts.jvmArgs ?? formatArgs(shared.jvmArgs),
 					}),
 				}),
-				fieldRow(h, {
-					title: intl.formatMessage(javaMessages.environmentVariables),
-					description: intl.formatMessage(javaMessages.environmentVariablesDescription),
+				SettingsFieldRow(h, {
+					title: intl.formatMessage(m.environmentVariables),
+					description: intl.formatMessage(m.environmentVariablesDescription),
 					control: draftInput(h, {
 						field: 'envVars',
 						id: 'env-vars',
-						label: intl.formatMessage(javaMessages.environmentVariables),
-						placeholder: intl.formatMessage(javaMessages.environmentVariablesPlaceholder),
+						label: intl.formatMessage(m.environmentVariables),
+						placeholder: intl.formatMessage(m.environmentVariablesPlaceholder),
 						text: drafts.envVars ?? formatEnvVars(shared.envVars),
 					}),
 				}),
 			),
 	)
+}
 
 const windowMessages = defineMessages({
 	fullscreen: {
@@ -236,55 +257,60 @@ const windowMessages = defineMessages({
 })
 
 export const WindowTab = (h: Html.H<SettingsMessage>, { intl, client }: SystemContext) => {
+	const m = windowMessages
 	const size = client.gameResolution
-	const sizeRow = (
-		key: 'width' | 'height',
-		title: string,
-		description: string,
-		placeholder: string,
-	) =>
-		h.div.class('flex items-center justify-between gap-4').children(
-			h.div.children(
-				h.h3.class('m-0 text-lg font-semibold text-contrast').children(title),
-				h.p.class('m-0 mt-1 text-secondary').children(description),
-			),
-			Input(h, {
-				id: key,
-				type: 'number',
-				min: 1,
-				max: 65535,
-				value: size[key],
-				placeholder,
-				disabled: client.forceFullscreen,
-				wrapperClass: 'w-40 shrink-0',
-				inputAttrs: { 'aria-label': title },
-				onInput: (value) => {
-					const next = whole(value)
-					return next === undefined || next < 1 || next > 65535
-						? SettingsMessage.Done()
-						: setClient(client, { gameResolution: { ...size, [key]: next } })
-				},
-			}),
-		)
+	const row = (title: string, description: string, control: View.Content<SettingsMessage>) =>
+		h.div
+			.class('flex items-center justify-between gap-4')
+			.children(
+				h.div
+					.class('flex flex-col gap-1')
+					.children(
+						h.h2.class('m-0 text-lg font-semibold text-contrast').children(title),
+						h.p.class('m-0 leading-tight').children(description),
+					),
+				control,
+			)
+	const sizeInput = (key: 'width' | 'height', title: string, placeholder: string) =>
+		Input(h, {
+			id: key,
+			type: 'number',
+			min: 1,
+			max: 65535,
+			value: size[key],
+			placeholder,
+			disabled: client.forceFullscreen,
+			autocomplete: 'off',
+			// The width a browser gives a number field of its own.
+			wrapperClass: 'w-[250px] shrink-0',
+			inputAttrs: { 'aria-label': title },
+			onInput: (value) => {
+				const next = whole(value)
+				return next === undefined || next < 1 || next > 65535
+					? SettingsMessage.Done()
+					: setClient(client, { gameResolution: { ...size, [key]: next } })
+			},
+		})
 	return h.div.class('flex flex-col gap-6').children(
-		toggleRow(h, {
-			id: 'fullscreen',
-			title: intl.formatMessage(windowMessages.fullscreen),
-			description: intl.formatMessage(windowMessages.fullscreenDescription),
-			value: client.forceFullscreen,
-			onInput: (forceFullscreen) => setClient(client, { forceFullscreen }),
-		}),
-		sizeRow(
-			'width',
-			intl.formatMessage(windowMessages.width),
-			intl.formatMessage(windowMessages.widthDescription),
-			intl.formatMessage(windowMessages.widthPlaceholder),
+		row(
+			intl.formatMessage(m.fullscreen),
+			intl.formatMessage(m.fullscreenDescription),
+			Toggle(h, {
+				id: 'fullscreen',
+				label: intl.formatMessage(m.fullscreen),
+				value: client.forceFullscreen,
+				onInput: (forceFullscreen) => setClient(client, { forceFullscreen }),
+			}),
 		),
-		sizeRow(
-			'height',
-			intl.formatMessage(windowMessages.height),
-			intl.formatMessage(windowMessages.heightDescription),
-			intl.formatMessage(windowMessages.heightPlaceholder),
+		row(
+			intl.formatMessage(m.width),
+			intl.formatMessage(m.widthDescription),
+			sizeInput('width', intl.formatMessage(m.width), intl.formatMessage(m.widthPlaceholder)),
+		),
+		row(
+			intl.formatMessage(m.height),
+			intl.formatMessage(m.heightDescription),
+			sizeInput('height', intl.formatMessage(m.height), intl.formatMessage(m.heightPlaceholder)),
 		),
 	)
 }
@@ -365,7 +391,7 @@ export const LaunchHooksTab = (h: Html.H<SettingsMessage>, { intl, shared }: Sys
 		placeholder: string,
 		description: string,
 	) =>
-		fieldRow(h, {
+		SettingsFieldRow(h, {
 			title,
 			description,
 			control: Input(h, {
@@ -386,16 +412,6 @@ export const LaunchHooksTab = (h: Html.H<SettingsMessage>, { intl, shared }: Sys
 	return h.div
 		.class('flex flex-col gap-6')
 		.children(
-			h.div.children(
-				h.p.class('m-0 text-secondary').children(intl.formatMessage(m.variables)),
-				h.ul
-					.class('m-0 mt-2 flex flex-col gap-1 pl-5 text-secondary')
-					.children(
-						[m.instName, m.instId, m.instDir, m.instMcDir, m.instJava, m.instJavaArgs].map(
-							(message) => h.li.key(message.id).children(intl.formatMessage(message)),
-						),
-					),
-			),
 			hookRow(
 				'preLaunch',
 				intl.formatMessage(m.preLaunch),
@@ -414,6 +430,18 @@ export const LaunchHooksTab = (h: Html.H<SettingsMessage>, { intl, shared }: Sys
 				intl.formatMessage(m.postExitPlaceholder),
 				intl.formatMessage(m.postExitDescription),
 			),
+			h.div
+				.class('m-0 leading-tight')
+				.children(
+					intl.formatMessage(m.variables),
+					h.ul
+						.class('my-4 pl-10')
+						.children(
+							[m.instName, m.instId, m.instDir, m.instMcDir, m.instJava, m.instJavaArgs].map(
+								(message) => h.li.key(message.id).children(intl.formatMessage(message)),
+							),
+						),
+				),
 		)
 }
 
@@ -437,6 +465,14 @@ const resourceMessages = defineMessages({
 	moveNow: {
 		id: 'app.settings.resource-management.app-directory.move-now',
 		defaultMessage: 'Move and restart now',
+	},
+	openInFinder: {
+		id: 'app.settings.resource-management.app-directory.open-in-finder',
+		defaultMessage: 'Open in Finder',
+	},
+	openInExplorer: {
+		id: 'app.settings.resource-management.app-directory.open-in-explorer',
+		defaultMessage: 'Open in File Explorer',
 	},
 	openFolder: {
 		id: 'app.settings.resource-management.app-directory.open-folder',
@@ -472,7 +508,7 @@ const resourceMessages = defineMessages({
 
 export const ResourcesTab = (
 	h: Html.H<SettingsMessage>,
-	{ intl, client }: SystemContext,
+	{ intl, client, sliding, platform }: SystemContext,
 	directory: AppDirectory | undefined,
 ) => {
 	const m = resourceMessages
@@ -480,83 +516,100 @@ export const ResourcesTab = (
 		key: 'maxConcurrentDownloads' | 'maxConcurrentWrites',
 		title: string,
 		description: string,
+		max: number,
+		first: boolean,
 	) =>
-		fieldRow(h, {
-			title,
-			description,
-			control: Input(h, {
-				id: key,
-				type: 'number',
+		h.div.class('flex flex-col gap-2.5').children(
+			h.h2.class('m-0 text-lg font-semibold text-contrast', first && 'mt-4').children(title),
+			Slider(h, {
+				value: sliding[key] ?? client[key],
 				min: 1,
-				max: 100,
-				value: client[key],
-				wrapperClass: 'w-40',
-				inputAttrs: { 'aria-label': title },
-				onInput: (value) => {
-					const next = whole(value)
-					return next === undefined || next < 1 || next > 100
-						? SettingsMessage.Done()
-						: setClient(client, { [key]: next })
-				},
+				max,
+				label: title,
+				onInput: (value) => SettingsMessage.Slid({ field: key, value }),
+				onChange: (value) => SettingsMessage.Rested({ field: key, value }),
 			}),
-		})
-	return h.div.children(
-		section(h, { first: true, children: ContentStorage(h, {}) }),
-		section(h, {
-			children: fieldRow(h, {
-				title: intl.formatMessage(m.appDirectory),
-				description: intl.formatMessage(m.appDirectoryDescription),
-				control: [
-					h.code
-						.class('block w-full truncate rounded-xl bg-button-bg px-4 py-2.5 text-sm text-primary')
-						.attr('title', directory?.current)
-						.children(directory?.current ?? ''),
-					directory?.movingTo != null &&
-						Admonition(h, {
-							type: 'warning',
-							body: intl.formatMessage(m.pending, { path: directory.movingTo }),
-							actions: [
-								h.div
-									.class('flex flex-wrap gap-2')
-									.children(
-										Button(h, { type: 'outlined' })
-											.on('click', SettingsMessage.ClickedCancelMove())
-											.children(XIcon(h), intl.formatMessage(m.cancelMove)),
-										Button(h, { type: 'colored', color: 'red' })
-											.on('click', SettingsMessage.ClickedRestartToMove())
-											.children(RefreshCwIcon(h), intl.formatMessage(m.moveNow)),
-									),
-							],
-						}),
-					h.div.class('flex flex-wrap gap-2').children(
-						Button(h)
-							.on('click', SettingsMessage.ClickedOpenFolder({ folder: 'data' }))
-							.children(FolderOpenIcon(h), intl.formatMessage(m.openFolder)),
-						Button(h)
-							.on('click', SettingsMessage.ClickedChangeDirectory())
-							.children(FolderIcon(h), intl.formatMessage(m.change)),
-						client.customDir !== null &&
-							Button(h, { type: 'quiet' })
-								.on('click', SettingsMessage.ClickedDefaultDirectory())
-								.children(intl.formatMessage(m.changeToDefault)),
+			h.p.class('m-0 leading-tight text-secondary').children(description),
+		)
+	const openLabel =
+		platform === 'windows' ? m.openInExplorer : platform === 'macos' ? m.openInFinder : m.openFolder
+	return h.div.class('flex flex-col gap-6').children(
+		ContentStorage(h, {}),
+		h.section
+			.attr('aria-labelledby', 'app-directory-title')
+			.class('flex flex-col gap-2.5')
+			.children(
+				h.div
+					.class('flex flex-col gap-1')
+					.children(
+						h.h2
+							.id('app-directory-title')
+							.class('m-0 text-lg font-semibold text-contrast')
+							.children(intl.formatMessage(m.appDirectory)),
+						h.p.class('m-0 text-secondary').children(intl.formatMessage(m.appDirectoryDescription)),
 					),
-				],
-			}),
-		}),
-		section(h, {
-			children: [
-				countRow(
-					'maxConcurrentDownloads',
-					intl.formatMessage(m.downloads),
-					intl.formatMessage(m.downloadsDescription),
-				),
-				countRow(
-					'maxConcurrentWrites',
-					intl.formatMessage(m.writes),
-					intl.formatMessage(m.writesDescription),
-				),
-			],
-		}),
+				h.div
+					.class(
+						'flex flex-col gap-3 rounded-2xl border border-solid border-surface-5 bg-surface-3 p-4',
+					)
+					.children(
+						directory !== undefined &&
+							Button(h, { size: 'lg' })
+								.class('w-full !justify-between text-left')
+								.on('click', SettingsMessage.ClickedCopyDirectory({ path: directory.current }))
+								.children(
+									h.span
+										.class('min-w-0 truncate text-base font-semibold text-primary')
+										.children(directory.current),
+									ClipboardCopyIcon(h)
+										.class('size-5 shrink-0 text-secondary')
+										.attr('aria-hidden', 'true'),
+								),
+						directory?.movingTo != null &&
+							Admonition(h, {
+								type: 'warning',
+								body: intl.formatMessage(m.pending, { path: directory.movingTo }),
+								actions: [
+									h.div
+										.class('flex flex-wrap gap-2')
+										.children(
+											Button(h, { type: 'outlined' })
+												.on('click', SettingsMessage.ClickedCancelMove())
+												.children(XIcon(h), intl.formatMessage(m.cancelMove)),
+											Button(h, { type: 'colored', color: 'red' })
+												.on('click', SettingsMessage.ClickedRestartToMove())
+												.children(RefreshCwIcon(h), intl.formatMessage(m.moveNow)),
+										),
+								],
+							}),
+						h.div.class('flex flex-wrap gap-2').children(
+							Button(h, { disabled: directory === undefined })
+								.on('click', SettingsMessage.ClickedOpenFolder({ folder: 'data' }))
+								.children(FolderOpenIcon(h), intl.formatMessage(openLabel)),
+							Button(h)
+								.on('click', SettingsMessage.ClickedChangeDirectory())
+								.children(FolderSearchIcon(h), intl.formatMessage(m.change)),
+							client.customDir !== null &&
+								Button(h, { type: 'quiet' })
+									.on('click', SettingsMessage.ClickedDefaultDirectory())
+									.children(intl.formatMessage(m.changeToDefault)),
+						),
+					),
+			),
+		countRow(
+			'maxConcurrentDownloads',
+			intl.formatMessage(m.downloads),
+			intl.formatMessage(m.downloadsDescription),
+			10,
+			true,
+		),
+		countRow(
+			'maxConcurrentWrites',
+			intl.formatMessage(m.writes),
+			intl.formatMessage(m.writesDescription),
+			50,
+			false,
+		),
 	)
 }
 
@@ -605,24 +658,27 @@ export const TroubleshootingTab = (
 ) => {
 	const m = troubleshootingMessages
 	return h.div.class('flex flex-col gap-6').children(
-		fieldRow(h, {
+		SettingsFieldRow(h, {
 			title: intl.formatMessage(m.backups),
 			description: intl.formatMessage(m.backupsDescription),
+			muted: true,
 			control: Button(h)
 				.class('w-fit')
 				.on('click', SettingsMessage.ClickedOpenFolder({ folder: 'databaseBackups' }))
 				.children(FolderOpenIcon(h), intl.formatMessage(m.openBackups)),
 		}),
-		fieldRow(h, {
+		SettingsFieldRow(h, {
 			title: intl.formatMessage(m.debugInfo),
 			description: intl.formatMessage(m.debugInfoDescription),
+			muted: true,
 			control: Button(h, { loading: exporting })
 				.class('w-fit')
 				.on('click', SettingsMessage.ClickedExportDebugInfo())
 				.children(DownloadIcon(h), intl.formatMessage(m.exportDebugInfo)),
 		}),
-		toggleRow(h, {
+		SettingsToggleRow(h, {
 			id: 'always-show-copy-details',
+			heading: 'h2',
 			title: intl.formatMessage(m.copyDetails),
 			description: intl.formatMessage(m.copyDetailsDescription),
 			value: client.alwaysShowCopyDetails,

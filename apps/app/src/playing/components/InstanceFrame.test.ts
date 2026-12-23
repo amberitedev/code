@@ -10,7 +10,7 @@ import { it } from '@effect/vitest'
 import { englishIntl } from '../../i18n.ts'
 import { DismissCrash } from '../commands.ts'
 import { instance } from '../testInstance.ts'
-import { InstanceFrameNoDeps } from './InstanceFrame.ts'
+import { GoHome, InstanceFrameNoDeps } from './InstanceFrame.ts'
 
 const crash = { instanceId: 'Survival', instanceName: 'Survival', at: DateTime.makeUnsafe(0) }
 
@@ -29,7 +29,6 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceFrameNoDeps>) => vo
 					.loaded('processes', [])
 					.loaded('launching', [])
 					.loaded('hidden', [])
-					.loaded('groups', { groups: [], memberships: {} })
 					.expectMount(TrackRows({})),
 			),
 	)
@@ -54,5 +53,29 @@ it.effect('says nothing of a crash of another instance', () =>
 			.loaded('crashes', [{ ...crash, instanceId: 'Creative' }])
 			.expect(Locator.text('Minecraft crashed'))
 			.toBeAbsent(),
+	),
+)
+
+// A new instance opens before the list has it, so only a listed instance going away is a delete.
+it.effect('waits for a new instance to be listed, and goes home once it is deleted', () =>
+	Effect.map(
+		HtmlScene.make(InstanceFrameNoDeps, {
+			instanceId: 'Survival',
+			tab: 'content',
+			path: '/instance/Survival',
+		}),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('processes', [])
+				.loaded('launching', [])
+				.loaded('hidden', [])
+				.loaded('crashes', [])
+				.loaded('instances', [])
+				.loaded('instances', [instance('Survival')])
+				.expectMount(TrackRows({}))
+				.loaded('instances', [])
+				.expectExact(GoHome)
+				.resolve(GoHome, Component.noop),
 	),
 )

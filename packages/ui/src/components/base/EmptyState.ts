@@ -50,10 +50,10 @@ export const EmptyState = <M, R = never>(
 		actions,
 	}: {
 		readonly type?: EmptyStateType
-		readonly illustration?: Slot<M, R>
-		readonly heading?: Slot<M, R>
-		readonly description?: Slot<M, R>
-		readonly actions?: View.Children<M, R>
+		readonly illustration?: Slot<M, R> | undefined
+		readonly heading?: Slot<M, R> | undefined
+		readonly description?: Slot<M, R> | undefined
+		readonly actions?: View.Children<M, R> | undefined
 	},
 ) =>
 	h.div

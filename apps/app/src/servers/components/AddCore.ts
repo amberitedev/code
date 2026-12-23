@@ -27,6 +27,8 @@ const Message = UiSchema.TaggedEnum({
 export const AddCoreEvents = UiSchema.TaggedEnum({
 	/** It closed, added or not. The parent sets `open` false. */
 	Hide: {},
+	/** A Core was added, sent just before `Hide`. */
+	Added: {},
 })
 
 /** The words for a refused code, by the backend's error. */
@@ -126,7 +128,8 @@ export const AddCore = Html.component({
 				$.model.found === null
 					? $.model
 					: $.evolve({ error: '' }).run(ApproveCode.make({ code: $.model.found.code })),
-			Approved: ($) => $.evolve({ code: '', found: null }).emit(AddCoreEvents.Hide()),
+			Approved: ($) =>
+				$.evolve({ code: '', found: null }).emit(AddCoreEvents.Added()).emit(AddCoreEvents.Hide()),
 			Failed: ($, { message }) => $.evolve({ error: message }),
 			Hid: ($) => $.evolve({ code: '', found: null, error: '' }).emit(AddCoreEvents.Hide()),
 		},
