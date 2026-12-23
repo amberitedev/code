@@ -238,14 +238,17 @@ async fn take_turn<K: Kind>(
     if let Some(first) = steps.step(begin).await? {
         return Ok(Some(first));
     }
-    // Registered first, so it runs once every other cleanup has.
+    // Registered first, so it runs once every other cleanup has. One that died left changes for the
+    // next cancel to undo, so the run keeps the instance.
     let (undo, id) = (Arc::clone(engine), owner.clone());
     workflow
         .with_compensation(
             ready(Ok::<_, InstallFailed>(())),
-            |(), _| async move {
-                cleanup("end a cancelled install", || backup::end(&undo, &id))
-                    .await;
+            |(), cause| async move {
+                if !cause.has_dies() {
+                    let end = || backup::end(&undo, &id);
+                    cleanup("end a cancelled install", end).await;
+                }
             },
         )
         .await?;

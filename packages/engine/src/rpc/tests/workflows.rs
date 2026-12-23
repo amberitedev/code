@@ -1135,6 +1135,48 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
     );
 }
 
+/// Another install would start over an instance that is half put back.
+#[tokio::test]
+async fn a_cancel_that_could_not_restore_keeps_the_instance_for_another_cancel()
+{
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-stuck").await;
+    stub::installs(over.id, [Install::Fail]);
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(over.install.clone()))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    over.half_install();
+    let backups = engine.directories.install_backups_dir();
+    let mark = backups.join(format!("{execution_id}.begun"));
+    let files = backups.join(&execution_id).join("instance");
+    let away = dir.path().join("away");
+    std::fs::rename(&files, &away).unwrap();
+    let cancel = || CancelWorkflow {
+        execution_id: execution_id.clone(),
+    };
+
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, |rows| {
+        failed_with(rows, &execution_id).is_some_and(|error| {
+            error.cause.0.to_string().contains("from its backup")
+        })
+    })
+    .await;
+    assert!(mark.exists());
+
+    std::fs::rename(&away, &files).unwrap();
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    over.as_it_was();
+    assert!(!mark.exists());
+}
+
 /// Cancelling or retrying the failed run puts its backup back, over whatever another run did.
 #[tokio::test]
 async fn no_install_starts_over_one_that_failed_and_waits() {

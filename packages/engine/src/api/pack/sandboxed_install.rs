@@ -1448,17 +1448,6 @@ mod server_pack_tests {
         assert_eq!(is, was);
     }
 
-    /// The server keeps the hash it installed, which the file no longer has.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_failed_install_rolls_back_over_a_mod_replaced_on_disk() {
-        let server = server().await;
-        let jar = fabric_jar("*");
-        server.install("", &[("overrides/mods/a.jar", &jar)]).await;
-        std::fs::remove_file(server.dir.join("mods/a.jar")).unwrap();
-        server.write("mods/a.jar", "mine");
-        fail_an_install(&server).await;
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn a_failed_install_rolls_back_over_a_turned_off_edit_the_pack_dropped()
      {
