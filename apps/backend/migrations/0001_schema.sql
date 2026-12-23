@@ -13,7 +13,8 @@ CREATE TABLE users (
 CREATE TABLE minecraft_accounts (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL COLLATE NOCASE, named TEXT NOT NULL
+  name TEXT NOT NULL COLLATE NOCASE, named TEXT NOT NULL,
+  UNIQUE(id, user_id)
 );
 CREATE INDEX minecraft_accounts_user ON minecraft_accounts(user_id);
 CREATE INDEX minecraft_accounts_name ON minecraft_accounts(name, named);
@@ -23,7 +24,8 @@ CREATE TABLE sessions (
   created TEXT NOT NULL, last_login TEXT NOT NULL, expires TEXT NOT NULL,
   refresh_expires TEXT NOT NULL, user_agent TEXT NOT NULL, ip TEXT NOT NULL,
   -- The Minecraft account it signed in with. Unlinking that one ends it.
-  minecraft_id TEXT REFERENCES minecraft_accounts(id) ON DELETE CASCADE
+  minecraft_id TEXT,
+  FOREIGN KEY(minecraft_id, user_id) REFERENCES minecraft_accounts(id, user_id) ON DELETE CASCADE
 );
 CREATE INDEX sessions_user ON sessions(user_id);
 CREATE INDEX sessions_minecraft ON sessions(minecraft_id);

@@ -4,13 +4,14 @@ use crate::presence::Presence;
 use crate::state::Desktop;
 use async_tungstenite::WebSocketSender;
 use async_tungstenite::tokio::{ConnectStream, connect_async};
-use async_tungstenite::tungstenite::Message;
 use async_tungstenite::tungstenite::client::IntoClientRequest;
+use async_tungstenite::tungstenite::{self, Message};
 use bytes::Bytes;
 use chrono::Utc;
 use engine::Sessions;
 
 use futures::{SinkExt, StreamExt};
+use reqwest::StatusCode;
 use reqwest::header::HeaderValue;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -226,6 +227,22 @@ impl FriendsSocket {
                     });
                 }
                 Err(e) => {
+                    // The session ended somewhere else, such as by unlinking the Minecraft
+                    // account it signed in with.
+                    let refused = matches!(
+                        &e,
+                        tungstenite::Error::Http(answer)
+                            if answer.status() == StatusCode::UNAUTHORIZED
+                    );
+                    if refused
+                        && credentials
+                            .renew(state.pool(), sessions)
+                            .await?
+                            .is_none()
+                    {
+                        self.social.forget();
+                        return Ok(());
+                    }
                     tracing::error!(
                         "Error connecting to friends socket: {e:?}"
                     );

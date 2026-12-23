@@ -208,7 +208,16 @@ pub fn handlers(
                     let desktop = host.ready().await.map_err(never)?;
                     let account =
                         microsoft_sign_in(&desktop, &host.app).await?;
-                    let created = desktop.sessions.backend().is_none()
+                    // Someone who signed out may be adding this one to an account they have, and
+                    // a new account of its own would keep it from being linked.
+                    let first = ModrinthCredentials::get_all(
+                        desktop.db(),
+                        &desktop.sessions,
+                    )
+                    .await
+                    .map_err(die_as)?
+                    .is_empty();
+                    let created = first
                         && amberite::sign_in(
                             &desktop,
                             &host.presence,
