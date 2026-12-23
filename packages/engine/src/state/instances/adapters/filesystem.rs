@@ -108,7 +108,7 @@ pub(crate) fn server_addon_type(relative_path: &str) -> Option<ProjectType> {
     }
 }
 
-fn is_scannable_project_file(
+pub(crate) fn is_scannable_project_file(
     project_type: ProjectType,
     file_name: &str,
 ) -> bool {

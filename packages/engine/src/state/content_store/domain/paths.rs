@@ -1,5 +1,7 @@
 use crate::ErrorKind;
-use crate::state::instances::adapters::filesystem::server_addon_type;
+use crate::state::instances::adapters::filesystem::{
+    is_scannable_project_file, server_addon_type,
+};
 use anyhow::{Context, bail};
 use itertools::Itertools;
 use std::path::{Component, Path, PathBuf};
@@ -79,7 +81,8 @@ pub(crate) fn is_managed_content_path(path: &str) -> bool {
 pub(crate) fn is_content_path(path: &str) -> bool {
     is_managed_content_path(path)
         || (validate_relative(path).is_ok()
-            && server_addon_type(path).is_some())
+            && server_addon_type(path)
+                .is_some_and(|kind| is_scannable_project_file(kind, path)))
 }
 
 pub(crate) fn relative_link(source: &Path, parent: &Path) -> PathBuf {
@@ -115,5 +118,28 @@ pub fn file_path_on_disk(relative_path: &str, enabled: bool) -> String {
         canonical.to_string()
     } else {
         format!("{canonical}.disabled")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_content_path;
+
+    #[test]
+    fn only_content_files_can_be_changed_as_content() {
+        for path in [
+            "mods/a.jar",
+            "plugins/a.jar.disabled",
+            "world/datapacks/a.zip",
+        ] {
+            assert!(is_content_path(path), "{path}");
+        }
+        for path in [
+            "plugins/config.yml",
+            "world/datapacks/notes.txt",
+            "../plugins/a.jar",
+        ] {
+            assert!(!is_content_path(path), "{path}");
+        }
     }
 }
