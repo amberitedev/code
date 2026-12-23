@@ -1,5 +1,6 @@
 import type { Server } from '@amberite/contracts/core'
 import { InstallFailed, type WorkflowRun } from '@amberite/contracts/engine'
+import { TrackRows } from '@amberite/ui/components/base/page-header/metadata/index'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
@@ -73,6 +74,7 @@ it.effect('starts a stopped server, and offers Stop once it runs', () =>
 	scene('overview', (s) =>
 		s
 			.loaded('servers', core, [server()])
+			.expectMount(TrackRows({}))
 			.expect(button('Stop'))
 			.toBeAbsent()
 			.click(button('Start'))
@@ -90,6 +92,7 @@ it.effect('holds power changes while its Core is not reached', () =>
 	scene('overview', (s) =>
 		s
 			.loaded('servers', core, [server()])
+			.expectMount(TrackRows({}))
 			.loaded('reachable', core, 'offline')
 			.expect(Locator.text('Core not reachable', { exact: false }))
 			.toExist()
@@ -134,6 +137,7 @@ it.effect('pushes the instance a server follows, then has the server apply it', 
 	scene('overview', (s) =>
 		s
 			.loaded('servers', core, [linked(null)])
+			.expectMount(TrackRows({}))
 			.click(button('Push update'))
 			.childEmit(PublishModal, 'push', { _tag: 'Closed', pushed: 'share' })
 			.expectExact(follow(true))
@@ -146,6 +150,7 @@ it.effect('asks before pushing to a server with players on, then applies on its 
 	scene('overview', (s) =>
 		s
 			.loaded('servers', core, [linked(['alice'])])
+			.expectMount(TrackRows({}))
 			.click(button('Push update'))
 			.click(button('Apply on next stop'))
 			.childEmit(PublishModal, 'push', { _tag: 'Closed', pushed: 'share' })
@@ -159,6 +164,7 @@ it.effect('sends nothing when the push is cancelled at either step', () =>
 	scene('overview', (s) =>
 		s
 			.loaded('servers', core, [linked(['alice'])])
+			.expectMount(TrackRows({}))
 			.click(button('Push update'))
 			.click(button('Cancel'))
 			.expect(button('Restart now'))
@@ -201,6 +207,7 @@ it.effect('shows why an install failed, and cancels it', () =>
 	scene('overview', (s) =>
 		s
 			.loaded('servers', core, [server({ installing: true })])
+			.expectMount(TrackRows({}))
 			.loaded('installs', target, [failedInstall])
 			.expect(Locator.text('The install stopped at its downloading content step.'))
 			.toExist()
@@ -214,6 +221,7 @@ it.effect('the Play tab shows who is on, and checks the server from the internet
 	scene('play', (s) =>
 		s
 			.loaded('servers', core, [server({ power: 'running', players: ['alice', 'bob'] })])
+			.expectMount(TrackRows({}))
 			.expect(HtmlLocator.role('list'))
 			.toHaveText('alicebob')
 			.click(button('Check now'))

@@ -1,18 +1,31 @@
 import type { Server } from '@amberite/contracts/core'
 import { reachOf } from '@amberite/client-runtime/instanceList'
 import { Cores } from '@amberite/client-runtime/core'
+import { GetProject } from '@amberite/client-runtime/queries/modrinth'
 import { CoreReachable, CoreServers, ServerInstalls } from '@amberite/client-runtime/servers'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
+import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { SplitButton } from '@amberite/ui/components/base/buttons/SplitButton'
 import { CopyCode } from '@amberite/ui/components/base/CopyCode'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { PageHeader } from '@amberite/ui/components/base/page-header/index'
+import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/metadata/index'
+import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
+import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { InlineEditableText } from '@amberite/ui/components/base/InlineEditableText'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
 import { ServerStatCard } from '@amberite/ui/components/servers/ServerStatCard'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import CpuIcon from '@modrinth/assets/icons/cpu.svg?view'
+import LinkIcon from '@modrinth/assets/icons/link.svg?view'
 import MemoryIcon from '@modrinth/assets/icons/memory-stick.svg?view'
+import PlayIcon from '@modrinth/assets/icons/play.svg?view'
+import SlashIcon from '@modrinth/assets/icons/slash.svg?view'
+import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
+import TimerIcon from '@modrinth/assets/icons/timer.svg?view'
+import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import * as Effect from 'effect/Effect'
@@ -33,6 +46,8 @@ import { answer, isUp, joinAddress, powerLabel, powerTone, runs } from '../serve
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
 import { Console } from './Console.ts'
+import { ServerIcon } from './ServerIcon.ts'
+import { Uptime } from './Uptime.ts'
 
 export const ServerTab = Schema.Literals([
 	'overview',
@@ -58,6 +73,9 @@ const Message = UiSchema.TaggedEnum({
 		coreId: Schema.String,
 		action: Schema.Literals(['start', 'stop', 'restart', 'kill']),
 	},
+	ToggledPowerMenu: { open: Schema.Boolean },
+	ClickedCopyAddress: { address: Schema.String },
+	CopiedAddress: {},
 	ChangedPower: {},
 	FailedPower: { message: Schema.String },
 	Renamed: { coreId: Schema.String, name: Schema.String },
@@ -198,6 +216,15 @@ export class CheckServerReach extends Command.Service<CheckServerReach>()('serve
 	)
 }
 
+const CopyAddress = Command.make(
+	'servers/CopyAddress',
+	{ args: { address: Schema.String } },
+	({ address }) =>
+		Effect.promise(() => navigator.clipboard.writeText(address)).pipe(
+			Effect.as(Message.CopiedAddress()),
+		),
+)
+
 const tabs = (id: string) => {
 	const params = { params: { id } }
 	return [
@@ -223,6 +250,9 @@ const memory = (server: Server) =>
 		? `${(server.memoryMb / 1024).toFixed(1)} GB`
 		: `${(server.memoryUsedMb / 1024).toFixed(1)} / ${(server.memoryMb / 1024).toFixed(1)} GB`
 
+const CARD =
+	'flex flex-col gap-2 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow'
+
 /** The Play tab: where players join, and who is on. */
 const play = (
 	h: Html.H<typeof Message.Type>,
@@ -234,7 +264,7 @@ const play = (
 	const report = server.reachability
 	return h.div.class('flex flex-col gap-4').children(
 		h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Play'),
-		h.div.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-4').children(
+		h.div.class(CARD).children(
 			h.span.class('font-semibold text-contrast').children('Server address'),
 			address === null
 				? h.span
@@ -263,7 +293,7 @@ const play = (
 				),
 		),
 		h.div
-			.class('flex flex-col gap-2 rounded-2xl bg-bg-raised p-4')
+			.class(CARD)
 			.children(
 				h.span.class('font-semibold text-contrast').children('Online now'),
 				server.players === null || server.players.length === 0
@@ -273,6 +303,25 @@ const play = (
 							.children(server.players.map((player) => h.li.key(player).children(player))),
 			),
 	)
+}
+
+type Feeds = ReadonlyArray<{
+	readonly args: { readonly coreId: string }
+	readonly result: AsyncResult.AsyncResult<ReadonlyArray<Server>, unknown>
+}>
+
+/** The server and its Core, as that Core last said, even while it is out of reach. */
+const findServer = (feeds: Feeds, serverId: string) => {
+	for (const { args, result } of feeds) {
+		const servers = AsyncResult.isSuccess(result)
+			? result.value
+			: AsyncResult.isFailure(result)
+				? (Option.getOrUndefined(result.previousSuccess)?.value ?? [])
+				: []
+		const server = servers.find((each) => each.serverId === serverId)
+		if (server) return { coreId: args.coreId, server, told: AsyncResult.isSuccess(result) }
+	}
+	return null
 }
 
 /**
@@ -294,6 +343,7 @@ export const ServerManage = Html.component({
 		asking: Schema.NullOr(Schema.Number),
 		/** Whether the server restarts to apply, while the push is open. */
 		pushing: Schema.NullOr(Schema.Struct({ restart: Schema.Boolean })),
+		powerMenuOpen: Schema.Boolean,
 	}),
 	message: Message,
 	queries: {
@@ -311,10 +361,17 @@ export const ServerManage = Html.component({
 			args: ({ props }) =>
 				props.cores.map((core) => ({ coreId: core.id, serverId: props.serverId })),
 		},
+		project: {
+			query: GetProject,
+			args: ({ props, queries }) => {
+				const upstream = findServer(queries.servers, props.serverId)?.server.upstream
+				return upstream ? { id: upstream.projectId } : undefined
+			},
+		},
 	},
 })
 	.make({
-		init: () => ({ asking: null, pushing: null }),
+		init: () => ({ asking: null, pushing: null, powerMenuOpen: false }),
 		update: {
 			ClickedPush: ($, { players }) =>
 				players > 0 ? $.evolve({ asking: players }) : $.evolve({ pushing: { restart: true } }),
@@ -343,6 +400,19 @@ export const ServerManage = Html.component({
 			ClickedPower: ($, { coreId, action }) =>
 				$.run(SetServerPower.make({ coreId, serverId: $.props.serverId, action })),
 			ChangedPower: ($) => $.model,
+			ToggledPowerMenu: ($, { open }) => $.evolve({ powerMenuOpen: open }),
+			ClickedCopyAddress: ($, { address }) => $.run(CopyAddress.make({ address })),
+			CopiedAddress: ($) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: 'Server address copied',
+							text: "Your server's address has been copied to your clipboard.",
+							type: 'success',
+						},
+					}),
+				),
 			ClickedCheckReach: ($, { coreId }) =>
 				$.run(CheckServerReach.make({ coreId, serverId: $.props.serverId })),
 			CheckedReach: ($) => $.model,
@@ -413,38 +483,17 @@ export const ServerManage = Html.component({
 				),
 		},
 		view: (h, model) => {
-			let found: {
-				readonly coreId: string
-				readonly server: Server
-				readonly live: boolean
-			} | null = null
-			let waiting = false
-			for (const { args, result } of h.queries.servers) {
-				if (AsyncResult.isInitial(result)) waiting = true
-				const servers = AsyncResult.isSuccess(result)
-					? result.value
-					: AsyncResult.isFailure(result)
-						? (Option.getOrUndefined(result.previousSuccess)?.value ?? [])
-						: []
-				const server = servers.find((each) => each.serverId === h.props.serverId)
-				if (server)
-					found = {
-						coreId: args.coreId,
-						server,
-						live:
-							AsyncResult.isSuccess(result) &&
-							reachOf(h.queries.reachable, args.coreId) === 'online',
-					}
-			}
+			const found = findServer(h.queries.servers, h.props.serverId)
 			if (found === null)
-				return waiting
+				return h.queries.servers.some(({ result }) => AsyncResult.isInitial(result))
 					? h.div()
 					: EmptyState(h, {
 							type: 'no-search-result',
 							heading: 'Server not found',
 							description: 'It may have been deleted, or its Core is not one of yours.',
 						})
-			const { coreId, server, live } = found
+			const { coreId, server, told } = found
+			const live = told && reachOf(h.queries.reachable, coreId) === 'online'
 			const installs = h.queries.installs.flatMap(({ args, result }) =>
 				args.coreId === coreId && AsyncResult.isSuccess(result) ? result.value : [],
 			)
@@ -456,57 +505,147 @@ export const ServerManage = Html.component({
 				coreId,
 				name: h.props.cores.find((core) => core.id === coreId)?.name ?? '',
 			}
+			const address = joinAddress(server)
+			const project = AsyncResult.isSuccess(h.queries.project) ? h.queries.project.value : null
+			const stopping = server.power === 'stopping'
+			const stop = { type: 'colored', color: 'red', size: 'xl' } as const
 			return h.div.class('flex flex-col gap-4 p-6').children(
-				h.div.class('flex items-center gap-4').children(
-					h.div.class('flex min-w-0 grow flex-col gap-1').children(
-						h.h1.class('m-0 min-w-0 text-2xl font-extrabold text-contrast').children(
-							InlineEditableText(h, {
-								key: `name-${server.serverId}`,
-								props: {
-									value: server.name,
-									maxLength: 64,
-									activationMode: 'icon',
-									editLabel: 'Rename',
-								},
-								onEmit: {
-									Input: () => undefined,
-									Change: ({ value }) => Message.Renamed({ coreId, name: value }),
-									Invalid: () => undefined,
-									Editing: () => undefined,
-								},
+				PageHeader(h, {
+					title: server.name,
+					divider: false,
+					bottomPadding: false,
+					rowClass: 'md:items-center',
+					leading: [
+						ServerIcon(h, {
+							key: 'icon',
+							props: {
+								coreId,
+								coreName: where.name,
+								serverId: server.serverId,
+								icon: server.icon,
+							},
+						}),
+					],
+					titleSlot: [
+						InlineEditableText(h, {
+							key: `name-${server.serverId}`,
+							props: {
+								value: server.name,
+								maxLength: 64,
+								activationMode: 'icon',
+								editLabel: 'Rename',
+							},
+							onEmit: {
+								Input: () => undefined,
+								Change: ({ value }) => Message.Renamed({ coreId, name: value }),
+								Invalid: () => undefined,
+								Editing: () => undefined,
+							},
+						}),
+					],
+					metadata: [
+						PageHeaderMetadata(h).children(
+							PageHeaderMetadataItem(h, {
+								key: 'power',
+								children: [
+									h.span
+										.class('font-semibold', powerTone(server))
+										.children(
+											live ? powerLabel(server) : `${powerLabel(server)}, Core not reachable`,
+										),
+								],
 							}),
+							runs(server) !== null &&
+								PageHeaderMetadataItem(h, {
+									key: 'runs',
+									icon: getLoaderIcon(server.loader ?? 'vanilla'),
+									children: [runs(server)],
+								}),
+							address !== null &&
+								PageHeaderMetadataItem(h, {
+									key: 'address',
+									icon: LinkIcon,
+									tooltip: 'Copy server address',
+									action: Message.ClickedCopyAddress({ address }),
+									children: [address],
+								}),
+							server.power === 'running' &&
+								server.runningSince !== null &&
+								PageHeaderMetadataItem(h, {
+									key: 'uptime',
+									icon: TimerIcon,
+									class: 'tabular-nums',
+									children: [
+										Uptime(h, {
+											key: 'uptime',
+											props: { since: server.runningSince.epochMilliseconds },
+										}),
+									],
+								}),
+							project !== null &&
+								PageHeaderMetadataItem(h, {
+									key: 'project',
+									to: AppRoute.Description.href({
+										params: { id: project.id },
+										search: { i: server.serverId, core: coreId },
+									}),
+									class: '!text-primary',
+									children: [
+										'Linked to',
+										Avatar(h, {
+											key: 'project',
+											props: { src: project.iconUrl ?? null, alt: project.title, size: '24px' },
+										}),
+										project.title,
+									],
+								}),
 						),
-						h.span
-							.class('text-sm text-secondary')
-							.children(
-								h.span.class(`font-semibold ${powerTone(server)}`).children(powerLabel(server)),
-								runs(server) && ` · ${runs(server)}`,
-								!live && ' · Core not reachable',
-							),
-					),
-					h.div.class('flex shrink-0 gap-2').children(
-						server.linkedInstance !== null &&
-							Button(h, { disabled: !live })
-								.on('click', Message.ClickedPush({ players: server.players?.length ?? 0 }))
-								.children(UploadIcon(h), 'Push update'),
-						up
-							? h.div.class('flex gap-2').children(
-									Button(h, { disabled: busy })
-										.on('click', Message.ClickedPower({ coreId, action: 'restart' }))
-										.children('Restart'),
-									Button(h, { type: 'colored', color: 'red', disabled: busy })
-										.on('click', Message.ClickedPower({ coreId, action: 'stop' }))
-										.children('Stop'),
-								)
-							: Button(h, {
-									type: 'colored',
-									color: 'brand',
-									disabled: busy || server.needsSetup,
-								})
-									.on('click', Message.ClickedPower({ coreId, action: 'start' }))
-									.children('Start'),
-					),
-				),
+					],
+					actions: [
+						h.div.class('flex shrink-0 flex-wrap items-center gap-2').children(
+							server.linkedInstance !== null &&
+								Button(h, { size: 'xl', disabled: !live })
+									.on('click', Message.ClickedPush({ players: server.players?.length ?? 0 }))
+									.children(UploadIcon(h).attr('aria-hidden', 'true'), 'Push update'),
+							up &&
+								Button(h, { type: 'colored', color: 'orange', size: 'xl', disabled: busy })
+									.on('click', Message.ClickedPower({ coreId, action: 'restart' }))
+									.children(UpdatedIcon(h).attr('aria-hidden', 'true'), 'Restart'),
+							up || stopping
+								? SplitButton(h, {
+										key: 'stop',
+										...stop,
+										disabled: h.isRunning(SetServerPower) || !live,
+										primary: Button(h, { ...stop, disabled: busy || stopping })
+											.on('click', Message.ClickedPower({ coreId, action: 'stop' }))
+											.children(
+												StopCircleIcon(h).attr('aria-hidden', 'true'),
+												stopping ? 'Stopping' : 'Stop',
+											),
+										menuLabel: 'Force stop options',
+										open: model.powerMenuOpen,
+										onOpenChange: (open) => Message.ToggledPowerMenu({ open }),
+										options: [
+											{
+												id: 'kill',
+												label: 'Kill server',
+												icon: SlashIcon,
+												danger: true,
+												onPick: Message.ClickedPower({ coreId, action: 'kill' }),
+											},
+										],
+									})
+								: Button(h, {
+										type: 'colored',
+										color: 'brand',
+										size: 'xl',
+										disabled: busy || server.needsSetup,
+									})
+										.on('click', Message.ClickedPower({ coreId, action: 'start' }))
+										.children(PlayIcon(h).attr('aria-hidden', 'true'), 'Start'),
+						),
+					],
+				}),
 				installs.map((run) =>
 					run.status._tag === 'Failed'
 						? Admonition(h, {
@@ -662,6 +801,7 @@ export const ServerManage = Html.component({
 			Layer.mergeAll(
 				CoreServers.layer,
 				CoreReachable.layer,
+				GetProject.layer,
 				ServerInstalls.layer,
 				SetServerPower.layer,
 				FollowServer.layer,

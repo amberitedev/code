@@ -22,7 +22,7 @@ export const powerTone = (server: Server): string =>
 	server.installing || server.power === 'starting' || server.power === 'stopping'
 		? 'text-orange'
 		: server.power === 'running'
-			? 'text-brand'
+			? 'text-green'
 			: server.power === 'crashed'
 				? 'text-red'
 				: 'text-secondary'
