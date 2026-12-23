@@ -25,6 +25,7 @@
 		"scenarios": "node scripts/scenarios.ts",
 		"scenarios:prove": "node scripts/prove-scenario.ts",
 		"sync:repos": "node scripts/sync-repos.ts",
+		"modrinth:dev": "node packages/modrinth-ui-dev/src/cli.ts",
 		"app:build": "vp run --filter @amberite/desktop build",
 		"build": "node ./node_modules/turbo/bin/turbo run build --continue",
 		"check": "vp check",

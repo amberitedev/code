@@ -1,0 +1,20 @@
+{
+	"name": "@amberite/modrinth-ui-dev",
+	"version": "0.0.0",
+	"private": true,
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"scripts": {
+		"typecheck": "effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+	},
+	"dependencies": {
+		"typescript": "^5.9.3",
+		"ws": "^8.23.1"
+	},
+	"devDependencies": {
+		"@types/node": "^24",
+		"@types/ws": "^8.18.1",
+		"playwright-core": "^1.65.2",
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.0"
+	}
+}
