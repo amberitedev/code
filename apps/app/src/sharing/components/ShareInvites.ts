@@ -118,7 +118,7 @@ export const ShareInvitesNoDeps = Html.component({
 		ClickedDismiss: ($, { notificationId }) =>
 			$.evolve({ dismissed: (dismissed) => [...dismissed, notificationId] }),
 		ClosedReview: ($) => $.evolve({ reviewing: null }),
-		// The toast goes with the modal, and comes back if the install does not start.
+		// The toast goes with the modal, and comes back if the install fails.
 		AcceptedShare: ($, { invite, preview }) =>
 			$.evolve({ dismissed: (dismissed) => [...dismissed, invite.notificationId] }).run(
 				InstallShare.make({ source: pendingSource(invite), preview }).pipe(

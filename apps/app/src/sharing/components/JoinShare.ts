@@ -130,7 +130,8 @@ const JoinShareNoDeps = Html.component({
 	update: {
 		ClickedInstall: ($) => {
 			const preview = $.queries.preview
-			if (!AsyncResult.isSuccess(preview)) return $.model
+			// Closing takes a moment, in which a second click would install it twice.
+			if ($.model.closing || !AsyncResult.isSuccess(preview)) return $.model
 			const accepted = $.emit(JoinShareEvents.Accepted({ preview: preview.value }))
 			return $.props.review === undefined
 				? accepted.evolve({ closing: true }).emit(JoinShareEvents.Closed())
