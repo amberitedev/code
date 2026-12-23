@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 // CI's fast checks for this branch's changes, so they fail here instead of after a push: lint,
-// typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `cargo fmt`, the
-// test rules, a build, then Clippy and the tests of changed crates, all through the dev runner.
+// typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `rustfmt`, the test
+// rules and `cargo check`. CI alone builds the Rust programs and runs Clippy and the Rust tests.
 // `vp run check:changed [ref]` compares against the merge base with origin/main or <ref>.
 
 import * as NodeChildProcess from 'node:child_process'
@@ -16,6 +16,7 @@ import { ChildProcess, CommandLine } from 'effect/process'
 import * as Stream from 'effect/Stream'
 
 import { runAll, summarize } from './check-steps.ts'
+import { sameCode } from './rust-source.ts'
 import { importedPackages, submodules } from '@amberite/prewarm'
 
 const root = git(['rev-parse', '--show-toplevel'])
@@ -148,36 +149,14 @@ for (const pack of PACKAGES) {
 		})
 	}
 }
-const contractTests = NodeFS.readdirSync(NodePath.join(root, 'packages/contracts/src'), {
-	recursive: true,
-	encoding: 'utf8',
-})
-	// Live tests check outside services, not our change; `test:live` runs them.
-	.filter((file) => file.endsWith('.test.ts') && !file.endsWith('.live.test.ts'))
-	.map((file) => `packages/contracts/src/${file.replaceAll('\\', '/')}`)
-// Both languages' tests of a shared rule read its cases file, so a changed case runs them.
-const sharedTests = NodeFS.readdirSync(NodePath.join(root, 'packages/shared/src'))
-	.filter((file) => file.endsWith('.test.ts'))
-	.map((file) => `packages/shared/src/${file}`)
-// The root test run (vite.config.ts) covers scripts/ and the unit tests of contracts, fixtures,
-// modrinth-ui-dev, prewarm, shared, ui, client-runtime and the App. A test sits beside the file
-// it covers.
-const unitTests = changed.flatMap((file) => {
-	// A contract test checks every RPC, such as the host-path guard, so any contract change runs them all.
-	if (/^packages\/contracts\/src\/.+\.ts$/.test(file)) return contractTests
-	if (file.startsWith('packages/shared/cases/')) return sharedTests
-	if (
-		!/^(?:scripts|apps\/app\/src|packages\/(?:client-runtime|fixtures|modrinth-ui-dev|prewarm|shared|ui)\/src)\/.+\.ts$/.test(
-			file,
-		)
-	)
-		return []
-	if (file.endsWith('.live.test.ts')) return []
-	const test = `${file.replace(/(?:\.test)?\.ts$/, '')}.test.ts`
-	return NodeFS.existsSync(NodePath.join(root, test)) ? [test] : []
-})
-if (unitTests.length > 0) {
-	steps.push({ name: 'unit tests', command: 'vp', args: ['test', 'run', ...new Set(unitTests)] })
+// The root test run (vite.config.ts): scripts/ and the unit tests of every package but the backend.
+// Vitest runs each test that imports a changed file, however far away. No test reads these types.
+if (touched.some((file) => !/\.(?:rs|md)$|^Cargo\.lock$/.test(file))) {
+	steps.push({
+		name: 'unit tests',
+		command: 'vp',
+		args: ['test', 'run', '--project', 'unit', '--changed', base],
+	})
 }
 const rust = matching(/\.rs$/)
 if (rust.length > 0) {
@@ -189,54 +168,44 @@ if (rust.length > 0) {
 		files: rust,
 	})
 }
-const changedCrates: string[] = []
-const crates = under('apps', 'packages') ? workspaceCrates() : []
-if (crates === 'no cargo') skipped.push('rust tests (cargo is not installed)')
-else if (crates === 'failed') failed.push('rust tests (cargo metadata failed)')
-else {
-	// A crate's own TypeScript, such as shared's, is not Rust's input; `rustReads` covers what
-	// `import!` reads.
-	const readByCargo = (file: string, crate: { readonly folder: string }) =>
-		file.startsWith(`${crate.folder}/`) && !/\.(?:[cm]?ts|tsx)$/.test(file)
-	changedCrates.push(
-		...crates
-			.filter((crate) => touched.some((file) => readByCargo(file, crate)))
-			.map((crate) => crate.name),
-	)
-	if (changedCrates.includes('amberite-app')) {
-		// Tauri only checks that the frontend build folder exists, as in CI.
-		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app', 'dist'), { recursive: true })
-	}
-}
 // Rust also compiles rsfx, a submodule that shows as one path, and the TypeScript packages it
 // imports.
 const rustReads = under('apps', 'packages')
 	? [...submodules(root), ...importedPackages(root, ['apps', 'packages'])]
 	: []
-// One step: the build, Clippy and tests share this checkout's build output, where Cargo runs one
-// at a time.
-if (
-	touched.some(
-		(file) =>
-			/\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/.test(file) ||
-			rustReads.some((folder) => file === folder || file.startsWith(`${folder}/`)),
-	)
-) {
-	steps.push({
-		name: changedCrates.length > 0 ? 'rust build, clippy and tests' : 'rust build',
-		command: 'node',
-		args: [
-			'scripts/dev-runner.ts',
-			'build',
-			...changedCrates.flatMap((crate) => ['--clippy', crate, '--test', crate]),
-		],
-	})
-} else if (changedCrates.length > 0) {
-	steps.push({
-		name: 'clippy and rust tests',
-		command: 'node',
-		args: ['scripts/dev-runner.ts', 'clippy', ...changedCrates, '--test', ...changedCrates],
-	})
+const inRustReads = (file: string) =>
+	rustReads.some((folder) => file === folder || file.startsWith(`${folder}/`))
+// Edits that Cargo compiles to something else. CI still compiles the ones left out.
+const compiled = touched.filter((file) => {
+	if (/\.md$|(?:^|\/)package\.json$|\.test\.ts$/.test(file)) return false
+	return !file.endsWith('.rs') || !sameRust(file)
+})
+const crates = compiled.length > 0 && under('apps', 'packages') ? workspaceCrates() : []
+if (crates === 'no cargo') skipped.push('cargo check (cargo is not installed)')
+else if (crates === 'failed') failed.push('cargo check (cargo metadata failed)')
+else {
+	// A crate's own TypeScript, such as shared's, is not Rust's input unless `import!` reads it.
+	const changedCrates = crates
+		.filter((crate) =>
+			compiled.some(
+				(file) => file.startsWith(`${crate.folder}/`) && !/\.(?:[cm]?ts|tsx)$/.test(file),
+			),
+		)
+		.map((crate) => crate.name)
+	if (
+		changedCrates.length > 0 ||
+		compiled.some((file) => /\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/.test(file) || inRustReads(file))
+	) {
+		steps.push({
+			name: 'cargo check',
+			command: 'node',
+			args: ['scripts/dev-runner.ts', 'check', ...changedCrates],
+		})
+		const tests = `node scripts/dev-runner.ts test ${changedCrates.join(' ') || '<crate>'}`
+		skipped.push(`clippy and rust tests (CI runs them; to test here: ${tests})`)
+	} else if (rust.length > 0) {
+		skipped.push('cargo check (only comments or layout changed)')
+	}
 }
 
 console.log(`[check] ${changed.length} changed files since ${base.slice(0, 9)}`)
@@ -267,8 +236,8 @@ const run = Effect.fn('check.run')(
 )
 // Every step runs at once; each one's output is printed whole when it finishes.
 const runStep = Effect.fn('check.step')(function* (step: Step) {
-	// vp steps read only the checkout and its installed packages, which `checkout` covers. The
-	// Rust build and tests skip by their own inputs in the dev runner.
+	// vp steps read only the checkout and its installed packages, which `checkout` covers. Cargo
+	// skips what it already checked.
 	const key = step.command === 'vp' ? stepKey(step, checkout) : undefined
 	if (key && passed[step.name] === key) {
 		console.log(`\n[check] ${step.name}\npassed already on these files`)
@@ -377,6 +346,18 @@ function writePassed(record: Record<string, string>): void {
 	const partial = `${passedFile}.${process.pid}.partial`
 	NodeFS.writeFileSync(partial, JSON.stringify(record, null, '\t'))
 	NodeFS.renameSync(partial, passedFile)
+}
+
+/** Whether a Rust file compiles to what it did at `base`. A new or deleted one does not. */
+function sameRust(file: string): boolean {
+	const path = NodePath.join(root, file)
+	const before = NodeChildProcess.spawnSync('git', ['show', `${base}:${file}`], {
+		cwd: root,
+		encoding: 'utf8',
+		maxBuffer: 64 * 1024 * 1024,
+	})
+	if (before.status !== 0 || !NodeFS.existsSync(path)) return false
+	return sameCode(before.stdout, NodeFS.readFileSync(path, 'utf8'))
 }
 
 /** The root workspace's crates, with folders relative to the checkout. */

@@ -5,7 +5,9 @@ import * as NodePath from 'node:path'
 import { runCargo } from './cargo.ts'
 import { localCrates } from './crates.ts'
 import {
+	checkBuild,
 	compiledDetails,
+	type ProgramBuild,
 	programKey,
 	programsBuild,
 	testBuild,
@@ -27,12 +29,8 @@ export async function testCrates(
 	sharedEnv: NodeJS.ProcessEnv,
 	crates: ReadonlyArray<string>,
 ): Promise<void> {
-	const known = new Set([...localCrates(paths.worktree).values()].map((crate) => crate.name))
-	const unknown = crates.filter((crate) => !known.has(crate))
 	if (crates.length === 0) throw new PrewarmError('test needs the Cargo package names to test.')
-	if (unknown.length > 0) {
-		throw new PrewarmError(`No workspace crate is named ${unknown.join(', ')}.`)
-	}
+	assertKnown(paths, crates)
 	// As in CI, the env files reach the tests only through the engine's compiled settings.
 	const env = { ...process.env, SQLX_OFFLINE: 'true' }
 	const build = testBuild(paths, sharedEnv, crates)
@@ -40,33 +38,50 @@ export async function testCrates(
 }
 
 /**
- * `clippy [crate...] [--test <crate>...]`: Clippy over the crates and their tests, or the whole
- * workspace, with warnings as errors as in CI, in this checkout's build output. The crates after
- * `--test` are tested after it, failed or not.
+ * `check [crate...]`: `cargo check` of the App, the Core and the crates, tests included, in this
+ * checkout's build output. It builds no program and runs nothing.
+ */
+export async function checkCrates(
+	paths: Checkout,
+	sharedEnv: NodeJS.ProcessEnv,
+	crates: ReadonlyArray<string>,
+): Promise<void> {
+	assertKnown(paths, crates)
+	await withoutPrograms(paths, checkBuild(paths, sharedEnv, crates), 'check')
+}
+
+/**
+ * `clippy [crate...]`: Clippy over the crates and their tests, or the whole workspace, with
+ * warnings as errors as in CI, in this checkout's build output.
  */
 export async function clippyCrates(
 	paths: Checkout,
 	sharedEnv: NodeJS.ProcessEnv,
-	args: ReadonlyArray<string>,
+	crates: ReadonlyArray<string>,
 ): Promise<void> {
-	const split = args.indexOf('--test')
-	const crates = split < 0 ? args : args.slice(0, split)
-	const tests = split < 0 ? [] : args.slice(split + 1)
+	assertKnown(paths, crates)
+	const packages = crates.length === 0 ? ['--workspace'] : crates.flatMap((c) => ['--package', c])
+	const cargoArgs = ['clippy', '--locked', ...packages, '--all-targets', '--', '-D', 'warnings']
+	await withoutPrograms(paths, { ...programsBuild(paths, sharedEnv), cargoArgs }, 'clippy')
+}
+
+async function withoutPrograms(
+	paths: Checkout,
+	build: Pick<ProgramBuild, 'cargoArgs' | 'cwd' | 'env' | 'targetDir'>,
+	label: string,
+): Promise<void> {
+	// Tauri only checks that the frontend build folder exists.
+	NodeFS.mkdirSync(NodePath.join(paths.worktree, 'apps', 'app', 'dist'), { recursive: true })
+	const spec = { env: { ...process.env, SQLX_OFFLINE: 'true' }, label }
+	if (!(await runCargo(spec, build, new Set(), build.cargoArgs))) process.exitCode = 1
+}
+
+function assertKnown(paths: Checkout, crates: ReadonlyArray<string>): void {
 	const known = new Set([...localCrates(paths.worktree).values()].map((crate) => crate.name))
 	const unknown = crates.filter((crate) => !known.has(crate))
 	if (unknown.length > 0) {
 		throw new PrewarmError(`No workspace crate is named ${unknown.join(', ')}.`)
 	}
-	// Tauri only checks that the frontend build folder exists.
-	NodeFS.mkdirSync(NodePath.join(paths.worktree, 'apps', 'app', 'dist'), {
-		recursive: true,
-	})
-	const spec = { env: { ...process.env, SQLX_OFFLINE: 'true' }, label: 'clippy' }
-	const packages = crates.length === 0 ? ['--workspace'] : crates.flatMap((c) => ['--package', c])
-	const lint = ['clippy', '--locked', ...packages, '--all-targets', '--', '-D', 'warnings']
-	const build = programsBuild(paths, sharedEnv)
-	if (!(await runCargo(spec, build, new Set(), lint))) process.exitCode = 1
-	if (tests.length > 0) await testCrates(paths, sharedEnv, tests)
 }
 
 /** Whether the crates' tests compiled and passed. `filter` names the tests to run, all when empty. */

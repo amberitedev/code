@@ -8,7 +8,7 @@ packages:
   - 'packages/effect-rs/packages/vitest'
   - 'packages/effect-rs/packages/platform/tauri'
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
 minimumReleaseAge: 1440 # 1 day
 # Every checkout links its packages from one shared copy in the store instead of copying them, so
 # installing in a new worktree takes about a minute instead of eight.

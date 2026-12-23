@@ -13,6 +13,13 @@ Rules for writing tests, and for asking for them in review.
 - Proof for a bug fix depends on the bug. Logic, data, state, and protocol bugs get a failing test first (the fewest that fail on `main` for that reason, or before the fix for a bug this branch introduced, in an existing case of the module's tests where one fits), then the fix. Purely visual bugs (spacing, colour, alignment, a layout shift) get before/after captures as their proof and no test: do not add UI tests for nitpicks, and do not ask for one in review when a capture already shows it. A Core- or backend-only fix with no visible surface ships the test plus a short runtime transcript.
 - Proof goes in a comment on the pull request, not in its description. Its headline is what now works, in the words of someone using it. One sentence says what was tried on `main` and on the branch, and what `main` did wrong. Then before and after, side by side: two captures, or the few lines of output that differ. No run ids, test names or file paths. An agent posts it from the developer's account, so its last line is `<sub>🤖 <model> on behalf of <developer></sub>`.
 
+## Which tests run
+
+`check:changed` and CI on a pull request run the unit tests that import a changed file, however far away, with `vitest --changed`. Pushes to `main` run them all.
+
+- A test that starts a script as a process, or reads a repository file from disk, does not import it, so a change there would not run the test. Import the file for its place in the graph, as `import './script.ts?raw'`.
+- What reaches tests with no import at all, such as `pnpm-lock.yaml` and the rsfx submodule, is in `forceRerunTriggers` in `vite.config.ts`, and a change to it runs every test.
+
 ## Waiting for work
 
 - Never wait on sleeps or polling. Await the event that marks the milestone: the Core's event, the op's end, the channel's message. A test that needs a timeout to pass is wrong. State that no event announces, such as what the page shows, is awaited with `expect.poll`, `expect.element` or `vi.waitFor`, the only polls allowed. Enforced by `t3code/no-polling-loop-in-tests` and `t3code/no-real-time-wait-in-tests`, and in Rust by `scripts/check-rust-tests.ts`, which allows tokio's timers on its paused clock.

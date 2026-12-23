@@ -1,6 +1,5 @@
-import 'vite-plus/test/config'
-
 import { defaultServerConditions, defineConfig } from 'vite-plus'
+import { configDefaults } from 'vite-plus/test/config'
 
 import { svgViews } from './packages/ui/src/icons/vite.ts'
 
@@ -29,6 +28,16 @@ export default defineConfig({
 		fmt: false,
 	},
 	test: {
+		// `--changed` follows imports. These reach tests without one, so a change to them runs every test:
+		// installed packages, the manifests `cargo metadata` reads, rsfx (a submodule, which Git lists as its
+		// folder) and the icon plugin above.
+		forceRerunTriggers: [
+			...configDefaults.forceRerunTriggers,
+			'**/pnpm-lock.yaml',
+			'**/Cargo.toml',
+			'**/packages/effect-rs',
+			'**/packages/ui/src/icons/vite.ts',
+		],
 		projects: [
 			{
 				// `*.svg?view` icons, for tests of the new App's components.
