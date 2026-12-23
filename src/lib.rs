@@ -23,6 +23,11 @@ pub enum Error {
     /// Minecraft is loading, or this version of it does not fit and never will take commands.
     #[error("{0}")]
     Refused(String),
+    #[error(
+        "Java cannot use {}: it has letters that the language of Windows does not have",
+        .0.display()
+    )]
+    UnreadableFolder(PathBuf),
     #[error("the server is not reachable")]
     Unreachable,
     #[error("{} is not a working Java: {reason}", path.display())]

@@ -33,7 +33,7 @@ final class End {
 
     private static String end(Set<String> earlier) {
         if (asked) {
-            return "stopped";
+            return "asked";
         }
         String report = "";
         for (String name : reports()) {

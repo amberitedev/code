@@ -5,6 +5,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -29,7 +30,8 @@ const UTF_8: [&str; 5] = [
 ];
 
 /// How to start a server or a game. Its run folder is where mcrun keeps what it needs to find it
-/// again, and `output.log`, everything it prints. Give each its own.
+/// again, and `output.log`, everything it prints. Give each its own. On Windows its path can only
+/// have letters of the language of Windows, or it is an [`Error::UnreadableFolder`].
 pub struct Start {
     java: PathBuf,
     folder: PathBuf,
@@ -96,7 +98,7 @@ impl Start {
 
     /// The output starts over when it is bigger than this many bytes, and the part before that is
     /// kept, so it takes up twice this at most. 16 MiB by default. [`Output`](crate::Output) reads
-    /// on without losing a line.
+    /// on; only a line printed at that very moment can get lost.
     pub fn output_limit(mut self, bytes: u64) -> Self {
         self.output_limit = bytes;
         self
@@ -127,12 +129,17 @@ impl Start {
     }
 
     /// Like [`start`](Self::start), but you start Java yourself: in a sandbox or as another user.
-    /// Return the process id of Java, not that of a program around it. It needs to read and write
-    /// the run folder, and has to be in a process group of its own for [`Server::kill`] on Unix.
+    /// Return the process id of Java, not that of a program around it. Java needs to read and write
+    /// the run folder, and on Unix a process group of its own for [`Server::kill`]. You need to be
+    /// allowed to see and end it, which on Windows takes more than a normal user when it runs as
+    /// another one.
     /// `exit_code` stays `None`, as only you can know.
     pub fn start_with(self, spawn: impl FnOnce(Launch) -> io::Result<u32>) -> Result<Server> {
         fs::create_dir_all(&self.run_folder)?;
         let run_folder = std::path::absolute(&self.run_folder)?;
+        if !java_can_read(&run_folder) {
+            return Err(Error::UnreadableFolder(run_folder));
+        }
         // Held until the process is recorded, so two starts at once cannot both see nothing running.
         let lock = File::create(run_folder.join("lock"))?;
         lock.lock()?;
@@ -142,22 +149,21 @@ impl Start {
         for stale in LEFTOVERS {
             remove(&run_folder.join(stale))?;
         }
-        let agent = run_folder.join("mcrun-agent.jar");
-        fs::write(&agent, AGENT)?;
+        fs::write(run_folder.join("mcrun-agent.jar"), AGENT)?;
         let mut settings = String::new();
         let _ = write!(
             settings,
             "password={}\nidle-stop-millis={}\nforce-stop-millis={}\noutput-limit={}\ngame={}\n",
             random_password()?,
-            self.idle_stop.as_millis(),
-            self.force_stop.as_millis(),
-            self.output_limit,
+            most(self.idle_stop.as_millis()),
+            most(self.force_stop.as_millis()),
+            most(self.output_limit.into()),
             self.game,
         );
         write_private(&run_folder.join("agent.properties"), &settings)?;
 
         let mut option = OsString::from("-javaagent:");
-        option.push(&agent);
+        option.push(run_folder.join("mcrun-agent.jar"));
         option.push("=");
         option.push(&run_folder);
         let mut crash = OsString::from("-XX:ErrorFile=");
@@ -176,9 +182,16 @@ impl Start {
             run_folder: run_folder.clone(),
             output,
         })?;
-        let process = Process::running(pid)
-            .ok_or_else(|| io::Error::other(format!("Java, process {pid}, ended at once")))?;
-        if let Err(error) = fs::write(run_folder.join("process"), process.to_text()) {
+        let process = Process::running(pid).ok_or_else(|| {
+            io::Error::other(format!(
+                "Java, process {pid}, ended at once, or we may not look at it"
+            ))
+        })?;
+        // Renamed into place, so a reader never sees half of it.
+        let written = run_folder.join("process.new");
+        let recorded = fs::write(&written, process.to_text())
+            .and_then(|()| fs::rename(&written, run_folder.join("process")));
+        if let Err(error) = recorded {
             // Nobody could ever find it again.
             process.kill()?;
             return Err(error.into());
@@ -201,7 +214,8 @@ pub struct Launch {
     pub folder: PathBuf,
     /// Where it writes about itself.
     pub run_folder: PathBuf,
-    /// For both its output and its errors.
+    /// For both its output and its errors. Open for appending, which it has to stay: the agent
+    /// empties it when it gets too big.
     pub output: File,
 }
 
@@ -287,7 +301,8 @@ impl Server {
         self.with_remote(Remote::stack_trace)
     }
 
-    /// Writes the world to disk and leaves it alone from then on, so you can copy it. Call
+    /// Writes everything to disk and leaves the world alone from then on, so you can copy it. Only
+    /// the small file of a player who leaves is still written. Call
     /// [`resume_saving`](Self::resume_saving) when done. Should your program never get to that, the
     /// server saves again by itself after `at_most`.
     pub fn pause_saving(&mut self, at_most: Duration) -> Result<()> {
@@ -338,6 +353,63 @@ impl Server {
     }
 }
 
+impl Drop for Server {
+    /// On Unix, an ended child stays listed until its parent asks about it.
+    fn drop(&mut self) {
+        if cfg!(unix)
+            && let Some(mut child) = self.child.take()
+            && matches!(child.try_wait(), Ok(None))
+        {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+}
+
+/// The most that Java can count to, for when somebody means "no limit".
+fn most(number: u128) -> i64 {
+    number.try_into().unwrap_or(i64::MAX)
+}
+
+/// Java cannot load the agent from a path with letters that the language of Windows does not have,
+/// such as Hebrew ones on an English Windows. Elsewhere every path is fine.
+#[cfg(windows)]
+fn java_can_read(path: &Path) -> bool {
+    use std::{os::windows::ffi::OsStrExt, ptr};
+
+    use windows_sys::Win32::Globalization::{
+        CP_ACP, CP_UTF8, GetACP, WC_NO_BEST_FIT_CHARS, WideCharToMultiByte,
+    };
+
+    // SAFETY: takes nothing.
+    if unsafe { GetACP() } == CP_UTF8 {
+        return true;
+    }
+    let path: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let Ok(length) = i32::try_from(path.len()) else {
+        return false;
+    };
+    let mut replaced = 0;
+    // SAFETY: `path` has `length` letters, and without room for the result it is only measured.
+    let bytes = unsafe {
+        WideCharToMultiByte(
+            CP_ACP,
+            WC_NO_BEST_FIT_CHARS,
+            path.as_ptr(),
+            length,
+            ptr::null_mut(),
+            0,
+            ptr::null(),
+            &raw mut replaced,
+        )
+    };
+    bytes > 0 && replaced == 0
+}
+
+#[cfg(not(windows))]
+fn java_can_read(_path: &Path) -> bool {
+    true
+}
+
 fn remove(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -384,6 +456,10 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         },
     };
 
+    // One at a time, or another start could switch them back on too early.
+    static SWITCHING: Mutex<()> = Mutex::new(());
+    let _guard = SWITCHING.lock().unwrap_or_else(|error| error.into_inner());
+
     // Windows hands a child every inheritable handle, even ones it does not use. If our own output
     // is a pipe, its reader would then wait for the server to end.
     // SAFETY: these calls accept any handle, and fail on one that is not valid.
@@ -408,4 +484,15 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         .spawn();
     inherit(HANDLE_FLAG_INHERIT);
     child
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_windows_language_has_both_hebrew_and_chinese() {
+        assert!(java_can_read(Path::new(r"C:\Users\Steve\server")));
+        assert!(!java_can_read(Path::new(r"C:\Users\שרת 测试")));
+    }
 }

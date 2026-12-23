@@ -70,8 +70,8 @@ impl Output {
         Ok(output)
     }
 
-    /// The lines printed since the last call, at most some thousands at once. Does not wait: none
-    /// means that nothing is new right now.
+    /// The lines printed since the last call, or the next part of them when there are many. Does not
+    /// wait: none means that nothing is new right now.
     pub fn read(&mut self) -> Result<Vec<String>> {
         let mut lines = Vec::new();
         let Some(mut file) = open(&self.current)? else {

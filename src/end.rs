@@ -23,7 +23,7 @@ pub enum End {
     /// will do so again. Some versions write a report about it. If not, the end of the output says
     /// why.
     NeverReady { report: Option<PathBuf> },
-    /// Minecraft or Java crashed, and describes it in this file.
+    /// Minecraft or Java crashed, or was frozen for too long, and describes it in this file.
     Crashed { report: PathBuf },
     /// It needed more memory than Java was allowed to use.
     OutOfMemory,
@@ -34,34 +34,47 @@ pub enum End {
 
 impl End {
     pub fn read(run_folder: &Path) -> io::Result<Self> {
-        let end = Self::from_note(run_folder)?;
-        // One that was stopped may have survived running out of memory much earlier.
-        if end != Self::Stopped && ran_out_of_memory(&run_folder.join(OUTPUT))? {
-            return Ok(Self::OutOfMemory);
-        }
-        Ok(end)
+        let printed = |text| -> io::Result<bool> {
+            Ok(in_last_part(&run_folder.join(OUTPUT), text)?
+                || in_last_part(&run_folder.join(EARLIER), text)?)
+        };
+        Ok(match Self::from_note(run_folder)? {
+            None => Self::Stopped,
+            // Spigot and Paper stop a frozen server like any other, and write no report. After
+            // `]: ` it cannot be what a player said.
+            Some(Self::Stopped) if printed("]: The server has stopped responding!")? => {
+                Self::Crashed {
+                    report: run_folder.join(OUTPUT),
+                }
+            }
+            Some(Self::Stopped) => Self::Stopped,
+            Some(_) if printed("java.lang.OutOfMemoryError")? => Self::OutOfMemory,
+            Some(end) => end,
+        })
     }
 
-    fn from_note(run_folder: &Path) -> io::Result<Self> {
+    /// `None` when we were asked to stop it, and nothing else matters.
+    fn from_note(run_folder: &Path) -> io::Result<Option<Self>> {
         let java_crash = run_folder.join(JAVA_CRASH);
         if java_crash.exists() {
-            return Ok(Self::Crashed { report: java_crash });
+            return Ok(Some(Self::Crashed { report: java_crash }));
         }
         let note = match fs::read_to_string(run_folder.join("end")) {
             Ok(note) => note,
             // The port is written before Minecraft loads. Without it, Java never got that far.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let loaded = run_folder.join("port").exists();
-                return Ok(if loaded {
+                return Ok(Some(if loaded {
                     Self::Killed
                 } else {
                     Self::NeverReady { report: None }
-                });
+                }));
             }
             Err(error) => return Err(error),
         };
         let (kind, report) = note.split_once('\n').unwrap_or((&note, ""));
-        Ok(match kind {
+        Ok(Some(match kind {
+            "asked" => return Ok(None),
             "crashed" => Self::Crashed {
                 report: report.into(),
             },
@@ -69,13 +82,13 @@ impl End {
                 report: (!report.is_empty()).then(|| report.into()),
             },
             _ => Self::Stopped,
-        })
+        }))
     }
 }
 
-/// Java prints this when it runs out. Only the last part counts, as a server can also recover.
-fn ran_out_of_memory(output: &Path) -> io::Result<bool> {
-    const LAST: u64 = 256 * 1024;
+/// Whether `text` is in the last part. Not in all of it, as a server can also recover.
+fn in_last_part(output: &Path, text: &str) -> io::Result<bool> {
+    const LAST: u64 = 1024 * 1024;
     let mut output = match File::open(output) {
         Ok(output) => output,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -85,5 +98,5 @@ fn ran_out_of_memory(output: &Path) -> io::Result<bool> {
     output.seek(SeekFrom::Start(length.saturating_sub(LAST)))?;
     let mut end = Vec::new();
     output.take(LAST).read_to_end(&mut end)?;
-    Ok(String::from_utf8_lossy(&end).contains("java.lang.OutOfMemoryError"))
+    Ok(String::from_utf8_lossy(&end).contains(text))
 }

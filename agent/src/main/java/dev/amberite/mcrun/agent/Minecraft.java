@@ -76,6 +76,7 @@ final class Minecraft {
             Class<?> type = Class.forName(serverClass, false, loader);
             server = type.getField(ServerTransformer.SERVER).get(null);
             Command found = findCommand();
+            forgetRestartScript();
             // A server that takes commands is worth having without its stats.
             try {
                 stats = new Stats(server);
@@ -146,6 +147,22 @@ final class Minecraft {
                     "expected one method from " + Arrays.toString(takes) + " to " + returns + ", found " + found.values());
         }
         return found.values().iterator().next();
+    }
+
+    /**
+     * Spigot and Paper run {@code start.sh} on {@code /restart} and after a crash, if there is one.
+     * That server would be one nobody knows about, so we have them find none: then they only stop.
+     */
+    private static void forgetRestartScript() {
+        try {
+            Class.forName("org.spigotmc.SpigotConfig", true, server.getClass().getClassLoader())
+                    .getField("restartScript")
+                    .set(null, "restarted-by-mcrun-only");
+        } catch (ClassNotFoundException notSpigot) {
+            // Nothing to forget.
+        } catch (ReflectiveOperationException error) {
+            System.err.println("[mcrun] This server may restart outside of mcrun: " + error);
+        }
     }
 
     /**

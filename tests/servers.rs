@@ -235,7 +235,8 @@ fn tells_how_it_ended(name: &str, one_at_a_time: &Mutex<()>) {
         .unwrap_or_else(|error| error.into_inner());
     let test = Test::new(name);
 
-    let starved = ["-XX:MaxMetaspaceSize=12m".to_owned()];
+    // Without the second one, some versions lose their main thread and hang.
+    let starved = ["-XX:MaxMetaspaceSize=12m", "-XX:+ExitOnOutOfMemoryError"];
     assert_eq!(
         test.run_to_end(test.launch_with(starved)),
         End::OutOfMemory,
@@ -324,7 +325,7 @@ impl Test {
         self.launch_with([]).idle_stop(idle_stop)
     }
 
-    fn launch_with(&self, java_args: impl IntoIterator<Item = String>) -> Start {
+    fn launch_with(&self, java_args: impl IntoIterator<Item = &'static str>) -> Start {
         let launch = fs::read_to_string(self.folder.join("launch.txt")).unwrap();
         let mut lines = launch.lines();
         Start::new(lines.next().unwrap(), &self.folder, self.run_folder())
