@@ -59,7 +59,6 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedCancelMove: {},
 	ClickedRestartToMove: {},
 	ClickedExportDebugInfo: {},
-	EndedExport: {},
 	Failed: { title: Schema.String, detail: Schema.String },
 	Done: {},
 })

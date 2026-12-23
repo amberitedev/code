@@ -1,5 +1,5 @@
 use crate::Engine;
-use crate::state::SavedMinecraftAccount;
+use crate::state::{SavedMinecraftAccount, SavedSecrets};
 use regex::bytes::{Captures, Regex};
 use serde::Serialize;
 use std::net::Ipv6Addr;
@@ -35,6 +35,7 @@ impl CensoredString {
         for credentials in credentials_list {
             s = s
                 .replace(&credentials.access_token, "{MINECRAFT_ACCESS_TOKEN}")
+                .replace(&credentials.refresh_token, "{MINECRAFT_TOKEN}")
                 .replace(&credentials.name, "{MINECRAFT_USERNAME}")
                 .replace(
                     &credentials.id.as_simple().to_string(),
@@ -50,46 +51,85 @@ impl CensoredString {
     }
 }
 
-pub(crate) struct Redactor(Vec<(Vec<u8>, Vec<u8>)>);
+/// Hides what a debug export must not carry: the saved accounts, this computer's username, and
+/// what the log and config patterns find.
+pub(crate) struct Redactor {
+    secrets: Vec<(Vec<u8>, &'static str)>,
+    /// The computer's username where a path to its home folder ends on it.
+    username: Option<Regex>,
+}
 
 impl Redactor {
     pub(crate) async fn load(state: &Engine) -> crate::Result<Self> {
         let secrets = state.hooks().secrets(state).await?;
-        let mut replacements = Vec::new();
-        for session in secrets.modrinth_sessions {
-            replacements.push((
-                session.into_bytes(),
-                b"{MODRINTH_ACCESS_TOKEN}".to_vec(),
-            ));
+        let username = whoami::username_os().ok();
+        Ok(Self::new(
+            secrets,
+            username
+                .as_deref()
+                .map(|name| name.to_string_lossy())
+                .as_deref(),
+        ))
+    }
+
+    fn new(saved: SavedSecrets, username: Option<&str>) -> Self {
+        let mut secrets = Vec::new();
+        for session in saved.modrinth_sessions {
+            secrets.push((session.into_bytes(), "{MODRINTH_ACCESS_TOKEN}"));
         }
-        for account in secrets.minecraft {
-            replacements.push((
-                account.access_token.into_bytes(),
-                b"{MINECRAFT_TOKEN}".to_vec(),
-            ));
+        for account in saved.minecraft {
+            let id = account.id;
+            secrets.extend([
+                (account.access_token.into_bytes(), "{MINECRAFT_TOKEN}"),
+                (account.refresh_token.into_bytes(), "{MINECRAFT_TOKEN}"),
+                (id.as_simple().to_string().into_bytes(), "{MINECRAFT_UUID}"),
+                (
+                    id.as_hyphenated().to_string().into_bytes(),
+                    "{MINECRAFT_UUID}",
+                ),
+                (account.name.into_bytes(), "{MINECRAFT_USERNAME}"),
+            ]);
         }
-        if let Ok(username) = whoami::username_os() {
-            let username = username.to_string_lossy();
-            if !username.is_empty() {
-                replacements.push((
-                    format!("/{username}/").into_bytes(),
-                    b"/{COMPUTER_USERNAME}/".to_vec(),
-                ));
-                replacements.push((
-                    format!("\\{username}\\").into_bytes(),
-                    b"\\{COMPUTER_USERNAME}\\".to_vec(),
-                ));
-            }
+        if let Some(name) = username.filter(|name| !name.is_empty()) {
+            secrets.extend([
+                (format!("/{name}/").into_bytes(), "/{COMPUTER_USERNAME}/"),
+                (
+                    format!("\\{name}\\").into_bytes(),
+                    "\\{COMPUTER_USERNAME}\\",
+                ),
+            ]);
         }
-        replacements.retain(|(secret, _)| !secret.is_empty());
-        Ok(Self(replacements))
+        secrets.retain(|(secret, _)| !secret.is_empty());
+        // The longest first, so a name inside a token does not break the token up.
+        secrets.sort_by_key(|(secret, _)| std::cmp::Reverse(secret.len()));
+        let username = username.filter(|name| !name.is_empty()).map(|name| {
+            Regex::new(&format!(
+                r"(?i)((?:users|home)[\\/]+){}\b{{end-half}}",
+                regex::escape(name)
+            ))
+            .expect("an escaped username is a valid pattern")
+        });
+        Self { secrets, username }
     }
 
     pub(crate) fn apply(&self, mut data: Vec<u8>) -> Vec<u8> {
-        for (secret, replacement) in &self.0 {
-            data = replace_bytes(data, secret, replacement);
+        for (secret, replacement) in &self.secrets {
+            data = replace_bytes(data, secret, replacement.as_bytes());
+        }
+        if let Some(username) = &self.username
+            && username.is_match(&data)
+        {
+            data = username
+                .replace_all(&data, &b"${1}{COMPUTER_USERNAME}"[..])
+                .into_owned();
         }
         censor_log_patterns(data)
+    }
+
+    /// A config file with its secrets hidden too, or `None` when it holds one whose end no
+    /// pattern can tell, such as a table or a block of text.
+    pub(crate) fn apply_config(&self, data: Vec<u8>) -> Option<Vec<u8>> {
+        censor_config_patterns(data).map(|data| self.apply(data))
     }
 
     pub(crate) fn apply_path(&self, path: &Path) -> String {
@@ -126,18 +166,15 @@ pub(crate) async fn censor_support_text(
     }
     for account in &secrets.minecraft {
         replace_nonempty(&mut text, &account.access_token, "{MINECRAFT_TOKEN}");
+        replace_nonempty(
+            &mut text,
+            &account.refresh_token,
+            "{MINECRAFT_TOKEN}",
+        );
     }
 
-    text = censor_log_text(text);
-    text = JWT_PATTERN.replace_all(&text, "{TOKEN}").into_owned();
-
-    Ok(text)
+    Ok(censor_log_text(text))
 }
-
-static JWT_PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
-        .expect("valid JWT pattern")
-});
 
 fn replace_nonempty(text: &mut String, value: &str, replacement: &str) {
     if !value.is_empty() {
@@ -149,7 +186,7 @@ type PatternReplacement = fn(&[u8], &Captures<'_>) -> Option<Vec<u8>>;
 
 static LOG_PATTERNS: LazyLock<Vec<(Regex, PatternReplacement)>> = LazyLock::new(
     || {
-        let patterns: [(&str, PatternReplacement); 12] = [
+        let patterns: [(&str, PatternReplacement); 14] = [
             (r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}", censor_ipv4),
             (
                 r"[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*[0-9A-Fa-f:](?:%[0-9A-Za-z_-]+)?",
@@ -196,6 +233,15 @@ static LOG_PATTERNS: LazyLock<Vec<(Regex, PatternReplacement)>> = LazyLock::new(
             (r#""refreshToken":"[^"]+""#, |_, _| {
                 Some(br#""refreshToken":"{REFRESH_TOKEN}""#.to_vec())
             }),
+            (
+                r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*",
+                |_, _| Some(b"{TOKEN}".to_vec()),
+            ),
+            // The name and password in an address, such as a database's.
+            (
+                r#"([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@:"']*:[^\s/@"']+@"#,
+                |_, captures| Some([&captures[1], b"{CREDENTIALS}@"].concat()),
+            ),
         ];
         patterns
             .into_iter()
@@ -208,6 +254,72 @@ static LOG_PATTERNS: LazyLock<Vec<(Regex, PatternReplacement)>> = LazyLock::new(
             .collect()
     },
 );
+
+/// A config key that names a secret, up to its value.
+const SECRET_KEY: &str = r#"[\w.-]*(?:(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|access[_-]?key|webhook|credential)[\w.-]*|\bpass|[_.-]pass|pwd)["']?"#;
+
+static CONFIG_PATTERNS: LazyLock<[(Regex, PatternReplacement); 2]> =
+    LazyLock::new(|| {
+        let secret = format!(
+            r#"(?im-u)({SECRET_KEY}\s*[:=]\s*)(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\r\n]|'')*)'|(true|false|null|[-+.\d]+|\[\s*\]|\{{\s*\}})[ \t]*(?:[,}}\]\#]|\r?$)|(\S[^\r\n]*))"#
+        );
+        let webhook = r"(?i)https?://(?:[a-z0-9-]+\.)?discord(?:app)?\.com/api/webhooks/[^\s\x22',]+";
+        let pattern = |pattern: &str| {
+            Regex::new(pattern).expect("valid config redaction pattern")
+        };
+        [
+            (pattern(webhook), |_, _| Some(b"{DISCORD_WEBHOOK}".to_vec())),
+            (pattern(&secret), censor_config_secret),
+        ]
+    });
+
+/// Secrets no pattern can cut out: under a secret's key, a table or list, a nested YAML block or
+/// text over several lines; and a TOML table named after a secret.
+static UNBOUNDED_CONFIG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r#"(?im-u){SECRET_KEY}\s*[:=]\s*(?:[{{\[]\s*[^\s}}\]]|"""|'''|[|>][-+0-9]*[ \t]*(?:\#[^\n]*)?\r?$)|{SECRET_KEY}[ \t]*:[ \t]*(?:\#[^\n]*)?\r?\n(?:[ \t]+[^\s\#]|[ \t]*-[ \t])|^[ \t]*\[+[ \t"']*(?:[^\]\r\n]*[. \t"'])?{SECRET_KEY}[ \t]*\]"#
+    ))
+    .expect("valid unbounded config secret pattern")
+});
+
+/// Whether a key asks for the secret itself, not something about it such as its length.
+static NAMES_SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)(?:token|secret|password|passwd|pass|pwd|key)["']?\s*[:=]\s*$"#,
+    )
+    .expect("valid secret key pattern")
+});
+
+fn censor_config_secret(_: &[u8], captures: &Captures<'_>) -> Option<Vec<u8>> {
+    let prefix = &captures[1];
+    let quoted =
+        [(2, b"\""), (3, b"'")]
+            .into_iter()
+            .find_map(|(group, quote)| {
+                captures.get(group).map(|value| (value.as_bytes(), quote))
+            });
+    if let Some((value, quote)) = quoted {
+        let keep = value.is_empty() || is_literal(value);
+        return (!keep).then(|| {
+            [prefix, quote, b"{REDACTED}".as_slice(), quote].concat()
+        });
+    }
+    if let Some(value) = captures.get(4) {
+        let value = value.as_bytes();
+        if is_literal(value) || !NAMES_SECRET.is_match(prefix) {
+            return None;
+        }
+        let rest = &captures[0][prefix.len() + value.len()..];
+        return Some([prefix, b"{REDACTED}".as_slice(), rest].concat());
+    }
+    Some([prefix, b"{REDACTED}".as_slice()].concat())
+}
+
+fn is_literal(value: &[u8]) -> bool {
+    [b"true".as_slice(), b"false", b"null"]
+        .iter()
+        .any(|literal| value.eq_ignore_ascii_case(literal))
+}
 
 fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
@@ -275,8 +387,20 @@ fn censor_ipv6(data: &[u8], captures: &Captures<'_>) -> Option<Vec<u8>> {
 /// copyright (c) 2018-2024 Aternos GmbH, MIT license.
 ///
 /// See `THIRD_PARTY.md`.
-pub(crate) fn censor_log_patterns(mut data: Vec<u8>) -> Vec<u8> {
-    for (pattern, replacement) in LOG_PATTERNS.iter() {
+pub(crate) fn censor_log_patterns(data: Vec<u8>) -> Vec<u8> {
+    apply_patterns(data, &LOG_PATTERNS)
+}
+
+fn censor_config_patterns(data: Vec<u8>) -> Option<Vec<u8>> {
+    (!UNBOUNDED_CONFIG_SECRET.is_match(&data))
+        .then(|| apply_patterns(data, &*CONFIG_PATTERNS))
+}
+
+fn apply_patterns(
+    mut data: Vec<u8>,
+    patterns: &[(Regex, PatternReplacement)],
+) -> Vec<u8> {
+    for (pattern, replacement) in patterns {
         let mut output = Vec::new();
         let mut copied = 0;
         for captures in pattern.captures_iter(&data) {
@@ -304,7 +428,131 @@ fn censor_log_text(text: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::censor_log_text;
+    use super::{Redactor, censor_config_patterns, censor_log_text};
+    use crate::state::{SavedMinecraftAccount, SavedSecrets};
+
+    fn censor_config(text: &str) -> Option<String> {
+        censor_config_patterns(text.as_bytes().to_vec())
+            .map(|data| String::from_utf8(data).unwrap())
+    }
+
+    #[test]
+    fn censors_config_secrets() {
+        for (text, censored) in [
+            ("botToken = \"abc.def.ghi\"", "botToken = \"{REDACTED}\""),
+            (
+                r#"{"apiKey": "sk-123", "enabled": true}"#,
+                r#"{"apiKey": "{REDACTED}", "enabled": true}"#,
+            ),
+            (
+                r#"{"requireToken": true, "password": "a\"b", "x": 1}"#,
+                r#"{"requireToken": true, "password": "{REDACTED}", "x": 1}"#,
+            ),
+            (
+                "database.password: hunter2",
+                "database.password: {REDACTED}",
+            ),
+            ("db_pass=hunter2", "db_pass={REDACTED}"),
+            ("password: ab,cd#ef gh\nx: 1", "password: {REDACTED}\nx: 1"),
+            (
+                "rcon.password=1234\r\nport=5",
+                "rcon.password={REDACTED}\r\nport=5",
+            ),
+            ("password: \"unclosed", "password: {REDACTED}"),
+            ("password: 'it''s'", "password: '{REDACTED}'"),
+            (
+                "url=https://discord.com/api/webhooks/123/abc-DEF_ghi",
+                "url={DISCORD_WEBHOOK}",
+            ),
+            ("password = \"1234567890\"", "password = \"{REDACTED}\""),
+            ("private_key = 'x,y'", "private_key = '{REDACTED}'"),
+        ] {
+            assert_eq!(censor_config(text).as_deref(), Some(censored));
+        }
+    }
+
+    #[test]
+    fn leaves_out_configs_whose_secrets_have_no_clear_end() {
+        for text in [
+            "auth:\n  token: |\n    abc\n    def\n",
+            "auth:\n  password: >- # comment\r\n    abc\r\n",
+            "secret = \"\"\"\nabc\ndef\"\"\"",
+            "apiKey = '''\nabc'''",
+            r#"{"token": {"access": "abc"}}"#,
+            "{\n  \"token\": {\n    \"access\": \"abc\"\n  }\n}",
+            "tokens = [\"abc\", \"def\"]",
+            "tokens:\n- abc\n- def\n",
+            "token:\n  id: abc\n  value: def\n",
+            "[discord.token]\nvalue = \"abc\"\n",
+        ] {
+            assert_eq!(censor_config(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn keeps_config_values_that_are_not_secrets() {
+        for text in [
+            "requireToken = true",
+            "token = \"true\"",
+            "tokenExpiry = 3600",
+            "passwordLength: 12",
+            "apiKey = \"\"",
+            "tokens = []",
+            "renderDistance = 12",
+            "webhookEnabled=false",
+            "compass = { shown = true }",
+            "description = \"\"\"\nabc\"\"\"",
+        ] {
+            assert_eq!(censor_config(text).as_deref(), Some(text));
+        }
+    }
+
+    #[test]
+    fn hides_the_saved_accounts_and_the_computers_username() {
+        let redactor = Redactor::new(
+            SavedSecrets {
+                minecraft: vec![SavedMinecraftAccount {
+                    access_token: "access-Notch-1".into(),
+                    refresh_token: "refresh-2".into(),
+                    name: "Notch".into(),
+                    id: uuid::Uuid::from_u128(
+                        0x069a79f4_44e9_4726_a5be_fca90e38aaf5,
+                    ),
+                }],
+                modrinth_sessions: vec!["mra_session".into(), String::new()],
+            },
+            Some("j.doe"),
+        );
+        let redact = |text: &str| {
+            String::from_utf8(redactor.apply(text.into())).unwrap()
+        };
+        assert_eq!(
+            redact("access-Notch-1 refresh-2 mra_session Notch joined"),
+            "{MINECRAFT_TOKEN} {MINECRAFT_TOKEN} {MODRINTH_ACCESS_TOKEN} {MINECRAFT_USERNAME} joined"
+        );
+        assert_eq!(
+            redact(
+                "069a79f444e94726a5befca90e38aaf5 069a79f4-44e9-4726-a5be-fca90e38aaf5"
+            ),
+            "{MINECRAFT_UUID} {MINECRAFT_UUID}"
+        );
+        assert_eq!(
+            redact(r"user.home=C:\Users\J.Doe, HOME=/home/j.doe"),
+            r"user.home=C:\Users\{COMPUTER_USERNAME}, HOME=/home/{COMPUTER_USERNAME}"
+        );
+        assert_eq!(redact("/srv/j.doe/x"), "/srv/{COMPUTER_USERNAME}/x");
+    }
+
+    #[test]
+    fn censors_logins_in_addresses() {
+        assert_eq!(
+            censor("Using jdbc:mysql://root:hunter2@db.example.com/mc"),
+            "Using jdbc:mysql://{CREDENTIALS}@db.example.com/mc"
+        );
+        for text in ["https://example.com:8080/a", "https://example.com/@me"] {
+            assert_eq!(censor(text), text);
+        }
+    }
 
     fn censor(text: &str) -> String {
         censor_log_text(text.to_string())

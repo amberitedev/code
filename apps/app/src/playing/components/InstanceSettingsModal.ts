@@ -10,8 +10,8 @@ import {
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
-import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
@@ -24,6 +24,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
+import BugIcon from '@modrinth/assets/icons/bug.svg?view'
 import CircleAlertIcon from '@modrinth/assets/icons/circle-alert.svg?view'
 import CodeIcon from '@modrinth/assets/icons/code.svg?view'
 import CoffeeIcon from '@modrinth/assets/icons/coffee.svg?view'
@@ -51,6 +52,9 @@ import { JavaVersions, RecommendedJava, SystemMemory } from '../../java/java.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
 import { memorySlider } from '../../java/memory-slider.ts'
 import { SettingsTab } from '../../settings/message.ts'
+import { RelinkShare } from '../../sharing/components/RelinkShare.ts'
+import { InstanceTroubleshooting } from '../../troubleshooting/InstanceTroubleshooting.ts'
+import { troubleshootingMessages } from '../../troubleshooting/messages.ts'
 import { ChangeInstanceIcon, EditInstance, RepairInstance, SetInstanceGroups } from '../commands.ts'
 import { RandomizeInstanceIcon, RecentIcons, SaveEditedIcon } from '../icons.ts'
 import {
@@ -759,6 +763,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 					),
 					h.span.class('text-primary').children(t(messages.repairDescription)),
 				)
+			const relink = RelinkShare(h, { key: 'relink', props: { instance } })
 			if (instance.link !== null || model.install === null)
 				return h.div.class('flex flex-col gap-6').children(
 					h.div.class('flex flex-col gap-2.5').children(
@@ -792,6 +797,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						],
 					),
 					repair,
+					relink,
 				)
 			const install = model.install
 			const edit = (change: Partial<typeof install>) =>
@@ -901,6 +907,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						),
 				),
 				repair,
+				relink,
 			)
 		}
 
@@ -1118,13 +1125,20 @@ const InstanceSettingsModalNoDeps = Html.component({
 				? generalTab()
 				: model.tab === 'installation'
 					? installationTab()
-					: model.tab === 'sandbox'
-						? sandboxTab()
-						: model.tab === 'java'
-							? javaTab()
-							: model.tab === 'window'
-								? windowTab()
-								: hooksTab()
+					: model.tab === 'troubleshooting'
+						? InstanceTroubleshooting(h, {
+								key: 'troubleshooting',
+								props: {
+									instance: { id: instance.id, name: instance.name, iconPath: instance.iconPath },
+								},
+							})
+						: model.tab === 'sandbox'
+							? sandboxTab()
+							: model.tab === 'java'
+								? javaTab()
+								: model.tab === 'window'
+									? windowTab()
+									: hooksTab()
 		return h.div.class('contents').children(
 			TabbedModal(h, {
 				props: {
@@ -1133,6 +1147,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 					tabs,
 					selected: model.tab,
 					hasBreadcrumb: true,
+					compact: true,
 				},
 				onEmit: {
 					Hide: () => Message.RequestedHide(),
@@ -1140,17 +1155,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 					Selected: ({ value }) => Message.PickedTab({ tab: value }),
 				},
 				slots: {
-					breadcrumb: [
-						InstanceIcon(h, {
-							props: {
-								instanceId: instance.id,
-								name: instance.name,
-								iconPath: instance.iconPath,
-								size: '24px',
-							},
-						}),
-						h.span.class('truncate').children(instance.name),
-					],
+					breadcrumb: h.span.class('truncate').children(instance.name),
 					content,
 				},
 			}),
@@ -1181,6 +1186,12 @@ const sidebarTabs = (intl: VIntl): ReadonlyArray<TabbedModalTab> => {
 			value: 'installation',
 			label: t(messages.installation),
 			icon: WrenchIcon,
+			category: instance,
+		},
+		{
+			value: 'troubleshooting',
+			label: t(troubleshootingMessages.tabTitle),
+			icon: BugIcon,
 			category: instance,
 		},
 		{

@@ -160,6 +160,7 @@ describe('the content calls', () => {
 		['SyncContentFiles', []],
 		['GetLinkedModpack', ['ModrinthUnavailable', 'ProjectNotFound']],
 		['ListLinkedModpackContent', []],
+		['GetContentList', []],
 		['CountLinkedModpackContent', []],
 		['UnlinkModpack', []],
 		['ListPackExportCandidates', ['InvalidPath']],

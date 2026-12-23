@@ -11,6 +11,7 @@ import { expect } from 'vitest'
 
 import { englishIntl } from '../i18n.ts'
 import { Theme } from '../shell/theme.ts'
+import { DebugExports } from '../troubleshooting/debug-exports.ts'
 import type { SettingsTab } from './message.ts'
 import { RestartApp } from '../shell/app-update.ts'
 import { CancelMove, SaveClientSettings, SettingsModalNoDeps } from './SettingsModal.ts'
@@ -29,6 +30,7 @@ const scene = (tab: SettingsTab, movingTo: string | null = null) =>
 		scene
 			.shared(I18n, englishIntl)
 			.shared(Theme, { preferred: 'dark', active: 'dark', system: 'cocoa' })
+			.shared(DebugExports, { exports: [], choosing: [] })
 			.loaded('client', client)
 			.loaded('shared', shared)
 			.loaded('accounts', { signedIn: null, saved: [] })

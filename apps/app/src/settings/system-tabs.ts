@@ -23,6 +23,8 @@ import type { Html } from 'effect/ui/html'
 
 import { JavaInstallations } from '../java/JavaInstallations.ts'
 import { memorySlider } from '../java/memory-slider.ts'
+import { troubleshootingMessages } from '../troubleshooting/messages.ts'
+import { AppCache } from './AppCache.ts'
 import { ContentStorage } from './ContentStorage.ts'
 import { type Draft, SettingsMessage, type SlidingValues } from './message.ts'
 
@@ -616,7 +618,7 @@ export const ResourcesTab = (
 	)
 }
 
-const troubleshootingMessages = defineMessages({
+const troubleshootingTabMessages = defineMessages({
 	backups: {
 		id: 'app.settings.resource-management.app-database-backups.title',
 		defaultMessage: 'App database backups',
@@ -630,18 +632,10 @@ const troubleshootingMessages = defineMessages({
 		defaultMessage:
 			'Backups of important app data are stored here in case you need to recover them later.',
 	},
-	debugInfo: {
-		id: 'app.settings.resource-management.debug-info.title',
-		defaultMessage: 'Debug info',
-	},
 	debugInfoDescription: {
 		id: 'app.settings.resource-management.debug-info.description',
 		defaultMessage:
 			'Export app logs and diagnostic data to a ZIP file to share when asking for help.',
-	},
-	exportDebugInfo: {
-		id: 'app.settings.resource-management.debug-info.export',
-		defaultMessage: 'Export debug info',
 	},
 	copyDetails: {
 		id: 'app.settings.resource-management.always-show-copy-details.title',
@@ -659,8 +653,9 @@ export const TroubleshootingTab = (
 	{ intl, client }: SystemContext,
 	{ exporting }: { readonly exporting: boolean },
 ) => {
-	const m = troubleshootingMessages
+	const m = troubleshootingTabMessages
 	return h.div.class('flex flex-col gap-6').children(
+		AppCache(h, { props: { skipConfirm: client.skipNonEssentialWarnings } }),
 		SettingsFieldRow(h, {
 			title: intl.formatMessage(m.backups),
 			description: intl.formatMessage(m.backupsDescription),
@@ -671,13 +666,13 @@ export const TroubleshootingTab = (
 				.children(FolderOpenIcon(h), intl.formatMessage(m.openBackups)),
 		}),
 		SettingsFieldRow(h, {
-			title: intl.formatMessage(m.debugInfo),
+			title: intl.formatMessage(troubleshootingMessages.debugInfoTitle),
 			description: intl.formatMessage(m.debugInfoDescription),
 			muted: true,
-			control: Button(h, { loading: exporting })
+			control: Button(h, { disabled: exporting })
 				.class('w-fit')
 				.on('click', SettingsMessage.ClickedExportDebugInfo())
-				.children(DownloadIcon(h), intl.formatMessage(m.exportDebugInfo)),
+				.children(DownloadIcon(h), intl.formatMessage(troubleshootingMessages.exportDebugInfo)),
 		}),
 		SettingsToggleRow(h, {
 			id: 'always-show-copy-details',

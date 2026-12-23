@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema'
 export const SettingsSection = Schema.Literals([
 	'general',
 	'installation',
+	'troubleshooting',
 	'sandbox',
 	'java',
 	'window',

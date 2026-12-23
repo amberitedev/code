@@ -142,6 +142,8 @@ export const TabbedModal = Html.component({
 		hasBreadcrumb: Schema.optional(Schema.Boolean),
 		/** On a phone, opens onto the selected tab's page instead of the list of tabs. */
 		opensOnPage: Schema.optional(Schema.Boolean),
+		/** On a computer, 1080px by 800px in place of 1200px by 1024px. */
+		compact: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		width: Schema.NullOr(Schema.Number),
@@ -173,7 +175,15 @@ export const TabbedModal = Html.component({
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
-		const { open, header, tabs, selected, hasFooter = false, hasBreadcrumb = false } = h.props
+		const {
+			open,
+			header,
+			tabs,
+			selected,
+			hasFooter = false,
+			hasBreadcrumb = false,
+			compact = false,
+		} = h.props
 		const { width, railExpanded } = model
 		const layout =
 			width === null || width > RAIL_MAX_WIDTH
@@ -388,14 +398,16 @@ export const TabbedModal = Html.component({
 			props: {
 				open,
 				...(hasBreadcrumb ? {} : { header }),
-				maxWidth: '1200px',
-				width: '1200px',
+				maxWidth: compact ? '1080px' : '1200px',
+				width: compact ? '1080px' : '1200px',
 				noPadding: true,
 				hideHeader: mobile,
 				mobileSheet: true,
 				bodyClass: [
 					'!bg-surface-3 [&>[data-modal-content]]:flex [&>[data-modal-content]]:flex-1',
-					!mobile && 'h-[min(1024px,calc(100dvh-6rem))] !rounded-xl',
+					!mobile && '!rounded-xl',
+					!mobile &&
+						(compact ? 'h-[min(800px,calc(100dvh-6rem))]' : 'h-[min(1024px,calc(100dvh-6rem))]'),
 				]
 					.filter(Boolean)
 					.join(' '),

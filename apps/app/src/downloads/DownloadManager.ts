@@ -9,9 +9,13 @@ import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ProgressBar } from '@amberite/ui/components/base/ProgressBar'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
+import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -20,7 +24,17 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { InstanceIcon } from '../components/InstanceIcon.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
+import {
+	canCancel,
+	CanceledDebugExport,
+	type DebugExport,
+	DebugExports,
+	DismissedDebugExport,
+	RevealedDebugExport,
+} from '../troubleshooting/debug-exports.ts'
+import { troubleshootingMessages } from '../troubleshooting/messages.ts'
 
 const messages = defineMessages({
 	show: { id: 'app.download-manager.show-tasks', defaultMessage: 'Show tasks' },
@@ -34,6 +48,18 @@ const messages = defineMessages({
 		id: 'app.action-bar.install.unknown-instance',
 		defaultMessage: 'Unknown instance',
 	},
+	dismiss: { id: 'app.action-bar.install.dismiss', defaultMessage: 'Dismiss' },
+	remove: { id: 'app.download-manager.remove', defaultMessage: 'Remove from history' },
+	openInFolder: {
+		id: 'app.download-manager.open-in-folder-label',
+		defaultMessage: 'Open in folder: {title}',
+	},
+})
+
+const exportStages = defineMessages({
+	preparing: { id: 'app.debug-export.preparing', defaultMessage: 'Preparing files…' },
+	exporting: { id: 'app.debug-export.exporting', defaultMessage: 'Exporting…' },
+	finishing: { id: 'app.debug-export.finishing', defaultMessage: 'Finishing…' },
 })
 
 /** What a run makes, for its title until it has an instance to name it. */
@@ -116,6 +142,9 @@ const phases = defineMessages({
 const Message = UiSchema.TaggedEnum({
 	ClickedCancel: { where: Where, executionId: Schema.String },
 	ClickedRetry: { where: Where, executionId: Schema.String, workflow: WorkflowName },
+	CanceledExport: { id: Schema.String },
+	DismissedExport: { id: Schema.String },
+	RevealedExport: { id: Schema.String },
 	Finished: {},
 	Failed: { reason: Schema.String },
 })
@@ -167,13 +196,14 @@ type Located = { readonly where: Where; readonly run: WorkflowRun }
 
 /**
  * The title bar's tasks: every install still running or waiting on a failure, on this machine and
- * on the account's Cores, as each engine reports them, with cancel and retry.
+ * on the account's Cores, as each engine reports them, with cancel and retry. The debug info exports
+ * are listed with them, and stay once saved so a click can show the file.
  */
 export const DownloadManager = Html.component({
 	name: 'DownloadManager',
 	model: Schema.Struct({}),
 	message: Message,
-	reads: { intl: I18n },
+	reads: { intl: I18n, exports: DebugExports },
 	queries: {
 		cores: { query: AccountCores, args: () => ({}) },
 		runs: {
@@ -203,6 +233,9 @@ export const DownloadManager = Html.component({
 		update: {
 			ClickedCancel: ($, args) => $.run(CancelRun.make(args)),
 			ClickedRetry: ($, args) => $.run(RetryRun.make(args)),
+			CanceledExport: ($, { id }) => $.send(DebugExports, CanceledDebugExport({ id })),
+			DismissedExport: ($, { id }) => $.send(DebugExports, DismissedDebugExport({ id })),
+			RevealedExport: ($, { id }) => $.send(DebugExports, RevealedDebugExport({ id })),
 			Finished: ($) => $.model,
 			Failed: ($, { reason }) =>
 				$.send(
@@ -229,7 +262,15 @@ export const DownloadManager = Html.component({
 				return where._tag === 'Core' ? `${title} (${where.name})` : title
 			}
 			const running = runs.filter((run) => run.status._tag === 'Running')
-			const overall = progressOf(running)
+			const { exports } = h.reads.exports
+			const exporting = exports.filter(({ state }) => state._tag === 'Running')
+			const overall = progressOf([...running.map(fractionOf), ...exporting.map(exportFractionOf)])
+			const failed =
+				runs.some((run) => run.status._tag === 'Failed') ||
+				exports.some(({ state }) => state._tag === 'Failed')
+			// A saved export waits in the list without calling for attention.
+			const pending = all.length + exports.filter(({ state }) => state._tag !== 'Succeeded').length
+			const active = running.length + exporting.length
 			return FloatingMenu(h, {
 				key: 'downloads',
 				props: {
@@ -237,7 +278,7 @@ export const DownloadManager = Html.component({
 					align: 'end',
 					// Idle, it is the bare icon, so the title bar keeps its shape when a run starts.
 					class:
-						all.length === 0
+						pending === 0
 							? 'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary transition-colors hover:bg-surface-4 active:bg-surface-5'
 							: 'inline-flex h-9 items-center gap-2 rounded-full border-0 bg-surface-4 px-3 text-sm font-medium text-primary tabular-nums hover:bg-surface-5',
 					panelClass: '!p-0 overflow-hidden',
@@ -245,10 +286,8 @@ export const DownloadManager = Html.component({
 				slots: {
 					default: [
 						DownloadIcon(h).class('size-4'),
-						runs.some((run) => run.status._tag === 'Failed') &&
-							h.span.class('size-1.5 rounded-full bg-red').attr('aria-hidden', 'true'),
-						all.length > 0 &&
-							(overall === null ? `${runs.length}` : `${Math.round(overall * 100)}%`),
+						failed && h.span.class('size-1.5 rounded-full bg-red').attr('aria-hidden', 'true'),
+						pending > 0 && (overall === null ? `${pending}` : `${Math.round(overall * 100)}%`),
 					],
 					popper: h.div
 						.attr('role', 'dialog')
@@ -263,19 +302,22 @@ export const DownloadManager = Html.component({
 									h.span
 										.class('text-base font-semibold leading-6 text-contrast')
 										.children(intl.formatMessage(messages.tasks)),
-									running.length > 0 &&
+									active > 0 &&
 										h.span
 											.class('text-xs font-medium leading-4 text-secondary tabular-nums')
-											.children(intl.formatMessage(messages.active, { count: running.length })),
+											.children(intl.formatMessage(messages.active, { count: active })),
 								),
 							h.div
 								.class('flex max-h-[60vh] flex-col gap-2 overflow-y-auto bg-surface-2 p-2')
 								.children(
-									all.length === 0
+									all.length + exports.length === 0
 										? h.p
 												.class('m-0 p-2 text-sm text-secondary')
 												.children(intl.formatMessage(messages.empty))
-										: all.map((located) => Run(h, intl, located, titleOf(located))),
+										: [
+												...all.map((located) => Run(h, intl, located, titleOf(located))),
+												...exports.map((each) => Export(h, intl, each)),
+											],
 								),
 						),
 				},
@@ -299,12 +341,18 @@ type H = Html.H<typeof Message.Type>
 const fractionOf = ({ progress }: WorkflowRun) =>
 	progress === null || progress.total === 0 ? null : Math.min(progress.current / progress.total, 1)
 
-/** How far the runs that report progress are, together, from 0 to 1; null when none does. */
-const progressOf = (runs: ReadonlyArray<WorkflowRun>) => {
-	const fractions = runs.flatMap((run) => {
-		const fraction = fractionOf(run)
-		return fraction === null ? [] : [fraction]
-	})
+const exportFractionOf = ({ state }: DebugExport) =>
+	state._tag !== 'Running' ||
+	state.progress === null ||
+	state.progress.stage !== 'exporting' ||
+	state.progress.total === null ||
+	state.progress.total === 0
+		? null
+		: Math.min(state.progress.done / state.progress.total, 0.99)
+
+/** How far the tasks that report progress are, together, from 0 to 1; null when none does. */
+const progressOf = (tasks: ReadonlyArray<number | null>) => {
+	const fractions = tasks.filter((fraction) => fraction !== null)
 	return fractions.length === 0
 		? null
 		: fractions.reduce((sum, fraction) => sum + fraction, 0) / fractions.length
@@ -394,6 +442,106 @@ const Run = (h: H, intl: VIntl, { where, run }: Located, title: string) => {
 							run.progress !== null &&
 								run.progress.total > 0 &&
 								h.span.children(`${run.progress.current} / ${run.progress.total}`),
+						),
+				),
+		)
+}
+
+/** One debug info export: its instance, how far it is, and once saved a click shows the zip. */
+const Export = (h: H, intl: VIntl, task: DebugExport) => {
+	const { id, path, instance, state } = task
+	const t = intl.formatMessage
+	const title = instance?.name ?? t(troubleshootingMessages.exportDebugInfo)
+	const progress = state._tag === 'Running' ? state.progress : null
+	const stage = t(exportStages[progress?.stage ?? 'preparing'])
+	const fraction = exportFractionOf(task)
+	const bytes = useFormatBytes(intl)
+	const action = (label: string, icon: typeof XIcon, message: typeof Message.Type) =>
+		IconButton(h, { label, size: 'xs' }).attr('title', label).on('click', message).children(icon(h))
+	const about = [
+		instance === null
+			? h.div
+					.class(
+						'flex size-9 shrink-0 items-center justify-center rounded-xl border border-solid border-surface-5 bg-purple/10',
+					)
+					.children(DownloadIcon(h).class('size-6 text-primary').attr('aria-hidden', 'true'))
+			: InstanceIcon(h, {
+					key: `icon:${id}`,
+					props: {
+						instanceId: instance.id,
+						name: instance.name,
+						iconPath: instance.iconPath,
+						size: '36px',
+						noShadow: true,
+					},
+				}),
+		h.span
+			.class('flex min-w-0 flex-1 flex-col gap-0.5')
+			.children(
+				h.span.class('truncate text-sm font-semibold leading-5 text-contrast').children(title),
+				state._tag === 'Failed' &&
+					h.span
+						.class('flex min-w-0 items-center gap-1.5 text-xs leading-4 text-secondary')
+						.children(
+							h.span.class('size-1.5 shrink-0 rounded-full bg-red').attr('aria-hidden', 'true'),
+							h.span.class('shrink-0 font-semibold text-contrast').children(t(messages.failed)),
+							h.span.class('truncate').attr('title', state.error).children(state.error),
+						),
+				state._tag === 'Succeeded' &&
+					h.span
+						.class('flex min-w-0 items-center gap-1 text-xs font-medium leading-4 text-primary')
+						.children(
+							h.span
+								.class('shrink-0')
+								.children(
+									useRelativeTime(intl, { style: 'narrow', numeric: 'always' })(state.finishedAt),
+								),
+							h.span.attr('aria-hidden', 'true').children('•'),
+							h.span.class('truncate').children(path.split(/[/\\]/).pop() ?? path),
+						),
+			),
+	]
+	return h.div
+		.key(id)
+		.class('card-shadow flex flex-col gap-3 rounded-xl bg-surface-4 p-3')
+		.children(
+			h.div.class('flex items-center gap-2').children(
+				state._tag === 'Succeeded'
+					? h.button
+							.attrs({ type: 'button', 'aria-label': t(messages.openInFolder, { title }) })
+							.class(
+								'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+							)
+							.on('click', Message.RevealedExport({ id }))
+							.children(about)
+					: h.div.class('flex min-w-0 flex-1 items-center gap-2').children(about),
+				canCancel(task) &&
+					action(t(commonMessages.cancelButton), XIcon, Message.CanceledExport({ id })),
+				state._tag === 'Failed' &&
+					action(t(messages.dismiss), XIcon, Message.DismissedExport({ id })),
+				state._tag === 'Succeeded' &&
+					action(t(messages.remove), TrashIcon, Message.DismissedExport({ id })),
+			),
+			state._tag === 'Running' &&
+				h.div.class('flex flex-col gap-2').children(
+					ProgressBar(h, {
+						key: `progress:${id}`,
+						progress: fraction ?? 0,
+						waiting: fraction === null,
+						gradientBorder: false,
+						fullWidth: true,
+						label: `${title}: ${stage}`,
+						labelClass: 'sr-only',
+					}),
+					h.div
+						.class(
+							'flex items-center justify-between gap-2 text-xs font-medium leading-4 text-primary tabular-nums',
+						)
+						.children(
+							h.span.class('truncate').children(stage),
+							progress !== null &&
+								progress.total !== null &&
+								h.span.children(`${bytes(progress.done)} / ${bytes(progress.total)}`),
 						),
 				),
 		)

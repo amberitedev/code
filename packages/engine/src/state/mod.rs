@@ -310,6 +310,7 @@ pub struct SavedSecrets {
 
 pub struct SavedMinecraftAccount {
     pub access_token: String,
+    pub refresh_token: String,
     pub name: String,
     pub id: uuid::Uuid,
 }

@@ -72,6 +72,7 @@ import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
 import { TitleBar } from './shell/title-bar.ts'
 import { Warnings } from './shell/warnings.ts'
+import { DebugExportsLayer, ProvideDebugExports } from './troubleshooting/debug-exports.ts'
 import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 
 const messages = defineMessages({
@@ -575,13 +576,16 @@ export const App = Html.component({
 																			view: () =>
 																				ProvideSettings(h, {
 																					view: () =>
-																						h.div.class('contents').children(
-																							Shell(h, {
-																								props: { route: model.route, windowControls },
-																							}),
-																							OpenedLinks(h, {}),
-																							Warnings(h, {}),
-																						),
+																						ProvideDebugExports(h, {
+																							view: () =>
+																								h.div.class('contents').children(
+																									Shell(h, {
+																										props: { route: model.route, windowControls },
+																									}),
+																									OpenedLinks(h, {}),
+																									Warnings(h, {}),
+																								),
+																						}),
 																				}),
 																		}),
 																	},
@@ -606,6 +610,7 @@ export const App = Html.component({
 				SetDecorations.layer,
 				Toaster.layer,
 				NewInstanceLayer,
+				DebugExportsLayer,
 			),
 		),
 	)
