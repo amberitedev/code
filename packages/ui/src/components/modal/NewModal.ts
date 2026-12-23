@@ -217,6 +217,8 @@ export const NewModal = Html.component({
 											})
 											.class(
 												'modal-body flex flex-col rounded-2xl border border-solid border-surface-5 bg-bg-raised outline-hidden',
+												// The usual input color is a modal's own, which would hide every input in it.
+												'[--color-input-bg:var(--surface-4)]',
 												h.props.bodyClass,
 											)
 											.attr(
