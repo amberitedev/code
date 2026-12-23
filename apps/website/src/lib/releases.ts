@@ -92,7 +92,7 @@ function newest(product: Product, published: GithubRelease[]): Release | null {
 	return latest ?? null
 }
 
-async function fromGithub(): Promise<Releases> {
+export async function fromGithub(): Promise<Releases> {
 	const token = process.env.GITHUB_TOKEN
 	const published: GithubRelease[] = []
 	// The App, the Core and their betas share one list, so a stable release may be pages back.

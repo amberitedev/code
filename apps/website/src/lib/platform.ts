@@ -27,8 +27,11 @@ export type DownloadChoice = Pick<ReleaseFile, 'os' | 'arch' | 'url'> & {
 	note: string
 }
 
-/** The file to hand this visitor: the first listed for their system, their architecture first. */
+/**
+ * The file to hand this visitor: the first listed for their system and architecture. Windows on ARM
+ * runs x64 programs, so it takes one of those when there is nothing else.
+ */
 export function pickFile(files: DownloadChoice[], os: Os, arch: Arch): DownloadChoice | undefined {
 	const forOs = files.filter((file) => file.os === os)
-	return forOs.find((file) => file.arch === arch) ?? forOs[0]
+	return forOs.find((file) => file.arch === arch) ?? (os === 'windows' ? forOs[0] : undefined)
 }

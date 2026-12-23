@@ -16,7 +16,7 @@ const switches = [
 
 <SiteNav />
 
-<div class="board" data-board data-host="on" data-connect="on" data-share="on">
+<main class="board" data-board data-host="on" data-connect="on" data-share="on">
 	<div class="wrap hero">
 		<div class="pitch">
 			<h1>Three switches between you and a server your friends can join.</h1>
@@ -162,7 +162,7 @@ const switches = [
 			<a class="btn dark" href="/core">Get the Core</a>
 		</div>
 	</section>
-</div>
+</main>
 
 <SiteFooter />
 
@@ -585,6 +585,7 @@ const switches = [
 	// Each breaker writes its state to the board; CSS lights the matching section and the bill.
 	const board = document.querySelector<HTMLElement>('[data-board]')
 	const status = document.querySelector<HTMLElement>('[data-status]')
+	const bill = document.querySelector<HTMLElement>('[data-bill]')
 	const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-switch]')]
 
 	for (const button of buttons) {
@@ -596,6 +597,7 @@ const switches = [
 			board.dataset[key] = on ? 'on' : 'off'
 			document.getElementById(key)?.classList.toggle('dark', !on)
 			const count = buttons.filter((b) => b.getAttribute('aria-checked') === 'true').length
+			bill?.setAttribute('aria-hidden', String(count < buttons.length))
 			if (status)
 				status.textContent =
 					count === buttons.length ? `${count} of 3 on. Bill printed.` : `${count} of 3 on. No bill yet.`
