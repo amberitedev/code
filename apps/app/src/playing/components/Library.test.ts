@@ -151,6 +151,7 @@ it.effect('moves a group of the user', () =>
 			.expect(HtmlLocator.role('button', { name: 'Move Farming' }))
 			.toExist()
 			.childEmit(SortableList, SortableListEvents.Reordered({ from: 1, to: 0 }))
+			.resolve(SaveLibraryView, Component.noop)
 			.expectExact(SetInstanceGroupOrder)
 			.resolve(SetInstanceGroupOrder, Component.noop),
 	),
@@ -283,8 +284,8 @@ const onCloud = { view: { ...defaultLibraryView, tab: 'cloud' as const } }
 
 const button = (name: string) => HtmlLocator.role('button', { name })
 
-/** The line on a card that says its share waits. */
-const pending = Locator.attr('title', 'Pending install')
+/** The spinner on a card that says its share waits. */
+const pending = HtmlLocator.role('img', { name: 'Pending install' })
 
 /** The circle that picks the card at `index`. */
 const circle = (index: number) =>

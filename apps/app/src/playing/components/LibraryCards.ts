@@ -10,8 +10,10 @@ import { DragPreviewStack } from '@amberite/ui/components/base/DragPreviewStack'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
+import type { Icon } from '@amberite/ui/icons/Icon'
 import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
@@ -46,7 +48,10 @@ import { drawnIcon } from './DrawnIcon.ts'
 import { LibraryCard } from './LibraryCard.ts'
 
 const SHOWN_ON_HOVER =
-	'opacity-0 transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100'
+	'opacity-0 transition-opacity group-hover/card:opacity-100 group-has-[:focus-visible]/card:opacity-100'
+
+/** A card gives way while it is pressed, but not under a press on its circle. */
+const PRESSED = '[&:active:not(:has([data-pick]:active))]:scale-[0.95]'
 
 /** What the cards read of the library, the same for all of them. */
 export interface LibraryCardsState {
@@ -58,6 +63,7 @@ export interface LibraryCardsState {
 	/** The ids of the shares waiting to install. */
 	readonly pending: ReadonlySet<string>
 	readonly selection: LibrarySelection
+	readonly shift: boolean
 	/** The open right-click menu, and the menu open inside it. */
 	readonly menu: string | null
 	readonly submenu: string | null
@@ -135,7 +141,7 @@ export const libraryCard = (
 }
 
 const selectOf = (
-	{ intl, selection }: LibraryCardsState,
+	{ intl, selection, shift }: LibraryCardsState,
 	groupId: string,
 	{ id, name }: { readonly id: string; readonly name: string },
 ) => {
@@ -144,6 +150,7 @@ const selectOf = (
 	return {
 		selected,
 		selecting: selection.picks.length > 0,
+		rangeStart: shift && selection.anchor !== null && pickKey(selection.anchor) === pickKey(pick),
 		label: intl.formatMessage(selected ? messages.deselect : messages.select),
 		cardLabel: intl.formatMessage(selected ? messages.deselectWithName : messages.selectWithName, {
 			name,
@@ -173,13 +180,18 @@ const withMenu = <R>(
 
 /** The cloud on a shared instance's picture, which says who shares it. */
 const sharedBadge = (h: Html.H<LibraryMessage>, compact: boolean, label: string) =>
-	h.span
-		.attrs({ role: 'img', 'aria-label': label, title: label })
-		.class(
-			'absolute z-[2] flex items-center justify-center rounded-full bg-white/70 text-surface-1',
-			compact ? 'left-0 top-0 size-4' : 'left-1.5 top-1.5 size-6',
-		)
-		.children(CloudIcon(h).class(compact ? 'size-2.5' : 'size-4', '[stroke-width:2.5]'))
+	Tooltip(h, {
+		key: 'shared',
+		text: label,
+		// A link with no href, as a tooltip hangs on nothing else.
+		trigger: h.a
+			.attrs({ role: 'img', tabindex: '-1', 'aria-label': label })
+			.class(
+				'absolute z-[2] flex items-center justify-center rounded-full bg-white/70 text-surface-1',
+				compact ? 'left-0 top-0 size-4' : 'left-1.5 top-1.5 size-6',
+			)
+			.children(CloudIcon(h).class(compact ? 'size-2.5' : 'size-4', '[stroke-width:2.5]')),
+	})
 
 /** Who shares something, or undefined when this computer cannot tell. */
 const sharedBy = (
@@ -194,13 +206,13 @@ const sharedBy = (
 }
 
 // The spinner stands still: a turning one on every waiting card would repaint the whole time.
-const waiting = (h: Html.H<LibraryMessage>, compact: boolean) =>
+const waiting = (h: Html.H<LibraryMessage>, compact: boolean, label: string) =>
 	h.div
 		.class('pointer-events-none absolute inset-0 z-[1] flex items-center justify-center')
 		.children(
 			h.div.class('absolute inset-0 bg-surface-1 opacity-30'),
 			SpinnerIcon(h)
-				.attr('aria-hidden', 'true')
+				.attrs({ role: 'img', 'aria-label': label })
 				.class('relative text-contrast', compact ? 'size-5' : 'size-[30%]'),
 		)
 
@@ -212,6 +224,8 @@ const canRepair = ({ installStage, contentLocked, link, sharedInstance }: Instan
 	!contentLocked &&
 	(installStage === 'packInstalled' ||
 		(sharedInstance === null && (link === null || link._tag === 'ServerProject')))
+
+const FilledStarIcon: Icon = (h) => StarIcon(h).class('fill-current')
 
 /** An instance on this computer: the card opens it, and its button plays or stops it. */
 const instanceCard = (
@@ -316,7 +330,7 @@ const instanceCard = (
 			{
 				id: 'favorite',
 				label: t(favorite ? messages.removeFromFavorites : messages.addToFavorites),
-				icon: StarIcon,
+				icon: favorite ? FilledStarIcon : StarIcon,
 				onPick: setGroups(
 					favorite
 						? groupIds.filter((other) => other !== FAVORITES_GROUP_ID)
@@ -325,10 +339,10 @@ const instanceCard = (
 			},
 			{
 				id: 'folder',
-				label: t(commonMessages.openFolderButton),
-				icon: FolderOpenIcon,
+				label: t(state.shift ? messages.copyPath : commonMessages.openFolderButton),
+				icon: state.shift ? ClipboardCopyIcon : FolderOpenIcon,
 				divided: true,
-				onPick: LibraryMessage.ClickedOpenFolder({ instanceId: id }),
+				onPick: LibraryMessage.UsedFolder({ instanceId: id, use: state.shift ? 'copy' : 'open' }),
 			},
 			{
 				id: 'edit-icon',
@@ -415,7 +429,7 @@ const instanceCard = (
 			},
 			{
 				id: 'delete',
-				label: t(messages.deleteInstance),
+				label: t(messages.deleteAction),
 				icon: TrashIcon,
 				danger: true,
 				divided: true,
@@ -426,7 +440,7 @@ const instanceCard = (
 			LibraryCard(h, {
 				key,
 				name,
-				about: installing ? t(messages.installing) : loaderLabel(instance),
+				about: loaderLabel(instance),
 				compact,
 				press: {
 					label: t(messages.openWithName, { name }),
@@ -438,10 +452,12 @@ const instanceCard = (
 					.children(
 						instanceIcon(h, compact, `icon:${key}`, instance),
 						by !== undefined && sharedBadge(h, compact, by),
-						(installing || starting) && !playing && waiting(h, compact),
+						(installing || starting) &&
+							!playing &&
+							waiting(h, compact, t(starting ? messages.loading : messages.installing)),
 					),
 				action,
-			}).class(state.dragging.includes(key) && 'opacity-50'),
+			}).class(state.dragging.includes(key) ? 'opacity-50' : !select.selecting && PRESSED),
 			key,
 		),
 	)
@@ -506,7 +522,7 @@ const shareCard = (
 		LibraryCard(h, {
 			key,
 			name: share.name,
-			about: pending ? t(messages.pendingInstall) : loaderLabel(share),
+			about: loaderLabel(share),
 			compact,
 			press: pending
 				? { label: t(messages.pendingInstall), onClick: undefined }
@@ -530,8 +546,9 @@ const shareCard = (
 							}),
 					),
 				by !== undefined && sharedBadge(h, compact, by),
-				pending && waiting(h, compact),
+				pending && waiting(h, compact, t(messages.pendingInstall)),
 			),
+			actionClass: 'bottom-2 right-2',
 			action:
 				pending || select.selecting
 					? undefined

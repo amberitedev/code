@@ -1269,7 +1269,7 @@
     "message": "Delete"
   },
   "app.library.instance.action.duplicate": {
-    "message": "Duplicate instance"
+    "message": "Duplicate"
   },
   "app.library.instance.action.hide-from-library": {
     "message": "Hide from library"
@@ -4230,7 +4230,7 @@
     "message": "Locked instances cannot be duplicated."
   },
   "instance.settings.tabs.general.duplicate-instance": {
-    "message": "Duplicate instance"
+    "message": "Duplicate"
   },
   "instance.settings.tabs.general.duplicate-instance.description": {
     "message": "Creates a copy of this instance, including worlds, configs, mods, etc."

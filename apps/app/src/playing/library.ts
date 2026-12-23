@@ -45,6 +45,8 @@ export const LibraryDisplay = Schema.Struct({
 	sort: Schema.Struct({ field: LibrarySort, direction: Schema.Literals(['asc', 'desc']) }),
 	groupBy: LibraryGroupBy,
 	collapsed: Schema.Array(Schema.String),
+	/** How many of the user's groups come before the ungrouped instances. Last unless set. */
+	ungroupedAt: Schema.optional(Schema.Number),
 })
 export type LibraryDisplay = typeof LibraryDisplay.Type
 
@@ -241,9 +243,12 @@ export const filterValues = (entries: ReadonlyArray<ListedInstance>, filter: Lib
 	...new Set(entries.map((entry) => filterValueOf[filter](factsOf(entry)))),
 ]
 
+/** Whether the search is in use, which opens every group. */
+export const isSearching = ({ search }: Pick<LibraryView, 'search'>) => search.trim() !== ''
+
 /** Whether the search or a filter narrows the library. */
 export const isNarrowed = (search: string, filters: LibraryFilters) =>
-	search.trim() !== '' || Object.values(filters).some((values) => values.length > 0)
+	isSearching({ search }) || Object.values(filters).some((values) => values.length > 0)
 
 const loaderPriority: Record<string, number> = { fabric: 0, forge: 1, neoforge: 2 }
 
@@ -278,8 +283,8 @@ export const tabFilters = (filters: LibraryFilters, tab: LibraryTab): LibraryFil
 
 /**
  * The entries of the view's tab that match its search and filters, sorted and grouped as the tab
- * says. By group, an entry shows in each of its groups, the ungrouped come last, and every group
- * but an empty Favorites shows unless the search or a filter narrows the library.
+ * says. By group, an entry shows in each of its groups, the ungrouped come where the user put them,
+ * and every group but an empty Favorites shows unless the search or a filter narrows the library.
  */
 export const libraryGroups = (
 	entries: ReadonlyArray<ListedInstance>,
@@ -305,14 +310,23 @@ export const libraryGroups = (
 		const members = (keep: (groupIds: ReadonlyArray<string>) => boolean) =>
 			shown.filter(({ entry }) => keep(groupsOf(entry.id))).map(({ entry }) => entry)
 		const ungrouped = members((ids) => ids.length === 0)
+		const named = groups.groups.map(({ id, name }) => ({
+			id,
+			name,
+			entries: members((ids) => ids.includes(id)),
+		}))
+		const own = named.filter(({ id }) => id !== FAVORITES_GROUP_ID)
 		return [
-			...groups.groups
-				.map(({ id, name }) => ({ id, name, entries: members((ids) => ids.includes(id)) }))
-				.filter(
-					(group) => group.entries.length > 0 || (!narrowed && group.id !== FAVORITES_GROUP_ID),
-				),
-			...(ungrouped.length === 0 ? [] : [{ id: UNGROUPED, name: '', entries: ungrouped }]),
-		]
+			...named.filter(({ id }) => id === FAVORITES_GROUP_ID),
+			...withUngrouped(own, view.displays[view.tab].ungroupedAt, {
+				id: UNGROUPED,
+				name: '',
+				entries: ungrouped,
+			}),
+		].filter(
+			({ id, entries }) =>
+				entries.length > 0 || (!narrowed && id !== FAVORITES_GROUP_ID && id !== UNGROUPED),
+		)
 	}
 	return Array.from(
 		Map.groupBy(shown, ({ facts }) => groupOf[groupBy](facts)),
@@ -322,6 +336,30 @@ export const libraryGroups = (
 			entries: members.map(({ entry }) => entry),
 		}),
 	).sort((a, b) => groupOrder[groupBy](a.name, b.name))
+}
+
+const withUngrouped = <A>(own: ReadonlyArray<A>, at: number | undefined, ungrouped: A) =>
+	own.toSpliced(at ?? own.length, 0, ungrouped)
+
+/**
+ * The order of the user's groups, and the place of the ungrouped instances among them, once the
+ * groups that show are in the order `shown`. Those the search hides keep their places.
+ */
+export const reorderGroups = (
+	own: ReadonlyArray<string>,
+	ungroupedAt: number | undefined,
+	shown: ReadonlyArray<string>,
+): { readonly own: ReadonlyArray<string>; readonly ungroupedAt: number | undefined } => {
+	const moved = shown.values()
+	const order = withUngrouped(own, ungroupedAt, UNGROUPED).map((id) =>
+		shown.includes(id) ? (moved.next().value ?? id) : id,
+	)
+	const at = order.indexOf(UNGROUPED)
+	return {
+		own: order.filter((id) => id !== UNGROUPED),
+		// The last place stays the last one when another group is made.
+		ungroupedAt: at === own.length ? undefined : at,
+	}
 }
 
 /** A card picked in the library. An instance in two groups has a card in each. */
@@ -365,7 +403,7 @@ export const togglePick = (
 	const removing = isPicked(selection, pick)
 	return {
 		picks: removing ? others : [...others, ...turned],
-		anchor: ranged ? null : pick,
+		anchor: ranged || removing ? null : pick,
 	}
 }
 

@@ -18,9 +18,11 @@ import { AccessibleShare, AccessibleShares } from '@amberite/client-runtime/quer
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import type { Instance } from '@amberite/contracts/engine'
+import type { Onboarding } from '@amberite/contracts/host'
 import { FAVORITES_GROUP_ID, type InstanceGroups as Groups } from '@amberite/contracts/playing'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
@@ -71,6 +73,7 @@ import {
 	holdingsOf,
 	installsAfter,
 	isNarrowed,
+	isSearching,
 	keepListed,
 	type LibraryDisplay,
 	libraryGroups,
@@ -79,6 +82,7 @@ import {
 	LibraryView,
 	moveCards,
 	noSelection,
+	reorderGroups,
 	setMembers,
 	ShareInstall,
 	tabEntries,
@@ -157,6 +161,13 @@ const isSettled = ({ instances, shares, cores, servers }: Loaded) =>
 	AsyncResult.isSuccess(instances) &&
 	[shares, cores, ...servers.map(({ result }) => result)].every(({ _tag }) => _tag !== 'Initial')
 
+/** Whether the welcome screen shows: nothing is here yet, and nothing ever was. */
+const welcomes = (queries: Loaded & { readonly onboarding: Result<Onboarding> }) =>
+	isSettled(queries) &&
+	AsyncResult.isSuccess(queries.onboarding) &&
+	!queries.onboarding.value.createdInstance &&
+	entriesOf(queries).length === 0
+
 /** The holdings, once nothing still loading could change where the library opens. */
 const knownHoldings = (queries: Loaded) => {
 	const holdings = holdingsOf(entriesOf(queries))
@@ -199,6 +210,8 @@ const Model = Schema.Struct({
 	/** Where the entries were, to open Cloud or Installed when that changes. */
 	holdings: Schema.NullOr(LibraryHoldings),
 	selection: LibrarySelection,
+	/** Shift is held, followed only while a selection or a menu needs it. */
+	shift: Schema.Boolean,
 	/** The open right-click menu, and the one open inside it. */
 	menu: Schema.NullOr(Schema.String),
 	submenu: Schema.NullOr(Schema.String),
@@ -223,6 +236,7 @@ const Model = Schema.Struct({
 
 const atRest = {
 	selection: noSelection,
+	shift: false,
 	menu: null,
 	submenu: null,
 	queue: [],
@@ -309,8 +323,8 @@ export const LibraryNoDeps = Html.component({
 		},
 		ToggledGroup: ($, { id }) => {
 			const shown = viewOf($.model, $.queries)
-			// A search or a filter opens every group, and leaves the folded ones as they were.
-			if (isNarrowed(shown.search, tabFilters(shown.filters, shown.tab))) return $.model
+			// A search opens every group, and leaves the folded ones as they were.
+			if (isSearching(shown)) return $.model
 			const { collapsed } = shown.displays[shown.tab]
 			const view = changeDisplay(shown, {
 				collapsed: collapsed.includes(id)
@@ -319,14 +333,23 @@ export const LibraryNoDeps = Html.component({
 			})
 			return $.evolve({ view }).run(SaveLibraryView.make({ view }))
 		},
-		MovedGroup: ($, { from, to }) => {
+		MovedGroup: ($, { shown }) => {
+			const before = viewOf($.model, $.queries)
 			const ids = ownGroups($.queries.groups).map(({ id }) => id)
-			ids.splice(to, 0, ...ids.splice(from, 1))
-			return $.run(SetInstanceGroupOrder.make({ ids }).pipe(finished))
+			const { own, ungroupedAt } = reorderGroups(
+				ids,
+				before.displays[before.tab].ungroupedAt,
+				shown,
+			)
+			const view = changeDisplay(before, { ungroupedAt })
+			const placed = $.evolve({ view }).run(SaveLibraryView.make({ view }))
+			return own.every((id, index) => id === ids[index])
+				? placed
+				: placed.run(SetInstanceGroupOrder.make({ ids: own }).pipe(finished))
 		},
 		ToggledMenu: ($, { id, open }) =>
 			open
-				? $.evolve({ menu: id, submenu: null })
+				? $.evolve({ menu: id, submenu: null, shift: false })
 				: $.model.menu === id
 					? $.evolve({ menu: null, submenu: null })
 					: $.model,
@@ -348,10 +371,12 @@ export const LibraryNoDeps = Html.component({
 					.map(({ id }) => ({ groupId: group.id, id })),
 			)
 			return $.evolve({
+				shift: range,
 				selection: togglePick(keepListed($.model.selection, entries), cards, pick, range),
 			})
 		},
 		ClearedSelection: ($) => $.evolve({ selection: noSelection }),
+		HeldShift: ($, { held }) => (held === $.model.shift ? $.model : $.evolve({ shift: held })),
 		ClickedPlay: ($, { instanceId }) =>
 			$.run(
 				PlayInstance.make({ instanceId, quickPlay: { _tag: 'None' } }).pipe(
@@ -365,8 +390,8 @@ export const LibraryNoDeps = Html.component({
 				),
 			),
 		ClickedStop: ($, { instanceId }) => $.run(StopInstance.make({ instanceId }).pipe(finished)),
-		ClickedOpenFolder: ($, { instanceId }) =>
-			$.run(UseInstanceFolder.make({ instanceId, use: 'open' }).pipe(finished)),
+		UsedFolder: ($, { instanceId, use }) =>
+			$.run(UseInstanceFolder.make({ instanceId, use }).pipe(finished)),
 		ClickedDuplicate: ($, { instance: { id, name } }) =>
 			$.run(
 				DuplicateInstance.make({ instanceId: id, name }).pipe(
@@ -652,6 +677,8 @@ export const LibraryNoDeps = Html.component({
 	},
 	subscriptions: ({ model, queries }) => {
 		const holdings = knownHoldings(queries)
+		const selecting = model.selection.picks.length > 0
+		const followsShift = selecting || model.menu !== null
 		return [
 			holdings !== null &&
 				Subscription.make('holdings', holdings, () =>
@@ -663,10 +690,25 @@ export const LibraryNoDeps = Html.component({
 					heldOr(queries.runs, []).map((run) => `${run.instanceId}:${run.status._tag}`),
 					() => Stream.make(Message.ChangedRuns()),
 				),
-			model.selection.picks.length > 0 &&
-				HtmlSubscription.onDocument('keydown', ({ key, defaultPrevented, modal }) =>
-					key === 'Escape' && !defaultPrevented && !modal ? Message.ClearedSelection() : undefined,
+			(welcomes(queries) || followsShift) &&
+				HtmlSubscription.onDocument(
+					'keydown',
+					({ key, defaultPrevented, modal, repeat, editable, ctrl, alt, meta }) => {
+						if (followsShift && key === 'Shift') return Message.HeldShift({ held: true })
+						if (defaultPrevented || modal) return undefined
+						if (selecting && key === 'Escape') return Message.ClearedSelection()
+						return welcomes(queries) &&
+							key.toLowerCase() === 'n' &&
+							!(repeat || editable || ctrl || alt || meta)
+							? Message.ClickedNewInstance()
+							: undefined
+					},
 				),
+			followsShift &&
+				HtmlSubscription.onDocument('keyup', ({ key }) =>
+					key === 'Shift' ? Message.HeldShift({ held: false }) : undefined,
+				),
+			followsShift && HtmlSubscription.onWindow('blur', () => Message.HeldShift({ held: false })),
 		]
 	},
 	view: (h, model) => {
@@ -682,13 +724,7 @@ export const LibraryNoDeps = Html.component({
 		const userGroups = heldOr(queries.groups, noGroups)
 		const own = ownGroups(queries.groups)
 		const { onboarding } = queries
-		if (
-			settled &&
-			all.length === 0 &&
-			AsyncResult.isSuccess(onboarding) &&
-			!onboarding.value.createdInstance
-		)
-			return welcome(h, intl)
+		if (welcomes(queries)) return welcome(h, intl)
 		// The onboarding says whether an empty library is the welcome screen.
 		const empty = settled && entries.length === 0 && !AsyncResult.isInitial(onboarding)
 		const loaded = AsyncResult.isSuccess(queries.instances) && !AsyncResult.isInitial(queries.view)
@@ -707,6 +743,7 @@ export const LibraryNoDeps = Html.component({
 			starting: heldOr(queries.launching, []),
 			pending,
 			selection,
+			shift: model.shift,
 			menu: model.menu,
 			submenu: model.submenu,
 			groups: own,
@@ -751,7 +788,7 @@ export const LibraryNoDeps = Html.component({
 													.children(t(messages.noSearchResults))
 											: LibraryGroups(h, state, groups, {
 													byGroup: groupBy === 'group',
-													narrowed,
+													searching: isSearching(view),
 													headers: groupBy !== 'none',
 													collapsed,
 													renaming: model.renaming,
@@ -956,47 +993,54 @@ const emptyTab = (h: Html.H<Message>, intl: VIntl, tab: LibraryView['tab']) =>
 
 /** Before the first instance: make one, or bring them over from another launcher. */
 const welcome = (h: Html.H<Message>, intl: VIntl) =>
-	h.div
-		.class('flex min-h-full flex-col px-6 pt-16 pb-6')
-		.children(
-			h.div
-				.class('relative flex grow items-center justify-center')
-				.children(
-					h.div
-						.class('relative isolate flex flex-col items-center gap-6')
-						.children(
-							h.div
-								.class(
-									'welcome-dots pointer-events-none absolute -top-52 left-1/2 -z-10 h-[29.875rem] w-[min(25.9375rem,80vw)] -translate-x-1/2 rounded-2xl',
-								)
-								.attr('aria-hidden', 'true'),
-							h.div
-								.class('flex flex-col items-center gap-2')
-								.children(
-									h.h1
-										.class('m-0 text-2xl leading-8 font-semibold text-contrast')
-										.children(intl.formatMessage(messages.welcomeTitle)),
-									h.p
-										.class('m-0 text-center text-base leading-6 text-primary')
-										.children(intl.formatMessage(messages.welcomeDescription)),
-								),
-							Button(h, { type: 'colored', color: 'brand', size: 'lg' })
-								.on('click', Message.ClickedNewInstance())
-								.children(PlusIcon(h), intl.formatMessage(messages.createInstance)),
-						),
+	h.div.class('flex min-h-full flex-col px-6 pt-16 pb-6').children(
+		h.div.class('relative flex grow items-center justify-center').children(
+			h.div.class('relative isolate flex flex-col items-center gap-6').children(
+				h.div
+					.class(
+						'welcome-dots pointer-events-none absolute -top-52 left-1/2 -z-10 h-[29.875rem] w-[min(25.9375rem,80vw)] -translate-x-1/2 rounded-2xl',
+					)
+					.attr('aria-hidden', 'true'),
+				h.div
+					.class('flex flex-col items-center gap-2')
+					.children(
+						h.h1
+							.class('m-0 text-2xl leading-8 font-semibold text-contrast')
+							.children(intl.formatMessage(messages.welcomeTitle)),
+						h.p
+							.class('m-0 text-center text-base leading-6 text-primary')
+							.children(intl.formatMessage(messages.welcomeDescription)),
+					),
+				h.div.class('flex w-72 flex-col items-center gap-4').children(
+					Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+						.on('click', Message.ClickedNewInstance())
+						.children(PlusIcon(h), intl.formatMessage(messages.createInstance)),
+					h.span.class('flex items-center gap-1 text-sm leading-5 text-secondary').children(
+						IntlFormatted(h, {
+							intl,
+							messageId: messages.quickCreateHint,
+							tags: {
+								shortcut: (children) =>
+									h.kbd
+										.class(
+											'inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-solid border-surface-5 bg-surface-4 px-1 text-xs font-normal leading-4 text-primary',
+										)
+										.children(children),
+							},
+						}),
+					),
 				),
-			h.div
-				.class(
-					'flex h-max flex-col items-center justify-end gap-4 text-sm leading-5 text-secondary',
-				)
-				.children(
-					h.span.class('whitespace-nowrap').children(intl.formatMessage(messages.importPrompt)),
-					Button(h, { size: 'lg' })
-						.on('click', Message.ClickedImport())
-						.class('!font-medium')
-						.children(ImportIcon(h), intl.formatMessage(messages.importFromLauncher)),
-				),
-		)
+			),
+		),
+		h.div
+			.class('flex h-max flex-col items-center justify-end gap-4 text-sm leading-5 text-secondary')
+			.children(
+				h.span.class('whitespace-nowrap').children(intl.formatMessage(messages.importPrompt)),
+				Button(h, { size: 'lg' })
+					.on('click', Message.ClickedImport())
+					.children(ImportIcon(h), intl.formatMessage(messages.importFromLauncher)),
+			),
+	)
 
 export const Library = LibraryNoDeps.pipe(
 	Component.provide(
