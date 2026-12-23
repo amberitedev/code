@@ -169,7 +169,8 @@ const messages = defineMessages({
 	searchPlaceholder: { id: 'browse.search.placeholder', defaultMessage: 'Search {projectType}...' },
 	noResults: { id: 'browse.no-results', defaultMessage: 'No results found for your query!' },
 	projectTypes: { id: 'browse.project-types', defaultMessage: 'Project types' },
-	resultsPerPage: {
+	resultsPerPage: { id: 'browse.results-per-page', defaultMessage: 'Results per page' },
+	resultsPerPageCurrent: {
 		id: 'browse.results-per-page.current',
 		defaultMessage: 'Results per page: {count}',
 	},
@@ -1164,7 +1165,10 @@ export const BrowsePage = Html.component({
 									SelectMenu(h, {
 										key: 'view',
 										icon: ListOrderedIcon,
-										label: intl.formatMessage(messages.resultsPerPage, { count: model.size }),
+										label: intl.formatMessage(messages.resultsPerPageCurrent, {
+											count: model.size,
+										}),
+										tooltip: intl.formatMessage(messages.resultsPerPage),
 										options: VIEW_SIZES.map((size) => ({
 											value: String(size),
 											label: String(size),

@@ -9,7 +9,6 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import ReportIcon from '@modrinth/assets/icons/report.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
@@ -28,19 +27,11 @@ const messages = defineMessages({
 		defaultMessage: 'Modpack content',
 	},
 	header: { id: 'app.modal.install-to-play.header', defaultMessage: 'Install to play' },
-	sharedInstance: {
-		id: 'app.modal.install-to-play.shared-instance',
-		defaultMessage: 'Shared instance',
-	},
 	mods: {
 		id: 'app.modal.install-to-play.mod-count',
 		defaultMessage: '{count, plural, one {# mod} other {# mods}}',
 	},
 	install: { id: 'app.modal.install-to-play.install-button', defaultMessage: 'Install' },
-	viewContents: {
-		id: 'app.modal.install-to-play.view-contents',
-		defaultMessage: 'View contents',
-	},
 	unavailable: {
 		id: 'app.modal.install-to-play.unavailable-header',
 		defaultMessage: "This server's modpack isn't available",
@@ -169,44 +160,30 @@ export const InstallToPlayModalNoDeps = Html.component({
 										),
 								)
 							: h.div.class('flex w-full flex-col gap-6').children(
-									h.div.class('flex flex-col gap-2.5').children(
-										content.kind === 'modpack' &&
-											h.div
-												.class('flex items-center justify-between')
-												.children(
-													h.span
-														.class('font-semibold text-contrast')
-														.children(t(messages.sharedInstance)),
-													Button(h, { type: 'quiet' })
-														.on('click', Message.ClickedView())
-														.children(
-															EyeIcon(h).attr('aria-hidden', 'true'),
-															t(messages.viewContents),
-														),
-												),
-										InstallToPlayCard(h, {
-											icon: Avatar(h, {
-												key: 'icon',
-												props: {
-													src: shown.iconUrl,
-													alt: shown.name,
-													size: '56px',
-													noShadow: true,
-													class: '!rounded-2xl',
-												},
-											}),
-											name: shown.name,
-											details: [
-												[
-													shown.loader === undefined ? '' : formatLoaderLabel(shown.loader),
-													shown.gameVersion ?? '',
-												]
-													.join(' ')
-													.trim(),
-												...(shown.mods > 0 ? [t(messages.mods, { count: shown.mods })] : []),
-											].join(' · '),
+									InstallToPlayCard(h, {
+										intl: h.reads.intl,
+										icon: Avatar(h, {
+											key: 'icon',
+											props: {
+												src: shown.iconUrl,
+												alt: shown.name,
+												size: '56px',
+												noShadow: true,
+												class: '!rounded-2xl',
+											},
 										}),
-									),
+										name: shown.name,
+										details: [
+											[
+												shown.loader === undefined ? '' : formatLoaderLabel(shown.loader),
+												shown.gameVersion ?? '',
+											]
+												.join(' ')
+												.trim(),
+											...(shown.mods > 0 ? [t(messages.mods, { count: shown.mods })] : []),
+										].join(' · '),
+										onView: content.kind === 'modpack' ? Message.ClickedView() : undefined,
+									}),
 									h.div
 										.class('flex w-full items-center justify-between gap-2')
 										.children(
@@ -231,12 +208,20 @@ export const InstallToPlayModalNoDeps = Html.component({
 								),
 				},
 			}),
-			content.kind === 'modpack' &&
+			AsyncResult.isSuccess(version) &&
 				ManagedContentModal(h, {
 					key: 'contents',
 					props: {
 						open: viewing,
-						source: { _tag: 'Version', versionId: content.versionId },
+						source: {
+							_tag: 'NotInstalled',
+							versionIds: version.value.dependencies.flatMap(({ versionId }) =>
+								versionId == null ? [] : [versionId],
+							),
+							externalFiles: version.value.dependencies.flatMap(({ versionId, fileName }) =>
+								versionId == null && fileName != null ? [{ fileName, fileType: 'mod' }] : [],
+							),
+						},
 						title: t(messages.contentHeader),
 						sourceName: install.name,
 						sourceIconUrl: install.iconUrl,

@@ -1,0 +1,345 @@
+import { ModLoader } from '@amberite/contracts/engine'
+import { Collapsible } from '@amberite/ui/components/base/Collapsible'
+import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
+import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import * as Schema from 'effect/Schema'
+import type { Html } from 'effect/ui/html'
+
+import { loaderVersionLabel, offeredGameVersions } from '../playing/newInstance.ts'
+import { serverGameVersions } from '../playing/versions.ts'
+
+const messages = defineMessages({
+	unsupportedLoader: {
+		id: 'instances.content-install.unsupported-loader-tooltip',
+		defaultMessage: 'This project does not support this loader.',
+	},
+	loader: { id: 'creation-flow.modal.custom-setup.loader.label', defaultMessage: 'Loader' },
+	contentLoader: {
+		id: 'creation-flow.modal.custom-setup.content-loader.label',
+		defaultMessage: 'Content loader',
+	},
+	noVersions: {
+		id: 'creation-flow.modal.custom-setup.options.no-versions-available',
+		defaultMessage: 'No versions available',
+	},
+	selectGameVersion: {
+		id: 'creation-flow.modal.custom-setup.game-version.placeholder',
+		defaultMessage: 'Select game version',
+	},
+	searchGameVersion: {
+		id: 'creation-flow.modal.custom-setup.game-version.search-placeholder',
+		defaultMessage: 'Search game version...',
+	},
+	loaderVersion: {
+		id: 'creation-flow.modal.custom-setup.loader-version.label',
+		defaultMessage: 'Loader version',
+	},
+	selectLoaderVersion: {
+		id: 'creation-flow.modal.custom-setup.loader-version.placeholder',
+		defaultMessage: 'Select loader version',
+	},
+	searchLoaderVersion: {
+		id: 'creation-flow.modal.custom-setup.loader-version.search-placeholder',
+		defaultMessage: 'Search loader version...',
+	},
+	buildNumber: {
+		id: 'creation-flow.modal.custom-setup.build-number.label',
+		defaultMessage: 'Build number',
+	},
+	selectBuildNumber: {
+		id: 'creation-flow.modal.custom-setup.build-number.placeholder',
+		defaultMessage: 'Select build number',
+	},
+	searchBuildNumber: {
+		id: 'creation-flow.modal.custom-setup.build-number.search-placeholder',
+		defaultMessage: 'Search build number...',
+	},
+	stable: {
+		id: 'creation-flow.modal.custom-setup.loader-version-type.stable',
+		defaultMessage: 'Stable',
+	},
+	latest: {
+		id: 'creation-flow.modal.custom-setup.loader-version-type.latest',
+		defaultMessage: 'Latest',
+	},
+	other: {
+		id: 'creation-flow.modal.custom-setup.loader-version-type.other',
+		defaultMessage: 'Other',
+	},
+	noStable: {
+		id: 'creation-flow.modal.custom-setup.loader-version-type.none',
+		defaultMessage: 'No such versions available',
+	},
+	versionsFailed: {
+		id: 'app.new-instance.versions-failed',
+		defaultMessage: 'Could not load the game versions. Check your connection.',
+	},
+})
+
+const LoaderVersionType = Schema.Literals(['stable', 'latest', 'other'])
+
+/** What the custom setup step has picked so far. */
+export const LoaderChoice = Schema.Struct({
+	loader: ModLoader,
+	/** Null picks the newest offered. */
+	gameVersion: Schema.NullOr(Schema.String),
+	snapshots: Schema.Boolean,
+	loaderVersionType: LoaderVersionType,
+	/** Null picks the newest, for "Other". */
+	loaderVersionId: Schema.NullOr(Schema.String),
+})
+export type LoaderChoice = typeof LoaderChoice.Type
+
+export const freshChoice = (loader: ModLoader): LoaderChoice => ({
+	loader,
+	gameVersion: null,
+	snapshots: false,
+	loaderVersionType: 'stable',
+	loaderVersionId: null,
+})
+
+/** What the choice is offered from: a parent's queries, and what the picked project runs on. */
+interface Offer {
+	readonly gameVersions: AsyncResult.AsyncResult<
+		ReadonlyArray<{
+			readonly version: string
+			readonly versionType: string
+			readonly date: Parameters<typeof serverGameVersions>[0][number]['date']
+		}>
+	>
+	readonly loaderGameVersions: AsyncResult.AsyncResult<ReadonlyArray<string>>
+	/** The only game versions the picked project runs on; empty for any. */
+	readonly projectVersions: ReadonlyArray<string>
+	readonly server: boolean
+}
+
+type LoaderVersions = AsyncResult.AsyncResult<
+	ReadonlyArray<{
+		readonly id: string
+		readonly stable: boolean
+		readonly channel?: 'ALPHA' | 'BETA' | undefined
+	}>
+>
+
+/** The game versions on offer, newest first. `undefined` while they load. */
+const offered = (choice: LoaderChoice, offer: Offer) => {
+	if (!AsyncResult.isSuccess(offer.gameVersions)) return undefined
+	const all = offer.gameVersions.value
+	const versions = offeredGameVersions(
+		offer.server ? serverGameVersions(all) : all,
+		choice.loader === 'vanilla'
+			? 'any'
+			: AsyncResult.isSuccess(offer.loaderGameVersions)
+				? new Set(offer.loaderGameVersions.value)
+				: undefined,
+		choice.snapshots,
+	)
+	return offer.projectVersions.length === 0
+		? versions
+		: versions?.filter((version) => offer.projectVersions.includes(version))
+}
+
+/** The game version in effect, or `undefined` while there is none. */
+export const pickedGameVersion = (choice: LoaderChoice, offer: Offer) => {
+	const versions = offered(choice, offer)
+	if (versions === undefined) return undefined
+	return choice.gameVersion !== null && versions.includes(choice.gameVersion)
+		? choice.gameVersion
+		: versions[0]
+}
+
+const listOf = (versions: LoaderVersions) => (AsyncResult.isSuccess(versions) ? versions.value : [])
+
+/** The version type in effect: "Stable" gives way to "Latest" when none is stable. */
+const effectiveType = (choice: LoaderChoice, versions: LoaderVersions) =>
+	choice.loaderVersionType === 'stable' && !listOf(versions).some(({ stable }) => stable)
+		? 'latest'
+		: choice.loaderVersionType
+
+/** What `CreateInstance` takes as the loader version, which it finds "stable" and "latest" for. */
+export const loaderVersionArg = (choice: LoaderChoice, versions: LoaderVersions) => {
+	if (choice.loader === 'vanilla') return null
+	const type = effectiveType(choice, versions)
+	if (type !== 'other') return type
+	const list = listOf(versions)
+	return list.find(({ id }) => id === choice.loaderVersionId)?.id ?? list[0]?.id ?? 'latest'
+}
+
+/** The very version the choice means, or null for vanilla and while they load. */
+export const loaderVersionId = (choice: LoaderChoice, versions: LoaderVersions) => {
+	if (choice.loader === 'vanilla') return null
+	const list = listOf(versions)
+	const picked = list.find(({ id }) => id === choice.loaderVersionId)?.id
+	const stable = list.find((each) => each.stable)?.id
+	const newest = list[0]?.id ?? null
+	// Paper's builds have no Stable or Latest to pick: its list starts on the newest stable one.
+	if (choice.loader === 'paper') return picked ?? stable ?? newest
+	const type = effectiveType(choice, versions)
+	return type === 'stable' ? (stable ?? newest) : type === 'latest' ? newest : (picked ?? newest)
+}
+
+const label = <M>(h: Html.H<M>, text: string) =>
+	h.span.class('font-semibold text-contrast').children(text)
+
+/** The step's game version picker, which a vanilla server has with its world settings. */
+export const GameVersionField = <M>(
+	h: Html.H<M>,
+	{
+		intl,
+		choice,
+		offer,
+		onChange,
+	}: {
+		readonly intl: VIntl
+		readonly choice: LoaderChoice
+		readonly offer: Offer
+		readonly onChange: (choice: LoaderChoice) => M
+	},
+) => {
+	const t = intl.formatMessage
+	const versions = offered(choice, offer)
+	return h.div.class('flex flex-col gap-2').children(
+		label(h, t(commonMessages.gameVersionLabel)),
+		AsyncResult.isFailure(offer.gameVersions) || AsyncResult.isFailure(offer.loaderGameVersions)
+			? h.p.class('m-0 text-red').children(t(messages.versionsFailed))
+			: h.div.class('max-w-72').children(
+					SearchableCombobox(h, {
+						key: 'game-version',
+						props: {
+							options: (versions ?? []).map((id) => ({ value: id, label: id })),
+							value: pickedGameVersion(choice, offer) ?? null,
+							placeholder: t(messages.selectGameVersion),
+							searchPlaceholder: t(messages.searchGameVersion),
+							emptyLabel: t(
+								versions === undefined ? commonMessages.loadingLabel : messages.noVersions,
+							),
+							footer: {
+								label: t(
+									choice.snapshots
+										? commonMessages.hideSnapshotsButton
+										: commonMessages.showAllVersionsButton,
+								),
+								on: choice.snapshots,
+							},
+						},
+						onEmit: {
+							Selected: ({ value }) =>
+								onChange({ ...choice, gameVersion: value, loaderVersionId: null }),
+							FooterClicked: () => onChange({ ...choice, snapshots: !choice.snapshots }),
+						},
+					}),
+				),
+	)
+}
+
+/**
+ * The custom setup step of a new instance and of a server: its loader, game version and loader
+ * version. `loaders` are listed, and those not in `supported` are off.
+ */
+export const LoaderFields = <M>(
+	h: Html.H<M>,
+	{
+		intl,
+		choice,
+		offer,
+		loaders,
+		supported,
+		loaderVersions,
+		onChange,
+	}: {
+		readonly intl: VIntl
+		readonly choice: LoaderChoice
+		readonly offer: Offer
+		readonly loaders: ReadonlyArray<ModLoader>
+		readonly supported: ReadonlyArray<ModLoader>
+		readonly loaderVersions: LoaderVersions
+		readonly onChange: (choice: LoaderChoice) => M
+	},
+) => {
+	const t = intl.formatMessage
+	const list = listOf(loaderVersions)
+	const type = effectiveType(choice, loaderVersions)
+	const paper = choice.loader === 'paper'
+	const loaderLabel = t(offer.server ? messages.contentLoader : messages.loader)
+	const picker = () =>
+		h.div
+			.key('loader-version-id')
+			.class('max-w-72')
+			.children(
+				SearchableCombobox(h, {
+					props: {
+						options: list.map(({ id, channel }) => ({
+							value: id,
+							label: loaderVersionLabel(choice.loader, id),
+							...(channel === undefined ? {} : { channel }),
+						})),
+						value: loaderVersionId(choice, loaderVersions),
+						placeholder: t(paper ? messages.selectBuildNumber : messages.selectLoaderVersion),
+						searchPlaceholder: t(paper ? messages.searchBuildNumber : messages.searchLoaderVersion),
+						emptyLabel: t(
+							AsyncResult.isSuccess(loaderVersions)
+								? messages.noVersions
+								: commonMessages.loadingLabel,
+						),
+					},
+					onEmit: {
+						Selected: ({ value }) => onChange({ ...choice, loaderVersionId: value }),
+						FooterClicked: () => undefined,
+					},
+				}),
+			)
+	return [
+		h.div
+			.key('loader')
+			.class('flex flex-col gap-2')
+			.children(
+				label(h, loaderLabel),
+				SegmentedControl(h, {
+					label: loaderLabel,
+					items: loaders.map((loader) => ({
+						value: loader,
+						label: formatLoaderLabel(loader),
+						disabled: !supported.includes(loader),
+						tooltip: supported.includes(loader) ? undefined : t(messages.unsupportedLoader),
+					})),
+					value: choice.loader,
+					onSelect: (loader) =>
+						onChange({ ...choice, loader, gameVersion: null, loaderVersionId: null }),
+				}),
+			),
+		GameVersionField(h, { intl, choice, offer, onChange }),
+		choice.loader !== 'vanilla' &&
+			Collapsible(h, {
+				key: 'loader-version',
+				props: {
+					collapsed: pickedGameVersion(choice, offer) === undefined,
+					overflowVisible: true,
+				},
+				slots: {
+					body: h.div.class('flex flex-col gap-2').children(
+						label(h, t(paper ? messages.buildNumber : messages.loaderVersion)),
+						!paper &&
+							SegmentedControl(h, {
+								label: t(messages.loaderVersion),
+								items: LoaderVersionType.literals.map((each) => {
+									const unavailable = each === 'stable' && !list.some(({ stable }) => stable)
+									return {
+										value: each,
+										label: t(messages[each]),
+										disabled: unavailable,
+										tooltip: unavailable ? t(messages.noStable) : undefined,
+									}
+								}),
+								value: type,
+								onSelect: (loaderVersionType) => onChange({ ...choice, loaderVersionType }),
+							}),
+						(paper || type === 'other') && picker(),
+					),
+				},
+			}),
+	]
+}

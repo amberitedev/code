@@ -144,6 +144,8 @@ export const TabbedModal = Html.component({
 		opensOnPage: Schema.optional(Schema.Boolean),
 		/** On a computer, 1080px by 800px in place of 1200px by 1024px. */
 		compact: Schema.optional(Schema.Boolean),
+		/** The page fills the height at least, so it can end in a `SaveBanner` that stays in view. */
+		fillsHeight: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		width: Schema.NullOr(Schema.Number),
@@ -183,6 +185,7 @@ export const TabbedModal = Html.component({
 			hasFooter = false,
 			hasBreadcrumb = false,
 			compact = false,
+			fillsHeight = false,
 		} = h.props
 		const { width, railExpanded } = model
 		const layout =
@@ -552,7 +555,11 @@ export const TabbedModal = Html.component({
 										.onMount(ScrollFadesMount({}))
 										.children(
 											h.div
-												.class('flow-root min-h-full pt-6 pb-6', mobile ? 'px-5' : 'px-6')
+												.class(
+													'min-h-full pt-6 pb-6',
+													fillsHeight ? 'flex flex-col' : 'flow-root',
+													mobile ? 'px-5' : 'px-6',
+												)
 												.children(h.slots.content),
 										),
 									h.div.class(FADES.contentBottom),

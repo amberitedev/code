@@ -270,7 +270,7 @@ const Message = UiSchema.TaggedEnum({
 	CheckedExtract: { item: InstanceFileItem, conflicts: Schema.Array(Schema.String) },
 	/** Looking for conflicts takes long enough to say so. */
 	CheckingTookLong: {},
-	CheckExtractFailed: { reason: Schema.String },
+	CheckExtractFailed: { path: Schema.String, reason: Schema.String },
 	ClickedZip: { item: InstanceFileItem },
 	SelectedRow: { path: Schema.String, selected: Schema.Boolean },
 	SelectedAll: { paths: Schema.Array(Schema.String) },
@@ -533,7 +533,8 @@ export class CheckExtract extends Command.Service<CheckExtract>()('files/CheckEx
 						Effect.match({
 							onSuccess: (dry) =>
 								Message.CheckedExtract({ item, conflicts: dry?.conflicting_files ?? [] }),
-							onFailure: (error) => Message.CheckExtractFailed({ reason: error.message }),
+							onFailure: (error) =>
+								Message.CheckExtractFailed({ path: item.path, reason: error.message }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -896,8 +897,8 @@ export const FileList = Html.component({
 				),
 			CheckingTookLong: ($) =>
 				$.evolve({ checking: $.model.checking && { ...$.model.checking, slow: true } }),
-			CheckExtractFailed: ($, { reason }) =>
-				$.evolve({ checking: null }).send(
+			CheckExtractFailed: ($, { path, reason }) =>
+				$.evolve({ checking: $.model.checking?.path === path ? null : $.model.checking }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {

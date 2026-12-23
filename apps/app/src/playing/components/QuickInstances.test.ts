@@ -1,3 +1,4 @@
+import { OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as Effect from 'effect/Effect'
@@ -26,7 +27,8 @@ const rail = (quickInstanceCount: number, activeInstanceId: string | null = null
 			.loaded('hidden', [])
 			.loaded('processes', [])
 			.loaded('settings', { ...clientSettings, quickInstanceCount })
-			.mounted(MeasureRoom, 10),
+			.mounted(MeasureRoom, 10)
+			.expectMount(OpenMenusOnShiftEnter({})),
 	)
 
 it.effect('keeps the count the divider is dragged to', () =>

@@ -1,0 +1,51 @@
+import * as Schema from 'effect/Schema'
+
+import { GAMEMODES, gamemodeProperties, knownProperties } from './properties.ts'
+
+export const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const
+export const WORLD_TYPES = [
+	'minecraft:normal',
+	'minecraft:flat',
+	'minecraft:large_biomes',
+	'minecraft:amplified',
+	'minecraft:single_biome_surface',
+] as const
+export const GENERATORS = ['default', 'flat', 'custom'] as const
+
+/** The world a server starts with, as the last step of its setup asks for it. */
+export const World = Schema.Struct({
+	gamemode: Schema.Literals(GAMEMODES),
+	difficulty: Schema.Literals(DIFFICULTIES),
+	worldType: Schema.Literals(WORLD_TYPES),
+	seed: Schema.String,
+	structures: Schema.Boolean,
+	generator: Schema.Literals(GENERATORS),
+	generatorCustom: Schema.String,
+})
+export type World = typeof World.Type
+
+export const initialWorld: World = {
+	gamemode: 'survival',
+	difficulty: 'normal',
+	worldType: 'minecraft:normal',
+	seed: '',
+	structures: true,
+	generator: 'default',
+	generatorCustom: '',
+}
+
+/** The world as `SetProperties` takes it. */
+export const worldProperties = (world: World) =>
+	knownProperties({
+		difficulty: world.difficulty,
+		...gamemodeProperties(world.gamemode),
+		levelSeed: world.seed === '' ? null : world.seed,
+		levelType: world.worldType,
+		generateStructures: String(world.structures),
+		generatorSettings:
+			world.generator === 'flat'
+				? ''
+				: world.generator === 'custom' && world.generatorCustom !== ''
+					? world.generatorCustom
+					: null,
+	})

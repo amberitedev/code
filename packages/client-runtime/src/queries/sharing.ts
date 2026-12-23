@@ -17,6 +17,7 @@ import {
 	SharedInstanceUnavailable,
 	SharingUnavailable,
 } from '@amberite/contracts/engine'
+import { Project, Version } from '@amberite/contracts/modrinth'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -27,8 +28,10 @@ import { Query } from 'effect/ui'
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
 import { Engine } from '../engine.ts'
+import { Modrinth } from '../modrinth.ts'
 import { feedKeys, Where } from '../instances.ts'
 import { Session } from '../session.ts'
+import { Unreachable } from './modrinth.ts'
 
 /** A share the account can install, and whether it owns it. */
 export const AccessibleShare = Schema.Struct({
@@ -94,8 +97,10 @@ export const JoinPreview = Schema.Struct({
 	loader: ModLoader,
 	iconUrl: Schema.NullOr(Schema.String),
 	modCount: Schema.Number,
-	/** The names of the files Modrinth doesn't know. */
-	externalFiles: Schema.Array(Schema.String),
+	/** The Modrinth versions in it. */
+	contentVersionIds: Schema.Array(Schema.String),
+	/** The files Modrinth doesn't know. */
+	externalFiles: Schema.Array(Schema.Struct({ fileName: Schema.String, fileType: Schema.String })),
 	inviter: Schema.NullOr(
 		Schema.Struct({ name: Schema.String, avatar: Schema.NullOr(Schema.String) }),
 	),
@@ -178,7 +183,8 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 							loader: preview.loader,
 							iconUrl: preview.iconUrl,
 							modCount: preview.modCount,
-							externalFiles: preview.externalFiles.map(({ fileName }) => fileName),
+							contentVersionIds: preview.contentVersionIds,
+							externalFiles: preview.externalFiles,
 							inviter: preview.inviter && {
 								name: preview.inviter.name,
 								avatar: preview.inviter.avatar,
@@ -191,6 +197,34 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 							installed: installed ? { id: installed.id, name: installed.name } : null,
 						}
 					}).pipe(Effect.catchTags({ RpcClientError: Effect.die })),
+		),
+	)
+}
+
+/** Modrinth's versions by id with their projects, without those Modrinth no longer has. */
+export class ShareContent extends Query.Service<ShareContent>()('sharing/ShareContent', {
+	args: { versionIds: Schema.Array(Schema.String) },
+	success: Schema.Array(Schema.Struct({ version: Version, project: Schema.NullOr(Project) })),
+	error: Unreachable,
+	staleTime: '5 minutes',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ versionIds }) =>
+					Effect.forEach(
+						new Set(versionIds),
+						(id) =>
+							Effect.gen(function* () {
+								const version = yield* modrinth.getVersion(id)
+								const project = yield* modrinth
+									.getProject(version.projectId)
+									.pipe(Effect.catchTags({ ProjectNotFound: () => Effect.succeed(null) }))
+								return [{ version, project }]
+							}).pipe(Effect.catchTags({ VersionNotFound: () => Effect.succeed([]) })),
+						{ concurrency: 'unbounded' },
+					).pipe(Effect.map((found) => found.flat())),
 		),
 	)
 }

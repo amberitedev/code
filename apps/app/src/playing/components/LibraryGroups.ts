@@ -1,12 +1,17 @@
+import './Library.css'
+
 import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Collapsible } from '@amberite/ui/components/base/Collapsible'
+import { DragPreviewStack } from '@amberite/ui/components/base/DragPreviewStack'
 import { GroupedRows } from '@amberite/ui/components/base/GroupedRows'
 import { GroupHeader } from '@amberite/ui/components/base/GroupHeader'
-import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { ActionMenu, OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { AnimateHeight } from '@amberite/ui/composables/animated-size'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
+import { Transition, TransitionGroup } from '@amberite/ui/transition'
 import { groupingMessages } from '@amberite/ui/utils/common-messages'
 import ArrowDownIcon from '@modrinth/assets/icons/arrow-down.svg?view'
 import ArrowUpIcon from '@modrinth/assets/icons/arrow-up.svg?view'
@@ -15,8 +20,6 @@ import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import * as Effect from 'effect/Effect'
-import { Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { SortableList } from 'effect/ui/kit'
 
@@ -31,7 +34,28 @@ import {
 } from '../library.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
 import { messages } from '../libraryText.ts'
-import { dragPreview, libraryCard, type LibraryCardsState } from './LibraryCards.ts'
+import { DropOutline } from './DropOutline.ts'
+import { draggedCard, libraryCard, type LibraryCardsState } from './LibraryCards.ts'
+
+/** The cards of a group in `grid`: they slide to a new place, and one that joins fades in. */
+const cardGrid = (
+	h: Html.H<LibraryMessage>,
+	key: string,
+	grid: ReturnType<Html.H<LibraryMessage>['div']['class']>,
+	cards: ReadonlyArray<{ readonly key: string; readonly card: ReturnType<typeof libraryCard> }>,
+) =>
+	TransitionGroup(h, {
+		key,
+		props: { name: 'library-card' },
+		view: (list) =>
+			h.div
+				.onMount(AnimateHeight({}))
+				.children(
+					grid.children(
+						cards.map(({ key, card }) => list.el(h.div.key(key).class('min-w-0').children(card))),
+					),
+				),
+	})
 
 /** Every group but Favorites, which stays first, has a place the user picks. */
 const isMovable = ({ id }: LibraryGroup) => id !== FAVORITES_GROUP_ID
@@ -43,9 +67,6 @@ const moved = (movable: ReadonlyArray<LibraryGroup>, from: number, to: number) =
 }
 
 const isOwnGroup = (id: string) => id !== UNGROUPED && id !== FAVORITES_GROUP_ID
-
-/** Opens a folded group once cards were held over it for a while. */
-const RestedOnGroup = Mount.make('LibraryRestedOnGroup', {}, () => Effect.sleep('750 millis'))
 
 type Area = ReturnType<Html.H<LibraryMessage>['div']['key']>
 type Handle = ReturnType<typeof IconButton<LibraryMessage>>
@@ -96,15 +117,18 @@ export const LibraryGroups = (
 			})),
 			selected: picked.map(({ pick }) => pickKey(pick)),
 			disabled: !options.byGroup,
+			copyable: true,
 		},
 		onEmit: {
-			Moved: ({ ids, group }) => LibraryMessage.MovedCards({ cards: picksOf(ids), to: group }),
+			Moved: ({ ids, group, copy }) =>
+				LibraryMessage.MovedCards({ cards: picksOf(ids), to: group, copy }),
 		},
 		view: (rows) => {
+			const dragged = picksOf(rows.dragging)
 			// A card already in the group from elsewhere has nowhere to go in it.
 			const takes =
 				rows.over !== null &&
-				moveCards(state.memberships, picksOf(rows.dragging), rows.over).length > 0
+				moveCards(state.memberships, dragged, rows.over, rows.copying).length > 0
 					? rows.over
 					: null
 			const cardsState: LibraryCardsState = {
@@ -122,20 +146,79 @@ export const LibraryGroups = (
 					takes: takes === group.id,
 					target: (area) => rows.group(area, group.id),
 				})
-			return h.div.children(
-				groupList(h, state.intl, groups, options.byGroup, section),
-				options.byGroup &&
-					picked.length > 1 &&
-					rows.preview(h.div.key('preview')).children(
-						dragPreview(
-							h,
-							state,
-							picked.map(({ instance }) => instance),
+			return h.div.onMount(OpenMenusOnShiftEnter({})).children(
+				Transition(h, {
+					key: 'list',
+					props: {
+						enterActiveClass:
+							'transition-opacity duration-200 ease-out motion-reduce:transition-none',
+						enterFromClass: 'opacity-0',
+						leaveActiveClass: 'hidden',
+					},
+					view: (transition) =>
+						h.div.children(
+							transition.el(
+								h.div
+									.key(options.byGroup ? 'own' : 'derived')
+									.children(groupList(h, state.intl, groups, options.byGroup, section)),
+							),
 						),
-					),
+				}),
+				rows.preview(h.div.key('preview')).children(
+					rows.held !== null && [
+						DragPreviewStack(h, {
+							held: rows.held,
+							count: instanceCount(dragged),
+							rounded: 'rounded-[20px]',
+							draw: (key) => {
+								const card = cards.get(key)
+								return card && draggedCard(h, state, card.instance)
+							},
+						}),
+						h.div
+							.class(
+								'absolute left-[min(calc(var(--drag-x)+4px),calc(100vw-220px))] top-[min(calc(var(--drag-y)+4px),calc(100vh-48px))] rounded-xl border border-solid border-surface-5 bg-surface-4 px-2 py-1.5 text-sm font-semibold text-contrast empty:hidden',
+							)
+							.children(
+								dropHint(state, dragged, {
+									hovered: rows.hovered,
+									copies: takes !== null,
+									copying: rows.copying,
+								}),
+							),
+					],
+				),
 			)
 		},
 	})
+}
+
+const instanceCount = (picks: ReadonlyArray<LibraryPick>) => new Set(picks.map(({ id }) => id)).size
+
+/** What letting go of the dragged cards would do, when it is not simply moving them. */
+const dropHint = (
+	{ intl, memberships }: Pick<LibraryCardsState, 'intl' | 'memberships'>,
+	dragged: ReadonlyArray<LibraryPick>,
+	{
+		hovered,
+		copies,
+		copying,
+	}: {
+		readonly hovered: string | null
+		/** The hovered group would take some of them. */
+		readonly copies: boolean
+		readonly copying: boolean
+	},
+) => {
+	if (hovered === null) return copying ? intl.formatMessage(messages.duplicateToGroup) : undefined
+	if (copies)
+		return copying
+			? intl.formatMessage(messages.duplicateIntoGroup, { count: instanceCount(dragged) })
+			: undefined
+	return dragged.some(({ groupId }) => groupId !== hovered) &&
+		dragged.every(({ id }) => memberships[id]?.includes(hovered) === true)
+		? intl.formatMessage(messages.alreadyInGroup)
+		: undefined
 }
 
 const groupList = (
@@ -148,7 +231,14 @@ const groupList = (
 ) => {
 	const movable = groups.filter(isMovable)
 	if (!canMove || movable.length < 2)
-		return h.div.class('flex flex-col').children(groups.map((group) => section(group)))
+		return TransitionGroup(h, {
+			key: 'sections',
+			props: { name: 'library-section' },
+			view: (list) =>
+				h.div
+					.class('flex flex-col')
+					.children(groups.map((group) => list.el(h.div.key(group.id).children(section(group))))),
+		})
 	const nameOf = (id: string) => {
 		const group = movable.find((group) => group.id === id)
 		return group === undefined ? '' : groupName(intl, group)
@@ -248,15 +338,11 @@ const groupSection = (
 		.attrs(headers ? { role: 'group', 'aria-label': name } : {})
 	const section = (root: typeof area) =>
 		root.children(
-			options.takes &&
-				(collapsed
-					? h.div
-							.key('takes-folded')
-							.onMount(RestedOnGroup({}).pipe(Mount.map(() => LibraryMessage.ToggledGroup({ id }))))
-					: h.div.key('takes')
-				).class(
-					'pointer-events-none absolute -inset-2 inset-y-0 z-20 rounded-xl border-2 border-dashed border-contrast opacity-40',
-				),
+			DropOutline(h, {
+				key: `takes:${id}`,
+				shown: options.takes,
+				rested: collapsed ? LibraryMessage.ToggledGroup({ id }) : undefined,
+			}),
 			headers &&
 				h.div
 					.class(
@@ -272,12 +358,14 @@ const groupSection = (
 								editable: own,
 								renaming: options.renaming === id,
 								maxNameLength: MAX_GROUP_NAME_LENGTH,
+								validate: (name) => !['', 'none'].includes(name.trim().toLowerCase()),
 								canMoveUp,
 								canMoveDown,
 							},
 							onEmit: {
 								Toggled: () => LibraryMessage.ToggledGroup({ id }),
 								Renamed: ({ name }) => LibraryMessage.RenamedGroup({ id, name }),
+								RefusedName: ({ name }) => LibraryMessage.RefusedGroupName({ name }),
 								Renaming: ({ renaming }) => LibraryMessage.ChangedRenaming({ renaming }),
 								MovedUp: () => moved(movable, index, index - 1),
 								MovedDown: () => moved(movable, index, index + 1),
@@ -325,15 +413,21 @@ const groupSection = (
 							? h.p
 									.class('m-0 min-h-[55px] pl-0.5 pt-3.5 text-base text-secondary opacity-80')
 									.children(t(messages.emptyGroup))
-							: h.div
-									.class(
+							: cardGrid(
+									h,
+									`grid:${id}`,
+									h.div.class(
 										'grid gap-3',
 										headers && 'pt-2.5',
 										state.compact
 											? 'grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]'
 											: 'grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]',
-									)
-									.children(entries.map((entry) => libraryCard(h, state, id, entry))),
+									),
+									entries.map((entry) => ({
+										key: entry.id,
+										card: libraryCard(h, state, id, entry),
+									})),
+								),
 				},
 			}),
 		)
