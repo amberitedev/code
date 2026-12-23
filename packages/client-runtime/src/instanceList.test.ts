@@ -27,10 +27,7 @@ describe('serversOnCores', () => {
 				{ args: { coreId: 'off' }, result: lost },
 				{ args: { coreId: 'gone' }, result: AsyncResult.success([server('c')]) },
 			],
-			[
-				{ args: { coreId: 'off' }, result: AsyncResult.success('offline') },
-				{ args: { coreId: 'gone' }, result: AsyncResult.success('notOnAccount') },
-			],
+			[{ args: { coreId: 'gone' }, result: AsyncResult.success('notOnAccount') }],
 		)
 		expect(servers.map((each) => [each.server.serverId, each.coreName, each.online])).toEqual([
 			['a', 'Core on', true],

@@ -90,7 +90,7 @@ const factsOf = (entry: ListedInstance) => {
 			return {
 				name: server.name,
 				type: 'server' as const,
-				loader: server.loader ?? 'vanilla',
+				loader: server.gameVersion === null ? '' : (server.loader ?? 'vanilla'),
 				gameVersion: server.gameVersion ?? '',
 				shared: server.sharedInstanceId !== null,
 				mine: true,

@@ -91,8 +91,6 @@ it.effect('warns before a push goes over the account storage, and links there on
 				.childEmit(Checkbox, 'world.zip', { _tag: 'Toggled', checked: true })
 				.expect(warning)
 				.toExist()
-				.childEmit(Checkbox, 'world.zip', { _tag: 'Toggled', checked: false })
-				.childEmit(Checkbox, 'world.zip', { _tag: 'Toggled', checked: true })
 				.click(HtmlLocator.role('button', { name: 'Push update' }))
 				.resolve(PublishShare, { _tag: 'FailedPush', reason: refusal, limit: true })
 				.expect(Locator.text(refusal))

@@ -14,7 +14,7 @@ import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalIn
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
 import { AccessibleShare, AccessibleShares } from '@amberite/client-runtime/queries/sharing'
-import { CoreReachable, CoreServers } from '@amberite/client-runtime/servers'
+import { CoreServers } from '@amberite/client-runtime/servers'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
@@ -320,8 +320,6 @@ type CoresResult = AsyncResult.AsyncResult<typeof AccountCores.success.Type, unk
 
 const coresOf = (cores: CoresResult) => Option.getOrNull(AsyncResult.value(cores)) ?? []
 
-const coreArgs = (cores: CoresResult) => coresOf(cores).map(({ id }) => ({ coreId: id }))
-
 const Model = Schema.Struct({
 	search: Schema.String,
 	/** Null until the kept layout is read, so the first frame already has it. */
@@ -355,8 +353,12 @@ export const LibraryNoDeps = Html.component({
 		groups: { query: InstanceGroups, args: () => ({}) },
 		shares: { query: AccessibleShares, args: () => ({}) },
 		cores: { query: AccountCores, args: () => ({}) },
-		servers: { queryMany: CoreServers, args: ({ queries }) => coreArgs(queries.cores) },
-		reachable: { queryMany: CoreReachable, args: ({ queries }) => coreArgs(queries.cores) },
+		// Not `CoreReachable`: it retries a Core that is off for as long as this page is open, and each
+		// try asks the backend where the Core is.
+		servers: {
+			queryMany: CoreServers,
+			args: ({ queries }) => coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
+		},
 	},
 }).make({
 	init: ($) =>
@@ -504,13 +506,13 @@ export const LibraryNoDeps = Html.component({
 	view: (h, model) => {
 		const intl = h.reads.intl
 		const { instances, processes, hidden, settings, groups: userGroups } = h.queries
-		const { shares, cores, servers, reachable } = h.queries
+		const { shares, cores, servers } = h.queries
 		const display = model.display
 		const narrowed = isNarrowed(model.search, shownDisplay(model).filters)
 		const list = AsyncResult.isSuccess(instances)
 			? instanceList({
 					local: instances.value,
-					servers: serversOnCores(coresOf(cores), servers, reachable),
+					servers: serversOnCores(coresOf(cores), servers),
 					shares: Option.getOrElse(AsyncResult.value(shares), () => []),
 				})
 			: undefined
@@ -714,6 +716,7 @@ const filterCategories = (
 			key: 'loader',
 			label: intl.formatMessage(messages.loader),
 			options: values('loader')
+				.filter((loader) => loader !== '')
 				.map((loader) => ({ value: loader, label: formatLoaderLabel(loader) }))
 				.toSorted((a, b) => a.label.localeCompare(b.label)),
 		},
@@ -906,7 +909,7 @@ const groupSection = (
 			: typeLabel !== undefined
 				? intl.formatMessage(typeLabel)
 				: group.name === ''
-					? // A server with nothing installed has no game version.
+					? // A server with nothing installed has no game version or loader.
 						intl.formatMessage(messages.notSetUp)
 					: group.name
 	return h.div
@@ -1209,7 +1212,6 @@ export const Library = LibraryNoDeps.pipe(
 			AccessibleShares.layer,
 			AccountCores.layer,
 			CoreServers.layer,
-			CoreReachable.layer,
 			GiveUpShare.layer,
 			SetInstanceHidden.layer,
 			SetInstanceGroupOrder.layer,

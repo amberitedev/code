@@ -3,7 +3,7 @@ import { Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
-import { AccessibleShares } from '@amberite/client-runtime/queries/sharing'
+import { AccessibleShares, AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import { InstanceLink, InstanceUpdate } from '@amberite/contracts/engine'
 import { MinecraftAccountRequired, QuickPlay } from '@amberite/contracts/playing'
 import { Dialog, Opener } from '@rsfx/platform-tauri'
@@ -311,7 +311,7 @@ export class RemoveInstance extends Command.Service<RemoveInstance>()('playing/R
 export class GiveUpShare extends Command.Service<GiveUpShare>()('playing/GiveUpShare', {
 	args: { sharedInstanceId: Schema.String, owned: Schema.Boolean },
 	error: ActionFailed,
-	invalidates: () => [AccessibleShares],
+	invalidates: () => [AccessibleShares, AccountShareStorage],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(

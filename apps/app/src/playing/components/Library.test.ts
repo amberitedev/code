@@ -1,3 +1,4 @@
+import { CoreOffline } from '@amberite/client-runtime/instances'
 import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contracts/playing'
@@ -71,7 +72,6 @@ const scene = (
 				.keepPending('settings')
 				.loaded('cores', [home])
 				.loaded('servers', { coreId: 'home' }, [])
-				.loaded('reachable', { coreId: 'home' }, 'online')
 				.loaded('shares', [])
 				.loaded('groups', { groups: [], memberships: {} })
 				.expectMount(FocusInputOnClick({})),
@@ -173,7 +173,7 @@ it.effect("shows a Core's servers as last seen while the Core is off", () =>
 	scene((s) =>
 		listed(s, [instance('Survival')])
 			.loaded('servers', { coreId: 'home' }, [onCore('Lobby').server])
-			.loaded('reachable', { coreId: 'home' }, 'offline')
+			.loadFailed('servers', { coreId: 'home' }, new CoreOffline({ coreId: 'home' }))
 			.expect(card('Lobby'))
 			.toExist()
 			.expect(Locator.text('Offline · Home'))

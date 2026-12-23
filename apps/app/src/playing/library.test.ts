@@ -178,6 +178,6 @@ describe('libraryGroups', () => {
 				filters: { ...defaultLibraryDisplay.filters, sharing: ['shared'], owner: ['others'] },
 			}),
 		).toEqual([['', ['Theirs']]])
-		expect(filterValues(entries, 'loader')).toEqual(['fabric', 'vanilla', 'forge'])
+		expect(filterValues(entries, 'loader')).toEqual(['fabric', '', 'forge'])
 	})
 })

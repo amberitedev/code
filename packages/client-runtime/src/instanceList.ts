@@ -35,13 +35,13 @@ export const reachOf = (watched: PerCore<Reach>, coreId: string): Reach => {
 }
 
 /**
- * The servers of every Core in `cores`, from `CoreServers` and `CoreReachable` watched at each. A
- * Core that is off keeps its servers as last seen; one no longer on the account has none.
+ * The servers of every Core in `cores`, from `CoreServers` watched at each. A Core that is off keeps
+ * its servers as last seen. With `CoreReachable` watched too, one no longer on the account has none.
  */
 export const serversOnCores = (
 	cores: ReadonlyArray<Pick<ListedCore, 'id' | 'name'>>,
 	servers: PerCore<ReadonlyArray<Server>>,
-	reachable: PerCore<Reach>,
+	reachable: PerCore<Reach> = [],
 ): ReadonlyArray<ServerOnCore> =>
 	cores
 		.filter((core) => reachOf(reachable, core.id) !== 'notOnAccount')
@@ -51,7 +51,10 @@ export const serversOnCores = (
 			return Option.getOrElse(held, () => []).map((server) => ({
 				coreId: core.id,
 				coreName: core.name,
-				online: reachOf(reachable, core.id) === 'online',
+				online:
+					watched !== undefined &&
+					!AsyncResult.isFailure(watched.result) &&
+					reachOf(reachable, core.id) === 'online',
 				server,
 			}))
 		})
