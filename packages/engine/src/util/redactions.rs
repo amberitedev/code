@@ -97,6 +97,10 @@ impl Redactor {
                     format!("\\{name}\\").into_bytes(),
                     "\\{COMPUTER_USERNAME}\\",
                 ),
+                (
+                    format!("USERNAME={name}").into_bytes(),
+                    "USERNAME={COMPUTER_USERNAME}",
+                ),
             ]);
         }
         secrets.retain(|(secret, _)| !secret.is_empty());
@@ -256,12 +260,15 @@ static LOG_PATTERNS: LazyLock<Vec<(Regex, PatternReplacement)>> = LazyLock::new(
 );
 
 /// A config key that names a secret, up to its value.
-const SECRET_KEY: &str = r#"[\w.-]*(?:(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|access[_-]?key|webhook|credential)[\w.-]*|\bpass|[_.-]pass|pwd)["']?"#;
+const SECRET_KEY: &str = r#"[\w.-]*(?:(?:token|secret|password|passwd|api[ _-]?key|private[ _-]?key|access[ _-]?key|webhook|credential)[\w.-]*|\bpass|(?-i:[a-z]Pass)|[_.-]pass|pwd)["']?"#;
+
+/// Between a key and its value. Only after a colon can the value be on the next line.
+const SEPARATOR: &str = r"\s*(?::\s*|=[ \t]*)";
 
 static CONFIG_PATTERNS: LazyLock<[(Regex, PatternReplacement); 2]> =
     LazyLock::new(|| {
         let secret = format!(
-            r#"(?im-u)({SECRET_KEY}\s*[:=]\s*)(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\r\n]|'')*)'|(true|false|null|[-+.\d]+|\[\s*\]|\{{\s*\}})[ \t]*(?:[,}}\]\#]|\r?$)|(\S[^\r\n]*))"#
+            r#"(?im-u)({SECRET_KEY}{SEPARATOR})(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\r\n]|'')*)'|(true|false|null|[-+.\d]+|\[\s*\]|\{{\s*\}})[ \t]*(?:[,}}\]\#]|\r?$)|(\S[^\r\n]*))"#
         );
         let webhook = r"(?i)https?://(?:[a-z0-9-]+\.)?discord(?:app)?\.com/api/webhooks/[^\s\x22',]+";
         let pattern = |pattern: &str| {
@@ -277,7 +284,7 @@ static CONFIG_PATTERNS: LazyLock<[(Regex, PatternReplacement); 2]> =
 /// text over several lines; and a TOML table named after a secret.
 static UNBOUNDED_CONFIG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r#"(?im-u){SECRET_KEY}\s*[:=]\s*(?:[{{\[]\s*[^\s}}\]]|"""|'''|[|>][-+0-9]*[ \t]*(?:\#[^\n]*)?\r?$)|{SECRET_KEY}[ \t]*:[ \t]*(?:\#[^\n]*)?\r?\n(?:[ \t]+[^\s\#]|[ \t]*-[ \t])|^[ \t]*\[+[ \t"']*(?:[^\]\r\n]*[. \t"'])?{SECRET_KEY}[ \t]*\]"#
+        r#"(?im-u){SECRET_KEY}{SEPARATOR}(?:[{{\[]\s*[^\s}}\]]|"""|'''|[|>][-+0-9]*[ \t]*(?:\#[^\n]*)?\r?$)|{SECRET_KEY}[ \t]*:[ \t]*(?:\#[^\n]*)?\r?\n(?:[ \t]+[^\s\#]|[ \t]*-[ \t])|^[ \t]*\[+[ \t"']*(?:[^\]\r\n]*[. \t"'])?{SECRET_KEY}[ \t]*\]"#
     ))
     .expect("valid unbounded config secret pattern")
 });
@@ -453,6 +460,8 @@ mod tests {
                 "database.password: {REDACTED}",
             ),
             ("db_pass=hunter2", "db_pass={REDACTED}"),
+            ("rconPass: hunter2", "rconPass: {REDACTED}"),
+            ("API Key = hunter2", "API Key = {REDACTED}"),
             ("password: ab,cd#ef gh\nx: 1", "password: {REDACTED}\nx: 1"),
             (
                 "rcon.password=1234\r\nport=5",
@@ -497,6 +506,8 @@ mod tests {
             "tokenExpiry = 3600",
             "passwordLength: 12",
             "apiKey = \"\"",
+            "rcon.password=\r\nrcon.port=25575",
+            "password=\n[server]\nport=1",
             "tokens = []",
             "renderDistance = 12",
             "webhookEnabled=false",
@@ -540,6 +551,7 @@ mod tests {
             redact(r"user.home=C:\Users\J.Doe, HOME=/home/j.doe"),
             r"user.home=C:\Users\{COMPUTER_USERNAME}, HOME=/home/{COMPUTER_USERNAME}"
         );
+        assert_eq!(redact("USERNAME=j.doe"), "USERNAME={COMPUTER_USERNAME}");
         assert_eq!(redact("/srv/j.doe/x"), "/srv/{COMPUTER_USERNAME}/x");
     }
 
