@@ -109,7 +109,18 @@ const scene = (
 		),
 	)
 
-it.effect('exports the selected screenshots and clears the selection after', () =>
+it.effect('opens a screenshot once the only selected one is gone from disk', () =>
+	scene({}, (s) =>
+		s
+			.click(select('a.png'))
+			.loaded('screenshots', [shot('b.png')])
+			.click(HtmlLocator.role('button', { name: 'Open b.png' }))
+			.expect(viewer('b.png'))
+			.toExist(),
+	),
+)
+
+it.effect('exports the selected screenshots', () =>
 	scene({}, (s) =>
 		s
 			.expect(Locator.text('2 selected'))

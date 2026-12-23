@@ -500,7 +500,9 @@ export const ScreenshotsNoDeps = Html.component({
 			return $.evolve({ view }).run(SaveScreenshotsView.make({ page: pageOf($.props), view }))
 		},
 		ClickedCard: ($, { id, shift }) =>
-			shift || $.model.selected.length > 0
+			shift ||
+			// A selected screenshot can be deleted outside the App.
+			ownShots($.props, $.queries.screenshots).some((shot) => $.model.selected.includes(shot.id))
 				? $.evolve({ selected: toggled($.model.selected, id) })
 				: $.evolve({ viewing: id, editing: false, menu: null }),
 		ShowedInViewer: ($, { id }) => $.evolve({ viewing: id, editing: false }),
@@ -1223,6 +1225,8 @@ const card = (
 						'group/selection absolute right-0.5 top-0 z-[3] flex size-[50px] cursor-pointer items-start justify-center border-0 bg-transparent p-0 pt-4',
 					)
 					.on('click', Message.ToggledSelected({ id: shot.id }))
+					// Enter here must not reach the card too.
+					.on('keydown', () => undefined)
 					.children(
 						h.span
 							.class(
