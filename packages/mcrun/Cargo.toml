@@ -1,0 +1,33 @@
+[package]
+name = "mcrun"
+version = "0.0.0"
+description = "Run Minecraft servers and games: start, find again, send commands, stop."
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/amberitedev/mcrun"
+include = ["src", "agent/mcrun-agent.jar", "agent/src", "agent/*.kts", "README.md", "LICENSE-*"]
+
+[dependencies]
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["json", "platform-verifier", "rustls"] }
+
+[target.'cfg(unix)'.dependencies]
+flate2 = "1"
+libc = "0.2"
+tar = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Console", "Win32_System_Threading"] }
+winreg = "0.56"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lints.clippy]
+dbg_macro = "warn"
+manual_let_else = "warn"
+redundant_clone = "warn"
+todo = "warn"
+uninlined_format_args = "warn"

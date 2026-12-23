@@ -1,0 +1,66 @@
+//! Downloads real Javas, so these run only when asked: `cargo test --test java -- --ignored`
+
+use std::{env, fs, thread};
+
+use mcrun::Java;
+
+#[test]
+#[ignore = "downloads Java"]
+fn installs_each_java_minecraft_needs() {
+    let folder = env::temp_dir().join(format!("mcrun-java-{}", std::process::id()));
+    thread::scope(|scope| {
+        for major in [8, 17, 21, 25] {
+            let folder = &folder;
+            scope.spawn(move || {
+                let mut last = (0, 0);
+                let java =
+                    Java::install(major, folder, |done, total| last = (done, total)).unwrap();
+                assert_eq!(java.major, major);
+                assert_eq!(last.0, last.1);
+                assert!(last.0 > 10_000_000, "{last:?}");
+            });
+        }
+    });
+
+    let ours = |found: Vec<Java>| {
+        let mut majors: Vec<u32> = found
+            .iter()
+            .filter(|java| java.path.starts_with(&folder))
+            .map(|java| java.major)
+            .collect();
+        majors.sort_unstable();
+        majors
+    };
+    assert_eq!(ours(Java::find(&folder)), [8, 17, 21, 25]);
+
+    let again = Java::install(8, &folder, |_, _| panic!("it is already there")).unwrap();
+    let home = again
+        .path
+        .ancestors()
+        .find(|path| path.parent() == Some(&folder));
+    // As when the computer goes off while unpacking.
+    let name = home.unwrap().file_name().unwrap().to_str().unwrap();
+    fs::write(folder.join(format!("{name}.incomplete")), "").unwrap();
+    assert_eq!(ours(Java::find(&folder)), [17, 21, 25]);
+    let mut downloaded = false;
+    let repaired = Java::install(8, &folder, |_, _| downloaded = true).unwrap();
+    assert!(downloaded);
+    assert_eq!(repaired, again);
+    assert_eq!(ours(Java::find(&folder)), [8, 17, 21, 25]);
+
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn says_what_is_wrong_with_something_else() {
+    let error = Java::check(&env::current_exe().unwrap()).unwrap_err();
+    assert!(
+        error.to_string().contains("is not a working Java"),
+        "{error}"
+    );
+    let error = Java::check(&env::temp_dir().join("nothing-here")).unwrap_err();
+    assert!(
+        error.to_string().contains("is not a working Java"),
+        "{error}"
+    );
+}
