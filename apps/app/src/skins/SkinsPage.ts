@@ -32,6 +32,7 @@ import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Base64 from 'effect/encoding/Base64'
+import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
@@ -219,31 +220,25 @@ export class PickSkinTexture extends Command.Service<PickSkinTexture>()('skins/P
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Desktop, Dialog.Dialog]),
-			([desktop, dialog]) =>
+			Effect.all([Desktop, Dialog.Dialog, FileSystem.FileSystem]),
+			([desktop, dialog, fs]) =>
 				({ file }) =>
 					Effect.gen(function* () {
-						const source =
+						const bytes =
 							file === null
-								? {
-										url: null,
-										path: yield* dialog.openFile({
-											filters: [{ name: 'PNG', extensions: ['png'] }],
-										}),
-									}
-								: {
-										url: `data:image/png;base64,${Base64.encode(
-											new Uint8Array(yield* Effect.promise(() => file.arrayBuffer())),
-										)}`,
-										path: null,
-									}
-						if (source.url === null && source.path === undefined) return Message.Done()
-						const png = yield* desktop.NormalizeSkinTexture({
-							url: source.url,
-							path: source.path ?? null,
+								? yield* Effect.flatMap(
+										dialog.openFile({ filters: [{ name: 'PNG', extensions: ['png'] }] }),
+										(path) => (path === undefined ? Effect.undefined : fs.readFile(path)),
+									)
+								: new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()))
+						if (bytes === undefined) return Message.Done()
+						const original = `data:image/png;base64,${Base64.encode(bytes)}`
+						const png = yield* desktop.NormalizeSkinTexture({ url: original, path: null })
+						return Message.PickedTexture({
+							texture: `data:image/png;base64,${Base64.encode(png)}`,
+							// The host fills the arms' clear columns, so only the file itself tells a slim skin.
+							variant: yield* armsOf(original),
 						})
-						const texture = `data:image/png;base64,${Base64.encode(png)}`
-						return Message.PickedTexture({ texture, variant: yield* armsOf(texture) })
 					}).pipe(orFailed('file')),
 		),
 	)
@@ -748,7 +743,7 @@ export const SkinsPageNoDeps = Html.component({
 										// The demo banner covers Edit skin in a short window, or a narrow one where its text
 										// wraps, so there the preview stops above the banner.
 										demo &&
-											'[@media(max-width:1199px),(max-height:824px)]:max-h-[calc(100vh-16rem)]',
+											'[@media(max-width:1199px),(max-height:824px)]:max-h-[calc(100vh-17rem)]',
 									)
 									.children(
 										SkinPreviewRenderer(h, {
