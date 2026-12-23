@@ -1,5 +1,4 @@
 import type { Server } from '@amberite/contracts/core'
-import { InstallFailed, type WorkflowRun } from '@amberite/contracts/engine'
 import { CoreOffline } from '@amberite/client-runtime/instances'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { expect, it } from '@effect/vitest'
@@ -10,7 +9,6 @@ import { Locator } from 'effect/ui/testing'
 import { englishIntl } from '../../i18n.ts'
 import { instance, onCore } from '../../playing/testInstance.ts'
 import {
-	CancelInstall,
 	CheckServerReach,
 	historyOf,
 	RetryServers,
@@ -34,7 +32,6 @@ const scene = (tab: ServerTab, steps: (scene: HtmlScene.Steps<typeof ServerManag
 			steps(
 				scene
 					.shared(I18n, englishIntl)
-					.loaded('installs', target, [])
 					.loaded('reachable', core, 'online')
 					.loaded('accounts', { signedIn: null, saved: [] })
 					.loaded('instances', []),
@@ -80,35 +77,6 @@ it('shows History to the owner of a share that this machine or the Core holds', 
 		instanceId: 'pack',
 	})
 })
-
-const failedInstall: WorkflowRun = {
-	executionId: 'run-1',
-	workflow: 'InstallPackToExistingInstance',
-	instanceId: 'survival',
-	title: '',
-	icon: null,
-	status: {
-		_tag: 'Failed',
-		error: new InstallFailed({ phase: 'downloading_content', kind: 'network', cause: null }),
-	},
-	phase: 'downloading_content',
-	details: { type: 'empty' },
-	progress: null,
-}
-
-it.effect('shows why an install failed, and cancels it', () =>
-	scene('overview', (s) =>
-		s
-			.loaded('servers', core, [testServer({ installing: true })])
-			.keepPending('backups')
-			.loaded('installs', target, [failedInstall])
-			.expect(Locator.text('The install stopped at its downloading content step.'))
-			.toExist()
-			.click(button('Cancel install'))
-			.expectExact(CancelInstall.make({ coreId: 'core', executionId: 'run-1' }))
-			.resolve(CancelInstall, { _tag: 'CancelledInstall' }),
-	),
-)
 
 it.effect('the Play tab shows who is on, and checks the server from the internet', () =>
 	scene('play', (s) =>

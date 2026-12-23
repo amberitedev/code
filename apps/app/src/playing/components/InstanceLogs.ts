@@ -1,8 +1,11 @@
+import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
+import { engineAt, feedKeys, Where } from '@amberite/client-runtime/instances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { Log, LogType } from '@amberite/contracts/engine'
 import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { FilterPills } from '@amberite/ui/components/base/FilterPills'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
@@ -19,6 +22,7 @@ import type { LogLine } from '@amberite/ui/layouts/shared/console/types'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
 import ContractIcon from '@modrinth/assets/icons/contract.svg?view'
 import ExpandIcon from '@modrinth/assets/icons/expand.svg?view'
 import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
@@ -39,6 +43,8 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Mount, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { CommandInput } from '../../servers/components/CommandInput.ts'
+import { engines, onEngine } from '../../content/engineCall.ts'
 import { createPaste } from '../../troubleshooting/paste.ts'
 import { isPlaying } from '../instance.ts'
 import { isShownLog, liveLines, textLines } from '../logLines.ts'
@@ -70,6 +76,19 @@ const messages = defineMessages({
 		id: 'app.instance.logs.empty-live',
 		defaultMessage: 'Start the instance to see live logs',
 	},
+	emptyServer: {
+		id: 'servers.console.empty',
+		defaultMessage: 'Start the server to see its console',
+	},
+	latestInUse: {
+		id: 'app.instance.logs.delete-latest',
+		defaultMessage: 'Cannot delete latest.log while the instance is running',
+	},
+	latestInUseServer: {
+		id: 'servers.console.delete-latest',
+		defaultMessage: 'Cannot delete latest.log while the server is running',
+	},
+	scrollToBottom: { id: 'ui.terminal.scroll-to-bottom', defaultMessage: 'Scroll to bottom' },
 	couldNotRead: { id: 'app.instance.logs.read-failed', defaultMessage: 'Could not read the log' },
 })
 
@@ -90,19 +109,24 @@ const LogsTag = Query.Tag('playing/InstanceLogs')
  * key so a game starting or stopping reads them again: it writes `latest.log`.
  */
 class InstanceLogFiles extends Query.Service<InstanceLogFiles>()('playing/InstanceLogFiles', {
-	args: { instanceId: Schema.String, running: Schema.Boolean },
+	args: { where: Where, instanceId: Schema.String, running: Schema.Boolean },
+	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Schema.Array(Log),
+	error: Schema.String,
 	staleTime: 'Infinity',
 	tags: [LogsTag],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Engine,
-			(engine) =>
-				({ instanceId }) =>
-					engine.ListInstanceLogs({ instanceId, withoutOutput: true }).pipe(
+			engines,
+			(context) =>
+				({ where, instanceId }) =>
+					onEngine(where, (engine) =>
+						engine.ListInstanceLogs({ instanceId, withoutOutput: true }),
+					).pipe(
 						Effect.map((logs) => logs.filter(isShownLog)),
-						Effect.orDie,
+						Effect.mapError((error) => error.message),
+						Effect.provideContext(context),
 					),
 		),
 	)
@@ -125,15 +149,24 @@ class ClearLiveLog extends Command.Service<ClearLiveLog>()('playing/ClearLiveLog
 }
 
 class DeleteLog extends Command.Service<DeleteLog>()('playing/DeleteLog', {
-	args: { instanceId: Schema.String, logType: LogType, filename: Schema.String },
+	args: {
+		where: Where,
+		instanceId: Schema.String,
+		logType: LogType,
+		filename: Schema.String,
+	},
 	error: Schema.String,
 	invalidates: () => [LogsTag],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Engine,
-			(engine) => (args) =>
-				engine.DeleteInstanceLog(args).pipe(Effect.mapError((error) => error.message)),
+			engines,
+			(context) =>
+				({ where, ...log }) =>
+					onEngine(where, (engine) => engine.DeleteInstanceLog(log)).pipe(
+						Effect.mapError((error) => error.message),
+						Effect.provideContext(context),
+					),
 		),
 	)
 }
@@ -143,18 +176,26 @@ class DeleteLog extends Command.Service<DeleteLog>()('playing/DeleteLog', {
  * mclo.gs hides IP addresses and access tokens in what it shows.
  */
 class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
-	args: { instanceId: Schema.String, source: LogSource },
+	args: { where: Where, instanceId: Schema.String, source: LogSource },
 	success: Schema.String,
 	error: Schema.String,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
-			const engine = yield* Engine
+			const context = yield* engines
 			const http = yield* HttpClient.HttpClient
-			return ({ instanceId, source }) =>
+			return ({ where, instanceId, source }) =>
 				Effect.gen(function* () {
+					const engine = yield* engineAt(where)
+					// A Core has no live log to read at once, but its latest file holds the same lines.
+					const file =
+						source._tag === 'File'
+							? source
+							: where._tag === 'Core'
+								? { logType: 'infoLog' as const, filename: 'latest.log' }
+								: null
 					const content =
-						source._tag === 'Live'
+						file === null
 							? yield* engine.WatchLiveLog({ instanceId }).pipe(
 									Stream.filter((event) => event._tag === 'Buffered'),
 									Stream.runHead,
@@ -162,8 +203,8 @@ class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
 								)
 							: yield* engine.GetInstanceLogOutput({
 									instanceId,
-									logType: source.logType,
-									filename: source.filename,
+									logType: file.logType,
+									filename: file.filename,
 								})
 					const url = yield* createPaste(content).pipe(
 						Effect.provideService(HttpClient.HttpClient, http),
@@ -173,7 +214,11 @@ class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
 						catch: () => 'The clipboard refused the link',
 					}).pipe(Effect.ignore)
 					return url
-				}).pipe(Effect.mapError((error) => error.message))
+				}).pipe(
+					Effect.scoped,
+					Effect.mapError((error) => error.message),
+					Effect.provideContext(context),
+				)
 		}),
 	)
 }
@@ -182,6 +227,8 @@ class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
 const ConsoleReport = UiSchema.TaggedEnum({
 	HasLines: { any: Schema.Boolean, debug: Schema.Boolean, trace: Schema.Boolean },
 	FailedRead: { reason: Schema.String },
+	/** Whether the view follows the output. */
+	Followed: { atBottom: Schema.Boolean },
 })
 type ConsoleReport = typeof ConsoleReport.Type
 
@@ -195,18 +242,27 @@ export const ShowLog = Mount.makeStream(
 	'ShowInstanceLog',
 	{
 		args: {
+			where: Where,
 			instanceId: Schema.String,
 			source: LogSource,
 			search: Schema.String,
 			filters: Schema.Array(ConsoleFilterLevel),
+			/** One more empties what is shown. */
+			clears: Schema.Number,
+			/** One more goes to the newest line. */
+			scrolls: Schema.Number,
 		},
 	},
 	(node: HTMLElement, first, changes) =>
-		Stream.callback<ConsoleReport, never, Engine>((queue) =>
+		Stream.callback<ConsoleReport, never, Engine | Cores>((queue) =>
 			Effect.gen(function* () {
-				const engine = yield* Engine
+				const engine = yield* engineAt(first.where)
+				const cores = yield* Cores
 				const report = (event: ConsoleReport) => Queue.offerUnsafe(queue, event)
-				const terminal: TerminalHandle = yield* openTerminal(node, () => undefined)
+				const terminal: TerminalHandle = yield* openTerminal(node, (event) => {
+					if (event._tag === 'ChangedAtBottom')
+						report(ConsoleReport.Followed({ atBottom: event.atBottom }))
+				})
 				let args = first
 				let lines: Array<LogLine> = []
 				const hasLines = () =>
@@ -242,35 +298,56 @@ export const ShowLog = Mount.makeStream(
 					for (const line of more)
 						if (shown === null || shown(line)) terminal.writeln(colorize(line))
 				}
+				let seen = -1
+				const watchCore = (coreId: string) =>
+					Stream.unwrap(
+						Effect.map(cores.client(coreId), (core) =>
+							core.WatchConsole({ serverId: args.instanceId }),
+						),
+					).pipe(
+						Stream.tapError((error) => Effect.logWarning('Lost the console', error)),
+						Stream.retry(Schedule.spaced('2 seconds')),
+						// A Core replays its last lines on each new watch.
+						Stream.filter((line) => line.seq > seen),
+						Stream.runForEachArray((more) =>
+							Effect.sync(() => {
+								seen = more[more.length - 1]?.seq ?? seen
+								append(more.flatMap((line) => textLines(line.text)))
+							}),
+						),
+						Effect.ignore,
+					)
 				const load = (source: LogSource) =>
-					source._tag === 'Live'
-						? engine.WatchLiveLog({ instanceId: args.instanceId }).pipe(
-								Stream.tapError((error) => Effect.logWarning('Lost the live log', error)),
-								Stream.retry(Schedule.spaced('2 seconds')),
-								Stream.runForEach((event) =>
-									Effect.sync(() =>
-										event._tag === 'Buffered'
-											? replace(textLines(event.output))
-											: append(liveLines(event)),
+					source._tag === 'Live' && args.where._tag === 'Core'
+						? watchCore(args.where.coreId)
+						: source._tag === 'Live'
+							? engine.WatchLiveLog({ instanceId: args.instanceId }).pipe(
+									Stream.tapError((error) => Effect.logWarning('Lost the live log', error)),
+									Stream.retry(Schedule.spaced('2 seconds')),
+									Stream.runForEach((event) =>
+										Effect.sync(() =>
+											event._tag === 'Buffered'
+												? replace(textLines(event.output))
+												: append(liveLines(event)),
+										),
 									),
-								),
-								Effect.ignore,
-							)
-						: engine
-								.GetInstanceLogOutput({
-									instanceId: args.instanceId,
-									logType: source.logType,
-									filename: source.filename,
-								})
-								.pipe(
-									Effect.match({
-										onSuccess: (output) => replace(textLines(output)),
-										onFailure: (error) => {
-											replace([])
-											report(ConsoleReport.FailedRead({ reason: error.message }))
-										},
-									}),
+									Effect.ignore,
 								)
+							: engine
+									.GetInstanceLogOutput({
+										instanceId: args.instanceId,
+										logType: source.logType,
+										filename: source.filename,
+									})
+									.pipe(
+										Effect.match({
+											onSuccess: (output) => replace(textLines(output)),
+											onFailure: (error) => {
+												replace([])
+												report(ConsoleReport.FailedRead({ reason: error.message }))
+											},
+										}),
+									)
 				const loading = yield* FiberHandle.make()
 				yield* FiberHandle.run(loading, load(args.source))
 				yield* Stream.runForEach(changes, (next) =>
@@ -279,7 +356,12 @@ export const ShowLog = Mount.makeStream(
 						args = next
 						if (sourceKey(next.source) !== sourceKey(previous.source)) {
 							replace([])
+							seen = -1
 							yield* FiberHandle.run(loading, load(next.source))
+						} else if (next.clears !== previous.clears) {
+							replace([])
+						} else if (next.scrolls !== previous.scrolls) {
+							terminal.scrollToBottom()
 						} else if (next.search !== previous.search || next.filters !== previous.filters) {
 							redraw()
 						}
@@ -301,6 +383,7 @@ const Message = UiSchema.TaggedEnum({
 	ConfirmedDelete: {},
 	CancelledDelete: {},
 	ToggledFullscreen: {},
+	ClickedScroll: {},
 	DeletedLog: {},
 	FailedDelete: { reason: Schema.String },
 	Reported: { report: ConsoleReport },
@@ -315,28 +398,46 @@ const Model = Schema.Struct({
 	hasTrace: Schema.Boolean,
 	confirmingDelete: Schema.Boolean,
 	fullscreen: Schema.Boolean,
+	atBottom: Schema.Boolean,
+	clears: Schema.Number,
+	scrolls: Schema.Number,
 })
 
 const filterLevels = ['error', 'warn', 'info', 'debug', 'trace'] as const
 
-/** The Logs tab: the running game's output and the instance's saved logs and crash reports. */
+const whereOf = (server: { readonly coreId: string } | undefined): Where =>
+	server === undefined ? { _tag: 'Local' } : { _tag: 'Core', coreId: server.coreId, name: '' }
+
+/**
+ * The running game's output and the instance's saved logs and crash reports: an instance's Logs
+ * tab, and with `server` the console of a server on a Core, which also takes commands.
+ */
 export const InstanceLogsNoDeps = Html.component({
 	name: 'InstanceLogs',
-	props: Schema.Struct({ instanceId: Schema.String }),
+	props: Schema.Struct({
+		instanceId: Schema.String,
+		server: Schema.optional(Schema.Struct({ coreId: Schema.String, running: Schema.Boolean })),
+	}),
 	model: Model,
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
-		processes: { query: Processes, args: () => ({}) },
+		processes: {
+			query: Processes,
+			args: ({ props }) => (props.server === undefined ? {} : undefined),
+		},
 		logs: {
 			query: InstanceLogFiles,
-			args: ({ props, queries }) =>
-				AsyncResult.isSuccess(queries.processes)
-					? {
-							instanceId: props.instanceId,
-							running: isPlaying(queries.processes.value, props.instanceId),
-						}
-					: undefined,
+			args: ({ props: { instanceId, server }, queries }) =>
+				server !== undefined
+					? { where: whereOf(server), instanceId, running: server.running }
+					: AsyncResult.isSuccess(queries.processes)
+						? {
+								where: whereOf(server),
+								instanceId,
+								running: isPlaying(queries.processes.value, instanceId),
+							}
+						: undefined,
 		},
 	},
 }).make({
@@ -349,6 +450,9 @@ export const InstanceLogsNoDeps = Html.component({
 		hasTrace: false,
 		confirmingDelete: false,
 		fullscreen: false,
+		atBottom: true,
+		clears: 0,
+		scrolls: 0,
 	}),
 	update: {
 		PickedSource: ($, { key }) => {
@@ -362,11 +466,20 @@ export const InstanceLogsNoDeps = Html.component({
 			$.evolve({
 				filters: filters.length === 0 ? ['all'] : filters.filter(Schema.is(ConsoleFilterLevel)),
 			}),
-		ClickedClear: ($) => $.run(ClearLiveLog.make({ instanceId: $.props.instanceId })),
+		// A Core keeps the log it shows, so its console is only emptied here.
+		ClickedClear: ($) =>
+			$.props.server === undefined
+				? $.run(ClearLiveLog.make({ instanceId: $.props.instanceId }))
+				: $.evolve({ clears: $.model.clears + 1 }),
+		ClickedScroll: ($) => $.evolve({ scrolls: $.model.scrolls + 1 }),
 		ClickedDelete: ($) => $.evolve({ confirmingDelete: true }),
 		ClickedShare: ($) =>
 			$.run(
-				ShareLog.make({ instanceId: $.props.instanceId, source: $.model.source }).pipe(
+				ShareLog.make({
+					where: whereOf($.props.server),
+					instanceId: $.props.instanceId,
+					source: $.model.source,
+				}).pipe(
 					Command.match({
 						onSuccess: (url) => Message.SharedLog({ url }),
 						onFailure: (reason) => Message.FailedShare({ reason }),
@@ -401,6 +514,7 @@ export const InstanceLogsNoDeps = Html.component({
 			if (source._tag === 'Live') return $.evolve({ confirmingDelete: false })
 			return $.evolve({ confirmingDelete: false }).run(
 				DeleteLog.make({
+					where: whereOf($.props.server),
 					instanceId: $.props.instanceId,
 					logType: source.logType,
 					filename: source.filename,
@@ -429,6 +543,7 @@ export const InstanceLogsNoDeps = Html.component({
 			ConsoleReport.match(report, {
 				HasLines: ({ any, debug, trace }) =>
 					$.evolve({ hasLines: any, hasDebug: debug, hasTrace: trace }),
+				Followed: ({ atBottom }) => $.evolve({ atBottom }),
 				FailedRead: ({ reason }) =>
 					$.send(
 						Notifications,
@@ -444,9 +559,11 @@ export const InstanceLogsNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
+		const { server, instanceId } = h.props
 		const running =
-			AsyncResult.isSuccess(h.queries.processes) &&
-			isPlaying(h.queries.processes.value, h.props.instanceId)
+			server?.running ??
+			(AsyncResult.isSuccess(h.queries.processes) &&
+				isPlaying(h.queries.processes.value, instanceId))
 		const logs = AsyncResult.isSuccess(h.queries.logs) ? h.queries.logs.value : []
 		// While the game runs, its latest log is the live one.
 		const listed = running ? logs.filter((log) => log.filename !== 'latest.log') : logs
@@ -459,7 +576,8 @@ export const InstanceLogsNoDeps = Html.component({
 			button.class('!text-sm !font-medium')
 		return h.div
 			.class(
-				'flex h-full min-h-0 flex-1 flex-col gap-2',
+				'flex flex-1 flex-col gap-2',
+				server === undefined || model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
 				model.fullscreen && 'fixed inset-0 z-[15] bg-surface-1 p-6 py-8 pt-12',
 			)
 			.children(
@@ -511,7 +629,9 @@ export const InstanceLogsNoDeps = Html.component({
 								(model.source._tag === 'File' && running && model.source.filename === 'latest.log'
 									? Tooltip(h, {
 											key: 'delete',
-											text: 'Cannot delete latest.log while the instance is running',
+											text: intl.formatMessage(
+												server === undefined ? messages.latestInUse : messages.latestInUseServer,
+											),
 											trigger: quiet(
 												Button(h, { type: 'quiet', color: 'red', disabled: true }),
 											).children(TrashIcon(h), intl.formatMessage(commonMessages.deleteLabel)),
@@ -534,29 +654,60 @@ export const InstanceLogsNoDeps = Html.component({
 				),
 				h.div
 					.class(
-						'flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-solid border-(--color-divider-dark) bg-surface-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.12)]',
+						server === undefined || model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
+						'flex w-full flex-1 flex-col overflow-hidden rounded-xl border border-solid border-(--color-divider-dark) bg-surface-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.12)]',
 					)
 					.children(
-						h.div.class('relative mb-2 mt-1 min-h-0 flex-1 overflow-hidden').children(
-							h.div.class('absolute inset-0').onMount(
-								ShowLog({
-									instanceId: h.props.instanceId,
-									source: model.source,
-									search: model.search,
-									filters: model.filters,
-								}).pipe(Mount.map((report) => Message.Reported({ report }))),
-							),
-							live &&
-								!model.hasLines &&
-								h.div
-									.class(
-										'pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-secondary',
-									)
-									.children(
-										TerminalSquareIcon(h).class('size-12').attr('aria-hidden', 'true'),
-										h.span.class('font-medium').children(intl.formatMessage(messages.emptyLive)),
+						h.div
+							.class(
+								'relative mb-2 mt-1 flex-1 overflow-hidden',
+								server === undefined || model.fullscreen ? 'min-h-0' : 'min-h-[28rem]',
+							)
+							.children(
+								h.div.class('absolute inset-0').onMount(
+									ShowLog({
+										where: whereOf(server),
+										instanceId,
+										source: model.source,
+										search: model.search,
+										filters: model.filters,
+										clears: model.clears,
+										scrolls: model.scrolls,
+									}).pipe(Mount.map((report) => Message.Reported({ report }))),
+								),
+								live &&
+									!model.hasLines &&
+									h.div
+										.class(
+											'pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-secondary',
+										)
+										.children(
+											TerminalSquareIcon(h).class('size-12').attr('aria-hidden', 'true'),
+											h.span
+												.class('font-medium')
+												.children(
+													intl.formatMessage(
+														server === undefined ? messages.emptyLive : messages.emptyServer,
+													),
+												),
+										),
+								!model.atBottom &&
+									h.div.class('absolute bottom-4 right-4 z-10').children(
+										IconButton(h, {
+											size: 'xl',
+											label: intl.formatMessage(messages.scrollToBottom),
+										})
+											.class('!shadow-2xl')
+											.on('click', Message.ClickedScroll())
+											.children(ChevronDownIcon(h).attr('aria-hidden', 'true')),
 									),
-						),
+							),
+						server !== undefined &&
+							live &&
+							CommandInput(h, {
+								key: 'command',
+								props: { coreId: server.coreId, serverId: instanceId, running },
+							}),
 					),
 				ConfirmModal(h, {
 					key: 'delete',
@@ -581,7 +732,7 @@ const fileSource = (log: Log): LogSource =>
 	LogSource.cases.File.make({ logType: log.logType, filename: log.filename })
 
 const shownLogs = ($: {
-	readonly queries: { readonly logs: AsyncResult.AsyncResult<ReadonlyArray<Log>> }
+	readonly queries: { readonly logs: AsyncResult.AsyncResult<ReadonlyArray<Log>, unknown> }
 }) => (AsyncResult.isSuccess($.queries.logs) ? $.queries.logs.value : [])
 
 export const InstanceLogs = InstanceLogsNoDeps.pipe(

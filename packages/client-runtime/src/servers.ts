@@ -19,13 +19,6 @@ import { Backend } from './backend.ts'
 import { coreKeys, Cores, Reach } from './core.ts'
 import { CoreOffline } from './instances.ts'
 
-/** The console lines shown, and the `seq` of the last. */
-type Shown = { readonly lines: ReadonlyArray<string>; readonly last: number }
-
-/** The most console lines a screen keeps. The Core replays its last 200 on subscribe. */
-const CONSOLE_LINES = 1000
-
-/** The backend did not answer with the account's Cores. */
 /** A server's feed ended or was refused, such as for a server deleted elsewhere. */
 export class ServerFeedLost extends Schema.TaggedError<ServerFeedLost>()('ServerFeedLost', {
 	message: Schema.String,
@@ -108,38 +101,6 @@ export class ServerBackups extends Query.StreamService<ServerBackups>()('servers
 					Stream.unwrap(
 						Effect.map(cores.client(coreId), (core) => core.WatchBackups({ serverId })),
 					).pipe(Stream.mapError(lost)),
-		),
-	)
-}
-
-/** A server's console: the lines it kept, then each new one, the newest last. */
-export class ServerConsole extends Query.StreamService<ServerConsole>()('servers/ServerConsole', {
-	args: { coreId: Schema.String, serverId: Schema.String },
-	reactivityKeys: ({ coreId }) => coreKeys(coreId),
-	success: Schema.Array(Schema.String),
-	error: ServerFeedLost,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId, serverId }: { readonly coreId: string; readonly serverId: string }) =>
-					Stream.unwrap(
-						Effect.map(cores.client(coreId), (core) => core.WatchConsole({ serverId })),
-					).pipe(
-						Stream.mapError(lost),
-						// Starts empty, so a server with nothing logged yet shows an empty console. A
-						// stream made again after a new sign-in replays lines already shown; `seq` skips them.
-						Stream.scan(
-							(): Shown => ({ lines: [], last: -1 }),
-							(shown, line): Shown =>
-								line.seq <= shown.last
-									? shown
-									: { lines: [...shown.lines, line.text].slice(-CONSOLE_LINES), last: line.seq },
-						),
-						Stream.changes,
-						Stream.map(({ lines }) => lines),
-					),
 		),
 	)
 }

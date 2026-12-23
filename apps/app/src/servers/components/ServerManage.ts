@@ -4,31 +4,21 @@ import { reachOf } from '@amberite/client-runtime/instanceList'
 import { Cores } from '@amberite/client-runtime/core'
 import { WatchAccounts } from '@amberite/client-runtime/queries/desktop'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
-import {
-	CoreReachable,
-	CoreServers,
-	ServerBackups,
-	ServerInstalls,
-} from '@amberite/client-runtime/servers'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
+import { CoreReachable, CoreServers, ServerBackups } from '@amberite/client-runtime/servers'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { CopyCode } from '@amberite/ui/components/base/CopyCode'
 import { ErrorInformationCard } from '@amberite/ui/components/base/ErrorInformationCard'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
-import { ServerStatCard } from '@amberite/ui/components/servers/ServerStatCard'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import BoxesIcon from '@modrinth/assets/icons/boxes.svg?view'
-import CpuIcon from '@modrinth/assets/icons/cpu.svg?view'
 import DatabaseBackupIcon from '@modrinth/assets/icons/database-backup.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
 import LayoutTemplateIcon from '@modrinth/assets/icons/layout-template.svg?view'
-import MemoryIcon from '@modrinth/assets/icons/memory-stick.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
-import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -40,14 +30,15 @@ import { Html } from 'effect/ui/html'
 import { AppRoute } from '../../routes.ts'
 import { ContentList } from '../../content/components/ContentList.ts'
 import { FileList, FilesPlace } from '../../files/FileList.ts'
+import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
-import { DownloadFromCore, InstallModpackOnCore, Transfer } from '../files.ts'
 import { answer, isUp, joinAddress } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
-import { Console } from './Console.ts'
+import { ServerBanners } from './ServerBanners.ts'
 import { ServerHeader } from './ServerHeader.ts'
 import { ServerSettingsModal } from './ServerSettingsModal.ts'
+import { ServerStats } from './ServerStats.ts'
 
 export const ServerTab = Schema.Literals([
 	'overview',
@@ -64,15 +55,9 @@ const Message = UiSchema.TaggedEnum({
 	ToggledSettings: { open: Schema.Boolean },
 	ClickedRetry: {},
 	Retried: {},
-	ClickedDownload: { coreId: Schema.String, file: Schema.Literals(['World', 'Modpack']) },
-	ClickedInstallModpack: { coreId: Schema.String },
-	Transferred: { title: Schema.String, transfer: Transfer },
-	ClickedCancelInstall: { coreId: Schema.String, executionId: Schema.String },
-	Failed: { title: Schema.String, message: Schema.String },
 	ClickedCheckReach: { coreId: Schema.String },
 	CheckedReach: {},
 	FailedCheckReach: { message: Schema.String },
-	CancelledInstall: {},
 })
 
 /** Asks every Core for its servers again. */
@@ -82,28 +67,6 @@ export class RetryServers extends Command.Service<RetryServers>()('servers/Retry
 	invalidates: () => [CoreServers],
 }) {
 	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Retried())))
-}
-
-/** Stops an install and undoes what it did. */
-export class CancelInstall extends Command.Service<CancelInstall>()('servers/CancelInstall', {
-	args: { coreId: Schema.String, executionId: Schema.String },
-	success: Message,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId, executionId }) =>
-					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) => core.CancelWorkflow({ executionId })),
-					).pipe(
-						answer(
-							() => Message.CancelledInstall(),
-							(message) => Message.Failed({ title: 'Could not cancel the install', message }),
-						),
-					),
-		),
-	)
 }
 
 /** Asks the Core to test the server from the internet; the report arrives on the server's feed. */
@@ -131,6 +94,7 @@ export class CheckServerReach extends Command.Service<CheckServerReach>()('serve
 const messages = defineMessages({
 	overview: { id: 'servers.manage.tab.overview', defaultMessage: 'Overview' },
 	play: { id: 'servers.manage.tab.play', defaultMessage: 'Play' },
+	console: { id: 'servers.manage.console', defaultMessage: 'Console' },
 	content: { id: 'servers.manage.tab.content', defaultMessage: 'Content' },
 	files: { id: 'servers.manage.tab.files', defaultMessage: 'Files' },
 	backups: { id: 'servers.manage.tab.backups', defaultMessage: 'Backups' },
@@ -221,14 +185,6 @@ export const historyOf = (
 		? null
 		: { where: 'Local' as const, instanceId: linked.id }
 }
-
-const fraction = ({ current, total }: { readonly current: number; readonly total: number }) =>
-	total === 0 ? 0 : current / total
-
-const memory = (server: Server) =>
-	server.memoryUsedMb === null
-		? `${(server.memoryMb / 1024).toFixed(1)} GB`
-		: `${(server.memoryUsedMb / 1024).toFixed(1)} / ${(server.memoryMb / 1024).toFixed(1)} GB`
 
 const CARD =
 	'flex flex-col gap-2 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow'
@@ -348,11 +304,6 @@ export const ServerManage = Html.component({
 			queryMany: CoreReachable,
 			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
 		},
-		installs: {
-			queryMany: ServerInstalls,
-			args: ({ props }) =>
-				props.cores.map((core) => ({ coreId: core.id, serverId: props.serverId })),
-		},
 		backups: {
 			query: ServerBackups,
 			args: ({ props, queries }) => {
@@ -370,53 +321,9 @@ export const ServerManage = Html.component({
 			ToggledSettings: ($, { open }) => $.evolve({ settingsOpen: open }),
 			ClickedRetry: ($) => $.run(RetryServers.make({})),
 			Retried: ($) => $.model,
-			CancelledInstall: ($) => $.model,
 			ClickedCheckReach: ($, { coreId }) =>
 				$.run(CheckServerReach.make({ coreId, serverId: $.props.serverId })),
 			CheckedReach: ($) => $.model,
-			ClickedDownload: ($, { coreId, file }) =>
-				$.run(
-					DownloadFromCore.make({
-						coreId,
-						file: { _tag: file, serverId: $.props.serverId },
-						name: file === 'World' ? 'world' : 'modpack',
-						extension: file === 'World' ? 'zip' : 'mrpack',
-					}).pipe(
-						Command.map((transfer) =>
-							Message.Transferred({
-								title:
-									file === 'World'
-										? 'Could not download the world'
-										: 'Could not export the modpack',
-								transfer,
-							}),
-						),
-					),
-				),
-			ClickedInstallModpack: ($, { coreId }) =>
-				$.run(
-					InstallModpackOnCore.make({ coreId, serverId: $.props.serverId }).pipe(
-						Command.map((transfer) =>
-							Message.Transferred({ title: 'Could not install the modpack', transfer }),
-						),
-					),
-				),
-			Transferred: ($, { title, transfer }) =>
-				transfer._tag === 'Failed'
-					? $.send(
-							Notifications,
-							NotificationChange.Added({
-								notification: { title, text: transfer.message, type: 'error' },
-							}),
-						)
-					: $.model,
-			ClickedCancelInstall: ($, { coreId, executionId }) =>
-				$.run(CancelInstall.make({ coreId, executionId })),
-			Failed: ($, { title, message }) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({ notification: { title, text: message, type: 'error' } }),
-				),
 			FailedCheckReach: ($, { message }) =>
 				$.send(
 					Notifications,
@@ -437,9 +344,6 @@ export const ServerManage = Html.component({
 			}
 			const { coreId, server, told } = found
 			const live = told && reachOf(h.queries.reachable, coreId) === 'online'
-			const installs = h.queries.installs.flatMap(({ args, result }) =>
-				args.coreId === coreId && AsyncResult.isSuccess(result) ? result.value : [],
-			)
 			const backingUp = AsyncResult.isSuccess(h.queries.backups)
 				? h.queries.backups.value.activeOperations[0]
 				: undefined
@@ -447,12 +351,13 @@ export const ServerManage = Html.component({
 			const tab = h.props.tab
 			const coreName = h.props.cores.find((core) => core.id === coreId)?.name ?? ''
 			const where = { _tag: 'Core' as const, coreId, name: coreName }
+			const userId = AsyncResult.isSuccess(h.queries.accounts)
+				? (h.queries.accounts.value.signedIn?.userId ?? null)
+				: null
 			const history = historyOf(
 				coreId,
 				server,
-				AsyncResult.isSuccess(h.queries.accounts)
-					? (h.queries.accounts.value.signedIn?.userId ?? null)
-					: null,
+				userId,
 				AsyncResult.isSuccess(h.queries.instances) ? h.queries.instances.value : [],
 			)
 			// The console fills what is left of the page; the other tabs grow past it.
@@ -509,64 +414,25 @@ export const ServerManage = Html.component({
 									'flex w-full flex-row items-center gap-4 rounded-2xl bg-bg-orange p-4 text-sm text-contrast',
 								)
 								.children(t(messages.reconnecting)),
-						installs.map((run) =>
-							run.status._tag === 'Failed'
-								? Admonition(h, {
-										type: 'critical',
-										header: 'The install failed',
-										body: run.status.error.message,
-										actions: [
-											Button(h, { loading: h.isRunning(CancelInstall) })
-												.on(
-													'click',
-													Message.ClickedCancelInstall({ coreId, executionId: run.executionId }),
-												)
-												.children('Cancel install'),
-										],
-									}).key(run.executionId)
-								: Admonition(h, {
-										type: 'info',
-										header: 'Installing',
-										body:
-											run.progress === null ? '' : `${Math.round(fraction(run.progress) * 100)}%`,
-										progress: run.progress === null ? undefined : fraction(run.progress),
-									}).key(run.executionId),
-						),
+						ServerBanners(h, {
+							key: `banners-${server.serverId}`,
+							props: { coreId, server, isOwner: userId !== null && server.ownerId === userId },
+						}),
 						tab === 'overview' &&
-							h.div.class('flex flex-col gap-4').children(
-								h.div.class('grid grid-cols-1 gap-4 md:grid-cols-3').children(
-									ServerStatCard(h, {
-										title: 'CPU',
-										icon: CpuIcon,
-										value: server.cpuPercent === null ? '-' : `${server.cpuPercent.toFixed(0)}%`,
-									}),
-									ServerStatCard(h, { title: 'Memory', icon: MemoryIcon, value: memory(server) }),
-									ServerStatCard(h, {
-										title: 'Players',
-										icon: UsersIcon,
-										value: String(server.players?.length ?? 0),
+							h.div.class('relative flex flex-1 flex-col gap-4').children(
+								ServerStats(h, { key: `stats-${server.serverId}`, props: { server } }),
+								h.div.class('flex flex-1 flex-col gap-2').children(
+									h.span
+										.class('shrink-0 text-2xl font-semibold text-contrast')
+										.children(t(messages.console)),
+									InstanceLogs(h, {
+										key: `console-${server.serverId}`,
+										props: {
+											instanceId: server.serverId,
+											server: { coreId, running: server.power === 'running' },
+										},
 									}),
 								),
-								h.div.class('flex flex-wrap gap-2').children(
-									Button(h, { loading: h.isRunning(DownloadFromCore) })
-										.on('click', Message.ClickedDownload({ coreId, file: 'World' }))
-										.children('Download world'),
-									Button(h, { disabled: server.needsSetup })
-										.on('click', Message.ClickedDownload({ coreId, file: 'Modpack' }))
-										.children('Export modpack'),
-									Button(h, {
-										disabled: up || server.installing,
-										loading: h.isRunning(InstallModpackOnCore),
-									})
-										.attr('title', up ? 'Stop the server to install a modpack' : undefined)
-										.on('click', Message.ClickedInstallModpack({ coreId }))
-										.children('Install modpack'),
-								),
-								h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Console'),
-								Console(h, {
-									key: `console-${server.serverId}`,
-									props: { coreId, serverId: server.serverId, running: server.power === 'running' },
-								}),
 							),
 						tab === 'play' && play(h, coreId, server, h.isRunning(CheckServerReach)),
 						tab === 'backups' &&
@@ -623,11 +489,7 @@ export const ServerManage = Html.component({
 				WatchAccounts.layer,
 				LocalInstances.layer,
 				RetryServers.layer,
-				ServerInstalls.layer,
 				CheckServerReach.layer,
-				CancelInstall.layer,
-				DownloadFromCore.layer,
-				InstallModpackOnCore.layer,
 			),
 		),
 	)
