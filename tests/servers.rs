@@ -188,7 +188,10 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
     let mut said = printed.iter().filter(|line| line.contains("שלום é"));
     for number in 0..200 {
         let line = said.next().unwrap();
-        assert!(line.contains(&format!(" {number}.")), "{name}: {line}");
+        assert!(
+            line.contains(&format!(" {number}.")),
+            "{name} skipped {number}: {line}"
+        );
     }
     assert!(test.run_folder().join("output.earlier.log").exists());
 
