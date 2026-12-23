@@ -235,7 +235,7 @@ const folderAt = (x: number, y: number) => {
 const Message = UiSchema.TaggedEnum({
 	Opened: { path: Schema.String },
 	/** The URL names another folder or file, such as after Back. */
-	Arrived: { path: Schema.String, editing: Schema.NullOr(Schema.String) },
+	Arrived: { path: Schema.String, editing: Schema.NullOr(Schema.String), index: Schema.Int },
 	ToggledMenu: { id: Schema.String, open: Schema.Boolean },
 	StuckHeader: { stuck: Schema.Boolean },
 	TriedToLeave: { attempt: Router.Attempt },
@@ -312,6 +312,17 @@ const routeTo = (
 
 const open = (...to: Parameters<typeof routeTo>) =>
 	Router.push(AppRoute, routeTo(...to)).pipe(Command.asNoop)
+
+/** Puts an open file back in the URL after the browser went elsewhere in this page. */
+const stay = (...to: Parameters<typeof routeTo>) => {
+	const [, path, editing] = to
+	return Router.patchSearch(
+		AppRoute,
+		routeTo(...to),
+		{ path: path === '' ? undefined : path, editing },
+		{ history: 'push' },
+	).pipe(Command.asNoop)
+}
 
 /**
  * Whether the Content tab owns the folder, so nothing can be added to it here. A listing says this
@@ -689,9 +700,17 @@ export const FileList = Html.component({
 		update: {
 			Opened: ($, { path }) =>
 				path === $.model.path && $.model.opened === null ? $.model : $.run(open($.props, path)),
-			Arrived: ($, { path, editing }) => {
+			Arrived: ($, { path, editing, index }) => {
 				const { where, instanceId } = $.props
 				const elsewhere = path !== $.model.path
+				// The block doesn't stop the browser's own Back within this page, so the file goes
+				// back into the URL and the move waits like any other.
+				if (isUnsaved($.model.editing)) {
+					if (!elsewhere && editing === $.model.opened) return $.model
+					return $.evolve({
+						leaving: { attempt: { _tag: 'Go', index }, saving: false },
+					}).run(stay($.props, $.model.path, $.model.opened ?? undefined))
+				}
 				const next = $.evolve({
 					path,
 					opened: editing,
@@ -987,12 +1006,13 @@ export const FileList = Html.component({
 			Router.subscription(
 				AppRoute,
 				routeTo(props, model.path, model.opened ?? undefined),
-				(route) =>
+				(route, { index }) =>
 					(route._tag === 'InstanceFiles' || route._tag === 'ServerManageFiles') &&
 					route.params.id === props.instanceId
 						? Message.Arrived({
 								path: route.search.path ?? '',
 								editing: route.search.editing ?? null,
+								index,
 							})
 						: Message.Ignored(),
 			),

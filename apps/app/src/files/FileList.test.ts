@@ -132,6 +132,35 @@ it.effect('a failed save keeps the edit, and leaving with it asks first', () =>
 	),
 )
 
+it.effect("the browser's own Back keeps an unsaved file open and asks", () => {
+	const place = { path: 'config', editing: 'config/a.txt' }
+	return folder([], place, (scene) =>
+		scene
+			.resolve(ReadTextFile, { _tag: 'Read', path: 'config/a.txt', text: 'a' })
+			.type(HtmlLocator.role('textbox', { name: 'a.txt' }), 'b')
+			.subscription('effect/ui/Router', {
+				_tag: 'Arrived',
+				path: 'config',
+				editing: null,
+				index: 3,
+			})
+			.expectExact(
+				Router.patchSearch(
+					AppRoute,
+					{ _tag: 'InstanceFiles', params: { id: at.instanceId }, search: place },
+					place,
+					{ history: 'push' },
+				),
+			)
+			.resolve(Router.PatchSearch, 'navigated')
+			.expect(HtmlLocator.role('textbox', { name: 'a.txt' }))
+			.toHaveValue('b')
+			.click(HtmlLocator.role('button', { name: 'Discard' }))
+			.expectExact(Router.Retry.make({ attempt: { _tag: 'Go', index: 3 } }))
+			.resolve(Router.Retry, 'navigated'),
+	)
+})
+
 it.effect('extracting over existing files asks first, then overwrites them', () =>
 	folder([item('pack.zip', 'file')], {}, (scene) =>
 		scene
