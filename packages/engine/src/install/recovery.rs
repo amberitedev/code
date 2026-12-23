@@ -1,11 +1,15 @@
 use crate::ErrorKind;
-use crate::state::content_store::{ContentStore, is_content_path};
+use crate::api::pack::sandboxed_install::kept_pack;
+use crate::state::content_store::{
+    ContentStore, file_path_on_disk, is_content_path,
+};
 use crate::state::instances::adapters::filesystem::server_addon_type;
+use crate::state::instances::adapters::sqlite::content_rows::ContentEntryRow;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::{
-    ContentEntry, ContentSetRemoteRef, ContentSetRemoteRefType,
-    ContentSetSyncProvider, ContentSetSyncState, DirectoryInfo, Engine,
-    InstanceFile, InstanceMetadata, ProjectType,
+    ContentSetRemoteRef, ContentSetRemoteRefType, ContentSetSyncProvider,
+    ContentSetSyncState, DirectoryInfo, Engine, InstanceFile, InstanceMetadata,
+    ProjectType,
 };
 use crate::util::fetch::IoSemaphore;
 use anyhow::{Context, bail};
@@ -18,11 +22,13 @@ use std::path::{Path, PathBuf};
 
 const SHARED_INSTANCE_ROLLBACK_FILE: &str = "rollback.json";
 const SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR: &str = "instance";
+/// The pack the server followed, in its backup.
+const KEPT_PACK: &str = "pack.mrpack";
 
 #[derive(Deserialize, Serialize)]
 struct SharedInstanceUpdateRollback {
     files: Vec<InstanceFile>,
-    entries: Vec<ContentEntry>,
+    entries: Vec<ContentEntryRow>,
     #[serde(default)]
     bindings: Vec<crate::state::content_store::InstanceFileStorage>,
     #[serde(default)]
@@ -40,9 +46,9 @@ struct SharedInstanceUpdateRollback {
 }
 
 /// Backs the instance up for an update by `owner`, a run. With `scoped_paths`, only
-/// those instance-relative files and folders are backed up, and on a server its plugins and world
-/// data packs. A path that does not exist yet is
-/// removed again on rollback.
+/// those instance-relative files and folders are backed up, and on a server also its plugins, its
+/// world's data packs and every file the engine recorded, as a pack install deletes the ones the
+/// new pack dropped. A path that does not exist yet is removed again on rollback.
 pub(crate) async fn prepare_instance_update_backup(
     owner: &str,
     metadata: &InstanceMetadata,
@@ -85,8 +91,8 @@ pub(crate) async fn prepare_instance_update_backup(
                     &state.pool,
                 )
                 .await?;
-                let entries = content_rows::get_content_entries(
-                    &metadata.applied_content_set.id,
+                let entries = content_rows::content_entry_rows(
+                    &metadata.instance.id,
                     &state.pool,
                 )
                 .await?;
@@ -153,7 +159,20 @@ pub(crate) async fn prepare_instance_update_backup(
                     .iter()
                     .map(|binding| binding.blob_sha512.clone())
                     .collect::<Vec<_>>();
-                let scoped_paths = scoped_paths.map(outermost_paths);
+                let scoped_paths = scoped_paths.map(|mut paths| {
+                    if state.side == shared::Side::Server {
+                        paths.extend(
+                            files.iter().map(|file| file.relative_path.clone()),
+                        );
+                        // An install replaces a file that is turned off under its other name.
+                        let off = paths
+                            .iter()
+                            .map(|path| file_path_on_disk(path, false))
+                            .collect::<Vec<_>>();
+                        paths.extend(off);
+                    }
+                    outermost_paths(paths)
+                });
                 let instance_path = state
                     .directories
                     .instances_dir()
@@ -219,6 +238,15 @@ pub(crate) async fn prepare_instance_update_backup(
                         )
                         .await?;
                     }
+                }
+                if state.side == shared::Side::Server {
+                    copy_path(
+                        &kept_pack(state, &metadata.instance.id),
+                        &staging_dir.join(KEPT_PACK),
+                        &std::collections::HashSet::new(),
+                        &state.io_semaphore,
+                    )
+                    .await?;
                 }
                 let snapshot = SharedInstanceUpdateRollback {
                     files,
@@ -405,6 +433,17 @@ pub(crate) async fn restore_instance_update(
             .await?;
         }
     }
+    if state.side == shared::Side::Server {
+        let kept = kept_pack(state, instance_id);
+        remove_path(&kept).await?;
+        copy_path(
+            &staging_dir.join(KEPT_PACK),
+            &kept,
+            &std::collections::HashSet::new(),
+            &state.io_semaphore,
+        )
+        .await?;
+    }
     content_rows::restore_instance_content_snapshot(
         &metadata.instance.id,
         &snapshot.files,
@@ -588,13 +627,24 @@ async fn symlink_metadata(
     }
 }
 
+/// Whether it is deleted as a folder, which on Windows a link to a folder is too.
+fn is_folder(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    let link = std::os::windows::fs::FileTypeExt::is_symlink_dir(
+        &metadata.file_type(),
+    );
+    #[cfg(not(windows))]
+    let link = false;
+    metadata.is_dir() || link
+}
+
 /// Removes a file, folder or symlink without following symlinks.
 async fn remove_path(path: &Path) -> crate::Result<()> {
     match symlink_metadata(path).await? {
-        Some(metadata) if metadata.is_file() => {
-            crate::util::io::remove_file(path).await?;
+        Some(metadata) if is_folder(&metadata) => {
+            crate::util::io::remove_dir_all(path).await?;
         }
-        Some(_) => crate::util::io::remove_dir_all(path).await?,
+        Some(_) => crate::util::io::remove_file(path).await?,
         None => {}
     }
     Ok(())

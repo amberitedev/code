@@ -1232,6 +1232,7 @@ pub(crate) async fn mrpack_instance_paths(
         let Some(relative) = filename
             .strip_prefix("overrides/")
             .or_else(|| filename.strip_prefix("client-overrides/"))
+            .or_else(|| filename.strip_prefix("server-overrides/"))
         else {
             continue;
         };
@@ -1462,6 +1463,26 @@ mod zip_reader_tests {
             CreatePackFile::Bytes(writer.finish().unwrap().into_inner().into());
         let reader = MrpackZipReader::new(&source).await.unwrap();
         assert_eq!(reader.entries()[0].name, "overrides/mods/日本語.jar");
+    }
+
+    #[tokio::test]
+    async fn a_packs_paths_take_in_what_only_a_server_installs() {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, text) in [
+            (
+                "modrinth.index.json",
+                r#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"p","dependencies":{"minecraft":"1.21.1"},"files":[]}"#,
+            ),
+            ("server-overrides/kubejs/blocks.js", "one"),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
+        }
+        let source =
+            CreatePackFile::Bytes(writer.finish().unwrap().into_inner().into());
+        let paths = mrpack_instance_paths(&source).await.unwrap();
+        assert!(paths.contains(&"kubejs/blocks.js".to_owned()));
     }
 
     #[tokio::test]
