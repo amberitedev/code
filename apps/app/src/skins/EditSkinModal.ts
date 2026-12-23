@@ -19,12 +19,14 @@ import type { Html } from 'effect/ui/html'
 
 import { editorMessages, skinMessages } from './messages.ts'
 
+/** A picked texture, as PNG data URLs: the file as it was, which is kept, and as 64x64 to show. */
+export const Upload = Schema.Struct({ original: Schema.String, preview: Schema.String })
+
 /** What the edit dialog holds while it is open, and while it closes. */
 export const Editor = Schema.Struct({
 	/** The skin being edited, none while adding a new one. */
 	skin: Schema.NullOr(Skin),
-	/** A texture picked in the dialog, as a 64x64 PNG data URL. */
-	upload: Schema.NullOr(Schema.String),
+	upload: Schema.NullOr(Upload),
 	variant: SkinVariant,
 	capeId: Schema.NullOr(Schema.String),
 	saving: Schema.Boolean,

@@ -1,15 +1,14 @@
 import type { Skin } from '@amberite/contracts/skins'
 
 /**
- * The same texture, arms and cape. The source is left out: a default skin given a cape is kept as
- * one of the account's own.
+ * Tells skins apart by texture, arms and cape. The source is left out: a skin worn from elsewhere
+ * becomes one of the account's own when another is worn.
  */
+export const skinKey = (skin: Skin | null | undefined) =>
+	skin ? `${skin.textureKey}:${skin.variant}:${skin.capeId ?? ''}` : ''
+
 export const sameSkin = (a: Skin | null | undefined, b: Skin | null | undefined) =>
-	a != null &&
-	b != null &&
-	a.textureKey === b.textureKey &&
-	a.variant === b.variant &&
-	a.capeId === b.capeId
+	a != null && b != null && skinKey(a) === skinKey(b)
 
 /** The arms each named default skin shows; the launcher lists every default with both. */
 const DEFAULT_MODELS: Readonly<Record<string, Skin['variant']>> = {

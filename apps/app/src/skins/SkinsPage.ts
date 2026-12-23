@@ -46,9 +46,9 @@ import { FileDrop } from 'effect/ui/kit'
 import { SignInToMinecraft } from '../account/components/MinecraftAccounts.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { Editor, EditSkinModal } from './EditSkinModal.ts'
+import { Editor, EditSkinModal, Upload } from './EditSkinModal.ts'
 import { failureReasons, failureTitles, sectionMessages, skinMessages } from './messages.ts'
-import { sameSkin, SAVED_SECTION, skinSections } from './skins.ts'
+import { sameSkin, SAVED_SECTION, skinKey, skinSections } from './skins.ts'
 
 const RpcError = Schema.instanceOf(RpcClientError.RpcClientError)
 
@@ -79,13 +79,12 @@ class SkinPreview extends Query.Service<SkinPreview>()('skins/SkinPreview', {
 		Effect.map(
 			Desktop,
 			(desktop) => (args) =>
-				Effect.map(
-					desktop.RenderSkinPreview(args),
-					(png) => `data:image/png;base64,${Base64.encode(png)}`,
-				),
+				Effect.map(desktop.RenderSkinPreview(args), (png) => `${PNG_URL}${Base64.encode(png)}`),
 		),
 	)
 }
+
+const PNG_URL = 'data:image/png;base64,'
 
 /** A skin's 64x64 texture as a data URL for the 3D preview, as the old App normalized it. */
 class SkinTexture extends Query.Service<SkinTexture>()('skins/SkinTexture', {
@@ -100,7 +99,7 @@ class SkinTexture extends Query.Service<SkinTexture>()('skins/SkinTexture', {
 			(desktop) =>
 				({ skin }) =>
 					desktop.NormalizeSkinTexture({ url: skin.texture, path: null }).pipe(
-						Effect.map((png) => `data:image/png;base64,${Base64.encode(png)}`),
+						Effect.map((png) => `${PNG_URL}${Base64.encode(png)}`),
 						// A texture already in hand, such as one just picked, shows as it is.
 						Effect.catch((error) =>
 							skin.texture.startsWith('data:image/')
@@ -139,7 +138,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedAdd: {},
 	DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	ClickedReplaceTexture: {},
-	PickedTexture: { texture: Schema.String, variant: Schema.Literals(['CLASSIC', 'SLIM']) },
+	PickedTexture: { upload: Upload, variant: Schema.Literals(['CLASSIC', 'SLIM']) },
 	PickedVariant: { variant: Schema.Literals(['CLASSIC', 'SLIM']) },
 	PickedCape: { capeId: Schema.NullOr(Schema.String) },
 	ClickedSave: {},
@@ -232,10 +231,10 @@ export class PickSkinTexture extends Command.Service<PickSkinTexture>()('skins/P
 									)
 								: new Uint8Array(yield* Effect.promise(() => file.arrayBuffer()))
 						if (bytes === undefined) return Message.Done()
-						const original = `data:image/png;base64,${Base64.encode(bytes)}`
+						const original = `${PNG_URL}${Base64.encode(bytes)}`
 						const png = yield* desktop.NormalizeSkinTexture({ url: original, path: null })
 						return Message.PickedTexture({
-							texture: `data:image/png;base64,${Base64.encode(png)}`,
+							upload: { original, preview: `${PNG_URL}${Base64.encode(png)}` },
 							// The host fills the arms' clear columns, so only the file itself tells a slim skin.
 							variant: yield* armsOf(original),
 						})
@@ -258,9 +257,11 @@ export class SaveSkin extends Command.Service<SaveSkin>()('skins/SaveSkin', {
 			(desktop) =>
 				({ editor: { skin, upload, variant }, cape }) =>
 					Effect.gen(function* () {
-						const url = upload ?? skin?.texture
+						const url = upload?.original ?? skin?.texture
 						if (url === undefined) return Message.Done()
-						const texture = yield* desktop.NormalizeSkinTexture({ url, path: null })
+						const texture = url.startsWith(PNG_URL)
+							? yield* Effect.fromResult(Base64.decode(url.slice(PNG_URL.length)))
+							: yield* desktop.NormalizeSkinTexture({ url, path: null })
 						if (skin === null) {
 							const added = yield* desktop.SaveCustomSkin({
 								skin: {
@@ -312,14 +313,16 @@ export class RemoveSkin extends Command.Service<RemoveSkin>()('skins/RemoveSkin'
 /** Signs in to Minecraft, as the demo banner offers. A closed window is no failure. */
 const SignIn = SignInToMinecraft
 
-/** Ends once the element is in view, or 200px from it. */
+/** Ends once the element is in view of the page's scroller, or 200px from it. */
 const InView = Mount.make('SkinInView', {}, (element: HTMLElement) =>
 	Effect.callback<void>((resume) => {
 		const observer = new IntersectionObserver(
 			(entries) => {
-				if (entries.some(({ isIntersecting }) => isIntersecting)) resume(Effect.void)
+				if (!entries.some(({ isIntersecting }) => isIntersecting)) return
+				observer.disconnect()
+				resume(Effect.void)
 			},
-			{ rootMargin: '200px' },
+			{ root: element.closest('[data-overlayscrollbars-viewport]'), rootMargin: '200px' },
 		)
 		observer.observe(element)
 		return Effect.sync(() => observer.disconnect())
@@ -377,10 +380,6 @@ const capeTextureOf = (skin: Skin, capes: ReadonlyArray<Cape>) =>
 
 const wornOf = (skins: AsyncResult.AsyncResult<ReadonlyArray<Skin>, unknown>) =>
 	AsyncResult.isSuccess(skins) ? skins.value.find(({ isEquipped }) => isEquipped) : undefined
-
-/** Tells skins apart as `sameSkin` does. */
-const skinKey = (skin: Skin | undefined) =>
-	skin === undefined ? '' : `${skin.textureKey}:${skin.variant}:${skin.capeId ?? ''}`
 
 const isPng = ({ name, type }: File) => type === 'image/png' || name.toLowerCase().endsWith('.png')
 
@@ -479,11 +478,11 @@ export const SkinsPageNoDeps = Html.component({
 			return file === undefined ? $.model : $.run(PickSkinTexture.make({ file }))
 		},
 		ClickedReplaceTexture: ($) => $.run(PickSkinTexture.make({ file: null })),
-		PickedTexture: ($, { texture, variant }) =>
+		PickedTexture: ($, { upload, variant }) =>
 			$.model.editOpen && $.model.editor?.skin
-				? $.evolve({ editor: { ...$.model.editor, upload: texture } })
+				? $.evolve({ editor: { ...$.model.editor, upload } })
 				: $.evolve({
-						editor: { skin: null, upload: texture, variant, capeId: null, saving: false },
+						editor: { skin: null, upload, variant, capeId: null, saving: false },
 						editOpen: true,
 					}),
 		PickedVariant: ($, { variant }) =>
@@ -863,7 +862,7 @@ export const SkinsPageNoDeps = Html.component({
 				capes,
 				demo,
 				textureSrc:
-					model.editor?.upload ??
+					model.editor?.upload?.preview ??
 					(editTextureResult !== undefined && AsyncResult.isSuccess(editTextureResult)
 						? editTextureResult.value
 						: ''),
