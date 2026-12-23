@@ -164,7 +164,8 @@ without Cargo.
 Each checkout compiles into its own `target/dev`, so builds never wait on each other or replace
 each other's output, and Cargo runs in the checkout itself. They run at below-normal priority, so
 several at once stay behind what the person is doing. A new `target/dev` starts as a copy of the
-build output (`deps`, `build` and `.fingerprint`) of another checkout: of those that ran Cargo
+build output (`deps`, `build` and `.fingerprint`) of another checkout, with rsfx's cache (`rsfx`),
+the generated Rust the `rsfx` crate compiles in: of those that ran Cargo
 most recently, the one that leaves the fewest crates to compile. One that built both programs
 wins over one that only ran tests, which never compiled what only the programs use, such as
 tauri's build-time crates. So only what differs from it compiles. The compiler's incremental data is not copied: it is tied to the folder it compiled in,
@@ -179,13 +180,17 @@ Cargo rebuilds a crate when a file it read is newer than its last build, and the
 times of the source's build. So each Rust file whose content is the same in the source, and each
 folder whose entries are, takes its time there, as `ci-restore-mtimes.ts` does in CI. Every other
 Rust file, edited or not, takes the current time, so it compiles even when the source built after
-it was written. Absolute paths in the copy are pointed at this checkout: those build scripts
+it was written. A file a local crate's build script watches outside the crates, such as a contract
+rsfx generates Rust from, takes the source's time when its bytes are the same there: it may be
+untracked, as what an install writes is. Left new, rsfx's build script runs again, and every crate
+above it compiles. Absolute paths in the copy are pointed at this checkout: those build scripts
 record, such as the App's icons and tauri's permission files, and the files Cargo records a crate
 reading outside its folder, such as the workspace `Cargo.toml` and the App's `packages/assets`
 models. Left pointing at the source, every crate compiles again once the source checkout is
 deleted. Those outside files take the source's times like the Rust files. So code compiled for a
 dev build must not keep an absolute path to its checkout, as `env!("CARGO_MANIFEST_DIR")` does:
-the copy runs it against the source's files. Tests use paths relative to their crate, where
+the copy runs it against the source's files. So rsfx's macros name the files they open from the
+workspace root, where Cargo runs rustc. Tests use paths relative to their crate, where
 `cargo test` runs them.
 
 The App signs in to a Core with a ticket and keeps that session in the OS keychain.

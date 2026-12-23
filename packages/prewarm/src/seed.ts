@@ -9,8 +9,10 @@ import { git, isRecord, log, processIsRunning, programFile, samePath } from './u
 // file per Cargo run in progress. Another checkout copies the output only while neither changes.
 export const CARGO_STARTED = 'cargo-started'
 export const CARGO_RUNNING = 'cargo-running'
-// What a new build output takes from another: every crate it compiled.
-const SEEDED_FOLDERS = ['deps', 'build', '.fingerprint']
+// What a new build output takes from another, by its place in `target/dev`: every crate it
+// compiled, and rsfx's cache, which holds the generated Rust the rsfx crate compiles in and the
+// requests file its build script watches.
+const SEEDED_FOLDERS = ['debug/deps', 'debug/build', 'debug/.fingerprint', 'rsfx']
 const SEED_COPIES = 64
 // The checkouts that ran Cargo most recently, of which a new build output takes the closest.
 const SEED_CANDIDATES = 6
@@ -130,18 +132,13 @@ export async function seedBuildOutput(
 			if (!before || !NodeFS.existsSync(NodePath.join(source, 'debug', '.fingerprint'))) continue
 			const copied = performance.now()
 			try {
-				await copyBuildOutput(NodePath.join(source, 'debug'), seeding)
+				await copyBuildOutput(source, seeding)
 				if (idleRun(source) !== before) {
 					log('info', `${label} dropped a copy of ${source}, which ran Cargo meanwhile`)
 					continue
 				}
-				const read = movePaths(
-					seeding,
-					from,
-					worktree,
-					debug,
-					new Set(crates.map(({ name }) => name)),
-				)
+				const folders = new Map(crates.map(({ folder, name }) => [name, folder]))
+				const read = movePaths(seeding, from, worktree, debug, new Set(folders.keys()))
 				// Files crates read outside every crate, such as the App's models, need times too.
 				const outside = [...read].filter((path) => !ours.has(path) || !theirs.has(path))
 				if (outside.length > 0) {
@@ -153,11 +150,22 @@ export async function seedBuildOutput(
 				}
 				// Before the output is in place, so no Cargo run here sees it with the times unset.
 				if (NodeFS.existsSync(debug)) return
-				const kept = setSourceTimes(worktree, from, ours, theirs, started)
-				NodeFS.renameSync(seeding, debug)
+				const watched = [...watchedFiles(seeding, worktree, folders)].filter(
+					(path) => !ours.has(path),
+				)
+				const kept =
+					setSourceTimes(worktree, from, ours, theirs, started) +
+					setWatchedTimes(worktree, from, watched, started)
+				// rsfx's cache first: a runner waiting on this one starts Cargo once `debug` is there.
+				const cache = NodePath.join(targetDir, 'rsfx')
+				NodeFS.rmSync(cache, { force: true, recursive: true })
+				if (NodeFS.existsSync(NodePath.join(seeding, 'rsfx'))) {
+					NodeFS.renameSync(NodePath.join(seeding, 'rsfx'), cache)
+				}
+				NodeFS.renameSync(NodePath.join(seeding, 'debug'), debug)
 				log(
 					'info',
-					`${label} started its build output from ${source} in ${Math.round((performance.now() - copied) / 1000)}s, ${kept} of ${ours.size} Rust files unchanged`,
+					`${label} started its build output from ${source} in ${Math.round((performance.now() - copied) / 1000)}s, ${kept} of ${ours.size + watched.length} input files unchanged`,
 				)
 				return
 			} catch (error) {
@@ -282,8 +290,8 @@ export function cargoRunning(targetDir: string): boolean {
 }
 
 /**
- * Copies `from` (a build output's `debug`), several files at a time, leaving out files Cargo is
- * writing or removing.
+ * Copies the seeded folders of `from` (a checkout's `target/dev`), several files at a time,
+ * leaving out files Cargo is writing or removing.
  */
 async function copyBuildOutput(from: string, to: string): Promise<void> {
 	const files: Array<readonly [string, string]> = []
@@ -328,9 +336,9 @@ async function copyBuildOutput(from: string, to: string): Promise<void> {
 
 /**
  * Points what Cargo and build scripts recorded about other checkouts at this one: the App's icons,
- * the folders tauri's permission files are in, and files crates read outside their folder. Older
- * copies may name a checkout since deleted. The times stay, since Cargo compares them. Returns the
- * files crates read here, relative to it.
+ * the folders tauri's permission files are in, files crates read outside their folder, and the
+ * paths in rsfx's cache. Older copies may name a checkout since deleted. The times stay, since
+ * Cargo compares them. Returns the files crates read here, relative to it.
  */
 function movePaths(
 	seeding: string,
@@ -375,7 +383,7 @@ function movePaths(
 			else if (entry.isFile()) visit(path)
 		}
 	}
-	const build = NodePath.join(seeding, 'build')
+	const build = NodePath.join(seeding, 'debug', 'build')
 	for (const unit of NodeFS.existsSync(build) ? NodeFS.readdirSync(build) : []) {
 		for (const name of ['output', 'root-output']) {
 			const file = NodePath.join(build, unit, name)
@@ -384,8 +392,9 @@ function movePaths(
 		const out = NodePath.join(build, unit, 'out')
 		if (NodeFS.existsSync(out)) walk(out)
 	}
+	if (NodeFS.existsSync(NodePath.join(seeding, 'rsfx'))) walk(NodePath.join(seeding, 'rsfx'))
 	const read = new Set<string>()
-	const fingerprints = NodePath.join(seeding, '.fingerprint')
+	const fingerprints = NodePath.join(seeding, 'debug', '.fingerprint')
 	for (const unit of NodeFS.existsSync(fingerprints) ? NodeFS.readdirSync(fingerprints) : []) {
 		if (!crates.has(unit.replace(/-[0-9a-f]{16}$/, ''))) continue
 		for (const name of NodeFS.readdirSync(NodePath.join(fingerprints, unit))) {
@@ -457,6 +466,76 @@ function moveDepInfo(file: string, to: string, read: Set<string>): void {
 	const { atime, mtime } = NodeFS.statSync(file)
 	NodeFS.writeFileSync(file, Buffer.concat(parts))
 	NodeFS.utimesSync(file, atime, mtime)
+}
+
+/**
+ * The files the local crates' build scripts watch, relative to the checkout. Their output names
+ * each one from the crate's folder, or in full.
+ */
+function watchedFiles(
+	seeding: string,
+	worktree: string,
+	/** Each local crate's folder, relative to the checkout, by name. */
+	folders: ReadonlyMap<string, string>,
+): ReadonlySet<string> {
+	const watched = new Set<string>()
+	const build = NodePath.join(seeding, 'debug', 'build')
+	for (const unit of NodeFS.existsSync(build) ? NodeFS.readdirSync(build) : []) {
+		const folder = folders.get(unit.replace(/-[0-9a-f]{16}$/, ''))
+		const output = NodePath.join(build, unit, 'output')
+		if (folder === undefined || !NodeFS.existsSync(output)) continue
+		for (const line of NodeFS.readFileSync(output, 'utf8').split(/\r?\n/)) {
+			const path = /^cargo::?rerun-if-changed=(?<path>.+)$/.exec(line)?.groups?.path
+			if (!path) continue
+			const relative = NodePath.relative(worktree, NodePath.resolve(worktree, folder, path))
+			if (!relative.startsWith('..') && !NodePath.isAbsolute(relative)) {
+				watched.add(relative.replaceAll('\\', '/'))
+			}
+		}
+	}
+	return watched
+}
+
+/**
+ * Cargo reruns a build script when a file it watches is newer than its last run. Files outside the
+ * crates can be untracked, such as what an install wrote, so each one with the same bytes in `from`
+ * takes its time there, unless written since `started`, and every other one the time now: an older
+ * differing file would let the copied generated code stand. Returns how many kept theirs.
+ */
+function setWatchedTimes(
+	worktree: string,
+	from: string,
+	paths: ReadonlyArray<string>,
+	started: number,
+): number {
+	const now = new Date()
+	let kept = 0
+	for (const path of paths) {
+		const here = NodePath.join(worktree, path)
+		const there = NodePath.join(from, path)
+		let stat: NodeFS.Stats
+		try {
+			stat = NodeFS.statSync(here)
+		} catch {
+			// Missing here, so the build script runs again.
+			continue
+		}
+		if (!stat.isFile() || stat.mtimeMs > started) continue
+		let same = false
+		try {
+			same = NodeFS.readFileSync(here).equals(NodeFS.readFileSync(there))
+		} catch {
+			// Missing in `from`: it differs.
+		}
+		if (same) {
+			const { atime, mtime } = NodeFS.statSync(there)
+			NodeFS.utimesSync(here, atime, mtime)
+			kept++
+		} else {
+			NodeFS.utimesSync(here, now, now)
+		}
+	}
+	return kept
 }
 
 /**

@@ -211,6 +211,73 @@ describe('seeding a build output', () => {
 			NodeFS.rmSync(scratch, { force: true, recursive: true })
 		}
 	})
+	it("brings rsfx's cache, and gives files build scripts watch the source's times", async () => {
+		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'prewarm-'))
+		const primary = NodePath.join(scratch, 'primary')
+		const worktree = NodePath.join(scratch, 'worktree')
+		const git = (...args: ReadonlyArray<string>) =>
+			NodeChildProcess.execFileSync('git', args, { cwd: primary })
+		const output = (checkout: string) => NodePath.join(checkout, 'target', 'dev')
+		const write = (file: string, content = '') => {
+			NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+			NodeFS.writeFileSync(file, content)
+		}
+		try {
+			NodeFS.mkdirSync(primary)
+			git('init', '-q')
+			write(NodePath.join(primary, 'Cargo.toml'), '[workspace]\nmembers = ["rsfx"]\n')
+			write(
+				NodePath.join(primary, 'rsfx', 'Cargo.toml'),
+				'[package]\nname = "rsfx"\nversion = "0.0.0"\nedition = "2024"\n',
+			)
+			write(NodePath.join(primary, 'rsfx', 'src', 'lib.rs'), 'lib')
+			write(NodePath.join(primary, 'contracts', 'same.ts'), 'same')
+			write(NodePath.join(primary, 'contracts', 'edited.ts'), 'edited')
+			write(NodePath.join(primary, '.gitignore'), '.rsfx\n')
+			// Committed, as the repository's is, so reading the crates writes none.
+			NodeChildProcess.execFileSync('cargo', ['generate-lockfile', '--offline'], { cwd: primary })
+			git('add', '.')
+			git('-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-q', '-m', 'a')
+			git('worktree', 'add', '-q', worktree)
+			// What an install generates in each checkout, untracked.
+			for (const checkout of [primary, worktree]) {
+				write(NodePath.join(checkout, 'contracts', '.rsfx', 'generated.ts'), 'generated')
+			}
+			write(NodePath.join(worktree, 'contracts', 'edited.ts'), 'edited here')
+			const built = new Date('2026-01-01T00:00:00Z')
+			const watched = ['same.ts', 'edited.ts', '.rsfx/generated.ts']
+			for (const file of watched) {
+				NodeFS.utimesSync(NodePath.join(primary, 'contracts', file), built, built)
+			}
+			// A checkout older than the source's build: its differing contract must still look new.
+			const older = new Date('2025-01-01T00:00:00Z')
+			NodeFS.utimesSync(NodePath.join(worktree, 'contracts', 'edited.ts'), older, older)
+			const debug = NodePath.join(output(primary), 'debug')
+			write(NodePath.join(debug, '.fingerprint', 'rsfx-0123456789abcdef', 'lib-rsfx'))
+			write(
+				NodePath.join(debug, 'build', 'rsfx-0123456789abcdef', 'output'),
+				watched.map((file) => `cargo:rerun-if-changed=../contracts/${file}\n`).join(''),
+			)
+			const requests = NodePath.join(output(primary), 'rsfx', 'requests')
+			write(requests, `${NodePath.join(primary, 'rsfx')}\t@acme/contracts\trsfx\n`)
+			NodeFS.utimesSync(requests, built, built)
+			write(NodePath.join(output(primary), 'cargo-started'), 'run')
+
+			await seedBuildOutput(worktree, output(worktree), 'test')
+			const copied = NodePath.join(output(worktree), 'rsfx', 'requests')
+			expect(NodeFS.readFileSync(copied, 'utf8')).toBe(
+				`${NodePath.join(worktree, 'rsfx')}\t@acme/contracts\trsfx\n`,
+			)
+			expect(NodeFS.statSync(copied).mtimeMs).toBe(built.getTime())
+			const time = (file: string) =>
+				NodeFS.statSync(NodePath.join(worktree, 'contracts', file)).mtimeMs
+			expect(time('same.ts')).toBe(built.getTime())
+			expect(time('.rsfx/generated.ts')).toBe(built.getTime())
+			expect(time('edited.ts')).toBeGreaterThan(built.getTime())
+		} finally {
+			NodeFS.rmSync(scratch, { force: true, recursive: true })
+		}
+	})
 	it("gives a submodule crate's unchanged files the source's times", async () => {
 		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'prewarm-'))
 		const library = NodePath.join(scratch, 'library')
