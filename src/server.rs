@@ -176,8 +176,15 @@ impl Start {
         let mut args = vec![option, crash];
         args.extend(UTF_8.map(OsString::from));
         args.extend(self.args);
+        // Unix would look for a relative one in the folder of the server. A bare `java` is searched
+        // for in the usual places.
+        let java = if self.java.components().count() > 1 {
+            std::path::absolute(&self.java)?
+        } else {
+            self.java
+        };
         let pid = spawn(Launch {
-            java: self.java,
+            java,
             args,
             folder: self.folder,
             run_folder: run_folder.clone(),
@@ -253,7 +260,11 @@ impl Server {
         if Self::find(run_folder)?.is_some() || !run_folder.join("process").exists() {
             return Ok(None);
         }
-        Ok(Some(End::read(run_folder)?))
+        let recorded = || fs::read_to_string(run_folder.join("process")).ok();
+        let before = recorded();
+        let end = End::read(run_folder)?;
+        // Another program may have started it again in the middle of this.
+        Ok((before.is_some() && before == recorded()).then_some(end))
     }
 
     pub fn pid(&self) -> u32 {
@@ -273,7 +284,8 @@ impl Server {
         }
     }
 
-    /// `None` while the server runs, and when an earlier program started it: then nobody can know.
+    /// `None` while the server runs, when it was killed on Unix, and when an earlier program started
+    /// it: then nobody can know.
     pub fn exit_code(&mut self) -> Option<i32> {
         self.child.as_mut()?.try_wait().ok()??.code()
     }
@@ -304,10 +316,11 @@ impl Server {
         self.with_remote(Remote::stack_trace)
     }
 
-    /// Writes everything to disk and leaves the world alone from then on, so you can copy it. Only
-    /// the small file of a player who leaves is still written. Call
-    /// [`resume_saving`](Self::resume_saving) when done. Should your program never get to that, the
-    /// server saves again by itself after `at_most`.
+    /// Writes everything to disk and leaves everything in the world's chunks alone from then on, so
+    /// you can copy it. Minecraft still writes small files next to them, when a player leaves and
+    /// every 5 minutes: `level.dat`, players, maps and scores. A player in the copy may so have
+    /// things that they picked up during the pause. Call [`resume_saving`](Self::resume_saving) when
+    /// done. Should your program never get to that, the server saves again by itself after `at_most`.
     pub fn pause_saving(&mut self, at_most: Duration) -> Result<()> {
         self.with_remote(|remote| remote.pause_saving(at_most))
     }
@@ -370,13 +383,13 @@ impl Drop for Server {
 
 /// Java takes everything after the first `=` for what it should tell the agent.
 fn java_can_read(path: &Path) -> bool {
-    !path.as_os_str().as_encoded_bytes().contains(&b'=') && windows_language_has(path)
+    !path.as_os_str().as_encoded_bytes().contains(&b'=') && language_has(path)
 }
 
 /// Java cannot load the agent from a path with letters that the language of Windows does not have,
-/// such as Hebrew ones on an English Windows. Elsewhere every path is fine.
+/// such as Hebrew ones on an English Windows.
 #[cfg(windows)]
-fn windows_language_has(path: &Path) -> bool {
+fn language_has(path: &Path) -> bool {
     use std::{os::windows::ffi::OsStrExt, ptr};
 
     use windows_sys::Win32::Globalization::{
@@ -408,8 +421,20 @@ fn windows_language_has(path: &Path) -> bool {
     bytes > 0 && replaced == 0
 }
 
-#[cfg(not(windows))]
-fn windows_language_has(_path: &Path) -> bool {
+/// Without a language that says UTF-8, as in many containers, Java only knows English letters.
+#[cfg(target_os = "linux")]
+fn language_has(path: &Path) -> bool {
+    let language = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|language| !language.is_empty())
+        .unwrap_or_default();
+    let language = language.to_string_lossy().to_lowercase().replace('-', "");
+    path.as_os_str().is_ascii() || language.contains("utf8")
+}
+
+#[cfg(target_os = "macos")]
+fn language_has(_path: &Path) -> bool {
     true
 }
 
@@ -489,10 +514,30 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     child
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_relative_java_is_not_looked_for_in_the_folder_of_the_server() {
+        let folder = std::env::temp_dir().join(format!("mcrun-start-{}", std::process::id()));
+        let asked_to_run = |java: &str| {
+            let mut asked = None;
+            let _ = Start::new(java, &folder, folder.join("run")).start_with(|launch| {
+                asked = Some(launch.java);
+                Err(io::Error::other("not this time"))
+            });
+            asked.unwrap()
+        };
+        assert_eq!(
+            asked_to_run("java/bin/java"),
+            std::env::current_dir().unwrap().join("java/bin/java")
+        );
+        assert_eq!(asked_to_run("java"), Path::new("java"));
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(windows)]
     #[test]
     fn java_cannot_read_every_path() {
         assert!(java_can_read(Path::new(r"C:\Users\Steve\server")));

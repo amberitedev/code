@@ -24,6 +24,8 @@ final class Saving {
         try {
             Minecraft.run("save-off");
             Minecraft.run("save-all flush");
+            // Points of interest have a writer of their own, which that does not wait for.
+            Thread.sleep(1000);
         } catch (Throwable error) {
             turnOn();
             throw error;

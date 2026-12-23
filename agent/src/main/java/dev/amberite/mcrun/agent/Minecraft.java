@@ -93,10 +93,14 @@ final class Minecraft {
 
     /**
      * Minecraft collects every RCON answer in one buffer, so commands go one at a time. A frozen
-     * server never answers, so nothing else may need this lock.
+     * server never answers, so nothing else may need this lock. One that stops would run them on this
+     * thread, in the middle of its last save.
      */
     static String run(String line) throws Throwable {
         synchronized (RUNNING) {
+            if (stopping()) {
+                throw new IllegalStateException("The server is stopping");
+            }
             try {
                 return (String) command.run(line);
             } catch (InvocationTargetException error) {
@@ -111,6 +115,11 @@ final class Minecraft {
             throw new NoSuchFieldException(noStats);
         }
         return stats.read();
+    }
+
+    /** Whether it is saving its world for the last time. Only once {@link #ready}. */
+    static boolean stopping() {
+        return stats != null && stats.stopping();
     }
 
     /**

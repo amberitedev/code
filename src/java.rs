@@ -161,10 +161,9 @@ impl Java {
         // A second install at the same time waits here, then returns what the first installed.
         let lock = File::create(folder.join(format!("java-{major}.lock")))?;
         lock.lock()?;
-        if !incomplete.exists()
-            && let Ok(java) = Self::check_within(&home, INSTALLED_DEPTH)
-        {
-            return Ok(java);
+        // One that fails now may still run a server, so it is not replaced.
+        if !incomplete.exists() && program_in(&home, INSTALLED_DEPTH).is_some() {
+            return Self::check_within(&home, INSTALLED_DEPTH);
         }
         let archive = package.download(&web, &mut progress)?;
         File::create(&incomplete)?;

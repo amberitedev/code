@@ -11,8 +11,9 @@ use crate::output::{EARLIER, OUTPUT, open};
 /// Where Java describes a crash of its own.
 pub const JAVA_CRASH: &str = "java-crash.log";
 
-/// Everything one run may leave behind.
-pub const LEFTOVERS: [&str; 5] = ["port", "process", "end", JAVA_CRASH, EARLIER];
+/// Everything one run may leave behind. The process goes first: without it, nobody takes the rest
+/// for a server that ended.
+pub const LEFTOVERS: [&str; 5] = ["process", "port", "end", JAVA_CRASH, EARLIER];
 
 /// How much of the output counts as its end.
 const LAST_BYTES: u64 = 1024 * 1024;

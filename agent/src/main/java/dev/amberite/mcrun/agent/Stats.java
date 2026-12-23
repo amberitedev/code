@@ -36,6 +36,10 @@ final class Stats {
         Remote.thread("mcrun ticks", this::countTicks);
     }
 
+    boolean stopping() {
+        return main.stopping();
+    }
+
     private static Field findTickTimes(Object server) throws ReflectiveOperationException {
         List<Field> found = new ArrayList<>();
         for (Class<?> type = server.getClass(); type != null; type = type.getSuperclass()) {

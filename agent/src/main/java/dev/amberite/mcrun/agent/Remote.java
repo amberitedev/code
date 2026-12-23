@@ -14,6 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Properties;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 /**
  * An RCON server that is up before Minecraft is. Any RCON client can log in and run commands. Types
@@ -36,6 +38,8 @@ final class Remote {
 
     private static final int LOGIN_BYTES = 1024;
     private static final int COMMAND_BYTES = 1024 * 1024;
+
+    private static final Packet DISCONNECTED = new Packet(0, 0, new byte[0]);
 
     private final byte[] password;
     private final long idleMillis;
@@ -71,13 +75,23 @@ final class Remote {
     }
 
     private void accept(ServerSocket server) {
+        boolean failed = false;
         while (true) {
             try {
                 Socket socket = server.accept();
                 thread("mcrun connection", () -> serve(socket));
-            } catch (IOException error) {
-                System.err.println("[mcrun] No longer accepting connections: " + error);
-                return;
+                failed = false;
+            } catch (Throwable error) {
+                // Such as too many open files, which may pass.
+                if (!failed) {
+                    System.err.println("[mcrun] Could not accept a connection: " + error);
+                }
+                failed = true;
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException stop) {
+                    return;
+                }
             }
         }
     }
@@ -95,16 +109,33 @@ final class Remote {
             }
             new Packet(login.id, COMMAND, new byte[0]).write(out);
             open.setSoTimeout(0);
+            // A frozen server never answers a command. On a thread of their own, answers do not keep
+            // us from seeing that the other end is gone.
+            BlockingQueue<Packet> requests = new LinkedBlockingQueue<>();
+            thread("mcrun answers", () -> answerAll(requests, open));
             count(1);
             try {
                 while (true) {
-                    answer(Packet.read(in, COMMAND_BYTES), out);
+                    requests.add(Packet.read(in, COMMAND_BYTES));
                 }
             } finally {
                 count(-1);
+                requests.add(DISCONNECTED);
             }
         } catch (IOException disconnected) {
             // The other end is gone, which is how every connection ends.
+        }
+    }
+
+    /** Closes the connection when it ends, so the other end never waits for an answer in vain. */
+    private static void answerAll(BlockingQueue<Packet> requests, Socket socket) {
+        try (Socket open = socket;
+                OutputStream out = open.getOutputStream()) {
+            for (Packet request = requests.take(); request != DISCONNECTED; request = requests.take()) {
+                answer(request, out);
+            }
+        } catch (IOException | InterruptedException disconnected) {
+            // Nobody waits for the rest.
         }
     }
 
@@ -185,7 +216,9 @@ final class Remote {
                 Thread.sleep(100);
             }
             if (Minecraft.ready()) {
-                Minecraft.run("stop");
+                if (!Minecraft.stopping()) {
+                    Minecraft.run("stop");
+                }
                 return;
             }
         } catch (Throwable error) {

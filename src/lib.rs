@@ -24,7 +24,7 @@ pub enum Error {
     #[error("{0}")]
     Refused(String),
     #[error(
-        "Java cannot use {}: it has a `=`, or letters that the language of Windows does not have",
+        "Java cannot use {}: it has a `=`, or letters that the language of this computer does not have",
         .0.display()
     )]
     UnreadableFolder(PathBuf),

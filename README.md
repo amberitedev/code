@@ -30,12 +30,12 @@ let server = Server::find(run_folder)?;
 let how = Server::ended(run_folder)?; // stopped, crashed, out of memory, ...
 ```
 
-- **It holds nothing.** Your program can exit, crash or update. The server keeps running, and `find` picks it up again.
+- **It holds nothing.** Your program can exit, crash or update. The server keeps running, and `find` picks it up again. A systemd service needs `KillMode=process` for that, or systemd ends the servers along with it.
 - **Commands get their own answers**, over RCON that is on before Minecraft loads. It needs no settings, listens on this computer only and has a new random password every start.
 - **Live players and lag**, read straight from Minecraft. It costs the server next to nothing, prints nothing, and still answers while the server is frozen. `stack_trace` then says what it is stuck on.
 - **How it ended**, even when nobody was watching: stopped, crashed and where the report is, never got ready, out of memory, or killed.
 - **All output, in a file that stays small.** `Output` reads the last lines and every new one.
-- **Safe backups.** The world stays as it is while you copy it. Saving comes back by itself if your program does not.
+- **Safe backups.** Blocks, animals and everything else in the world's chunks stay as they are while you copy them. Saving comes back by itself if your program does not.
 - **Java**: finds what is installed, and downloads what is missing from [Azul](https://www.azul.com).
 - **Nothing is forgotten.** A server saves and stops when no program has been connected for 10 minutes.
 - **Games too.** `Start::game` runs one, finds it again and closes it.

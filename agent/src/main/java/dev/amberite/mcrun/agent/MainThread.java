@@ -1,6 +1,7 @@
 package dev.amberite.mcrun.agent;
 
 import java.lang.reflect.Method;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 /**
@@ -37,15 +38,26 @@ final class MainThread {
         }
         asked = System.nanoTime();
         waiting = true;
+        Thread asking = Thread.currentThread();
         try {
             tasks.execute(() -> {
-                thread = Thread.currentThread();
+                if (Thread.currentThread() != asking) {
+                    thread = Thread.currentThread();
+                }
                 waiting = false;
             });
         } catch (RuntimeException error) {
             waiting = false;
             throw error;
         }
+    }
+
+    /** From the moment it stops, Minecraft runs a task right away on the thread that asks. */
+    boolean stopping() {
+        Thread asking = Thread.currentThread();
+        boolean[] here = {false};
+        tasks.execute(() -> here[0] = Thread.currentThread() == asking);
+        return here[0];
     }
 
     long frozenNanos() {
@@ -63,20 +75,16 @@ final class MainThread {
         return text.toString();
     }
 
+    /** A game also has a server thread, for the open world. The last one loads Minecraft. */
     private static Thread byName() {
-        Thread java = null;
-        for (Thread thread : Thread.getAllStackTraces().keySet()) {
-            if (thread.getName().equals("Server thread")) {
-                return thread;
-            }
-            // Loads Minecraft, and has ended once that runs.
-            if (thread.getName().equals("main")) {
-                java = thread;
+        Set<Thread> threads = Thread.getAllStackTraces().keySet();
+        for (String name : new String[] {"Render thread", "Client thread", "Server thread", "main"}) {
+            for (Thread thread : threads) {
+                if (thread.getName().equals(name)) {
+                    return thread;
+                }
             }
         }
-        if (java == null) {
-            throw new IllegalStateException("The main thread has ended");
-        }
-        return java;
+        throw new IllegalStateException("The main thread has ended");
     }
 }
