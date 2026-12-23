@@ -95,6 +95,14 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		shows: 'Library',
 		amberiteApp: 1,
 		modrinthAnswers: { [INSTANCES]: () => [], [SHARES]: () => [] },
+		act: async (page, side) => {
+			if (side === 'modrinth') return
+			const only = page.locator('.app-viewport').getByText('Weekend adventure').last()
+			// Hidden already when this ran before.
+			if (!(await only.isVisible())) return
+			await only.click({ button: 'right' })
+			await page.getByRole('menuitem', { name: /hide from library/i }).click()
+		},
 	},
 	{ name: 'library-cloud', path: '/', shows: 'Plain vanilla', act: cloudTab },
 	{
@@ -280,6 +288,8 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		act: async (page, side) => {
 			if (side === 'modrinth') return
 			await button(page, /new instance/i)
+			await button(page, /custom setup/i)
+			await button(page, /^create/i)
 		},
 	},
 ]
