@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM instance_content_groups WHERE id = ? AND instance_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2d95ef33b129902edc1ce66b944fe4629e8038bc891f1ea6651aa3cbcad42a0d"
+}

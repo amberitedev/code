@@ -5,16 +5,19 @@ use rsfx::persistence::BackingPersistence;
 use rsfx::rpc::RpcClient;
 use serde_json::json;
 use shared::Side;
+use std::fmt::Debug;
 use std::sync::Arc;
 
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::RemoveInstance;
 use super::super::engine_rpcs::{
-    AddProjectFromVersion, GetLinkedModpack, InstallProjectWithDependencies,
-    ListInstallCandidates, ListInstanceProjects, ListPackExportCandidates,
-    RefreshContentUpdates, RemoveProject, RepairContent, SetProjectLocked,
-    SetSide, SetSidesUnlocked, SwitchProjectVersion, SyncContentFiles,
-    ToggleProject, UpdateProject, WatchContent,
+    AddProjectFromVersion, CreateContentGroup, DeleteContentGroup,
+    GetLinkedModpack, InstallProjectWithDependencies, ListInstallCandidates,
+    ListInstanceProjects, ListPackExportCandidates, OrderContentGroups,
+    RefreshContentUpdates, RemoveProject, RenameContentGroup, RepairContent,
+    SetContentGroup, SetProjectLocked, SetSide, SetSidesUnlocked,
+    SwitchProjectVersion, SyncContentFiles, ToggleProject, UpdateProject,
+    WatchContent, WatchContentGroups,
 };
 use super::super::shared::modrinth;
 use super::{
@@ -29,7 +32,7 @@ use crate::state::{
 };
 
 rsfx::import!({
-    ContentRow, ContentSide, DownloadReason, ProjectType
+    ContentGroup, ContentRow, ContentSide, DownloadReason, ProjectType
 } from "@amberite/contracts/engine");
 
 /// A client of an engine of `side` that lets its host in everywhere, with the instance `mine`,
@@ -128,6 +131,13 @@ async fn access_fails_as_each_call_declares() {
     };
     assert_eq!(failed(client.call(theirs).await), "Forbidden");
     let mut theirs = client.stream(watch("theirs"));
+    assert_eq!(failed(theirs.next().await.unwrap()), "Forbidden");
+    let theirs = CreateContentGroup {
+        instance_id: "theirs".into(),
+        ..group("Speed", &[])
+    };
+    assert_eq!(failed(client.call(theirs).await), "Forbidden");
+    let mut theirs = client.stream(watch_groups("theirs"));
     assert_eq!(failed(theirs.next().await.unwrap()), "Forbidden");
     // Install candidates need the engine's owner, which this caller is not.
     assert_eq!(failed(client.call(candidates()).await), "Forbidden");
@@ -520,6 +530,8 @@ async fn deleting_the_instance_ends_its_content_list() {
     let (_, client, _) = modrinth_host(dir.path(), Side::Client).await;
     let mut changes = client.stream(watch("mine"));
     assert!(matches!(changes.next().await, Some(Ok(_))));
+    let mut groups = client.stream(watch_groups("mine"));
+    assert!(matches!(groups.next().await, Some(Ok(_))));
 
     client
         .call(RemoveInstance { id: "mine".into() })
@@ -533,4 +545,178 @@ async fn deleting_the_instance_ends_its_content_list() {
     };
     assert_eq!(failed(ended), "InstanceNotFound");
     assert!(changes.next().await.is_none());
+    assert_eq!(failed(groups.next().await.unwrap()), "InstanceNotFound");
+}
+
+fn watch_groups(instance_id: &str) -> WatchContentGroups {
+    WatchContentGroups {
+        instance_id: instance_id.into(),
+    }
+}
+
+fn group(name: &str, items: &[&str]) -> CreateContentGroup {
+    CreateContentGroup {
+        instance_id: "mine".into(),
+        project_type: ProjectType::Mod,
+        name: name.into(),
+        item_keys: items.iter().map(|&item| item.into()).collect(),
+    }
+}
+
+fn order(ids: &[&str]) -> OrderContentGroups {
+    OrderContentGroups {
+        instance_id: "mine".into(),
+        project_type: ProjectType::Mod,
+        group_ids: ids.iter().map(|&id| id.into()).collect(),
+    }
+}
+
+fn move_to(id: Option<&str>, items: &[&str]) -> SetContentGroup {
+    SetContentGroup {
+        instance_id: "mine".into(),
+        project_type: ProjectType::Mod,
+        item_keys: items.iter().map(|&item| item.into()).collect(),
+        group_id: id.map(Into::into),
+    }
+}
+
+/// The groups the watch sends next, as `name: items`.
+async fn next_groups(
+    groups: &mut (
+             impl futures::Stream<Item = Result<Vec<ContentGroup>, impl Debug>>
+             + Unpin
+         ),
+) -> Vec<String> {
+    let groups = groups.next().await.unwrap().unwrap();
+    groups
+        .iter()
+        .map(|group| format!("{}: {}", group.name, group.item_keys.join(" ")))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_content_groups_follow_each_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Server).await;
+    let mut groups = client.stream(watch_groups("mine"));
+    assert!(next_groups(&mut groups).await.is_empty());
+
+    let items = ["project:a", "file:b.jar", "project:a"];
+    let speed = client.call(group("  Speed ", &items)).await.unwrap();
+    assert_eq!(speed.item_keys, ["project:a", "file:b.jar"]);
+    assert_eq!(
+        next_groups(&mut groups).await,
+        ["Speed: file:b.jar project:a"]
+    );
+
+    // A new group goes first and takes its items from the group they were in.
+    let maps = client.call(group("Maps", &["project:a"])).await.unwrap();
+    assert_eq!(
+        next_groups(&mut groups).await,
+        ["Maps: project:a", "Speed: file:b.jar"]
+    );
+
+    client.call(order(&[&speed.id, &maps.id])).await.unwrap();
+    assert_eq!(
+        next_groups(&mut groups).await,
+        ["Speed: file:b.jar", "Maps: project:a"]
+    );
+
+    let both = ["project:a", "file:b.jar"];
+    client.call(move_to(Some(&maps.id), &both)).await.unwrap();
+    assert_eq!(
+        next_groups(&mut groups).await,
+        ["Speed: ", "Maps: file:b.jar project:a"]
+    );
+    client.call(move_to(None, &["project:a"])).await.unwrap();
+    assert_eq!(
+        next_groups(&mut groups).await,
+        ["Speed: ", "Maps: file:b.jar"]
+    );
+
+    let rename = RenameContentGroup {
+        instance_id: "mine".into(),
+        group_id: speed.id,
+        name: "Performance".into(),
+    };
+    client.call(rename).await.unwrap();
+    assert_eq!(
+        next_groups(&mut groups).await,
+        ["Performance: ", "Maps: file:b.jar"]
+    );
+    let delete = DeleteContentGroup {
+        instance_id: "mine".into(),
+        group_id: maps.id,
+    };
+    client.call(delete).await.unwrap();
+    assert_eq!(next_groups(&mut groups).await, ["Performance: "]);
+}
+
+#[tokio::test]
+async fn a_content_group_call_that_makes_no_sense_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client, _) = modrinth_host(dir.path(), Side::Client).await;
+    add_instance(&engine, "other", "other").await;
+    let mine = client.call(group("Mine", &["project:a"])).await.unwrap();
+    let theirs = CreateContentGroup {
+        instance_id: "other".into(),
+        ..group("Theirs", &["project:a"])
+    };
+    let theirs = client.call(theirs).await.unwrap().id;
+    let shaders = CreateContentGroup {
+        project_type: ProjectType::Shaderpack,
+        ..group("Shaders", &[])
+    };
+    let shaders = client.call(shaders).await.unwrap().id;
+    let rename = |id: &str, name: &str| {
+        client.call(RenameContentGroup {
+            instance_id: "mine".into(),
+            group_id: id.into(),
+            name: name.into(),
+        })
+    };
+
+    let gone = "This group no longer exists";
+    let refused = |error: serde_json::Value, reason: &str| {
+        assert_eq!(error["_tag"], "ContentGroupRefused");
+        assert_eq!(error["reason"], reason);
+    };
+    refused(failure(rename(&theirs, "Taken").await), gone);
+    let delete = DeleteContentGroup {
+        instance_id: "mine".into(),
+        group_id: theirs.clone(),
+    };
+    refused(failure(client.call(delete).await), gone);
+    for id in [&theirs, &shaders] {
+        let moved = client.call(move_to(Some(id), &["project:a"])).await;
+        refused(failure(moved), gone);
+    }
+
+    let each_once = "Content group order must list every group exactly once";
+    let (own, other) = (mine.id.as_str(), theirs.as_str());
+    for ids in [&[][..], &[own, own], &[own, other]] {
+        refused(failure(client.call(order(ids)).await), each_once);
+    }
+
+    let empty = "Group name cannot be empty";
+    refused(failure(client.call(group("  ", &[])).await), empty);
+    refused(failure(rename(&mine.id, "").await), empty);
+    refused(
+        failure(client.call(group(&"é".repeat(257), &[])).await),
+        "Group name cannot exceed 256 characters",
+    );
+    for key in ["", &"a".repeat(1025)] {
+        refused(
+            failure(client.call(group("Bad", &[key])).await),
+            "Content group item key is invalid",
+        );
+    }
+
+    let mut groups = client.stream(watch_groups("mine"));
+    assert_eq!(
+        next_groups(&mut groups).await,
+        ["Mine: project:a", "Shaders: "]
+    );
+    let mut groups = client.stream(watch_groups("other"));
+    assert_eq!(next_groups(&mut groups).await, ["Theirs: project:a"]);
 }

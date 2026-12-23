@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE instance_content_groups SET name = ? WHERE id = ? AND instance_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c4aa7683b715254b2907cd6a1c73e16172a1105b295e6f8191674fb18287b25c"
+}

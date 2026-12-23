@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tINSERT INTO instance_content_group_memberships (instance_id, content_type, item_key, group_id)\n\t\tVALUES (?, ?, ?, ?)\n\t\tON CONFLICT (instance_id, content_type, item_key)\n\t\tDO UPDATE SET group_id = excluded.group_id\n\t\t",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "de356b7fa6ae7d49569a1fa53436c084eca131a919e25af1b8b2826ce45b5f0e"
+}

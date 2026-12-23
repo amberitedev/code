@@ -24,6 +24,11 @@ pub mod keys {
         format!("files:{id}")
     }
 
+    /// One instance's content groups.
+    pub fn content_groups(id: &str) -> String {
+        format!("content-groups:{id}")
+    }
+
     /// One instance's worlds and servers.
     pub fn worlds(id: &str) -> String {
         format!("worlds:{id}")
@@ -54,6 +59,15 @@ pub fn content(engine: &Engine, instance_id: &str) {
         .pool
         .reactivity()
         .invalidate([keys::INSTANCES.to_owned(), keys::instance(instance_id)]);
+}
+
+/// An instance's content groups changed, or went with it. Its content did not, so nobody reads
+/// that again.
+pub fn content_groups(engine: &Engine, instance_id: &str) {
+    engine
+        .pool
+        .reactivity()
+        .invalidate([keys::content_groups(instance_id)]);
 }
 
 /// An instance's worlds or servers changed, or a game in it joined a server.
