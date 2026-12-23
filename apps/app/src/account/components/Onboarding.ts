@@ -1,11 +1,10 @@
 import { WatchOnboarding } from '@amberite/client-runtime/queries/desktop'
 import type { Onboarding } from '@amberite/contracts/host'
-import { MinecraftSignInFailed, SignInFailed } from '@amberite/contracts/accounts'
+import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import RadioButtonIcon from '@modrinth/assets/icons/radio-button.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -19,8 +18,7 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { NewInstance, OpenedNewInstance } from '../../shell/new-instance.ts'
-import { signInFailedNotification } from '../sign-in-failure.ts'
-import { SignIn } from './AccountButton.ts'
+import { BrowserSignIn, StartedBrowserSignIn } from '../browser-sign-in.ts'
 import {
 	MinecraftAccountsCard,
 	MinecraftSignInErrorModal,
@@ -97,8 +95,6 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDismiss: {},
 	EndedMinecraftSignIn: { failure: Schema.NullOr(MinecraftSignInFailed) },
 	HidFailure: {},
-	FailedSignIn: { failure: SignInFailed },
-	Ignored: {},
 })
 
 const steps = (onboarding: Onboarding) =>
@@ -153,25 +149,9 @@ export const OnboardingSidebarNoDeps = Html.component({
 				),
 			),
 		EndedMinecraftSignIn: ($, { failure }) => $.evolve({ failure }),
-		ClickedSignIn: ($) =>
-			$.run(
-				SignIn.make({ flow: 'signIn', addAccount: false }).pipe(
-					Command.match({
-						onSuccess: () => Message.Ignored(),
-						onFailure: (failure) => Message.FailedSignIn({ failure }),
-					}),
-				),
-			),
-		FailedSignIn: ($, { failure }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: signInFailedNotification($.reads.intl, failure),
-				}),
-			),
+		ClickedSignIn: ($) => $.send(BrowserSignIn, StartedBrowserSignIn({ addAccount: false })),
 		ClickedDismiss: ($) => $.run(SetChecklistDismissed.make({ dismissed: true })),
 		HidFailure: ($) => $.evolve({ failure: null }),
-		Ignored: ($) => $.model,
 	},
 	view: (h, model) => {
 		if (!AsyncResult.isSuccess(h.queries.onboarding)) return h.div.class('contents')
@@ -285,7 +265,6 @@ export const OnboardingSidebar = OnboardingSidebarNoDeps.pipe(
 			ChecklistDismissed.layer,
 			SetChecklistDismissed.layer,
 			SignInToMinecraft.layer,
-			SignIn.layer,
 		),
 	),
 )

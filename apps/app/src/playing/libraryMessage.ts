@@ -98,6 +98,7 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	StartedInstall: { shareId: Schema.String, instanceId: Schema.String },
 	FailedInstall: { shareId: Schema.String, reason: Schema.String },
 	ChangedRuns: {},
+	ChangedProcesses: {},
 	ClickedGiveUp: { shares: Schema.Array(AccessibleShare) },
 	ConfirmedGiveUp: {},
 	CancelledGiveUp: {},

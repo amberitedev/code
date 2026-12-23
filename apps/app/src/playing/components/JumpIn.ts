@@ -268,7 +268,7 @@ export interface JumpInState extends LibraryMenuState {
 	/** The answer of a server's last ping, or undefined while the first is out. */
 	readonly serverOf: (instanceId: string, address: string) => JumpServerState | undefined
 	/** The key of the world started from here, by its instance's id. */
-	readonly startedWorlds: Readonly<Record<string, string>>
+	readonly startedWorlds: Readonly<Record<string, { readonly key: string }>>
 	readonly columns: number
 	readonly kept: number | undefined
 }
@@ -550,7 +550,7 @@ const worldCard = (
 	const key = `jump:${id}:${world.key}`
 	const running = isPlaying(state.running, id)
 	const starting = state.starting.includes(id)
-	const started = state.startedWorlds[id] === world.key
+	const started = state.startedWorlds[id]?.key === world.key
 	const server = kind._tag === 'Server' ? state.serverOf(id, kind.address) : undefined
 	const supported = canQuickPlay(state.gameVersions, instance.gameVersion, kind._tag)
 	const stop =

@@ -71,6 +71,7 @@ import {
 	UseInstanceFolder,
 } from '../commands.ts'
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
+import { isPlaying } from '../instance.ts'
 import { KeptLibraryView, SaveLibraryView } from '../keptLibraryView.ts'
 import {
 	defaultLibraryView,
@@ -268,8 +269,11 @@ const Model = Schema.Struct({
 	selection: LibrarySelection,
 	/** Shift is held, followed only while a selection or a menu needs it. */
 	shift: Schema.Boolean,
-	/** The world each instance was last started into from Jump in, by instance id. */
-	startedWorlds: Schema.Record(Schema.String, Schema.String),
+	/** The world each instance was started into from Jump in, by instance id, until the game ends. */
+	startedWorlds: Schema.Record(
+		Schema.String,
+		Schema.Struct({ key: Schema.String, seen: Schema.Boolean }),
+	),
 	/** How many of Jump in's cards fit beside each other. */
 	jumpColumns: Schema.Number,
 	/** The open right-click menu, and the one open inside it. */
@@ -478,7 +482,9 @@ export const LibraryNoDeps = Html.component({
 			)
 		},
 		ClickedPlayWorld: ($, { recent: { instanceId, world } }) =>
-			$.evolve({ startedWorlds: { ...$.model.startedWorlds, [instanceId]: world.key } }).run(
+			$.evolve({
+				startedWorlds: { ...$.model.startedWorlds, [instanceId]: { key: world.key, seen: false } },
+			}).run(
 				PlayInstance.make({
 					instanceId,
 					quickPlay:
@@ -776,6 +782,17 @@ export const LibraryNoDeps = Html.component({
 			}).send(Notifications, failure($.reads.intl, reason)),
 		ChangedRuns: ($) =>
 			$.evolve({ installs: installsAfter($.model.installs, heldOr($.queries.runs, [])) }),
+		ChangedProcesses: ($) => {
+			const processes = heldOr($.queries.processes, [])
+			return $.evolve({
+				startedWorlds: Object.fromEntries(
+					Object.entries($.model.startedWorlds).flatMap(([id, started]) => {
+						const running = isPlaying(processes, id)
+						return !running && started.seen ? [] : [[id, { ...started, seen: running }] as const]
+					}),
+				),
+			})
+		},
 		ClickedGiveUp: ($, { shares }) => $.evolve({ givingUp: shares }),
 		CancelledGiveUp: ($) => $.evolve({ givingUp: [] }),
 		ConfirmedGiveUp: ($) =>
@@ -808,6 +825,12 @@ export const LibraryNoDeps = Html.component({
 					'runs',
 					heldOr(queries.runs, []).map((run) => `${run.instanceId}:${run.status._tag}`),
 					() => Stream.make(Message.ChangedRuns()),
+				),
+			Object.keys(model.startedWorlds).length > 0 &&
+				Subscription.make(
+					'processes',
+					heldOr(queries.processes, []).map(({ instanceId }) => instanceId),
+					() => Stream.make(Message.ChangedProcesses()),
 				),
 			(welcomes(queries) || followsShift) &&
 				HtmlSubscription.onDocument(
