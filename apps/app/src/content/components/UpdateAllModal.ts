@@ -169,77 +169,81 @@ export const UpdateAllModal = Html.component({
 				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 				slots: {
 					body: h.div.class('flex flex-col').children(
-						h.div.class('max-h-[60vh] min-h-0 overflow-auto bg-surface-3').children(
-							items.length === 0
-								? h.p
-										.class('m-0 p-6 text-center text-secondary')
-										.children(intl.formatMessage(messages.empty))
-								: h.div.class('flex flex-col').children(
-										h.div
-											.class(
-												'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] border-0 border-b border-solid border-surface-5 font-semibold',
-											)
-											.children(
-												h.div.class('flex items-center gap-3 px-4 py-3').children(
-													Checkbox(h, {
-														key: 'all',
-														value: allSelected,
-														indeterminate: count > 0 && !allSelected,
-														disabled: running,
-														description: intl.formatMessage(messages.selectAll),
-														onInput: (selected) => Message.SelectedAll({ selected }),
-													}),
-													intl.formatMessage(messages.project),
-												),
-												h.div
-													.class('flex items-center px-4 py-3')
-													.children(intl.formatMessage(messages.versions)),
-											),
-										items.map((item, index) =>
+						h.div
+							.class(
+								'max-h-[min(840px,calc(100dvh-17rem))] min-h-[min(550px,calc(100dvh-17rem))] overflow-auto bg-surface-3',
+							)
+							.children(
+								items.length === 0
+									? h.p
+											.class('m-0 p-6 text-center text-secondary')
+											.children(intl.formatMessage(messages.empty))
+									: h.div.class('flex flex-col').children(
 											h.div
-												.key(item.path)
 												.class(
-													'grid h-[57px] grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center border-0 border-b border-solid border-surface-5',
-													index % 2 ? 'bg-surface-1.5' : 'bg-surface-2',
+													'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] border-0 border-b border-solid border-surface-5 font-semibold',
 												)
 												.children(
-													h.div.class('flex min-w-0 items-center gap-3 px-4').children(
+													h.div.class('flex items-center gap-3 px-4 py-3').children(
 														Checkbox(h, {
-															key: `select:${item.path}`,
-															value: !unselected.includes(item.path),
+															key: 'all',
+															value: allSelected,
+															indeterminate: count > 0 && !allSelected,
 															disabled: running,
-															description: intl.formatMessage(messages.selectProject, {
-																project: item.title,
-															}),
-															onInput: (selected) =>
-																Message.Selected({ path: item.path, selected }),
+															description: intl.formatMessage(messages.selectAll),
+															onInput: (selected) => Message.SelectedAll({ selected }),
 														}),
-														Avatar(h, {
-															key: `icon:${item.path}`,
-															props: {
-																src: item.iconUrl,
-																alt: item.title,
-																size: '28px',
-																noShadow: true,
-															},
-														}),
-														h.span
-															.class('min-w-0 truncate font-medium text-contrast')
-															.children(item.title),
+														intl.formatMessage(messages.project),
 													),
 													h.div
-														.class('flex min-w-0 items-center gap-2 px-4')
-														.children(
-															h.span.class('min-w-0 flex-1 truncate').children(item.current),
-															RightArrowIcon(h).class('size-5 shrink-0 text-secondary'),
-															h.span
-																.class('min-w-0 flex-1 truncate font-semibold text-contrast')
-																.children(item.next),
-														),
+														.class('flex items-center px-4 py-3')
+														.children(intl.formatMessage(messages.versions)),
 												),
+											items.map((item, index) =>
+												h.div
+													.key(item.path)
+													.class(
+														'grid h-[57px] grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center border-0 border-b border-solid border-surface-5',
+														index % 2 ? 'bg-surface-1.5' : 'bg-surface-2',
+													)
+													.children(
+														h.div.class('flex min-w-0 items-center gap-3 px-4').children(
+															Checkbox(h, {
+																key: `select:${item.path}`,
+																value: !unselected.includes(item.path),
+																disabled: running,
+																description: intl.formatMessage(messages.selectProject, {
+																	project: item.title,
+																}),
+																onInput: (selected) =>
+																	Message.Selected({ path: item.path, selected }),
+															}),
+															Avatar(h, {
+																key: `icon:${item.path}`,
+																props: {
+																	src: item.iconUrl,
+																	alt: item.title,
+																	size: '28px',
+																	noShadow: true,
+																},
+															}),
+															h.span
+																.class('min-w-0 truncate font-medium text-contrast')
+																.children(item.title),
+														),
+														h.div
+															.class('flex min-w-0 items-center gap-2 px-4')
+															.children(
+																h.span.class('min-w-0 flex-1 truncate').children(item.current),
+																RightArrowIcon(h).class('size-5 shrink-0 text-secondary'),
+																h.span
+																	.class('min-w-0 flex-1 truncate font-semibold text-contrast')
+																	.children(item.next),
+															),
+													),
+											),
 										),
-									),
-						),
+							),
 						h.div
 							.class(
 								'flex shrink-0 items-center justify-between gap-4 border-0 border-t border-solid border-surface-5 p-6',

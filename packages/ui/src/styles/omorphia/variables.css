@@ -94,6 +94,8 @@ html {
 	--color-raised-bg: var(--surface-3);
 	--color-super-raised-bg: var(--surface-4);
 	--color-button-bg: rgba(90, 60, 30, 0.08);
+	--color-checkbox-bg: var(--surface-4);
+	--color-avatar-outline: rgb(0 0 0 / 10%);
 	--color-button-bg-hover: rgba(90, 60, 30, 0.13);
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-2-5);
@@ -307,6 +309,8 @@ html {
 	--color-raised-bg: var(--surface-3);
 	--color-super-raised-bg: var(--surface-4);
 	--color-button-bg: var(--surface-4);
+	--color-checkbox-bg: var(--surface-2);
+	--color-avatar-outline: rgb(255 255 255 / 15%);
 	--color-button-bg-hover: var(--surface-5);
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-5);
@@ -398,6 +402,8 @@ html {
 	--surface-3: #151413;
 	--surface-4: #222120;
 	--surface-5: #2e2c29;
+	--color-checkbox-bg: var(--surface-4);
+	--color-avatar-outline: rgb(255 255 255 / 5%);
 	--color-chrome: #000000;
 	--color-input-bg: var(--surface-3);
 	--color-divider: rgba(255, 244, 228, 0.16);

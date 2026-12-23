@@ -189,14 +189,14 @@ const storageMeters = (
 			Admonition(h, {
 				type: 'warning',
 				body: t(messages.overShare, { limit: formatBytes(version.limit, 0) }),
-			}),
+			}).class('shadow-none'),
 		!refused &&
 			account?.over === true &&
 			Admonition(h, {
 				type: 'warning',
 				body: t(messages.overAccount, { limit: formatBytes(account.allowance, 0) }),
 				actions: [settingsButton(h, intl)],
-			}),
+			}).class('shadow-none'),
 	)
 }
 
@@ -300,7 +300,9 @@ export const PublishModalNoDeps = Html.component({
 							header: t(messages.failed),
 							body: model.error.reason,
 							...(model.error.limit ? { actions: [settingsButton(h, h.reads.intl)] } : {}),
-						}).attr('role', 'alert'),
+						})
+							.class('shadow-none')
+							.attr('role', 'alert'),
 					h.div.class('flex justify-end gap-2').children(
 						Button(h, {}).on('click', Message.Hid()).children(t(messages.cancel)),
 						Button(h, {

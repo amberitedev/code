@@ -142,7 +142,7 @@ export const MinecraftSignInErrorModal = Html.component({
 					Admonition(h, {
 						type: 'warning',
 						body: "We couldn't sign you into your Microsoft account. This may be due to account restrictions or regional limitations.",
-					}),
+					}).class('shadow-none'),
 					h.div.class('flex flex-col gap-3 rounded-2xl bg-surface-2 p-4 px-5').children(
 						known === null
 							? h.div

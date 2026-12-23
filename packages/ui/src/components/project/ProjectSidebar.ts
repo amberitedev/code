@@ -489,7 +489,9 @@ export const ProjectSidebarCreators = <M>(
 		)
 	const sorted = owner === undefined ? rest : [owner, ...rest]
 	return section(h).children(
-		h.h2.class('m-0 text-lg font-semibold').children(intl.formatMessage(messages.creators)),
+		h.h2
+			.class('m-0 text-lg font-semibold leading-none text-contrast')
+			.children(intl.formatMessage(messages.creators)),
 		h.div.class('flex flex-col gap-3 font-semibold').children(
 			organization
 				? [

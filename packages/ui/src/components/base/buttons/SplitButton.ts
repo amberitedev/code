@@ -42,7 +42,7 @@ export const SplitButton = <M, R = never>(
 				menu.button(
 					// A Tooltip would sit between this and the group, which joins its own children only.
 					IconButton(h, { ...look, label: menuLabel, circular: false })
-						.attr('title', menuLabel)
+						.attr('title', look.disabled === true ? undefined : menuLabel)
 						.children(DropdownIcon(h).attr('aria-hidden', 'true')),
 				),
 			),

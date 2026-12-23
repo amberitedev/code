@@ -14,7 +14,7 @@
 }
 
 .notification-viewport.has-sidebar {
-	right: 325px;
+	right: calc(var(--right-bar-width, 300px) + 1.5rem);
 }
 
 @media screen and (max-width: 500px) {

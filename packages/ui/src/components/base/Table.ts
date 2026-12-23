@@ -124,6 +124,7 @@ export const Table = <
 		tableMinWidth,
 		tableLayout = 'fixed',
 		rowBelowVisible,
+		noShadow = false,
 		rowClass,
 		rowClickable,
 		onRowClick,
@@ -152,6 +153,8 @@ export const Table = <
 		readonly rowTransitionName?: string | undefined
 		readonly tableMinWidth?: string | undefined
 		readonly tableLayout?: TableLayout | undefined
+		/** For a table inside a dialog, which already stands out from the page. */
+		readonly noShadow?: boolean | undefined
 		readonly rowBelowVisible?: boolean | ((row: T, index: number) => boolean) | undefined
 		readonly rowClass?: string | ((row: T, index: number) => string) | undefined
 		readonly rowClickable?: boolean | ((row: T, index: number) => boolean) | undefined
@@ -329,7 +332,7 @@ export const Table = <
 		.style(tableMinWidth ? { minWidth: tableMinWidth } : {})
 
 	const frame = (table: typeof tableElement, body: View.Content<M, R>) =>
-		h.div.class('overflow-hidden rounded-2xl border border-solid border-surface-4').children(
+		h.div.class('card-surface overflow-hidden bg-transparent', noShadow && 'shadow-none').children(
 			header !== undefined &&
 				h.div
 					.class('border-solid border-0 border-b border-surface-4 bg-surface-3 p-4')

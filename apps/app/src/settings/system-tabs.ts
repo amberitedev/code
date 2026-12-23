@@ -555,53 +555,49 @@ export const ResourcesTab = (
 							.children(intl.formatMessage(m.appDirectory)),
 						h.p.class('m-0 text-secondary').children(intl.formatMessage(m.appDirectoryDescription)),
 					),
-				h.div
-					.class(
-						'flex flex-col gap-3 rounded-2xl border border-solid border-surface-5 bg-surface-3 p-4',
-					)
-					.children(
-						directory !== undefined &&
-							Button(h, { size: 'lg' })
-								.class('w-full !justify-between text-left')
-								.on('click', SettingsMessage.ClickedCopyDirectory({ path: directory.current }))
-								.children(
-									h.span
-										.class('min-w-0 truncate text-base font-semibold text-primary')
-										.children(directory.current),
-									ClipboardCopyIcon(h)
-										.class('size-5 shrink-0 text-secondary')
-										.attr('aria-hidden', 'true'),
-								),
-						directory?.movingTo != null &&
-							Admonition(h, {
-								type: 'warning',
-								body: intl.formatMessage(m.pending, { path: directory.movingTo }),
-								actions: [
-									h.div
-										.class('flex flex-wrap gap-2')
-										.children(
-											Button(h, { type: 'outlined' })
-												.on('click', SettingsMessage.ClickedCancelMove())
-												.children(XIcon(h), intl.formatMessage(m.cancelMove)),
-											Button(h, { type: 'colored', color: 'red' })
-												.on('click', SettingsMessage.ClickedRestartToMove())
-												.children(RefreshCwIcon(h), intl.formatMessage(m.moveNow)),
-										),
-								],
-							}),
-						h.div.class('flex flex-wrap gap-2').children(
-							Button(h, { disabled: directory === undefined })
-								.on('click', SettingsMessage.ClickedOpenFolder({ folder: 'data' }))
-								.children(FolderOpenIcon(h), intl.formatMessage(openLabel)),
-							Button(h)
-								.on('click', SettingsMessage.ClickedChangeDirectory())
-								.children(FolderSearchIcon(h), intl.formatMessage(m.change)),
-							client.customDir !== null &&
-								Button(h, { type: 'quiet' })
-									.on('click', SettingsMessage.ClickedDefaultDirectory())
-									.children(intl.formatMessage(m.changeToDefault)),
-						),
+				h.div.class('card-surface flex flex-col gap-3 border-surface-5 p-4 shadow-none').children(
+					directory !== undefined &&
+						Button(h, { size: 'lg' })
+							.class('w-full !justify-between text-left')
+							.on('click', SettingsMessage.ClickedCopyDirectory({ path: directory.current }))
+							.children(
+								h.span
+									.class('min-w-0 truncate text-base font-semibold text-primary')
+									.children(directory.current),
+								ClipboardCopyIcon(h)
+									.class('size-5 shrink-0 text-secondary')
+									.attr('aria-hidden', 'true'),
+							),
+					directory?.movingTo != null &&
+						Admonition(h, {
+							type: 'warning',
+							body: intl.formatMessage(m.pending, { path: directory.movingTo }),
+							actions: [
+								h.div
+									.class('flex flex-wrap gap-2')
+									.children(
+										Button(h, { type: 'outlined' })
+											.on('click', SettingsMessage.ClickedCancelMove())
+											.children(XIcon(h), intl.formatMessage(m.cancelMove)),
+										Button(h, { type: 'colored', color: 'red' })
+											.on('click', SettingsMessage.ClickedRestartToMove())
+											.children(RefreshCwIcon(h), intl.formatMessage(m.moveNow)),
+									),
+							],
+						}).class('shadow-none'),
+					h.div.class('flex flex-wrap gap-2').children(
+						Button(h, { disabled: directory === undefined })
+							.on('click', SettingsMessage.ClickedOpenFolder({ folder: 'data' }))
+							.children(FolderOpenIcon(h), intl.formatMessage(openLabel)),
+						Button(h)
+							.on('click', SettingsMessage.ClickedChangeDirectory())
+							.children(FolderSearchIcon(h), intl.formatMessage(m.change)),
+						client.customDir !== null &&
+							Button(h, { type: 'quiet' })
+								.on('click', SettingsMessage.ClickedDefaultDirectory())
+								.children(intl.formatMessage(m.changeToDefault)),
 					),
+				),
 			),
 		countRow(
 			'maxConcurrentDownloads',

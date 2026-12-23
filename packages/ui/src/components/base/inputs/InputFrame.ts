@@ -37,14 +37,14 @@ export const InputFrame = <M, R = never>(
 	} = {},
 ) => {
 	const appearanceClass = invalid
-		? 'border-red bg-highlight-red'
+		? 'border-red bg-highlight-red shadow-none'
 		: appearance === 'transparent'
-			? 'border-transparent bg-transparent'
-			: 'border-transparent bg-(--color-input-bg)'
+			? 'border-transparent bg-transparent shadow-none'
+			: 'border-transparent bg-(--color-input-bg) shadow-[0_1px_1px_rgba(0,0,0,0.12)]'
 
 	return h.div
 		.class(
-			'group/input min-w-0 touch-manipulation [&_input]:rounded-none border border-solid font-medium text-primary shadow-none transition-[background-color,border-color,box-shadow,color]',
+			'group/input min-w-0 touch-manipulation [&_input]:rounded-none border border-solid font-medium text-primary transition-[background-color,border-color,box-shadow,color]',
 			multiline ? 'flex w-full items-start gap-2 rounded-xl px-3 py-2' : SIZE_CLASSES[size],
 			appearanceClass,
 			disabled && 'cursor-not-allowed opacity-50',

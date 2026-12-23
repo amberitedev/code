@@ -366,7 +366,7 @@ export const LinkedModpackCard = Html.component({
 									type: 'warning',
 									header: intl.formatMessage(messages.confirmWarningHeader, { action }),
 									body: intl.formatMessage(messages.confirmWarning, { action }),
-								}),
+								}).class('shadow-none'),
 								h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.backupTip)),
 								h.div.class('flex justify-end gap-2').children(
 									Button(h, { type: 'outlined' })

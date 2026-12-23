@@ -302,6 +302,7 @@ export const SharingTabNoDeps = Html.component({
 					}),
 				),
 			Table(h, {
+				noShadow: true,
 				columns: [
 					{ key: 'name', label: t(messages.instance) },
 					{ key: 'versions', label: t(messages.versions), width: '7rem' },
