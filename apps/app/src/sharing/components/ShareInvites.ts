@@ -71,22 +71,22 @@ const Message = UiSchema.TaggedEnum({
 	ClickedReview: { invite: Invite },
 	ClickedDecline: { invite: Invite },
 	ClickedDismiss: { notificationId: Schema.String },
-	ClosedReview: {},
-	AcceptedShare: { invite: Invite, preview: ShareJoinPreview.success },
+	ClosedReview: { deleted: Schema.Boolean },
+	AcceptedShare: { invite: Invite, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	JoinedShare: { invite: Invite },
 	FailedShare: { notificationId: Schema.String, reason: Schema.String },
 })
 
-/** Turns down an invite, or marks a joined one read. The list follows on its own. */
+/** Turns down an invite, or marks read one that was used or whose share is gone. The list follows on its own. */
 export class AnswerInvite extends Command.Service<AnswerInvite>()('sharing/AnswerInvite', {
-	args: { invite: Invite, joined: Schema.Boolean },
+	args: { invite: Invite, outcome: Schema.Literals(['declined', 'read']) },
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
 			(desktop) =>
-				({ invite, joined }) =>
-					(joined
+				({ invite, outcome }) =>
+					(outcome === 'read'
 						? desktop.ReadNotification({ id: invite.notificationId })
 						: desktop.DeclineShareInvite({ sharedInstanceId: invite.sharedInstanceId })
 					).pipe(Effect.catch((error) => Effect.logWarning('Could not answer the invite', error))),
@@ -114,14 +114,20 @@ export const ShareInvitesNoDeps = Html.component({
 	init: () => ({ reviewing: null, dismissed: [] }),
 	update: {
 		ClickedReview: ($, { invite }) => $.evolve({ reviewing: invite }),
-		ClickedDecline: ($, { invite }) => $.run(AnswerInvite.make({ invite, joined: false })),
+		ClickedDecline: ($, { invite }) => $.run(AnswerInvite.make({ invite, outcome: 'declined' })),
 		ClickedDismiss: ($, { notificationId }) =>
 			$.evolve({ dismissed: (dismissed) => [...dismissed, notificationId] }),
-		ClosedReview: ($) => $.evolve({ reviewing: null }),
+		ClosedReview: ($, { deleted }) => {
+			const invite = $.model.reviewing
+			const closed = $.evolve({ reviewing: null })
+			return deleted && invite !== null
+				? closed.run(AnswerInvite.make({ invite, outcome: 'read' }))
+				: closed
+		},
 		// The toast goes with the modal, and comes back if the install fails.
-		AcceptedShare: ($, { invite, preview }) =>
+		AcceptedShare: ($, { invite, preview, sandbox }) =>
 			$.evolve({ dismissed: (dismissed) => [...dismissed, invite.notificationId] }).run(
-				InstallShare.make({ source: pendingSource(invite), preview }).pipe(
+				InstallShare.make({ source: pendingSource(invite), preview, sandbox }).pipe(
 					Command.match({
 						onSuccess: () => Message.JoinedShare({ invite }),
 						onFailure: ({ reason }) =>
@@ -129,7 +135,7 @@ export const ShareInvitesNoDeps = Html.component({
 					}),
 				),
 			),
-		JoinedShare: ($, { invite }) => $.run(AnswerInvite.make({ invite, joined: true })),
+		JoinedShare: ($, { invite }) => $.run(AnswerInvite.make({ invite, outcome: 'read' })),
 		FailedShare: ($, { notificationId, reason }) =>
 			$.evolve({
 				dismissed: (dismissed) => dismissed.filter((id) => id !== notificationId),
@@ -196,10 +202,15 @@ export const ShareInvitesNoDeps = Html.component({
 			reviewing !== null &&
 				JoinShare(h, {
 					key: reviewing.notificationId,
-					props: { source: pendingSource(reviewing) },
+					props: {
+						source: pendingSource(reviewing),
+						...(reviewing.inviter === null
+							? {}
+							: { inviter: { name: reviewing.inviter, avatar: reviewing.avatar } }),
+					},
 					onEmit: {
-						Closed: () => Message.ClosedReview(),
-						Accepted: ({ preview }) => Message.AcceptedShare({ invite: reviewing, preview }),
+						Closed: ({ deleted }) => Message.ClosedReview({ deleted }),
+						Accepted: (accepted) => Message.AcceptedShare({ invite: reviewing, ...accepted }),
 						Skipped: () => undefined,
 					},
 				}),

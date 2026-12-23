@@ -93,7 +93,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	RequestedCreate: { request: NewInstanceRequest },
 	ConfirmedDuplicate: {},
 	DismissedDuplicate: {},
-	AcceptedShare: { source: JoinSource, preview: ShareJoinPreview.success },
+	AcceptedShare: { source: JoinSource, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	FailedShare: { reason: Schema.String },
 	Ignored: {},
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
@@ -162,9 +162,9 @@ const ShellView = Html.component({
 		RequestedCreate: ($, { request }) => $.send(NewInstance, CreateNewInstance({ request })),
 		ConfirmedDuplicate: ($) => $.send(NewInstance, ConfirmedDuplicateInstance()),
 		DismissedDuplicate: ($) => $.send(NewInstance, DismissedDuplicateInstance()),
-		AcceptedShare: ($, { source, preview }) =>
+		AcceptedShare: ($, { source, preview, sandbox }) =>
 			$.run(
-				InstallShare.make({ source, preview }).pipe(
+				InstallShare.make({ source, preview, sandbox }).pipe(
 					Command.match({
 						onSuccess: () => ShellMessage.Ignored(),
 						onFailure: ({ reason }) => ShellMessage.FailedShare({ reason }),
@@ -322,10 +322,11 @@ const ShellView = Html.component({
 						key: AppRoute.printPath(route),
 						props: { inviteId: route.params.inviteId },
 						onEmit: {
-							Accepted: ({ preview }) =>
+							Accepted: ({ preview, sandbox }) =>
 								ShellMessage.AcceptedShare({
 									source: { _tag: 'Link', inviteId: route.params.inviteId },
 									preview,
+									sandbox,
 								}),
 						},
 					}),

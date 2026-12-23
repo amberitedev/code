@@ -50,7 +50,7 @@ it.effect('turns an invite down', () =>
 			.expect(HtmlLocator.role('status'))
 			.toHaveText(/Skyblock.*ana invited you to play/)
 			.click(HtmlLocator.role('button', { name: 'Decline' }))
-			.expectExact(AnswerInvite.make({ invite: invites([invite])[0]!, joined: false }))
+			.expectExact(AnswerInvite.make({ invite: invites([invite])[0]!, outcome: 'declined' }))
 			.resolve(AnswerInvite, undefined as never),
 	),
 )
@@ -60,7 +60,9 @@ const preview = {
 	name: 'Skyblock',
 	loader: 'fabric' as const,
 	gameVersion: '1.21.1',
+	iconUrl: null,
 	modCount: 3,
+	externalFiles: [],
 	managerId: null,
 	serverManagerName: null,
 	serverManagerIconUrl: null,
@@ -77,7 +79,7 @@ it.effect('an accepted invite is gone at the click, and comes back when its inst
 			.loaded('notifications', [invite])
 			.loaded('installed', [])
 			.click(HtmlLocator.role('button', { name: 'Review' }))
-			.childEmit(JoinShare, 'n1', JoinShareEvents.Accepted({ preview }))
+			.childEmit(JoinShare, 'n1', JoinShareEvents.Accepted({ preview, sandbox: false }))
 			.expectExact(InstallShare)
 			.expect(HtmlLocator.role('status'))
 			.toBeAbsent()
@@ -105,5 +107,18 @@ it.effect('hides an invite to a share already on this machine', () =>
 			.loaded('installed', ['share'])
 			.expect(HtmlLocator.role('status'))
 			.toBeAbsent(),
+	),
+)
+
+it.effect('an invite to a share that was deleted is read once the user has seen that', () =>
+	Effect.map(HtmlScene.make(ShareInvitesNoDeps, {}), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('notifications', [invite])
+			.loaded('installed', [])
+			.click(HtmlLocator.role('button', { name: 'Review' }))
+			.childEmit(JoinShare, 'n1', JoinShareEvents.Closed({ deleted: true }))
+			.expectExact(AnswerInvite.make({ invite: invites([invite])[0]!, outcome: 'read' }))
+			.resolve(AnswerInvite, undefined as never),
 	),
 )

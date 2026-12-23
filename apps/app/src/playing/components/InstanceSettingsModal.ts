@@ -9,12 +9,11 @@ import {
 } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
-import { Chips } from '@amberite/ui/components/base/Chips'
-import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
+import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
-import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
 import {
 	SettingsFieldRow,
@@ -32,14 +31,12 @@ import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import HammerIcon from '@modrinth/assets/icons/hammer.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
-import PaletteIcon from '@modrinth/assets/icons/palette.svg?view'
 import PencilIcon from '@modrinth/assets/icons/pencil.svg?view'
 import RotateClockwiseIcon from '@modrinth/assets/icons/rotate-clockwise.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import ShieldIcon from '@modrinth/assets/icons/shield.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -55,7 +52,7 @@ import { JavaSelector } from '../../java/JavaSelector.ts'
 import { memorySlider } from '../../java/memory-slider.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { ChangeInstanceIcon, EditInstance, RepairInstance, SetInstanceGroups } from '../commands.ts'
-import { RecentIcons, SaveEditedIcon } from '../icons.ts'
+import { RandomizeInstanceIcon, RecentIcons, SaveEditedIcon } from '../icons.ts'
 import {
 	CustomSection,
 	customizes,
@@ -81,31 +78,9 @@ const messages = defineMessages({
 	window: { id: 'instance.settings.tabs.window.label', defaultMessage: 'Window' },
 	hooks: { id: 'instance.settings.tabs.hooks.label', defaultMessage: 'Launch hooks' },
 	name: { id: 'instance.settings.tabs.general.name', defaultMessage: 'Name' },
-	icon: { id: 'instance.settings.tabs.general.icon', defaultMessage: 'Icon' },
-	editIcon: { id: 'instance.settings.tabs.general.edit-icon', defaultMessage: 'Edit icon' },
-	selectIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.select',
-		defaultMessage: 'Select icon',
-	},
-	replaceIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.replace',
-		defaultMessage: 'Replace icon',
-	},
-	createIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.create',
-		defaultMessage: 'Create an icon',
-	},
-	editCreatedIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.edit-created',
-		defaultMessage: 'Edit icon',
-	},
-	removeIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.remove',
-		defaultMessage: 'Remove icon',
-	},
 	duplicateInstance: {
 		id: 'instance.settings.tabs.general.duplicate-instance',
-		defaultMessage: 'Duplicate instance',
+		defaultMessage: 'Duplicate',
 	},
 	duplicateDescription: {
 		id: 'instance.settings.tabs.general.duplicate-instance.description',
@@ -346,7 +321,7 @@ const Message = UiSchema.TaggedEnum({
 	Reset: { section: CustomSection },
 	ClickedAppSettings: { section: CustomSection },
 	ToggledGroup: { groupId: Schema.String },
-	ToggledIconMenu: { open: Schema.Boolean },
+	ClickedRandomizeIcon: {},
 	ClickedIcon: { change: Schema.Literals(['pick', 'remove']) },
 	ToggledIconEditor: { open: Schema.Boolean },
 	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
@@ -393,7 +368,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 		/** Sections switched to custom that set no value of their own yet. */
 		customized: Schema.Array(CustomSection),
 		install: Schema.NullOr(InstallDraft),
-		iconMenu: Schema.Boolean,
 		iconEditor: Schema.Boolean,
 	}),
 	message: Message,
@@ -436,7 +410,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 		memory: null,
 		customized: [],
 		install: null,
-		iconMenu: false,
 		iconEditor: false,
 	}),
 	update: {
@@ -487,12 +460,16 @@ const InstanceSettingsModalNoDeps = Html.component({
 				}).pipe(done),
 			)
 		},
-		ToggledIconMenu: ($, { open }) => $.evolve({ iconMenu: open }),
-		ClickedIcon: ($, { change }) =>
-			$.evolve({ iconMenu: false }).run(
-				ChangeInstanceIcon.make({ instanceId: $.props.instance.id, change }).pipe(done),
+		ClickedRandomizeIcon: ($) =>
+			$.run(
+				RandomizeInstanceIcon.make({
+					instanceId: $.props.instance.id,
+					current: $.props.instance.iconConfig,
+				}).pipe(done),
 			),
-		ToggledIconEditor: ($, { open }) => $.evolve({ iconEditor: open, iconMenu: false }),
+		ClickedIcon: ($, { change }) =>
+			$.run(ChangeInstanceIcon.make({ instanceId: $.props.instance.id, change }).pipe(done)),
+		ToggledIconEditor: ($, { open }) => $.evolve({ iconEditor: open }),
 		SavedIcon: ($, { config, symbolAsset }) =>
 			$.run(
 				SaveEditedIcon.make({ instanceId: $.props.instance.id, config, symbolAsset }).pipe(
@@ -633,7 +610,11 @@ const InstanceSettingsModalNoDeps = Html.component({
 									),
 					),
 				h.div
-					.class('flex flex-col gap-6 transition-opacity', !custom && 'opacity-60')
+					.class(
+						'flex flex-col transition-opacity',
+						section === 'java' ? 'gap-4' : 'gap-6',
+						!custom && 'opacity-60',
+					)
 					.attr('inert', custom ? undefined : '')
 					.children(...children),
 			)
@@ -641,77 +622,31 @@ const InstanceSettingsModalNoDeps = Html.component({
 
 		const generalTab = () => {
 			const groups = AsyncResult.isSuccess(h.queries.groups) ? h.queries.groups.value : undefined
-			const hasIcon = instance.iconPath !== null
 			const channelDescription = {
 				release: messages.releaseDescription,
 				beta: messages.betaDescription,
 				alpha: messages.alphaDescription,
 			}
 			return h.div.class('block').children(
-				h.div.class('group relative float-end ml-10 w-fit').children(
-					h.div.class('flex flex-col gap-1').children(
-						h.span.class('text-lg font-semibold text-contrast').children(t(messages.icon)),
-						ActionMenu(h, {
-							key: 'icon-menu',
-							label: t(messages.editIcon),
-							open: model.iconMenu,
-							onOpenChange: (open) => Message.ToggledIconMenu({ open }),
-							options: [
-								{
-									id: 'select',
-									label: t(hasIcon ? messages.replaceIcon : messages.selectIcon),
-									icon: UploadIcon,
-									onPick: Message.ClickedIcon({ change: 'pick' }),
-								},
-								{
-									id: 'create',
-									label: t(
-										instance.iconConfig === null ? messages.createIcon : messages.editCreatedIcon,
-									),
-									icon: PaletteIcon,
-									onPick: Message.ToggledIconEditor({ open: true }),
-								},
-								...(hasIcon
-									? [
-											{
-												id: 'remove',
-												label: t(messages.removeIcon),
-												icon: TrashIcon,
-												onPick: Message.ClickedIcon({ change: 'remove' as const }),
-											},
-										]
-									: []),
-							],
-							view: ({ button }) =>
-								button(
-									h.button
-										.attrs({ type: 'button', 'aria-label': t(messages.editIcon) })
-										.class(
-											'group/icon relative m-0 block cursor-pointer appearance-none border-none bg-transparent p-0 transition-transform active:scale-95',
-										),
-								).children(
-									InstanceIcon(h, {
-										props: {
-											instanceId: instance.id,
-											name: instance.name,
-											iconPath: instance.iconPath,
-											size: '108px',
-											noShadow: true,
-											class: 'transition-[filter] group-hover/icon:brightness-75',
-										},
-									}),
-									h.span
-										.class(
-											'absolute top-0 flex h-full w-full items-center justify-center opacity-0 transition-all group-hover/icon:opacity-100',
-										)
-										.children(
-											EditIcon(h)
-												.attr('aria-hidden', 'true')
-												.class('h-10 w-10 text-white opacity-70'),
-										),
-								),
+				h.div.class('float-end ml-10 w-fit').children(
+					InstanceIconPicker(h, {
+						intl,
+						picture: InstanceIcon(h, {
+							props: {
+								instanceId: instance.id,
+								name: instance.name,
+								iconPath: instance.iconPath,
+								size: '100%',
+								noShadow: true,
+							},
 						}),
-					),
+						randomizing: h.isRunning(RandomizeInstanceIcon),
+						onUpload: Message.ClickedIcon({ change: 'pick' }),
+						onRemove:
+							instance.iconPath === null ? undefined : Message.ClickedIcon({ change: 'remove' }),
+						onRandomize: Message.ClickedRandomizeIcon(),
+						onCustomize: Message.ToggledIconEditor({ open: true }),
+					}),
 				),
 				h.label
 					.attr('for', 'instance-name')
@@ -724,7 +659,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						value: draft('name', instance.name),
 						autocomplete: 'off',
 						maxlength: 80,
-						wrapperClass: 'flex-grow',
+						wrapperClass: 'w-full max-w-md',
 						onInput: (text) => Message.Typed({ field: 'name', text: String(text ?? '') }),
 						input: (input) => input.on('change', Message.Committed({ field: 'name' })),
 					}),
@@ -734,7 +669,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						.class('mt-6 flex flex-col gap-2.5')
 						.children(
 							heading(t(messages.duplicateInstance)),
-							Button(h, {})
+							Button(h, { disabled: instance.quarantined })
 								.class('w-max')
 								.on('click', Message.ClickedDuplicate())
 								.children(CopyIcon(h).attr('aria-hidden', 'true'), t(messages.duplicateButton)),
@@ -742,16 +677,15 @@ const InstanceSettingsModalNoDeps = Html.component({
 						),
 				h.div.class('mt-6 flex flex-col gap-2.5').children(
 					heading(t(messages.updateChannel)),
-					Chips(h, {
-						items: ReleaseChannel.literals,
-						selected: instance.updateChannel,
-						capitalize: false,
-						neverEmpty: true,
-						ariaLabel: t(messages.selectUpdateChannel),
-						disabledItems: h.isRunning(EditInstance) ? ReleaseChannel.literals : [],
-						formatLabel: (channel) => t(messages[channel]),
-						onInput: (channel) =>
-							Message.Changed({ update: { updateChannel: channel ?? instance.updateChannel } }),
+					SegmentedControl(h, {
+						label: t(messages.selectUpdateChannel),
+						items: ReleaseChannel.literals.map((channel) => ({
+							value: channel,
+							label: t(messages[channel]),
+						})),
+						value: instance.updateChannel,
+						disabled: h.isRunning(EditInstance),
+						onSelect: (updateChannel) => Message.Changed({ update: { updateChannel } }),
 					}),
 					h.p.class('m-0').children(t(channelDescription[instance.updateChannel])),
 				),
@@ -1277,6 +1211,7 @@ export const InstanceSettingsModal = InstanceSettingsModalNoDeps.pipe(
 			SetInstanceGroups.layer,
 			ChangeInstanceIcon.layer,
 			RecentIcons.layer,
+			RandomizeInstanceIcon.layer,
 			SaveEditedIcon.layer,
 			RepairInstance.layer,
 			EditInstance.layer,

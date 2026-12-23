@@ -113,10 +113,6 @@ const instance: Instance = {
 	visibleTabs: { files: true, worlds: true, screenshots: true },
 }
 
-const installRows = Locator.className('page-header-metadata').pipe(
-	Locator.inside(Locator.className('z-20')),
-)
-
 type Steps = HtmlScene.Steps<typeof ProjectPage>
 
 /** Leaves what a test does not look at waiting, and acknowledges the page's own mounts. */
@@ -179,14 +175,12 @@ it.effect('a project opened for an instance shows the instance above it', () =>
 				.loaded('projectV3', { id: 'sodium', name: 'Sodium' }),
 		)
 			.expectMount(InnerHtml({ html: '<p>Body</p>\n' }))
-			.expectMount(installRows, TrackRows())
-			.expectMount(
-				Locator.className('page-header-metadata').pipe(Locator.and(Locator.not(installRows))),
-				TrackRows(),
+			.expectMount(TrackRows())
+			.expect(
+				Locator.make('the header of the instance', (root) =>
+					propsOf(root, 'install-header') === undefined ? [] : [root],
+				),
 			)
-			.expect(HtmlLocator.role('button', { name: 'Back to instance' }))
-			.toExist()
-			.expect(Locator.text('Survival'))
 			.toExist(),
 	),
 )
@@ -232,11 +226,7 @@ it.effect('Switch version opens the version window on the installed file', () =>
 				.loaded('projectV3', { id: 'sodium', name: 'Sodium' }),
 		)
 			.expectMount(InnerHtml({ html: '<p>Body</p>\n' }))
-			.expectMount(installRows, TrackRows())
-			.expectMount(
-				Locator.className('page-header-metadata').pipe(Locator.and(Locator.not(installRows))),
-				TrackRows(),
-			)
+			.expectMount(TrackRows())
 			.click(HtmlLocator.role('button', { name: 'Switch version' }))
 			.check((current) =>
 				expect(propsOf(current.view(), 'switch-version-modal')).toMatchObject({
@@ -264,11 +254,7 @@ it.effect('another version of an installed project replaces its file', () =>
 		)
 			.keepPending('versionsV3')
 			.expectMount(InnerHtml({ html: '<p>Fixes constraints.</p>\n' }))
-			.expectMount(installRows, TrackRows())
-			.expectMount(
-				Locator.className('page-header-metadata').pipe(Locator.and(Locator.not(installRows))),
-				TrackRows(),
-			)
+			.expectMount(TrackRows())
 			.click(HtmlLocator.role('button', { name: 'Switch to version' }))
 			.expectExact(
 				SwitchVersion.make({

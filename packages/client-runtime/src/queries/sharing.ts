@@ -92,7 +92,10 @@ export const JoinPreview = Schema.Struct({
 	name: Schema.String,
 	gameVersion: Schema.String,
 	loader: ModLoader,
+	iconUrl: Schema.NullOr(Schema.String),
 	modCount: Schema.Number,
+	/** The names of the files Modrinth doesn't know. */
+	externalFiles: Schema.Array(Schema.String),
 	inviter: Schema.NullOr(
 		Schema.Struct({ name: Schema.String, avatar: Schema.NullOr(Schema.String) }),
 	),
@@ -173,7 +176,9 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 							name: preview.name,
 							gameVersion: preview.gameVersion,
 							loader: preview.loader,
+							iconUrl: preview.iconUrl,
 							modCount: preview.modCount,
+							externalFiles: preview.externalFiles.map(({ fileName }) => fileName),
 							inviter: preview.inviter && {
 								name: preview.inviter.name,
 								avatar: preview.inviter.avatar,

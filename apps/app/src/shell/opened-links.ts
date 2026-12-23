@@ -34,6 +34,7 @@ import {
 	PlayInstance,
 } from '../playing/commands.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
+import { offersSandbox } from '../playing/sandbox.ts'
 import { AppRoute } from '../routes.ts'
 import { AddCore } from '../servers/components/AddCore.ts'
 import { takeOpenRequests } from './open-requests.ts'
@@ -149,10 +150,7 @@ export class PreviewModpackFile extends Command.Service<PreviewModpackFile>()(
 						if (!unknown || !settings.warnOnUnknownModpacks)
 							return Message.InstallPack({ path, sandbox: false })
 						const fileName = path.split(/[\\/]/).at(-1) ?? path
-						const offerSandbox =
-							settings.featureFlags['sandbox_install_ctas'] === true &&
-							settings.sandbox.mode === 'never' &&
-							(yield* desktop.GetSandboxUnavailableReason()) === null
+						const offerSandbox = yield* offersSandbox(desktop)
 						return Message.FoundUnknownPack({
 							pack: { path, fileName, externalFiles: preview.externalFiles, offerSandbox },
 						})

@@ -42,7 +42,6 @@ import { SettingsTab } from '../../settings/message.ts'
 import {
 	ChangeInstanceIcon,
 	CreateShortcut,
-	DuplicateInstance,
 	PlayInstance,
 	RemoveInstance,
 	StopInstance,
@@ -51,6 +50,7 @@ import {
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
 import { byRecentlyPlayed, isInstalling, isPlaying } from '../instance.ts'
 import { messages as actionMessages } from '../libraryText.ts'
+import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { GoHome } from './InstanceFrame.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
@@ -101,46 +101,49 @@ export const MeasureRoom = Mount.makeStream('MeasureRailRoom', {}, (node: HTMLEl
 	),
 )
 
-/** A drag of the divider, in rail buttons from where it started: null when it ends. */
-export const DragDivider = Mount.makeStream('DragRailDivider', {}, (node: HTMLElement) =>
-	Stream.callback<number | null>((queue) =>
-		Effect.acquireRelease(
-			Effect.sync(() => {
-				let start: { readonly y: number; readonly pointerId: number } | null = null
-				const end = (event: PointerEvent) => {
-					if (start?.pointerId !== event.pointerId) return
-					start = null
-					if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId)
-					document.body.classList.remove('quick-instance-dragging')
-					Queue.offerUnsafe(queue, null)
-				}
-				const down = (event: PointerEvent) => {
-					if (event.button !== 0) return
-					event.preventDefault()
-					start = { y: event.clientY, pointerId: event.pointerId }
-					node.setPointerCapture(event.pointerId)
-					document.body.classList.add('quick-instance-dragging')
-					Queue.offerUnsafe(queue, 0)
-				}
-				const move = (event: PointerEvent) => {
-					if (start?.pointerId !== event.pointerId) return
-					Queue.offerUnsafe(queue, Math.round((event.clientY - start.y) / (ITEM_REM * remPx())))
-				}
-				node.addEventListener('pointerdown', down)
-				node.addEventListener('pointermove', move)
-				node.addEventListener('pointerup', end)
-				node.addEventListener('pointercancel', end)
-				return () => {
-					node.removeEventListener('pointerdown', down)
-					node.removeEventListener('pointermove', move)
-					node.removeEventListener('pointerup', end)
-					node.removeEventListener('pointercancel', end)
-					document.body.classList.remove('quick-instance-dragging')
-				}
-			}),
-			(cleanup) => Effect.sync(cleanup),
-		),
-	).pipe(Stream.changes),
+/** A drag of a divider, in steps of `stepRem` from where it started: null when it ends. */
+export const DragDivider = Mount.makeStream(
+	'DragDivider',
+	{ args: { stepRem: Schema.Number } },
+	(node: HTMLElement, { stepRem }) =>
+		Stream.callback<number | null>((queue) =>
+			Effect.acquireRelease(
+				Effect.sync(() => {
+					let start: { readonly y: number; readonly pointerId: number } | null = null
+					const end = (event: PointerEvent) => {
+						if (start?.pointerId !== event.pointerId) return
+						start = null
+						if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId)
+						document.body.classList.remove('quick-instance-dragging')
+						Queue.offerUnsafe(queue, null)
+					}
+					const down = (event: PointerEvent) => {
+						if (event.button !== 0) return
+						event.preventDefault()
+						start = { y: event.clientY, pointerId: event.pointerId }
+						node.setPointerCapture(event.pointerId)
+						document.body.classList.add('quick-instance-dragging')
+						Queue.offerUnsafe(queue, 0)
+					}
+					const move = (event: PointerEvent) => {
+						if (start?.pointerId !== event.pointerId) return
+						Queue.offerUnsafe(queue, Math.round((event.clientY - start.y) / (stepRem * remPx())))
+					}
+					node.addEventListener('pointerdown', down)
+					node.addEventListener('pointermove', move)
+					node.addEventListener('pointerup', end)
+					node.addEventListener('pointercancel', end)
+					return () => {
+						node.removeEventListener('pointerdown', down)
+						node.removeEventListener('pointermove', move)
+						node.removeEventListener('pointerup', end)
+						node.removeEventListener('pointercancel', end)
+						document.body.classList.remove('quick-instance-dragging')
+					}
+				}),
+				(cleanup) => Effect.sync(cleanup),
+			),
+		).pipe(Stream.changes),
 )
 
 const Message = UiSchema.TaggedEnum({
@@ -158,7 +161,7 @@ const Message = UiSchema.TaggedEnum({
 	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
 	ClosedIconEditor: {},
 	ClickedDuplicate: { instanceId: Schema.String },
-	Duplicated: { name: Schema.String },
+	ClosedDuplicate: {},
 	ClickedCreateShortcut: { instanceId: Schema.String },
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
 	ClickedSettings: { instanceId: Schema.String },
@@ -219,7 +222,7 @@ const Model = Schema.Struct({
 	/** The instance a dialog is about, and which one. It stays while the dialog closes. */
 	dialog: Schema.NullOr(
 		Schema.Struct({
-			kind: Schema.Literals(['settings', 'icon', 'delete']),
+			kind: Schema.Literals(['settings', 'icon', 'duplicate', 'delete']),
 			instanceId: Schema.String,
 			open: Schema.Boolean,
 			run: Schema.Number,
@@ -275,7 +278,7 @@ export const QuickInstancesNoDeps = Html.component({
 			onFailure: (error: { readonly reason: string }) =>
 				Message.Failed({ title: errorTitle, reason: error.reason }),
 		})
-		const openDialog = (kind: 'settings' | 'icon' | 'delete', instanceId: string) =>
+		const openDialog = (kind: 'settings' | 'icon' | 'duplicate' | 'delete', instanceId: string) =>
 			$.evolve({
 				menu: null,
 				iconMenu: false,
@@ -377,22 +380,8 @@ export const QuickInstancesNoDeps = Html.component({
 								}),
 							),
 						)
-			case 'ClickedDuplicate': {
-				const name = nameOf(message.instanceId)
-				return $.evolve({ menu: null }).run(
-					DuplicateInstance.make({ instanceId: message.instanceId, name }).pipe(
-						Command.match({
-							onSuccess: () => Message.Duplicated({ name }),
-							onFailure: ({ reason }) => Message.Failed({ title: errorTitle, reason }),
-						}),
-					),
-				)
-			}
-			case 'Duplicated':
-				return inform(
-					$.reads.intl.formatMessage(actionMessages.duplicated, { name: message.name }),
-					'info',
-				)
+			case 'ClickedDuplicate':
+				return openDialog('duplicate', message.instanceId)
 			case 'ClickedCreateShortcut':
 				return $.evolve({ menu: null }).run(
 					CreateShortcut.make({
@@ -417,6 +406,7 @@ export const QuickInstancesNoDeps = Html.component({
 				return openDialog('delete', message.instanceId)
 			case 'ClosedIconEditor':
 			case 'ClosedSettings':
+			case 'ClosedDuplicate':
 			case 'CancelledDelete':
 				return closeDialog()
 			case 'ConfirmedDelete': {
@@ -480,6 +470,7 @@ export const QuickInstancesNoDeps = Html.component({
 							return ActionMenu(h, {
 								key: instance.id,
 								label: intl.formatMessage(messages.instanceActions),
+								align: 'start',
 								open: model.menu === instance.id,
 								onOpenChange: (open) => Message.ToggledMenu({ instanceId: instance.id, open }),
 								options: [
@@ -634,7 +625,11 @@ export const QuickInstancesNoDeps = Html.component({
 							'group flex w-full shrink-0 select-none items-center justify-center border-none bg-transparent py-2 outline-none',
 							canDrag && 'cursor-ns-resize touch-none',
 						)
-						.onMount(DragDivider({}).pipe(Mount.map((steps) => Message.Dragged({ steps }))))
+						.onMount(
+							DragDivider({ stepRem: ITEM_REM }).pipe(
+								Mount.map((steps) => Message.Dragged({ steps })),
+							),
+						)
 						.on('keydown', ({ key }) =>
 							key === 'ArrowUp'
 								? Message.Nudged({ by: -1 })
@@ -694,6 +689,13 @@ export const QuickInstancesNoDeps = Html.component({
 							Hide: () => Message.ClosedIconEditor(),
 						},
 					}),
+				about !== undefined &&
+					dialog?.kind === 'duplicate' &&
+					DuplicateInstanceModal(h, {
+						key: `duplicate:${dialog.run}`,
+						props: { open: dialog.open, instance: about },
+						onEmit: { Closed: () => Message.ClosedDuplicate() },
+					}),
 				ConfirmModal(h, {
 					key: 'delete-instance',
 					props: {
@@ -752,7 +754,6 @@ export const QuickInstances = QuickInstancesNoDeps.pipe(
 			RecentIcons.layer,
 			ChangeInstanceIcon.layer,
 			SaveEditedIcon.layer,
-			DuplicateInstance.layer,
 			CreateShortcut.layer,
 			RemoveInstance.layer,
 			GoHome.layer,

@@ -1,5 +1,6 @@
 import { AccessibleShare, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
 import { IconConfig } from '@amberite/contracts/engine'
+import { RecentWorld } from '@amberite/contracts/playing'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
@@ -23,17 +24,27 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	PickedGroupBy: { groupBy: LibraryGroupBy },
 	ChangedFilter: { filter: LibraryFilter, values: Schema.Array(Schema.String) },
 	ToggledGroup: { id: Schema.String },
-	MovedGroup: { from: Schema.Number, to: Schema.Number },
+	/** The groups that show, but Favorites, in their new order. */
+	MovedGroup: { shown: Schema.Array(Schema.String) },
 	ToggledMenu: { id: Schema.String, open: Schema.Boolean },
 	/** The menu inside the open one. */
 	ToggledSubmenu: { id: Schema.String, open: Schema.Boolean },
 	ToggledPick: { pick: LibraryPick, range: Schema.Boolean },
 	ClearedSelection: {},
+	HeldShift: { held: Schema.Boolean },
 	ClickedPlay: { instanceId: Schema.String },
+	/** Play on a world or server in Jump in. */
+	ClickedPlayWorld: { recent: RecentWorld },
+	HidFromHome: { recent: RecentWorld },
+	OpenedWorldFolder: { instanceId: Schema.String, world: Schema.String },
+	CopiedAddress: { address: Schema.String },
+	RefreshedJumpServers: {},
+	MeasuredJumpIn: { columns: Schema.Number },
+	ResizedJumpIn: { count: Schema.Number },
 	ClickedStop: { instanceId: Schema.String },
-	ClickedOpenFolder: { instanceId: Schema.String },
-	ClickedDuplicate: { instance: InstanceNamed },
-	Duplicated: { name: Schema.String },
+	UsedFolder: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
+	ClickedDuplicate: { instanceId: Schema.String },
+	ClosedDuplicate: {},
 	ClickedCreateShortcut: { instance: InstanceNamed },
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
 	ClickedIcon: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
@@ -76,7 +87,7 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ConfirmedDeleteGroup: {},
 	CancelledDeleteGroup: {},
 	ClickedInstall: { shares: Schema.Array(AccessibleShare) },
-	AcceptedInstall: { preview: ShareJoinPreview.success },
+	AcceptedInstall: { preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	SkippedInstall: {},
 	ClosedInstall: {},
 	StartedInstall: { shareId: Schema.String, instanceId: Schema.String },

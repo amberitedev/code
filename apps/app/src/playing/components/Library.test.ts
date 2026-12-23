@@ -6,9 +6,9 @@ import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contract
 import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/GroupedRows'
 import { GroupHeader, GroupHeaderEvents } from '@amberite/ui/components/base/GroupHeader'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -17,6 +17,7 @@ import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
+import { clientSettings } from '../../settings/fixtures.ts'
 import { InstallShare, JoinShare, JoinShareEvents } from '../../sharing/components/JoinShare.ts'
 import {
 	CreateInstanceGroup,
@@ -24,11 +25,13 @@ import {
 	PlayInstance,
 	SetGroupMemberships,
 	SetInstanceGroupOrder,
+	StopInstance,
 } from '../commands.ts'
 import { SaveLibraryView } from '../keptLibraryView.ts'
 import { defaultLibraryView, type LibraryView, UNGROUPED } from '../library.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
 import { instance, onCore, share } from '../testInstance.ts'
+import { MeasureJumpColumns } from './JumpIn.ts'
 import { LibraryEvents, LibraryNoDeps } from './Library.ts'
 
 const home: ListedCore = {
@@ -63,7 +66,7 @@ const openModal = (description: string, title?: string) =>
 			(node) =>
 				node.tag === undefined &&
 				node.props?.['open'] === true &&
-				(title === undefined || node.props['title'] === title),
+				(title === undefined || [node.props['title'], node.props['header']].includes(title)),
 		)
 	})
 
@@ -151,6 +154,7 @@ it.effect('moves a group of the user', () =>
 			.expect(HtmlLocator.role('button', { name: 'Move Farming' }))
 			.toExist()
 			.childEmit(SortableList, SortableListEvents.Reordered({ from: 1, to: 0 }))
+			.resolve(SaveLibraryView, Component.noop)
 			.expectExact(SetInstanceGroupOrder)
 			.resolve(SetInstanceGroupOrder, Component.noop),
 	),
@@ -283,8 +287,8 @@ const onCloud = { view: { ...defaultLibraryView, tab: 'cloud' as const } }
 
 const button = (name: string) => HtmlLocator.role('button', { name })
 
-/** The line on a card that says its share waits. */
-const pending = Locator.attr('title', 'Pending install')
+/** The spinner on a card that says its share waits. */
+const pending = HtmlLocator.role('img', { name: 'Pending install' })
 
 /** The circle that picks the card at `index`. */
 const circle = (index: number) =>
@@ -297,7 +301,9 @@ const previewOf = ({ id, name, loader, gameVersion }: AccessibleShare): JoinPrev
 	name,
 	loader,
 	gameVersion,
+	iconUrl: null,
 	modCount: 3,
+	externalFiles: [],
 	inviter: null,
 	managerId: null,
 	serverManagerName: null,
@@ -320,7 +326,7 @@ it.effect('marks every picked share as pending from the click on Install', () =>
 				.childEmit(
 					JoinShare,
 					'install:Skyblock',
-					JoinShareEvents.Accepted({ preview: previewOf(skyblock) }),
+					JoinShareEvents.Accepted({ preview: previewOf(skyblock), sandbox: false }),
 				)
 				.expectExact(InstallShare)
 				.resolve(InstallShare, 'local:1')
@@ -343,9 +349,60 @@ it.effect('asks before leaving a share it has not installed', () =>
 				.childEmit(Menu, 'menu:none::Skyblock', { _tag: 'Picked', value: 'give-up' })
 				.expect(openModal('the leave prompt', 'Leave shared instance'))
 				.toExist()
-				.childEmit(ConfirmModal, 'give-up-share', ConfirmModalEvents.Proceed())
+				.click(button('Leave shared instance'))
 				.expectExact(GiveUpShare)
 				.resolve(GiveUpShare, Component.noop),
 		onCloud,
+	),
+)
+
+const castle = (locked: boolean) => ({
+	instanceId: 'Survival',
+	iconUrl: null,
+	world: {
+		key: 'singleplayer:Castle',
+		name: 'Castle',
+		lastPlayed: DateTime.makeUnsafe(1),
+		icon: null,
+		displayStatus: 'normal' as const,
+		kind: {
+			_tag: 'Singleplayer' as const,
+			path: 'Castle',
+			gameMode: 'survival' as const,
+			hardcore: false,
+			locked,
+		},
+	},
+})
+
+const jumpIn = (
+	steps: (scene: HtmlScene.Steps<typeof LibraryNoDeps>) => void,
+	settings: Partial<typeof clientSettings> = {},
+) =>
+	scene((s) => steps(s.loaded('settings', { ...clientSettings, ...settings })), {
+		view: { ...defaultLibraryView, search: 'nothing' },
+	})
+
+it.effect('starts a world from Jump in, and stops the game it is open in', () =>
+	jumpIn((s) =>
+		listed(s, [instance('Survival')])
+			.loaded('recent', [castle(false)])
+			.loaded('gameVersions', [])
+			.expectMount(MeasureJumpColumns({}))
+			.click(button('Play'))
+			.expectExact(PlayInstance)
+			.resolve(PlayInstance, Component.noop)
+			.loaded('processes', [
+				{
+					processId: 'game',
+					instanceId: 'Survival',
+					instancePath: 'Survival',
+					instanceName: 'Survival',
+					startTime: DateTime.makeUnsafe(2),
+				},
+			])
+			.click(button('Stop'))
+			.expectExact(StopInstance)
+			.resolve(StopInstance, Component.noop),
 	),
 )

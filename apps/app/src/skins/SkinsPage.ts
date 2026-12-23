@@ -796,7 +796,7 @@ export const SkinsPageNoDeps = Html.component({
 												icon: SearchIcon,
 												autocomplete: 'off',
 												size: 'medium',
-												wrapperClass: 'w-full md:w-72',
+												wrapperClass: 'w-full md:w-72 !bg-transparent',
 												inputClass: 'text-sm!',
 												clearable: true,
 												clearLabel: t(commonMessages.clearButton),
@@ -812,7 +812,7 @@ export const SkinsPageNoDeps = Html.component({
 										drop.dragOver &&
 											h.div
 												.class(
-													'pointer-events-none absolute -inset-3 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand bg-surface-1/80',
+													'pointer-events-none absolute -inset-3 z-10 flex items-center justify-center rounded-[20px] border-2 border-dashed border-brand bg-surface-1/80',
 												)
 												.children(
 													h.div
@@ -830,7 +830,7 @@ export const SkinsPageNoDeps = Html.component({
 								h.div.class('sticky bottom-6 z-20 col-span-full').children(
 									h.div
 										.class(
-											'mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4',
+											'card-shadow mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-[20px] border border-solid border-surface-5 bg-surface-3 p-4',
 										)
 										.children(
 											h.div

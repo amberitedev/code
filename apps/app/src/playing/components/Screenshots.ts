@@ -1038,7 +1038,7 @@ const sectionList = (
 								count: state.selected.length,
 								content: h.div
 									.class(
-										'card-surface relative aspect-video w-full overflow-hidden rounded-xl border-surface-5 bg-surface-2 opacity-90 shadow-lg',
+										'relative border border-solid aspect-video w-full overflow-hidden rounded-xl border-surface-5 bg-surface-2 opacity-90 shadow-lg',
 									)
 									.children(
 										h.img.attrs({ src: first.url, alt: '' }).class('h-full w-full object-cover'),
@@ -1194,7 +1194,7 @@ const card = (
 			...(selecting ? { 'aria-pressed': selected ? 'true' : 'false' } : {}),
 		})
 		.class(
-			'card-surface group relative isolate aspect-video min-w-0 cursor-pointer overflow-hidden rounded-xl border-surface-5 bg-surface-2 p-0 text-left shadow-sm transition-[filter] hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand',
+			'group relative border border-solid isolate aspect-video min-w-0 cursor-pointer overflow-hidden rounded-xl border-surface-5 bg-surface-2 p-0 text-left shadow-sm transition-[filter] hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand',
 			selected && '!border-contrast brightness-110',
 			dragged && 'opacity-50',
 		)

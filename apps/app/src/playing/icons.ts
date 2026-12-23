@@ -1,5 +1,6 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { IconConfig } from '@amberite/contracts/engine'
+import { randomIcon } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { renderIcon } from '@amberite/ui/components/base/icon-editor-modal/render-icon'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -33,6 +34,39 @@ export class RecentIcons extends Query.Service<RecentIcons>()('playing/RecentIco
 	static readonly layer = this.toLayer(Effect.map(recentsStore, (store) => () => recentsIn(store)))
 }
 
+const saveIcon = Effect.fn('icons.saveIcon')(function* (
+	engine: Engine['Service'],
+	instanceId: string,
+	config: IconConfig,
+	symbolAsset: string,
+) {
+	const image = yield* Effect.tryPromise({
+		try: async () => new Uint8Array(await (await renderIcon(config, symbolAsset)).arrayBuffer()),
+		catch: () => new ActionFailed({ reason: 'Could not draw the icon.' }),
+	})
+	yield* engine
+		.SetEditedInstanceIcon({ instanceId, config, image })
+		.pipe(Effect.mapError((error) => new ActionFailed({ reason: error.message })))
+})
+
+/** Gives the instance a random icon, other than the one it has. */
+export class RandomizeInstanceIcon extends Command.Service<RandomizeInstanceIcon>()(
+	'playing/RandomizeInstanceIcon',
+	{
+		args: { instanceId: Schema.String, current: Schema.NullOr(IconConfig) },
+		error: ActionFailed,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(Engine, (engine) => ({ instanceId, current }) => {
+			const icon = randomIcon(current)
+			return icon === undefined
+				? Effect.void
+				: saveIcon(engine, instanceId, icon.config, icon.symbolAsset)
+		}),
+	)
+}
+
 /** Draws an icon made in the icon editor, makes it the instance's icon and keeps it in the recents. */
 export class SaveEditedIcon extends Command.Service<SaveEditedIcon>()('playing/SaveEditedIcon', {
 	args: { instanceId: Schema.String, config: IconConfig, symbolAsset: Schema.String },
@@ -45,14 +79,7 @@ export class SaveEditedIcon extends Command.Service<SaveEditedIcon>()('playing/S
 			const store = yield* recentsStore
 			return ({ instanceId, config, symbolAsset }) =>
 				Effect.gen(function* () {
-					const image = yield* Effect.tryPromise({
-						try: async () =>
-							new Uint8Array(await (await renderIcon(config, symbolAsset)).arrayBuffer()),
-						catch: () => new ActionFailed({ reason: 'Could not draw the icon.' }),
-					})
-					yield* engine
-						.SetEditedInstanceIcon({ instanceId, config, image })
-						.pipe(Effect.mapError((error) => new ActionFailed({ reason: error.message })))
+					yield* saveIcon(engine, instanceId, config, symbolAsset)
 					const recents = yield* recentsIn(store)
 					yield* store
 						.set(

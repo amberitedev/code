@@ -22,6 +22,8 @@ export const LibraryCard = <M, R = never>(
 			| { readonly label: string; readonly onClick: M | undefined }
 			| undefined
 		readonly action?: View.Content<M, R> | undefined
+		/** Where `action` sits on a card that is not compact. */
+		readonly actionClass?: string
 		readonly select?:
 			| {
 					readonly selected: boolean
@@ -31,6 +33,8 @@ export const LibraryCard = <M, R = never>(
 					readonly label: string
 					readonly cardLabel: string
 					readonly onToggle: (range: boolean) => M
+					/** Shift is held, and a click with it picks from this card on. */
+					readonly rangeStart: boolean
 			  }
 			| undefined
 		/** Dimmed and dead, such as while other cards are being picked. */
@@ -94,7 +98,7 @@ export const LibraryCard = <M, R = never>(
 						h.div
 							.class(
 								'absolute z-[2] flex items-center justify-center',
-								card.compact ? 'inset-0' : 'bottom-1.5 right-1.5',
+								card.compact ? 'inset-0' : (card.actionClass ?? 'bottom-2.5 right-2.5'),
 							)
 							.children(card.action),
 				),
@@ -120,6 +124,7 @@ export const LibraryCard = <M, R = never>(
 					trigger: h.button
 						.attrs({
 							type: 'button',
+							'data-pick': '',
 							tabindex: '-1',
 							'aria-label': select.label,
 							'aria-pressed': selected ? 'true' : 'false',
@@ -136,7 +141,8 @@ export const LibraryCard = <M, R = never>(
 									card.compact ? 'size-[20px]' : 'size-[24px]',
 									selected
 										? 'bg-contrast text-surface-4'
-										: 'border-2 border-solid border-primary bg-transparent opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100',
+										: 'border-2 border-solid border-primary bg-transparent opacity-0 group-hover/card:opacity-100 group-has-[:focus-visible]/card:opacity-100',
+									select.rangeStart && 'outline-offset-1 [outline:3px_solid_var(--color-purple)]',
 								)
 								.children(
 									selected &&

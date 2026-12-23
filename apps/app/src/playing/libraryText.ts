@@ -110,6 +110,7 @@ export const messages = defineMessages({
 		id: 'app.library.instance.deselect-with-name',
 		defaultMessage: 'Deselect {name}',
 	},
+	loading: { id: 'app.library.instance.loading', defaultMessage: 'Instance is loading...' },
 	installing: { id: 'app.library.instance.installing', defaultMessage: 'Installing...' },
 	pendingInstall: {
 		id: 'app.library.instance.pending-install',
@@ -124,8 +125,9 @@ export const messages = defineMessages({
 		id: 'app.library.instance.action.remove-from-favorites',
 		defaultMessage: 'Remove from favorites',
 	},
-	duplicate: { id: 'app.library.instance.action.duplicate', defaultMessage: 'Duplicate instance' },
-	duplicated: { id: 'app.instance.duplicated', defaultMessage: 'Copying {name}' },
+	duplicate: { id: 'app.library.instance.action.duplicate', defaultMessage: 'Duplicate' },
+	copyPath: { id: 'app.library.instance.action.copy-path', defaultMessage: 'Copy path' },
+	deleteAction: { id: 'app.library.instance.action.delete', defaultMessage: 'Delete' },
 	createShortcut: { id: 'app.instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
 	shortcutCreated: {
 		id: 'app.instance.action.shortcut-created',
@@ -185,6 +187,12 @@ export const messages = defineMessages({
 		id: 'app.library.share.leave',
 		defaultMessage: '{count, plural, one {Leave shared instance} other {Leave # shared instances}}',
 	},
+	leavingShare: {
+		id: 'app.library.share.leave.heading',
+		defaultMessage:
+			'{count, plural, one {Leaving shared instance} other {Leaving # shared instances}}',
+	},
+	stoppingSharing: { id: 'app.library.share.stop.heading', defaultMessage: 'Stopping sharing' },
 	leaveShareDescription: {
 		id: 'app.library.share.leave.description',
 		defaultMessage:
@@ -209,6 +217,10 @@ export const messages = defineMessages({
 	createInstance: {
 		id: 'app.welcome-screen.create-instance',
 		defaultMessage: 'Create an instance',
+	},
+	quickCreateHint: {
+		id: 'app.welcome-screen.quick-create-hint',
+		defaultMessage: 'Press <shortcut>N</shortcut> to quick create an instance',
 	},
 	importPrompt: {
 		id: 'app.welcome-screen.import-prompt',

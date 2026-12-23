@@ -169,11 +169,15 @@ export class StopInstance extends Command.Service<StopInstance>()('playing/StopI
 	)
 }
 
-/** Opens the instance's folder in the system's file manager, or copies its path. */
+/** Opens the instance's folder, or one of its worlds', in the system's file manager, or copies its path. */
 export class UseInstanceFolder extends Command.Service<UseInstanceFolder>()(
 	'playing/UseInstanceFolder',
 	{
-		args: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
+		args: {
+			instanceId: Schema.String,
+			use: Schema.Literals(['open', 'copy']),
+			world: Schema.optional(Schema.String),
+		},
 		error: ActionFailed,
 	},
 ) {
@@ -181,8 +185,9 @@ export class UseInstanceFolder extends Command.Service<UseInstanceFolder>()(
 		Effect.gen(function* () {
 			const desktop = yield* Desktop
 			const opener = yield* Opener.Opener
-			return ({ instanceId, use }) =>
+			return ({ instanceId, use, world }) =>
 				desktop.GetInstancePath({ instanceId }).pipe(
+					Effect.map((path) => (world === undefined ? path : `${path}/saves/${world}`)),
 					Effect.flatMap((path) =>
 						use === 'open'
 							? opener.openPath(path)
