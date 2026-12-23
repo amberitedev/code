@@ -1,6 +1,6 @@
-import { Backend } from '@amberite/client-runtime/backend'
 import { Engine } from '@amberite/client-runtime/engine'
-import { type ShareStorage, ShareStorage as ShareStorageSchema } from '@amberite/contracts/backend'
+import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
+import type { ShareStorage } from '@amberite/contracts/backend'
 import { SharedHistorySettings } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
@@ -74,24 +74,7 @@ const countedShares = (storage: ShareStorage) =>
 const droppedBy = (history: SharedHistorySettings, kept: number) =>
 	Object.values(history.entries).reduce((total, count) => total + Math.max(count - kept, 0), 0)
 
-const StorageTag = Query.Tag('settings/share-storage')
 const HistoryTag = Query.Tag('settings/shared-history')
-
-/** The account's shared storage: its allowance and the shares it owns. */
-class GetShareStorage extends Query.Service<GetShareStorage>()('settings/GetShareStorage', {
-	args: {},
-	success: ShareStorageSchema,
-	error: Schema.String,
-	tags: [StorageTag],
-	staleTime: '1 minute',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Backend,
-			(backend) => () => backend.GetShareStorage().pipe(Effect.mapError((error) => error.message)),
-		),
-	)
-}
 
 /** How many versions each share's history on this machine keeps, and how many each has. */
 class GetHistorySettings extends Query.Service<GetHistorySettings>()(
@@ -139,7 +122,7 @@ class SharedInstanceIds extends Query.StreamService<SharedInstanceIds>()(
 class ReloadStorage extends Command.Service<ReloadStorage>()('settings/ReloadStorage', {
 	args: {},
 	success: Schema.Void,
-	invalidates: () => [StorageTag],
+	invalidates: () => [AccountShareStorage],
 }) {
 	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
 }
@@ -148,7 +131,7 @@ export class SetHistoryKept extends Command.Service<SetHistoryKept>()('settings/
 	args: { kept: Schema.NullOr(Schema.Number) },
 	success: Schema.Void,
 	error: Schema.String,
-	invalidates: () => [HistoryTag, StorageTag],
+	invalidates: () => [HistoryTag, AccountShareStorage],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -198,7 +181,7 @@ export const SharingTabNoDeps = Html.component({
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
-		storage: { query: GetShareStorage, args: () => ({}) },
+		storage: { query: AccountShareStorage, args: () => ({}) },
 		history: { query: GetHistorySettings, args: () => ({}) },
 		instances: { query: SharedInstanceIds, args: () => ({}) },
 	},
@@ -405,7 +388,7 @@ export const SharingTabNoDeps = Html.component({
 export const SharingTab = SharingTabNoDeps.pipe(
 	Component.provide(
 		Layer.mergeAll(
-			GetShareStorage.layer,
+			AccountShareStorage.layer,
 			GetHistorySettings.layer,
 			SharedInstanceIds.layer,
 			ReloadStorage.layer,

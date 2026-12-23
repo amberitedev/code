@@ -48,6 +48,7 @@ import {
 	OpenedNewInstance,
 	ProvideNewInstance,
 } from './shell/new-instance.ts'
+import { ClosedSettings, OpenedSettings, ProvideSettings, Settings } from './shell/open-settings.ts'
 import { OpenedLinks } from './shell/opened-links.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
@@ -100,19 +101,15 @@ const ShellView = Html.component({
 	props: Schema.Struct({ route: AppRoute, windowControls: Schema.Boolean }),
 	model: Schema.Struct({
 		userId: Schema.NullOr(Schema.String),
-		settingsOpen: Schema.Boolean,
-		settingsTab: SettingsTab,
 		/** "Hide right sidebar": the sidebar starts closed, and the title bar can open it. */
 		hideSidebar: Schema.Boolean,
 		sidebarOpen: Schema.Boolean,
 	}),
 	message: ShellMessage,
-	reads: { intl: I18n, newInstance: NewInstance },
+	reads: { intl: I18n, newInstance: NewInstance, settings: Settings },
 }).make({
 	init: () => ({
 		userId: null,
-		settingsOpen: false,
-		settingsTab: 'appearance' as const,
 		hideSidebar: false,
 		sidebarOpen: true,
 	}),
@@ -122,8 +119,8 @@ const ShellView = Html.component({
 		OpenedNewInstance: ($, { tab }) => $.send(NewInstance, OpenedNewInstance({ tab })),
 		ClosedNewInstance: ($) => $.send(NewInstance, ClosedNewInstance()),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
-		OpenedSettings: ($, { tab }) => $.evolve({ settingsOpen: true, settingsTab: tab }),
-		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
+		OpenedSettings: ($, { tab }) => $.send(Settings, OpenedSettings({ tab })),
+		ClosedSettings: ($) => $.send(Settings, ClosedSettings()),
 		ChangedHideSidebar: ($, { hidden }) => $.evolve({ hideSidebar: hidden, sidebarOpen: !hidden }),
 		ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
 		FailedToSync: ($) =>
@@ -260,7 +257,7 @@ const ShellView = Html.component({
 			ShareInvites(h, {}),
 			windowControls && WindowControls(h, {}),
 			SettingsModal(h, {
-				props: { open: model.settingsOpen, tab: model.settingsTab },
+				props: h.reads.settings,
 				onEmit: {
 					Hide: () => ShellMessage.ClosedSettings(),
 					Selected: ({ tab }) => ShellMessage.OpenedSettings({ tab }),
@@ -429,16 +426,16 @@ export const App = Html.component({
 																	slots: {
 																		default: ProvideNewInstance(h, {
 																			view: () =>
-																				h.div.class('contents').children(
-																					Shell(h, {
-																						props: {
-																							route: model.route,
-																							windowControls,
-																						},
-																					}),
-																					OpenedLinks(h, {}),
-																					Warnings(h, {}),
-																				),
+																				ProvideSettings(h, {
+																					view: () =>
+																						h.div.class('contents').children(
+																							Shell(h, {
+																								props: { route: model.route, windowControls },
+																							}),
+																							OpenedLinks(h, {}),
+																							Warnings(h, {}),
+																						),
+																				}),
 																		}),
 																	},
 																}),
