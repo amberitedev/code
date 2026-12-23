@@ -8,7 +8,7 @@ import { ClientSettings } from '@amberite/client-runtime/queries/settings/Client
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { QUICK_INSTANCES_MAX } from '@amberite/contracts/settings'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
-import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { ActionMenu, OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -18,13 +18,10 @@ import { commonMessages } from '@amberite/ui/utils/common-messages'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
-import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
-import PaletteIcon from '@modrinth/assets/icons/palette.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
@@ -32,7 +29,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
@@ -52,6 +49,7 @@ import { byRecentlyPlayed, isInstalling, isPlaying } from '../instance.ts'
 import { messages as actionMessages } from '../libraryText.ts'
 import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { GoHome } from './InstanceFrame.ts'
+import { folderOption, iconOptions } from './instanceMenu.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
@@ -154,7 +152,8 @@ const Message = UiSchema.TaggedEnum({
 	ToggledMenu: { instanceId: Schema.String, open: Schema.Boolean },
 	ClickedPlay: { instanceId: Schema.String },
 	ClickedStop: { instanceId: Schema.String },
-	ClickedOpenFolder: { instanceId: Schema.String },
+	ClickedFolder: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
+	HeldShift: { held: Schema.Boolean },
 	ToggledIconMenu: { open: Schema.Boolean },
 	ClickedIcon: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
 	ClickedEditIcon: { instanceId: Schema.String },
@@ -219,6 +218,8 @@ const Model = Schema.Struct({
 	overdrag: Schema.Boolean,
 	menu: Schema.NullOr(Schema.String),
 	iconMenu: Schema.Boolean,
+	/** Shift is held while a menu is open. */
+	shift: Schema.Boolean,
 	/** The instance a dialog is about, and which one. It stays while the dialog closes. */
 	dialog: Schema.NullOr(
 		Schema.Struct({
@@ -263,6 +264,7 @@ export const QuickInstancesNoDeps = Html.component({
 		overdrag: false,
 		menu: null,
 		iconMenu: false,
+		shift: false,
 		dialog: null,
 		minecraftRequired: false,
 	}),
@@ -326,6 +328,7 @@ export const QuickInstancesNoDeps = Html.component({
 			case 'ToggledMenu':
 				return $.evolve({
 					iconMenu: false,
+					shift: false,
 					menu: message.open
 						? message.instanceId
 						: $.model.menu === message.instanceId
@@ -351,9 +354,11 @@ export const QuickInstancesNoDeps = Html.component({
 				return $.evolve({ menu: null }).run(
 					StopInstance.make({ instanceId: message.instanceId }).pipe(failed),
 				)
-			case 'ClickedOpenFolder':
+			case 'HeldShift':
+				return $.evolve({ shift: message.held })
+			case 'ClickedFolder':
 				return $.evolve({ menu: null }).run(
-					UseInstanceFolder.make({ instanceId: message.instanceId, use: 'open' }).pipe(failed),
+					UseInstanceFolder.make({ instanceId: message.instanceId, use: message.use }).pipe(failed),
 				)
 			case 'ToggledIconMenu':
 				return $.evolve({ iconMenu: message.open })
@@ -441,6 +446,17 @@ export const QuickInstancesNoDeps = Html.component({
 				return $.model
 		}
 	},
+	subscriptions: ({ model }) =>
+		model.menu === null
+			? []
+			: [
+					...(['keydown', 'keyup'] as const).map((event) =>
+						HtmlSubscription.onDocument(event, ({ key }) =>
+							key === 'Shift' ? Message.HeldShift({ held: event === 'keydown' }) : undefined,
+						),
+					),
+					HtmlSubscription.onWindow('blur', () => Message.HeldShift({ held: false })),
+				],
 	view: (h, model) => {
 		const intl = h.reads.intl
 		const recent = recentInstances(h.queries)
@@ -462,6 +478,7 @@ export const QuickInstancesNoDeps = Html.component({
 				h.div
 					.key('instances')
 					.class('flex shrink-0 flex-col items-center gap-1')
+					.onMount(OpenMenusOnShiftEnter({}))
 					.attr('aria-label', intl.formatMessage(messages.title))
 					.children(
 						recent.slice(0, shown).map((instance) => {
@@ -493,11 +510,10 @@ export const QuickInstancesNoDeps = Html.component({
 												}
 											: undefined,
 									{
-										id: 'folder',
-										label: intl.formatMessage(commonMessages.openFolderButton),
-										icon: FolderOpenIcon,
+										...folderOption(intl, model.shift, (use) =>
+											Message.ClickedFolder({ instanceId: instance.id, use }),
+										),
 										divided: playing || !instance.launchBlocked,
-										onPick: Message.ClickedOpenFolder({ instanceId: instance.id }),
 									},
 									{
 										id: 'edit-icon',
@@ -506,41 +522,11 @@ export const QuickInstancesNoDeps = Html.component({
 										submenu: {
 											open: model.iconMenu,
 											onOpenChange: (open: boolean) => Message.ToggledIconMenu({ open }),
-											options: [
-												{
-													id: 'pick',
-													label: intl.formatMessage(
-														instance.iconPath === null
-															? actionMessages.selectIcon
-															: actionMessages.replaceIcon,
-													),
-													icon: UploadIcon,
-													onPick: Message.ClickedIcon({ instanceId: instance.id, change: 'pick' }),
-												},
-												{
-													id: 'create',
-													label: intl.formatMessage(
-														instance.iconConfig === null
-															? actionMessages.createIcon
-															: actionMessages.editCreatedIcon,
-													),
-													icon: PaletteIcon,
-													onPick: Message.ClickedEditIcon({ instanceId: instance.id }),
-												},
-												...(instance.iconPath === null
-													? []
-													: [
-															{
-																id: 'remove',
-																label: intl.formatMessage(actionMessages.removeIcon),
-																icon: TrashIcon,
-																onPick: Message.ClickedIcon({
-																	instanceId: instance.id,
-																	change: 'remove',
-																}),
-															},
-														]),
-											],
+											options: iconOptions<typeof Message.Type>(intl, instance, {
+												onChange: (change) =>
+													Message.ClickedIcon({ instanceId: instance.id, change }),
+												onEdit: Message.ClickedEditIcon({ instanceId: instance.id }),
+											}),
 										},
 									},
 									{
@@ -575,7 +561,7 @@ export const QuickInstancesNoDeps = Html.component({
 									},
 								].filter((option) => option !== undefined),
 								view: (triggers) =>
-									triggers.context(h.div.class('flex')).children(
+									triggers.context(h.div.class('flex').attr('data-shift-enter-menu', '')).children(
 										NavButton(
 											h,
 											{

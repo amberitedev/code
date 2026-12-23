@@ -1,3 +1,5 @@
+import './JumpIn.css'
+
 import type { Instance } from '@amberite/contracts/engine'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
@@ -15,6 +17,7 @@ import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { formatDateTime } from '@amberite/ui/composables/format-date-time'
 import { formatRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { TransitionGroup } from '@amberite/ui/transition'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import BlocksIcon from '@modrinth/assets/icons/blocks.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
@@ -292,34 +295,48 @@ export const JumpIn = (
 			title: h.span
 				.class('mr-1 flex items-center gap-1 text-2xl font-semibold text-contrast')
 				.children(t(messages.title)),
-			body: h.div
-				.class('relative grid w-full grid-cols-[repeat(auto-fill,minmax(670px,1fr))] gap-3')
-				.onMount(
-					MeasureJumpColumns({}).pipe(
-						Mount.map((columns) => LibraryMessage.MeasuredJumpIn({ columns })),
-					),
-				)
-				.children(
-					items
-						.slice(0, range.shown)
-						.map((item) =>
-							item._tag === 'World'
-								? worldCard(h, state, item.instance, item.recent)
-								: instanceCard(h, state, item.instance),
+			body: TransitionGroup(h, {
+				key: 'cards',
+				props: { name: 'jump-in-item' },
+				view: (cards) =>
+					h.div
+						.class('relative grid w-full grid-cols-[repeat(auto-fill,minmax(670px,1fr))] gap-3')
+						.onMount(
+							MeasureJumpColumns({}).pipe(
+								Mount.map((columns) => LibraryMessage.MeasuredJumpIn({ columns })),
+							),
+						)
+						.children(
+							items.slice(0, range.shown).map((item) =>
+								cards.el(
+									h.div
+										.key(
+											item._tag === 'World'
+												? `${item.instance.id}:${item.recent.world.key}`
+												: item.instance.id,
+										)
+										.class('jump-in-item min-w-0')
+										.children(
+											item._tag === 'World'
+												? worldCard(h, state, item.instance, item.recent)
+												: instanceCard(h, state, item.instance),
+										),
+								),
+							),
+							range.max > range.min &&
+								JumpResize(h, {
+									key: 'resize',
+									props: {
+										label: t(messages.resize),
+										min: range.min,
+										max: range.max,
+										shown: range.shown,
+										columns: state.columns,
+									},
+									onEmit: { Resized: ({ count }) => LibraryMessage.ResizedJumpIn({ count }) },
+								}),
 						),
-					range.max > range.min &&
-						JumpResize(h, {
-							key: 'resize',
-							props: {
-								label: t(messages.resize),
-								min: range.min,
-								max: range.max,
-								shown: range.shown,
-								columns: state.columns,
-							},
-							onEmit: { Resized: ({ count }) => LibraryMessage.ResizedJumpIn({ count }) },
-						}),
-				),
+			}),
 		},
 	})
 }

@@ -52,7 +52,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Mount, Query, UiSchema, type View } from 'effect/ui'
+import { Command, Component, Query, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
@@ -68,6 +68,7 @@ import {
 	ScreenshotsView,
 	type SectionTitle,
 } from '../screenshots.ts'
+import { DropOutline } from './DropOutline.ts'
 
 const messages = defineMessages({
 	heading: { id: 'app.screenshots.heading', defaultMessage: 'Screenshots' },
@@ -360,9 +361,6 @@ export class ExportScreenshots extends Command.Service<ExportScreenshots>()(
 		}),
 	)
 }
-
-/** Opens a folded group once screenshots were held over it for a while. */
-const RestedOnGroup = Mount.make('ScreenshotsRestedOnGroup', {}, () => Effect.sleep('750 millis'))
 
 const Message = UiSchema.TaggedEnum({
 	ChangedSearch: { search: Schema.String },
@@ -1007,7 +1005,6 @@ const sectionList = (
 	state: ListState,
 ) => {
 	const { groupBy } = state.view
-	const [first] = state.selected
 	return GroupedRows(h, {
 		key: 'sections',
 		props: {
@@ -1032,22 +1029,29 @@ const sectionList = (
 							}),
 					}),
 				),
-				first !== undefined &&
-					state.selected.length > 1 &&
-					rows.preview(h.div.key('preview')).children(
-						h.div.class('w-64').children(
-							DragPreviewStack(h, {
-								count: state.selected.length,
-								content: h.div
+				rows.preview(h.div.key('preview')).children(
+					rows.held !== null &&
+						DragPreviewStack(h, {
+							held: rows.held,
+							count: rows.dragging.length,
+							rounded: 'rounded-xl',
+							draw: (id) =>
+								h.div
 									.class(
 										'relative border border-solid aspect-video w-full overflow-hidden rounded-xl border-surface-5 bg-surface-2 opacity-90 shadow-lg',
 									)
 									.children(
-										h.img.attrs({ src: first.url, alt: '' }).class('h-full w-full object-cover'),
+										h.img
+											.attrs({
+												src: sections
+													.flatMap(({ screenshots }) => screenshots)
+													.find((shot) => shot.id === id)?.url,
+												alt: '',
+											})
+											.class('h-full w-full object-cover'),
 									),
-							}),
-						),
-					),
+						}),
+				),
 			),
 	})
 }
@@ -1075,15 +1079,11 @@ const sectionView = (
 	return target(h.div.key(key))
 		.class('relative select-none pb-3')
 		.children(
-			takes &&
-				(collapsed
-					? h.div
-							.key('takes-folded')
-							.onMount(RestedOnGroup({}).pipe(Mount.map(() => Message.ToggledSection({ key }))))
-					: h.div.key('takes')
-				).class(
-					'pointer-events-none absolute -inset-2 inset-y-0 z-20 rounded-xl border-2 border-dashed border-contrast opacity-40',
-				),
+			DropOutline(h, {
+				key: `takes:${key}`,
+				shown: takes,
+				rested: collapsed ? Message.ToggledSection({ key }) : undefined,
+			}),
 			headed &&
 				h.div
 					.class('flex h-10 items-center border-0 border-b border-solid border-surface-5')
@@ -1106,6 +1106,7 @@ const sectionView = (
 								Toggled: () => Message.ToggledSection({ key }),
 								Renamed: ({ name }) =>
 									group === null ? undefined : Message.RenamedGroup({ id: group.id, name }),
+								RefusedName: () => undefined,
 								Renaming: ({ renaming }) =>
 									group === null ? undefined : Message.ChangedRenaming({ id: group.id, renaming }),
 								MovedUp: () => undefined,

@@ -24,6 +24,7 @@ import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import ArrowRightToLineIcon from '@modrinth/assets/icons/arrow-right-to-line.svg?view'
 import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import ShieldCheckIcon from '@modrinth/assets/icons/shield-check.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import { SecureRandom } from 'effect/crypto'
@@ -36,6 +37,7 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
+import { ManagedContentModal } from '../../content/components/ManagedContentModal.ts'
 import { ActionFailed } from '../../playing/commands.ts'
 import { drawnIcon } from '../../playing/components/DrawnIcon.ts'
 import { enableSandbox, offersSandbox } from '../../playing/sandbox.ts'
@@ -59,6 +61,11 @@ const messages = defineMessages({
 			"This downloads the latest version you pushed. Changes on other installations that you haven't pushed won't be included.",
 	},
 	sharedInstance: { id: 'sharing.join.shared-instance', defaultMessage: 'Shared instance' },
+	viewContents: { id: 'app.modal.install-to-play.view-contents', defaultMessage: 'View contents' },
+	sharedInstanceContent: {
+		id: 'app.modal.install-to-play.shared-instance-content',
+		defaultMessage: 'Shared instance content',
+	},
 	unknownFiles: { id: 'sharing.join.unknown-files', defaultMessage: 'Unknown files warning' },
 	unknownFilesDescription: {
 		id: 'sharing.join.unknown-files-description',
@@ -102,6 +109,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedInstall: { sandbox: Schema.Boolean },
 	ClickedInstallAnyway: {},
 	ClickedSkip: {},
+	ViewedContents: { open: Schema.Boolean },
 	Hid: {},
 })
 
@@ -189,7 +197,11 @@ export const JoinShareNoDeps = Html.component({
 		/** Which of how many shares this is, for a parent that asks about several in turn. */
 		review: Schema.optional(Schema.Struct({ current: Schema.Number, total: Schema.Number })),
 	}),
-	model: Schema.Struct({ installAnyway: Schema.Boolean, closing: Schema.Boolean }),
+	model: Schema.Struct({
+		installAnyway: Schema.Boolean,
+		viewing: Schema.Boolean,
+		closing: Schema.Boolean,
+	}),
 	message: Message,
 	events: JoinShareEvents,
 	reads: { intl: I18n },
@@ -198,7 +210,7 @@ export const JoinShareNoDeps = Html.component({
 		sandbox: { query: SandboxOffered, args: () => ({}) },
 	},
 }).make({
-	init: () => ({ installAnyway: false, closing: false }),
+	init: () => ({ installAnyway: false, viewing: false, closing: false }),
 	update: {
 		ClickedInstall: ($, { sandbox }) => {
 			const preview = $.queries.preview
@@ -210,6 +222,7 @@ export const JoinShareNoDeps = Html.component({
 				: accepted
 		},
 		ClickedSkip: ($) => $.emit(JoinShareEvents.Skipped()),
+		ViewedContents: ($, { open }) => $.evolve({ viewing: open }),
 		ClickedInstallAnyway: ($) => $.evolve({ installAnyway: true }),
 		Hid: ($) => {
 			const error = AsyncResult.error($.queries.preview)
@@ -266,7 +279,12 @@ export const JoinShareNoDeps = Html.component({
 								}),
 				),
 				h.div.class('flex flex-col gap-2.5').children(
-					h.span.class('font-semibold text-contrast').children(t(messages.sharedInstance)),
+					h.div.class('flex items-center justify-between').children(
+						h.span.class('font-semibold text-contrast').children(t(messages.sharedInstance)),
+						Button(h, { type: 'quiet' })
+							.on('click', Message.ViewedContents({ open: true }))
+							.children(EyeIcon(h).attr('aria-hidden', 'true'), t(messages.viewContents)),
+					),
 					h.div.class('flex items-center gap-3 rounded-2xl bg-surface-2 p-3').children(
 						icon === undefined
 							? Avatar(h, {
@@ -307,6 +325,7 @@ export const JoinShareNoDeps = Html.component({
 						content: Table(h, {
 							columns: [{ key: 'name', label: t(messages.unrecognizedFiles), cellClass: '!h-12' }],
 							data: preview.externalFiles
+								.map(({ fileName }) => fileName)
 								.toSorted((left, right) => left.localeCompare(right))
 								.map((name, index) => ({ id: `${index}-${name}`, name })),
 							virtualized: true,
@@ -379,16 +398,36 @@ export const JoinShareNoDeps = Html.component({
 						)
 					: install(value),
 		})
-		return NewModal(h, {
-			props: {
-				open: !model.closing,
-				header: many ? t(messages.headerOfMany, review) : t(messages.header),
-				maxWidth: '544px',
-				width: '544px',
-			},
-			onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
-			slots: { body },
-		})
+		const shown = AsyncResult.isSuccess(h.queries.preview) ? h.queries.preview.value : undefined
+		return h.div.class('contents').children(
+			NewModal(h, {
+				key: 'install',
+				props: {
+					open: !model.closing,
+					header: many ? t(messages.headerOfMany, review) : t(messages.header),
+					maxWidth: '544px',
+					width: '544px',
+				},
+				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
+				slots: { body },
+			}),
+			shown !== undefined &&
+				ManagedContentModal(h, {
+					key: 'contents',
+					props: {
+						open: model.viewing && !model.closing,
+						source: {
+							_tag: 'Share',
+							versionIds: shown.contentVersionIds,
+							externalFiles: shown.externalFiles,
+						},
+						title: t(messages.sharedInstanceContent),
+						sourceName: shown.name,
+						sourceIconUrl: shown.instanceIconUrl ?? shown.iconUrl,
+					},
+					onEmit: { Closed: () => Message.ViewedContents({ open: false }) },
+				}),
+		)
 	},
 })
 

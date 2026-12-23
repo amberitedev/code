@@ -39,7 +39,10 @@ const messages = defineMessages({
 		id: 'instances.updater-modal.incompatibility-warning-header',
 		defaultMessage: 'Choose version',
 	},
-	search: { id: 'instances.updater-modal.search-placeholder', defaultMessage: 'Search version...' },
+	search: {
+		id: 'project.versions.search-placeholder',
+		defaultMessage: 'Search {count, number} versions...',
+	},
 	none: { id: 'instances.updater-modal.no-versions', defaultMessage: 'No versions found' },
 	loading: {
 		id: 'instances.updater-modal.loading-versions',
@@ -358,7 +361,7 @@ export const ChooseVersionModal = Html.component({
 											value: search,
 											icon: SearchIcon,
 											wrapperClass: 'w-full',
-											placeholder: intl.formatMessage(messages.search),
+											placeholder: intl.formatMessage(messages.search, { count: versions.length }),
 											onInput: (value) => Message.Searched({ search: String(value ?? '') }),
 										}),
 									),
