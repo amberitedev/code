@@ -264,11 +264,11 @@ impl Server {
     }
 
     pub fn is_running(&mut self) -> bool {
-        // On Unix an ended child stays listed until its parent asks.
-        if let Some(child) = &mut self.child {
-            let _ = child.try_wait();
+        // Only its parent knows the exact moment. While it ends, a Mac no longer lists it.
+        match self.child.as_mut().map(Child::try_wait) {
+            Some(Ok(status)) => status.is_none(),
+            _ => self.process.is_running(),
         }
-        self.process.is_running()
     }
 
     /// `None` while the server runs, and when an earlier program started it: then nobody can know.
