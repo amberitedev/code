@@ -1,11 +1,12 @@
-use crate::accounts::self_hosted::client;
+use crate::accounts::self_hosted::{client, set_sessions};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use engine::Sessions;
 use engine::self_hosted::accounts::api;
+use engine::sharing::backend::BackendCallError;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 
-rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
+rsfx::import!({ BackendError, BackendRpcs } from "@amberite/contracts/backend");
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ModrinthCredentials {
@@ -20,43 +21,47 @@ impl ModrinthCredentials {
         db: &SqliteClient,
         sessions: &Sessions,
     ) -> engine::Result<Option<Self>> {
-        let creds = Self::get_active(db.pool()).await?;
-
-        if let Some(mut creds) = creds {
-            if creds.expires < Utc::now() {
-                let refreshed = match api(sessions) {
-                    Some(api) => match client(api, &creds.session) {
-                        Ok(backend) => backend
-                            .call(backend_rpcs::RefreshSession)
-                            .await
-                            .ok()
-                            .map(|answer| answer.session),
-                        Err(_) => None,
-                    },
-                    None => None,
-                };
-
-                if let Some(session) = refreshed {
-                    creds.session = session;
-                    creds.expires = Utc::now() + Duration::weeks(2);
-                    creds.upsert(db).await?;
-                    crate::accounts::self_hosted::set_sessions(
-                        sessions,
-                        Some(&creds),
-                    );
-
-                    Ok(Some(creds))
-                } else {
-                    Self::remove(&creds.user_id, db).await?;
-                    crate::accounts::self_hosted::set_sessions(sessions, None);
-
-                    Ok(None)
-                }
-            } else {
-                Ok(Some(creds))
+        match Self::get_active(db.pool()).await? {
+            Some(account) if account.expires < Utc::now() => {
+                account.renew(db, sessions).await
             }
-        } else {
-            Ok(None)
+            account => Ok(account),
+        }
+    }
+
+    /// Trades the session for a new one. When the backend says it ended, the account leaves this
+    /// computer and this is `None`. When the backend cannot answer, the account stays as it is.
+    pub async fn renew(
+        mut self,
+        db: &SqliteClient,
+        sessions: &Sessions,
+    ) -> engine::Result<Option<Self>> {
+        let Some(api) = api(sessions) else {
+            return Ok(Some(self));
+        };
+        let renewed = client(api, &self.session)?
+            .call(backend_rpcs::RefreshSession)
+            .await;
+        match renewed {
+            Ok(answer) => {
+                self.session = answer.session;
+                self.expires = Utc::now() + Duration::weeks(2);
+                self.upsert(db).await?;
+                set_sessions(sessions, Some(&self));
+                Ok(Some(self))
+            }
+            Err(BackendCallError::Refused(
+                BackendError::InvalidCredentials(_),
+            )) => {
+                Self::remove(&self.user_id, db).await?;
+                let active = Self::get_active(db.pool()).await?;
+                set_sessions(sessions, active.as_ref());
+                Ok(None)
+            }
+            Err(error) => {
+                tracing::warn!("Could not renew the session: {error}");
+                Ok(Some(self))
+            }
         }
     }
 
@@ -171,4 +176,63 @@ impl ModrinthCredentials {
 fn changed(db: &SqliteClient) {
     db.reactivity()
         .invalidate([crate::accounts::keys::ACCOUNTS]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backend_rpcs::RefreshSession;
+    use engine::sharing::backend::fake::FakeBackend;
+
+    rsfx::import!({ InvalidCredentials } from "@amberite/contracts/backend");
+    rsfx::rpc::rpc_group!(struct Refresh { RefreshSession });
+
+    #[tokio::test]
+    async fn only_a_session_the_backend_ended_signs_the_account_out() {
+        engine::install_crypto_provider();
+        let fake = FakeBackend::default();
+        fake.fail::<RefreshSession>(BackendError::InvalidCredentials(
+            InvalidCredentials {
+                message: "ended".into(),
+            },
+        ));
+        let server = fake
+            .server::<Refresh>()
+            .handle(fake.handler::<RefreshSession>())
+            .build()
+            .unwrap();
+        let ended = FakeBackend::serve(server).await;
+
+        for (backend, stays) in
+            [("http://127.0.0.1:1/", true), (ended.as_str(), false)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let desktop = crate::data_dir::tests::open(
+                dir.path(),
+                Some(engine::AccountEndpoints::new(backend).unwrap()),
+            )
+            .await
+            .unwrap();
+            let account = ModrinthCredentials {
+                session: "session".into(),
+                expires: Utc::now() - Duration::days(1),
+                user_id: "user".into(),
+                active: true,
+            };
+            account.upsert(desktop.pool()).await.unwrap();
+            set_sessions(&desktop.sessions, Some(&account));
+
+            let kept = ModrinthCredentials::get_and_refresh(
+                desktop.pool(),
+                &desktop.sessions,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(kept.is_some(), stays, "{backend}");
+            assert_eq!(desktop.sessions.backend().is_some(), stays);
+            let saved = ModrinthCredentials::get_active(desktop.db()).await;
+            assert_eq!(saved.unwrap().is_some(), stays);
+        }
+    }
 }

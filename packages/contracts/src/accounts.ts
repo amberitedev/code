@@ -136,8 +136,8 @@ export const AccountRpcs = RpcGroup.make(
 	Rpc.make('WatchMinecraftAccounts', { success: Schema.Array(MinecraftAccount), stream: true }),
 	/**
 	 * Opens Microsoft's sign-in window and adds the account it signs in to, which becomes the
-	 * active one. Closing the window cancels. When no Amberite account is signed in, it signs in to
-	 * the Minecraft account's too, if it can.
+	 * active one. Closing the window cancels. When this computer has no Amberite account saved, it
+	 * signs in to the Minecraft account's too, if it can.
 	 */
 	Rpc.make('SignInToMinecraft', {
 		success: MinecraftSignIn,
