@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema'
 import { Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { FilesPlace } from '../files/FileList.ts'
 import { ServerManage, ServerTab } from '../servers/components/ServerManage.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 
@@ -14,6 +15,7 @@ export const ServerPage = Html.component({
 	props: Schema.Struct({
 		id: Schema.String,
 		tab: ServerTab,
+		files: FilesPlace,
 		projectType: Schema.optional(Schema.String),
 	}),
 	model: Schema.Null,
@@ -45,6 +47,7 @@ export const ServerPage = Html.component({
 									...(h.props.projectType === undefined
 										? {}
 										: { projectType: h.props.projectType }),
+									files: h.props.files,
 								},
 							}),
 					}),

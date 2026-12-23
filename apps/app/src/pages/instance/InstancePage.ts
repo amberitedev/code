@@ -74,7 +74,12 @@ export const InstancePage = <M>(
 				'files',
 				FileList(h, {
 					key: `files:${id}`,
-					props: { where: { _tag: 'Local' }, instanceId: id, showRefreshButton: true },
+					props: {
+						where: { _tag: 'Local' },
+						instanceId: id,
+						showRefreshButton: true,
+						...route.search,
+					},
 				}),
 			)
 		case 'InstanceShare':

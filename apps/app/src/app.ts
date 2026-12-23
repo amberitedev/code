@@ -35,6 +35,7 @@ import { ServersPage } from './pages/servers.ts'
 import { ShareInvitePage } from './pages/share-invite.ts'
 import { NewInstanceModal } from './playing/components/NewInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from './content/components/ModpackAlreadyInstalledModal.ts'
+import type { FilesPlace } from './files/FileList.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
 import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
@@ -255,8 +256,9 @@ const ShellView = Html.component({
 				ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
 				ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
 				ServerManageContent: ({ params }) => server(h, params.id, 'content'),
-				ServerManageContentFilter: ({ params }) => server(h, params.id, 'content', params.type),
-				ServerManageFiles: ({ params }) => server(h, params.id, 'files'),
+				ServerManageContentFilter: ({ params }) =>
+					server(h, params.id, 'content', { projectType: params.type }),
+				ServerManageFiles: ({ params, search }) => server(h, params.id, 'files', { files: search }),
 				ServerManageBackups: ({ params }) => server(h, params.id, 'backups'),
 				ServerManageAccess: ({ params }) => server(h, params.id, 'access'),
 				ServerManageHistory: ({ params }) => server(h, params.id, 'history'),
@@ -398,11 +400,12 @@ const Shell = Component.provide(ShellView, {
 })
 
 /** A server's page, keyed by the server so switching tabs keeps its state. */
-const server = <M>(h: Html.H<M>, id: string, tab: ServerTab, projectType?: string) =>
-	ServerPage(h, {
-		key: `server/${id}`,
-		props: { id, tab, ...(projectType === undefined ? {} : { projectType }) },
-	})
+const server = <M>(
+	h: Html.H<M>,
+	id: string,
+	tab: ServerTab,
+	at: { readonly files?: FilesPlace; readonly projectType?: string } = {},
+) => ServerPage(h, { key: `server/${id}`, props: { files: {}, ...at, id, tab } })
 
 // One page per project and target, so switching its tabs keeps what it loaded.
 const projectPage = <M>(

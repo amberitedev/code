@@ -12,9 +12,15 @@ import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import {
+	FloatingActionBar,
+	FloatingActionBarButton,
+	FloatingActionBarDivider,
+} from '@amberite/ui/components/base/FloatingActionBar'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -33,38 +39,35 @@ import PackageOpenIcon from '@modrinth/assets/icons/package-open.svg?view'
 import PaintbrushIcon from '@modrinth/assets/icons/paintbrush.svg?view'
 import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import BoxIcon from '@modrinth/assets/icons/box.svg?view'
-import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
 import ChevronUpIcon from '@modrinth/assets/icons/chevron-up.svg?view'
-import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
-import FileIcon from '@modrinth/assets/icons/file.svg?view'
 import FolderArchiveIcon from '@modrinth/assets/icons/folder-archive.svg?view'
 import FolderIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import HomeIcon from '@modrinth/assets/icons/home.svg?view'
-import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
-import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
+import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
+import MoreHorizontalIcon from '@modrinth/assets/icons/more-horizontal.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Mount, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, Query, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
 import { Opener } from '@rsfx/platform-tauri'
 
-import './FileList.css'
-
-import { MenuItem } from '../content/components/ContentRow.ts'
+import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
 import { LoadFailed } from '../content/components/LoadFailed.ts'
 import { upload } from '../content/upload.ts'
+import { AppRoute } from '../routes.ts'
+import { FileToolbar } from './FileToolbar.ts'
 import {
 	FileSortField,
 	FileSortState,
@@ -74,13 +77,6 @@ import {
 } from './sorting.ts'
 
 const messages = defineMessages({
-	home: { id: 'files.navbar.home', defaultMessage: 'Home' },
-	backToHome: { id: 'files.navbar.back-to-home', defaultMessage: 'Back to home' },
-	searchFiles: { id: 'files.navbar.search-files', defaultMessage: 'Search files' },
-	createNew: { id: 'files.navbar.create-new', defaultMessage: 'Create new...' },
-	newFile: { id: 'files.navbar.new-file', defaultMessage: 'New file' },
-	newFolder: { id: 'files.navbar.new-folder', defaultMessage: 'New folder' },
-	uploadFile: { id: 'files.navbar.upload-file', defaultMessage: 'Upload file' },
 	name: { id: 'files.table-header.name', defaultMessage: 'Name' },
 	size: { id: 'files.table-header.size', defaultMessage: 'Size' },
 	created: { id: 'files.table-header.created', defaultMessage: 'Created' },
@@ -115,13 +111,26 @@ const messages = defineMessages({
 		defaultMessage: 'There are no files or folders.',
 	},
 	errorTitle: { id: 'files.layout.error-title', defaultMessage: 'Unable to load files' },
+	errorMessage: { id: 'files.layout.error-message', defaultMessage: 'The folder may not exist.' },
+	tryAgain: { id: 'files.error.try-again', defaultMessage: 'Try again' },
+	goToHome: { id: 'files.error.go-to-home', defaultMessage: 'Go to home folder' },
+	managedContent: {
+		id: 'instance.files.managed-content-read-only',
+		defaultMessage: 'Manage your installed content via the Content tab',
+	},
+	unsavedHeader: { id: 'files.unsaved-changes-modal.header', defaultMessage: 'Unsaved changes' },
+	unsavedBody: {
+		id: 'files.unsaved-changes-modal.body',
+		defaultMessage:
+			'You have unsaved changes that will be lost if you leave. Would you like to save before leaving?',
+	},
+	discard: { id: 'files.unsaved-changes-modal.discard', defaultMessage: 'Discard' },
 	saved: { id: 'files.editor.file-saved-title', defaultMessage: 'File saved' },
 	openFailed: { id: 'files.editor.failed-to-open-title', defaultMessage: 'Failed to open file' },
 	failed: { id: 'files.layout.action-failed', defaultMessage: 'Could not change the files' },
 	unsaved: { id: 'files.layout.unsaved-changes', defaultMessage: 'You have unsaved changes.' },
 	file: { id: 'files.type.file', defaultMessage: 'file' },
 	folder: { id: 'files.type.folder', defaultMessage: 'folder' },
-	selectedCount: { id: 'files.layout.selected-count', defaultMessage: '{count} selected' },
 	selectItem: { id: 'files.row.select', defaultMessage: 'Select {name}' },
 	createZip: { id: 'files.layout.create-zip', defaultMessage: 'Create ZIP' },
 	zipName: { id: 'files.create-zip-modal.name-label', defaultMessage: 'Archive name' },
@@ -188,13 +197,19 @@ const Dialog = Schema.TaggedUnion({
 })
 type Dialog = typeof Dialog.Type
 
+/** The open file as edited here. */
 const Editing = Schema.Struct({
 	path: Schema.String,
-	name: Schema.String,
 	text: Schema.String,
 	/** What the file held when it was last read or saved. */
 	original: Schema.String,
-	readOnly: Schema.Boolean,
+})
+
+/** A move away from a file with unsaved changes, held until the user says what happens to them. */
+const Leaving = Schema.Struct({
+	attempt: Router.Attempt,
+	/** The user chose to save, so the move goes on once the file is written. */
+	saving: Schema.Boolean,
 })
 
 /** A row held down: it drags once the pointer has moved a few pixels, and `target` is the folder row under it. */
@@ -219,6 +234,14 @@ const folderAt = (x: number, y: number) => {
 
 const Message = UiSchema.TaggedEnum({
 	Opened: { path: Schema.String },
+	/** The URL names another folder or file, such as after Back. */
+	Arrived: { path: Schema.String, editing: Schema.NullOr(Schema.String) },
+	ToggledMenu: { id: Schema.String, open: Schema.Boolean },
+	StuckHeader: { stuck: Schema.Boolean },
+	TriedToLeave: { attempt: Router.Attempt },
+	CanceledLeave: {},
+	DiscardedChanges: {},
+	SavedBeforeLeaving: {},
 	Searched: { search: Schema.String },
 	Sorted: { field: FileSortField },
 	OpenedDialog: { dialog: Dialog },
@@ -239,17 +262,12 @@ const Message = UiSchema.TaggedEnum({
 	SelectedRow: { path: Schema.String, selected: Schema.Boolean },
 	SelectedAll: { paths: Schema.Array(Schema.String) },
 	ClearedSelection: {},
-	Read: {
-		path: Schema.String,
-		name: Schema.String,
-		text: Schema.String,
-		readOnly: Schema.Boolean,
-	},
+	Read: { path: Schema.String, text: Schema.String },
 	Saved: { path: Schema.String, text: Schema.String },
 	Extracted: { name: Schema.String },
 	Edited: { text: Schema.String },
 	ClickedSave: {},
-	ClosedEditor: {},
+	ClickedReset: {},
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	Done: { action: Schema.String },
 	Copied: { title: Schema.String },
@@ -263,11 +281,44 @@ const Message = UiSchema.TaggedEnum({
 
 const At = { where: Where, instanceId: Schema.String }
 
+/** The open folder and file, as the URL names them. */
+export const FilesPlace = Schema.Struct({
+	path: Schema.optional(Schema.String),
+	editing: Schema.optional(Schema.String),
+})
+export type FilesPlace = typeof FilesPlace.Type
+
 /** `name` inside `folder`, the instance's own folder when `""`. */
 const join = (folder: string, name: string) =>
 	[folder, name.replace(/^[\\/]+/, '')].filter((part) => part !== '').join('/')
 
+const nameOf = (path: string) => path.split('/').at(-1) ?? path
+
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/')
+
+/** The route of a folder, or of a file open in it, so Back and a reload come to the same place. */
+const routeTo = (
+	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
+	path: string,
+	editing?: string,
+): typeof AppRoute.Type => ({
+	_tag: where._tag === 'Local' ? 'InstanceFiles' : 'ServerManageFiles',
+	params: { id: instanceId },
+	search: {
+		...(path === '' ? {} : { path }),
+		...(editing === undefined ? {} : { editing }),
+	},
+})
+
+const open = (...to: Parameters<typeof routeTo>) =>
+	Router.push(AppRoute, routeTo(...to)).pipe(Command.asNoop)
+
+/**
+ * Whether the Content tab owns the folder, so nothing can be added to it here. A listing says this
+ * of its entries, not of itself. A server's files are all its own.
+ */
+const isContentFolder = (where: Where, path: string) =>
+	where._tag === 'Local' && path.split('/')[0]?.toLowerCase() === 'mods'
 
 /** A name an archive can take in the open folder: one file name, no path. */
 const zipName = (name: string) => name.trim() !== '' && !/[\\/]/.test(name) && name !== '..'
@@ -418,6 +469,14 @@ export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFil
 	)
 }
 
+const isUnsaved = (editing: typeof Editing.Type | null) =>
+	editing !== null && editing.text !== editing.original
+
+const write = (
+	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
+	{ path, text }: typeof Editing.Type,
+) => ChangeFiles.make({ where, instanceId, action: { _tag: 'Write', path, text } })
+
 const extract = (
 	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
 	item: InstanceFileItem,
@@ -463,18 +522,18 @@ const opensAsText = (name: string) => !name.includes('.') || isEditableFile(getF
 
 /** Reads a file as text, for the editor. */
 export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTextFile', {
-	args: { ...At, path: Schema.String, name: Schema.String, readOnly: Schema.Boolean },
+	args: { ...At, path: Schema.String },
 	success: Message,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			engines,
 			(context) =>
-				({ where, instanceId, path, name, readOnly }) =>
+				({ where, instanceId, path }) =>
 					onEngine(where, (engine) => readAll(engine, instanceId, path)).pipe(
 						Effect.flatMap((blob) => Effect.promise(() => blob.text())),
 						Effect.match({
-							onSuccess: (text) => Message.Read({ path, name, text, readOnly }),
+							onSuccess: (text) => Message.Read({ path, text }),
 							onFailure: (error) => Message.Failed({ title: 'open', reason: error.message }),
 						}),
 						Effect.provideContext(context),
@@ -513,6 +572,27 @@ export class DownloadFile extends Command.Service<DownloadFile>()('files/Downloa
 	)
 }
 
+/** The name of an instance's own folder on this computer. A Core tells no paths of its machine. */
+class RootFolder extends Query.Service<RootFolder>()('files/RootFolder', {
+	args: At,
+	success: Schema.NullOr(Schema.String),
+	staleTime: 'Infinity',
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) =>
+				({ where, instanceId }) =>
+					where._tag === 'Core'
+						? Effect.succeed(null)
+						: desktop.GetInstancePath({ instanceId }).pipe(
+								Effect.map((path) => path.split(/[\\/]/).findLast((part) => part !== '') ?? null),
+								Effect.orElseSucceed(() => null),
+							),
+		),
+	)
+}
+
 const formatDate = (seconds: number) =>
 	new Intl.DateTimeFormat(undefined, {
 		year: '2-digit',
@@ -524,10 +604,13 @@ const formatDate = (seconds: number) =>
 
 // The old table's columns: size shows from 640px of table width, modified from 500px, created
 // from 900px.
-const NAME_CELL = 'flex min-w-0 flex-[2.5_1_0%] items-center gap-3'
+const NAME_CELL = 'flex min-w-0 flex-[2.5_1_0%] items-center gap-4'
 const SIZE_CELL = 'hidden min-w-[100px] flex-[0.5_1_0%] @[640px]:flex'
 const CREATED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[900px]:flex'
 const MODIFIED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[500px]:flex'
+const BODY = 'border-0 border-t border-solid border-surface-4 bg-surface-2'
+
+const ADD_MENU = 'add'
 
 /**
  * An instance's files, wherever the instance lives: a folder at a time, with creating, renaming,
@@ -535,14 +618,24 @@ const MODIFIED_CELL = 'hidden min-w-[160px] flex-[0.6_1_0%] @[900px]:ml-8 @[500p
  */
 export const FileList = Html.component({
 	name: 'FileList',
-	props: Schema.Struct({ ...At, showRefreshButton: Schema.optional(Schema.Boolean) }),
+	props: Schema.Struct({
+		...At,
+		...FilesPlace.fields,
+		showRefreshButton: Schema.optional(Schema.Boolean),
+	}),
 	model: Schema.Struct({
 		path: Schema.String,
 		search: Schema.String,
 		sort: FileSortState,
 		dialog: Dialog,
 		name: Schema.String,
+		/** The path of the open file, and what it holds once read. */
+		opened: Schema.NullOr(Schema.String),
 		editing: Schema.NullOr(Editing),
+		leaving: Schema.NullOr(Leaving),
+		/** The one open menu: a row's by its path, or the upload button's. */
+		menu: Schema.NullOr(Schema.String),
+		stuck: Schema.Boolean,
 		/** Paths of the open folder's items picked for the selection bar. */
 		selected: Schema.Array(Schema.String),
 		/** The Refresh button spins for a second after a click. */
@@ -562,23 +655,72 @@ export const FileList = Html.component({
 				path: model.path,
 			}),
 		},
+		root: {
+			query: RootFolder,
+			args: ({ props }) => ({ where: props.where, instanceId: props.instanceId }),
+		},
 	},
+	// The URL says what to open, and a file's text is too much to keep in the history.
+	restore: false,
 })
 	.make({
-		init: () => ({
-			path: '',
-			search: '',
-			sort: initialFileSortState,
-			dialog: { _tag: 'None' },
-			name: '',
-			editing: null,
-			selected: [],
-			refreshing: false,
-			drag: null,
-			dragged: false,
-		}),
+		init: ($) => {
+			const { where, instanceId, path = '', editing } = $.props
+			const start = $.set({
+				path,
+				search: '',
+				sort: initialFileSortState,
+				dialog: { _tag: 'None' },
+				name: '',
+				opened: editing ?? null,
+				editing: null,
+				leaving: null,
+				menu: null,
+				stuck: false,
+				selected: [],
+				refreshing: false,
+				drag: null,
+				dragged: false,
+			})
+			return editing === undefined
+				? start
+				: start.run(ReadTextFile.make({ where, instanceId, path: editing }))
+		},
 		update: {
-			Opened: ($, { path }) => $.evolve({ path, search: '', editing: null, selected: [] }),
+			Opened: ($, { path }) =>
+				path === $.model.path && $.model.opened === null ? $.model : $.run(open($.props, path)),
+			Arrived: ($, { path, editing }) => {
+				const { where, instanceId } = $.props
+				const elsewhere = path !== $.model.path
+				const next = $.evolve({
+					path,
+					opened: editing,
+					editing: null,
+					leaving: null,
+					menu: null,
+					...(elsewhere ? { search: '', sort: initialFileSortState, selected: [] } : {}),
+				})
+				return editing === null
+					? next
+					: next.run(ReadTextFile.make({ where, instanceId, path: editing }))
+			},
+			ToggledMenu: ($, { id, open }) =>
+				open ? $.evolve({ menu: id }) : $.model.menu === id ? $.evolve({ menu: null }) : $.model,
+			StuckHeader: ($, { stuck }) => $.evolve({ stuck }),
+			TriedToLeave: ($, { attempt }) => $.evolve({ leaving: { attempt, saving: false } }),
+			CanceledLeave: ($) => $.evolve({ leaving: null }),
+			DiscardedChanges: ($) => {
+				const { leaving, editing } = $.model
+				if (leaving === null || editing === null) return $.model
+				return $.evolve({ leaving: null, editing: { ...editing, text: editing.original } }).run(
+					Router.Retry.make({ attempt: leaving.attempt }).pipe(Command.asNoop),
+				)
+			},
+			SavedBeforeLeaving: ($) => {
+				const { leaving, editing } = $.model
+				if (leaving === null || editing === null) return $.model
+				return $.evolve({ leaving: { ...leaving, saving: true } }).run(write($.props, editing))
+			},
 			Searched: ($, { search }) => $.evolve({ search }),
 			Sorted: ($, { field }) => $.evolve({ sort: (sort) => handleFileSort(sort, field) }),
 			OpenedDialog: ($, { dialog }) =>
@@ -693,17 +835,9 @@ export const FileList = Html.component({
 				$.model.dragged
 					? $.evolve({ dragged: false })
 					: item.type === 'directory'
-						? $.evolve({ path: item.path, search: '', selected: [] })
+						? $.run(open($.props, item.path))
 						: opensAsText(item.name)
-							? $.run(
-									ReadTextFile.make({
-										where: $.props.where,
-										instanceId: $.props.instanceId,
-										path: item.path,
-										name: item.name,
-										readOnly: item.readOnly,
-									}),
-								)
+							? $.run(open($.props, $.model.path, item.path))
 							: $.run(
 									DownloadFile.make({
 										where: $.props.where,
@@ -744,30 +878,32 @@ export const FileList = Html.component({
 				}),
 			SelectedAll: ($, { paths }) => $.evolve({ selected: paths }),
 			ClearedSelection: ($) => $.evolve({ selected: [] }),
-			Read: ($, { path, name, text, readOnly }) =>
-				$.evolve({ editing: { path, name, text, original: text, readOnly } }),
+			// Another file may have been opened while this one was read.
+			Read: ($, { path, text }) =>
+				$.model.opened === path ? $.evolve({ editing: { path, text, original: text } }) : $.model,
 			Edited: ($, { text }) =>
 				$.evolve({ editing: (editing) => (editing === null ? null : { ...editing, text }) }),
-			ClickedSave: ($) => {
-				const { editing } = $.model
-				if (editing === null || editing.readOnly) return $.model
-				return $.run(
-					ChangeFiles.make({
-						where: $.props.where,
-						instanceId: $.props.instanceId,
-						action: { _tag: 'Write', path: editing.path, text: editing.text },
-					}),
-				)
-			},
-			Saved: ($, { path, text }) =>
+			ClickedReset: ($) =>
 				$.evolve({
-					editing: (editing) => (editing?.path === path ? { ...editing, original: text } : editing),
+					editing: (editing) => (editing === null ? null : { ...editing, text: editing.original }),
+				}),
+			ClickedSave: ($) =>
+				$.model.editing === null ? $.model : $.run(write($.props, $.model.editing)),
+			Saved: ($, { path, text }) => {
+				const { leaving, editing } = $.model
+				const saved = $.evolve({
+					leaving: leaving?.saving === true ? null : leaving,
+					editing: editing?.path === path ? { ...editing, original: text } : editing,
 				}).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: { title: $.reads.intl.formatMessage(messages.saved), type: 'success' },
 					}),
-				),
+				)
+				return leaving?.saving === true
+					? saved.run(Router.Retry.make({ attempt: leaving.attempt }).pipe(Command.asNoop))
+					: saved
+			},
 			Extracted: ($, { name }) =>
 				$.send(
 					Notifications,
@@ -778,7 +914,6 @@ export const FileList = Html.component({
 						},
 					}),
 				),
-			ClosedEditor: ($) => $.evolve({ editing: null }),
 			ChoseFiles: ($, { files }) =>
 				files.length === 0
 					? $.model
@@ -790,8 +925,8 @@ export const FileList = Html.component({
 							}),
 						),
 			Done: ($) => $.model,
-			Failed: ($, { title, reason }) =>
-				$.send(
+			Failed: ($, { title, reason }) => {
+				const told = $.evolve({ leaving: null }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
@@ -802,7 +937,12 @@ export const FileList = Html.component({
 							type: 'error',
 						},
 					}),
-				),
+				)
+				// A file that can't be read leaves nothing to show but its folder.
+				return title === 'open' && $.model.editing === null
+					? told.run(Router.replace(AppRoute, routeTo($.props, $.model.path)).pipe(Command.asNoop))
+					: told
+			},
 			ClickedRefresh: ($) =>
 				$.evolve({ refreshing: true })
 					.run(
@@ -843,17 +983,35 @@ export const FileList = Html.component({
 				),
 			Ignored: ($) => $.model,
 		},
+		subscriptions: ({ props, model }) => [
+			Router.subscription(
+				AppRoute,
+				routeTo(props, model.path, model.opened ?? undefined),
+				(route) =>
+					(route._tag === 'InstanceFiles' || route._tag === 'ServerManageFiles') &&
+					route.params.id === props.instanceId
+						? Message.Arrived({
+								path: route.search.path ?? '',
+								editing: route.search.editing ?? null,
+							})
+						: Message.Ignored(),
+			),
+			isUnsaved(model.editing) &&
+				Router.blocked('files', (attempt) => Message.TriedToLeave({ attempt })),
+		],
 		view: (h, model) => {
 			const intl = h.reads.intl
-			const segments = model.path === '' ? [] : model.path.split('/')
-			const shown = AsyncResult.isSuccess(h.queries.files)
-				? sortFileItems(
-						h.queries.files.value.filter((item) =>
-							item.name.toLowerCase().includes(model.search.toLowerCase()),
-						),
-						model.sort,
-					)
-				: []
+			const items = AsyncResult.isSuccess(h.queries.files) ? h.queries.files.value : []
+			const shown = sortFileItems(
+				items.filter((item) => item.name.toLowerCase().includes(model.search.toLowerCase())),
+				model.sort,
+			)
+			const refused = isContentFolder(h.props.where, model.path)
+				? intl.formatMessage(messages.managedContent)
+				: undefined
+			const { opened } = model
+			const openedReadOnly =
+				refused !== undefined || items.some((item) => item.path === opened && item.readOnly)
 			const selected = shown.filter((item) => model.selected.includes(item.path))
 			const allSelected = shown.length > 0 && selected.length === shown.length
 			const { dialog } = model
@@ -865,20 +1023,33 @@ export const FileList = Html.component({
 					key: 'ready',
 					pending: AsyncResult.isInitial(h.queries.files),
 					content: h.div.class('flex flex-col gap-4').children(
-						Navbar(
-							h,
+						FileToolbar(h, {
 							intl,
-							model.search,
-							segments,
-							model.editing?.name,
-							h.props.showRefreshButton === true,
-							model.refreshing,
-						),
-						model.editing !== null
-							? Editor(h, intl, model.editing)
+							root: AsyncResult.isSuccess(h.queries.root) ? h.queries.root.value : null,
+							path: model.path,
+							editing: opened === null ? undefined : nameOf(opened),
+							search: {
+								value: model.search,
+								onInput: (search) => Message.Searched({ search }),
+							},
+							refresh:
+								h.props.showRefreshButton === true
+									? { running: model.refreshing, onClick: Message.ClickedRefresh() }
+									: undefined,
+							add: {
+								refused,
+								menuOpen: model.menu === ADD_MENU,
+								onMenu: (open) => Message.ToggledMenu({ id: ADD_MENU, open }),
+								onUpload: (files) => Message.ChoseFiles({ files }),
+								onCreate: (kind) => Message.OpenedDialog({ dialog: { _tag: 'Create', kind } }),
+							},
+							onOpen: (path) => Message.Opened({ path }),
+						}),
+						opened !== null
+							? Editor(h, intl, opened, model.editing, openedReadOnly)
 							: FileDrop(h, {
 									key: 'drop',
-									props: { multiple: true },
+									props: { multiple: true, disabled: refused !== undefined },
 									onEmit: {
 										Picked: ({ files }) => Message.ChoseFiles({ files }),
 										Rejected: () => undefined,
@@ -887,13 +1058,22 @@ export const FileList = Html.component({
 										drop
 											.root(
 												h.div.class(
-													'@container relative flex flex-col overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
+													'@container relative flex flex-col overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
+													model.stuck && 'border-t-0',
 												),
 											)
 											.children(
 												h.div
 													.class(
-														'flex h-12 w-full select-none items-center justify-between gap-4 bg-surface-3 pl-3 pr-4 font-medium',
+														'sticky top-0 z-10 flex h-12 w-full select-none items-center justify-between gap-4 bg-surface-3 px-3 transition-[border-radius] duration-100',
+														model.stuck
+															? 'rounded-none border-0 border-y border-solid border-surface-4 shadow-md before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-5 before:bg-surface-3'
+															: 'rounded-t-[20px]',
+													)
+													.onMount(
+														StickyObserverMount({ label: 'FileList' }).pipe(
+															Mount.map((stuck) => Message.StuckHeader({ stuck })),
+														),
 													)
 													.children(
 														h.div.class(NAME_CELL).children(
@@ -939,42 +1119,39 @@ export const FileList = Html.component({
 												AsyncResult.match(h.queries.files, {
 													onInitial: () => h.div.class('h-24'),
 													onFailure: ({ cause }) =>
-														LoadFailed(
-															h,
-															intl,
-															h.props.where,
-															intl.formatMessage(messages.errorTitle),
-															cause,
-														),
+														h.div.class(BODY).children(ListFailed(h, intl, h.props.where, cause)),
+													// A search that finds nothing leaves only the header, as in Modrinth's.
 													onSuccess: () =>
-														shown.length === 0
-															? EmptyState(h, {
-																	type: 'empty-inbox',
-																	heading: intl.formatMessage(messages.emptyTitle),
-																	description: intl.formatMessage(messages.emptyDescription),
-																	hidePattern: true,
-																})
-															: h.div
-																	.class('flex flex-col')
-																	.children(
-																		shown.map((item, index) =>
-																			Row(
-																				h,
-																				intl,
-																				item,
-																				model.selected.includes(item.path),
-																				index,
-																				h.props.where._tag === 'Local',
-																				model.drag,
-																			),
-																		),
+														items.length === 0
+															? h.div.class(BODY).children(
+																	EmptyState(h, {
+																		type: 'empty-inbox',
+																		heading: intl.formatMessage(messages.emptyTitle),
+																		description: intl.formatMessage(messages.emptyDescription),
+																		hidePattern: true,
+																	}),
+																)
+															: h.div.class('flex flex-col').children(
+																	shown.map((item, index) =>
+																		Row(h, intl, item, {
+																			selected: model.selected.includes(item.path),
+																			index,
+																			last: index === shown.length - 1,
+																			local: h.props.where._tag === 'Local',
+																			folderReadOnly: refused !== undefined,
+																			drag: model.drag,
+																			menuOpen: model.menu === item.path,
+																		}),
 																	),
+																),
 												}),
 											),
 								}),
 					),
 				}),
-				model.editing === null && selected.length > 0 && SelectionBar(h, intl, selected),
+				opened === null && selected.length > 0 && SelectionBar(h, intl, selected, refused),
+				isUnsaved(model.editing) && UnsavedBar(h, intl, openedReadOnly),
+				UnsavedModal(h, intl, model.leaving?.saving === false),
 				model.drag !== null &&
 					model.drag.started &&
 					h.div
@@ -1021,6 +1198,7 @@ export const FileList = Html.component({
 		Component.provide(
 			Layer.mergeAll(
 				InstanceFiles.layer,
+				RootFolder.layer,
 				ChangeFiles.layer,
 				SettleRefresh.layer,
 				UseFilePath.layer,
@@ -1033,179 +1211,34 @@ export const FileList = Html.component({
 
 type H = Html.H<typeof Message.Type>
 
-/**
- * Breadcrumbs too long for the bar fade at the edges, and drift to the end and back while the
- * pointer is over them. After the pointer leaves, the drift finishes its round first. The state
- * sits in data attributes (`data-overflowing`, `data-scrolling`) that FileList.css reads.
- */
-export const BreadcrumbMarquee = Mount.make('BreadcrumbMarquee', {}, (outer: HTMLElement) =>
-	Effect.suspend(() => {
-		const inner = outer.firstElementChild
-		if (!(inner instanceof HTMLElement)) return Effect.never.pipe(Effect.as(Component.noop))
-		let hovered = false
-		let stopping = false
-		const measure = () => {
-			const overflow = inner.scrollWidth - outer.clientWidth
-			if (overflow > 0) {
-				outer.dataset.overflowing = ''
-				outer.style.setProperty('--scroll-distance', `-${overflow + 12}px`)
-			} else {
-				delete outer.dataset.overflowing
-				outer.style.removeProperty('--scroll-distance')
-			}
-		}
-		const enter = () => {
-			hovered = true
-			stopping = false
-			if ('overflowing' in outer.dataset) outer.dataset.scrolling = ''
-		}
-		const leave = () => {
-			hovered = false
-			if ('scrolling' in outer.dataset) stopping = true
-		}
-		const iteration = () => {
-			if (stopping && !hovered) {
-				delete outer.dataset.scrolling
-				stopping = false
-			}
-		}
-		const resize = new ResizeObserver(measure)
-		resize.observe(outer)
-		resize.observe(inner)
-		// A folder opened or left changes the width after the next frame.
-		const children = new MutationObserver(() => requestAnimationFrame(measure))
-		children.observe(inner, { childList: true })
-		outer.addEventListener('mouseenter', enter)
-		outer.addEventListener('mouseleave', leave)
-		inner.addEventListener('animationiteration', iteration)
-		measure()
-		return Effect.never.pipe(
-			Effect.as(Component.noop),
-			Effect.ensuring(
-				Effect.sync(() => {
-					resize.disconnect()
-					children.disconnect()
-					outer.removeEventListener('mouseenter', enter)
-					outer.removeEventListener('mouseleave', leave)
-					inner.removeEventListener('animationiteration', iteration)
-				}),
-			),
-		)
-	}),
-)
-
-/**
- * Home, the folders down to the one open, search and the create menu. Below 800px search
- * gets a full-width row of its own, as the old FileNavbar did.
- */
-const Navbar = (
+/** A folder that failed to list, with the way back and another try. */
+const ListFailed = (
 	h: H,
 	intl: VIntl,
-	search: string,
-	segments: ReadonlyArray<string>,
-	editing: string | undefined,
-	showRefreshButton: boolean,
-	refreshing: boolean,
-) =>
-	h.header.class('@container flex flex-wrap items-center gap-x-2 gap-y-4').children(
-		h.nav.class('flex min-w-0 flex-1 items-center gap-1 text-contrast').children(
-			IconButton(h, { label: intl.formatMessage(messages.backToHome) })
-				.class('mr-2 bg-surface-4')
+	where: Where,
+	cause: Cause.Cause<{ readonly _tag: string }>,
+) => {
+	const title = intl.formatMessage(messages.errorTitle)
+	const error = Option.getOrUndefined(Cause.findErrorOption(cause))
+	if (error?._tag === 'InstanceNotFound') return LoadFailed(h, intl, where, title, cause)
+	return EmptyState(h, {
+		type: 'error',
+		heading: title,
+		description:
+			error?._tag === 'FileNotFound'
+				? intl.formatMessage(messages.errorMessage)
+				: causeMessage(cause),
+		hidePattern: true,
+		actions: [
+			Button(h, { type: 'outlined', size: 'lg' })
 				.on('click', Message.Opened({ path: '' }))
-				.children(HomeIcon(h)),
-			h.div
-				.class('breadcrumbs flex min-w-0 flex-shrink items-center overflow-hidden')
-				.onMount(BreadcrumbMarquee())
-				.children(
-					h.div.class('relative flex w-fit items-center').children(
-						segments.map((segment, index) =>
-							h.span
-								.key(`${index}:${segment}`)
-								.class('breadcrumb flex shrink-0 items-center')
-								.children(
-									Button(h, { type: 'quiet' })
-										.class(
-											index === segments.length - 1 && editing === undefined && '!text-contrast',
-										)
-										.on('click', Message.Opened({ path: segments.slice(0, index + 1).join('/') }))
-										.children(segment),
-									(index < segments.length - 1 || editing !== undefined) &&
-										ChevronRightIcon(h).class('size-4 text-secondary'),
-								),
-						),
-					),
-				),
-			editing !== undefined && h.span.class('px-2 font-semibold').children(editing),
-		),
-		editing === undefined &&
-			Input(h, {
-				key: 'search',
-				value: search,
-				icon: SearchIcon,
-				type: 'search',
-				size: 'medium',
-				wrapperClass: 'order-first w-full @[800px]:order-none @[800px]:w-[280px]',
-				placeholder: intl.formatMessage(messages.searchFiles),
-				onInput: (value) => Message.Searched({ search: String(value ?? '') }),
-			}),
-		editing === undefined &&
-			h.div.class('flex shrink-0 items-center gap-2').children(
-				showRefreshButton &&
-					Button(h, { type: 'outlined', size: 'lg', disabled: refreshing })
-						.on('click', Message.ClickedRefresh())
-						.children(
-							RefreshCwIcon(h).class('h-5 w-5 transition-transform', refreshing && 'animate-spin'),
-							intl.formatMessage(commonMessages.refreshButton),
-						),
-				FileDrop(h, {
-					key: 'upload',
-					props: { multiple: true },
-					onEmit: {
-						Picked: ({ files }) => Message.ChoseFiles({ files }),
-						Rejected: () => undefined,
-					},
-					view: (drop) =>
-						drop.root(h.div.class('contents')).children(
-							FloatingMenu(h, {
-								key: 'create',
-								props: {
-									label: intl.formatMessage(messages.createNew),
-									align: 'end',
-									closeOnClick: true,
-									class:
-										'button-frame--outlined inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border-0 bg-button-bg px-2.5 text-base font-medium text-contrast [&>svg]:size-5 [&>svg]:text-primary',
-								},
-								slots: {
-									default: [PlusIcon(h), DropdownIcon(h)],
-									popper: h.div.class('flex flex-col gap-1 p-1').children(
-										MenuItem(h)
-											.on(
-												'click',
-												Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'file' } }),
-											)
-											.children(BoxIcon(h).class('size-5'), intl.formatMessage(messages.newFile)),
-										MenuItem(h)
-											.on(
-												'click',
-												Message.OpenedDialog({ dialog: { _tag: 'Create', kind: 'directory' } }),
-											)
-											.children(
-												FolderIcon(h).class('size-5'),
-												intl.formatMessage(messages.newFolder),
-											),
-										drop
-											.trigger(MenuItem(h))
-											.children(
-												UploadIcon(h).class('size-5'),
-												intl.formatMessage(messages.uploadFile),
-											),
-									),
-								},
-							}),
-						),
-				}),
-			),
-	)
+				.children(HomeIcon(h), intl.formatMessage(messages.goToHome)),
+			Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+				.on('click', Message.ClickedRefresh())
+				.children(RefreshCwIcon(h), intl.formatMessage(messages.tryAgain)),
+		],
+	})
+}
 
 const SortHeader = (
 	h: H,
@@ -1249,73 +1282,103 @@ const folderIcon = (name: string) =>
 							? BracesIcon
 							: FolderIcon
 
-/** One divider between the groups of a row's menu. */
-const Divider = (h: H) => h.div.class('my-1 h-px bg-surface-5').attr('aria-hidden', 'true')
-
 const Row = (
 	h: H,
 	intl: VIntl,
 	item: InstanceFileItem,
-	selected: boolean,
-	index: number,
-	local: boolean,
-	drag: Drag | null,
+	{
+		selected,
+		index,
+		last,
+		local,
+		folderReadOnly,
+		drag,
+		menuOpen,
+	}: {
+		readonly selected: boolean
+		readonly index: number
+		readonly last: boolean
+		readonly local: boolean
+		readonly folderReadOnly: boolean
+		readonly drag: Drag | null
+		readonly menuOpen: boolean
+	},
 ) => {
+	const t = intl.formatMessage
 	const dragging = drag?.started === true
 	const isSource = dragging && drag.item.path === item.path
 	const isDropTarget = dragging && item.type === 'directory' && drag.target === item.path
 	const formatBytes = useFormatBytes(intl)
 	const zip = item.name.toLowerCase().endsWith('.zip')
-	const opens = item.type === 'directory' || opensAsText(item.name)
-	const entry = (icon: typeof FileIcon, label: string) =>
-		MenuItem(h).children(icon(h).class('size-5'), label)
-	const actions = [
-		entry(ClipboardCopyIcon, intl.formatMessage(commonMessages.copyFilenameButton)).on(
-			'click',
-			Message.ClickedCopy({ path: item.path, use: 'name' }),
-		),
-		entry(ClipboardCopyIcon, intl.formatMessage(commonMessages.copyFullPathButton)).on(
-			'click',
-			Message.ClickedCopy({ path: item.path, use: 'path' }),
-		),
-		local &&
-			entry(FolderIcon, intl.formatMessage(commonMessages.openInFolderButton)).on(
-				'click',
-				Message.ClickedOpenFolder({ path: item.path }),
-			),
-		Divider(h),
-		zip &&
-			entry(PackageOpenIcon, intl.formatMessage(commonMessages.extractButton)).on(
-				'click',
-				Message.ClickedExtract({ item }),
-			),
-		zip && Divider(h),
-		item.type === 'directory' &&
-			entry(FolderArchiveIcon, intl.formatMessage(messages.createZip)).on(
-				'click',
-				Message.ClickedZip({ item }),
-			),
-		item.type === 'directory' && Divider(h),
-		!item.readOnly &&
-			entry(EditIcon, intl.formatMessage(commonMessages.renameButton)).on(
-				'click',
-				Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }),
-			),
-		!item.readOnly &&
-			entry(RightArrowIcon, intl.formatMessage(commonMessages.moveButton)).on(
-				'click',
-				Message.OpenedDialog({ dialog: { _tag: 'Move', item } }),
-			),
-		item.type === 'file' &&
-			entry(DownloadIcon, intl.formatMessage(commonMessages.downloadButton)).on(
-				'click',
-				Message.ClickedDownload({ item }),
-			),
-		!item.readOnly &&
-			entry(TrashIcon, intl.formatMessage(commonMessages.deleteLabel))
-				.class('!text-red')
-				.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: [item] } })),
-	].filter((action) => action !== false)
+	const folder = item.type === 'directory'
+	const opens = folder || opensAsText(item.name)
+	const readOnly = folderReadOnly || item.readOnly
+	const change = readOnly ? { disabled: true, tooltip: t(messages.managedContent) } : {}
+	const options = [
+		{
+			id: 'copy-filename',
+			label: t(commonMessages.copyFilenameButton),
+			icon: ClipboardCopyIcon,
+			onPick: Message.ClickedCopy({ path: item.path, use: 'name' }),
+		},
+		{
+			id: 'copy-full-path',
+			label: t(commonMessages.copyFullPathButton),
+			icon: ClipboardCopyIcon,
+			onPick: Message.ClickedCopy({ path: item.path, use: 'path' }),
+		},
+		local && {
+			id: 'open-in-folder',
+			label: t(commonMessages.openInFolderButton),
+			icon: FolderIcon,
+			onPick: Message.ClickedOpenFolder({ path: item.path }),
+		},
+		zip && {
+			id: 'extract',
+			label: t(commonMessages.extractButton),
+			icon: PackageOpenIcon,
+			divided: true,
+			...change,
+			onPick: Message.ClickedExtract({ item }),
+		},
+		folder && {
+			id: 'zip',
+			label: t(messages.createZip),
+			icon: FolderArchiveIcon,
+			divided: true,
+			...change,
+			onPick: Message.ClickedZip({ item }),
+		},
+		{
+			id: 'rename',
+			label: t(commonMessages.renameButton),
+			icon: EditIcon,
+			divided: true,
+			...change,
+			onPick: Message.OpenedDialog({ dialog: { _tag: 'Rename', item } }),
+		},
+		{
+			id: 'move',
+			label: t(commonMessages.moveButton),
+			icon: RightArrowIcon,
+			...change,
+			onPick: Message.OpenedDialog({ dialog: { _tag: 'Move', item } }),
+		},
+		item.type === 'file' && {
+			id: 'download',
+			label: t(commonMessages.downloadButton),
+			icon: DownloadIcon,
+			onPick: Message.ClickedDownload({ item }),
+		},
+		{
+			id: 'delete',
+			label: t(commonMessages.deleteLabel),
+			icon: TrashIcon,
+			danger: true,
+			...change,
+			onPick: Message.OpenedDialog({ dialog: { _tag: 'Delete', items: [item] } }),
+		},
+	].filter((option) => option !== false)
 	const icon =
 		item.type === 'directory'
 			? folderIcon(item.name)
@@ -1327,14 +1390,13 @@ const Row = (
 			.class(classes)
 			.on('click', () => undefined)
 			.on('pointerdown', () => undefined)
-	return h.div
-		.key(item.path)
+	const row = h.div
 		.attr('role', 'button')
 		.attr('tabindex', '0')
 		.attr('data-file-path', item.path)
 		.attr('data-file-type', item.type)
 		.class(
-			'group m-0 flex w-full select-none items-center justify-between gap-4 overflow-hidden border-0 border-t border-solid border-surface-4 py-3 pl-3 pr-4 transition-colors duration-100 focus:!outline-none',
+			'group m-0 flex w-full select-none items-center justify-between gap-4 overflow-hidden border-0 border-t border-solid border-surface-4 px-3 py-3 transition-colors duration-100 focus:!outline-none',
 			isDropTarget
 				? '!bg-brand-highlight'
 				: selected
@@ -1342,6 +1404,7 @@ const Row = (
 					: index % 2 === 0
 						? 'bg-surface-2'
 						: 'bg-surface-1.5',
+			last && 'rounded-b-[20px]',
 			isSource && 'opacity-50',
 			opens && 'cursor-pointer hover:bg-surface-2.5',
 		)
@@ -1350,7 +1413,7 @@ const Row = (
 		.on(
 			'pointerdown',
 			({ button, x, y }) =>
-				button === 0 && !item.readOnly ? Message.PressedRow({ item, x, y }) : undefined,
+				button === 0 && !readOnly ? Message.PressedRow({ item, x, y }) : undefined,
 			{ capturePointer: true },
 		)
 		.on('pointermove', ({ x, y }) =>
@@ -1358,59 +1421,64 @@ const Row = (
 		)
 		.on('pointerup', () => (drag === null ? undefined : Message.ReleasedPointer()))
 		.on('pointercancel', () => (drag === null ? undefined : Message.CanceledPointer()))
-		.children(
-			h.div.class(NAME_CELL, 'pointer-events-none truncate').children(
-				guard('pointer-events-auto flex').children(
-					Checkbox(h, {
-						key: `select:${item.path}`,
-						value: selected,
-						description: intl.formatMessage(messages.selectItem, { name: item.name }),
-						onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
-					}),
+	return ActionMenu(h, {
+		key: item.path,
+		label: t(commonMessages.actionsLabel),
+		open: menuOpen,
+		onOpenChange: (open) => Message.ToggledMenu({ id: item.path, open }),
+		options,
+		view: (menu) =>
+			menu.context(row).children(
+				h.div.class(NAME_CELL, 'pointer-events-none').children(
+					guard('pointer-events-auto flex shrink-0').children(
+						Checkbox(h, {
+							key: `select:${item.path}`,
+							value: selected,
+							description: t(messages.selectItem, { name: item.name }),
+							onInput: (selected) => Message.SelectedRow({ path: item.path, selected }),
+						}),
+					),
+					h.div
+						.class('flex min-w-0 items-center gap-3')
+						.children(
+							icon(h).class(
+								'size-5 shrink-0 group-hover:text-contrast group-focus-visible:text-contrast',
+							),
+							h.span
+								.class('truncate group-hover:text-contrast group-focus-visible:text-contrast')
+								.children(item.name),
+						),
 				),
-				h.div
-					.class('flex size-5 items-center justify-center')
-					.children(icon(h).class('size-5 group-hover:text-contrast group-focus:text-contrast')),
 				h.span
-					.class('truncate group-hover:text-contrast group-focus:text-contrast')
-					.children(item.name),
-			),
-			h.span
-				.class(SIZE_CELL, 'block text-nowrap text-sm text-secondary')
-				.children(
-					item.type === 'directory'
-						? intl.formatMessage(messages.itemCount, { count: item.count ?? 0 })
-						: item.size === null
-							? ''
-							: formatBytes(item.size),
+					.class(SIZE_CELL, 'text-nowrap text-sm text-secondary')
+					.children(
+						folder
+							? t(messages.itemCount, { count: item.count ?? 0 })
+							: item.size === null
+								? ''
+								: formatBytes(item.size),
+					),
+				h.span
+					.class(CREATED_CELL, 'text-nowrap text-sm text-secondary')
+					.children(formatDate(item.created)),
+				h.span
+					.class(MODIFIED_CELL, 'text-nowrap text-sm text-secondary')
+					.children(formatDate(item.modified)),
+				guard('grid min-w-[51px] shrink-0 items-center justify-items-end @[900px]:ml-8').children(
+					h.span
+						.attr('aria-hidden', 'true')
+						.class('invisible col-start-1 row-start-1 text-nowrap font-semibold')
+						.children(t(commonMessages.actionsLabel)),
+					menu
+						.button(
+							IconButton(h, { type: 'quiet', label: t(commonMessages.actionsLabel) }).class(
+								'col-start-1 row-start-1',
+							),
+						)
+						.children(MoreHorizontalIcon(h).attr('aria-hidden', 'true')),
 				),
-			h.span
-				.class(CREATED_CELL, 'block text-nowrap text-sm text-secondary')
-				.children(formatDate(item.created)),
-			h.span
-				.class(MODIFIED_CELL, 'block text-nowrap text-sm text-secondary')
-				.children(formatDate(item.modified)),
-			guard('grid min-w-[51px] shrink-0 items-center justify-items-end @[900px]:ml-8').children(
-				h.span
-					.attr('aria-hidden', 'true')
-					.class('invisible col-start-1 row-start-1 text-nowrap font-semibold')
-					.children(intl.formatMessage(commonMessages.actionsLabel)),
-				FloatingMenu(h, {
-					key: `more:${item.path}`,
-					props: {
-						label: intl.formatMessage(commonMessages.actionsLabel),
-						align: 'end',
-						closeOnClick: true,
-						class:
-							'button-frame--quiet col-start-1 row-start-1 inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-primary hover:bg-button-bg',
-					},
-					slots: {
-						default: MoreVerticalIcon(h).class('size-5'),
-						popper: h.div.class('flex min-w-48 flex-col gap-1 p-1').children(actions),
-					},
-				}),
 			),
-		)
+	})
 }
 
 /** One modal for naming a new file or folder, renaming, and picking where to move. */
@@ -1489,79 +1557,115 @@ const CreateOrRename = (h: H, intl: VIntl, dialog: Dialog, name: string) => {
 	})
 }
 
-/** A text file open for editing in place of the folder. */
-const Editor = (h: H, intl: VIntl, editing: typeof Editing.Type) =>
+/** A text file open for editing in place of the folder. Until it is read, the box stays empty. */
+const Editor = (
+	h: H,
+	intl: VIntl,
+	path: string,
+	editing: typeof Editing.Type | null,
+	readOnly: boolean,
+) =>
 	h.div.class('flex flex-col gap-2').children(
-		h.div.class('flex items-center justify-between gap-2').children(
-			h.span
-				.class('text-secondary')
-				.children(
-					editing.readOnly
-						? intl.formatMessage(messages.readOnlyFile)
-						: editing.text !== editing.original
-							? intl.formatMessage(messages.unsaved)
-							: '',
-				),
-			h.div.class('flex gap-2').children(
-				Button(h, { type: 'outlined' })
-					.on('click', Message.ClosedEditor())
-					.children(intl.formatMessage(commonMessages.closeButton)),
-				Button(h, {
-					type: 'colored',
-					color: 'brand',
-					disabled: editing.readOnly || editing.text === editing.original,
-				})
-					.on('click', Message.ClickedSave())
-					.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
-			),
-		),
+		readOnly && h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.readOnlyFile)),
 		h.textarea
 			.attr('spellcheck', 'false')
-			.attr('aria-label', editing.name)
-			.prop('readOnly', editing.readOnly)
+			.attr('aria-label', nameOf(path))
+			.prop('readOnly', readOnly || editing === null)
 			.class(
-				'h-[60vh] w-full resize-none rounded-xl border border-solid border-surface-4 bg-surface-2 p-4 font-mono text-sm text-contrast',
+				'h-[60vh] w-full resize-none rounded-[20px] border border-solid border-surface-4 bg-surface-2 p-4 font-mono text-sm text-contrast',
 			)
-			.prop('value', editing.text)
+			.prop('value', editing?.text ?? '')
 			.on('input', ({ value }) => Message.Edited({ text: value })),
 	)
 
-/** The bar of actions on the selected items, pinned to the bottom of the window. */
-const SelectionBar = (h: H, intl: VIntl, selected: ReadonlyArray<InstanceFileItem>) =>
+/** The bar over an edited file, in the look of `FloatingActionBar`, which counts a selection. */
+const UnsavedBar = (h: H, intl: VIntl, readOnly: boolean) =>
 	h.div
+		.key('unsaved')
+		.attr('aria-live', 'polite')
 		.class(
-			'fixed bottom-0 left-[var(--left-bar-width,4rem)] right-[var(--right-bar-width,0px)] z-20 p-4',
+			'floating-action-bar pointer-events-none fixed bottom-0 left-[var(--left-bar-width,0px)] right-[var(--right-bar-width,0px)] z-20 p-4 drop-shadow-2xl',
 		)
 		.children(
 			h.div
-				.attr('role', 'toolbar')
-				.attr('aria-label', intl.formatMessage(commonMessages.selectionActionsLabel))
 				.class(
-					'mx-auto flex max-w-[760px] items-center gap-1.5 rounded-xl border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)]',
+					'pointer-events-auto mx-auto flex w-fit min-w-[min(560px,100%)] max-w-full items-center gap-1.5 rounded-[20px] border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 md:max-w-[75%]',
 				)
 				.children(
-					h.span
-						.class('px-3 py-2 text-base font-semibold text-contrast tabular-nums')
-						.children(intl.formatMessage(messages.selectedCount, { count: selected.length })),
-					h.div.class('mx-0.5 h-6 w-px bg-surface-5'),
-					Button(h, { type: 'quiet' })
-						.on('click', Message.ClearedSelection())
-						.children(XIcon(h), intl.formatMessage(commonMessages.clearButton)),
-					h.div.class('ml-auto flex items-center gap-0.5').children(
-						Button(h, { type: 'quiet' })
-							.on('click', Message.OpenedDialog({ dialog: { _tag: 'Zip' } }))
-							.children(FolderArchiveIcon(h), intl.formatMessage(messages.createZip)),
-						h.div.class('mx-1 h-6 w-px bg-surface-5'),
-						Button(h, {
-							type: 'quiet',
-							color: 'red',
-							disabled: selected.some((item) => item.readOnly),
-						})
-							.on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: selected } }))
-							.children(TrashIcon(h), intl.formatMessage(commonMessages.deleteLabel)),
-					),
+					h.p
+						.class('m-0 px-1 text-sm font-semibold md:text-base')
+						.children(intl.formatMessage(messages.unsaved)),
+					h.div
+						.class('ml-auto flex gap-2')
+						.children(
+							Button(h, { type: 'quiet' })
+								.on('click', Message.ClickedReset())
+								.children(HistoryIcon(h), intl.formatMessage(commonMessages.resetButton)),
+							Button(h, { type: 'colored', color: 'brand', disabled: readOnly })
+								.on('click', Message.ClickedSave())
+								.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
+						),
 				),
 		)
+
+/** Asks what to do with an edited file's changes before leaving it. */
+const UnsavedModal = (h: H, intl: VIntl, open: boolean) =>
+	NewModal(h, {
+		key: 'unsaved-modal',
+		props: {
+			open,
+			fade: 'warning',
+			header: intl.formatMessage(messages.unsavedHeader),
+			maxWidth: '500px',
+			hasActions: true,
+		},
+		onEmit: { Hide: () => Message.CanceledLeave(), AfterHide: () => undefined },
+		slots: {
+			body: h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.unsavedBody)),
+			actions: h.div
+				.class('flex justify-end gap-2')
+				.children(
+					Button(h, { type: 'outlined' })
+						.on('click', Message.CanceledLeave())
+						.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+					Button(h, { type: 'colored', color: 'red' })
+						.on('click', Message.DiscardedChanges())
+						.children(TrashIcon(h), intl.formatMessage(messages.discard)),
+					Button(h, { type: 'colored', color: 'green' })
+						.on('click', Message.SavedBeforeLeaving())
+						.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
+				),
+		},
+	})
+
+/** What can be done to the selected items. */
+const SelectionBar = (
+	h: H,
+	intl: VIntl,
+	selected: ReadonlyArray<InstanceFileItem>,
+	refused: string | undefined,
+) =>
+	FloatingActionBar(h, {
+		intl,
+		label: intl.formatMessage(commonMessages.selectionActionsLabel),
+		count: selected.length,
+		onClear: Message.ClearedSelection(),
+		actions: [
+			FloatingActionBarButton(h, {
+				label: intl.formatMessage(messages.createZip),
+				icon: FolderArchiveIcon,
+				disabled: refused !== undefined,
+			}).on('click', Message.OpenedDialog({ dialog: { _tag: 'Zip' } })),
+			FloatingActionBarDivider(h),
+			FloatingActionBarButton(h, {
+				label: intl.formatMessage(commonMessages.deleteLabel),
+				icon: TrashIcon,
+				color: 'red',
+				interaction: 'filled',
+				disabled: refused !== undefined || selected.some((item) => item.readOnly),
+			}).on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: selected } })),
+		],
+	})
 
 /** The files extracting a zip would replace, for the user to agree to before it does. */
 const Conflicts = (h: H, intl: VIntl, where: Where, files: ReadonlyArray<string> | null) =>

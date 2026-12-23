@@ -25,7 +25,7 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
 import { ContentList } from '../../content/components/ContentList.ts'
-import { FileList } from '../../files/FileList.ts'
+import { FileList, FilesPlace } from '../../files/FileList.ts'
 import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
 import { DownloadFromCore, InstallModpackOnCore, Transfer } from '../files.ts'
@@ -287,6 +287,7 @@ export const ServerManage = Html.component({
 		tab: ServerTab,
 		/** The one kind of content the Content tab lists. */
 		projectType: Schema.optional(Schema.String),
+		files: FilesPlace,
 	}),
 	model: Schema.Struct({
 		/** Players on the server while the restart question is open. */
@@ -602,7 +603,7 @@ export const ServerManage = Html.component({
 				tab === 'files' &&
 					FileList(h, {
 						key: `files-${server.serverId}`,
-						props: { where, instanceId: server.serverId },
+						props: { where, instanceId: server.serverId, ...h.props.files },
 					}),
 				model.pushing !== null &&
 					server.linkedInstance !== null &&

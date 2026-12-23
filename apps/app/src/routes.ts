@@ -20,6 +20,12 @@ const browseFilters = {
 	ai: Schema.optional(Schema.String),
 }
 
+/** The open folder and file of a Files tab, so Back goes up a folder or closes the file. */
+const files = {
+	...id,
+	search: { path: Schema.optional(Schema.String), editing: Schema.optional(Schema.String) },
+}
+
 /** Projects the old `/:projectType/:id` links named, now under `/project/:id`. */
 const PROJECT_TYPES = new Set(['mod', 'plugin', 'datapack', 'resourcepack', 'shader', 'modpack'])
 
@@ -35,7 +41,7 @@ export const AppRoute = Route.union(
 		ServerManageContentFilter: Route.make('/hosting/manage/:id/content/:type', {
 			params: { id: Schema.String, type: Schema.String },
 		}),
-		ServerManageFiles: Route.make('/hosting/manage/:id/files', id),
+		ServerManageFiles: Route.make('/hosting/manage/:id/files', files),
 		ServerManageBackups: Route.make('/hosting/manage/:id/backups', id),
 		ServerManageAccess: Route.make('/hosting/manage/:id/access', id),
 		ServerManageHistory: Route.make('/hosting/manage/:id/history', id),
@@ -64,7 +70,7 @@ export const AppRoute = Route.union(
 		InstanceContentFilter: Route.make('/instance/:id/projects/:type', {
 			params: { id: Schema.String, type: Schema.String },
 		}),
-		InstanceFiles: Route.make('/instance/:id/files', id),
+		InstanceFiles: Route.make('/instance/:id/files', files),
 		InstanceScreenshots: Route.make('/instance/:id/screenshots', id),
 		InstanceLogs: Route.make('/instance/:id/logs', id),
 		/** An invite link to a share, as `modrinth://share/:inviteId` opens it. */
