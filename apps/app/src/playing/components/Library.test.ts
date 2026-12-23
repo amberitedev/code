@@ -222,6 +222,7 @@ it.effect('keeps the ungrouped instances after the same groups when one goes', (
 					],
 					memberships: {},
 				})
+				.expectMount(AnimateHeight({}))
 				.childEmit(
 					GroupHeader,
 					'header:building',
