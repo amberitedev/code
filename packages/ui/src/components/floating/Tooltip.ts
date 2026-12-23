@@ -77,6 +77,8 @@ const OwnedTooltip = Html.component({
 				sideOffset: 8,
 				collisionPadding: 8,
 				disableHoverablePopup: p.props.interactive !== true,
+				// The old tooltips stayed through a click, such as on a rail item that opens a page.
+				closeOnClick: false,
 			},
 			onEmit: {
 				RequestedOpen: () => Message.RequestedOpen(),
@@ -140,7 +142,7 @@ export const Tooltip = <M, B extends View.PartTarget<'a' | 'button'>>(
 							tooltip
 								.popup(
 									h.div.class(
-										'tooltip-popup rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-1.5 text-sm font-medium text-contrast card-shadow',
+										'tooltip-popup relative rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-1.5 text-sm font-medium text-contrast card-shadow',
 										options.class,
 									),
 								)

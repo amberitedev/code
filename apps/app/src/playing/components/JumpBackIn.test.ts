@@ -46,7 +46,7 @@ it.effect('lists the worlds played lately, leaving out those of a gone instance'
 		s
 			.loaded('instances', [instance('Survival')])
 			.loaded('recent', [recent('Survival', 'Castle'), recent('Deleted', 'Ruins')])
-			.expect(HtmlLocator.role('heading', { name: 'Jump back in' }))
+			.expect(Locator.text('Jump in'))
 			.toExist()
 			.expect(Locator.text('Castle'))
 			.toExist()
@@ -58,13 +58,22 @@ it.effect('lists the worlds played lately, leaving out those of a gone instance'
 	),
 )
 
-it.effect('shows nothing before anything was played', () =>
+it.effect('offers an instance that was never played, with its own Play', () =>
 	scene((s) =>
 		s
 			.loaded('instances', [instance('Survival')])
 			.loaded('recent', [])
-			.expect(HtmlLocator.role('heading', { name: 'Jump back in' }))
-			.toBeAbsent(),
+			.expect(Locator.text('Never played'))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Play' }))
+			.expectExact(PlayInstance)
+			.resolve(PlayInstance, Component.noop),
+	),
+)
+
+it.effect('shows nothing without instances', () =>
+	scene((s) =>
+		s.loaded('instances', []).loaded('recent', []).expect(Locator.text('Jump in')).toBeAbsent(),
 	),
 )
 

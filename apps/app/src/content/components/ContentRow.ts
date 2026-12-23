@@ -1,4 +1,5 @@
 import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
@@ -6,7 +7,7 @@ import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { defineMessages } from '@amberite/ui/composables/i18n'
-import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
 import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
@@ -31,9 +32,15 @@ const messages = defineMessages({
 	unfreezeContent: { id: 'app.instance.mods.unfreeze-content', defaultMessage: 'Unfreeze version' },
 })
 
-/** The columns every row and the header share: the project, its version, then the actions. */
+/**
+ * The columns every row and the header share: the project, its version, then the actions.
+ * Inside an `@container` table narrower than the old App's 764px budget, the version folds
+ * under the project instead.
+ */
 export const CONTENT_COLUMNS =
-	'grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_11rem] items-center gap-x-4 px-3'
+	'grid grid-cols-[minmax(0,1.2fr)_180px] @[764px]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_180px] items-center gap-x-4 px-3'
+export const WIDE_ONLY = 'hidden @[764px]:flex'
+const NARROW_ONLY = '@[764px]:hidden'
 
 /**
  * One file of the content list. A row that cannot change (`readOnly`) shows no actions.
@@ -82,7 +89,12 @@ export const ContentRow = <M>(
 	const switchLabel = intl.formatMessage(commonMessages.switchVersionButton)
 	const deleteLabel = intl.formatMessage(commonMessages.deleteLabel)
 	const TypeIcon = getProjectTypeIcon(entry.type === 'shader' ? 'shader' : (entry.type as 'mod'))
-	const name = h.span.class('min-w-0 truncate').children(title)
+	const typeLabel = intl.formatMessage(getProjectTypeTitleMessage(entry.type), { count: 1 })
+	const name = [
+		TypeIcon(h).class('mx-0.5 size-5 shrink-0 text-icon').attr('aria-hidden', 'true'),
+		h.span.class('sr-only').children(`${typeLabel}: `),
+		h.span.class('min-w-0 truncate').children(title),
+	]
 
 	return h.div
 		.key(key)
@@ -111,64 +123,76 @@ export const ContentRow = <M>(
 								size: '3rem',
 								tintBy: project?.id ?? row.file_name,
 								noShadow: true,
+								class: 'rounded-2xl',
 							},
 						}),
 						h.div.class('flex min-w-0 flex-col gap-0.5').children(
-							h.div
-								.class('flex min-w-0 items-center gap-1')
-								.children(
-									projectHref === undefined
-										? h.span
-												.class('inline-flex min-w-0 items-center gap-1 font-semibold text-contrast')
-												.children(TypeIcon(h).class('mx-0.5 size-5 shrink-0'), name)
-										: h.a
-												.attr('href', projectHref)
-												.class(
-													'inline-flex min-w-0 items-center gap-1 font-semibold text-contrast hover:underline',
-												)
-												.children(TypeIcon(h).class('mx-0.5 size-5 shrink-0'), name),
-								),
-							h.div.class('flex min-w-0 items-center gap-1 text-sm text-secondary').children(
-								owner !== undefined
-									? h.a
-											.attr('href', `/user/${encodeURIComponent(owner.user.username)}`)
-											.class('flex min-w-0 items-center gap-1 hover:underline')
-											.children(
-												Avatar(h, {
-													key: `owner:${key}`,
-													props: {
-														src: owner.user.avatarUrl ?? null,
-														alt: owner.user.username,
-														size: '1.5rem',
-														circle: true,
-														noShadow: true,
-													},
-												}),
-												h.span.class('truncate').children(owner.user.username),
+							h.div.class('flex min-w-0 items-center gap-1').children(
+								projectHref === undefined
+									? h.span
+											.class(
+												'inline-flex min-w-0 items-center gap-1 font-semibold leading-6 text-contrast',
 											)
-									: project === undefined &&
-											h.span
-												.class('flex items-center gap-1')
-												.children(
-													UploadIcon(h).class('mx-1 size-4 shrink-0'),
-													intl.formatMessage(messages.uploaded),
-												),
+											.children(...name)
+									: h.a
+											.attr('href', projectHref)
+											.class(
+												'inline-flex min-w-0 items-center gap-1 font-semibold leading-6 text-contrast hover:underline',
+											)
+											.children(...name),
 							),
+							h.div
+								.class('flex min-w-0 items-center gap-1 text-sm leading-5 text-secondary')
+								.children(
+									owner !== undefined
+										? h.a
+												.attr('href', `/user/${encodeURIComponent(owner.user.username)}`)
+												.class('flex min-w-0 items-center gap-1 hover:underline')
+												.children(
+													Avatar(h, {
+														key: `owner:${key}`,
+														props: {
+															src: owner.user.avatarUrl ?? null,
+															alt: owner.user.username,
+															size: '1.5rem',
+															circle: true,
+															noShadow: true,
+														},
+													}),
+													h.span.class('truncate').children(owner.user.username),
+												)
+										: project === undefined &&
+												h.span
+													.class('flex items-center gap-1')
+													.children(
+														UploadIcon(h).class('mx-1 size-4 shrink-0'),
+														intl.formatMessage(messages.uploaded),
+													),
+									version !== undefined && [
+										BulletDivider(h).class('shrink-0', NARROW_ONLY),
+										(versionHref === undefined
+											? h.span
+											: h.a.attr('href', versionHref).class('hover:underline')
+										)
+											.class('min-w-0 truncate', NARROW_ONLY)
+											.children(version.versionNumber),
+									],
+								),
 						),
 					),
 			),
 			h.div
-				.class('flex min-w-0 flex-col gap-0.5', !row.enabled && 'opacity-50 grayscale')
+				.class('min-w-0 flex-col gap-0.5', WIDE_ONLY, !row.enabled && 'opacity-50 grayscale')
 				.children(
 					version !== undefined &&
 						(versionHref === undefined
-							? h.span.class('truncate font-semibold text-contrast')
+							? h.span.class('truncate font-semibold leading-6 text-contrast')
 							: h.a
 									.attr('href', versionHref)
-									.class('truncate font-semibold text-contrast hover:underline')
+									.class('truncate font-semibold leading-6 text-contrast hover:underline')
 						).children(version.versionNumber),
 					h.span
-						.class('truncate text-secondary')
+						.class('truncate leading-6 text-secondary')
 						.attr('title', row.file_name)
 						.children(row.file_name),
 				),

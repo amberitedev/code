@@ -28,7 +28,7 @@ const scene = (tab: SettingsTab, movingTo: string | null = null) =>
 	Effect.map(HtmlScene.make(SettingsModalNoDeps, { open: true, tab }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
-			.shared(Theme, { preferred: 'dark', active: 'dark' })
+			.shared(Theme, { preferred: 'dark', active: 'dark', system: 'cocoa' })
 			.loaded('client', client)
 			.loaded('shared', shared)
 			.loaded('accounts', { signedIn: null, saved: [] })
@@ -41,7 +41,8 @@ const scene = (tab: SettingsTab, movingTo: string | null = null) =>
 				updatesEnabled: false,
 			})
 			.loaded('directory', { current: 'C:/Amberite', movingTo })
-			.loaded('checklistDismissed', false),
+			.loaded('checklistDismissed', false)
+			.loaded('memory', 16 * 1024 * 1024),
 	)
 
 it.effect('a switch saves the setting it names', () =>

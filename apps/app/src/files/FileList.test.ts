@@ -9,7 +9,14 @@ import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../i18n.ts'
-import { ChangeFiles, CheckExtract, DownloadFile, FileList, ReadTextFile } from './FileList.ts'
+import {
+	BreadcrumbMarquee,
+	ChangeFiles,
+	CheckExtract,
+	DownloadFile,
+	FileList,
+	ReadTextFile,
+} from './FileList.ts'
 
 const item = (path: string, type: InstanceFileItem['type']): InstanceFileItem => ({
 	name: path.split('/').at(-1) ?? path,
@@ -27,6 +34,7 @@ const field = Locator.className('self-stretch')
 const nameField = field.pipe(Locator.inside(Locator.tag('form')))
 const searchField = Locator.and(field, Locator.not(nameField))
 
+const breadcrumbs = Locator.className('breadcrumbs')
 const rename = HtmlLocator.role('button', { name: 'Rename' })
 const submitRename = rename.pipe(Locator.inside(Locator.tag('form')))
 const renameItem = Locator.and(rename, Locator.not(submitRename))
@@ -40,7 +48,8 @@ it.effect('renaming a file inside a folder keeps it in that folder', () =>
 			.loaded('files', [item('config', 'directory')])
 			.expectMount(searchField, FocusInputOnClick({}))
 			.expectMount(nameField, FocusInputOnClick({}))
-			.click(HtmlLocator.role('button', { name: 'config' }))
+			.expectMount(breadcrumbs, BreadcrumbMarquee({}))
+			.click(Locator.text('config'))
 			.loaded('files', [item('config/options.txt', 'file')])
 			.click(renameItem)
 			.type(HtmlLocator.role('textbox'), 'renamed.txt')
@@ -62,10 +71,11 @@ it.effect('a text file opens in the editor and anything else downloads', () =>
 			.loaded('files', [item('icon.png', 'file'), item('options.txt', 'file')])
 			.expectMount(searchField, FocusInputOnClick({}))
 			.expectMount(nameField, FocusInputOnClick({}))
-			.click(HtmlLocator.role('button', { name: 'icon.png' }))
+			.expectMount(breadcrumbs, BreadcrumbMarquee({}))
+			.click(Locator.text('icon.png'))
 			.expectExact(DownloadFile.make({ ...at, path: 'icon.png', name: 'icon.png' }))
 			.resolve(DownloadFile, { _tag: 'Ignored' })
-			.click(HtmlLocator.role('button', { name: 'options.txt' }))
+			.click(Locator.text('options.txt'))
 			.expectExact(
 				ReadTextFile.make({ ...at, path: 'options.txt', name: 'options.txt', readOnly: false }),
 			)
@@ -80,7 +90,8 @@ it.effect('a failed save keeps the edit unsaved', () =>
 			.loaded('files', [item('options.txt', 'file')])
 			.expectMount(searchField, FocusInputOnClick({}))
 			.expectMount(nameField, FocusInputOnClick({}))
-			.click(HtmlLocator.role('button', { name: 'options.txt' }))
+			.expectMount(breadcrumbs, BreadcrumbMarquee({}))
+			.click(Locator.text('options.txt'))
 			.resolve(ReadTextFile, {
 				_tag: 'Read',
 				path: 'options.txt',
@@ -115,6 +126,7 @@ it.effect('extracting over existing files asks first, then overwrites them', () 
 			.loaded('files', [item('pack.zip', 'file')])
 			.expectMount(searchField, FocusInputOnClick({}))
 			.expectMount(nameField, FocusInputOnClick({}))
+			.expectMount(breadcrumbs, BreadcrumbMarquee({}))
 			.click(HtmlLocator.role('button', { name: 'Extract' }))
 			.expectExact(CheckExtract.make({ ...at, item: item('pack.zip', 'file') }))
 			.resolve(CheckExtract, {
@@ -143,6 +155,7 @@ it.effect('selected files zip together into one archive beside them', () => {
 			.loaded('files', [item('a.txt', 'file'), item('b.txt', 'file')])
 			.expectMount(searchField, FocusInputOnClick({}))
 			.expectMount(nameField, FocusInputOnClick({}))
+			.expectMount(breadcrumbs, BreadcrumbMarquee({}))
 			.childEmit(Checkbox, 'select:a.txt', CheckboxEvents.Toggled({ checked: true }))
 			.childEmit(Checkbox, 'select:b.txt', CheckboxEvents.Toggled({ checked: true }))
 			.click(createZip.pipe(Locator.inside(HtmlLocator.role('toolbar'))))
@@ -164,3 +177,16 @@ it.effect('selected files zip together into one archive beside them', () => {
 			.resolve(ChangeFiles, { _tag: 'Done', action: 'Zip' }),
 	)
 })
+
+it.effect("clicking a row's checkbox doesn't open the file", () =>
+	Effect.map(HtmlScene.make(FileList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('files', [item('options.txt', 'file')])
+			.expectMount(searchField, FocusInputOnClick({}))
+			.expectMount(nameField, FocusInputOnClick({}))
+			.expectMount(breadcrumbs, BreadcrumbMarquee({}))
+			.click(HtmlLocator.role('checkbox', { name: 'Select options.txt' }))
+			.expectIgnored(),
+	),
+)

@@ -6,8 +6,10 @@
 	transition: opacity 0.4s;
 }
 
-/* Dropping the animation snaps the bar to full width, so a finished load fades out complete. */
-.modrinth-loading-bar.active {
+/* Dropping the animation snaps the bar to full width, so a finished load fades out complete.
+   A host runs its bar while anything inside it is `data-loading`, as a ReadyTransition is. */
+.modrinth-loading-bar.active,
+.loading-bar-host:has([data-loading]) .modrinth-loading-bar {
 	opacity: 1;
 	transition: opacity 0.1s linear var(--loading-bar-delay);
 	animation: modrinth-loading-bar-fill var(--loading-bar-duration) ease-out var(--loading-bar-delay)

@@ -18,6 +18,7 @@ import { CoreServers } from '@amberite/client-runtime/servers'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
@@ -35,7 +36,6 @@ import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
-import FolderPlusIcon from '@modrinth/assets/icons/folder.svg?view'
 import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
 import ImportIcon from '@modrinth/assets/icons/import.svg?view'
 import LayoutGridIcon from '@modrinth/assets/icons/layout-grid.svg?view'
@@ -44,21 +44,22 @@ import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
+import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import { KeyValueStore } from 'effect/persistence'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { SortableList } from 'effect/ui/kit'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
-import { Picker } from '../../components/Picker.ts'
 import { AppRoute } from '../../routes.ts'
 import { runs } from '../../servers/servers.ts'
 import { JoinShare } from '../../sharing/components/JoinShare.ts'
@@ -134,6 +135,8 @@ const messages = defineMessages({
 		id: 'app.library.group.moved',
 		defaultMessage: '{name}, position {position} of {count}.',
 	},
+	sharedByYou: { id: 'app.library.instance.shared-by-you', defaultMessage: 'Shared by you' },
+	sharedBy: { id: 'app.library.instance.shared-by', defaultMessage: 'Shared by {name}' },
 	moreActions: { id: 'app.library.instance.more', defaultMessage: 'More actions for {name}' },
 	hideFromLibrary: {
 		id: 'app.library.instance.hide-from-library',
@@ -228,7 +231,6 @@ const instanceTypeLabels: Record<string, (typeof messages)[keyof typeof messages
 }
 
 const Message = UiSchema.TaggedEnum({
-	LoadedDisplay: { display: LibraryDisplay },
 	ChangedSearch: { search: Schema.String },
 	PickedSort: { sortBy: LibrarySort },
 	PickedGroupBy: { groupBy: LibraryGroupBy },
@@ -268,16 +270,21 @@ type Message = typeof Message.Type
 export const LibraryEvents = UiSchema.TaggedEnum({ RequestedNewInstance: {}, RequestedImport: {} })
 
 const DISPLAY_KEY = 'library/display'
+const DisplayTag = Query.Tag('library/display')
 
 const displayStore = Effect.map(KeyValueStore.KeyValueStore, (store) =>
 	KeyValueStore.toSchemaStore(store, LibraryDisplay),
 )
 
-/** How the library was last laid out, else the default. */
-export class LoadLibraryDisplay extends Command.Service<LoadLibraryDisplay>()(
-	'playing/LoadLibraryDisplay',
-	{ success: LibraryDisplay },
-) {
+/**
+ * How the library was last laid out, else the default. A query, so a return to Home draws it from
+ * the cache in its first frame, as the old App's kept view state did.
+ */
+class KeptLibraryDisplay extends Query.Service<KeptLibraryDisplay>()('playing/KeptLibraryDisplay', {
+	success: LibraryDisplay,
+	tags: [DisplayTag],
+	staleTime: 'Infinity',
+}) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			displayStore,
@@ -293,7 +300,7 @@ export class LoadLibraryDisplay extends Command.Service<LoadLibraryDisplay>()(
 /** Keeps the library's layout for the next visit. */
 export class SaveLibraryDisplay extends Command.Service<SaveLibraryDisplay>()(
 	'playing/SaveLibraryDisplay',
-	{ args: { display: LibraryDisplay }, mode: 'switch' },
+	{ args: { display: LibraryDisplay }, mode: 'switch', invalidates: () => [DisplayTag] },
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -313,8 +320,16 @@ const finished = Command.match({
 	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
 })
 
-const shownDisplay = (model: { readonly display: LibraryDisplay | null }) =>
-	model.display ?? defaultLibraryDisplay
+/** The layout changed here, else the kept one, or null until that is read. */
+const displayOf = (
+	model: { readonly display: LibraryDisplay | null },
+	kept: AsyncResult.AsyncResult<LibraryDisplay, unknown>,
+) => model.display ?? (AsyncResult.isSuccess(kept) ? kept.value : null)
+
+const shownDisplay = (
+	model: { readonly display: LibraryDisplay | null },
+	kept: AsyncResult.AsyncResult<LibraryDisplay, unknown>,
+) => displayOf(model, kept) ?? defaultLibraryDisplay
 
 type CoresResult = AsyncResult.AsyncResult<typeof AccountCores.success.Type, unknown>
 
@@ -322,7 +337,7 @@ const coresOf = (cores: CoresResult) => Option.getOrNull(AsyncResult.value(cores
 
 const Model = Schema.Struct({
 	search: Schema.String,
-	/** Null until the kept layout is read, so the first frame already has it. */
+	/** The layout as changed on this visit; null shows the kept one. */
 	display: Schema.NullOr(LibraryDisplay),
 	minecraftRequired: Schema.Boolean,
 	/** The group being named: a new one when `id` is null. */
@@ -359,6 +374,7 @@ export const LibraryNoDeps = Html.component({
 			queryMany: CoreServers,
 			args: ({ queries }) => coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
 		},
+		display: { query: KeptLibraryDisplay, args: () => ({}) },
 	},
 }).make({
 	init: ($) =>
@@ -371,11 +387,8 @@ export const LibraryNoDeps = Html.component({
 			removing: null,
 			installing: null,
 			givingUp: null,
-		}).run(
-			LoadLibraryDisplay.make().pipe(Command.map((display) => Message.LoadedDisplay({ display }))),
-		),
+		}),
 	update: {
-		LoadedDisplay: ($, { display }) => $.evolve({ display }),
 		ChangedSearch: ($, { search }) => $.evolve({ search }),
 		ReorderedGroups: ($, { from, to }) => {
 			const ids = AsyncResult.isSuccess($.queries.groups)
@@ -389,24 +402,27 @@ export const LibraryNoDeps = Html.component({
 		ClickedHide: ($, { instanceId }) =>
 			$.run(SetInstanceHidden.make({ instanceId, hidden: true }).pipe(finished)),
 		PickedSort: ($, { sortBy }) => {
-			const display = { ...shownDisplay($.model), sortBy }
+			const display = { ...shownDisplay($.model, $.queries.display), sortBy }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
 		PickedGroupBy: ($, { groupBy }) => {
-			const display = { ...shownDisplay($.model), groupBy }
+			const display = { ...shownDisplay($.model, $.queries.display), groupBy }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
 		ChangedFilter: ($, { filter, values }) => {
-			const shown = shownDisplay($.model)
+			const shown = shownDisplay($.model, $.queries.display)
 			const display = { ...shown, filters: { ...shown.filters, [filter]: values } }
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
 		ClearedFilters: ($) => {
-			const display = { ...shownDisplay($.model), filters: defaultLibraryDisplay.filters }
+			const display = {
+				...shownDisplay($.model, $.queries.display),
+				filters: defaultLibraryDisplay.filters,
+			}
 			return $.evolve({ display }).run(SaveLibraryDisplay.make({ display }))
 		},
 		ToggledGroup: ($, { id }) => {
-			const { collapsed, ...rest } = shownDisplay($.model)
+			const { collapsed, ...rest } = shownDisplay($.model, $.queries.display)
 			const display = {
 				...rest,
 				collapsed: collapsed.includes(id)
@@ -442,7 +458,7 @@ export const LibraryNoDeps = Html.component({
 					RenameInstanceGroup.make({ id: naming.id, name: naming.name }).pipe(finished),
 				)
 			// A new group shows once the library groups by them.
-			const display = { ...shownDisplay($.model), groupBy: 'group' as const }
+			const display = { ...shownDisplay($.model, $.queries.display), groupBy: 'group' as const }
 			return $.evolve({ naming: null, display })
 				.run(SaveLibraryDisplay.make({ display }))
 				.run(CreateInstanceGroup.make({ name: naming.name }).pipe(finished))
@@ -507,8 +523,8 @@ export const LibraryNoDeps = Html.component({
 		const intl = h.reads.intl
 		const { instances, processes, hidden, settings, groups: userGroups } = h.queries
 		const { shares, cores, servers } = h.queries
-		const display = model.display
-		const narrowed = isNarrowed(model.search, shownDisplay(model).filters)
+		const display = displayOf(model, h.queries.display)
+		const narrowed = isNarrowed(model.search, shownDisplay(model, h.queries.display).filters)
 		const list = AsyncResult.isSuccess(instances)
 			? instanceList({
 					local: instances.value,
@@ -539,7 +555,7 @@ export const LibraryNoDeps = Html.component({
 				h.h2
 					.class('m-0 text-2xl font-semibold text-contrast')
 					.children(intl.formatMessage(messages.library)),
-				toolbar(h, intl, model.search, shownDisplay(model), entries),
+				toolbar(h, intl, model.search, shownDisplay(model, h.queries.display), entries),
 				groups === undefined || display === null
 					? undefined
 					: groups.length === 0
@@ -554,7 +570,10 @@ export const LibraryNoDeps = Html.component({
 								section: (group, handle) =>
 									groupSection(h, intl, group, {
 										collapsed: !narrowed && display.collapsed.includes(group.id),
-										showHeader: display.groupBy !== 'none',
+										// A lone ungrouped section needs no header.
+										showHeader:
+											display.groupBy !== 'none' &&
+											!(groups.length === 1 && group.id === UNGROUPED),
 										editable: display.groupBy === 'group' && isUserGroup(group.id),
 										handle,
 										running,
@@ -769,31 +788,42 @@ const toolbar = (
 			}),
 			Button(h, {})
 				.on('click', Message.ClickedNewGroup())
-				.children(FolderPlusIcon(h), intl.formatMessage(messages.newGroup)),
+				.children(SquarePlusIcon(h), intl.formatMessage(messages.newGroup)),
 			Button(h, {})
 				.on('click', Message.ClickedNewInstance())
 				.children(PlusIcon(h), intl.formatMessage(messages.newInstance)),
 		),
 		h.div.class('flex flex-wrap items-center gap-2').children(
-			Picker(h, {
-				key: 'sort',
-				icon: ArrowUpDownIcon,
-				label: intl.formatMessage(messages.sortBy),
-				value: display.sortBy,
-				options: LibrarySort.literals.map((sort) => [sort, intl.formatMessage(sortLabels[sort])]),
-				onPick: (sortBy) => Message.PickedSort({ sortBy }),
-			}),
-			Picker(h, {
-				key: 'group-by',
-				icon: LayoutGridIcon,
-				label: intl.formatMessage(messages.groupBy),
-				value: display.groupBy,
-				options: LibraryGroupBy.literals.map((groupBy) => [
-					groupBy,
-					intl.formatMessage(groupByLabels[groupBy]),
-				]),
-				onPick: (groupBy) => Message.PickedGroupBy({ groupBy }),
-			}),
+			h.div.class('contents').children(
+				Combobox(h, {
+					key: 'sort',
+					prefix: ArrowUpDownIcon(h).class('size-5 text-primary'),
+					label: intl.formatMessage(messages.sortBy),
+					class: 'w-max',
+					menuClass: 'min-w-40',
+					maxHeight: 320,
+					value: display.sortBy,
+					options: LibrarySort.literals.map((sort) => ({
+						value: sort,
+						label: intl.formatMessage(sortLabels[sort]),
+					})),
+					onSelect: (sortBy) => Message.PickedSort({ sortBy }),
+				}),
+				Combobox(h, {
+					key: 'group-by',
+					prefix: LayoutGridIcon(h).class('size-5 text-primary'),
+					label: intl.formatMessage(messages.groupBy),
+					class: 'w-max',
+					menuClass: 'min-w-40',
+					value: display.groupBy,
+					options: LibraryGroupBy.literals.map((groupBy) => ({
+						value: groupBy,
+						label: intl.formatMessage(groupByLabels[groupBy]),
+					})),
+					onSelect: (groupBy) => Message.PickedGroupBy({ groupBy }),
+				}),
+			),
+			h.div.class('mx-2 h-6 w-px bg-surface-5'),
 			DropdownFilterBar(h, {
 				key: 'filters',
 				props: {
@@ -973,7 +1003,8 @@ const groupSection = (
 			!options.collapsed &&
 				h.div
 					.class(
-						'mt-2.5 grid gap-3',
+						'grid gap-3',
+						options.showHeader ? 'mt-2.5' : 'mt-3.5',
 						options.compact
 							? 'grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]'
 							: 'grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]',
@@ -1080,6 +1111,23 @@ const instanceCard = (
 					class: compact ? '!rounded-lg' : '!rounded-2xl',
 				},
 			}),
+			instance.sharedInstance !== null &&
+				h.span
+					.attrs({
+						role: 'img',
+						'aria-label':
+							instance.sharedInstance.role !== 'owner' &&
+							instance.sharedInstance.serverManagerName !== null
+								? intl.formatMessage(messages.sharedBy, {
+										name: instance.sharedInstance.serverManagerName,
+									})
+								: intl.formatMessage(messages.sharedByYou),
+					})
+					.class(
+						'absolute z-[2] flex items-center justify-center rounded-full bg-white/70 text-surface-1',
+						compact ? 'left-0 top-0 size-4' : 'left-1.5 top-1.5 size-6',
+					)
+					.children(UsersIcon(h).class(compact ? 'size-2.5' : 'size-4', '[stroke-width:2.5]')),
 			installing &&
 				h.div
 					.class('pointer-events-none absolute inset-0 flex items-center justify-center')
@@ -1223,7 +1271,7 @@ export const Library = LibraryNoDeps.pipe(
 			RemoveInstance.layer,
 			PlayInstance.layer,
 			StopInstance.layer,
-			LoadLibraryDisplay.layer,
+			KeptLibraryDisplay.layer,
 			SaveLibraryDisplay.layer,
 		),
 	),

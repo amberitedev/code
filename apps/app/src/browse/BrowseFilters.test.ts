@@ -1,0 +1,108 @@
+import { expect, it } from '@effect/vitest'
+
+import {
+	clausesOf,
+	DEPENDS_ON,
+	formatDependencyOption,
+	linkedDependency,
+	LINKED,
+	parseDependencyOption,
+	serverClausesOf,
+	settle,
+} from './BrowseFilters.ts'
+
+it('picked options become Modrinth v3 clauses: alternatives within a section, all sections required', () => {
+	expect(
+		clausesOf([
+			{ type: 'game_version', option: '1.21.1' },
+			{ type: 'game_version', option: '1.21' },
+			{ type: 'loader', option: 'fabric' },
+			{ type: 'category:categories', option: 'magic' },
+			{ type: 'category:categories', option: 'food' },
+			{ type: 'environment', option: 'client' },
+			{ type: 'license', option: 'open_source' },
+		]),
+	).toEqual([
+		'game_versions IN [`1.21.1`, `1.21`]',
+		'categories = `fabric`',
+		'categories = `magic`',
+		'categories = `food`',
+		'environment IN [`client_only`, `client_only_server_optional`, `client_or_server_prefers_both`, `client_or_server`]',
+		'open_source = true',
+	])
+})
+
+it('server filters name their own fields, and Online means the last ping answered', () => {
+	expect(
+		serverClausesOf([
+			{ type: 'server_status', option: 'online' },
+			{ type: 'server_content_type', option: 'modpack' },
+			{ type: 'server_category_minecraft_server_features', option: 'bosses' },
+			{ type: 'server_category_minecraft_server_features', option: 'pokemon' },
+		]),
+	).toEqual([
+		'minecraft_java_server.ping.data EXISTS',
+		'minecraft_java_server.content.kind = `modpack`',
+		'categories IN [`bosses`, `pokemon`]',
+	])
+})
+
+it('excluded options leave their matches out, and the categories a link names land in their sections', () => {
+	expect(
+		clausesOf([
+			{ type: 'category:categories', option: 'magic', negative: true },
+			{ type: 'loader', option: 'forge', negative: true },
+			{ type: 'advanced', option: 'ai_content_code', negative: true },
+			{ type: 'advanced', option: 'plugin', negative: true },
+		]),
+	).toEqual([
+		'categories NOT IN [`magic`, `forge`]',
+		'disclosure_types NOT IN [`ai_content_code`]',
+		'all_project_types NOT IN [`plugin`]',
+	])
+	const tags = {
+		categories: [
+			{ name: 'magic', projectType: 'mod', header: 'categories' },
+			{ name: 'cursed', projectType: 'mod', header: 'categories' },
+		],
+		loaders: [{ name: 'fabric', supportedProjectTypes: ['mod'] }],
+	} as unknown as Parameters<typeof settle>[2]
+	expect(
+		settle(
+			[
+				{ type: LINKED, option: 'categories:magic' },
+				{ type: LINKED, option: 'categories!=fabric' },
+				{ type: LINKED, option: 'categories:unknown' },
+			],
+			'mod',
+			tags,
+		),
+	).toEqual([
+		{ type: 'category:categories', option: 'magic' },
+		{ type: 'loader', option: 'fabric', negative: true },
+	])
+})
+
+it('a dependency pick matches the kinds ticked, and a modpack matches what it includes', () => {
+	const option = formatDependencyOption('abc', ['required', 'optional'])
+	expect(parseDependencyOption(option)).toEqual({
+		projectId: 'abc',
+		types: ['required', 'optional'],
+	})
+	expect(parseDependencyOption('abc')).toEqual({ projectId: 'abc', types: ['required'] })
+	expect(clausesOf([{ type: DEPENDS_ON, option }], 'mod')).toEqual([
+		'(required_dependency_project_ids = `abc` OR optional_dependency_project_ids = `abc`)',
+	])
+	expect(clausesOf([{ type: DEPENDS_ON, option: 'abc', negative: true }], 'modpack')).toEqual([
+		'compatible_dependency_project_ids != `abc`',
+	])
+})
+
+it("a link's dep value picks a project the way the old App read it", () => {
+	expect(linkedDependency('abc')).toEqual({ type: DEPENDS_ON, option: 'abc' })
+	expect(linkedDependency('required,optional:abc')).toEqual({
+		type: DEPENDS_ON,
+		option: 'required,optional:abc',
+	})
+	expect(linkedDependency('abc!=')).toEqual({ type: DEPENDS_ON, option: 'abc:', negative: true })
+})

@@ -26,9 +26,11 @@ export const PageHeaderMetadataItem = <M, R = never>(
 		to,
 		action,
 		disabled = false,
+		class: itemClass,
 		children,
 	}: PageHeaderMetadataItemProps<M> & {
 		readonly key?: string | undefined
+		readonly class?: string | undefined
 		readonly children?: View.Children<M, R>
 	},
 ) => {
@@ -73,7 +75,7 @@ export const PageHeaderMetadataItem = <M, R = never>(
 						.children(renderedIcon, children)
 
 	return h.div
-		.class(baseClass, disabled && 'cursor-not-allowed opacity-60')
+		.class(baseClass, disabled && 'cursor-not-allowed opacity-60', itemClass)
 		.attr('data-page-header-metadata-item', '')
 		.children(
 			h.span

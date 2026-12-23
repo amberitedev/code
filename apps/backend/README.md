@@ -22,16 +22,28 @@ D1 goes through `@effect/sql-d1`. There is no Effect tracer: `@effect/platform-c
 `CloudflareTracer` costs CPU on every Effect step whether traces are on or not, about 30 ms of a
 4,096-file push against the Free plan's 10 ms.
 
-Every request must stay under the Free plan's 10 ms of CPU. `vp run backend:cpu` checks that
-before a deploy: it deploys `dev`, calls each RPC alone in a few seconds of its own, cold first
-calls and the largest batches included, and reads each window's CPU p50, p99 and max from the
-Workers analytics, the numbers Cloudflare bills by. It fails if any p99 is over 10 ms, and removes
-its test data afterwards. It takes about 35 minutes and spends about 2,000 of the account's
-daily requests, so it is not in CI. Production's numbers are on the dashboard, under Workers &
-Pages, `amberite-backend`, Metrics, CPU time.
+A request should stay under the Free plan's 10 ms of CPU, which shapes the code in four ways:
 
-Wrangler is pinned to 4.113.0 to avoid the local ProxyWorker connection-loss regression observed
-with 4.115.0. See the [upstream report](https://github.com/cloudflare/workers-sdk/issues/15002).
+- `src/rpc.ts` runs calls itself instead of through Effect's `RpcServer`, whose queues and fibers
+  cost more than most calls do. It speaks the same protocol.
+- What an isolate does as it starts is not billed, so everything is built and compiled then, and
+  `src/warm.ts` runs a sign-in, a read and a push against bindings that are not there. Without it,
+  an isolate's first calls cost about twice as much.
+- Each round trip to D1 or R2 costs CPU as well as time, so a call that reads much reads it in one
+  `sql.batch`.
+- No request goes through a version's files one by one but the one that carries them. The App sends
+  them sorted by object, so each batch of a push extends the list the last one left in R2, and the
+  version's hash is of the object hashes as they stand. A read streams the stored manifest into its
+  answer unparsed.
+
+`vp run backend:cpu` checks the budget before a deploy: it deploys `dev`, calls each RPC alone in a
+few seconds of its own, the largest batches included, and reads each window's CPU p50, p90 and max
+from the Workers analytics, the numbers Cloudflare bills by. It fails if any p50 is over 8 ms or p90
+over 10 ms, and removes its test data afterwards. Cloudflare tolerates a request that is over now
+and then, so the first calls after the deploy are reported on their own and never fail it. It takes
+about 35 minutes and spends about 2,000 of the account's daily requests, so it is not in CI.
+Production's numbers are on the dashboard, under Workers & Pages, `amberite-backend`, Metrics, CPU
+time.
 
 Account and social handlers port the public Labrinth behavior from these files in Modrinth's
 repository:
@@ -47,7 +59,7 @@ implementation. It does not contain Modrinth production users, credentials, or p
 The account calls keep Labrinth's user, session and friend behavior. Sessions use `mra_`
 tokens, expire after 14 days, and can rotate within a fixed 60-day refresh window. D1 stores token
 hashes. Passwords use Workers Web Crypto PBKDF2-SHA256 with a unique salt rather than Labrinth's
-Argon2 implementation. Password strength uses zxcvbn. No legacy passwords are imported.
+Argon2 implementation. No legacy passwords are imported.
 
 Password sign-up/login, TOTP with backup codes, session listing/revocation/rotation, profile and
 avatar changes, friends, blocking, preferences, and notifications have local implementations.

@@ -1,7 +1,7 @@
-// The CPU check (`vp run backend:cpu`): deploys the dev stage, calls each backend RPC in a window
-// of its own, and reads the CPU Cloudflare recorded for each from the Workers analytics. Fails if
-// any window's p99 is over the Free plan's 10 ms. Run it before a deploy, not in CI: it takes
-// about 35 minutes and writes to dev's data, which it removes after.
+// The CPU check (`vp run backend:cpu`): deploys the dev stage and calls each RPC in a window of its
+// own. Fails if the CPU Cloudflare recorded for one is over budget at p50 or p90. The first call on
+// a new isolate may be over, which Cloudflare tolerates, so those are only reported. Takes about 35
+// minutes and writes to dev's data, which it removes after.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeCrypto from 'node:crypto'
@@ -14,7 +14,7 @@ import { PASSWORD } from '../src/common/crypto'
 import { client } from '../tests/client.mjs'
 
 const RUNS = Array.from({ length: 10 }, (_, i) => i)
-const BUDGET_US = 10_000
+const BUDGET_US = { p50: 8_000, p90: 10_000 }
 /** Quiet time each side of a window. Its query reaches a second past it: a short range reads nothing. */
 const GAP_MS = 2500
 const WORKER = 'amberite-backend-dev'
@@ -39,6 +39,12 @@ let token = fixedToken ?? signIn()
 const account: string =
 	process.env.CLOUDFLARE_ACCOUNT_ID ?? JSON.parse(wrangler(['whoami', '--json'])).accounts[0].id
 
+/**
+ * How far this machine's clock is ahead of Cloudflare's, in ms. The analytics go by Cloudflare's,
+ * and a few seconds are enough for a window to read the calls of the one before it.
+ */
+let ahead = 0
+
 type Answer = { errors?: { code: number }[]; data?: unknown; result?: unknown }
 
 /** Cloudflare's API at `path`, POSTing `body` when given. */
@@ -48,6 +54,8 @@ async function cloudflare<T>(path: string, body?: object, renewed = false): Prom
 		headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
 		body: body && JSON.stringify(body),
 	})
+	// The header has whole seconds, so on average it is half a second behind.
+	ahead = Date.now() - Date.parse(response.headers.get('date') ?? '') - 500
 	const answer: Answer = await response.json()
 	const lapsed =
 		[401, 403].includes(response.status) ||
@@ -114,6 +122,8 @@ interface Window {
 	outcomes: Map<string, number>
 }
 const windows: Window[] = []
+/** The window of calls that each meet a new isolate, which is reported and never fails. */
+const COLD = 'first calls after deploy (cold)'
 
 /** One window: `run` for each of `args`, one call after another, alone in it. */
 async function measure<A>(
@@ -137,16 +147,16 @@ async function measure<A>(
 
 interface Seen {
 	sum: { requests: number }
-	quantiles: { cpuTimeP50: number; cpuTimeP99: number }
+	quantiles: { cpuTimeP50: number; cpuTimeP90: number }
 	max: { cpuTime: number }
 }
 
 /** Each window's CPU, once the analytics hold every request it sent. */
 async function readWindows() {
-	const fields = 'sum { requests } quantiles { cpuTimeP50 cpuTimeP99 } max { cpuTime }'
+	const fields = 'sum { requests } quantiles { cpuTimeP50 cpuTimeP90 } max { cpuTime }'
 	const second = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z')
 	const range = (window: Window) =>
-		`datetime_geq: "${second(window.start - 1000)}", datetime_leq: "${second(window.end + 1000)}"`
+		`datetime_geq: "${second(window.start - ahead - 1000)}", datetime_leq: "${second(window.end - ahead + 1000)}"`
 	const read = async (batch: Window[]) => {
 		const queries = batch.map(
 			(window, index) =>
@@ -349,7 +359,7 @@ const content: Parameters<typeof call<'CreateVersion'>>[1]['content'] = {
 const FILES = 4096
 const SIZE = 20_000
 const BATCH = client.PUSH_BATCH_FILES
-/** A version's files, `count` of them, each its own object. */
+/** A version's files, `count` of them, each its own object, sorted as a push sends them. */
 const files = (count = FILES) =>
 	Array.from({ length: count }, () => {
 		const object = sha256(NodeCrypto.randomBytes(32))
@@ -362,24 +372,19 @@ const files = (count = FILES) =>
 			object,
 			objectSize: SIZE + 16,
 		}
-	})
+	}).sort((a, b) => (a.object < b.object ? -1 : 1))
 type File = ReturnType<typeof files>[number]
 const rootOf = (external: File[]) =>
-	sha256(
-		Buffer.concat(
-			[...new Set(external.map((file) => file.object))].sort().map((o) => Buffer.from(o, 'hex')),
-		),
-	)
-/** A push of `external` to share `share` as the App sends it: whole batches, then the rest last. */
+	sha256(Buffer.concat(external.map((file) => Buffer.from(file.object, 'hex'))))
+/** A push of `external` to share `share` as the App sends it: its batches, then the version. */
 function pushOf(share: string, external: File[]) {
 	const versionHash = rootOf(external)
 	const batches: File[][] = []
 	for (let i = 0; i < external.length; i += BATCH) batches.push(external.slice(i, i + BATCH))
-	const last = batches.pop() ?? []
 	return {
 		versionHash,
 		batches: batches.map((list, batch) => ({ id: share, versionHash, batch, files: list })),
-		last: { id: share, content, versionHash, files: last, batches: batches.length },
+		version: { id: share, content, versionHash, batches: batches.length },
 	}
 }
 type Push = ReturnType<typeof pushOf>
@@ -425,12 +430,11 @@ async function calls() {
 		() => attempt('ListCores', undefined, owner),
 		() => attempt('ListUserNotifications', { id: named('owner') }, owner),
 		() => attempt('GetUsers', { ids: [named('f0')] }, owner),
-		() => attempt('ListFriendStatuses', undefined, owner),
 		() => attempt('GetPreferences', { id: named('owner') }, owner),
 		() => attempt('ReportState', coreState, ownKey),
 		() => attempt('ReportStorage', storage([]), poolKey),
 	]
-	await measure('first calls after deploy', first, (send) => send())
+	await measure(COLD, first, (send) => send())
 
 	await measure('CheckHealth', RUNS, () => attempt('CheckHealth', undefined))
 	await measure('GetCurrentUser', RUNS, () => attempt('GetCurrentUser', undefined, owner))
@@ -440,7 +444,6 @@ async function calls() {
 	await measure('GetUser', RUNS, () => attempt('GetUser', { id: named('f0') }, owner))
 	await measure('SearchUsers', RUNS, () => attempt('SearchUsers', { query: prefix }, owner))
 	await measure(`ListFriends (${FRIENDS})`, RUNS, () => attempt('ListFriends', undefined, owner))
-	await measure('ListFriendStatuses', RUNS, () => attempt('ListFriendStatuses', undefined, owner))
 	await measure('AddFriend', RUNS, (i) =>
 		attempt('AddFriend', { id: named(`stranger${i}`) }, owner),
 	)
@@ -635,19 +638,21 @@ async function calls() {
 	const firsts = shares.map((share) => pushOf(share, files()))
 	for (const push of firsts) {
 		for (const batch of push.batches) await must('AddVersionFiles', batch, owner)
-		await must('CreateVersion', push.last, owner)
+		await must('CreateVersion', push.version, owner)
 	}
 	await must('ReportStorage', storage(held(firsts)), poolKey)
-	// Each share's second version: its first batch in a window, its other batches outside any, then
-	// its last request, which joins them.
+	// Each share's second version: its first and last batches in a window, the others outside any.
 	const seconds = shares.map((share) => pushOf(share, files()))
 	await measure(`AddVersionFiles (${BATCH} files)`, seconds, (push) =>
 		attempt('AddVersionFiles', push.batches[0]!, owner),
 	)
 	for (const push of seconds)
-		for (const batch of push.batches.slice(1)) await must('AddVersionFiles', batch, owner)
-	await measure(`CreateVersion (last of ${FILES} files)`, seconds, (push) =>
-		attempt('CreateVersion', push.last, owner),
+		for (const batch of push.batches.slice(1, -1)) await must('AddVersionFiles', batch, owner)
+	await measure(`AddVersionFiles (last ${BATCH} of ${FILES} files)`, seconds, (push) =>
+		attempt('AddVersionFiles', push.batches.at(-1)!, owner),
+	)
+	await measure(`CreateVersion (${FILES} files)`, seconds, (push) =>
+		attempt('CreateVersion', push.version, owner),
 	)
 	const versions = held([...firsts, ...seconds])
 	await must('ReportStorage', storage(versions), poolKey)
@@ -677,8 +682,10 @@ async function calls() {
 		),
 	)
 	const smalls = shares.map((share) => pushOf(share, files(BATCH)))
-	await measure(`CreateVersion (${BATCH} files, one request)`, smalls, (push) =>
-		attempt('CreateVersion', push.last, owner),
+	for (const push of smalls)
+		for (const batch of push.batches) await must('AddVersionFiles', batch, owner)
+	await measure(`CreateVersion (${BATCH} files)`, smalls, (push) =>
+		attempt('CreateVersion', push.version, owner),
 	)
 	await measure('DeleteVersion', shares, (id) =>
 		attempt('DeleteVersion', { id, version: 1 }, owner),
@@ -691,7 +698,7 @@ async function calls() {
 	// Moderation.
 	const targets = RUNS.map((i) => named(`target${i}`))
 	await measure('GetBlacklistStatus', targets, (userId) =>
-		attempt('GetBlacklistStatus', { userId }, owner),
+		attempt('GetBlacklistStatus', { userId }, admin),
 	)
 	await measure('BlacklistUsers', targets, (userId) =>
 		attempt('BlacklistUsers', { userIds: [userId] }, admin),
@@ -740,8 +747,8 @@ async function calls() {
 	for (const push of serverPushes)
 		for (const batch of push.batches.slice(1))
 			await must('AddServerShareVersionFiles', batch, ownKey)
-	await measure(`CreateServerShareVersion (last of ${FILES} files)`, serverPushes, (push) =>
-		attempt('CreateServerShareVersion', push.last, ownKey),
+	await measure(`CreateServerShareVersion (${FILES} files)`, serverPushes, (push) =>
+		attempt('CreateServerShareVersion', push.version, ownKey),
 	)
 	await measure(`GetLatestShareVersion (${FILES} files)`, servers, (id) =>
 		attempt('GetLatestShareVersion', { id }, ownKey),
@@ -816,37 +823,40 @@ try {
 		sent,
 		seen: seen?.sum.requests ?? 0,
 		p50: seen?.quantiles.cpuTimeP50,
-		p99: seen?.quantiles.cpuTimeP99,
+		p90: seen?.quantiles.cpuTimeP90,
 		max: seen?.max.cpuTime,
 		outcomes: [...outcomes].map(([outcome, count]) => `${outcome} ${count}`).join(', '),
 	}))
+	const isOver = (row: (typeof rows)[number]) =>
+		row.name !== COLD && ((row.p50 ?? 0) > BUDGET_US.p50 || (row.p90 ?? 0) > BUDGET_US.p90)
 	const cells = (...values: (string | number)[]) =>
 		[
 			String(values[0]).padEnd(46),
 			...values.slice(1, 6).map((value) => String(value).padStart(6)),
 			` ${values[6]}`,
 		].join(' ')
-	console.log(`\n${cells('call', 'sent', 'seen', 'p50', 'p99', 'max', 'answers')}`)
+	console.log(`\n${cells('call', 'sent', 'seen', 'p50', 'p90', 'max', 'answers')}`)
 	for (const row of rows) {
-		const over = (row.p99 ?? 0) > BUDGET_US ? '  OVER' : ''
 		console.log(
 			cells(
 				row.name,
 				row.sent,
 				row.seen,
 				ms(row.p50),
-				ms(row.p99),
+				ms(row.p90),
 				ms(row.max),
-				row.outcomes + over,
+				row.outcomes + (isOver(row) ? '  OVER' : ''),
 			),
 		)
 	}
 	console.log(
 		`CPU in ms, from the Workers analytics of each window. ${requests} requests in ${Math.round((Date.now() - began) / 60_000)} minutes.`,
 	)
-	const over = rows.filter((row) => (row.p99 ?? 0) > BUDGET_US)
+	const over = rows.filter(isOver)
 	if (over.length) {
-		console.error(`${over.length} calls are over ${BUDGET_US / 1000} ms at p99.`)
+		console.error(
+			`${over.length} calls are over ${BUDGET_US.p50 / 1000} ms at p50 or ${BUDGET_US.p90 / 1000} ms at p90.`,
+		)
 		process.exitCode = 1
 	}
 } finally {

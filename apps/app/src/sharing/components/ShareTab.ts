@@ -1,15 +1,20 @@
 import { WatchFriends } from '@amberite/client-runtime/queries/friends'
-import { ShareMembers, WatchInstance } from '@amberite/client-runtime/queries/sharing'
+import {
+	type ShareMember,
+	ShareMembers,
+	WatchInstance,
+} from '@amberite/client-runtime/queries/sharing'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
-import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
+import {
+	initialInvitedPlayersView,
+	InvitedPlayersTable,
+} from '@amberite/ui/components/sharing/InvitedPlayersTable'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
-import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
@@ -22,6 +27,7 @@ import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
+import { AppRoute } from '../../routes.ts'
 import { InviteFriendsModal } from './InviteFriendsModal.ts'
 import { InviteLinks } from './InviteLinks.ts'
 import { PublishModal } from './PublishModal.ts'
@@ -53,14 +59,10 @@ const messages = defineMessages({
 		id: 'app.instance.share.unable-to-connect.heading',
 		defaultMessage: 'Unable to connect',
 	},
-	members: { id: 'sharing.tab.members', defaultMessage: 'Members' },
-	owner: { id: 'sharing.tab.owner', defaultMessage: 'You own this shared instance.' },
 	member: {
 		id: 'sharing.tab.member',
 		defaultMessage: 'A friend shares this instance with you. Their updates reach you here.',
 	},
-	invited: { id: 'sharing.tab.invited', defaultMessage: 'Invited' },
-	remove: { id: 'sharing.tab.remove', defaultMessage: 'Remove {name}' },
 	removeTitle: {
 		id: 'app.instance.share.remove-user-modal.remove-button',
 		defaultMessage: 'Revoke access',
@@ -71,12 +73,7 @@ const messages = defineMessages({
 			"If you revoke {username}'s access to this shared instance, you'll need to invite them again before they can receive updates.",
 	},
 	pushUpdate: { id: 'sharing.tab.push-update', defaultMessage: 'Push update' },
-	stopSharing: { id: 'sharing.tab.stop-sharing', defaultMessage: 'Stop sharing' },
-	stopSharingDescription: {
-		id: 'sharing.tab.stop-sharing-description',
-		defaultMessage:
-			'Everyone you shared this instance with loses access to its updates. Your instance stays as it is.',
-	},
+	inviteFriendsTable: { id: 'app.instance.share.invite-friends', defaultMessage: 'Invite friends' },
 	leave: { id: 'sharing.tab.leave', defaultMessage: 'Leave' },
 	leaveTitle: { id: 'sharing.tab.leave-title', defaultMessage: 'Leave shared instance' },
 	leaveDescription: {
@@ -87,7 +84,15 @@ const messages = defineMessages({
 	failed: { id: 'sharing.tab.failed', defaultMessage: 'Could not change the shared instance' },
 })
 
-const Modal = Schema.Literals(['invite', 'publish', 'update', 'stop', 'leave', 'signIn'])
+const Modal = Schema.Literals(['invite', 'publish', 'update', 'leave', 'signIn'])
+
+/** What the members table shows: its search, sort and invite-method filter. */
+const MembersView = Schema.Struct({
+	search: Schema.String,
+	sortColumn: Schema.Literals(['username', 'joined', 'lastPlayed', 'actions']),
+	sortDirection: Schema.Literals(['asc', 'desc']),
+	methodFilter: Schema.Literals(['all', 'direct', 'link']),
+})
 
 /** A member the owner asked to remove, until they confirm. */
 const Removing = Schema.Struct({
@@ -99,7 +104,7 @@ const Removing = Schema.Struct({
 const Message = UiSchema.TaggedEnum({
 	Opened: { modal: Modal },
 	ClosedModal: {},
-	ConfirmedStop: {},
+	ChangedMembersView: { view: MembersView },
 	ConfirmedLeave: { sharedInstanceId: Schema.String },
 	ClickedRemove: { member: Removing },
 	ConfirmedRemove: {},
@@ -115,7 +120,11 @@ const Message = UiSchema.TaggedEnum({
 export const ShareTabNoDeps = Html.component({
 	name: 'ShareTab',
 	props: Schema.Struct({ instanceId: Schema.String }),
-	model: Schema.Struct({ modal: Schema.NullOr(Modal), removing: Schema.NullOr(Removing) }),
+	model: Schema.Struct({
+		modal: Schema.NullOr(Modal),
+		removing: Schema.NullOr(Removing),
+		membersView: MembersView,
+	}),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -124,12 +133,11 @@ export const ShareTabNoDeps = Html.component({
 		members: { query: ShareMembers, args: ({ props }) => ({ instanceId: props.instanceId }) },
 	},
 }).make({
-	init: () => ({ modal: null, removing: null }),
+	init: () => ({ modal: null, removing: null, membersView: initialInvitedPlayersView }),
 	update: {
 		Opened: ($, { modal }) => $.evolve({ modal }),
 		ClosedModal: ($) => $.evolve({ modal: null, removing: null }),
-		ConfirmedStop: ($) =>
-			$.run(ShareAction.make({ instanceId: $.props.instanceId, change: { _tag: 'StopSharing' } })),
+		ChangedMembersView: ($, { view }) => $.evolve({ membersView: view }),
 		ConfirmedLeave: ($, { sharedInstanceId }) =>
 			$.run(
 				ShareAction.make({
@@ -202,22 +210,6 @@ export const ShareTabNoDeps = Html.component({
 				onEmit: { Hide: () => Message.ClosedModal(), SignedIn: () => Message.ClosedModal() },
 			}),
 			ConfirmModal(h, {
-				key: 'stop',
-				props: {
-					open: model.modal === 'stop',
-					title: t(messages.stopSharing),
-					description: t(messages.stopSharingDescription),
-					proceedIcon: UnlinkIcon,
-					proceedLabel: t(messages.stopSharing),
-					markdown: false,
-				},
-				onEmit: {
-					Proceed: () => Message.ConfirmedStop(),
-					Hide: () => Message.ClosedModal(),
-					AfterHide: () => undefined,
-				},
-			}),
-			ConfirmModal(h, {
 				key: 'remove',
 				props: {
 					open: model.removing !== null,
@@ -283,19 +275,55 @@ export const ShareTabNoDeps = Html.component({
 				...modals,
 			)
 
-		const actions = owner
-			? [
-					Button(h, { disabled: busy })
-						.on('click', Message.Opened({ modal: 'stop' }))
-						.children(UnlinkIcon(h), t(messages.stopSharing)),
-					Button(h, {})
+		// The owner and the friend who shared it are not members of their own share.
+		const others = (value: ReadonlyArray<ShareMember>) =>
+			value.filter((member) => member.id !== me && member.id !== share.managerId)
+		const members = AsyncResult.match(h.queries.members, {
+			onInitial: () => h.div.class('h-64'),
+			onFailure: ({ cause }) =>
+				EmptyState(h, {
+					type: 'no-connection',
+					heading: t(messages.unableToConnect),
+					description: Cause.pretty(cause),
+				}),
+			onSuccess: ({ value }) =>
+				InvitedPlayersTable(h, {
+					intl: h.reads.intl,
+					rows: others(value).map((member) => ({
+						id: member.id,
+						username: member.username,
+						avatarUrl: member.avatarUrl,
+						joinedAt: member.joinedAt === null ? null : Date.parse(member.joinedAt),
+						lastPlayedAt: member.lastPlayed === null ? null : Date.parse(member.lastPlayed),
+						method: member.method,
+					})),
+					view: model.membersView,
+					canManage: owner,
+					disabled: busy,
+					inviteLabel: t(messages.inviteFriendsTable),
+					pushUpdate: Button(h, { size: 'lg' })
 						.on('click', Message.Opened({ modal: 'publish' }))
 						.children(UploadIcon(h), t(messages.pushUpdate)),
-					Button(h, { type: 'colored', color: 'brand' })
-						.on('click', Message.Opened({ modal: 'invite' }))
-						.children(UserPlusIcon(h), t(messages.inviteFriends)),
-				]
-			: [
+					userHref: (row) => AppRoute.User.href({ params: { user: row.username } }),
+					onView: (view) => Message.ChangedMembersView({ view }),
+					onInvite: Message.Opened({ modal: 'invite' }),
+					onRemove: (row) =>
+						Message.ClickedRemove({
+							member: {
+								userId: row.id,
+								username: row.username,
+								othersPending: value.some(
+									(other) => other.id !== row.id && other.joinedAt === null,
+								),
+							},
+						}),
+				}),
+		})
+
+		return h.div.class('flex flex-col gap-4').children(
+			!owner &&
+				h.div.class('flex flex-wrap items-center gap-2').children(
+					h.span.class('min-w-0 flex-1 text-sm text-secondary').children(t(messages.member)),
 					Button(h, { disabled: busy })
 						.on('click', Message.Opened({ modal: 'leave' }))
 						.children(LogOutIcon(h), t(messages.leave)),
@@ -304,78 +332,14 @@ export const ShareTabNoDeps = Html.component({
 						props: { instanceId: instance.id },
 						onEmit: { Clicked: () => Message.Opened({ modal: 'update' }) },
 					}),
-				]
-
-		const members = AsyncResult.match(h.queries.members, {
-			onInitial: () => h.div.class('h-32'),
-			onFailure: ({ cause }) =>
-				EmptyState(h, {
-					type: 'no-connection',
-					heading: t(messages.unableToConnect),
-					description: Cause.pretty(cause),
-				}),
-			onSuccess: ({ value }) =>
-				h.ul.class('m-0 flex list-none flex-col gap-1 p-0').children(
-					value.map((member) =>
-						h.li
-							.key(member.id)
-							.class('flex items-center gap-3 rounded-xl bg-surface-3 px-4 py-2')
-							.children(
-								UserAvatar(h, {
-									key: member.id,
-									src: member.avatarUrl,
-									grayscale: !member.joined,
-								}),
-								h.span
-									.class('min-w-0 flex-1 truncate font-medium text-contrast')
-									.children(member.username),
-								!member.joined &&
-									h.span.class('text-sm text-secondary').children(t(messages.invited)),
-								owner &&
-									member.id !== me &&
-									IconButton(h, {
-										label: t(messages.remove, { name: member.username }),
-										type: 'quiet',
-										disabled: busy,
-									})
-										.on(
-											'click',
-											Message.ClickedRemove({
-												member: {
-													userId: member.id,
-													username: member.username,
-													othersPending: value.some(
-														(other) => other.id !== member.id && !other.joined,
-													),
-												},
-											}),
-										)
-										.children(UserXIcon(h)),
-							),
-					),
 				),
-		})
-
-		return h.div
-			.class('flex flex-col gap-4')
-			.children(
+			members,
+			owner &&
 				h.div
-					.class('flex flex-wrap items-center gap-2')
-					.children(
-						h.div
-							.class('flex min-w-0 flex-1 flex-col')
-							.children(
-								h.h2.class('m-0 text-lg font-semibold text-contrast').children(t(messages.members)),
-								h.span
-									.class('text-sm text-secondary')
-									.children(t(owner ? messages.owner : messages.member)),
-							),
-						...actions,
-					),
-				members,
-				owner && InviteLinks(h, { key: 'links', props: { instanceId: instance.id } }),
-				...modals,
-			)
+					.class('mt-2')
+					.children(InviteLinks(h, { key: 'links', props: { instanceId: instance.id } })),
+			...modals,
+		)
 	},
 })
 

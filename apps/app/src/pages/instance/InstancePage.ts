@@ -8,6 +8,7 @@ import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
 import { InstanceWorlds } from '../../playing/components/InstanceWorlds.ts'
 import { Screenshots } from '../../playing/components/Screenshots.ts'
 import { AppRoute } from '../../routes.ts'
+import type { SettingsTab } from '../../settings/message.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
 import { ShareTab } from '../../sharing/components/ShareTab.ts'
 import { PageLayout } from '../../shell/page-layout.ts'
@@ -31,13 +32,18 @@ type InstanceRoute = Extract<
  * `/instance/:id` and its tabs: the instance frame, keyed by the instance so switching tabs keeps
  * it, around the tab the route names. Each tab's body is its owner's piece.
  */
-export const InstancePage = <M>(h: Html.H<M>, route: InstanceRoute) => {
+export const InstancePage = <M>(
+	h: Html.H<M>,
+	route: InstanceRoute,
+	onOpenSettings: (tab: SettingsTab) => M,
+) => {
 	const id = route.params.id
 	const tab = <R>(tab: InstanceTab, body: View.Content<M, R>) =>
 		PageLayout(h, {
 			main: InstanceFrame(h, {
 				key: `instance:${id}`,
 				props: { instanceId: id, tab, path: AppRoute.print(route) },
+				onEmit: { OpenAppSettings: ({ tab }) => onOpenSettings(tab) },
 				slots: { default: body },
 			}),
 		})
@@ -58,7 +64,10 @@ export const InstancePage = <M>(h: Html.H<M>, route: InstanceRoute) => {
 		case 'InstanceFiles':
 			return tab(
 				'files',
-				FileList(h, { key: `files:${id}`, props: { where: { _tag: 'Local' }, instanceId: id } }),
+				FileList(h, {
+					key: `files:${id}`,
+					props: { where: { _tag: 'Local' }, instanceId: id, showRefreshButton: true },
+				}),
 			)
 		case 'InstanceShare':
 			return tab('share', ShareTab(h, { key: `share:${id}`, props: { instanceId: id } }))

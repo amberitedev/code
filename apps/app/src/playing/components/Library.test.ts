@@ -21,7 +21,7 @@ import {
 } from '../commands.ts'
 import { defaultLibraryDisplay } from '../library.ts'
 import { instance, onCore, share } from '../testInstance.ts'
-import { LibraryEvents, LibraryNoDeps, LoadLibraryDisplay, SaveLibraryDisplay } from './Library.ts'
+import { LibraryEvents, LibraryNoDeps, SaveLibraryDisplay } from './Library.ts'
 
 const home: ListedCore = {
 	id: 'home',
@@ -65,7 +65,7 @@ const scene = (
 		steps(
 			scene
 				.shared(I18n, englishIntl)
-				.resolve(LoadLibraryDisplay, display)
+				.loaded('display', display)
 				.loaded('processes', [])
 				.loaded('launching', [])
 				.loaded('hidden', ['Hidden'])

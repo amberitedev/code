@@ -461,7 +461,7 @@ export const OpenedLinksView = Html.component({
 				AddCore(h, {
 					key: `approve-${model.approveCode}`,
 					props: { open: true, code: model.approveCode },
-					onEmit: { Hide: () => Message.ClosedApprove() },
+					onEmit: { Added: () => undefined, Hide: () => Message.ClosedApprove() },
 				}),
 			MinecraftRequiredModal(h, {
 				props: { open: model.minecraftRequired },

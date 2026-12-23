@@ -259,7 +259,11 @@ export const ShareMember = Schema.Struct({
 	id: Schema.String,
 	username: Schema.String,
 	avatarUrl: Schema.NullOr(Schema.String),
-	joined: Schema.Boolean,
+	/** Null while the invite is pending. */
+	joinedAt: Schema.NullOr(Schema.String),
+	lastPlayed: Schema.NullOr(Schema.String),
+	/** How they came in: invited by name, or through an invite link. */
+	method: Schema.Literals(['direct', 'link']),
 })
 export type ShareMember = typeof ShareMember.Type
 
@@ -288,7 +292,10 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 													id: user.id,
 													username: profile?.username ?? user.id,
 													avatarUrl: profile?.avatarUrl ?? null,
-													joined: user.joinedAt !== null,
+													joinedAt: user.joinedAt,
+													lastPlayed: user.lastPlayed,
+													method:
+														user.joinType === 'link' ? ('link' as const) : ('direct' as const),
 												}
 											}),
 										),

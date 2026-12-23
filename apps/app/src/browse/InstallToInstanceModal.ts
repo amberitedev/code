@@ -1,30 +1,70 @@
-import type { ProjectType } from '@amberite/contracts/engine'
+import { ModLoader, type ProjectType } from '@amberite/contracts/engine'
 import { InstallCandidates } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { Chips } from '@amberite/ui/components/base/Chips'
+import { ListStatus } from '@amberite/ui/components/base/ListStatus'
+import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
-import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
+import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
+import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component, UiSchema } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
+import { InstanceIcon } from '../components/InstanceIcon.ts'
 import { InstallProject } from '../content/install.ts'
+import { AppRoute } from '../routes.ts'
+import { NewInstance, OpenedNewInstance } from '../shell/new-instance.ts'
 
 const messages = defineMessages({
-	header: { id: 'install-modal.header', defaultMessage: 'Install {project}' },
-	incompatible: { id: 'install-modal.incompatible', defaultMessage: 'Not compatible' },
-	none: {
-		id: 'install-modal.no-instances',
-		defaultMessage: 'You have no instances this project can go into.',
+	header: { id: 'instances.content-install.header', defaultMessage: 'Install project' },
+	instanceType: { id: 'instances.content-install.instance-type', defaultMessage: 'Instance type' },
+	existingTab: {
+		id: 'instances.content-install.existing-tab',
+		defaultMessage: 'Existing instance',
 	},
-	installed: { id: 'install-modal.installed', defaultMessage: 'Installed {project}' },
+	newTab: { id: 'instances.content-install.new-tab', defaultMessage: 'New instance' },
+	searchPlaceholder: {
+		id: 'instances.content-install.search-placeholder',
+		defaultMessage: 'Search instance',
+	},
+	showUnavailable: {
+		id: 'instances.content-install.show-unavailable',
+		defaultMessage: 'Show unavailable',
+	},
+	hideUnavailable: {
+		id: 'instances.content-install.hide-unavailable',
+		defaultMessage: 'Hide unavailable',
+	},
+	installedBadge: { id: 'instances.content-install.installed-badge', defaultMessage: 'Installed' },
+	installButton: { id: 'instances.content-install.install-button', defaultMessage: 'Install' },
+	incompatibleTooltip: {
+		id: 'instances.content-install.incompatible-tooltip',
+		defaultMessage:
+			'This instance uses a different loader or game version than this project supports.',
+	},
+	compatibleCount: {
+		id: 'instances.content-install.compatible-count',
+		defaultMessage: '{count} compatible {count, plural, one {instance} other {instances}}',
+	},
+	noInstances: {
+		id: 'instances.content-install.no-instances',
+		defaultMessage: 'No compatible instances found',
+	},
 	failed: { id: 'install-modal.failed', defaultMessage: 'Could not install {project}' },
 })
 
@@ -33,6 +73,7 @@ export const Picking = Schema.Struct({
 	projectId: Schema.String,
 	versionId: Schema.NullOr(Schema.String),
 	title: Schema.String,
+	iconUrl: Schema.NullOr(Schema.String),
 	projectType: Schema.String,
 	targets: Schema.Array(Schema.Struct({ game_version: Schema.String, loader: Schema.String })),
 })
@@ -43,6 +84,7 @@ export const pickingOf = (
 	project: {
 		readonly id: string
 		readonly title: string
+		readonly iconUrl?: string | null | undefined
 		readonly projectType: string
 		readonly gameVersions: ReadonlyArray<string>
 		readonly loaders: ReadonlyArray<string>
@@ -52,6 +94,7 @@ export const pickingOf = (
 	projectId: project.id,
 	versionId,
 	title: project.title,
+	iconUrl: project.iconUrl ?? null,
 	projectType: project.projectType,
 	targets: project.gameVersions.flatMap((game_version) =>
 		(project.loaders.length === 0 ? ['vanilla'] : project.loaders).map((loader) => ({
@@ -61,14 +104,39 @@ export const pickingOf = (
 	),
 })
 
+/**
+ * The loaders a new instance for the project can have, in the old order. Modrinth's `minecraft`
+ * and `datapack` need none, so they stand for vanilla; shader loaders have no instance of their own.
+ */
+const newInstanceLoaders = (picking: Picking) => {
+	const named = new Set(
+		picking.targets.map(({ loader }) =>
+			loader === 'minecraft' || loader === 'datapack' ? 'vanilla' : loader,
+		),
+	)
+	return ModLoader.literals.filter((loader) => named.has(loader))
+}
+
+const Tab = Schema.Literals(['existing', 'new'])
+type Tab = typeof Tab.Type
+
 const Message = UiSchema.TaggedEnum({
+	Searched: { text: Schema.String },
+	ToggledUnavailable: {},
 	ClickedInstall: { instanceId: Schema.String },
-	Installed: { projectId: Schema.String },
-	InstallFailed: { projectId: Schema.String, reason: Schema.String },
+	Finished: {
+		projectId: Schema.String,
+		instanceId: Schema.String,
+		failure: Schema.NullOr(Schema.String),
+	},
+	PickedTab: { tab: Tab },
 	Hid: {},
 })
 
 const InstallToInstanceModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+
+/** One install of a project into an instance, as the model lists them. */
+const installOf = (projectId: string, instanceId: string) => `${projectId}/${instanceId}`
 
 const engineType = (projectType: string): ProjectType =>
 	projectType === 'shader'
@@ -79,12 +147,19 @@ const engineType = (projectType: string): ProjectType =>
 
 /**
  * Asks which of this machine's instances a project goes into, when the page it was found on has
- * none. Open while `picking` is set; the parent clears it on `Closed`.
+ * none, as the old App's install dialog did. "New instance" hands the project to the creation
+ * flow. Open while `picking` is set; the parent clears it on `Closed`.
  */
 export const InstallToInstanceModal = Html.component({
 	name: 'InstallToInstanceModal',
 	props: Schema.Struct({ picking: Schema.NullOr(Picking) }),
-	model: Schema.Struct({ installing: Schema.NullOr(Schema.String) }),
+	model: Schema.Struct({
+		search: Schema.String,
+		hideUnavailable: Schema.Boolean,
+		/** Installs started and finished here, by `installOf`; they outlive the dialog. */
+		installing: Schema.Array(Schema.String),
+		installed: Schema.Array(Schema.String),
+	}),
 	message: Message,
 	events: InstallToInstanceModalEvents,
 	reads: { intl: I18n },
@@ -105,118 +180,236 @@ export const InstallToInstanceModal = Html.component({
 	},
 })
 	.make({
-		init: () => ({ installing: null }),
+		init: () => ({ search: '', hideUnavailable: false, installing: [], installed: [] }),
 		update: {
+			Searched: ($, { text }) => $.evolve({ search: text }),
+			ToggledUnavailable: ($) => $.evolve({ hideUnavailable: !$.model.hideUnavailable }),
 			ClickedInstall: ($, { instanceId }) => {
 				const { picking } = $.props
 				if (picking === null) return $.model
-				return $.evolve({ installing: instanceId }).run(
+				const { projectId } = picking
+				return $.evolve({
+					installing: (ids) => [...ids, installOf(projectId, instanceId)],
+				}).run(
 					InstallProject.make({
 						where: { _tag: 'Local' },
 						instanceId,
-						projectId: picking.projectId,
+						projectId,
 						versionId: picking.versionId,
 						projectType: picking.projectType,
-					}),
+					}).pipe(
+						Command.map((outcome) =>
+							Message.Finished({
+								projectId,
+								instanceId,
+								failure: outcome._tag === 'InstallFailed' ? outcome.reason : null,
+							}),
+						),
+					),
 				)
 			},
-			Installed: ($) =>
-				$.evolve({ installing: null })
-					.send(
-						Notifications,
-						NotificationChange.Added({
-							notification: {
-								title: $.reads.intl.formatMessage(messages.installed, {
-									project: $.props.picking?.title ?? '',
-								}),
-								type: 'success',
-							},
-						}),
-					)
-					.emit(InstallToInstanceModalEvents.Closed()),
-			InstallFailed: ($, { reason }) =>
-				$.evolve({ installing: null }).send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.failed, {
-								project: $.props.picking?.title ?? '',
+			Finished: ($, { projectId, instanceId, failure }) => {
+				const install = installOf(projectId, instanceId)
+				const done = $.evolve({ installing: (ids) => ids.filter((id) => id !== install) })
+				return failure === null
+					? done.evolve({ installed: (ids) => [...ids, install] })
+					: done.send(
+							Notifications,
+							NotificationChange.Added({
+								notification: {
+									title: $.reads.intl.formatMessage(messages.failed, {
+										project: $.props.picking?.title ?? '',
+									}),
+									text: failure,
+									type: 'error',
+								},
 							}),
-							text: reason,
-							type: 'error',
+						)
+			},
+			PickedTab: ($, { tab }) => {
+				const { picking } = $.props
+				if (picking === null || tab === 'existing') return $.model
+				return $.send(
+					NewInstance,
+					OpenedNewInstance({
+						tab: 'custom-setup',
+						project: {
+							projectId: picking.projectId,
+							versionId: picking.versionId,
+							title: picking.title,
+							iconUrl: picking.iconUrl,
+							projectType: picking.projectType,
+							loaders: newInstanceLoaders(picking),
+							gameVersions: [...new Set(picking.targets.map((target) => target.game_version))],
 						},
 					}),
+				).emit(InstallToInstanceModalEvents.Closed())
+			},
+			Hid: ($) =>
+				$.evolve({ search: '', hideUnavailable: false }).emit(
+					InstallToInstanceModalEvents.Closed(),
 				),
-			Hid: ($) => $.emit(InstallToInstanceModalEvents.Closed()),
 		},
 		view: (h, model) => {
 			const intl = h.reads.intl
 			const { picking } = h.props
 			const candidates = h.queries.candidates[0]?.result
+			const loaded =
+				candidates !== undefined && AsyncResult.isSuccess(candidates) ? candidates.value : []
+			const installedHere = (instanceId: string) =>
+				picking !== null && model.installed.includes(installOf(picking.projectId, instanceId))
+			const installingHere = (instanceId: string) =>
+				picking !== null && model.installing.includes(installOf(picking.projectId, instanceId))
+			const query = model.search.toLowerCase()
+			// Ready to install first, then installed, then incompatible, each by name.
+			const rank = (candidate: (typeof loaded)[number]) =>
+				!candidate.compatible ? 2 : candidate.installed || installedHere(candidate.id) ? 1 : 0
+			const shown = loaded
+				.filter(
+					(candidate) =>
+						!model.hideUnavailable ||
+						(candidate.compatible && !candidate.installed && !installedHere(candidate.id)),
+				)
+				.filter((candidate) => query === '' || candidate.name.toLowerCase().includes(query))
+				.toSorted((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+			const compatible = loaded.filter((candidate) => candidate.compatible).length
+			const incompatibleTip = intl.formatMessage(messages.incompatibleTooltip)
+			const unavailableLabel = intl.formatMessage(
+				model.hideUnavailable ? messages.showUnavailable : messages.hideUnavailable,
+			)
+			const row = (candidate: (typeof loaded)[number]) => {
+				const installed = candidate.installed || installedHere(candidate.id)
+				return h.div
+					.key(candidate.id)
+					.class(
+						'flex items-center justify-between px-6 py-1.5',
+						installed ? 'opacity-60' : 'hover:bg-surface-3',
+					)
+					.children(
+						Tooltip(h, {
+							key: `name:${candidate.id}`,
+							text: candidate.compatible ? undefined : incompatibleTip,
+							trigger: h.a
+								.attr('href', AppRoute.InstanceContent.href({ params: { id: candidate.id } }))
+								.class('flex min-w-0 items-center gap-2.5 overflow-hidden text-left')
+								.on('click', Message.Hid())
+								.children(
+									InstanceIcon(h, {
+										key: `icon:${candidate.id}`,
+										props: {
+											instanceId: candidate.id,
+											name: candidate.name,
+											iconPath: candidate.icon_path,
+											size: '2rem',
+										},
+									}),
+									h.span
+										.class('truncate font-semibold text-contrast hover:underline')
+										.children(candidate.name),
+								),
+						}),
+						installed
+							? Button(h, { disabled: true }).children(
+									CheckIcon(h),
+									intl.formatMessage(messages.installedBadge),
+								)
+							: Tooltip(h, {
+									key: `install:${candidate.id}`,
+									text: candidate.compatible ? undefined : incompatibleTip,
+									trigger: Button(h, {
+										type: candidate.compatible ? 'base' : 'outlined',
+										disabled: installingHere(candidate.id),
+									})
+										.class(
+											!candidate.compatible &&
+												'!text-orange [&>svg]:!text-orange !shadow-[inset_0_0_0_1px_var(--color-orange)]',
+										)
+										.on('click', Message.ClickedInstall({ instanceId: candidate.id }))
+										.children(
+											!candidate.compatible && TriangleAlertIcon(h),
+											intl.formatMessage(
+												installingHere(candidate.id)
+													? commonMessages.installingLabel
+													: messages.installButton,
+											),
+										),
+								}),
+					)
+			}
+
+			const tabs: ReadonlyArray<Tab> =
+				picking !== null && newInstanceLoaders(picking).length > 0 ? Tab.literals : ['existing']
+
 			return NewModal(h, {
 				props: {
 					open: picking !== null,
-					header: intl.formatMessage(messages.header, { project: picking?.title ?? '' }),
+					header: intl.formatMessage(messages.header),
+					noPadding: true,
+					scrollable: true,
 					maxWidth: '560px',
 					width: '560px',
-					scrollable: true,
-					disableClose: model.installing !== null,
+					hasActions: true,
 				},
 				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 				slots: {
-					body: h.div.class('flex flex-col gap-2').children(
-						candidates !== undefined &&
-							AsyncResult.match(candidates, {
-								onInitial: () => h.div.class('h-16'),
-								onFailure: ({ cause }) => h.p.class('m-0 text-red').children(causeMessage(cause)),
-								onSuccess: ({ value }) =>
-									value.length === 0
-										? h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.none))
-										: h.div.class('flex flex-col gap-2').children(
-												value.map((candidate) =>
-													h.div
-														.key(candidate.id)
-														.class(
-															'flex items-center justify-between gap-3 rounded-xl bg-surface-3 px-4 py-3',
-														)
-														.children(
-															h.div
-																.class('flex min-w-0 flex-col')
-																.children(
-																	h.span
-																		.class('truncate font-semibold text-contrast')
-																		.children(candidate.name),
-																	h.span
-																		.class('text-sm text-secondary')
-																		.children(`${candidate.loader} ${candidate.game_version}`),
-																),
-															candidate.installed
-																? Button(h, { type: 'outlined', disabled: true }).children(
-																		CheckIcon(h),
-																		intl.formatMessage(commonMessages.installedLabel),
-																	)
-																: Button(h, {
-																		type: 'colored',
-																		color: 'brand',
-																		disabled: !candidate.compatible || model.installing !== null,
-																	})
-																		.on(
-																			'click',
-																			Message.ClickedInstall({ instanceId: candidate.id }),
-																		)
-																		.children(
-																			DownloadIcon(h),
-																			intl.formatMessage(
-																				candidate.compatible
-																					? commonMessages.installButton
-																					: messages.incompatible,
-																			),
-																		),
-														),
-												),
-											),
+					body: [
+						h.div.class('flex flex-col gap-2.5 p-6').children(
+							h.span
+								.class('font-semibold text-contrast')
+								.children(intl.formatMessage(messages.instanceType)),
+							Chips(h, {
+								items: tabs,
+								// Only "Existing instance" stays picked; "New instance" hands over to the creation flow.
+								selected: null,
+								capitalize: false,
+								formatLabel: (tab) =>
+									intl.formatMessage(tab === 'existing' ? messages.existingTab : messages.newTab),
+								onInput: (tab) => Message.PickedTab({ tab: tab ?? 'existing' }),
 							}),
-					),
+						),
+						h.div.class('h-px bg-divider'),
+						h.div.class('flex h-[400px] flex-col gap-3 overflow-y-auto bg-surface-2 py-4').children(
+							h.div.class('flex items-start gap-3 px-6').children(
+								Input(h, {
+									key: 'search',
+									value: model.search,
+									icon: SearchIcon,
+									placeholder: intl.formatMessage(messages.searchPlaceholder),
+									wrapperClass: 'flex-1',
+									onInput: (value) => Message.Searched({ text: String(value ?? '') }),
+								}),
+								Tooltip(h, {
+									key: 'unavailable',
+									text: unavailableLabel,
+									trigger: IconButton(h, { label: unavailableLabel, type: 'outlined' })
+										.on('click', Message.ToggledUnavailable())
+										.children(model.hideUnavailable ? EyeOffIcon(h) : EyeIcon(h)),
+								}),
+							),
+							candidates === undefined || AsyncResult.isInitial(candidates)
+								? ListStatus(h, { loading: true })
+								: AsyncResult.isFailure(candidates)
+									? h.p.class('m-0 px-6 text-red').children(causeMessage(candidates.cause))
+									: shown.length === 0
+										? ListStatus(h, { empty: intl.formatMessage(messages.noInstances) })
+										: h.div.class('flex flex-col gap-1').children(shown.map(row)),
+						),
+					],
+					actions: h.div
+						.class('flex items-center justify-between px-4 pb-1 pt-5')
+						.children(
+							h.div
+								.class('flex items-center gap-1.5')
+								.children(
+									BoxIcon(h).class('size-5'),
+									h.span.children(
+										intl.formatMessage(messages.compatibleCount, { count: compatible }),
+									),
+								),
+							Button(h, { type: 'outlined' })
+								.on('click', Message.Hid())
+								.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+						),
 				},
 			})
 		},

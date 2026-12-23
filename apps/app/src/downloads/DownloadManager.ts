@@ -29,6 +29,7 @@ const messages = defineMessages({
 	cancel: { id: 'app.download-manager.cancel', defaultMessage: 'Cancel installation' },
 	retry: { id: 'app.action-bar.install.retry', defaultMessage: 'Retry' },
 	failed: { id: 'app.download-manager.failed', defaultMessage: 'Failed' },
+	empty: { id: 'app.download-manager.empty', defaultMessage: 'No tasks are running.' },
 	unknownInstance: {
 		id: 'app.action-bar.install.unknown-instance',
 		defaultMessage: 'Unknown instance',
@@ -212,7 +213,6 @@ export const DownloadManager = Html.component({
 		view: (h) => {
 			const intl = h.reads.intl
 			const all = located(h.queries.runs)
-			if (all.length === 0) return h.span.class('hidden')
 			const runs = all.map(({ run }) => run)
 			const names = new Map(
 				h.queries.instances.flatMap(({ args, result }) =>
@@ -235,8 +235,11 @@ export const DownloadManager = Html.component({
 				props: {
 					label: intl.formatMessage(messages.show),
 					align: 'end',
+					// Idle, it is the bare icon, so the title bar keeps its shape when a run starts.
 					class:
-						'mr-2 inline-flex h-9 items-center gap-2 rounded-full border-0 bg-surface-4 px-3 text-sm font-medium text-primary tabular-nums hover:bg-surface-5',
+						all.length === 0
+							? 'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent p-0 text-primary transition-colors hover:bg-surface-4 active:bg-surface-5'
+							: 'inline-flex h-9 items-center gap-2 rounded-full border-0 bg-surface-4 px-3 text-sm font-medium text-primary tabular-nums hover:bg-surface-5',
 					panelClass: '!p-0 overflow-hidden',
 				},
 				slots: {
@@ -244,7 +247,8 @@ export const DownloadManager = Html.component({
 						DownloadIcon(h).class('size-4'),
 						runs.some((run) => run.status._tag === 'Failed') &&
 							h.span.class('size-1.5 rounded-full bg-red').attr('aria-hidden', 'true'),
-						overall === null ? `${runs.length}` : `${Math.round(overall * 100)}%`,
+						all.length > 0 &&
+							(overall === null ? `${runs.length}` : `${Math.round(overall * 100)}%`),
 					],
 					popper: h.div
 						.attr('role', 'dialog')
@@ -266,7 +270,13 @@ export const DownloadManager = Html.component({
 								),
 							h.div
 								.class('flex max-h-[60vh] flex-col gap-2 overflow-y-auto bg-surface-2 p-2')
-								.children(all.map((located) => Run(h, intl, located, titleOf(located)))),
+								.children(
+									all.length === 0
+										? h.p
+												.class('m-0 p-2 text-sm text-secondary')
+												.children(intl.formatMessage(messages.empty))
+										: all.map((located) => Run(h, intl, located, titleOf(located))),
+								),
 						),
 				},
 			})

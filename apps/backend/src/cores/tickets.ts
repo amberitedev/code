@@ -10,6 +10,7 @@ import {
 } from '@amberite/contracts/tickets'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
+import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Jwk from 'effect/jose/Jwk'
 import * as Jwt from 'effect/jose/Jwt'
@@ -17,7 +18,6 @@ import * as Layer from 'effect/Layer'
 import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 
-import { randomId } from '../common/crypto'
 import { Bindings } from '../common/services'
 
 // Tickets (`@amberite/contracts/tickets`): short Ed25519 JWTs a Core verifies with the public
@@ -64,7 +64,7 @@ const sign = Effect.fn('cores.tickets.sign')(function* <T extends Ticket>(
 	const key = yield* yield* TicketKey
 	const iat = Math.floor((yield* Clock.currentTimeMillis) / 1000)
 	const exp = iat + ttl
-	const jti = yield* randomId(32)
+	const jti = yield* (yield* SecureRandom.SecureRandom).uuidV4()
 	const ticket = yield* Effect.orDie(
 		Jwt.sign(schema, { iss: TICKET_ISSUER, ...claims, iat, exp, jti } as T, key, { typ: 'JWT' }),
 	)

@@ -17,7 +17,7 @@ const signedIn = Stream.unwrap(
 )
 
 /**
- * The clients every feature shares, built once by the App's root: who is signed in, this machine's
+ * The clients every feature shares, which `main.ts` builds once for the App: who is signed in, this machine's
  * engine, the account's Cores, our backend and Modrinth. Features provide only their own Commands
  * and queries on top.
  */

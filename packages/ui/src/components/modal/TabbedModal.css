@@ -1,0 +1,15 @@
+/* The thin scrollbars the old `TabbedModal` drew its tab list and content with. */
+.tabbed-modal-scrollbar::-webkit-scrollbar {
+	width: 4px;
+	height: 4px;
+}
+.tabbed-modal-scrollbar::-webkit-scrollbar-thumb {
+	border-radius: 8px;
+	background: var(--surface-5);
+}
+@supports not selector(::-webkit-scrollbar) {
+	.tabbed-modal-scrollbar {
+		scrollbar-color: var(--surface-5) transparent;
+		scrollbar-width: thin;
+	}
+}

@@ -42,6 +42,10 @@ CREATE TABLE blocks (
   blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   PRIMARY KEY(user_id,blocked_id), CHECK(user_id != blocked_id)
 );
+-- The accounts with an App open, as each one's `FriendsHub` keeps it.
+CREATE TABLE online_accounts (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+);
 CREATE TABLE notifications (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   body TEXT NOT NULL, created TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0

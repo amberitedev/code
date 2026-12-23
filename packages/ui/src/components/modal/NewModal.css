@@ -9,7 +9,11 @@
 }
 .modal-overlay {
 	border-radius: 180px;
-	transition: opacity 0.2s ease-out;
+	transition:
+		opacity 0.2s ease-out,
+		backdrop-filter 0.2s ease-out;
+	/* The old modal showed 50ms after it was asked to, and hid at once. */
+	transition-delay: 50ms;
 	position: fixed;
 	inset: -5rem;
 	backdrop-filter: blur(5px);
@@ -17,6 +21,10 @@
 .modal-overlay[data-starting-style],
 .modal-overlay[data-ending-style] {
 	opacity: 0;
+	backdrop-filter: blur(0);
+}
+.modal-overlay[data-ending-style] {
+	transition-delay: 0s;
 }
 .modal-overlay.standard {
 	background: var(--modal-scrim);
@@ -53,7 +61,9 @@
 	pointer-events: auto;
 	transition:
 		opacity 0.2s ease-in-out,
-		scale 0.2s ease-in-out;
+		scale 0.2s ease-in-out,
+		translate 0.2s ease-out;
+	transition-delay: 50ms;
 	position: fixed;
 	overflow: hidden;
 }
@@ -61,6 +71,17 @@
 .modal-container > .modal-body[data-ending-style] {
 	opacity: 0;
 	scale: 0.97;
+}
+/* It slides in from where the page was pressed, a sixteenth of the way to the middle. */
+.modal-container > .modal-body[data-starting-style] {
+	translate: var(--modal-mouse-x-offset, 0) var(--modal-mouse-y-offset, 0);
+}
+.modal-container > .modal-body[data-ending-style] {
+	transition-delay: 0s;
+}
+/* Its height is being eased by `animateResize`, which may start while it is still fading in. */
+.modal-container > .modal-body[data-resizing] [data-modal-content] {
+	overflow-y: hidden;
 }
 @media (prefers-reduced-motion) {
 	.modal-overlay,

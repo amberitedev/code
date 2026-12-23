@@ -17,7 +17,7 @@ import { joinedMembers, notifyUsers } from '../common/notifications'
 import { all, Bindings, Origin, run } from '../common/services'
 import type { Handlers } from '../served'
 import { type InstanceRow, PLAYERS, iconConfig, now, owned, readable, sharer } from './access'
-import { ownerShares, versionKeys } from './pool'
+import { shareReads, sharesFrom, versionKeys } from './pool'
 import { cameThrough, joinAddress } from './servers'
 
 // A share itself: creating, naming, deleting it and its icon, and what it stores.
@@ -194,7 +194,9 @@ export const shareHandlers = {
 		yield* setIcon(yield* ownShare(id), null, null)
 	}),
 	GetShareStorage: Effect.fn('sharing.shares.GetShareStorage')(function* () {
-		const shares = yield* ownerShares((yield* CurrentAccount).id)
+		const user = yield* CurrentAccount
+		const sql = yield* D1Client
+		const shares = sharesFrom(...(yield* Effect.orDie(sql.batch(shareReads(sql, user.id)))))
 		return {
 			used: shares.reduce((sum, share) => sum + share.used, 0),
 			allowance: ALLOWANCE_BYTES,
