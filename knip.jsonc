@@ -21,6 +21,10 @@
 			// `alchemy deploy` runs `alchemy.run.ts`.
 			"entry": ["tests/*.{mjs,d.mts}", "alchemy.run.ts"],
 		},
+		"apps/website": {
+			// The Effect UI build plugin loads it by path.
+			"entry": ["src/entry.server.ts"],
+		},
 		"packages/assets": {
 			// `icons:add` copies icons out of its folder.
 			"ignoreDependencies": ["lucide-static"],
