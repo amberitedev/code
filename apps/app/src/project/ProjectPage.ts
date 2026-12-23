@@ -1253,7 +1253,10 @@ export const ProjectPage = Html.component({
 									SwitchVersionModal(h, {
 										key: 'switch-version-modal',
 										props: { where: whereOf(coreId), instanceId, target: model.switching },
-										onEmit: { Closed: () => Message.ClosedSwitchVersion() },
+										onEmit: {
+											Closed: () => Message.ClosedSwitchVersion(),
+											PickedPack: () => undefined,
+										},
 									}),
 								ModpackAlreadyInstalledModal(h, {
 									key: 'duplicate',

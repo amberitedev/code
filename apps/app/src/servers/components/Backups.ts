@@ -10,7 +10,6 @@ import {
 	FloatingActionBar,
 	FloatingActionBarButton,
 } from '@amberite/ui/components/base/FloatingActionBar'
-import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { Table } from '@amberite/ui/components/base/Table'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
@@ -43,6 +42,7 @@ import { Html } from 'effect/ui/html'
 
 import { DownloadFromCore, Transfer } from '../files.ts'
 import { answer } from '../servers.ts'
+import { BackupPreviewList } from './BackupPreviewList.ts'
 import { BackupSlots } from './BackupSlots.ts'
 
 /** The question that is open. `backupIds` stays while it closes, so its text does not change. */
@@ -495,42 +495,11 @@ const WarningDialog = (
 							header: 'Deletion warning',
 							body: `Once deleted, ${count === 1 ? 'this backup' : 'these backups'} cannot be recovered. Deletion is permanent.`,
 						}),
-				h.div.class('flex min-w-0 flex-col gap-2').children(
-					h.span
-						.class('font-semibold text-contrast')
-						.children(count === 1 ? 'Backup' : `Backups (${count})`),
-					ScrollFade(h, {
-						key: 'backups',
-						maxHeight: '240px',
-						size: '0.5rem',
-						content: h.ul.class('m-0 flex list-none flex-col gap-2 p-0').children(
-							backups.map((backup) =>
-								h.li
-									.key(backup.id)
-									.class('flex items-center gap-3 rounded-2xl bg-surface-2 p-3')
-									.children(
-										h.div
-											.class(
-												'flex size-10 shrink-0 items-center justify-center rounded-xl border border-solid border-surface-5 bg-surface-4',
-											)
-											.children(
-												DatabaseBackupIcon(h)
-													.class('size-6 text-secondary')
-													.attr('aria-hidden', 'true'),
-											),
-										h.div
-											.class('flex min-w-0 flex-col')
-											.children(
-												h.span.class('truncate font-semibold text-contrast').children(backup.name),
-												h.span
-													.class('text-sm text-secondary')
-													.children(formatDate(DateTime.toDateUtc(backup.createdAt))),
-											),
-									),
-							),
-						),
-					}),
-				),
+				BackupPreviewList(h, {
+					label: count === 1 ? 'Backup' : `Backups (${count})`,
+					backups,
+					formatDate,
+				}),
 			),
 			actions: h.div.class('flex justify-end gap-2').children(
 				CancelButton(h),
