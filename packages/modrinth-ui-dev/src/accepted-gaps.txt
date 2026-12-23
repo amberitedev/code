@@ -1,0 +1,119 @@
+# Fields our handlers leave out where the empty value is right. Any other one is printed and fails
+# the live test. Set a new field in its handler, or paste its line here if empty is what we mean.
+Event install_job answers payload.can_cancel: left out, so the app gets false
+Event install_job answers payload.can_pause: left out, so the app gets false
+Event install_job answers payload.canceling: left out, so the app gets false
+Event install_job answers payload.content_count: left out, so the app gets null
+Event install_job answers payload.details: left out, so the app gets {"type":"empty"}
+Event install_job answers payload.error: left out, so the app gets null
+Event install_job answers payload.paused: left out, so the app gets false
+Event install_job answers payload.progress: left out, so the app gets null
+Event install_job answers payload.rollback_error: left out, so the app gets null
+Event state answers content_error: left out, so the app gets null
+Event state answers debug: left out, so the app gets ""
+Event state answers progress: left out, so the app gets null
+Event state answers target: left out, so the app gets null
+Event stats answers net_rx_bytes: left out, so the app gets 0
+Event stats answers net_tx_bytes: left out, so the app gets 0
+GET archon /modrinth/v0/servers answers servers[].flows: left out, so the app gets {"intro":false}
+GET archon /modrinth/v0/servers answers servers[].icon: left out, so the app gets null
+GET archon /modrinth/v0/servers answers servers[].is_medal: left out, so the app gets false
+GET archon /modrinth/v0/servers answers servers[].locked_since: left out, so the app gets null
+GET archon /modrinth/v0/servers answers servers[].notices: left out, so the app gets []
+GET archon /modrinth/v0/servers answers servers[].suspension_reason: left out, so the app gets null
+GET archon /modrinth/v0/servers answers servers[].upstream: left out, so the app gets null
+GET archon /modrinth/v0/servers/* answers flows: left out, so the app gets {"intro":false}
+GET archon /modrinth/v0/servers/* answers icon: left out, so the app gets null
+GET archon /modrinth/v0/servers/* answers is_medal: left out, so the app gets false
+GET archon /modrinth/v0/servers/* answers locked_since: left out, so the app gets null
+GET archon /modrinth/v0/servers/* answers notices: left out, so the app gets []
+GET archon /modrinth/v0/servers/* answers suspension_reason: left out, so the app gets null
+GET archon /modrinth/v0/servers/* answers upstream: left out, so the app gets null
+GET archon /v1/servers answers [].auto_restart_on_crash: left out, so the app gets false
+GET archon /v1/servers answers [].drop_client_mods: left out, so the app gets false
+GET archon /v1/servers answers [].icon: left out, so the app gets null
+GET archon /v1/servers answers [].location.location_metadata.is_decommissioned_node: left out, so the app gets false
+GET archon /v1/servers answers [].tags: left out, so the app gets []
+GET archon /v1/servers answers [].worlds[].backups: left out, so the app gets []
+GET archon /v1/servers answers [].worlds[].content.invocation: left out, so the app gets null
+GET archon /v1/servers answers [].worlds[].content.original_invocation: left out, so the app gets null
+GET archon /v1/servers answers [].worlds[].content.requires_restart: left out, so the app gets false
+GET archon /v1/servers answers [].worlds[].content.shared_instance_id: left out, so the app gets null
+GET archon /v1/servers answers [].worlds[].content.shared_instance_needs_update: left out, so the app gets false
+GET archon /v1/servers/* answers auto_restart_on_crash: left out, so the app gets false
+GET archon /v1/servers/* answers drop_client_mods: left out, so the app gets false
+GET archon /v1/servers/* answers icon: left out, so the app gets null
+GET archon /v1/servers/* answers location.location_metadata.is_decommissioned_node: left out, so the app gets false
+GET archon /v1/servers/* answers tags: left out, so the app gets []
+GET archon /v1/servers/* answers worlds[].backups: left out, so the app gets []
+GET archon /v1/servers/* answers worlds[].content.invocation: left out, so the app gets null
+GET archon /v1/servers/* answers worlds[].content.original_invocation: left out, so the app gets null
+GET archon /v1/servers/* answers worlds[].content.requires_restart: left out, so the app gets false
+GET archon /v1/servers/* answers worlds[].content.shared_instance_id: left out, so the app gets null
+GET archon /v1/servers/* answers worlds[].content.shared_instance_needs_update: left out, so the app gets false
+GET archon /v1/servers/*/worlds/*/addons answers addons[].disabled_player: left out, so the app gets false
+GET archon /v1/servers/*/worlds/*/addons answers addons[].disabled_server: left out, so the app gets false
+GET archon /v1/servers/*/worlds/*/addons answers addons[].from_modpack: left out, so the app gets false
+GET archon /v1/servers/*/worlds/*/addons answers addons[].has_update: left out, so the app gets null
+GET archon /v1/servers/*/worlds/*/addons answers addons[].manifest: left out, so the app gets null
+GET archon /v1/servers/*/worlds/*/addons answers addons[].needs_side_type_review: left out, so the app gets false
+GET archon /v1/servers/*/worlds/*/addons answers addons[].pack_client_depends: left out, so the app gets false
+GET archon /v1/servers/*/worlds/*/addons answers addons[].pack_client_retained: left out, so the app gets false
+GET archon /v1/servers/*/worlds/*/addons answers addons[].side_toggle_unlocked: left out, so the app gets false
+GET archon /v1/servers/*/worlds/*/addons answers files_need_side_type_review: left out, so the app gets 0
+GET archon /v1/servers/*/worlds/*/addons answers modpack: left out, so the app gets null
+GET archon /v1/servers/*/worlds/*/backups-queue answers active_operations: left out, so the app gets []
+GET archon /v1/servers/*/worlds/*/backups-queue answers backups[].history: left out, so the app gets []
+GET archon /v1/servers/*/worlds/*/backups-queue/with-options answers active_operations: left out, so the app gets []
+GET archon /v1/servers/*/worlds/*/backups-queue/with-options answers auto_count: left out, so the app gets 0
+GET archon /v1/servers/*/worlds/*/backups-queue/with-options answers backups[].history: left out, so the app gets []
+GET archon /v1/servers/*/worlds/*/backups-queue/with-options answers next_auto_backup_at: left out, so the app gets null
+GET archon /v1/servers/*/worlds/*/options/startup answers original_invocation: left out, so the app gets null
+GET archon /v1/servers/*/worlds/*/options/startup answers startup_command: left out, so the app gets null
+GET labrinth /v3/user answers campaigns: left out, so the app gets {"pride_26":null}
+GET labrinth /v3/user/* answers campaigns: left out, so the app gets {"pride_26":null}
+plugin:cache|get_project_v3_many answers [].mrpack_loaders: left out, so the app gets []
+plugin:install|install_create_instance answers can_cancel: left out, so the app gets false
+plugin:install|install_create_instance answers can_pause: left out, so the app gets false
+plugin:install|install_create_instance answers canceling: left out, so the app gets false
+plugin:install|install_create_instance answers content_count: left out, so the app gets null
+plugin:install|install_create_instance answers details: left out, so the app gets {"type":"empty"}
+plugin:install|install_create_instance answers error: left out, so the app gets null
+plugin:install|install_create_instance answers paused: left out, so the app gets false
+plugin:install|install_create_instance answers progress: left out, so the app gets null
+plugin:install|install_create_instance answers rollback_error: left out, so the app gets null
+plugin:instance|instance_get answers content_locked: left out, so the app gets false
+plugin:instance|instance_get answers hooks: left out, so the app gets {}
+plugin:instance|instance_get answers launch_blocked: left out, so the app gets false
+plugin:instance|instance_get answers launcher_feature_version: left out, so the app gets ""
+plugin:instance|instance_get answers quarantined: left out, so the app gets false
+plugin:instance|instance_get answers recent_time_played: left out, so the app gets 0
+plugin:instance|instance_get answers sandbox: left out, so the app gets {"mode":null,"allow_network":null,"allow_downloads":null,"allow_documents":null,"extra_paths":null}
+plugin:instance|instance_get answers submitted_time_played: left out, so the app gets 0
+plugin:instance|instance_get answers synced_options: left out, so the app gets {"resource_packs":false,"data_packs":false,"game_options":false,"command_history":false,"multiplayer_servers":false,"creative_hotbars":false,"screenshots":false}
+plugin:instance|instance_get_many answers [].content_locked: left out, so the app gets false
+plugin:instance|instance_get_many answers [].hooks: left out, so the app gets {}
+plugin:instance|instance_get_many answers [].launch_blocked: left out, so the app gets false
+plugin:instance|instance_get_many answers [].launcher_feature_version: left out, so the app gets ""
+plugin:instance|instance_get_many answers [].quarantined: left out, so the app gets false
+plugin:instance|instance_get_many answers [].recent_time_played: left out, so the app gets 0
+plugin:instance|instance_get_many answers [].sandbox: left out, so the app gets {"mode":null,"allow_network":null,"allow_downloads":null,"allow_documents":null,"extra_paths":null}
+plugin:instance|instance_get_many answers [].submitted_time_played: left out, so the app gets 0
+plugin:instance|instance_get_many answers [].synced_options: left out, so the app gets {"resource_packs":false,"data_packs":false,"game_options":false,"command_history":false,"multiplayer_servers":false,"creative_hotbars":false,"screenshots":false}
+plugin:instance|instance_install_project_with_dependencies answers skipped: left out, so the app gets []
+plugin:instance|instance_list answers [].content_locked: left out, so the app gets false
+plugin:instance|instance_list answers [].hooks: left out, so the app gets {}
+plugin:instance|instance_list answers [].launch_blocked: left out, so the app gets false
+plugin:instance|instance_list answers [].launcher_feature_version: left out, so the app gets ""
+plugin:instance|instance_list answers [].quarantined: left out, so the app gets false
+plugin:instance|instance_list answers [].recent_time_played: left out, so the app gets 0
+plugin:instance|instance_list answers [].sandbox: left out, so the app gets {"mode":null,"allow_network":null,"allow_downloads":null,"allow_documents":null,"extra_paths":null}
+plugin:instance|instance_list answers [].submitted_time_played: left out, so the app gets 0
+plugin:instance|instance_list answers [].synced_options: left out, so the app gets {"resource_packs":false,"data_packs":false,"game_options":false,"command_history":false,"multiplayer_servers":false,"creative_hotbars":false,"screenshots":false}
+plugin:instance|instance_share_get_users answers tokens: left out, so the app gets 0
+plugin:onboarding-checklist|get_onboarding_checklist answers show_checklist: left out, so the app gets false
+plugin:users|get_user_profile answers campaigns: left out, so the app gets {"pride_26":null}
+plugin:worlds|get_instance_worlds answers [].hardcore: left out, so the app gets false
+plugin:worlds|get_instance_worlds answers [].locked: left out, so the app gets false
+plugin:worlds|get_recent_worlds answers [].hardcore: left out, so the app gets false
+plugin:worlds|get_recent_worlds answers [].locked: left out, so the app gets false

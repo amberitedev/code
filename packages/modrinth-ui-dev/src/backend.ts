@@ -76,6 +76,8 @@ export type BackendOptions = {
 	readonly publicApi: PublicApi
 	/** Says what the app asked for that has no answer here, or where an answer looks wrong. */
 	readonly report: (message: string) => void
+	/** Reports of fields a handler leaves out that are fine as they are. */
+	readonly accepted: ReadonlySet<string>
 	/** Whether a request names our made-up account, which the real API must never see. */
 	readonly isPrivate: (path: string) => boolean
 }
@@ -95,9 +97,10 @@ export function createBackend(options: BackendOptions) {
 	const finish = (name: string, schema: Schema, value: unknown) => {
 		if (value instanceof Exact) return value.value
 		const { definitions } = contract
-		for (const { path, problem, missing } of mismatches(schema, value ?? null, definitions)) {
-			if (value !== undefined && !missing)
-				report(`${name} answers ${path || 'a value'}: ${problem}`)
+		const problems = value === undefined ? [] : mismatches(schema, value, definitions)
+		for (const { path, problem } of problems) {
+			const message = `${name} answers ${path.replace(/\[\d+\]/g, '[]') || 'a value'}: ${problem}`
+			if (!options.accepted.has(message)) report(message)
 		}
 		return complete(schema, value, definitions)
 	}
@@ -166,7 +169,8 @@ export function createBackend(options: BackendOptions) {
 			{ query, body, bytes, node } as RouteCall<never>,
 		)
 		if (value instanceof Response) return value
-		const result = finish(name, known?.result ?? { kind: 'unknown' }, value)
+		const pattern = `${method} ${api} ${known?.path ?? path}`
+		const result = finish(pattern, known?.result ?? { kind: 'unknown' }, value)
 		return value === undefined && known?.result.kind === 'null'
 			? new Response(null, { status: 204 })
 			: Response.json(result)

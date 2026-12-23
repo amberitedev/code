@@ -41,6 +41,7 @@ function setup(status = 200, routes: ReadonlyArray<Route> = []) {
 			modrinth: () => Promise.reject(new Error('unused')),
 		},
 		report: (message) => reports.push(message),
+		accepted: new Set(['GET labrinth /v2/project/* answers id: left out, so the app gets ""']),
 		isPrivate: (path) => path.includes('made-up'),
 	})
 	const send = (method: string, path: string) =>
@@ -73,6 +74,15 @@ it('reports a handler that reads an argument the app does not send', async () =>
 	const { backend, reports } = setup()
 	await backend.invoke('rename', { newName: 'A' })
 	expect(reports).toEqual(['rename reads name, but the app sends newName'])
+})
+
+it('reports a required field a handler leaves out, unless that is accepted', async () => {
+	const { reports, backend, send } = setup(200, [route('GET labrinth /v2/project/:id', () => ({}))])
+	expect(await (await send('GET', '/v2/project/a')).json()).toEqual({ id: '' })
+	expect(reports).toEqual([])
+
+	backend.push(server, {})
+	expect(reports).toEqual(['Event undefined answers id: left out, so the app gets ""'])
 })
 
 it('hands a route its path parts, body and query', async () => {

@@ -201,9 +201,16 @@ export async function hostingHandlers(app: App) {
 		name: server.name,
 		subdomain: server.id,
 		specs: { cpu: 2, memory_mb: 4096, storage_mb: 32_768, swap_mb: 0 },
+		sftp_username: 'ui-dev',
+		sftp_password: 'ui-dev',
 		location: {
 			status: 'assigned',
-			location_metadata: { region: 'ui-dev', hostname: 'ui-dev', url_host: 'example.com' },
+			location_metadata: {
+				region: 'ui-dev',
+				hostname: 'ui-dev',
+				url_host: 'example.com',
+				region_should_be_user_displayed: true,
+			},
 		},
 		worlds: [
 			{

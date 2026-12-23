@@ -12,7 +12,10 @@ The package reads them, with their argument and answer types, from the chosen ve
 each time ([`contract.ts`](../../packages/modrinth-ui-dev/src/contract.ts)). That gives three things:
 
 - Anything without a handler answers with an empty value of the right type, so a new screen opens.
-- A handler returns only the fields that matter; the rest are filled in from the type.
+- A handler returns only the fields that matter; the rest are filled in from the type. A field we
+  did not know was filled in is reported like a wrong answer, since `0` or `false` may mean
+  something. The ones where empty is right are in
+  [`accepted-gaps.txt`](../../packages/modrinth-ui-dev/src/accepted-gaps.txt).
 - An answer that no longer fits its type, or a handler reading an argument the app stopped sending,
   is printed in the terminal and fails the live test.
 

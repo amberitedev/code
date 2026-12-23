@@ -191,7 +191,9 @@ export function mismatches(
 			const known = Object.entries(type.fields).flatMap(([key, field]) => {
 				const at = path ? `${path}.${key}` : key
 				if (value[key] === undefined) {
-					return field.optional ? [] : [{ path: at, problem: 'is missing', missing: true }]
+					if (field.optional) return []
+					const filled = JSON.stringify(complete(field.schema, undefined, definitions, key))
+					return [{ path: at, problem: `left out, so the app gets ${filled}`, missing: true }]
 				}
 				return mismatches(field.schema, value[key], definitions, at)
 			})

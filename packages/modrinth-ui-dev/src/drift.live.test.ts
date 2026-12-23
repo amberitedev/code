@@ -37,9 +37,13 @@ beforeAll(async () => {
 })
 afterAll(() => server?.close())
 
-/** What the server said about its own answers since the last look, except which have no handler. */
-const wrongAnswers = () =>
-	reports.splice(0).filter((message) => !message.startsWith('No handler for'))
+/** Fails on anything the server said about its own answers since the last look. */
+function expectRightAnswers() {
+	const wrong = reports.splice(0).filter((message) => !message.startsWith('No handler for'))
+	const advice =
+		'Fix these in src/handlers, or see src/accepted-gaps.txt for a field left out on purpose'
+	expect(wrong, advice).toEqual([])
+}
 
 async function ask(path: string, init?: RequestInit) {
 	const response = await fetch(`${server.origin}/__dev/${path}`, init)
@@ -111,7 +115,16 @@ it('reads the arguments and answers the shapes the app uses', async () => {
 	expect(reads.length).toBeGreaterThan(30)
 	await Promise.all(reads.map((name) => invoke(name, args)))
 	await invoke('plugin:cache|get_search_results_v3', { id: '?query=sodium&limit=5' })
-	expect(wrongAnswers()).toEqual([])
+	expectRightAnswers()
+})
+
+it('changes one preference and keeps the rest', async () => {
+	const patch = (behavior: object) =>
+		invoke('plugin:users|patch_user_preferences', { userId: 'uiDevUsr', preferences: { behavior } })
+	const before = await patch({ show_jump_in: true })
+	const after = await patch({ show_jump_in: false })
+	expect(after).toEqual({ ...before, behavior: { ...before.behavior, show_jump_in: false } })
+	expectRightAnswers()
 })
 
 it('keeps what the app changes about an instance', async () => {
@@ -146,17 +159,17 @@ it('keeps what the app changes about an instance', async () => {
 	await instance('share_unpublish', { instanceId })
 	await instance('remove', { instanceId })
 	expect(await instance('get', { instanceId })).toBeNull()
-	expect(wrongAnswers()).toEqual([])
+	expectRightAnswers()
 })
 
-it('answers the hosting pages', async () => {
-	const pages = server.routes.filter(({ method, api }) => method === 'GET' && api === 'archon')
+it('answers every API route it handles, and the hosting pages', async () => {
+	const reads = server.routes.filter(({ method, api }) => method === 'GET' && api !== 'kyros')
 	await Promise.all(
-		pages.map(({ path }) =>
-			ask(
-				`archon${path.replace(':id', 'running').replace(':world', 'running-world').replace(':name', 'free')}`,
-			),
-		),
+		reads.map(({ api, path }) => {
+			const id = api === 'archon' ? 'running' : 'uiDevUsr'
+			const named = path.replace(':id', id).replace(':world', 'running-world')
+			return ask(`${api}${named.replace(':name', 'free')}`)
+		}),
 	)
 	const { url } = await ask('archon/modrinth/v0/servers/running/fs')
 	const files = url.replace(`${server.origin}/__dev/`, '')
@@ -167,7 +180,7 @@ it('answers the hosting pages', async () => {
 	const backup = await post(`archon${WORLD}/backups-queue`, { name: 'Drift' })
 	const { backups } = await ask(`archon${WORLD}/backups-queue/with-options`)
 	expect(backups).toContainEqual(expect.objectContaining({ id: backup.id, name: 'Drift' }))
-	expect(wrongAnswers()).toEqual([])
+	expectRightAnswers()
 })
 
 it('follows a server over its socket and its stream of changes', async () => {
@@ -192,7 +205,7 @@ it('follows a server over its socket and its stream of changes', async () => {
 
 	expect((await reader?.read())?.value).toContain('protocol.reset')
 	await reader?.cancel()
-	expect(wrongAnswers()).toEqual([])
+	expectRightAnswers()
 })
 
 it('still fits the seams of the page', async () => {

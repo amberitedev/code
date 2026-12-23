@@ -18,6 +18,7 @@ import { createHandlers } from './handlers/index.ts'
 import { createPublicApi } from './public-api.ts'
 
 const SOURCE = import.meta.dirname
+const ACCEPTED = NodePath.join(SOURCE, 'accepted-gaps.txt')
 const EVENT_CODEC = '/providers/setup/app-event-codec.ts'
 
 export type ServerOptions = {
@@ -55,6 +56,7 @@ export async function startServer(options: ServerOptions) {
 		routes,
 		publicApi: app.publicApi,
 		report,
+		accepted: new Set(NodeFS.readFileSync(ACCEPTED, 'utf8').split(/\r?\n/)),
 		isPrivate: (path) => path.includes(USER.id) || path.includes(USER.username),
 	})
 
