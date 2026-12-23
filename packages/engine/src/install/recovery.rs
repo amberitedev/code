@@ -640,11 +640,12 @@ mod tests {
             .join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR)
             .join("mods");
         std::fs::create_dir_all(&mods).unwrap();
-        std::fs::write(mods.join("a.jar"), "a").unwrap();
+        let jar = mods.join("a.jar");
+        std::fs::write(&jar, "a").unwrap();
         std::fs::write(staging.join(SHARED_INSTANCE_ROLLBACK_FILE), "{}")
             .unwrap();
 
-        let held = hold(&mods.join("a.jar"));
+        let held = hold(&jar);
         let discard =
             || discard_instance_update_backup(&staging, &engine.content_store);
         assert!(discard().await.is_err());
