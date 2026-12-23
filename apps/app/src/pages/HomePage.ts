@@ -15,7 +15,7 @@ export const HomePage = <M>(
 	}: {
 		readonly onCreateInstance: M
 		readonly onImport: M
-		readonly onOpenAppSettings?: (tab: SettingsTab) => M
+		readonly onOpenAppSettings: (tab: SettingsTab) => M
 	},
 ) =>
 	PageLayout(h, {
@@ -26,7 +26,7 @@ export const HomePage = <M>(
 				onEmit: {
 					RequestedNewInstance: () => onCreateInstance,
 					RequestedImport: () => onImport,
-					RequestedAppSettings: ({ tab }) => onOpenAppSettings?.(tab),
+					RequestedAppSettings: ({ tab }) => onOpenAppSettings(tab),
 				},
 			}),
 		),
