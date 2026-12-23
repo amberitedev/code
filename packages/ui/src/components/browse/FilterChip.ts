@@ -44,6 +44,7 @@ export const FilterChip = <M>(
 		state,
 		icon,
 		iconColor,
+		iconClass,
 		onToggle,
 		onExclude,
 	}: {
@@ -53,12 +54,13 @@ export const FilterChip = <M>(
 		readonly state: FilterChipState
 		readonly icon?: Icon | undefined
 		readonly iconColor?: string | undefined
+		readonly iconClass?: string | undefined
 		readonly onToggle: M
 		readonly onExclude?: M | undefined
 	},
 ) => {
 	const idleIcon = icon?.(h)
-		.class('size-4 shrink-0', iconColor === undefined && 'text-secondary')
+		.class('size-4 shrink-0', iconColor === undefined && 'text-secondary', iconClass)
 		.style({ color: iconColor })
 		.attr('aria-hidden', 'true')
 	const text = h.span.class('truncate', state === 'excluded' && 'line-through').children(label)

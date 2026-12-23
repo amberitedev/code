@@ -69,7 +69,6 @@ export const ListToolbar = <M, R = never>(
 					readonly page: number
 					readonly count: number
 					readonly onPage: (page: number) => M
-					readonly onGap?: (() => M) | undefined
 			  }
 			| undefined
 		readonly class?: string | undefined

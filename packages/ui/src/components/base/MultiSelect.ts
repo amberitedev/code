@@ -21,6 +21,7 @@ export const MultiSelect = <M, V extends string, R = never>(
 		selected,
 		minWidth = 0,
 		maxHeight = 300,
+		side = 'bottom',
 		trigger,
 		triggerClass = 'm-0 flex cursor-pointer items-center border-0 bg-transparent p-0',
 		search,
@@ -35,6 +36,8 @@ export const MultiSelect = <M, V extends string, R = never>(
 		readonly selected: ReadonlyArray<V>
 		readonly minWidth?: number
 		readonly maxHeight?: number
+		/** Where the list opens while there is room for it. */
+		readonly side?: 'top' | 'bottom'
 		readonly trigger: View.Content<M, R>
 		readonly triggerClass?: string
 		/** A search box over the list, which hides the labels that do not contain `value`. */
@@ -63,7 +66,7 @@ export const MultiSelect = <M, V extends string, R = never>(
 		key,
 		props: {
 			open,
-			side: 'bottom',
+			side,
 			align: 'start',
 			sideOffset: 8,
 			collisionPadding: 8,

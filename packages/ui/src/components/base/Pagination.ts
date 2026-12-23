@@ -1,12 +1,17 @@
 import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import EllipsisVerticalIcon from '@modrinth/assets/icons/ellipsis-vertical.svg?view'
-import type { Html } from 'effect/ui/html'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { Component, Mount, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { AnimateWidth } from '../../composables/animated-size.ts'
 import { defineMessages, type VIntlFormatters } from '../../composables/i18n.ts'
 import { Button } from './buttons/Button.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { IconButton } from './buttons/IconButton.ts'
+import { Input } from './inputs/Input.ts'
 
 const messages = defineMessages({
 	goToPage: { id: 'ui.pagination.go-to-page', defaultMessage: 'Go to page' },
@@ -30,9 +35,90 @@ export const pageItems = (page: number, count: number): ReadonlyArray<number | '
 	return items
 }
 
+export const FocusPageInput = Mount.make('FocusPageInput', {}, (input: HTMLElement) =>
+	Effect.as(
+		Effect.sync(() => input.focus()),
+		Component.noop,
+	),
+)
+
+export const PageGapEvents = UiSchema.TaggedEnum({ Picked: { page: Schema.Number } })
+
+const GapMessage = UiSchema.TaggedEnum({
+	Opened: {},
+	Closed: {},
+	Typed: { page: Schema.NullOr(Schema.Number) },
+	Submitted: {},
+})
+
+/** The "..." between page numbers. Pressing it asks for a page number, and Enter goes there. */
+export const PageGap = Html.component({
+	name: 'PageGap',
+	props: Schema.Struct({ count: Schema.Number, label: Schema.String }),
+	model: Schema.Struct({ open: Schema.Boolean, page: Schema.NullOr(Schema.Number) }),
+	message: GapMessage,
+	events: PageGapEvents,
+}).make({
+	init: () => ({ open: false, page: null }),
+	update: {
+		Opened: ($) => $.evolve({ open: true, page: null }),
+		Closed: ($) => $.evolve({ open: false }),
+		Typed: ($, { page }) => $.evolve({ page }),
+		Submitted: ($) => {
+			const { page } = $.model
+			const closed = $.evolve({ open: false })
+			return page !== null && Number.isInteger(page) && page >= 1 && page <= $.props.count
+				? closed.emit(PageGapEvents.Picked({ page }))
+				: closed
+		},
+	},
+	view: (h, model) => {
+		const { count, label } = h.props
+		return h.div.class('grid place-content-center').children(
+			model.open
+				? Input(h, {
+						key: 'page',
+						type: 'number',
+						value: model.page ?? undefined,
+						min: 1,
+						max: count,
+						clamp: true,
+						placeholder: '...',
+						wrapperClass: 'w-14',
+						inputAttrs: { 'aria-label': label },
+						onInput: (value) =>
+							GapMessage.Typed({ page: typeof value === 'number' ? value : null }),
+						input: (input) =>
+							input
+								.onMount(FocusPageInput({}))
+								.on('keydown', ({ key }) =>
+									key === 'Enter'
+										? GapMessage.Submitted()
+										: key === 'Escape'
+											? GapMessage.Closed()
+											: undefined,
+								)
+								.on('focusout', GapMessage.Closed()),
+					})
+				: Tooltip(h, {
+						key: 'gap',
+						text: label,
+						trigger: h.button
+							.attr('type', 'button')
+							.attr('aria-label', label)
+							.class(
+								'grid place-content-center rotate-90 cursor-pointer border-0 bg-transparent text-primary',
+							)
+							.on('click', GapMessage.Opened())
+							.children(EllipsisVerticalIcon(h).attr('aria-hidden', 'true')),
+					}),
+		)
+	},
+})
+
 /**
  * Page buttons with previous and next arrows. It shows nothing for a single page. `onPage` sends
- * the page asked for; the gap button asks for a page number through `onGap`.
+ * the page asked for, by a button or typed in a gap.
  */
 export const Pagination = <M>(
 	h: Html.H<M>,
@@ -41,7 +127,6 @@ export const Pagination = <M>(
 		page,
 		count,
 		onPage,
-		onGap,
 		animateWidth = false,
 		class: className,
 	}: {
@@ -49,7 +134,6 @@ export const Pagination = <M>(
 		readonly page: number
 		readonly count: number
 		readonly onPage: (page: number) => M
-		readonly onGap?: (() => M) | undefined
 		/** Glides as its width changes, so the buttons beside it don't jump. */
 		readonly animateWidth?: boolean
 		readonly class?: string | undefined
@@ -57,13 +141,6 @@ export const Pagination = <M>(
 ) => {
 	if (count <= 1) return h.div.class('hidden')
 	const items = pageItems(page, count)
-	const goTo = intl.formatMessage(messages.goToPage)
-	const gapButton = h.button
-		.attr('type', 'button')
-		.attr('aria-label', goTo)
-		.class(
-			'grid place-content-center rotate-90 cursor-pointer border-0 bg-transparent text-primary',
-		)
 	const nav = animateWidth
 		? h.nav.class('-m-1 justify-end overflow-hidden p-1').onMount(AnimateWidth({}))
 		: h.nav
@@ -78,14 +155,13 @@ export const Pagination = <M>(
 					.children(ChevronLeftIcon(h).attr('aria-hidden', 'true')),
 			items.map((item, index) =>
 				item === '-'
-					? h.div
-							.key(`gap:${index}`)
-							.class('grid place-content-center')
-							.children(
-								(onGap === undefined ? gapButton : gapButton.on('click', onGap())).children(
-									EllipsisVerticalIcon(h).attr('aria-hidden', 'true'),
-								),
-							)
+					? PageGap(h, {
+							key: `gap:${index}`,
+							props: { count, label: intl.formatMessage(messages.goToPage) },
+							onEmit: {
+								Picked: (picked) => (picked.page === page ? undefined : onPage(picked.page)),
+							},
+						})
 					: Button(h, { type: 'quiet' })
 							.key(`page:${item}`)
 							.attr('aria-current', page === item ? 'page' : undefined)
