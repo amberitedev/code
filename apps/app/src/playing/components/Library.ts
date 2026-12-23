@@ -19,7 +19,11 @@ import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import type { Instance } from '@amberite/contracts/engine'
 import type { Onboarding } from '@amberite/contracts/host'
-import { FAVORITES_GROUP_ID, type InstanceGroups as Groups } from '@amberite/contracts/playing'
+import {
+	FAVORITES_GROUP_ID,
+	type InstanceGroups as Groups,
+	type MinecraftAccountRequired,
+} from '@amberite/contracts/playing'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
@@ -91,10 +95,21 @@ import {
 	UNGROUPED,
 	visibleEntries,
 } from '../library.ts'
+import {
+	HideFromHome,
+	jumpItems,
+	JumpServer,
+	RecentWorlds,
+	type RecentWithIcon,
+	RefreshJumpServers,
+} from '../jumpIn.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
+import { GameVersions } from '../versions.ts'
+import { CopyText } from '../../CopyText.ts'
 import { giveUpLabel, messages } from '../libraryText.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { GroupEditor, LibraryGroupEditor, selectGroupName } from './LibraryGroupEditor.ts'
+import { JumpIn } from './JumpIn.ts'
 import { LibraryGroups, newOptions } from './LibraryGroups.ts'
 import { GROUP_PICKS_MENU, LibrarySelectionBar } from './LibrarySelectionBar.ts'
 import { LibraryToolbar, newInstanceButton } from './LibraryToolbar.ts'
@@ -116,6 +131,14 @@ const PAGE_MENU = 'page'
 const finished = Command.match({
 	onSuccess: () => Message.FinishedAction(),
 	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
+})
+
+const played = Command.match({
+	onSuccess: () => Message.FinishedAction(),
+	onFailure: (error: ActionFailed | MinecraftAccountRequired) =>
+		error._tag === 'MinecraftAccountRequired'
+			? Message.NeededMinecraftAccount()
+			: Message.FailedPlay({ reason: error.reason }),
 })
 
 type Result<A> = AsyncResult.AsyncResult<A, unknown>
@@ -168,6 +191,20 @@ const welcomes = (queries: Loaded & { readonly onboarding: Result<Onboarding> })
 	!queries.onboarding.value.createdInstance &&
 	entriesOf(queries).length === 0
 
+const showsJumpIn = (settings: Result<typeof ClientSettings.success.Type>) =>
+	AsyncResult.isSuccess(settings) && settings.value.showJumpIn
+
+/** What Jump in offers: nothing while it is off or still loading. */
+const jumpItemsOf = (
+	queries: Loaded & {
+		readonly recent: Result<ReadonlyArray<RecentWithIcon>>
+		readonly settings: Result<typeof ClientSettings.success.Type>
+	},
+) =>
+	showsJumpIn(queries.settings) && AsyncResult.isSuccess(queries.recent)
+		? jumpItems(queries.recent.value, instancesOf(entriesOf(queries)))
+		: []
+
 /** The holdings, once nothing still loading could change where the library opens. */
 const knownHoldings = (queries: Loaded) => {
 	const holdings = holdingsOf(entriesOf(queries))
@@ -212,6 +249,10 @@ const Model = Schema.Struct({
 	selection: LibrarySelection,
 	/** Shift is held, followed only while a selection or a menu needs it. */
 	shift: Schema.Boolean,
+	/** The world each instance was last started into from Jump in, by instance id. */
+	startedWorlds: Schema.Record(Schema.String, Schema.String),
+	/** How many of Jump in's cards fit beside each other. */
+	jumpColumns: Schema.Number,
 	/** The open right-click menu, and the one open inside it. */
 	menu: Schema.NullOr(Schema.String),
 	submenu: Schema.NullOr(Schema.String),
@@ -285,11 +326,34 @@ export const LibraryNoDeps = Html.component({
 			args: ({ model }) => (model.iconEditor === null ? undefined : {}),
 		},
 		view: { query: KeptLibraryView, args: () => ({}) },
+		recent: {
+			query: RecentWorlds,
+			args: ({ queries }) => (showsJumpIn(queries.settings) ? {} : undefined),
+		},
+		gameVersions: {
+			query: GameVersions,
+			args: ({ queries }) => (heldOr(queries.recent, []).length === 0 ? undefined : {}),
+		},
+		jumpServers: {
+			queryMany: JumpServer,
+			args: ({ queries }) =>
+				heldOr(queries.recent, []).flatMap(({ instanceId, world }) =>
+					world.kind._tag === 'Server' ? [{ instanceId, address: world.kind.address }] : [],
+				),
+		},
 	},
 	// Going back shows the library at rest, not a dialog or a selection from before.
 	restore: (model) => ({ ...model, ...atRest }),
 }).make({
-	init: ($) => $.set({ view: null, holdings: null, installs: [], ...atRest }),
+	init: ($) =>
+		$.set({
+			view: null,
+			holdings: null,
+			installs: [],
+			startedWorlds: {},
+			jumpColumns: 1,
+			...atRest,
+		}),
 	update: {
 		ChangedHoldings: ($, { holdings }) => {
 			const view = viewOf($.model, $.queries)
@@ -377,18 +441,36 @@ export const LibraryNoDeps = Html.component({
 		},
 		ClearedSelection: ($) => $.evolve({ selection: noSelection }),
 		HeldShift: ($, { held }) => (held === $.model.shift ? $.model : $.evolve({ shift: held })),
-		ClickedPlay: ($, { instanceId }) =>
-			$.run(
-				PlayInstance.make({ instanceId, quickPlay: { _tag: 'None' } }).pipe(
-					Command.match({
-						onSuccess: () => Message.FinishedAction(),
-						onFailure: (error) =>
-							error._tag === 'MinecraftAccountRequired'
-								? Message.NeededMinecraftAccount()
-								: Message.FailedPlay({ reason: error.reason }),
-					}),
-				),
+		ClickedPlay: ($, { instanceId }) => {
+			const { [instanceId]: _, ...startedWorlds } = $.model.startedWorlds
+			return $.evolve({ startedWorlds }).run(
+				PlayInstance.make({ instanceId, quickPlay: { _tag: 'None' } }).pipe(played),
+			)
+		},
+		ClickedPlayWorld: ($, { recent: { instanceId, world } }) =>
+			$.evolve({ startedWorlds: { ...$.model.startedWorlds, [instanceId]: world.key } }).run(
+				PlayInstance.make({
+					instanceId,
+					quickPlay:
+						world.kind._tag === 'Singleplayer'
+							? { _tag: 'World', world: world.kind.path }
+							: { _tag: 'Server', address: world.kind.address },
+				}).pipe(played),
 			),
+		HidFromHome: ($, { recent }) => $.run(HideFromHome.make({ recent }).pipe(finished)),
+		OpenedWorldFolder: ($, { instanceId, world }) =>
+			$.run(UseInstanceFolder.make({ instanceId, use: 'open', world }).pipe(finished)),
+		CopiedAddress: ($, { address }) => $.run(CopyText.make({ text: address }).pipe(Command.asNoop)),
+		RefreshedJumpServers: ($) => $.run(RefreshJumpServers.make({}).pipe(Command.asNoop)),
+		MeasuredJumpIn: ($, { columns }) => $.evolve({ jumpColumns: columns }),
+		ResizedJumpIn: ($, { count }) => {
+			const before = viewOf($.model, $.queries)
+			// Showing them all keeps doing so when there are more.
+			const jumpCount = count >= jumpItemsOf($.queries).length ? undefined : count
+			if (jumpCount === before.jumpCount) return $.model
+			const view = { ...before, jumpCount }
+			return $.evolve({ view }).run(SaveLibraryView.make({ view }))
+		},
 		ClickedStop: ($, { instanceId }) => $.run(StopInstance.make({ instanceId }).pipe(finished)),
 		UsedFolder: ($, { instanceId, use }) =>
 			$.run(UseInstanceFolder.make({ instanceId, use }).pipe(finished)),
@@ -751,6 +833,7 @@ export const LibraryNoDeps = Html.component({
 			memberships: userGroups.memberships,
 			people: heldOr(queries.friends, null)?.friends ?? [],
 		}
+		const jumps = jumpItemsOf(queries)
 		const reviewed = model.queue[0]
 		const groups = libraryGroups(all, view, userGroups)
 		const instanceOf = (id: string | undefined) => instances.find((instance) => instance.id === id)
@@ -768,6 +851,28 @@ export const LibraryNoDeps = Html.component({
 					context(h.div.attr('tabindex', '-1'))
 						.class('flex min-h-[500px] flex-col gap-3 p-6 pb-22 outline-none')
 						.children(
+							jumps.length > 0 &&
+								h.section.class('mb-3').children(
+									JumpIn(
+										h,
+										{
+											...state,
+											gameVersions: heldOr(queries.gameVersions, []).map(({ version }) => version),
+											serverOf: (instanceId, address) =>
+												heldOr(
+													queries.jumpServers.find(
+														({ args }) =>
+															args.instanceId === instanceId && args.address === address,
+													)?.result ?? AsyncResult.initial(),
+													undefined,
+												),
+											startedWorlds: model.startedWorlds,
+											columns: model.jumpColumns,
+											kept: view.jumpCount,
+										},
+										jumps,
+									),
+								),
 							h.h2.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.library)),
 							loaded &&
 								h.div.class('flex flex-col gap-4').children(
@@ -1077,6 +1182,12 @@ export const Library = LibraryNoDeps.pipe(
 			RenameInstanceGroup.layer,
 			DeleteInstanceGroup.layer,
 			RemoveInstance.layer,
+			RecentWorlds.layer,
+			GameVersions.layer,
+			JumpServer.layer,
+			HideFromHome.layer,
+			RefreshJumpServers.layer,
+			CopyText.layer,
 		),
 	),
 )

@@ -60,6 +60,8 @@ export const LibraryView = Schema.Struct({
 	search: Schema.String,
 	filters: LibraryFilters,
 	displays: Schema.Struct({ installed: LibraryDisplay, cloud: LibraryDisplay }),
+	/** How many cards Jump in shows. All of them unless set. */
+	jumpCount: Schema.optional(Schema.Number),
 })
 export type LibraryView = typeof LibraryView.Type
 

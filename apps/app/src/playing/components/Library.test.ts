@@ -9,6 +9,7 @@ import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -17,6 +18,7 @@ import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
+import { clientSettings } from '../../settings/fixtures.ts'
 import { InstallShare, JoinShare, JoinShareEvents } from '../../sharing/components/JoinShare.ts'
 import {
 	CreateInstanceGroup,
@@ -24,11 +26,13 @@ import {
 	PlayInstance,
 	SetGroupMemberships,
 	SetInstanceGroupOrder,
+	StopInstance,
 } from '../commands.ts'
 import { SaveLibraryView } from '../keptLibraryView.ts'
 import { defaultLibraryView, type LibraryView, UNGROUPED } from '../library.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
 import { instance, onCore, share } from '../testInstance.ts'
+import { MeasureJumpColumns } from './JumpIn.ts'
 import { LibraryEvents, LibraryNoDeps } from './Library.ts'
 
 const home: ListedCore = {
@@ -348,5 +352,56 @@ it.effect('asks before leaving a share it has not installed', () =>
 				.expectExact(GiveUpShare)
 				.resolve(GiveUpShare, Component.noop),
 		onCloud,
+	),
+)
+
+const castle = (locked: boolean) => ({
+	instanceId: 'Survival',
+	iconUrl: null,
+	world: {
+		key: 'singleplayer:Castle',
+		name: 'Castle',
+		lastPlayed: DateTime.makeUnsafe(1),
+		icon: null,
+		displayStatus: 'normal' as const,
+		kind: {
+			_tag: 'Singleplayer' as const,
+			path: 'Castle',
+			gameMode: 'survival' as const,
+			hardcore: false,
+			locked,
+		},
+	},
+})
+
+const jumpIn = (
+	steps: (scene: HtmlScene.Steps<typeof LibraryNoDeps>) => void,
+	settings: Partial<typeof clientSettings> = {},
+) =>
+	scene((s) => steps(s.loaded('settings', { ...clientSettings, ...settings })), {
+		view: { ...defaultLibraryView, search: 'nothing' },
+	})
+
+it.effect('starts a world from Jump in, and stops the game it is open in', () =>
+	jumpIn((s) =>
+		listed(s, [instance('Survival')])
+			.loaded('recent', [castle(false)])
+			.loaded('gameVersions', [])
+			.expectMount(MeasureJumpColumns({}))
+			.click(button('Play'))
+			.expectExact(PlayInstance)
+			.resolve(PlayInstance, Component.noop)
+			.loaded('processes', [
+				{
+					processId: 'game',
+					instanceId: 'Survival',
+					instancePath: 'Survival',
+					instanceName: 'Survival',
+					startTime: DateTime.makeUnsafe(2),
+				},
+			])
+			.click(button('Stop'))
+			.expectExact(StopInstance)
+			.resolve(StopInstance, Component.noop),
 	),
 )

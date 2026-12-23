@@ -1,5 +1,6 @@
 import { AccessibleShare, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
 import { IconConfig } from '@amberite/contracts/engine'
+import { RecentWorld } from '@amberite/contracts/playing'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
@@ -32,6 +33,14 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClearedSelection: {},
 	HeldShift: { held: Schema.Boolean },
 	ClickedPlay: { instanceId: Schema.String },
+	/** Play on a world or server in Jump in. */
+	ClickedPlayWorld: { recent: RecentWorld },
+	HidFromHome: { recent: RecentWorld },
+	OpenedWorldFolder: { instanceId: Schema.String, world: Schema.String },
+	CopiedAddress: { address: Schema.String },
+	RefreshedJumpServers: {},
+	MeasuredJumpIn: { columns: Schema.Number },
+	ResizedJumpIn: { count: Schema.Number },
 	ClickedStop: { instanceId: Schema.String },
 	UsedFolder: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
 	ClickedDuplicate: { instance: InstanceNamed },

@@ -82,6 +82,9 @@ export interface LibraryCardsState {
 	) => ReturnType<B['attr']>
 }
 
+/** What a card's menu reads, without where the card can be dragged. */
+export type LibraryMenuState = Omit<LibraryCardsState, 'dragging' | 'draggable'>
+
 /** The first of several dragged cards on a stack, with how many instances there are. */
 export const dragPreview = (
 	h: Html.H<LibraryMessage>,
@@ -227,6 +230,162 @@ const canRepair = ({ installStage, contentLocked, link, sharedInstance }: Instan
 
 const FilledStarIcon: Icon = (h) => StarIcon(h).class('fill-current')
 
+/** What an instance's menu does, Play or Stop first. `key` is the menu's, and `groupId` the group it opened in. */
+export const instanceMenu = (
+	state: LibraryMenuState,
+	key: string,
+	groupId: string | null,
+	instance: Instance,
+): ReadonlyArray<ActionMenuOption<LibraryMessage>> => {
+	const t = state.intl.formatMessage
+	const { id, name } = instance
+	const playing = isPlaying(state.running, id)
+	const starting = state.starting.includes(id)
+	const installing = isInstalling(instance)
+	const installed = instance.installStage === 'installed'
+	const groupIds = state.memberships[id] ?? []
+	const favorite = groupIds.includes(FAVORITES_GROUP_ID)
+	const setGroups = (groupIds: ReadonlyArray<string>) =>
+		LibraryMessage.SetGroups({ instanceId: id, groupIds })
+	const submenu = (
+		id: string,
+		options: ReadonlyArray<ActionMenuOption<LibraryMessage> | false>,
+	) => ({
+		open: state.menu === key && state.submenu === id,
+		onOpenChange: (open: boolean) => LibraryMessage.ToggledSubmenu({ id, open }),
+		options: options.filter((option) => option !== false),
+	})
+	const hasIcon = instance.iconPath !== null
+	const options: ReadonlyArray<ActionMenuOption<LibraryMessage> | false> = [
+		playing
+			? {
+					id: 'stop',
+					label: t(commonMessages.stopButton),
+					icon: StopCircleIcon,
+					danger: true,
+					onPick: LibraryMessage.ClickedStop({ instanceId: id }),
+				}
+			: {
+					id: 'play',
+					label: t(commonMessages.playButton),
+					icon: PlayIcon,
+					brand: true,
+					disabled: !installed || starting,
+					onPick: LibraryMessage.ClickedPlay({ instanceId: id }),
+				},
+		{
+			id: 'favorite',
+			label: t(favorite ? messages.removeFromFavorites : messages.addToFavorites),
+			icon: favorite ? FilledStarIcon : StarIcon,
+			onPick: setGroups(
+				favorite
+					? groupIds.filter((other) => other !== FAVORITES_GROUP_ID)
+					: [...groupIds, FAVORITES_GROUP_ID],
+			),
+		},
+		{
+			id: 'folder',
+			label: t(state.shift ? messages.copyPath : commonMessages.openFolderButton),
+			icon: state.shift ? ClipboardCopyIcon : FolderOpenIcon,
+			divided: true,
+			onPick: LibraryMessage.UsedFolder({ instanceId: id, use: state.shift ? 'copy' : 'open' }),
+		},
+		{
+			id: 'edit-icon',
+			label: t(messages.editIcon),
+			icon: EditIcon,
+			submenu: submenu('edit-icon', [
+				{
+					id: 'pick',
+					label: t(hasIcon ? messages.replaceIcon : messages.selectIcon),
+					icon: UploadIcon,
+					onPick: LibraryMessage.ClickedIcon({ instanceId: id, change: 'pick' }),
+				},
+				{
+					id: 'create',
+					label: t(instance.iconConfig === null ? messages.createIcon : messages.editCreatedIcon),
+					icon: PaletteIcon,
+					onPick: LibraryMessage.ClickedEditIcon({ instanceId: id }),
+				},
+				hasIcon && {
+					id: 'remove',
+					label: t(messages.removeIcon),
+					icon: TrashIcon,
+					onPick: LibraryMessage.ClickedIcon({ instanceId: id, change: 'remove' }),
+				},
+			]),
+		},
+		{
+			id: 'duplicate',
+			label: t(messages.duplicate),
+			icon: CopyIcon,
+			disabled: !installed || instance.quarantined,
+			onPick: LibraryMessage.ClickedDuplicate({ instance: { id, name } }),
+		},
+		{
+			id: 'create-shortcut',
+			label: t(messages.createShortcut),
+			icon: ExternalIcon,
+			onPick: LibraryMessage.ClickedCreateShortcut({ instance: { id, name } }),
+		},
+		{
+			id: 'settings',
+			label: t(commonMessages.settingsLabel),
+			icon: SettingsIcon,
+			disabled: installing,
+			onPick: LibraryMessage.ClickedSettings({ instanceId: id }),
+		},
+		{
+			id: 'add-to-group',
+			label: t(messages.addToGroup),
+			icon: SquarePlusIcon,
+			submenu: submenu('add-to-group', [
+				...state.groups.map((group) => {
+					const member = groupIds.includes(group.id)
+					return {
+						id: `group:${group.id}`,
+						label: group.name,
+						icon: member ? CheckIcon : undefined,
+						disabled: member,
+						onPick: setGroups([...groupIds, group.id]),
+					}
+				}),
+				{
+					id: 'new-group',
+					label: t(groupingMessages.newGroup),
+					icon: SquarePlusIcon,
+					divided: state.groups.length > 0,
+					onPick: LibraryMessage.ClickedNewGroup({ instanceIds: [id] }),
+				},
+			]),
+		},
+		groupId !== null &&
+			groupIds.includes(groupId) &&
+			groupId !== FAVORITES_GROUP_ID &&
+			groupId !== UNGROUPED && {
+				id: 'remove-from-group',
+				label: t(messages.removeFromGroup),
+				icon: MinusIcon,
+				onPick: setGroups(groupIds.filter((other) => other !== groupId)),
+			},
+		{
+			id: 'hide',
+			label: t(messages.hideFromLibrary),
+			icon: EyeOffIcon,
+			onPick: LibraryMessage.ClickedHide({ instanceId: id }),
+		},
+		{
+			id: 'delete',
+			label: t(messages.deleteAction),
+			icon: TrashIcon,
+			danger: true,
+			divided: true,
+			onPick: LibraryMessage.ClickedDelete({ instances: [{ id, name }] }),
+		},
+	]
+	return options.filter((option) => option !== false)
+}
+
 /** An instance on this computer: the card opens it, and its button plays or stops it. */
 const instanceCard = (
 	h: Html.H<LibraryMessage>,
@@ -288,19 +447,6 @@ const instanceCard = (
 							.on('click', LibraryMessage.ClickedRepair({ instanceId: id }))
 							.children(DownloadIcon(h).attr('aria-hidden', 'true')),
 					})
-	const groupIds = state.memberships[id] ?? []
-	const favorite = groupIds.includes(FAVORITES_GROUP_ID)
-	const setGroups = (groupIds: ReadonlyArray<string>) =>
-		LibraryMessage.SetGroups({ instanceId: id, groupIds })
-	const submenu = (
-		id: string,
-		options: ReadonlyArray<ActionMenuOption<LibraryMessage> | false>,
-	) => ({
-		open: state.menu === key && state.submenu === id,
-		onOpenChange: (open: boolean) => LibraryMessage.ToggledSubmenu({ id, open }),
-		options: options.filter((option) => option !== false),
-	})
-	const hasIcon = instance.iconPath !== null
 	const shared = instance.sharedInstance
 	const by =
 		shared === null
@@ -310,132 +456,7 @@ const instanceCard = (
 		h,
 		state,
 		key,
-		[
-			playing
-				? {
-						id: 'stop',
-						label: t(commonMessages.stopButton),
-						icon: StopCircleIcon,
-						danger: true,
-						onPick: LibraryMessage.ClickedStop({ instanceId: id }),
-					}
-				: {
-						id: 'play',
-						label: t(commonMessages.playButton),
-						icon: PlayIcon,
-						brand: true,
-						disabled: !installed || starting,
-						onPick: LibraryMessage.ClickedPlay({ instanceId: id }),
-					},
-			{
-				id: 'favorite',
-				label: t(favorite ? messages.removeFromFavorites : messages.addToFavorites),
-				icon: favorite ? FilledStarIcon : StarIcon,
-				onPick: setGroups(
-					favorite
-						? groupIds.filter((other) => other !== FAVORITES_GROUP_ID)
-						: [...groupIds, FAVORITES_GROUP_ID],
-				),
-			},
-			{
-				id: 'folder',
-				label: t(state.shift ? messages.copyPath : commonMessages.openFolderButton),
-				icon: state.shift ? ClipboardCopyIcon : FolderOpenIcon,
-				divided: true,
-				onPick: LibraryMessage.UsedFolder({ instanceId: id, use: state.shift ? 'copy' : 'open' }),
-			},
-			{
-				id: 'edit-icon',
-				label: t(messages.editIcon),
-				icon: EditIcon,
-				submenu: submenu('edit-icon', [
-					{
-						id: 'pick',
-						label: t(hasIcon ? messages.replaceIcon : messages.selectIcon),
-						icon: UploadIcon,
-						onPick: LibraryMessage.ClickedIcon({ instanceId: id, change: 'pick' }),
-					},
-					{
-						id: 'create',
-						label: t(instance.iconConfig === null ? messages.createIcon : messages.editCreatedIcon),
-						icon: PaletteIcon,
-						onPick: LibraryMessage.ClickedEditIcon({ instanceId: id }),
-					},
-					hasIcon && {
-						id: 'remove',
-						label: t(messages.removeIcon),
-						icon: TrashIcon,
-						onPick: LibraryMessage.ClickedIcon({ instanceId: id, change: 'remove' }),
-					},
-				]),
-			},
-			{
-				id: 'duplicate',
-				label: t(messages.duplicate),
-				icon: CopyIcon,
-				disabled: !installed || instance.quarantined,
-				onPick: LibraryMessage.ClickedDuplicate({ instance: { id, name } }),
-			},
-			{
-				id: 'create-shortcut',
-				label: t(messages.createShortcut),
-				icon: ExternalIcon,
-				onPick: LibraryMessage.ClickedCreateShortcut({ instance: { id, name } }),
-			},
-			{
-				id: 'settings',
-				label: t(commonMessages.settingsLabel),
-				icon: SettingsIcon,
-				disabled: installing,
-				onPick: LibraryMessage.ClickedSettings({ instanceId: id }),
-			},
-			{
-				id: 'add-to-group',
-				label: t(messages.addToGroup),
-				icon: SquarePlusIcon,
-				submenu: submenu('add-to-group', [
-					...state.groups.map((group) => {
-						const member = groupIds.includes(group.id)
-						return {
-							id: `group:${group.id}`,
-							label: group.name,
-							icon: member ? CheckIcon : undefined,
-							disabled: member,
-							onPick: setGroups([...groupIds, group.id]),
-						}
-					}),
-					{
-						id: 'new-group',
-						label: t(groupingMessages.newGroup),
-						icon: SquarePlusIcon,
-						divided: state.groups.length > 0,
-						onPick: LibraryMessage.ClickedNewGroup({ instanceIds: [id] }),
-					},
-				]),
-			},
-			groupIds.includes(groupId) &&
-				groupId !== FAVORITES_GROUP_ID &&
-				groupId !== UNGROUPED && {
-					id: 'remove-from-group',
-					label: t(messages.removeFromGroup),
-					icon: MinusIcon,
-					onPick: setGroups(groupIds.filter((other) => other !== groupId)),
-				},
-			{
-				id: 'hide',
-				label: t(messages.hideFromLibrary),
-				icon: EyeOffIcon,
-				onPick: LibraryMessage.ClickedHide({ instanceId: id }),
-			},
-			{
-				id: 'delete',
-				label: t(messages.deleteAction),
-				icon: TrashIcon,
-				danger: true,
-				divided: true,
-				onPick: LibraryMessage.ClickedDelete({ instances: [{ id, name }] }),
-			},
-		],
+		instanceMenu(state, key, groupId, instance),
 		state.draggable(
 			LibraryCard(h, {
 				key,

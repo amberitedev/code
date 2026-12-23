@@ -84,46 +84,49 @@ export const MeasureRoom = Mount.makeStream('MeasureRailRoom', {}, (node: HTMLEl
 	),
 )
 
-/** A drag of the divider, in rail buttons from where it started: null when it ends. */
-export const DragDivider = Mount.makeStream('DragRailDivider', {}, (node: HTMLElement) =>
-	Stream.callback<number | null>((queue) =>
-		Effect.acquireRelease(
-			Effect.sync(() => {
-				let start: { readonly y: number; readonly pointerId: number } | null = null
-				const end = (event: PointerEvent) => {
-					if (start?.pointerId !== event.pointerId) return
-					start = null
-					if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId)
-					document.body.classList.remove('quick-instance-dragging')
-					Queue.offerUnsafe(queue, null)
-				}
-				const down = (event: PointerEvent) => {
-					if (event.button !== 0) return
-					event.preventDefault()
-					start = { y: event.clientY, pointerId: event.pointerId }
-					node.setPointerCapture(event.pointerId)
-					document.body.classList.add('quick-instance-dragging')
-					Queue.offerUnsafe(queue, 0)
-				}
-				const move = (event: PointerEvent) => {
-					if (start?.pointerId !== event.pointerId) return
-					Queue.offerUnsafe(queue, Math.round((event.clientY - start.y) / (ITEM_REM * remPx())))
-				}
-				node.addEventListener('pointerdown', down)
-				node.addEventListener('pointermove', move)
-				node.addEventListener('pointerup', end)
-				node.addEventListener('pointercancel', end)
-				return () => {
-					node.removeEventListener('pointerdown', down)
-					node.removeEventListener('pointermove', move)
-					node.removeEventListener('pointerup', end)
-					node.removeEventListener('pointercancel', end)
-					document.body.classList.remove('quick-instance-dragging')
-				}
-			}),
-			(cleanup) => Effect.sync(cleanup),
-		),
-	).pipe(Stream.changes),
+/** A drag of a divider, in steps of `stepRem` from where it started: null when it ends. */
+export const DragDivider = Mount.makeStream(
+	'DragDivider',
+	{ args: { stepRem: Schema.Number } },
+	(node: HTMLElement, { stepRem }) =>
+		Stream.callback<number | null>((queue) =>
+			Effect.acquireRelease(
+				Effect.sync(() => {
+					let start: { readonly y: number; readonly pointerId: number } | null = null
+					const end = (event: PointerEvent) => {
+						if (start?.pointerId !== event.pointerId) return
+						start = null
+						if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId)
+						document.body.classList.remove('quick-instance-dragging')
+						Queue.offerUnsafe(queue, null)
+					}
+					const down = (event: PointerEvent) => {
+						if (event.button !== 0) return
+						event.preventDefault()
+						start = { y: event.clientY, pointerId: event.pointerId }
+						node.setPointerCapture(event.pointerId)
+						document.body.classList.add('quick-instance-dragging')
+						Queue.offerUnsafe(queue, 0)
+					}
+					const move = (event: PointerEvent) => {
+						if (start?.pointerId !== event.pointerId) return
+						Queue.offerUnsafe(queue, Math.round((event.clientY - start.y) / (stepRem * remPx())))
+					}
+					node.addEventListener('pointerdown', down)
+					node.addEventListener('pointermove', move)
+					node.addEventListener('pointerup', end)
+					node.addEventListener('pointercancel', end)
+					return () => {
+						node.removeEventListener('pointerdown', down)
+						node.removeEventListener('pointermove', move)
+						node.removeEventListener('pointerup', end)
+						node.removeEventListener('pointercancel', end)
+						document.body.classList.remove('quick-instance-dragging')
+					}
+				}),
+				(cleanup) => Effect.sync(cleanup),
+			),
+		).pipe(Stream.changes),
 )
 
 const Message = UiSchema.TaggedEnum({
@@ -412,7 +415,11 @@ export const QuickInstancesNoDeps = Html.component({
 							'group flex w-full shrink-0 select-none items-center justify-center border-none bg-transparent py-2 outline-none',
 							canDrag && 'cursor-ns-resize touch-none',
 						)
-						.onMount(DragDivider({}).pipe(Mount.map((steps) => Message.Dragged({ steps }))))
+						.onMount(
+							DragDivider({ stepRem: ITEM_REM }).pipe(
+								Mount.map((steps) => Message.Dragged({ steps })),
+							),
+						)
 						.on('keydown', ({ key }) =>
 							key === 'ArrowUp'
 								? Message.Nudged({ by: -1 })
