@@ -493,7 +493,7 @@ fn step_path(step: &Step) -> &str {
 }
 
 /// The `.mrpack` a server instance follows.
-fn kept_pack(state: &Engine, instance_id: &str) -> PathBuf {
+pub(crate) fn kept_pack(state: &Engine, instance_id: &str) -> PathBuf {
     state
         .directories
         .config_dir
@@ -1446,6 +1446,42 @@ mod server_pack_tests {
         was.sort();
         is.sort();
         assert_eq!(is, was);
+    }
+
+    /// The world may hold blocks a dropped script adds, and Repair installs the kept pack.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_update_puts_back_what_the_new_pack_dropped_and_the_old_pack()
+     {
+        use crate::install::recovery;
+
+        const SCRIPT: &str = "kubejs/blocks.js";
+        let server = server().await;
+        let state = &server.state;
+        server
+            .install("", &[("overrides/kubejs/blocks.js", b"one")])
+            .await;
+        let metadata = super::instance_metadata(state, ID).await.unwrap();
+        let backup = recovery::prepare_instance_update_backup(
+            "run",
+            &metadata,
+            Some(vec!["mods".to_owned()]),
+            state,
+        )
+        .await
+        .unwrap();
+        server.install("", &[]).await;
+        assert_eq!(server.read(SCRIPT), None);
+
+        recovery::restore_instance_update(&backup, &metadata, state)
+            .await
+            .unwrap();
+
+        assert_eq!(server.read(SCRIPT).as_deref(), Some("one"));
+        let row = content_rows::tracked_file(&state.pool, ID, SCRIPT).await;
+        assert!(row.unwrap().unwrap().0.by_pack(), "the next pack drops it");
+        std::fs::remove_file(server.dir.join(SCRIPT)).unwrap();
+        repair_content(state, ID).await.unwrap();
+        assert_eq!(server.read(SCRIPT).as_deref(), Some("one"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
