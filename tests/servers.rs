@@ -154,7 +154,9 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
     let before = test.regions();
     let answer = server.run("setblock 3000 90 3000 minecraft:stone").unwrap();
     assert!(!answer.contains("not loaded"), "{name}: {answer}");
-    server.run("setblock 3001 90 3000 minecraft:composter").unwrap();
+    server
+        .run("setblock 3001 90 3000 minecraft:composter")
+        .unwrap();
     drop(player);
     sleep(Duration::from_secs(5));
     let changed: Vec<_> = test
