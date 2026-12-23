@@ -186,7 +186,15 @@ const crates = under('apps', 'packages') ? workspaceCrates() : []
 if (crates === 'no cargo') skipped.push('rust tests (cargo is not installed)')
 else if (crates === 'failed') failed.push('rust tests (cargo metadata failed)')
 else {
-	changedCrates.push(...crates.filter((crate) => under(crate.folder)).map((crate) => crate.name))
+	// A crate's own TypeScript, such as shared's, is not Rust's input; `rustReads` covers what
+	// `import!` reads.
+	const readByCargo = (file: string, crate: { readonly folder: string }) =>
+		file.startsWith(`${crate.folder}/`) && !/\.(?:[cm]?ts|tsx)$/.test(file)
+	changedCrates.push(
+		...crates
+			.filter((crate) => touched.some((file) => readByCargo(file, crate)))
+			.map((crate) => crate.name),
+	)
 	if (changedCrates.includes('amberite-app')) {
 		// Tauri only checks that the frontend build folder exists, as in CI.
 		NodeFS.mkdirSync(NodePath.join(root, 'apps', 'app', 'dist'), { recursive: true })
