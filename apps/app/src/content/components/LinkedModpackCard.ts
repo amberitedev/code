@@ -1,11 +1,9 @@
 import { LinkedModpackInfo } from '@amberite/contracts/engine'
-import {
-	LinkedModpackContent,
-	LinkedModpackTag,
-} from '@amberite/client-runtime/queries/content/InstanceContent'
+import { LinkedModpackTag } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { Where } from '@amberite/client-runtime/instances'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
@@ -24,7 +22,6 @@ import * as DateTime from 'effect/DateTime'
 import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -33,6 +30,7 @@ import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import { engines, onEngine } from '../engineCall.ts'
 import { MenuItem } from './ContentRow.ts'
+import { ManagedContentModal } from './ManagedContentModal.ts'
 
 const messages = defineMessages({
 	modpackContent: { id: 'content.managed-card.modpack-content', defaultMessage: 'Modpack content' },
@@ -164,13 +162,6 @@ export const LinkedModpackCard = Html.component({
 	}),
 	message: Message,
 	reads: { intl: I18n },
-	queries: {
-		content: {
-			queryMany: LinkedModpackContent,
-			args: ({ props, model }) =>
-				model.viewing ? [{ where: props.where, instanceId: props.instanceId }] : [],
-		},
-	},
 })
 	.make({
 		init: () => ({ viewing: false, unlinking: false, confirming: false }),
@@ -230,10 +221,9 @@ export const LinkedModpackCard = Html.component({
 					? 'downgrade'
 					: 'update'
 			const onCore = where._tag === 'Core'
-			const items = h.queries.content[0]?.result
 			return h.section
 				.class(
-					'overflow-hidden rounded-xl border border-solid border-surface-4 shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
+					'@container overflow-hidden rounded-[20px] border border-solid border-surface-4 shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
 				)
 				.attr('aria-busy', busy ? 'true' : undefined)
 				.children(
@@ -264,7 +254,7 @@ export const LinkedModpackCard = Html.component({
 										.class('flex min-w-0 flex-1 flex-col gap-1.5')
 										.children(
 											h.h2
-												.class('m-0 text-xl font-semibold text-contrast')
+												.class('m-0 text-2xl font-semibold leading-8 text-contrast')
 												.children(intl.formatMessage(messages.modpackContent)),
 											h.a
 												.attr('href', projectHref)
@@ -307,7 +297,7 @@ export const LinkedModpackCard = Html.component({
 					h.div.class('h-px bg-surface-4'),
 					h.div
 						.class(
-							'flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-3 bg-surface-2 px-[18px] py-4 !font-semibold text-secondary',
+							'flex min-h-14 flex-col items-stretch justify-between gap-x-4 gap-y-3 bg-surface-2 px-[18px] py-4 !font-semibold text-secondary @[480px]:flex-row @[480px]:items-center',
 						)
 						.children(
 							h.div.class('flex min-w-0 flex-wrap items-center gap-2').children(
@@ -337,9 +327,10 @@ export const LinkedModpackCard = Html.component({
 														noShadow: true,
 													},
 												}),
-												h.span.class('truncate').children(owner.name),
+												h.span.class('truncate').attr('title', owner.name).children(owner.name),
 											),
 								),
+								version !== null && owner !== null && BulletDivider(h).class('!mx-0'),
 								version !== null &&
 									h.a
 										.attr(
@@ -355,6 +346,7 @@ export const LinkedModpackCard = Html.component({
 							linked.has_update &&
 								!readOnly &&
 								Button(h, { type: 'colored', color: 'brand', disabled: busy || onCore })
+									.class('w-full @[480px]:w-auto')
 									.attr('title', onCore ? intl.formatMessage(messages.onCore) : undefined)
 									.on('click', Message.ClickedUpdate())
 									.children(DownloadIcon(h), intl.formatMessage(messages.updateAvailable)),
@@ -406,62 +398,19 @@ export const LinkedModpackCard = Html.component({
 							AfterHide: () => undefined,
 						},
 					}),
-					NewModal(h, {
+					ManagedContentModal(h, {
 						key: 'view',
 						props: {
 							open: model.viewing,
-							header: intl.formatMessage(messages.modpackContent),
-							maxWidth: '700px',
-							width: '700px',
-							scrollable: true,
+							where,
+							instanceId,
+							title: intl.formatMessage(messages.modpackContent),
+							sourceName: project.title,
+							sourceIconUrl: project.iconUrl ?? null,
 						},
-						onEmit: { Hide: () => Message.ClosedView(), AfterHide: () => undefined },
-						slots: {
-							body: h.div.children(
-								items !== undefined &&
-									AsyncResult.match(items, {
-										onInitial: () => h.p.class('m-0 text-secondary').children('...'),
-										onFailure: ({ cause }) =>
-											h.p.class('m-0 text-red').children(causeMessage(cause)),
-										onSuccess: ({ value }) =>
-											h.div.class('flex flex-col gap-2').children(
-												value.map((item) =>
-													h.div
-														.key(item.id)
-														.class('flex items-center gap-3')
-														.children(
-															Avatar(h, {
-																key: `icon:${item.id}`,
-																props: {
-																	src: item.project?.icon_url ?? null,
-																	alt: item.project?.title ?? item.file_name,
-																	size: '2.5rem',
-																	tintBy: item.project?.id ?? item.file_name,
-																	noShadow: true,
-																},
-															}),
-															h.div
-																.class('flex min-w-0 flex-col')
-																.children(
-																	h.span
-																		.class('truncate font-semibold text-contrast')
-																		.children(item.project?.title ?? item.file_name),
-																	h.span
-																		.class('truncate text-sm text-secondary')
-																		.children(item.file_name),
-																),
-														),
-												),
-											),
-									}),
-							),
-						},
+						onEmit: { Closed: () => Message.ClosedView() },
 					}),
 				)
 		},
 	})
-	.pipe(
-		Component.provide(
-			Layer.mergeAll(UnlinkModpack.layer, UpdateModpack.layer, LinkedModpackContent.layer),
-		),
-	)
+	.pipe(Component.provide(Layer.mergeAll(UnlinkModpack.layer, UpdateModpack.layer)))

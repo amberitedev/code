@@ -5,19 +5,15 @@ import { Separator } from '@amberite/ui/components/servers/labels/Separator'
 import { TagIcon } from '@amberite/ui/components/base/TagIcon'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import MinecraftServerIcon from '@modrinth/assets/external/illustrations/minecraft_server_icon.png?url'
 import GameIcon from '@modrinth/assets/icons/game.svg?view'
 import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
-import * as Effect from 'effect/Effect'
-import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
-import { Component, Query, UiSchema } from 'effect/ui'
+import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { onEngine } from '../../content/engineCall.ts'
-import { drawnIcon } from '../../playing/components/DrawnIcon.ts'
 import { AppRoute } from '../../routes.ts'
+import { ServerIcon } from './ServerIcon.ts'
 
 const messages = defineMessages({
 	newLabel: { id: 'servers.listing.new-label', defaultMessage: 'New' },
@@ -27,45 +23,6 @@ const messages = defineMessages({
 		defaultMessage: 'Using {projectTitle}',
 	},
 })
-
-/** A server's own icon picture as a URL the page can show, while the icon's hash stays the same. */
-class ServerIconImage extends Query.Service<ServerIconImage>()('servers/ServerIconImage', {
-	args: {
-		coreId: Schema.String,
-		coreName: Schema.String,
-		serverId: Schema.String,
-		hash: Schema.String,
-	},
-	success: Schema.String,
-	staleTime: 'Infinity',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.succeed(({ coreId, coreName, serverId }) =>
-			onEngine({ _tag: 'Core', coreId, name: coreName }, (engine) =>
-				engine.GetInstanceIcon({ instanceId: serverId }),
-			).pipe(
-				Effect.map((bytes) =>
-					URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/png' })),
-				),
-				Effect.orDie,
-			),
-		),
-	)
-}
-
-/** The server's icon: the editor's drawing, else its picture, else Minecraft's default. */
-const icon = <M>(h: Html.H<M>, server: Server, image: string | null) =>
-	h.div
-		.class(
-			'relative flex size-16 shrink-0 overflow-hidden rounded-2xl border-[1px] border-solid border-button-border bg-button-bg shadow-sm',
-		)
-		.children(
-			drawnIcon(h, server.icon?.config ?? null, 'Server Icon') ??
-				h.img
-					.attr('src', image ?? MinecraftServerIcon)
-					.attr('alt', 'Server Icon')
-					.class('h-full w-full select-none object-fill'),
-		)
 
 /**
  * One server of the list, as the old App's `ServerListing` drew it: icon, name, the pack it uses
@@ -83,18 +40,6 @@ export const ServerListing = Html.component({
 			args: ({ props }) =>
 				props.server.upstream === null ? undefined : { id: props.server.upstream.projectId },
 		},
-		image: {
-			query: ServerIconImage,
-			args: ({ props }) =>
-				props.server.icon === null || props.server.icon.config !== null
-					? undefined
-					: {
-							coreId: props.coreId,
-							coreName: props.coreName,
-							serverId: props.server.serverId,
-							hash: props.server.icon.hash,
-						},
-		},
 	},
 })
 	.make({
@@ -105,21 +50,28 @@ export const ServerListing = Html.component({
 			const { server } = h.props
 			const configuring = server.needsSetup
 			const project = AsyncResult.isSuccess(h.queries.project) ? h.queries.project.value : null
-			const image = AsyncResult.isSuccess(h.queries.image) ? h.queries.image.value : null
 			const loader = server.loader
 			return h.a
 				.attr('href', AppRoute.ServerManageOverview.href({ params: { id: server.serverId } }))
 				.class(
-					'block text-primary no-underline transition-all hover:brightness-[1.2] active:scale-[0.985]',
+					'block rounded-2xl text-primary no-underline transition-all hover:brightness-(--hover-brightness) active:scale-[0.985]',
 				)
 				.children(
 					h.div
 						.attr('data-pyro-server-listing', '')
 						.class(
-							'flex flex-row items-center overflow-x-hidden rounded-2xl border-[1px] border-solid border-surface-4 bg-bg-raised p-4 transition-all duration-150',
+							'flex flex-row items-center overflow-x-hidden rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow transition-all duration-150',
 						)
 						.children(
-							icon(h, server, image),
+							ServerIcon(h, {
+								key: 'icon',
+								props: {
+									coreId: h.props.coreId,
+									coreName: h.props.coreName,
+									serverId: server.serverId,
+									icon: server.icon,
+								},
+							}),
 							h.div.class('ml-4 flex flex-col gap-1.5').children(
 								h.div
 									.class('flex flex-row items-center gap-2.5')
@@ -195,4 +147,4 @@ export const ServerListing = Html.component({
 				)
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(ServerIconImage.layer, GetProject.layer)))
+	.pipe(Component.provide(GetProject.layer))

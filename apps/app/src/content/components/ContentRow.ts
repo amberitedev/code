@@ -1,4 +1,3 @@
-import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
@@ -7,8 +6,7 @@ import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { defineMessages } from '@amberite/ui/composables/i18n'
-import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
-import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
@@ -16,15 +14,14 @@ import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import LockOpenIcon from '@modrinth/assets/icons/lock-open.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
-import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import type { Html } from 'effect/ui/html'
 
 import type { ContentEntry } from '../content.ts'
+import { CompactVersion, ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
+import { DeleteContentButton } from './DeleteContentButton.ts'
 
 const messages = defineMessages({
 	selectProject: { id: 'content.card.select-project', defaultMessage: 'Select {project}' },
-	uploaded: { id: 'content.card.uploaded-file', defaultMessage: 'Uploaded file' },
 	frozen: {
 		id: 'content.card.frozen',
 		defaultMessage: 'This project is locked to its current version until unfrozen.',
@@ -82,29 +79,28 @@ export const ContentRow = <M>(
 		readonly onPress: M
 		readonly onToggle: (enabled: boolean) => M
 		readonly onUpdate: M
-		readonly onRemove: M
+		readonly onRemove: (immediately: boolean) => M
 		readonly onFreeze: (locked: boolean) => M
 		readonly onCopyLink: M
 		readonly onSwitchVersion: M | undefined
 	},
 ) => {
-	const { row, title, project, version, owner, managed } = entry
+	const { row, title, project, version, managed } = entry
+	const summary = summarize(entry)
+	const content = {
+		...summary,
+		projectHref,
+		versionHref,
+		owner: summary.owner && {
+			...summary.owner,
+			href: `/user/${encodeURIComponent(summary.owner.name)}`,
+		},
+	}
 	const key = row.path
 	const disabled = busy || readOnly
 	const updateLabel = intl.formatMessage(commonMessages.updateButton)
 	const selects = ({ shift, ctrl, meta }: Modifiers) => !readOnly && (shift || ctrl || meta)
 	const switchLabel = intl.formatMessage(commonMessages.switchVersionButton)
-	const deleteLabel = intl.formatMessage(commonMessages.deleteLabel)
-	const TypeIcon = getProjectTypeIcon(entry.type)
-	const typeLabel = intl.formatMessage(getProjectTypeTitleMessage(entry.type), { count: 1 })
-	// Handles its own click, so a Ctrl-click opens it rather than selecting the row.
-	const link = (href: string) => h.a.attr('href', href).on('click', () => undefined)
-	const name = [
-		TypeIcon(h).class('mx-0.5 size-5 shrink-0 text-icon').attr('aria-hidden', 'true'),
-		h.span.class('sr-only').children(`${typeLabel}: `),
-		h.span.class('min-w-0 truncate').children(title),
-	]
-
 	return (
 		h.div
 			.key(key)
@@ -131,91 +127,20 @@ export const ContentRow = <M>(
 						description: intl.formatMessage(messages.selectProject, { project: title }),
 						onClick: ({ shift }) => onSelect(shift),
 					}),
-					h.div
-						.class(
-							'flex min-w-0 items-center gap-3 transition-[filter,opacity] duration-200',
-							!row.enabled && 'opacity-50 grayscale',
-						)
-						.children(
-							Avatar(h, {
-								key: `icon:${key}`,
-								props: {
-									src: project?.iconUrl ?? null,
-									alt: title,
-									size: '3rem',
-									tintBy: project?.id ?? row.file_name,
-									noShadow: true,
-									class: 'rounded-2xl',
-								},
-							}),
-							h.div.class('flex min-w-0 flex-col gap-0.5').children(
-								h.div.class('flex min-w-0 items-center gap-1').children(
-									projectHref === undefined
-										? h.span
-												.class(
-													'inline-flex min-w-0 items-center gap-1 font-semibold leading-6 text-contrast',
-												)
-												.children(...name)
-										: link(projectHref)
-												.class(
-													'inline-flex min-w-0 items-center gap-1 font-semibold leading-6 text-contrast hover:underline',
-												)
-												.children(...name),
-								),
-								h.div
-									.class('flex min-w-0 items-center gap-1 text-sm leading-5 text-secondary')
-									.children(
-										owner !== undefined
-											? link(`/user/${encodeURIComponent(owner.user.username)}`)
-													.class('flex min-w-0 items-center gap-1 hover:underline')
-													.children(
-														Avatar(h, {
-															key: `owner:${key}`,
-															props: {
-																src: owner.user.avatarUrl ?? null,
-																alt: owner.user.username,
-																size: '1.5rem',
-																circle: true,
-																noShadow: true,
-															},
-														}),
-														h.span.class('truncate').children(owner.user.username),
-													)
-											: project === undefined &&
-													h.span
-														.class('flex items-center gap-1')
-														.children(
-															UploadIcon(h).class('mx-1 size-4 shrink-0'),
-															intl.formatMessage(messages.uploaded),
-														),
-										version !== undefined && [
-											BulletDivider(h).class('shrink-0', NARROW_ONLY),
-											(versionHref === undefined
-												? h.span
-												: link(versionHref).class('hover:underline')
-											)
-												.class('min-w-0 truncate', NARROW_ONLY)
-												.children(version.versionNumber),
-										],
-									),
-							),
-						),
+					ContentSummary(h, {
+						key,
+						intl,
+						content,
+						below:
+							version === undefined
+								? undefined
+								: [
+										BulletDivider(h).class('shrink-0', NARROW_ONLY),
+										CompactVersion(h, content).class(NARROW_ONLY),
+									],
+					}),
 				),
-				h.div
-					.class('min-w-0 flex-col gap-0.5', WIDE_ONLY, !row.enabled && 'opacity-50 grayscale')
-					.children(
-						version !== undefined &&
-							(versionHref === undefined
-								? h.span.class('truncate font-semibold leading-6 text-contrast')
-								: link(versionHref).class(
-										'truncate font-semibold leading-6 text-contrast hover:underline',
-									)
-							).children(version.versionNumber),
-						h.span
-							.class('truncate leading-6 text-secondary')
-							.attr('title', row.file_name)
-							.children(row.file_name),
-					),
+				h.div.class('min-w-0', WIDE_ONLY).children(ContentVersion(h, content)),
 				!readOnly &&
 					h.div.class('flex shrink-0 items-center justify-end gap-2').children(
 						h.div.class('flex w-9 shrink-0 items-center justify-center').children(
@@ -263,12 +188,10 @@ export const ContentRow = <M>(
 								onInput: onToggle,
 							}),
 						!managed &&
-							Tooltip(h, {
+							DeleteContentButton(h, {
 								key: `remove:${key}`,
-								text: deleteLabel,
-								trigger: IconButton(h, { label: deleteLabel, type: 'quiet', disabled })
-									.on('click', onRemove)
-									.children(TrashIcon(h).class('size-5 text-secondary')),
+								props: { disabled },
+								onEmit: { Clicked: ({ immediately }) => onRemove(immediately) },
 							}),
 						(!managed || project?.slug) &&
 							FloatingMenu(h, {

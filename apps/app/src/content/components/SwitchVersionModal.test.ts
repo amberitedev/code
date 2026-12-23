@@ -4,6 +4,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
@@ -54,8 +55,8 @@ it.effect('switching a mod to another version replaces its file, then closes', (
 					version('v1', '1.0.0'),
 				])
 				.expectMount(FocusInputOnClick({}))
-				.click(HtmlLocator.role('option', { name: '1.0.0' }))
-				.click(HtmlLocator.role('button', { name: 'Switch version' }))
+				.click(Locator.and(HtmlLocator.role('option'), Locator.attr('aria-selected', 'false')))
+				.click(HtmlLocator.role('button', { name: 'Switch to 1.0.0' }))
 				.expectExact(
 					SwitchVersion.make({
 						...at,

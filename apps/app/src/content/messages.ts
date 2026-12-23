@@ -72,13 +72,19 @@ export const messages = defineMessages({
 			'Content in "{name}" will become ungrouped. Nothing will be removed from your instance.',
 	},
 	updates: { id: 'content.metadata-filter.quick.updates', defaultMessage: 'Updates' },
-	deleteTitle: {
-		id: 'content.confirm-deletion.title',
-		defaultMessage: 'Delete {count, plural, one {# project} other {# projects}}?',
+	deleteHeader: { id: 'content.confirm-deletion.header', defaultMessage: 'Delete {itemType}' },
+	deleteWarning: {
+		id: 'content.confirm-deletion.admonition-header',
+		defaultMessage: 'Deletion warning',
 	},
-	deleteDescription: {
-		id: 'content.confirm-deletion.description',
-		defaultMessage: 'This removes the files from the instance. It cannot be undone.',
+	deleteWarningBody: {
+		id: 'content.confirm-deletion.admonition-body',
+		defaultMessage:
+			'Deleting a mod can permanently affect your world and may cause missing content or unexpected issues when it loads again.',
+	},
+	deleteCount: {
+		id: 'content.confirm-deletion.delete-button',
+		defaultMessage: 'Delete {count, number} {itemType}',
 	},
 	uploaded: {
 		id: 'app.instance.mods.projects-were-added',

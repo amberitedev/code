@@ -122,7 +122,7 @@ export const LanguageSettings = <M>(
 					'crowdin-link': (chunks) =>
 						h.a
 							.attrs({ href: 'https://translate.modrinth.com', target: '_blank', rel: 'noopener' })
-							.class('text-link')
+							.class('text-link hover:underline')
 							.children(chunks),
 				},
 			}),

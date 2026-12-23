@@ -14,6 +14,7 @@ import type { ContentEntry } from '../content.ts'
 import { ContentMessage } from '../message.ts'
 import { messages, sectionLabels } from '../messages.ts'
 import { CONTENT_COLUMNS, ContentRow, WIDE_ONLY } from './ContentRow.ts'
+import { ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
 import type { SwitchTarget } from './SwitchVersionModal.ts'
 
 /** Where a row's names link, and what it can switch from. */
@@ -80,7 +81,7 @@ export const ContentTable = (
 			onToggle: (enabled) =>
 				ContentMessage.ClickedChange({ paths: [path], change: enabled ? 'enable' : 'disable' }),
 			onUpdate: ContentMessage.ClickedChange({ paths: [path], change: 'update' }),
-			onRemove: ContentMessage.ClickedRemove({ paths: [path] }),
+			onRemove: (immediately) => ContentMessage.ClickedRemove({ paths: [path], immediately }),
 			onFreeze: (locked) =>
 				ContentMessage.ClickedChange({ paths: [path], change: locked ? 'freeze' : 'unfreeze' }),
 			onCopyLink: ContentMessage.ClickedCopyLink({
@@ -235,15 +236,23 @@ export const ContentTable = (
 											),
 									),
 									draggable &&
+										dragged[0] !== undefined &&
 										dragged.length > 1 &&
 										rows.preview(h.div.key('preview')).children(
 											DragPreviewStack(h, {
 												count: dragged.length,
 												content: h.div
 													.class(
-														'relative w-[34rem] truncate rounded-2xl border border-solid border-surface-5 bg-surface-2 px-3 py-3 font-semibold text-contrast opacity-95 shadow-lg',
+														'relative grid w-[34rem] max-w-[calc(100vw-2rem)] grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 rounded-2xl border border-solid border-surface-5 bg-surface-2 px-3 py-3 opacity-95 shadow-lg',
 													)
-													.children(dragged[0]?.title),
+													.children(
+														ContentSummary(h, {
+															key: 'dragged',
+															intl,
+															content: summarize(dragged[0]),
+														}),
+														ContentVersion(h, summarize(dragged[0])),
+													),
 											}),
 										),
 								),

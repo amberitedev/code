@@ -46,6 +46,7 @@ export const FloatingActionBar = <M, R = never>(
 		intl,
 		label,
 		count,
+		countLabel = intl.formatMessage(messages.selectedCount, { count }),
 		onClear,
 		clearDisabled = false,
 		long = false,
@@ -55,6 +56,8 @@ export const FloatingActionBar = <M, R = never>(
 		/** Names the bar for a screen reader. */
 		readonly label: string
 		readonly count: number
+		/** In place of "3 selected", such as while a change runs on them. */
+		readonly countLabel?: string | undefined
 		readonly onClear: M
 		readonly clearDisabled?: boolean
 		/** Has so many actions that only a wide page has room for their labels. */
@@ -77,7 +80,7 @@ export const FloatingActionBar = <M, R = never>(
 					h.div.class('flex min-w-0 items-center gap-0.5').children(
 						h.span
 							.class('px-4 py-2.5 text-base font-semibold tabular-nums text-contrast')
-							.children(intl.formatMessage(messages.selectedCount, { count })),
+							.children(countLabel),
 						FloatingActionBarDivider(h),
 						Button(h, { type: 'quiet', disabled: clearDisabled })
 							.attr('aria-label', intl.formatMessage(commonMessages.clearButton))

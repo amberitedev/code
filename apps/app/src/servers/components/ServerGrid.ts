@@ -136,18 +136,22 @@ export const ServerGrid = Html.component({
 				),
 				hasServers &&
 					h.div.class('mb-4 flex w-full flex-row items-center justify-between gap-2').children(
-						h.h1.class('m-0 text-2xl font-extrabold text-contrast').children('Servers'),
+						h.h1.class('m-0 text-2xl font-semibold text-contrast').children('Servers'),
 						h.div.class('flex items-center gap-2').children(
 							Input(h, {
 								key: 'search',
 								value: h.props.search,
 								icon: SearchIcon,
-								placeholder: 'Search servers',
+								size: 'medium',
+								clearable: true,
+								wrapperClass: 'w-72 !bg-transparent',
+								inputClass: '!text-sm',
+								placeholder: `Search ${all.length} ${all.length === 1 ? 'server' : 'servers'}...`,
 								onInput: (value) => Message.UpdatedSearch({ search: String(value ?? '') }),
 							}),
-							Button(h, { type: 'colored', color: 'brand' })
+							Button(h, { type: 'colored', color: 'brand', size: 'lg' })
 								.on('click', Message.ClickedNewServer())
-								.children(PlusIcon(h), 'New server'),
+								.children(PlusIcon(h).attr('aria-hidden', 'true'), 'New server'),
 						),
 					),
 				unreachable
@@ -177,7 +181,7 @@ export const ServerGrid = Html.component({
 											h.div
 												.key(`ghost-${row}`)
 												.class(
-													'flex items-center gap-4 rounded-2xl border border-solid border-surface-4 bg-bg-raised p-4',
+													'flex items-center gap-4 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow',
 												)
 												.children(
 													GhostBlock(h).class('size-16 shrink-0 rounded-xl!'),
