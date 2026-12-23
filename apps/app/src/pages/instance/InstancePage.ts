@@ -42,7 +42,15 @@ export const InstancePage = <M>(
 		PageLayout(h, {
 			main: InstanceFrame(h, {
 				key: `instance:${id}`,
-				props: { instanceId: id, tab, path: AppRoute.print(route) },
+				props: {
+					instanceId: id,
+					tab,
+					// A type's own address is still the Content tab.
+					path:
+						route._tag === 'InstanceContentFilter'
+							? AppRoute.InstanceContent.href({ params: { id } })
+							: AppRoute.print(route),
+				},
 				onEmit: { OpenAppSettings: ({ tab }) => onOpenSettings(tab) },
 				slots: { default: body },
 			}),

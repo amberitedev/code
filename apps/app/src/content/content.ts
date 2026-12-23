@@ -1,7 +1,13 @@
 import type { Where } from '@amberite/client-runtime/instances'
 import type { ContentRow } from '@amberite/contracts/engine'
 import type { Project, TeamMember, Version } from '@amberite/contracts/modrinth'
-import { normalizeProjectType } from '@amberite/ui/utils/common-messages'
+import { loaderMessages } from '@amberite/ui/utils/tag-messages'
+import * as DateTime from 'effect/DateTime'
+import * as Schema from 'effect/Schema'
+
+/** The kinds of content, as the tabs and addresses name them, in Modrinth's order. */
+export const ContentType = Schema.Literals(['mod', 'plugin', 'resourcepack', 'datapack', 'shader'])
+export type ContentType = typeof ContentType.Type
 
 /** A row of the content list, named from Modrinth when Modrinth knows its file. */
 export interface ContentEntry {
@@ -11,8 +17,11 @@ export interface ContentEntry {
 	readonly version: Version | undefined
 	/** The project's owner: its organization's name is not fetched, so a team's owner stands in. */
 	readonly owner: TeamMember | undefined
-	/** `mod`, `resourcepack`, `shader`, `datapack` or `plugin`. */
-	readonly type: string
+	readonly type: ContentType
+	/** Set by the shared instance this one follows, so only its owner can change it. */
+	readonly managed: boolean
+	/** The version it can update to. A frozen or managed file is not offered one. */
+	readonly update: string | null
 }
 
 /** Lookups the list has finished so far; a missing one leaves its row named by its file. */
@@ -26,7 +35,16 @@ export interface Names {
 const ownerOf = (members: ReadonlyArray<TeamMember> | undefined) =>
 	members?.find((member) => member.isOwner === true) ?? members?.[0]
 
-export const toEntry = (row: ContentRow, names: Names): ContentEntry => {
+/** Content a shared instance's member cannot change, as the engine refuses it. */
+const MANAGED_SOURCES: ReadonlyArray<string> = [
+	'shared_instance',
+	'modrinth_modpack',
+	'imported_modpack',
+]
+
+/** `member` is whether the instance follows someone else's shared instance. */
+export const toEntry = (row: ContentRow, names: Names, member: boolean): ContentEntry => {
+	const managed = member && row.source_kind !== null && MANAGED_SOURCES.includes(row.source_kind)
 	const project = row.project_id === null ? undefined : names.projects.get(row.project_id)
 	return {
 		row,
@@ -34,72 +52,66 @@ export const toEntry = (row: ContentRow, names: Names): ContentEntry => {
 		project,
 		version: row.version_id === null ? undefined : names.versions.get(row.version_id),
 		owner: project === undefined ? undefined : ownerOf(names.teams.get(project.team)),
-		type: normalizeProjectType(row.project_type),
+		type: row.project_type === 'shaderpack' ? 'shader' : row.project_type,
+		managed,
+		update: row.locked || managed ? null : row.update_version_id,
 	}
 }
 
-export const ContentSort = ['alphabetical-asc', 'alphabetical-desc', 'newest', 'oldest'] as const
-export type ContentSort = (typeof ContentSort)[number]
+const nameOf = (entry: ContentEntry) => entry.title.toLowerCase()
 
 const byName = (a: ContentEntry, b: ContentEntry) =>
-	a.title.toLowerCase().localeCompare(b.title.toLowerCase()) ||
-	a.row.file_name.localeCompare(b.row.file_name)
+	nameOf(a).localeCompare(nameOf(b)) || a.row.file_name.localeCompare(b.row.file_name)
 
-/** When the file was added, as the old list sorted it: its last change on disk. */
-const added = (entry: ContentEntry) => entry.row.modified ?? ''
+export const ContentSortField = Schema.Literals(['name', 'author', 'updated', 'added'])
+export type ContentSortField = typeof ContentSortField.Type
 
-export const sortEntries = (entries: ReadonlyArray<ContentEntry>, sort: ContentSort) =>
-	[...entries].sort((a, b) => {
-		switch (sort) {
-			case 'alphabetical-asc':
-				return byName(a, b)
-			case 'alphabetical-desc':
-				return byName(b, a)
-			case 'newest':
-				return added(b).localeCompare(added(a)) || byName(a, b)
-			case 'oldest':
-				return added(a).localeCompare(added(b)) || byName(a, b)
-		}
-	})
+export const ContentSort = Schema.Struct({
+	field: ContentSortField,
+	direction: Schema.Literals(['asc', 'desc']),
+})
+export type ContentSort = typeof ContentSort.Type
 
-/** The filters a list offers: its project types, most common first, then `disabled` and `enabled`. */
-export const filterOptions = (entries: ReadonlyArray<ContentEntry>) => {
-	const counts = new Map<string, number>()
-	for (const { type } of entries) counts.set(type, (counts.get(type) ?? 0) + 1)
-	const types = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!)
-	const enabled = entries.some(({ row }) => row.enabled)
-	const disabled = entries.some(({ row }) => !row.enabled)
-	return [...types, ...(enabled && disabled ? (['enabled', 'disabled'] as const) : [])]
+/** What each field sorts by. `added` is the file's last change on disk, the closest a row has. */
+const sortKeys: Record<ContentSortField, (entry: ContentEntry) => string | undefined> = {
+	name: nameOf,
+	author: ({ owner }) => owner?.user.username.toLowerCase(),
+	updated: ({ version }) => version && DateTime.formatIso(version.datePublished),
+	added: ({ row }) => row.modified ?? undefined,
 }
 
-/**
- * The entries the search and filters let through. Type filters keep any of their types; `enabled`
- * and `disabled` keep that state. The search matches the title, the owner and the file name.
- */
-export const applyFilters = (
+/** Sorted by one field; entries without a value for it come last either way. */
+export const sortEntries = (
 	entries: ReadonlyArray<ContentEntry>,
-	filters: ReadonlyArray<string>,
-	search: string,
+	{ field, direction }: ContentSort,
 ) => {
-	const types = filters.filter((filter) => filter !== 'enabled' && filter !== 'disabled')
+	const keyed = entries.map((entry) => ({ entry, key: sortKeys[field](entry) }))
+	const sign = direction === 'asc' ? 1 : -1
+	return keyed
+		.sort((a, b) => {
+			if (a.key && b.key) return sign * a.key.localeCompare(b.key) || byName(a.entry, b.entry)
+			if (a.key || b.key) return a.key ? -1 : 1
+			return byName(a.entry, b.entry)
+		})
+		.map(({ entry }) => entry)
+}
+
+/** The fields some entry has a value for. */
+export const sortFields = (entries: ReadonlyArray<ContentEntry>) =>
+	ContentSortField.literals.filter(
+		(field) => field === 'name' || entries.some((entry) => sortKeys[field](entry)),
+	)
+
+/** The entries whose title, owner or file name has `search` in it. */
+export const searchEntries = (entries: ReadonlyArray<ContentEntry>, search: string) => {
 	const query = search.trim().toLowerCase()
-	return entries.filter(
-		(entry) =>
-			(types.length === 0 || types.includes(entry.type)) &&
-			(!filters.includes('enabled') || entry.row.enabled) &&
-			(!filters.includes('disabled') || !entry.row.enabled) &&
-			(query === '' ||
+	return query === ''
+		? entries
+		: entries.filter((entry) =>
 				[entry.title, entry.owner?.user.username, entry.row.file_name].some((text) =>
 					text?.toLowerCase().includes(query),
-				)),
-	)
-}
-
-/** The filters after the pills asked for `next`: picking `enabled` drops `disabled`, and back. */
-export const pickFilters = (previous: ReadonlyArray<string>, next: ReadonlyArray<string>) => {
-	const added = next.find((filter) => !previous.includes(filter))
-	const opposite = added === 'enabled' ? 'disabled' : added === 'disabled' ? 'enabled' : null
-	return next.filter((filter) => filter !== opposite)
+				),
+			)
 }
 
 /** The ids each lookup needs, once each. */
@@ -121,10 +133,37 @@ export const heldFile = (where: Where, title: string) =>
 		? `Stop the server to change ${title}.`
 		: `Close Minecraft to change ${title}.`
 
-/** The Filter menu's categories: Environment always offers its four, the rest only what applies. */
-export type MetadataKey = 'environment' | 'updates' | 'open_source' | 'external'
+/** Where content runs, in the order Modrinth lists it. */
+export const Environment = Schema.Literals([
+	'client',
+	'server',
+	'client_and_server',
+	'singleplayer',
+])
+export type Environment = typeof Environment.Type
 
-const ENVIRONMENTS = ['client', 'server', 'client_and_server', 'singleplayer'] as const
+/** Where Modrinth says the entry runs, if it says. */
+export const environmentOf = ({ project }: ContentEntry): Environment | undefined => {
+	const runs = (side: 'clientSide' | 'serverSide') =>
+		project !== undefined && ['required', 'optional'].includes(project[side])
+	const client = runs('clientSide')
+	const server = runs('serverSide')
+	return client && server ? 'client_and_server' : client ? 'client' : server ? 'server' : undefined
+}
+
+/** The filters under the search, by the key they are kept under. */
+export type FilterKey =
+	| 'environment'
+	| 'category'
+	| 'state'
+	| 'updates'
+	| 'open_source'
+	| 'external'
+	| 'shared_content'
+
+/** The picked values of each filter. */
+export const ContentFilters = Schema.Record(Schema.String, Schema.Array(Schema.String))
+export type ContentFilters = typeof ContentFilters.Type
 
 // Licenses Modrinth counts as open source, without their `-only` or `-or-later` suffix.
 const OPEN_SOURCE = new Set([
@@ -158,52 +197,80 @@ const OPEN_SOURCE = new Set([
 	'Zlib',
 ])
 
-/** The value each Filter category gives an entry, if any. */
-const metadataOf = (entry: ContentEntry): Record<MetadataKey, string | undefined> => {
-	const project = entry.project
-	const client = project !== undefined && project.clientSide !== 'unsupported'
-	const server = project !== undefined && project.serverSide !== 'unsupported'
-	return {
-		environment:
-			client && server ? 'client_and_server' : client ? 'client' : server ? 'server' : undefined,
-		updates: entry.row.update_version_id !== null && !entry.row.locked ? 'available' : undefined,
-		open_source:
-			project !== undefined &&
-			OPEN_SOURCE.has(project.license.id.replace(/-(?:only|or-later)$/, ''))
-				? 'open_source'
-				: undefined,
-		external: project === undefined ? 'external' : undefined,
-	}
+/** The values an entry has for each filter. */
+const filterValues: Record<FilterKey, (entry: ContentEntry) => ReadonlyArray<string>> = {
+	environment: (entry) => {
+		const environment = environmentOf(entry)
+		return environment === undefined ? [] : [environment]
+	},
+	category: ({ project }) =>
+		project === undefined
+			? []
+			: [...new Set([...project.categories, ...project.additionalCategories])].filter(
+					(category) => !Object.hasOwn(loaderMessages, category),
+				),
+	state: ({ row }) => [row.enabled ? 'enabled' : 'disabled'],
+	updates: ({ update }) => (update === null ? [] : ['available']),
+	open_source: ({ project }) =>
+		project !== undefined && OPEN_SOURCE.has(project.license.id.replace(/-(?:only|or-later)$/, ''))
+			? ['open_source']
+			: [],
+	external: ({ project }) => (project === undefined ? ['external'] : []),
+	shared_content: ({ row }) =>
+		row.source_kind === 'shared_instance' || row.source_kind === 'server_project'
+			? ['shared_content']
+			: [],
 }
+
+const isFilterKey = (key: string): key is FilterKey => Object.hasOwn(filterValues, key)
+
+/** The filters picked with one click, offered whether or not anything matches. */
+export const QUICK_FILTERS = [
+	{ key: 'updates', value: 'available' },
+	{ key: 'state', value: 'disabled' },
+] as const satisfies ReadonlyArray<{ key: FilterKey; value: string }>
 
 /**
- * The options each Filter category offers. A category whose value every entry shares filters
- * nothing, so it is left out, as is one no entry has.
+ * The options each filter offers. A value every entry shares filters nothing, so it is left out,
+ * and so is a filter with no values left. Environment always offers all of its own.
  */
-export const metadataOptions = (
-	entries: ReadonlyArray<ContentEntry>,
-): ReadonlyArray<{ readonly key: MetadataKey; readonly values: ReadonlyArray<string> }> => {
-	const values = entries.map(metadataOf)
-	const offered = (key: Exclude<MetadataKey, 'environment'>) => {
-		const found = values.flatMap((each) => each[key] ?? [])
-		return found.length > 0 && found.length < entries.length ? [found[0]!] : []
-	}
-	return [
-		{ key: 'environment' as const, values: ENVIRONMENTS },
-		{ key: 'updates' as const, values: offered('updates') },
-		{ key: 'open_source' as const, values: offered('open_source') },
-		{ key: 'external' as const, values: offered('external') },
-	].filter((category) => category.values.length > 0)
-}
+export const filterOptions = (entries: ReadonlyArray<ContentEntry>, member: boolean) =>
+	Object.keys(filterValues)
+		.filter(isFilterKey)
+		.filter((key) => key !== 'shared_content' || member)
+		.map((key): { readonly key: FilterKey; readonly values: ReadonlyArray<string> } => {
+			if (key === 'environment') return { key, values: Environment.literals }
+			const counts = new Map<string, number>()
+			for (const value of entries.flatMap(filterValues[key]))
+				counts.set(value, (counts.get(value) ?? 0) + 1)
+			return {
+				key,
+				values: [...counts].flatMap(([value, count]) => (count === entries.length ? [] : [value])),
+			}
+		})
+		.filter(({ values }) => values.length > 0)
 
-/** The entries every picked Filter category lets through. */
-export const applyMetadata = (
-	entries: ReadonlyArray<ContentEntry>,
-	picked: Readonly<Record<string, ReadonlyArray<string>>>,
-) =>
-	entries.filter((entry) => {
-		const values = new Map(Object.entries(metadataOf(entry)))
-		return Object.entries(picked).every(
-			([key, wanted]) => wanted.length === 0 || wanted.includes(values.get(key) ?? ''),
-		)
-	})
+/** The picks still offered, so one whose last match is gone doesn't empty the list. */
+export const offeredFilters = (
+	picked: ContentFilters,
+	options: ReturnType<typeof filterOptions>,
+): ContentFilters =>
+	Object.fromEntries(
+		Object.entries(picked).flatMap(([key, values]) => {
+			const kept = values.filter(
+				(value) =>
+					options.some((option) => option.key === key && option.values.includes(value)) ||
+					QUICK_FILTERS.some((quick) => quick.key === key && quick.value === value),
+			)
+			return kept.length === 0 ? [] : [[key, kept]]
+		}),
+	)
+
+/** Whether every picked filter lets the entry through. */
+export const passesFilters = (entry: ContentEntry, picked: ContentFilters) =>
+	Object.entries(picked).every(
+		([key, wanted]) =>
+			!isFilterKey(key) ||
+			wanted.length === 0 ||
+			filterValues[key](entry).some((value) => wanted.includes(value)),
+	)

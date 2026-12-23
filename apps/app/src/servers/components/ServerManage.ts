@@ -528,7 +528,16 @@ export const ServerManage = Html.component({
 								progress: run.progress === null ? undefined : fraction(run.progress),
 							}).key(run.executionId),
 				),
-				NavTabs(h, { key: 'tabs', props: { links: tabs(h.props.serverId) } }),
+				NavTabs(h, {
+					key: 'tabs',
+					props: {
+						links: tabs(h.props.serverId),
+						// A type's own address is still the Content tab.
+						...(tab === 'content'
+							? { route: AppRoute.ServerManageContent.href({ params: { id: h.props.serverId } }) }
+							: {}),
+					},
+				}),
 				tab === 'overview' &&
 					h.div.class('flex flex-col gap-4').children(
 						h.div.class('grid grid-cols-1 gap-4 md:grid-cols-3').children(
