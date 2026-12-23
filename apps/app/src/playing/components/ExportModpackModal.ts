@@ -194,7 +194,8 @@ const ExportModpackModalNoDeps = Html.component({
 			props: {
 				open: h.props.open,
 				header: intl.formatMessage(messages.header),
-				width: '560px',
+				width: '46rem',
+				maxWidth: '46rem',
 				hasActions: true,
 			},
 			onEmit: { Hide: () => Message.RequestedHide(), AfterHide: () => undefined },

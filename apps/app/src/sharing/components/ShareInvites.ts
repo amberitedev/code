@@ -1,12 +1,13 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { WatchNotifications } from '@amberite/client-runtime/queries/friends'
-import { InstalledShares } from '@amberite/client-runtime/queries/sharing'
+import { InstalledShares, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
 import type { Notification } from '@amberite/contracts/backend'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { Notifications } from '@amberite/ui/providers/notifications'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -16,7 +17,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { JoinShare } from './JoinShare.ts'
+import { failedShareInstall, InstallShare, JoinShare } from './JoinShare.ts'
 
 const messages = defineMessages({
 	invited: { id: 'sharing.invite.invited', defaultMessage: '{name} invited you to play' },
@@ -44,6 +45,9 @@ const Invite = Schema.Struct({
 })
 type Invite = typeof Invite.Type
 
+const pendingSource = ({ sharedInstanceId, name }: Invite) =>
+	({ _tag: 'Pending', sharedInstanceId, name }) as const
+
 const decodeInviteBody = Schema.decodeUnknownOption(InviteBody)
 
 /** The share invites among the unread notifications, oldest first, as toasts show them. */
@@ -68,7 +72,9 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDecline: { invite: Invite },
 	ClickedDismiss: { notificationId: Schema.String },
 	ClosedReview: {},
-	JoinedShare: {},
+	AcceptedShare: { invite: Invite, preview: ShareJoinPreview.success },
+	JoinedShare: { invite: Invite },
+	FailedShare: { notificationId: Schema.String, reason: Schema.String },
 })
 
 /** Turns down an invite, or marks a joined one read. The list follows on its own. */
@@ -112,13 +118,26 @@ export const ShareInvitesNoDeps = Html.component({
 		ClickedDismiss: ($, { notificationId }) =>
 			$.evolve({ dismissed: (dismissed) => [...dismissed, notificationId] }),
 		ClosedReview: ($) => $.evolve({ reviewing: null }),
-		JoinedShare: ($) =>
-			$.model.reviewing === null
-				? $.model
-				: $.run(AnswerInvite.make({ invite: $.model.reviewing, joined: true })),
+		// The toast goes with the modal, and comes back if the install does not start.
+		AcceptedShare: ($, { invite, preview }) =>
+			$.evolve({ dismissed: (dismissed) => [...dismissed, invite.notificationId] }).run(
+				InstallShare.make({ source: pendingSource(invite), preview }).pipe(
+					Command.match({
+						onSuccess: () => Message.JoinedShare({ invite }),
+						onFailure: ({ reason }) =>
+							Message.FailedShare({ notificationId: invite.notificationId, reason }),
+					}),
+				),
+			),
+		JoinedShare: ($, { invite }) => $.run(AnswerInvite.make({ invite, joined: true })),
+		FailedShare: ($, { notificationId, reason }) =>
+			$.evolve({
+				dismissed: (dismissed) => dismissed.filter((id) => id !== notificationId),
+			}).send(Notifications, failedShareInstall($.reads.intl, reason)),
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
+		const { reviewing } = model
 		// Joining another way reads the invite on the backend but not in this App's list.
 		const installed = AsyncResult.isSuccess(h.queries.installed) ? h.queries.installed.value : []
 		const shown = AsyncResult.isSuccess(h.queries.notifications)
@@ -174,20 +193,13 @@ export const ShareInvitesNoDeps = Html.component({
 								),
 						),
 					),
-			model.reviewing !== null &&
+			reviewing !== null &&
 				JoinShare(h, {
-					key: model.reviewing.notificationId,
-					props: {
-						source: {
-							_tag: 'Pending',
-							sharedInstanceId: model.reviewing.sharedInstanceId,
-							name: model.reviewing.name,
-						},
-					},
+					key: reviewing.notificationId,
+					props: { source: pendingSource(reviewing) },
 					onEmit: {
 						Closed: () => Message.ClosedReview(),
-						Joined: () => Message.JoinedShare(),
-						Accepted: () => undefined,
+						Accepted: ({ preview }) => Message.AcceptedShare({ invite: reviewing, preview }),
 						Skipped: () => undefined,
 					},
 				}),
@@ -197,6 +209,11 @@ export const ShareInvitesNoDeps = Html.component({
 
 export const ShareInvites = ShareInvitesNoDeps.pipe(
 	Component.provide(
-		Layer.mergeAll(WatchNotifications.layer, InstalledShares.layer, AnswerInvite.layer),
+		Layer.mergeAll(
+			WatchNotifications.layer,
+			InstalledShares.layer,
+			AnswerInvite.layer,
+			InstallShare.layer,
+		),
 	),
 )

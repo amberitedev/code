@@ -4,9 +4,9 @@ import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { Chips } from '@amberite/ui/components/base/Chips'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Textarea } from '@amberite/ui/components/base/inputs/Textarea'
+import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -524,29 +524,34 @@ const CreateServerFromInstanceNoDeps = Html.component({
 									.children(
 										field(
 											t(messages.gamemode),
-											Chips(h, {
-												items: GAMEMODES,
-												selected: world.gamemode,
-												neverEmpty: true,
-												formatLabel: (mode) => t(gamemodeLabel[mode]),
-												onInput: (mode) => set({ gamemode: mode ?? 'survival' }),
+											SegmentedControl(h, {
+												label: t(messages.gamemode),
+												items: GAMEMODES.map((mode) => ({
+													value: mode,
+													label: t(gamemodeLabel[mode]),
+												})),
+												value: world.gamemode,
+												onSelect: (gamemode) => set({ gamemode }),
 											}),
 										),
 										world.gamemode !== 'hardcore' &&
 											field(
 												t(messages.difficulty),
-												Chips(h, {
-													items: DIFFICULTIES,
-													selected: world.difficulty,
-													neverEmpty: true,
-													formatLabel: (value) => t(difficultyLabel[value]),
-													onInput: (value) => set({ difficulty: value ?? 'normal' }),
+												SegmentedControl(h, {
+													label: t(messages.difficulty),
+													items: DIFFICULTIES.map((value) => ({
+														value,
+														label: t(difficultyLabel[value]),
+													})),
+													value: world.difficulty,
+													onSelect: (difficulty) => set({ difficulty }),
 												}),
 											),
 										field(
 											t(messages.worldType),
 											Combobox(h, {
 												key: 'world-type',
+												class: 'w-full max-w-72',
 												label: t(messages.worldType),
 												value: world.worldType,
 												options: WORLD_TYPES.map((type) => ({

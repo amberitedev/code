@@ -1,10 +1,13 @@
 import type { Notification } from '@amberite/contracts/backend'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { englishIntl } from '../../i18n.ts'
+import { ActionFailed } from '../../playing/commands.ts'
+import { InstallShare, JoinShare, JoinShareEvents } from './JoinShare.ts'
 import { AnswerInvite, ShareInvitesNoDeps, invites } from './ShareInvites.ts'
 
 const notification = (id: string, body: Notification['body']): Notification => ({
@@ -49,6 +52,48 @@ it.effect('turns an invite down', () =>
 			.click(HtmlLocator.role('button', { name: 'Decline' }))
 			.expectExact(AnswerInvite.make({ invite: invites([invite])[0]!, joined: false }))
 			.resolve(AnswerInvite, undefined as never),
+	),
+)
+
+const preview = {
+	sharedInstanceId: 'share',
+	name: 'Skyblock',
+	loader: 'fabric' as const,
+	gameVersion: '1.21.1',
+	modCount: 3,
+	managerId: null,
+	serverManagerName: null,
+	serverManagerIconUrl: null,
+	instanceIconUrl: null,
+	instanceIconConfig: null,
+	inviter: null,
+	installed: null,
+}
+
+it.effect('an accepted invite is gone at the click, and comes back when its install fails', () =>
+	Effect.map(HtmlScene.make(ShareInvitesNoDeps, {}), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('notifications', [invite])
+			.loaded('installed', [])
+			.click(HtmlLocator.role('button', { name: 'Review' }))
+			.childEmit(JoinShare, 'n1', JoinShareEvents.Accepted({ preview }))
+			.expectExact(InstallShare)
+			.expect(HtmlLocator.role('status'))
+			.toBeAbsent()
+			.fail(InstallShare, new ActionFailed({ reason: 'No connection' }))
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Could not install the shared instance',
+						text: 'No connection',
+						type: 'error',
+					},
+				}),
+			)
+			.expect(HtmlLocator.role('status'))
+			.toExist(),
 	),
 )
 

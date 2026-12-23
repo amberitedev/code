@@ -137,7 +137,7 @@ it.effect('explains a Minecraft sign-in failure it knows', () =>
 )
 
 it.effect('the checklist shows the steps left, and dismisses', () =>
-	Effect.map(HtmlScene.make(OnboardingSidebarNoDeps, {}), (scene) =>
+	Effect.map(HtmlScene.make(OnboardingSidebarNoDeps, { onLibrary: true }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('onboarding', {

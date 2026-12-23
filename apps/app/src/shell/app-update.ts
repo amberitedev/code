@@ -1,6 +1,9 @@
+import './app-update.css'
+
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { GetAppInfo, WatchAppUpdate } from '@amberite/client-runtime/queries/desktop'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
@@ -116,9 +119,13 @@ export const UpdateButtonNoDeps = Html.component({
 			return h.div.class('contents')
 		}
 		const state = update.value
-		const pill = Button(h, { type: 'outlined', disabled: state._tag === 'Downloading' }).class(
-			'!h-[34px] text-sm !text-brand !shadow-[inset_0_0_0_1px_var(--color-brand)] hover:!bg-brand hover:!text-[var(--color-accent-contrast)] [&>svg]:!text-inherit',
-		)
+		// One button across the states, so its width glides from one label to the next.
+		const pill = Button(h, { type: 'outlined', disabled: state._tag === 'Downloading' })
+			.class(
+				'!h-[34px] text-sm !text-brand !shadow-[inset_0_0_0_1px_var(--color-brand)] !transition-[opacity,transform,background-color,color,filter] !duration-200 ease-out hover:!bg-brand hover:!text-[var(--color-accent-contrast)] focus-visible:!bg-brand focus-visible:!text-[var(--color-accent-contrast)] [&>svg]:!text-inherit',
+				state._tag === 'Downloaded' && 'update-ready',
+			)
+			.onMount(AnimateWidth({}))
 		switch (state._tag) {
 			case 'Available':
 				return pill

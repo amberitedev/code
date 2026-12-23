@@ -1,10 +1,10 @@
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { IconSchema } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { SignInFailed } from '@amberite/contracts/accounts'
-import ThinkingRinthbot from '@modrinth/assets/branding/rinthbot/thinking.webp?url'
 import LogInIcon from '@modrinth/assets/icons/log-in.svg?view'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -22,7 +22,11 @@ const Message = UiSchema.TaggedEnum({
 /** A settings tab's signed-out state: what it needs an account for, and a way to sign in. */
 const AccountRequiredNoDeps = Html.component({
 	name: 'AccountRequired',
-	props: Schema.Struct({ heading: Schema.String, description: Schema.String }),
+	props: Schema.Struct({
+		icon: IconSchema,
+		heading: Schema.String,
+		description: Schema.String,
+	}),
 	model: Schema.Null,
 	message: Message,
 	reads: { intl: I18n },
@@ -49,14 +53,7 @@ const AccountRequiredNoDeps = Html.component({
 	},
 	view: (h) =>
 		EmptyState(h, {
-			illustration: h.div
-				.class('relative mb-4 h-[200px]')
-				.children(
-					h.img.attrs({ src: ThinkingRinthbot, alt: '' }).class('h-full w-auto object-contain'),
-					h.div.class(
-						'pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-surface-2 to-transparent',
-					),
-				),
+			icon: h.props.icon,
 			heading: h.props.heading,
 			description: h.props.description,
 			actions: [

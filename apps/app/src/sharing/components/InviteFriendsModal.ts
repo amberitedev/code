@@ -119,7 +119,8 @@ const InviteFriendsModalNoDeps = Html.component({
 			props: {
 				open: !model.closing,
 				header: t(messages.header, { name: h.props.name }),
-				maxWidth: '36rem',
+				maxWidth: '34rem',
+				width: '34rem',
 			},
 			onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 			slots: { body },

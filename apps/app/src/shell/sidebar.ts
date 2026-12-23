@@ -43,12 +43,10 @@ export const IntoSidebar = Mount.make('IntoSidebar', {}, (element: HTMLElement) 
 )
 
 /**
- * The column on the window's right, mounted once for the whole App so it never flashes between
- * pages: the Getting started checklist, then the page's own content when it sends some with
- * `IntoSidebar`, or else "Playing as" and friends. The `sidebar-default-content` parts hide while
- * the slot holds a page's content. It scrolls when the content is taller.
+ * The column on the window's right, mounted once so it never flashes between pages. Its
+ * `sidebar-default-content` parts hide while the slot holds a page's content.
  */
-export const Sidebar = <M>(h: Html.H<M>) =>
+export const Sidebar = <M>(h: Html.H<M>, { onLibrary }: { readonly onLibrary: boolean }) =>
 	h.aside
 		.class(
 			"app-sidebar relative mt-px flex h-[calc(100vh-var(--top-bar-height))] w-[300px] shrink-0 flex-col overflow-visible border-0 border-l border-solid border-divider [grid-area:1/2] before:pointer-events-none before:absolute before:inset-y-0 before:-left-8 before:w-8 before:content-[''] before:shadow-[-15px_0_15px_-15px_rgba(0,0,0,0.1)_inset]",
@@ -65,11 +63,9 @@ export const Sidebar = <M>(h: Html.H<M>) =>
 						}),
 					)
 					.children(
-						OnboardingSidebar(h, {}),
+						OnboardingSidebar(h, { props: { onLibrary } }),
 						h.div.attr('id', SLOT_ID).class('sidebar-teleport-content flex flex-col empty:hidden'),
-						h.div
-							.class('sidebar-default-content border-0 border-b border-solid border-divider p-4')
-							.children(FriendsList(h, {})),
+						h.div.class('sidebar-default-content px-4 pt-2 pb-4').children(FriendsList(h, {})),
 					),
 				h.div
 					.class(

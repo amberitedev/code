@@ -159,8 +159,8 @@ export const UpdateAllModal = Html.component({
 				props: {
 					open,
 					header: intl.formatMessage(messages.header),
-					width: '900px',
-					maxWidth: '900px',
+					width: '1024px',
+					maxWidth: '1024px',
 					noPadding: true,
 					focusHeader: true,
 					disableClose: running,

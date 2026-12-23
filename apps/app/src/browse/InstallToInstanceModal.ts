@@ -2,9 +2,9 @@ import { ModLoader, type ProjectType } from '@amberite/contracts/engine'
 import { InstallCandidates } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { Chips } from '@amberite/ui/components/base/Chips'
 import { ListStatus } from '@amberite/ui/components/base/ListStatus'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -357,14 +357,17 @@ export const InstallToInstanceModal = Html.component({
 							h.span
 								.class('font-semibold text-contrast')
 								.children(intl.formatMessage(messages.instanceType)),
-							Chips(h, {
-								items: tabs,
-								// Only "Existing instance" stays picked; "New instance" hands over to the creation flow.
-								selected: null,
-								capitalize: false,
-								formatLabel: (tab) =>
-									intl.formatMessage(tab === 'existing' ? messages.existingTab : messages.newTab),
-								onInput: (tab) => Message.PickedTab({ tab: tab ?? 'existing' }),
+							SegmentedControl(h, {
+								label: intl.formatMessage(messages.instanceType),
+								items: tabs.map((tab) => ({
+									value: tab,
+									label: intl.formatMessage(
+										tab === 'existing' ? messages.existingTab : messages.newTab,
+									),
+								})),
+								// "New instance" hands over to the creation flow, so this one stays picked.
+								value: 'existing',
+								onSelect: (tab) => Message.PickedTab({ tab }),
 							}),
 						),
 						h.div.class('h-px bg-divider'),

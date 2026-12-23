@@ -738,7 +738,7 @@
     "message": "\"{name}\" was added"
   },
   "app.instance.mods.projects-were-added": {
-    "message": "{count} projects were added"
+    "message": "{count, plural, one {# project was added} other {# projects were added}}"
   },
   "app.instance.mods.share-text": {
     "message": "Check out the projects I'm using in my modpack!"

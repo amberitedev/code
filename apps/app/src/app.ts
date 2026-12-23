@@ -1,6 +1,7 @@
 import './app.css'
 
 import { Desktop } from '@amberite/client-runtime/desktop'
+import { JoinSource, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
 import * as queryCache from '@amberite/client-runtime/queryCache'
 import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/ui/components/nav/NotificationPanel'
@@ -40,6 +41,7 @@ import type { ServerTab } from './servers/components/ServerManage.ts'
 import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
+import { failedShareInstall, InstallShare } from './sharing/components/JoinShare.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
@@ -91,6 +93,9 @@ const ShellMessage = UiSchema.TaggedEnum({
 	RequestedCreate: { request: NewInstanceRequest },
 	ConfirmedDuplicate: {},
 	DismissedDuplicate: {},
+	AcceptedShare: { source: JoinSource, preview: ShareJoinPreview.success },
+	FailedShare: { reason: Schema.String },
+	Ignored: {},
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	/** `tab` null reopens the tab last shown, on its list of tabs on a phone, as the old App did. */
 	OpenedSettings: { tab: Schema.NullOr(SettingsTab) },
@@ -157,6 +162,17 @@ const ShellView = Html.component({
 		RequestedCreate: ($, { request }) => $.send(NewInstance, CreateNewInstance({ request })),
 		ConfirmedDuplicate: ($) => $.send(NewInstance, ConfirmedDuplicateInstance()),
 		DismissedDuplicate: ($) => $.send(NewInstance, DismissedDuplicateInstance()),
+		AcceptedShare: ($, { source, preview }) =>
+			$.run(
+				InstallShare.make({ source, preview }).pipe(
+					Command.match({
+						onSuccess: () => ShellMessage.Ignored(),
+						onFailure: ({ reason }) => ShellMessage.FailedShare({ reason }),
+					}),
+				),
+			),
+		FailedShare: ($, { reason }) => $.send(Notifications, failedShareInstall($.reads.intl, reason)),
+		Ignored: ($) => $.model,
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.send(Settings, OpenedSettings({ tab })),
 		SelectedSettingsTab: ($, { tab }) => $.send(Settings, SelectedSettingsTab({ tab })),
@@ -305,6 +321,13 @@ const ShellView = Html.component({
 					ShareInvitePage(h, {
 						key: AppRoute.printPath(route),
 						props: { inviteId: route.params.inviteId },
+						onEmit: {
+							Accepted: ({ preview }) =>
+								ShellMessage.AcceptedShare({
+									source: { _tag: 'Link', inviteId: route.params.inviteId },
+									preview,
+								}),
+						},
 					}),
 				NotFound: (route) =>
 					NotFoundPage(h, {
@@ -359,7 +382,7 @@ const ShellView = Html.component({
 					.key('hold-bar')
 					.class('contents')
 					.children(PageLoadingBar(h, pending !== null)),
-				Sidebar(h).key('sidebar'),
+				Sidebar(h, { onLibrary: route._tag === 'Home' }).key('sidebar'),
 			),
 			ShareInvites(h, {}),
 			windowControls && WindowControls(h, {}),
@@ -396,7 +419,7 @@ const ShellView = Html.component({
 
 const Shell = Component.provide(ShellView, {
 	key: (_, model) => model.userId,
-	layer: (userId) => queryCache.layer(userId),
+	layer: (userId) => Layer.mergeAll(queryCache.layer(userId), InstallShare.layer),
 })
 
 /** A server's page, keyed by the server so switching tabs keeps its state. */

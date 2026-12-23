@@ -70,8 +70,10 @@ export const MeasureRoom = Mount.makeStream('MeasureRailRoom', {}, (node: HTMLEl
 					const siblings = Array.from(parent.children)
 						.filter((child): child is HTMLElement => child !== node && child instanceof HTMLElement)
 						.reduce((sum, child) => sum + child.offsetHeight + rem / 4, 0)
-					// The dividers above and below the instances take 1rem and a pixel each, with a gap.
-					const room = parent.clientHeight - siblings - 2 * (rem + 1) - rem / 2
+					// The dividers above and below the instances take 1rem and one or two lines of a pixel, an
+					// eighth of a rem apart, with a gap.
+					const dividers = 2 * rem + 3 + rem / 8
+					const room = parent.clientHeight - siblings - dividers - rem / 2
 					Queue.offerUnsafe(queue, Math.max(0, Math.floor(room / (ITEM_REM * rem))))
 				})
 				observer.observe(parent)
@@ -419,14 +421,23 @@ export const QuickInstancesNoDeps = Html.component({
 									: undefined,
 						)
 						.children(
-							h.div.class(
-								'h-px w-8 transition-colors duration-200',
-								model.overdrag
-									? 'bg-red'
-									: canDrag
-										? 'bg-surface-5 group-hover:bg-secondary group-focus-visible:bg-secondary'
-										: 'bg-surface-5',
-							),
+							// Two lines make a grip, so it shows where to drag.
+							h.div
+								.class('flex flex-col gap-0.5')
+								.children(
+									(canDrag ? ['top', 'bottom'] : ['top']).map((line) =>
+										h.div
+											.key(line)
+											.class(
+												'h-px w-8 transition-colors duration-200',
+												model.overdrag
+													? 'bg-red'
+													: canDrag
+														? 'bg-surface-5 group-hover:bg-secondary group-focus-visible:bg-secondary'
+														: 'bg-surface-5',
+											),
+									),
+								),
 						),
 				}),
 				MinecraftRequiredModal(h, {

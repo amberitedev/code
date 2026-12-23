@@ -12,9 +12,11 @@ import { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
 import { ProgressBar } from '@amberite/ui/components/base/ProgressBar'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, commonSettingsMessages } from '@amberite/ui/utils/common-messages'
+import CircleUserIcon from '@modrinth/assets/icons/circle-user.svg?view'
 import CodeIcon from '@modrinth/assets/icons/code.svg?view'
 import CoffeeIcon from '@modrinth/assets/icons/coffee.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
@@ -22,6 +24,7 @@ import GaugeIcon from '@modrinth/assets/icons/gauge.svg?view'
 import HeartHandshakeIcon from '@modrinth/assets/icons/heart-handshake.svg?view'
 import LanguagesIcon from '@modrinth/assets/icons/languages.svg?view'
 import LightBulbIcon from '@modrinth/assets/icons/light-bulb.svg?view'
+import MessagesSquareIcon from '@modrinth/assets/icons/messages-square.svg?view'
 import PaintbrushIcon from '@modrinth/assets/icons/paintbrush.svg?view'
 import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import Settings2Icon from '@modrinth/assets/icons/settings-2.svg?view'
@@ -481,11 +484,11 @@ export const SettingsModalNoDeps = Html.component({
 				developerMode,
 				sliding: model.sliding,
 			}
-			const forAccount = <C>(description: string, tab: (userId: string) => C) =>
+			const forAccount = <C>(icon: Icon, description: string, tab: (userId: string) => C) =>
 				userId === null
 					? AccountRequired(h, {
 							key: `signed-out-${selected}`,
-							props: { heading: intl.formatMessage(messages.accountRequired), description },
+							props: { icon, heading: intl.formatMessage(messages.accountRequired), description },
 						})
 					: tab(userId)
 			const system: SystemContext = {
@@ -542,15 +545,15 @@ export const SettingsModalNoDeps = Html.component({
 						},
 					})
 				case 'profile':
-					return forAccount(intl.formatMessage(messages.profileSignIn), (id) =>
+					return forAccount(CircleUserIcon, intl.formatMessage(messages.profileSignIn), (id) =>
 						ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),
 					)
 				case 'social':
-					return forAccount(intl.formatMessage(messages.socialSignIn), (id) =>
+					return forAccount(MessagesSquareIcon, intl.formatMessage(messages.socialSignIn), (id) =>
 						SocialTab(h, { key: `social-${id}`, props: { userId: id } }),
 					)
 				case 'sharing':
-					return forAccount(intl.formatMessage(messages.sharingSignIn), (id) =>
+					return forAccount(ShareIcon, intl.formatMessage(messages.sharingSignIn), (id) =>
 						SharingTab(h, { key: `sharing-${id}` }),
 					)
 			}

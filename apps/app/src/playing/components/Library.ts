@@ -792,7 +792,6 @@ export const LibraryNoDeps = Html.component({
 						Accepted: ({ preview }) => Message.AcceptedInstall({ preview }),
 						Skipped: () => Message.SkippedInstall(),
 						Closed: () => Message.ClosedInstall(),
-						Joined: () => undefined,
 					},
 				}),
 			MinecraftRequiredModal(h, {

@@ -129,7 +129,12 @@ const UpdateModalNoDeps = Html.component({
 				),
 		})
 		return NewModal(h, {
-			props: { open: !model.closing, header: t(messages.header), maxWidth: '36rem' },
+			props: {
+				open: !model.closing,
+				header: t(messages.header),
+				maxWidth: '544px',
+				width: '544px',
+			},
 			onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 			slots: { body },
 		})

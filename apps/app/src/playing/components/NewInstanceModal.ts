@@ -7,7 +7,6 @@ import { BigOptionButton } from '@amberite/ui/components/base/BigOptionButton'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
-import { Chips } from '@amberite/ui/components/base/Chips'
 import { Collapsible } from '@amberite/ui/components/base/Collapsible'
 import {
 	IconEditorModal,
@@ -16,6 +15,7 @@ import {
 import { renderIcon } from '@amberite/ui/components/base/icon-editor-modal/render-icon'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
+import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { ProjectCombobox } from '@amberite/ui/components/project/ProjectCombobox'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -62,6 +62,10 @@ import { newInstanceLoaders, offeredGameVersions } from '../newInstance.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
 
 const messages = defineMessages({
+	unsupportedLoader: {
+		id: 'instances.content-install.unsupported-loader-tooltip',
+		defaultMessage: 'This project does not support this loader.',
+	},
 	header: { id: 'creation-flow.title.create-instance', defaultMessage: 'Create instance' },
 	importHeader: { id: 'creation-flow.title.import-instance', defaultMessage: 'Import instance' },
 	knownProject: {
@@ -296,7 +300,6 @@ class ProjectSearchDebounce extends Command.Service<ProjectSearchDebounce>()(
 
 const LoaderVersionType = Schema.Literals(['stable', 'latest', 'other'])
 type LoaderVersionType = typeof LoaderVersionType.Type
-const NO_STABLE: ReadonlyArray<LoaderVersionType> = ['stable']
 
 /** Draws a generated icon into a file the engine copies as the new instance's icon. */
 const draw = Effect.fn('NewInstance.draw')(function* (
@@ -955,6 +958,8 @@ const NewInstanceModalNoDeps = Html.component({
 			const versions = offered(model, h.queries)
 			const version = pickedVersion(model, h.queries)
 			const { project, icon } = model
+			const supported = loadersFor(project)
+			const fromInstall = project !== null && project.projectId === h.props.project?.projectId
 			const loaderVersions = loaderVersionsOf(h.queries)
 			const type = effectiveType(model, h.queries)
 			return h.div.class('flex flex-col gap-6').children(
@@ -1023,13 +1028,19 @@ const NewInstanceModalNoDeps = Html.component({
 				),
 				h.div.class('flex flex-col gap-2').children(
 					label(intl.formatMessage(messages.loaderLabel)),
-					Chips(h, {
-						items: loadersFor(project),
-						selected: model.loader,
-						capitalize: false,
-						neverEmpty: false,
-						formatLabel: formatLoaderLabel,
-						onInput: (loader) => Message.PickedLoader({ loader: loader ?? model.loader }),
+					SegmentedControl(h, {
+						label: intl.formatMessage(messages.loaderLabel),
+						// From the install dialog every loader is listed, so it shows which ones the project lacks.
+						items: (fromInstall ? newInstanceLoaders : supported).map((loader) => ({
+							value: loader,
+							label: formatLoaderLabel(loader),
+							disabled: !supported.includes(loader),
+							tooltip: supported.includes(loader)
+								? undefined
+								: intl.formatMessage(messages.unsupportedLoader),
+						})),
+						value: model.loader,
+						onSelect: (loader) => Message.PickedLoader({ loader }),
 					}),
 				),
 				h.div.class('flex flex-col gap-2').children(
@@ -1037,31 +1048,33 @@ const NewInstanceModalNoDeps = Html.component({
 					AsyncResult.isFailure(h.queries.gameVersions) ||
 						AsyncResult.isFailure(h.queries.loaderGameVersions)
 						? h.p.class('m-0 text-red').children(intl.formatMessage(messages.versionsFailed))
-						: SearchableCombobox(h, {
-								key: 'game-version',
-								props: {
-									options: (versions ?? []).map((id) => ({ value: id, label: id })),
-									value: version ?? null,
-									placeholder: intl.formatMessage(messages.selectGameVersion),
-									searchPlaceholder: intl.formatMessage(messages.searchGameVersion),
-									emptyLabel:
-										versions === undefined
-											? intl.formatMessage(commonMessages.loadingLabel)
-											: intl.formatMessage(messages.noVersions),
-									footer: {
-										label: intl.formatMessage(
-											model.snapshots
-												? commonMessages.hideSnapshotsButton
-												: commonMessages.showAllVersionsButton,
-										),
-										on: model.snapshots,
+						: h.div.class('max-w-72').children(
+								SearchableCombobox(h, {
+									key: 'game-version',
+									props: {
+										options: (versions ?? []).map((id) => ({ value: id, label: id })),
+										value: version ?? null,
+										placeholder: intl.formatMessage(messages.selectGameVersion),
+										searchPlaceholder: intl.formatMessage(messages.searchGameVersion),
+										emptyLabel:
+											versions === undefined
+												? intl.formatMessage(commonMessages.loadingLabel)
+												: intl.formatMessage(messages.noVersions),
+										footer: {
+											label: intl.formatMessage(
+												model.snapshots
+													? commonMessages.hideSnapshotsButton
+													: commonMessages.showAllVersionsButton,
+											),
+											on: model.snapshots,
+										},
 									},
-								},
-								onEmit: {
-									Selected: ({ value }) => Message.PickedGameVersion({ gameVersion: value }),
-									FooterClicked: () => Message.ToggledSnapshots(),
-								},
-							}),
+									onEmit: {
+										Selected: ({ value }) => Message.PickedGameVersion({ gameVersion: value }),
+										FooterClicked: () => Message.ToggledSnapshots(),
+									},
+								}),
+							),
 				),
 				model.loader !== 'vanilla' &&
 					Collapsible(h, {
@@ -1070,36 +1083,48 @@ const NewInstanceModalNoDeps = Html.component({
 						slots: {
 							body: h.div.class('flex flex-col gap-2').children(
 								label(intl.formatMessage(messages.loaderVersionLabel)),
-								Chips(h, {
-									items: LoaderVersionType.literals,
-									selected: type,
-									capitalize: false,
-									formatLabel: (each) => intl.formatMessage(messages[each]),
-									disabledItems: loaderVersions.some((each) => each.stable) ? [] : NO_STABLE,
-									disabledTooltip: intl.formatMessage(messages.noStable),
-									onInput: (picked) =>
-										Message.PickedLoaderVersionType({ type: picked ?? 'latest' }),
+								SegmentedControl(h, {
+									label: intl.formatMessage(messages.loaderVersionLabel),
+									items: LoaderVersionType.literals.map((each) => {
+										const unavailable =
+											each === 'stable' && !loaderVersions.some(({ stable }) => stable)
+										return {
+											value: each,
+											label: intl.formatMessage(messages[each]),
+											disabled: unavailable,
+											tooltip: unavailable ? intl.formatMessage(messages.noStable) : undefined,
+										}
+									}),
+									value: type,
+									onSelect: (picked) => Message.PickedLoaderVersionType({ type: picked }),
 								}),
 								type === 'other' &&
-									SearchableCombobox(h, {
-										key: 'loader-version-id',
-										props: {
-											options: loaderVersions.map((each) => ({ value: each.id, label: each.id })),
-											value:
-												loaderVersions.find((each) => each.id === model.loaderVersionId)?.id ??
-												loaderVersions[0]?.id ??
-												null,
-											placeholder: intl.formatMessage(messages.selectLoaderVersion),
-											searchPlaceholder: intl.formatMessage(messages.searchLoaderVersion),
-											emptyLabel: AsyncResult.isSuccess(h.queries.loaderVersions)
-												? intl.formatMessage(messages.noVersions)
-												: intl.formatMessage(commonMessages.loadingLabel),
-										},
-										onEmit: {
-											Selected: ({ value }) => Message.PickedLoaderVersion({ id: value }),
-											FooterClicked: () => Message.Ignored(),
-										},
-									}),
+									h.div
+										.key('loader-version-id')
+										.class('max-w-72')
+										.children(
+											SearchableCombobox(h, {
+												props: {
+													options: loaderVersions.map((each) => ({
+														value: each.id,
+														label: each.id,
+													})),
+													value:
+														loaderVersions.find((each) => each.id === model.loaderVersionId)?.id ??
+														loaderVersions[0]?.id ??
+														null,
+													placeholder: intl.formatMessage(messages.selectLoaderVersion),
+													searchPlaceholder: intl.formatMessage(messages.searchLoaderVersion),
+													emptyLabel: AsyncResult.isSuccess(h.queries.loaderVersions)
+														? intl.formatMessage(messages.noVersions)
+														: intl.formatMessage(commonMessages.loadingLabel),
+												},
+												onEmit: {
+													Selected: ({ value }) => Message.PickedLoaderVersion({ id: value }),
+													FooterClicked: () => Message.Ignored(),
+												},
+											}),
+										),
 							),
 						},
 					}),

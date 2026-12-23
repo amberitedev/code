@@ -1,3 +1,4 @@
+import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
@@ -21,6 +22,7 @@ it.effect('an update found downloads from the pill, then restarts to install', (
 			.shared(I18n, englishIntl)
 			.loaded('info', info)
 			.loaded('update', { _tag: 'Available', version: '1.1.0', size: null })
+			.expectMount(HtmlLocator.role('button', { name: 'Update' }), AnimateWidth({}))
 			.click(HtmlLocator.role('button', { name: 'Update' }))
 			.expectExact(DownloadUpdate)
 			.resolve(DownloadUpdate, { _tag: 'Done' })

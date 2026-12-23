@@ -7,8 +7,9 @@ import {
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
-import { defineMessages } from '@amberite/ui/composables/i18n'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange } from '@amberite/ui/providers/notifications'
 import ArrowRightToLineIcon from '@modrinth/assets/icons/arrow-right-to-line.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import * as Cause from 'effect/Cause'
@@ -42,6 +43,7 @@ const messages = defineMessages({
 	},
 	goToInstance: { id: 'sharing.join.go-to-instance', defaultMessage: 'Go to instance' },
 	installAnyway: { id: 'sharing.join.install-anyway', defaultMessage: 'Install anyway' },
+	failed: { id: 'sharing.join.failed', defaultMessage: 'Could not install the shared instance' },
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -49,19 +51,21 @@ const Message = UiSchema.TaggedEnum({
 	ClickedInstallAnyway: {},
 	ClickedSkip: {},
 	Hid: {},
-	Joined: {},
-	FailedJoin: { reason: Schema.String },
 })
 
 export const JoinShareEvents = UiSchema.TaggedEnum({
-	/** The install started; the instance appears with it. */
-	Joined: {},
-	/** With `review`: the user wants it, and the parent installs it. */
+	/** The user wants it. The parent installs it, since the modal closes at the click. */
 	Accepted: { preview: ShareJoinPreview.success },
 	/** With `review`: the user passes on this one. */
 	Skipped: {},
 	Closed: {},
 })
+
+/** Says why a share did not install, once its modal is gone. */
+export const failedShareInstall = (intl: VIntl, reason: string) =>
+	NotificationChange.Added({
+		notification: { title: intl.formatMessage(messages.failed), text: reason, type: 'error' },
+	})
 
 /**
  * Accepts the invite and starts installing the share's latest version as a new instance. Answers
@@ -104,21 +108,17 @@ export class InstallShare extends Command.Service<InstallShare>()('sharing/Insta
 }
 
 /**
- * Joining a share from an invite: what it would install, or that the user has it already, then
- * the install. The parent draws it while it is wanted and drops it on `Closed`.
+ * Joining a share from an invite: what it would install, or that the user has it already. The
+ * parent draws it while it is wanted, installs on `Accepted` and drops it on `Closed`.
  */
 const JoinShareNoDeps = Html.component({
 	name: 'JoinShare',
 	props: Schema.Struct({
 		source: JoinSource,
-		/** Which of how many shares this is, for a parent that takes the answer and installs. */
+		/** Which of how many shares this is, for a parent that asks about several in turn. */
 		review: Schema.optional(Schema.Struct({ current: Schema.Number, total: Schema.Number })),
 	}),
-	model: Schema.Struct({
-		installAnyway: Schema.Boolean,
-		closing: Schema.Boolean,
-		error: Schema.NullOr(Schema.String),
-	}),
+	model: Schema.Struct({ installAnyway: Schema.Boolean, closing: Schema.Boolean }),
 	message: Message,
 	events: JoinShareEvents,
 	reads: { intl: I18n },
@@ -126,32 +126,22 @@ const JoinShareNoDeps = Html.component({
 		preview: { query: ShareJoinPreview, args: ({ props }) => ({ source: props.source }) },
 	},
 }).make({
-	init: () => ({ installAnyway: false, closing: false, error: null }),
+	init: () => ({ installAnyway: false, closing: false }),
 	update: {
 		ClickedInstall: ($) => {
 			const preview = $.queries.preview
 			if (!AsyncResult.isSuccess(preview)) return $.model
-			if ($.props.review !== undefined)
-				return $.emit(JoinShareEvents.Accepted({ preview: preview.value }))
-			return $.evolve({ error: null }).run(
-				InstallShare.make({ source: $.props.source, preview: preview.value }).pipe(
-					Command.match({
-						onSuccess: () => Message.Joined(),
-						onFailure: ({ reason }) => Message.FailedJoin({ reason }),
-					}),
-				),
-			)
+			const accepted = $.emit(JoinShareEvents.Accepted({ preview: preview.value }))
+			return $.props.review === undefined
+				? accepted.evolve({ closing: true }).emit(JoinShareEvents.Closed())
+				: accepted
 		},
 		ClickedSkip: ($) => $.emit(JoinShareEvents.Skipped()),
 		ClickedInstallAnyway: ($) => $.evolve({ installAnyway: true }),
 		Hid: ($) => $.evolve({ closing: true }).emit(JoinShareEvents.Closed()),
-		Joined: ($) =>
-			$.evolve({ closing: true }).emit(JoinShareEvents.Joined()).emit(JoinShareEvents.Closed()),
-		FailedJoin: ($, { reason }) => $.evolve({ error: reason }),
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const installing = h.isRunning(InstallShare)
 		const { review } = h.props
 		const many = review !== undefined && review.total > 1
 		const skip =
@@ -206,11 +196,9 @@ const JoinShareNoDeps = Html.component({
 										t(messages.invitedBy, { name: value.inviter.name }),
 									),
 							),
-							model.error !== null &&
-								h.p.attr('role', 'alert').class('m-0 text-red').children(model.error),
 							h.div.class('flex justify-end gap-2').children(
 								skip || Button(h, {}).on('click', Message.Hid()).children(t(messages.cancel)),
-								Button(h, { type: 'colored', color: 'brand', loading: installing })
+								Button(h, { type: 'colored', color: 'brand' })
 									.on('click', Message.ClickedInstall())
 									.children(
 										DownloadIcon(h),
@@ -227,7 +215,8 @@ const JoinShareNoDeps = Html.component({
 			props: {
 				open: !model.closing,
 				header: many ? t(messages.headerOfMany, review) : t(messages.header),
-				maxWidth: '32rem',
+				maxWidth: '544px',
+				width: '544px',
 			},
 			onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 			slots: { body },
@@ -235,6 +224,4 @@ const JoinShareNoDeps = Html.component({
 	},
 })
 
-export const JoinShare = JoinShareNoDeps.pipe(
-	Component.provide(Layer.mergeAll(ShareJoinPreview.layer, InstallShare.layer)),
-)
+export const JoinShare = JoinShareNoDeps.pipe(Component.provide(ShareJoinPreview.layer))

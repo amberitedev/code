@@ -2,8 +2,9 @@ import { ModLoader } from '@amberite/contracts/engine'
 import { Cores } from '@amberite/client-runtime/core'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { Chips } from '@amberite/ui/components/base/Chips'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
+import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -232,14 +233,11 @@ export const NewServer = Html.component({
 										h.props.cores.length > 1 &&
 											h.div.class('flex flex-col gap-2').children(
 												h.span.class('font-semibold text-contrast').children('Core'),
-												Chips(h, {
-													items: h.props.cores.map(({ id }) => id),
-													selected: coreId,
-													neverEmpty: true,
-													ariaLabel: 'Core',
-													formatLabel: (id) =>
-														h.props.cores.find((core) => core.id === id)?.name ?? id,
-													onInput: (id) => Message.PickedCore({ coreId: id ?? '' }),
+												SegmentedControl(h, {
+													label: 'Core',
+													items: h.props.cores.map(({ id, name }) => ({ value: id, label: name })),
+													value: coreId,
+													onSelect: (id) => Message.PickedCore({ coreId: id }),
 												}),
 											),
 										h.label.class('flex flex-col gap-2').children(
@@ -254,14 +252,14 @@ export const NewServer = Html.component({
 										),
 										h.div.class('flex flex-col gap-2').children(
 											h.span.class('font-semibold text-contrast').children('Loader'),
-											Chips(h, {
-												items: LOADERS,
-												selected: model.loader,
-												neverEmpty: true,
-												capitalize: true,
-												ariaLabel: 'Loader',
-												formatLabel: (loader) => (loader === 'neoforge' ? 'NeoForge' : loader),
-												onInput: (loader) => Message.PickedLoader({ loader: loader ?? 'vanilla' }),
+											SegmentedControl(h, {
+												label: 'Loader',
+												items: LOADERS.map((loader) => ({
+													value: loader,
+													label: formatLoaderLabel(loader),
+												})),
+												value: model.loader,
+												onSelect: (loader) => Message.PickedLoader({ loader }),
 											}),
 										),
 										h.label.class('flex flex-col gap-2').children(
