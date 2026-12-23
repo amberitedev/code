@@ -1,14 +1,24 @@
 #!/usr/bin/env node
 
-// Prepares a checkout (rsfx submodule, dependencies); safe to run again. Plain
-// Node, not Effect: t3.json runs it before the install, when no package can be imported.
-// Progress goes to .data/setup.json, naming this process's pid while it runs: a pid that no longer
-// exists means setup was killed, so run it again.
+// Prepares a checkout; safe to run again. t3.json runs it before the install, so it can only import
+// Node and files that import only Node. A `running` .data/setup.json whose pid is gone means setup
+// was killed. `vp run dev` runs it with --if-needed: that waits for a setup in progress, and sets
+// up again only when that failed or the checkout moved to other dependencies since.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { recordTiming } from '../packages/prewarm/src/timings.ts'
+import { fetchPrograms, readSharedEnv, recordTiming } from '../packages/prewarm/src/index.ts'
+
+/** `.data/setup.json`. */
+type SetupStatus = {
+	readonly status: 'running' | 'done' | 'failed'
+	readonly pid?: number
+	/** What was installed, as `dependencies()` names it. */
+	readonly dependencies?: string
+}
+
+const RSFX = 'packages/effect-rs'
 
 const worktree = git(['rev-parse', '--show-toplevel'], process.cwd())
 const primary = primaryWorktree(worktree)
@@ -19,6 +29,24 @@ const started = performance.now()
 const ms: Record<string, number> = {}
 let error = ''
 let cancelled = false
+let finished = false
+
+const ifNeeded = process.argv.includes('--if-needed')
+const last = readStatus()
+let keepRsfx = false
+if (ifNeeded) {
+	const settled = await settledSetup()
+	// Set up by hand, as the primary checkout can be.
+	if (!settled) process.exit(0)
+	if (settled.status === 'done' && settled.dependencies === dependencies()) process.exit(0)
+	// Setup leaves rsfx on no branch, so one means someone is working on it.
+	keepRsfx = rsfxBranch() !== ''
+	console.log(
+		settled.status === 'done'
+			? '[setup] this checkout has other dependencies than setup installed; installing them'
+			: '[setup] the last setup did not finish; running it again',
+	)
+}
 
 NodeFS.mkdirSync(data, { recursive: true })
 writeStatus('running')
@@ -27,12 +55,7 @@ writeStatus('running')
 process.on('uncaughtExceptionMonitor', (thrown) => {
 	error = thrown instanceof Error ? (thrown.stack ?? thrown.message) : String(thrown)
 })
-process.on('exit', (code) => {
-	const result = cancelled ? 'cancelled' : code === 0 ? 'ok' : 'failed'
-	writeStatus(result === 'ok' ? 'done' : 'failed')
-	ms.total = Math.round(performance.now() - started)
-	recordTiming(primary, { kind: 'setup', worktree, branch: currentBranch(), result, ms })
-})
+process.on('exit', (code) => finish(code === 0))
 let install: NodeChildProcess.ChildProcess | undefined
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
 	process.on(signal, () => {
@@ -44,13 +67,74 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
 	})
 }
 
-const installed = timed('install', installDependencies)
+const installed = await timed('install', installCurrent)
 
-if (!(await installed)) process.exitCode = 1
-if (cancelled) process.exitCode = 1
-console.log(
-	process.exitCode ? '[setup] failed. Fix the error above, then run: vp run setup' : '[setup] done',
-)
+if (installed === undefined || cancelled) {
+	process.exitCode = 1
+	console.log('[setup] failed. Fix the error above, then run: vp run setup')
+} else {
+	finish(true)
+	console.log('[setup] done')
+	// `dev` is about to look for them itself.
+	if (!ifNeeded) await prefetchPrograms()
+}
+
+/**
+ * Installs what the checkout's commit asks for, again when it moved to another one meanwhile, as a
+ * new worktree does when its agent checks out a branch at once. Returns what it installed.
+ */
+async function installCurrent(): Promise<string | undefined> {
+	for (;;) {
+		const wanted = dependencies()
+		const done = await installDependencies()
+		if (cancelled) return undefined
+		if (dependencies() === wanted) return done ? wanted : undefined
+		console.log('[setup] the checkout moved to other dependencies meanwhile; installing again')
+	}
+}
+
+async function prefetchPrograms(): Promise<void> {
+	try {
+		const paths = { primary, worktree }
+		console.log('[setup] looking for the App and Core CI built. Everything else is ready.')
+		const found = await fetchPrograms(paths, readSharedEnv(paths))
+		console.log(
+			found
+				? '[setup] the App and Core are ready'
+				: '[setup] CI has no App and Core for this Rust; vp run dev builds them',
+		)
+	} catch (thrown) {
+		// `dev` looks for them again, and says what is wrong.
+		console.log(`[setup] could not look for the App and Core: ${String(thrown)}`)
+	}
+}
+
+/** The last setup, once it no longer runs. `undefined` when this checkout never had one. */
+async function settledSetup(): Promise<SetupStatus | undefined> {
+	let status = last
+	const running = () => status?.status === 'running' && status.pid && isRunning(status.pid)
+	if (running()) console.log('[setup] waiting for the setup in progress')
+	while (running()) {
+		await new Promise((resolve) => setTimeout(resolve, 250))
+		status = readStatus()
+	}
+	return status
+}
+
+/** Names what the checkout's commit has setup install: its packages and rsfx. */
+function dependencies(): string {
+	return git(['ls-tree', 'HEAD', '--', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', RSFX], worktree)
+		.split('\n')
+		.map((entry) => entry.split(/\s/)[2])
+		.join(' ')
+}
+
+function rsfxBranch(): string {
+	const folder = NodePath.join(worktree, RSFX)
+	// Before it is checked out, git would answer for this checkout instead.
+	if (!NodeFS.existsSync(NodePath.join(folder, '.git'))) return ''
+	return git(['branch', '--show-current'], folder)
+}
 
 // rsfx is a submodule, and the install links packages from it, so it is checked out first.
 // Both write the shared .git/config, so two worktrees set up at once can collide. One retry clears
@@ -59,7 +143,7 @@ console.log(
 async function installDependencies(): Promise<boolean> {
 	for (const attempt of [1, 2]) {
 		if (cancelled) return false
-		const install = 'git submodule update --init && vp i --frozen-lockfile -- --yes'
+		const install = `${keepRsfx ? '' : 'git submodule update --init && '}vp i --frozen-lockfile -- --yes`
 		if ((await run(install)) === 0) {
 			return true
 		}
@@ -110,9 +194,41 @@ async function timed<T>(step: string, work: () => Promise<T>): Promise<T> {
 	}
 }
 
-function writeStatus(status: 'running' | 'done' | 'failed'): void {
+/** Writes the final status and the timing, once. What runs afterwards no longer changes them. */
+function finish(ok: boolean): void {
+	if (finished) return
+	finished = true
+	const result = cancelled ? 'cancelled' : ok ? 'ok' : 'failed'
+	writeStatus(result === 'ok' ? 'done' : 'failed')
+	ms.total = Math.round(performance.now() - started)
+	recordTiming(primary, { kind: 'setup', worktree, branch: currentBranch(), result, ms })
+}
+
+function readStatus(): SetupStatus | undefined {
+	try {
+		return JSON.parse(NodeFS.readFileSync(statusPath, 'utf8'))
+	} catch {
+		return undefined
+	}
+}
+
+function isRunning(pid: number): boolean {
+	try {
+		process.kill(pid, 0)
+		return true
+	} catch {
+		return false
+	}
+}
+
+function writeStatus(status: SetupStatus['status']): void {
 	const finishedAt = status === 'running' ? undefined : new Date().toISOString()
-	const details = status === 'running' ? { pid: process.pid } : status === 'failed' ? { error } : {}
+	const details =
+		status === 'running'
+			? { pid: process.pid }
+			: status === 'failed'
+				? { error }
+				: { dependencies: installed }
 	// Replaced whole, so an agent reading it mid-write never sees half a file.
 	const partial = `${statusPath}.partial`
 	NodeFS.writeFileSync(

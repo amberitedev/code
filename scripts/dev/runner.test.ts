@@ -50,8 +50,7 @@ const status: Status = {
 const fakeLauncher = () => {
 	const exits: Array<Deferred.Deferred<number>> = []
 	const launcher = Launcher.of({
-		prepare: Effect.succeed(true),
-		build: () => Effect.succeed(Option.none()),
+		build: () => Effect.succeed(Option.some('programs')),
 		spawn: () =>
 			Effect.gen(function* () {
 				const exit = yield* Deferred.make<number>()

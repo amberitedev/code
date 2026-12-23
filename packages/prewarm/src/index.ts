@@ -6,6 +6,7 @@ export { checkCrates, clippyCrates, testCrates } from './commands.ts'
 export { importedPackages, submodules } from './crates.ts'
 export {
 	ensureProgram,
+	fetchPrograms,
 	type ProgramBuild,
 	programKey,
 	inputContents,
@@ -13,4 +14,4 @@ export {
 	programsBuild,
 } from './programs.ts'
 export { recordTiming } from './timings.ts'
-export { engineEnvFile, programFile } from './util.ts'
+export { engineEnvFile, programFile, readSharedEnv } from './util.ts'
