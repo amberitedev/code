@@ -675,7 +675,7 @@ async fn copy_directory(
     skipped: &std::collections::HashSet<String>,
     io_semaphore: &IoSemaphore,
 ) -> crate::Result<()> {
-    crate::util::io::create_dir_all(target).await?;
+    create_directory_like(source, target).await?;
     let mut walker = WalkDir::new(source);
     while let Some(entry) = walker.next().await {
         let entry = entry.context(crate::ErrorKind::FSError(
@@ -694,7 +694,7 @@ async fn copy_directory(
         let target_path = target.join(relative_path);
         let file_type = entry.file_type().await?;
         if file_type.is_dir() {
-            crate::util::io::create_dir_all(&target_path).await?;
+            create_directory_like(&entry_path, &target_path).await?;
         } else if file_type.is_file() {
             crate::util::fetch::copy(&entry_path, &target_path, io_semaphore)
                 .await?;
@@ -703,6 +703,26 @@ async fn copy_directory(
         }
     }
 
+    Ok(())
+}
+
+/// Creates the folder `target` with the access `source` gives: a server's programs write to its
+/// folders as their group, which Core's umask would keep out.
+async fn create_directory_like(
+    source: &Path,
+    target: &Path,
+) -> crate::Result<()> {
+    crate::util::io::create_dir_all(target).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = tokio::fs::metadata(source).await?.permissions().mode();
+        // Whatever it was, what goes in it is still to be written.
+        let access = std::fs::Permissions::from_mode(mode | 0o700);
+        tokio::fs::set_permissions(target, access).await?;
+    }
+    #[cfg(not(unix))]
+    let _ = source;
     Ok(())
 }
 

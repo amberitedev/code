@@ -20,6 +20,7 @@ use crate::api::pack::install_from::{
 use crate::api::pack::install_mrpack::{
     install_zipped_mrpack_files_with_reporter, mrpack_instance_paths,
 };
+use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
 use crate::state::content_store::validate_relative;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::instances::commands::resolve_icon_path;
@@ -28,9 +29,11 @@ use crate::state::{
     InstanceLink, ModLoader, ProjectType,
 };
 use crate::util::fetch::DownloadReason;
+use crate::util::sandbox;
 use crate::workflows::RunProgress;
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
+use shared::Side;
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -490,6 +493,7 @@ async fn install_pack_inner(
             instance_id.clone(),
             reason,
             reporter.clone(),
+            true,
         )
         .await?
         .ok_or_else(missing_pack_version_error)?,
@@ -537,12 +541,13 @@ pub(crate) async fn pack_backup_scope(
     location: &CreatePackLocation,
 ) -> crate::Result<Vec<String>> {
     let mut paths = content_folders();
-    match linked_pack(report, state, metadata).await? {
-        Some(pack) => paths.extend(mrpack_instance_paths(&pack.file).await?),
-        None => paths.extend(recorded_pack_paths(metadata, state).await?),
-    }
-    paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
+    let old = match linked_pack(report, state, metadata).await? {
+        Some(pack) => mrpack_instance_paths(&pack.file, state.side).await?,
+        None => recorded_pack_paths(metadata, state).await?,
+    };
     let instance_id = &metadata.instance.id;
+    paths.extend(without_server_files(state, instance_id, old).await?);
+    paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
     paths.extend(
         pack_paths(report, state, instance_id, location.clone()).await?,
     );
@@ -608,6 +613,7 @@ async fn pack_paths(
             instance_id.to_owned(),
             DownloadReason::Modpack,
             InstallProgressReporter::run(report.clone()),
+            false,
         ))
         .await?
         .ok_or_else(missing_pack_version_error)?,
@@ -615,7 +621,30 @@ async fn pack_paths(
             generate_pack_from_file(state, path, instance_id.to_owned()).await?
         }
     };
-    mrpack_instance_paths(&pack.file).await
+    let paths = mrpack_instance_paths(&pack.file, state.side).await?;
+    without_server_files(state, instance_id, paths).await
+}
+
+/// A pack's `paths` without the files a server owns and has, such as its world: no pack replaces
+/// those, so no backup may hold them.
+pub(crate) async fn without_server_files(
+    state: &Engine,
+    instance_id: &str,
+    mut paths: Vec<String>,
+) -> crate::Result<Vec<String>> {
+    if state.side == Side::Client {
+        return Ok(paths);
+    }
+    let metadata = instance_metadata(instance_id, state).await?;
+    let folder = open_folder(&instance_dir(state, &metadata)).await?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let level = folder.level_name();
+        paths.retain(|path| {
+            !(sandbox::is_server_owned(path, &level) && folder.exists(path))
+        });
+        paths
+    })
+    .await?)
 }
 
 async fn instance_metadata(
@@ -649,6 +678,7 @@ async fn linked_pack(
         metadata.instance.id.clone(),
         DownloadReason::Update,
         InstallProgressReporter::run(report.clone()),
+        false,
     ))
     .await?;
     if pack.is_none() {

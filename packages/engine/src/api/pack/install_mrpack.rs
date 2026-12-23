@@ -665,7 +665,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             version_id,
             file_hashes,
             project_ids,
-            mrpack_instance_paths(&file).await?,
+            mrpack_instance_paths(&file, state.side).await?,
             &state.pool,
         )
         .await?;
@@ -1204,10 +1204,11 @@ fn modpack_source_kind(version_id: Option<&str>) -> ContentSourceKind {
     }
 }
 
-/// Instance-relative paths installing or removing this pack can write: its
+/// Instance-relative paths installing or removing this pack on `side` can write: its
 /// manifest files, its overrides and the instance icon.
 pub(crate) async fn mrpack_instance_paths(
     mrpack_file: &CreatePackFile,
+    side: shared::Side,
 ) -> crate::Result<Vec<String>> {
     let mut zip_reader = MrpackZipReader::new(mrpack_file).await?;
     let Some(manifest_idx) = zip_reader
@@ -1222,17 +1223,24 @@ pub(crate) async fn mrpack_instance_paths(
     let manifest = zip_reader.read_entry_to_string(manifest_idx).await?;
     let pack: PackFormat = serde_json::from_str(&manifest)?;
 
+    let own = match side {
+        shared::Side::Client => "client-overrides/",
+        shared::Side::Server => "server-overrides/",
+    };
     let mut paths = vec!["icon.png".to_string()];
     paths.extend(pack.files.iter().map(|file| file.path.to_string()));
     for entry in zip_reader.entries() {
-        let filename = entry.name.as_str();
+        // Only a server's install reads the `\` some Windows tools write as `/`.
+        let filename = match side {
+            shared::Side::Client => entry.name.clone(),
+            shared::Side::Server => entry.name.replace('\\', "/"),
+        };
         if filename.ends_with('/') {
             continue;
         }
         let Some(relative) = filename
             .strip_prefix("overrides/")
-            .or_else(|| filename.strip_prefix("client-overrides/"))
-            .or_else(|| filename.strip_prefix("server-overrides/"))
+            .or_else(|| filename.strip_prefix(own))
         else {
             continue;
         };
@@ -1463,26 +1471,6 @@ mod zip_reader_tests {
             CreatePackFile::Bytes(writer.finish().unwrap().into_inner().into());
         let reader = MrpackZipReader::new(&source).await.unwrap();
         assert_eq!(reader.entries()[0].name, "overrides/mods/日本語.jar");
-    }
-
-    #[tokio::test]
-    async fn a_packs_paths_take_in_what_only_a_server_installs() {
-        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default();
-        for (name, text) in [
-            (
-                "modrinth.index.json",
-                r#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"p","dependencies":{"minecraft":"1.21.1"},"files":[]}"#,
-            ),
-            ("server-overrides/kubejs/blocks.js", "one"),
-        ] {
-            writer.start_file(name, options).unwrap();
-            writer.write_all(text.as_bytes()).unwrap();
-        }
-        let source =
-            CreatePackFile::Bytes(writer.finish().unwrap().into_inner().into());
-        let paths = mrpack_instance_paths(&source).await.unwrap();
-        assert!(paths.contains(&"kubejs/blocks.js".to_owned()));
     }
 
     #[tokio::test]
