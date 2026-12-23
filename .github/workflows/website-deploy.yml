@@ -46,6 +46,8 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter @amberite/website
       - run: pnpm --filter @amberite/website run deploy
         env:
+          # pnpm would otherwise be free to install the packages left out above before it runs the script.
+          PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false'
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # The build reads the release list, which GitHub limits without a token.

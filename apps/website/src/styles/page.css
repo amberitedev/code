@@ -1,26 +1,5 @@
----
-// An inner page: the nav, a column of sections, the footer.
-import SiteFooter from '../components/SiteFooter.astro'
-import SiteNav from '../components/SiteNav.astro'
-import Base from './Base.astro'
-
-interface Props {
-	title: string
-	description?: string
-}
-
-const { title, description } = Astro.props
----
-
-<Base title={title} description={description}>
-	<SiteNav />
-	<main class="wrap">
-		<slot />
-	</main>
-	<SiteFooter />
-</Base>
-
-<style is:global>
+/* The inner pages. `:where` adds no weight, so a part's own rules still win. */
+:where(.page) {
 	main h1 {
 		margin-top: 84px;
 		font-weight: 700;
@@ -67,4 +46,18 @@ const { title, description } = Astro.props
 		color: var(--orange);
 		font-weight: 700;
 	}
-</style>
+}
+
+.approve {
+	.code {
+		font-weight: 700;
+		font-size: clamp(40px, 8vw, 84px);
+		letter-spacing: 0.04em;
+		line-height: 1.1;
+		color: var(--orange);
+		margin-bottom: 30px;
+	}
+	h2 + p + h2 {
+		margin-top: 40px;
+	}
+}

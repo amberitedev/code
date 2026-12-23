@@ -98,7 +98,7 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `apps/desktop` - Rust and Tauri. Desktop-only features, in `apps/desktop/src/<domain>`.
 - `apps/core` - Rust. The Core, shipped as Copal.
 - `apps/backend` - TypeScript on Cloudflare Workers. Accounts, friends and share details.
-- `apps/website` - Astro. The website, served from Cloudflare as files with no Worker code.
+- `apps/website` - Effect UI. The website, built to files and served from Cloudflare with no Worker code.
 - `packages/contracts` - TypeScript. Effect schemas and RPC groups for every program. No logic.
 - `packages/shared` - Rust and TypeScript. Rules and constants more than one program needs, and small helpers. Each TypeScript file is its own import path, such as `@amberite/shared/markdown`, so one helper never loads another's dependencies.
 - `packages/prewarm` - TypeScript. Builds the dev App and Core once per set of Rust inputs and shares them between checkouts, and runs Cargo tests and Clippy, for the dev runner.

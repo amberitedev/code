@@ -1,1 +1,1 @@
-/approve/* /approve 200
+/approve/:code /approve?code=:code 302

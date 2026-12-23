@@ -96,6 +96,7 @@ jobs:
         packages/ui/node_modules/.cache/typecheck.tsbuildinfo
         packages/client-runtime/node_modules/.cache/typecheck.tsbuildinfo
         apps/app/node_modules/.cache/typecheck.tsbuildinfo
+        apps/website/node_modules/.cache/typecheck.tsbuildinfo
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
