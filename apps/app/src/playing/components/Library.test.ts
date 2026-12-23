@@ -1,8 +1,12 @@
+import { JoinSource } from '@amberite/client-runtime/queries/sharing'
+import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contracts/playing'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
+import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as Effect from 'effect/Effect'
+import * as Equal from 'effect/Equal'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { SortableList, SortableListEvents } from 'effect/ui/kit'
@@ -10,29 +14,51 @@ import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { CreateInstanceGroup, PlayInstance, SetInstanceGroupOrder } from '../commands.ts'
+import {
+	CreateInstanceGroup,
+	GiveUpShare,
+	PlayInstance,
+	SetInstanceGroupOrder,
+} from '../commands.ts'
 import { defaultLibraryDisplay } from '../library.ts'
-import { instance } from '../testInstance.ts'
+import { instance, onCore, share } from '../testInstance.ts'
 import { LibraryEvents, LibraryNoDeps, LoadLibraryDisplay, SaveLibraryDisplay } from './Library.ts'
+
+const home: ListedCore = {
+	id: 'home',
+	name: 'Home',
+	version: '0.1.0',
+	address: '192.168.1.5:8443',
+	publicAddress: null,
+	certFingerprint: null,
+	created: '2026-12-01T00:00:00Z',
+	lastSeen: '2026-12-01T00:00:00Z',
+}
 
 /** Instances on screen: the search field focuses its input on click. */
 const listed = (s: HtmlScene.Steps<typeof LibraryNoDeps>, instances: ReadonlyArray<Instance>) =>
 	s.loaded('instances', instances)
 
-/** An open child modal. A Scene draws a child component as a node of its props. */
-const openModal = (description: string, title?: string) =>
+/** A child component whose props match. A Scene draws one as a node of its props. */
+const child = (
+	description: string,
+	matches: (props: Readonly<Record<string, unknown>>) => boolean,
+) =>
 	Locator.make(description, (root) => {
 		const nodes = (node: typeof root): ReadonlyArray<typeof root> => [
 			node,
 			...(node.children ?? []).flatMap((child) => nodes(child as typeof root)),
 		]
 		return nodes(root).filter(
-			(node) =>
-				node.tag === undefined &&
-				node.props?.['open'] === true &&
-				(title === undefined || node.props['title'] === title),
+			(node) => node.tag === undefined && node.props !== undefined && matches(node.props),
 		)
 	})
+
+const openModal = (description: string, title?: string) =>
+	child(
+		description,
+		(props) => props['open'] === true && (title === undefined || props['title'] === title),
+	)
 
 const minecraftPrompt = openModal('the open Minecraft account prompt')
 
@@ -51,6 +77,10 @@ const scene = (
 				.loaded('launching', [])
 				.loaded('hidden', ['Hidden'])
 				.keepPending('settings')
+				.loaded('cores', [home])
+				.loaded('servers', { coreId: 'home' }, [])
+				.loaded('reachable', { coreId: 'home' }, 'online')
+				.loaded('shares', [])
 				.loaded('groups', { groups: [], memberships: {} })
 				.expectMount(FocusInputOnClick({})),
 		),
@@ -144,5 +174,64 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 			.click(HtmlLocator.role('button', { name: 'Delete group' }))
 			.expect(openModal('the delete group prompt', 'Delete group'))
 			.toExist(),
+	),
+)
+
+it.effect("shows a Core's servers as last seen while the Core is off", () =>
+	scene((s) =>
+		listed(s, [instance('Survival')])
+			.loaded('servers', { coreId: 'home' }, [onCore('Lobby').server])
+			.loaded('reachable', { coreId: 'home' }, 'offline')
+			.expect(card('Lobby'))
+			.toExist()
+			.expect(Locator.text('Fabric 1.21.1 · Home'))
+			.toExist(),
+	),
+)
+
+const skyblock = share('Skyblock')
+
+it.effect('offers to install a share until this computer has it', () =>
+	scene((s) =>
+		listed(s, [instance('Survival')])
+			.loaded('shares', [skyblock])
+			.click(HtmlLocator.role('button', { name: 'Install Skyblock' }))
+			.expect(
+				child('the install', ({ source }) =>
+					Equal.equals(source, JoinSource.cases.Joined.make({ share: skyblock })),
+				),
+			)
+			.toExist()
+			.loaded('instances', [
+				instance('Skyblock here', {
+					sharedInstance: {
+						id: 'Skyblock',
+						role: 'member',
+						managerId: 'friend',
+						serverManagerName: null,
+						serverManagerIconUrl: null,
+						linkedUserId: 'me',
+						status: 'upToDate',
+						appliedVersion: 1,
+						latestVersion: 1,
+						restoredFromRemote: false,
+					},
+				}),
+			])
+			.expect(HtmlLocator.role('button', { name: 'Install Skyblock' }))
+			.toBeAbsent(),
+	),
+)
+
+it.effect('asks before leaving a share it has not installed', () =>
+	scene((s) =>
+		listed(s, [instance('Survival')])
+			.loaded('shares', [skyblock])
+			.click(HtmlLocator.role('menuitem', { name: 'Leave shared instance' }))
+			.expect(openModal('the leave prompt', 'Leave shared instance'))
+			.toExist()
+			.childEmit(ConfirmModal, 'give-up-share', ConfirmModalEvents.Proceed())
+			.expectExact(GiveUpShare)
+			.resolve(GiveUpShare, Component.noop),
 	),
 )

@@ -1,3 +1,4 @@
+import { reachOf, type ServerOnCore, serversOnCores } from '@amberite/client-runtime/instanceList'
 import { CoreReachable, CoreServers } from '@amberite/client-runtime/servers'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
@@ -6,7 +7,6 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import * as Layer from 'effect/Layer'
-import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
@@ -14,7 +14,7 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
 import { CoreRef, CoreRemoval, RemoveCore } from '../removeCore.ts'
-import { listed, powerLabel, powerTone, reachOf, runs, type ServerOnCore } from '../servers.ts'
+import { listed, powerLabel, powerTone, runs } from '../servers.ts'
 
 const Message = UiSchema.TaggedEnum({ ...CoreRemoval, ClickedRemove: { core: CoreRef } })
 
@@ -76,25 +76,15 @@ export const ServerGrid = Html.component({
 				),
 		},
 		view: (h) => {
-			const names = new Map(h.props.cores.map((core) => [core.id, core.name]))
-			const all: Array<ServerOnCore> = []
-			let offline = 0
-			const gone = h.props.cores.filter(
-				(core) => reachOf(h.queries.reachable, core.id) === 'notOnAccount',
-			)
-			for (const { args, result } of h.queries.servers) {
-				if (gone.some((core) => core.id === args.coreId)) continue
-				const servers = AsyncResult.isSuccess(result)
-					? result.value
-					: AsyncResult.isFailure(result)
-						? (Option.getOrUndefined(result.previousSuccess)?.value ?? [])
-						: []
-				if (AsyncResult.isFailure(result) || reachOf(h.queries.reachable, args.coreId) !== 'online')
-					offline += 1
-				for (const server of servers)
-					all.push({ coreId: args.coreId, coreName: names.get(args.coreId) ?? '', server })
-			}
-			const shown = listed(all, h.props.search)
+			const { reachable, servers } = h.queries
+			const { cores, search } = h.props
+			const gone = cores.filter((core) => reachOf(reachable, core.id) === 'notOnAccount')
+			const offline = servers.filter(
+				({ args, result }) =>
+					!gone.some((core) => core.id === args.coreId) &&
+					(AsyncResult.isFailure(result) || reachOf(reachable, args.coreId) !== 'online'),
+			).length
+			const shown = listed(serversOnCores(cores, servers, reachable), search)
 			return h.div.class('flex flex-col gap-3').children(
 				gone.map((core) =>
 					Admonition(h, {
@@ -118,12 +108,10 @@ export const ServerGrid = Html.component({
 						),
 				shown.length === 0
 					? EmptyState(h, {
-							type: h.props.search === '' ? 'no-documents' : 'no-search-result',
-							heading: h.props.search === '' ? 'No servers yet' : 'No servers match',
+							type: search === '' ? 'no-documents' : 'no-search-result',
+							heading: search === '' ? 'No servers yet' : 'No servers match',
 							description:
-								h.props.search === ''
-									? 'Servers you make on your Cores show here.'
-									: 'Try another name.',
+								search === '' ? 'Servers you make on your Cores show here.' : 'Try another name.',
 						})
 					: shown.map((each) => row(h, each)),
 			)

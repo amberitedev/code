@@ -1,20 +1,29 @@
 import './Library.css'
 
+import {
+	instanceList,
+	type ListedInstance,
+	type ServerOnCore,
+	serversOnCores,
+} from '@amberite/client-runtime/instanceList'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
+import { AccessibleShare, AccessibleShares } from '@amberite/client-runtime/queries/sharing'
+import { CoreReachable, CoreServers } from '@amberite/client-runtime/servers'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
+import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -22,6 +31,7 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import ArrowUpDownIcon from '@modrinth/assets/icons/arrow-up-down.svg?view'
+import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
@@ -29,12 +39,14 @@ import FolderPlusIcon from '@modrinth/assets/icons/folder.svg?view'
 import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
 import ImportIcon from '@modrinth/assets/icons/import.svg?view'
 import LayoutGridIcon from '@modrinth/assets/icons/layout-grid.svg?view'
-import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
+import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
+import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -48,10 +60,13 @@ import { SortableList } from 'effect/ui/kit'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { Picker } from '../../components/Picker.ts'
 import { AppRoute } from '../../routes.ts'
+import { runs } from '../../servers/servers.ts'
+import { JoinShare } from '../../sharing/components/JoinShare.ts'
 import {
 	type ActionFailed,
 	CreateInstanceGroup,
 	DeleteInstanceGroup,
+	GiveUpShare,
 	PlayInstance,
 	RemoveInstance,
 	RenameInstanceGroup,
@@ -62,7 +77,7 @@ import {
 import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
 import {
 	defaultLibraryDisplay,
-	filterValue,
+	filterValues,
 	isNarrowed,
 	LibraryDisplay,
 	LibraryFilter,
@@ -71,7 +86,9 @@ import {
 	libraryGroups,
 	LibrarySort,
 	UNGROUPED,
+	visibleEntries,
 } from '../library.ts'
+import { LibraryCard } from './LibraryCard.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
 const messages = defineMessages({
@@ -140,6 +157,24 @@ const messages = defineMessages({
 	custom: { id: 'app.library.filter.instance-type.custom', defaultMessage: 'Custom' },
 	modpack: { id: 'app.library.filter.instance-type.modpack', defaultMessage: 'Modpack' },
 	server: { id: 'app.library.filter.instance-type.server', defaultMessage: 'Server' },
+	notInstalled: {
+		id: 'app.library.filter.instance-type.not-installed',
+		defaultMessage: 'Not installed',
+	},
+	notSetUp: { id: 'app.library.server.not-set-up', defaultMessage: 'Not set up' },
+	install: { id: 'app.library.share.install', defaultMessage: 'Install' },
+	installWithName: { id: 'app.library.share.install-with-name', defaultMessage: 'Install {name}' },
+	leaveShare: { id: 'app.library.share.leave', defaultMessage: 'Leave shared instance' },
+	leaveShareDescription: {
+		id: 'app.library.share.leave.description',
+		defaultMessage: 'You need a new invite to install {name} again.',
+	},
+	stopSharing: { id: 'app.library.share.stop', defaultMessage: 'Stop sharing' },
+	stopSharingDescription: {
+		id: 'app.library.share.stop.description',
+		defaultMessage:
+			'This deletes the shared {name} for everyone. Friends who installed it keep their copy but get no more updates.',
+	},
 	collapseGroup: { id: 'app.library.group.collapse', defaultMessage: 'Collapse group' },
 	expandGroup: { id: 'app.library.group.expand', defaultMessage: 'Expand group' },
 	play: { id: 'app.library.instance.play', defaultMessage: 'Play' },
@@ -188,6 +223,7 @@ const instanceTypeLabels: Record<string, (typeof messages)[keyof typeof messages
 	custom: messages.custom,
 	modpack: messages.modpack,
 	server: messages.server,
+	notInstalled: messages.notInstalled,
 }
 
 const Message = UiSchema.TaggedEnum({
@@ -213,6 +249,11 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDeleteInstance: { id: Schema.String, name: Schema.String },
 	ConfirmedDeleteInstance: {},
 	CancelledDeleteInstance: {},
+	ClickedInstall: { share: AccessibleShare },
+	ClosedInstall: {},
+	ClickedGiveUp: { share: AccessibleShare },
+	ConfirmedGiveUp: {},
+	CancelledGiveUp: {},
 	ConfirmedDeleteGroup: {},
 	CancelledDeleteGroup: {},
 	NeededMinecraftAccount: {},
@@ -274,6 +315,12 @@ const finished = Command.match({
 const shownDisplay = (model: { readonly display: LibraryDisplay | null }) =>
 	model.display ?? defaultLibraryDisplay
 
+type CoresResult = AsyncResult.AsyncResult<typeof AccountCores.success.Type, unknown>
+
+const coresOf = (cores: CoresResult) => Option.getOrNull(AsyncResult.value(cores)) ?? []
+
+const coreArgs = (cores: CoresResult) => coresOf(cores).map(({ id }) => ({ coreId: id }))
+
 const Model = Schema.Struct({
 	search: Schema.String,
 	/** Null until the kept layout is read, so the first frame already has it. */
@@ -283,11 +330,14 @@ const Model = Schema.Struct({
 	naming: Schema.NullOr(Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })),
 	deleting: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
 	removing: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
+	installing: Schema.NullOr(AccessibleShare),
+	givingUp: Schema.NullOr(AccessibleShare),
 })
 
 /**
- * The instances on this computer as cards, searched, sorted and grouped. A card opens its
- * instance, and its button plays or stops it.
+ * Every instance of the account as cards, searched, sorted and grouped: this computer's, the
+ * Cores' servers, and shares to install. A card opens its instance or server, and its button plays,
+ * stops or installs it.
  */
 export const LibraryNoDeps = Html.component({
 	name: 'Library',
@@ -302,6 +352,10 @@ export const LibraryNoDeps = Html.component({
 		hidden: { query: HiddenInstances, args: () => ({}) },
 		settings: { query: ClientSettings, args: () => ({}) },
 		groups: { query: InstanceGroups, args: () => ({}) },
+		shares: { query: AccessibleShares, args: () => ({}) },
+		cores: { query: AccountCores, args: () => ({}) },
+		servers: { queryMany: CoreServers, args: ({ queries }) => coreArgs(queries.cores) },
+		reachable: { queryMany: CoreReachable, args: ({ queries }) => coreArgs(queries.cores) },
 	},
 }).make({
 	init: ($) =>
@@ -312,6 +366,8 @@ export const LibraryNoDeps = Html.component({
 			naming: null,
 			deleting: null,
 			removing: null,
+			installing: null,
+			givingUp: null,
 		}).run(
 			LoadLibraryDisplay.make().pipe(Command.map((display) => Message.LoadedDisplay({ display }))),
 		),
@@ -405,6 +461,19 @@ export const LibraryNoDeps = Html.component({
 				: $.evolve({ removing: null }).run(
 						RemoveInstance.make({ instanceId: $.model.removing.id }).pipe(finished),
 					),
+		ClickedInstall: ($, { share }) => $.evolve({ installing: share }),
+		ClosedInstall: ($) => $.evolve({ installing: null }),
+		ClickedGiveUp: ($, { share }) => $.evolve({ givingUp: share }),
+		CancelledGiveUp: ($) => $.evolve({ givingUp: null }),
+		ConfirmedGiveUp: ($) =>
+			$.model.givingUp === null
+				? $.model
+				: $.evolve({ givingUp: null }).run(
+						GiveUpShare.make({
+							sharedInstanceId: $.model.givingUp.id,
+							owned: $.model.givingUp.owned,
+						}).pipe(finished),
+					),
 		NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
 		ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
 		FailedPlay: ($, { reason }) =>
@@ -434,14 +503,24 @@ export const LibraryNoDeps = Html.component({
 	view: (h, model) => {
 		const intl = h.reads.intl
 		const { instances, processes, hidden, settings, groups: userGroups } = h.queries
+		const { shares, cores, servers, reachable } = h.queries
 		const display = model.display
-		const hiddenIds = new Set(AsyncResult.isSuccess(hidden) ? hidden.value : [])
 		const narrowed = isNarrowed(model.search, shownDisplay(model).filters)
+		const list = AsyncResult.isSuccess(instances)
+			? instanceList({
+					local: instances.value,
+					servers: serversOnCores(coresOf(cores), servers, reachable),
+					shares: Option.getOrElse(AsyncResult.value(shares), () => []),
+				})
+			: undefined
+		const entries = visibleEntries(
+			list ?? [],
+			new Set(AsyncResult.isSuccess(hidden) ? hidden.value : []),
+		)
 		const groups =
-			display !== null && AsyncResult.isSuccess(instances)
+			display !== null && list !== undefined
 				? libraryGroups(
-						instances.value,
-						hiddenIds,
+						entries,
 						model.search,
 						display,
 						AsyncResult.isSuccess(userGroups) ? userGroups.value : { groups: [], memberships: {} },
@@ -449,23 +528,15 @@ export const LibraryNoDeps = Html.component({
 				: undefined
 		const running = AsyncResult.isSuccess(processes) ? processes.value : []
 		const compact = AsyncResult.isSuccess(settings) && settings.value.compactInstanceCards
-		if (AsyncResult.isSuccess(instances) && instances.value.length === 0) return welcome(h, intl)
+		const asked = [shares, cores, ...servers.map(({ result }) => result)]
+		// Until the backend and every Core answered, the account may still have something to show.
+		if (list?.length === 0 && !asked.some(({ _tag }) => _tag === 'Initial')) return welcome(h, intl)
 		return h.div.class('p-6').children(
 			h.section.class('flex min-h-[500px] flex-col gap-3 pb-16').children(
 				h.h2
 					.class('m-0 text-2xl font-semibold text-contrast')
 					.children(intl.formatMessage(messages.library)),
-				toolbar(
-					h,
-					intl,
-					model.search,
-					shownDisplay(model),
-					AsyncResult.isSuccess(instances)
-						? instances.value.filter(
-								(instance) => !instance.launchBlocked && !hiddenIds.has(instance.id),
-							)
-						: [],
-				),
+				toolbar(h, intl, model.search, shownDisplay(model), entries),
 				groups === undefined || display === null
 					? undefined
 					: groups.length === 0
@@ -550,6 +621,33 @@ export const LibraryNoDeps = Html.component({
 					AfterHide: () => undefined,
 				},
 			}),
+			model.installing !== null &&
+				JoinShare(h, {
+					key: `install:${model.installing.id}`,
+					props: { source: { _tag: 'Joined', share: model.installing } },
+					onEmit: { Closed: () => Message.ClosedInstall(), Joined: () => undefined },
+				}),
+			ConfirmModal(h, {
+				key: 'give-up-share',
+				props: {
+					open: model.givingUp !== null,
+					title: intl.formatMessage(giveUpLabel(model.givingUp)),
+					description: intl.formatMessage(
+						model.givingUp?.owned
+							? messages.stopSharingDescription
+							: messages.leaveShareDescription,
+						{ name: model.givingUp?.name ?? '' },
+					),
+					proceedIcon: model.givingUp?.owned ? UnlinkIcon : LogOutIcon,
+					proceedLabel: intl.formatMessage(giveUpLabel(model.givingUp)),
+					danger: true,
+				},
+				onEmit: {
+					Proceed: () => Message.ConfirmedGiveUp(),
+					Hide: () => Message.CancelledGiveUp(),
+					AfterHide: () => undefined,
+				},
+			}),
 			ConfirmModal(h, {
 				key: 'delete-group',
 				props: {
@@ -571,20 +669,25 @@ export const LibraryNoDeps = Html.component({
 	},
 })
 
+const giveUpLabel = (share: AccessibleShare | null) =>
+	share?.owned ? messages.stopSharing : messages.leaveShare
+
 const isLibraryFilter = Schema.is(LibraryFilter)
 
 const numeric = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 
-/** The filters the library offers, from the values its instances have. */
+/** The filters the library offers, from the values its entries have. */
 const filterCategories = (
 	intl: VIntl,
-	instances: ReadonlyArray<Instance>,
+	entries: ReadonlyArray<ListedInstance>,
 	filters: LibraryDisplay['filters'],
 ) => {
-	const values = (filter: LibraryFilter) => [...new Set(instances.map(filterValue[filter]))]
+	const values = (filter: LibraryFilter) => filterValues(entries, filter)
 	const options = (pairs: ReadonlyArray<readonly [string, string]>) =>
 		pairs.map(([value, label]) => ({ value, label }))
-	const shared = instances.some((instance) => instance.sharedInstance !== null)
+	const shared = values('sharing').includes('shared')
+	const installable =
+		values('instanceType').includes('notInstalled') || filters.instanceType.includes('notInstalled')
 	return [
 		{
 			key: 'instanceType',
@@ -593,12 +696,16 @@ const filterCategories = (
 				['modpack', intl.formatMessage(messages.modpack)],
 				['server', intl.formatMessage(messages.server)],
 				['custom', intl.formatMessage(messages.custom)],
+				...(installable
+					? [['notInstalled', intl.formatMessage(messages.notInstalled)] as const]
+					: []),
 			]),
 		},
 		{
 			key: 'gameVersion',
 			label: intl.formatMessage(messages.gameVersion),
 			options: values('gameVersion')
+				.filter((version) => version !== '')
 				.toSorted((a, b) => numeric(b, a))
 				.map((version) => ({ value: version, label: version })),
 		},
@@ -641,7 +748,7 @@ const toolbar = (
 	intl: VIntl,
 	search: string,
 	display: LibraryDisplay,
-	instances: ReadonlyArray<Instance>,
+	entries: ReadonlyArray<ListedInstance>,
 ) =>
 	h.div.class('flex flex-col gap-2').children(
 		h.div.class('flex flex-wrap gap-2').children(
@@ -689,7 +796,7 @@ const toolbar = (
 					label: intl.formatMessage(messages.filterBy),
 					addLabel: intl.formatMessage(messages.addFilter),
 					clearLabel: intl.formatMessage(messages.clearFilters),
-					categories: filterCategories(intl, instances, display.filters),
+					categories: filterCategories(intl, entries, display.filters),
 					value: display.filters,
 				},
 				onEmit: {
@@ -795,9 +902,12 @@ const groupSection = (
 	const name =
 		group.id === UNGROUPED
 			? intl.formatMessage(messages.ungrouped)
-			: typeLabel === undefined
-				? group.name
-				: intl.formatMessage(typeLabel)
+			: typeLabel !== undefined
+				? intl.formatMessage(typeLabel)
+				: group.name === ''
+					? // A server with nothing installed has no game version.
+						intl.formatMessage(messages.notSetUp)
+					: group.name
 	return h.div
 		.key(group.id)
 		.class('min-w-0 pb-3')
@@ -827,7 +937,7 @@ const groupSection = (
 							.class(
 								'rounded-full border border-solid border-surface-3 bg-surface-2 px-2 text-sm font-medium text-primary',
 							)
-							.children(String(group.instances.length)),
+							.children(String(group.entries.length)),
 					),
 			options.showHeader &&
 				options.editable &&
@@ -865,19 +975,26 @@ const groupSection = (
 							: 'grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]',
 					)
 					.children(
-						group.instances.map((instance) =>
-							card(h, intl, instance, {
-								playing: isPlaying(options.running, instance.id),
-								compact: options.compact,
-								starting: options.starting.includes(instance.id),
-							}),
-						),
+						group.entries.map((entry) => {
+							switch (entry._tag) {
+								case 'Local':
+									return instanceCard(h, intl, entry.instance, {
+										playing: isPlaying(options.running, entry.id),
+										compact: options.compact,
+										starting: options.starting.includes(entry.id),
+									})
+								case 'Server':
+									return serverCard(h, intl, entry, options.compact)
+								case 'Share':
+									return shareCard(h, intl, entry.share, options.compact)
+							}
+						}),
 					),
 		)
 }
 
-/** An instance's card. The whole card links to the instance; the button above it plays or stops. */
-const card = (
+/** An instance on this computer: the card opens it, and its button plays or stops it. */
+const instanceCard = (
 	h: Html.H<Message>,
 	intl: VIntl,
 	instance: Instance,
@@ -923,110 +1040,117 @@ const card = (
 						.on('click', Message.ClickedPlay({ instanceId: instance.id }))
 						.children(PlayIcon(h).class('translate-x-px')),
 				})
-	return h.div
-		.key(instance.id)
-		.class(
-			'group/card card-shadow relative flex w-full min-w-0 select-none overflow-clip border border-solid border-divider bg-surface-3 text-left transition-[filter] hover:brightness-110',
-			compact
-				? 'flex-row items-center gap-2.5 rounded-xl p-2.5'
-				: 'flex-col items-start justify-end gap-3 rounded-xl p-3',
-		)
-		.children(
-			h.a
-				.attrs({
-					href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
-					'aria-label': intl.formatMessage(messages.openWithName, { name: instance.name }),
-				})
-				.class('absolute inset-0 z-[1] rounded-xl -outline-offset-2'),
-			h.div
-				.class(
-					'absolute right-1.5 top-1.5 z-[2] opacity-0 transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100',
-				)
-				.children(
-					FloatingMenu(h, {
-						key: `more:${instance.id}`,
-						props: {
-							label: intl.formatMessage(messages.moreActions, { name: instance.name }),
-							align: 'end',
-							closeOnClick: true,
-							class:
-								'flex size-8 cursor-pointer items-center justify-center rounded-full border-none bg-surface-4 text-primary hover:text-contrast',
-						},
-						slots: {
-							default: MoreVerticalIcon(h).class('size-5'),
-							popper: h.div
-								.attr('role', 'menu')
-								.class('flex min-w-44 flex-col p-1')
-								.children(
-									h.button
-										.attrs({ type: 'button', role: 'menuitem' })
-										.class(
-											'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary hover:bg-surface-5 hover:text-contrast',
-										)
-										.on('click', Message.ClickedHide({ instanceId: instance.id }))
-										.children(
-											EyeOffIcon(h).class('size-5'),
-											intl.formatMessage(messages.hideFromLibrary),
-										),
-									h.button
-										.attrs({ type: 'button', role: 'menuitem' })
-										.class(
-											'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-red hover:bg-highlight-red',
-										)
-										.on(
-											'click',
-											Message.ClickedDeleteInstance({ id: instance.id, name: instance.name }),
-										)
-										.children(
-											TrashIcon(h).class('size-5'),
-											intl.formatMessage(messages.deleteInstance),
-										),
-								),
-						},
-					}),
-				),
-			h.div
-				.class(
-					'relative flex max-w-full shrink-0 items-center overflow-clip',
-					compact ? 'size-10 rounded-lg' : 'aspect-square min-w-full rounded-2xl',
-				)
-				.children(
-					InstanceIcon(h, {
-						key: `icon:${instance.id}`,
-						props: {
-							instanceId: instance.id,
-							name: '',
-							iconPath: instance.iconPath,
-							size: '100%',
-							class: compact ? '!rounded-lg' : '!rounded-2xl',
-						},
-					}),
-					installing &&
-						h.div
-							.class('pointer-events-none absolute inset-0 flex items-center justify-center')
-							.attr('title', intl.formatMessage(messages.installing))
-							.children(h.div.class('absolute inset-0 bg-surface-1 opacity-30')),
-					action !== undefined &&
-						h.div
-							.class(
-								'absolute z-[2] flex items-center justify-center',
-								compact ? 'inset-0' : 'bottom-1.5 right-1.5 size-12',
-							)
-							.children(action),
-				),
-			h.div
-				.class('flex w-full min-w-0 flex-col items-start justify-center gap-1 px-0.5')
-				.children(
-					h.p
-						.class('m-0 w-full truncate text-base font-semibold leading-5 text-contrast')
-						.attr('title', instance.name)
-						.children(instance.name),
-					h.p
-						.class('m-0 w-full truncate text-sm font-medium leading-[18px] text-primary')
-						.children(loaderLabel(instance)),
-				),
-		)
+	return LibraryCard(h, {
+		key: instance.id,
+		name: instance.name,
+		about: loaderLabel(instance),
+		compact,
+		link: {
+			href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
+			label: intl.formatMessage(messages.openWithName, { name: instance.name }),
+		},
+		menu: {
+			label: intl.formatMessage(messages.moreActions, { name: instance.name }),
+			items: [
+				{
+					icon: EyeOffIcon,
+					label: intl.formatMessage(messages.hideFromLibrary),
+					onClick: Message.ClickedHide({ instanceId: instance.id }),
+				},
+				{
+					icon: TrashIcon,
+					label: intl.formatMessage(messages.deleteInstance),
+					danger: true,
+					onClick: Message.ClickedDeleteInstance({ id: instance.id, name: instance.name }),
+				},
+			],
+		},
+		picture: h.div.class('contents').children(
+			InstanceIcon(h, {
+				key: `icon:${instance.id}`,
+				props: {
+					instanceId: instance.id,
+					name: '',
+					iconPath: instance.iconPath,
+					size: '100%',
+					class: compact ? '!rounded-lg' : '!rounded-2xl',
+				},
+			}),
+			installing &&
+				h.div
+					.class('pointer-events-none absolute inset-0 flex items-center justify-center')
+					.attr('title', intl.formatMessage(messages.installing))
+					.children(h.div.class('absolute inset-0 bg-surface-1 opacity-30')),
+		),
+		action,
+	})
 }
+
+/** A server on one of the account's Cores: the card opens its page. */
+const serverCard = (
+	h: Html.H<Message>,
+	intl: VIntl,
+	{ server, coreName }: ServerOnCore,
+	compact: boolean,
+) =>
+	LibraryCard(h, {
+		key: server.serverId,
+		name: server.name,
+		about: [runs(server) ?? intl.formatMessage(messages.notSetUp), coreName].join(' · '),
+		compact,
+		link: {
+			href: AppRoute.ServerManageOverview.href({ params: { id: server.serverId } }),
+			label: intl.formatMessage(messages.openWithName, { name: server.name }),
+		},
+		picture: h.div
+			.class('flex size-full items-center justify-center bg-button-bg')
+			.children(ServerIcon(h).class(compact ? 'size-6' : 'size-1/2', 'text-secondary')),
+	})
+
+/** A share this computer does not have: its button installs it, and its menu gives it up. */
+const shareCard = (h: Html.H<Message>, intl: VIntl, share: AccessibleShare, compact: boolean) =>
+	LibraryCard(h, {
+		key: share.id,
+		name: share.name,
+		about: loaderLabel(share),
+		compact,
+		menu: {
+			label: intl.formatMessage(messages.moreActions, { name: share.name }),
+			items: [
+				{
+					icon: share.owned ? UnlinkIcon : LogOutIcon,
+					label: intl.formatMessage(giveUpLabel(share)),
+					danger: true,
+					onClick: Message.ClickedGiveUp({ share }),
+				},
+			],
+		},
+		picture: h.div.class('size-full opacity-50').children(
+			Avatar(h, {
+				key: `icon:${share.id}`,
+				props: {
+					src: share.icon,
+					alt: '',
+					size: '100%',
+					tintBy: share.id,
+					padTransparentCorners: true,
+					class: compact ? '!rounded-lg' : '!rounded-2xl',
+				},
+			}),
+		),
+		action: Tooltip(h, {
+			key: `install:${share.id}`,
+			text: intl.formatMessage(messages.install),
+			trigger: IconButton(h, {
+				label: intl.formatMessage(messages.installWithName, { name: share.name }),
+				type: 'colored',
+				color: 'brand',
+				size: compact ? 'md' : 'lg',
+			})
+				.on('click', Message.ClickedInstall({ share }))
+				.children(DownloadIcon(h)),
+		}),
+	})
 
 /** Before the first instance: make one, or bring them over from another launcher. */
 const welcome = (h: Html.H<Message>, intl: VIntl) =>
@@ -1079,6 +1203,11 @@ export const Library = LibraryNoDeps.pipe(
 			Processes.layer,
 			Launching.layer,
 			HiddenInstances.layer,
+			AccessibleShares.layer,
+			AccountCores.layer,
+			CoreServers.layer,
+			CoreReachable.layer,
+			GiveUpShare.layer,
 			SetInstanceHidden.layer,
 			SetInstanceGroupOrder.layer,
 			ClientSettings.layer,

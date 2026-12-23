@@ -1,4 +1,5 @@
 import { Engine } from '@amberite/client-runtime/engine'
+import { AccessibleShares } from '@amberite/client-runtime/queries/sharing'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command, UiSchema } from 'effect/ui'
@@ -27,6 +28,8 @@ const ShareActed = UiSchema.TaggedEnum({
 export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAction', {
 	args: { instanceId: Schema.String, change: ShareChange },
 	success: ShareActed,
+	// Sharing, stopping and leaving change which shares the account can install.
+	invalidates: () => [AccessibleShares],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(Engine, (engine) => ({ instanceId, change }) => {
