@@ -90,7 +90,7 @@ export const notifyReadyInvites = Effect.fn('sharing.invites.notifyReadyInvites'
 	const item = yield* first<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`
 	if (!item) return
 	const body = (name: Statement.Fragment, by: Statement.Fragment) =>
-		sql`json_object('type','shared_instance_invite','shared_instance_id',${id},'shared_instance_name',${name},'shared_instance_icon',${item.icon},'shared_instance_icon_config',json(${item.icon_config}),'invited_by',${by})`
+		sql`json_object('type','shared_instance_invite','shared_instance_id',${id},'shared_instance_name',${name},'shared_instance_icon',${item.icon},'shared_instance_icon_config',json(${item.icon_config}),'invited_by',${by},'invited_by_username',(SELECT username FROM users WHERE id = ${by}),'invited_by_avatar_url',(SELECT avatar_url FROM users WHERE id = ${by}))`
 	const pendingMembers = sql`instance_id = ${id} AND joined_at IS NULL AND notified = 0`
 	const pendingPlayers = sql`s.instance_id = ${id} AND p.joined_at IS NULL AND p.notified = 0`
 	const players = Statement.literal(PLAYERS)

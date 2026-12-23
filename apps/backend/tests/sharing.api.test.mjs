@@ -271,6 +271,13 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		NodeAssert.deepEqual(first.manifest.externalFiles, [])
 		NodeAssert.deepEqual(first.reports, { content: 0 })
 		NodeAssert.equal(await notifications(), 1, 'the friend is invited once a version is ready')
+		const invite = await db
+			.prepare(
+				"SELECT json_extract(n.body,'$.invited_by_username') AS inviter, u.username AS owner FROM notifications n JOIN users u ON u.id = json_extract(n.body,'$.invited_by')",
+			)
+			.first()
+		NodeAssert.ok(invite.owner)
+		NodeAssert.equal(invite.inviter, invite.owner, 'the invite names who sent it')
 
 		// A version with files needs a Core. None has reported storage yet.
 		const jar = file('private-mod.jar', 'mod', 300_000)
