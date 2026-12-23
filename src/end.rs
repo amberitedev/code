@@ -112,7 +112,8 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
 }
 
 /// Java prints this when it runs out, and Minecraft may log it as an error. What a player says is
-/// logged as `INFO`. Only the last part counts, as a server can also recover.
+/// logged as `INFO`, but so is what Java prints itself, after `[STDERR]`. Only the last part counts,
+/// as a server can also recover.
 fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
     let mut last = LAST_BYTES;
     for name in [OUTPUT, EARLIER] {
@@ -123,10 +124,10 @@ fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
         output.seek(SeekFrom::End(-(length as i64)))?;
         let mut end = Vec::new();
         output.take(length).read_to_end(&mut end)?;
-        if String::from_utf8_lossy(&end)
-            .lines()
-            .any(|line| line.contains("java.lang.OutOfMemoryError") && !line.contains("INFO]"))
-        {
+        if String::from_utf8_lossy(&end).lines().any(|line| {
+            line.contains("java.lang.OutOfMemoryError")
+                && (!line.contains("INFO]") || line.contains("[STDERR"))
+        }) {
             return Ok(true);
         }
         last -= length;
@@ -155,6 +156,9 @@ mod tests {
         fs::write(folder.join(EARLIER), said).unwrap();
         fs::write(folder.join(OUTPUT), "").unwrap();
         assert_eq!(End::read(&folder).unwrap(), crashed());
+        let printed = "[12:00:00] [mod/INFO]: [STDERR]: java.lang.OutOfMemoryError";
+        fs::write(folder.join(OUTPUT), printed).unwrap();
+        assert_eq!(End::read(&folder).unwrap(), End::OutOfMemory);
         fs::remove_dir_all(&folder).unwrap();
     }
 }
