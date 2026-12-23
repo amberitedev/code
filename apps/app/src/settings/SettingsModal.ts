@@ -36,7 +36,6 @@ import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -48,6 +47,12 @@ import { SandboxSettingsForm } from '../playing/components/SandboxSettingsForm.t
 import { CoresSettings } from '../servers/components/CoresSettings.ts'
 import { RestartApp } from '../shell/app-update.ts'
 import { PickedTheme, Theme } from '../shell/theme.ts'
+import {
+	DebugExports,
+	isExporting,
+	RequestedDebugExport,
+} from '../troubleshooting/debug-exports.ts'
+import { troubleshootingMessages } from '../troubleshooting/messages.ts'
 import {
 	AppearanceTab,
 	BehaviorTab,
@@ -95,7 +100,6 @@ const messages = defineMessages({
 	window: { id: 'app.settings.tabs.window', defaultMessage: 'Window' },
 	launchHooks: { id: 'app.settings.tabs.launch-hooks', defaultMessage: 'Launch hooks' },
 	resources: { id: 'app.settings.tabs.resources', defaultMessage: 'Resources' },
-	troubleshooting: { id: 'app.settings.tabs.troubleshooting', defaultMessage: 'Troubleshooting' },
 	accountRequired: {
 		id: 'settings.profile.sign-in-required.title',
 		defaultMessage: 'Modrinth account required',
@@ -227,28 +231,6 @@ export class CancelMove extends Command.Service<CancelMove>()('settings/CancelMo
 	)
 }
 
-/** Asks where to save, then zips the App's logs and database there. */
-class ExportDebugInfo extends Command.Service<ExportDebugInfo>()('settings/ExportDebugInfo', {
-	success: SettingsMessage,
-	mode: 'switch',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(Effect.all([Desktop, Dialog.Dialog]), ([desktop, dialog]) =>
-			Effect.fn('ExportDebugInfo')(
-				function* () {
-					const path = yield* dialog.save({
-						defaultPath: 'amberite-debug-info.zip',
-						filters: [{ name: 'ZIP', extensions: ['zip'] }],
-					})
-					if (path !== undefined) yield* Stream.runDrain(desktop.ExportDebugInfo({ path }))
-					return SettingsMessage.EndedExport()
-				},
-				Effect.catch((error) => Effect.succeed(failed('Could not export debug info')(error))),
-			),
-		),
-	)
-}
-
 const isSettingsTab = Schema.is(SettingsTab)
 
 const Model = Schema.Struct({
@@ -265,7 +247,6 @@ const Model = Schema.Struct({
 	}),
 	flagQuery: Schema.String,
 	languageQuery: Schema.String,
-	exporting: Schema.Boolean,
 })
 
 const SettingsModalEvents = UiSchema.TaggedEnum({
@@ -326,7 +307,7 @@ const TABS: ReadonlyArray<TabDefinition> = [
 	{
 		value: 'troubleshooting',
 		icon: WrenchIcon,
-		label: messages.troubleshooting,
+		label: troubleshootingMessages.tabTitle,
 		category: 'system',
 	},
 ]
@@ -351,7 +332,7 @@ export const SettingsModalNoDeps = Html.component({
 	model: Model,
 	message: SettingsMessage,
 	events: SettingsModalEvents,
-	reads: { intl: I18n, theme: Theme },
+	reads: { intl: I18n, theme: Theme, exports: DebugExports },
 	queries: {
 		client: { query: WatchClientSettings, args: () => ({}) },
 		shared: { query: WatchSharedSettings, args: () => ({}) },
@@ -369,7 +350,6 @@ export const SettingsModalNoDeps = Html.component({
 		sliding: {},
 		flagQuery: '',
 		languageQuery: '',
-		exporting: false,
 	}),
 	update: {
 		Hid: ($) => $.emit(SettingsModalEvents.Hide()),
@@ -448,10 +428,9 @@ export const SettingsModalNoDeps = Html.component({
 		ClickedDefaultDirectory: ($) => $.run(ChangeDirectory.make({ reset: true })),
 		ClickedCancelMove: ($) => $.run(CancelMove.make()),
 		ClickedRestartToMove: ($) => $.run(RestartApp.make().pipe(Command.asNoop)),
-		ClickedExportDebugInfo: ($) => $.evolve({ exporting: () => true }).run(ExportDebugInfo.make()),
-		EndedExport: ($) => $.evolve({ exporting: () => false }),
+		ClickedExportDebugInfo: ($) => $.send(DebugExports, RequestedDebugExport({ instance: null })),
 		Failed: ($, { title, detail }) =>
-			$.evolve({ exporting: () => false }).send(
+			$.send(
 				Notifications,
 				NotificationChange.Added({ notification: { title, text: detail, type: 'error' } }),
 			),
@@ -527,7 +506,9 @@ export const SettingsModalNoDeps = Html.component({
 						AsyncResult.isSuccess(h.queries.directory) ? h.queries.directory.value : undefined,
 					)
 				case 'troubleshooting':
-					return TroubleshootingTab(h, system, { exporting: model.exporting })
+					return TroubleshootingTab(h, system, {
+						exporting: isExporting(h.reads.exports, null),
+					})
 				case 'cores':
 					return CoresSettings(h, { key: 'cores', props: {} })
 				case 'sandbox':
@@ -646,7 +627,6 @@ export const SettingsModal = SettingsModalNoDeps.pipe(
 			ChangeDirectory.layer,
 			CancelMove.layer,
 			RestartApp.layer,
-			ExportDebugInfo.layer,
 		),
 	),
 )

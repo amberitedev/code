@@ -1,6 +1,7 @@
 //! Theseus instance management interface
 
 mod content;
+mod content_list;
 mod export_mrpack;
 mod files;
 pub(crate) use files::{InstanceFileWriter, ManagedPaths};
@@ -26,6 +27,8 @@ pub use self::content::{
     set_content_side, set_content_sides_unlocked, sync_content_files,
     watch_content,
 };
+pub(crate) use self::content_list::InstanceContentSnapshot;
+pub use self::content_list::get_content_list;
 pub(crate) use self::export_mrpack::get_mrpack_environment;
 pub use self::export_mrpack::{
     DEFAULT_SELECTED_EXPORT_PATH_PREFIXES, PackExportCandidate,

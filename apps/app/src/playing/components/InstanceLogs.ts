@@ -27,7 +27,7 @@ import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
-import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
+import { HttpClient } from 'effect/http'
 import * as Option from 'effect/Option'
 import * as FiberHandle from 'effect/FiberHandle'
 import * as Layer from 'effect/Layer'
@@ -39,6 +39,7 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Mount, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { createPaste } from '../../troubleshooting/paste.ts'
 import { isPlaying } from '../instance.ts'
 import { isShownLog, liveLines, textLines } from '../logLines.ts'
 
@@ -137,8 +138,6 @@ class DeleteLog extends Command.Service<DeleteLog>()('playing/DeleteLog', {
 	)
 }
 
-const MclogsCreated = Schema.Struct({ url: Schema.String })
-
 /**
  * Uploads the log to mclo.gs, as Modrinth's App does, and copies the link. Answers the link.
  * mclo.gs hides IP addresses and access tokens in what it shows.
@@ -166,18 +165,14 @@ class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
 									logType: source.logType,
 									filename: source.filename,
 								})
-					const created = yield* http
-						.execute(
-							HttpClientRequest.post('https://api.mclo.gs/1/log').pipe(
-								HttpClientRequest.bodyUrlParams({ content }),
-							),
-						)
-						.pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(MclogsCreated)))
+					const url = yield* createPaste(content).pipe(
+						Effect.provideService(HttpClient.HttpClient, http),
+					)
 					yield* Effect.tryPromise({
-						try: () => navigator.clipboard.writeText(created.url),
+						try: () => navigator.clipboard.writeText(url),
 						catch: () => 'The clipboard refused the link',
 					}).pipe(Effect.ignore)
-					return created.url
+					return url
 				}).pipe(Effect.mapError((error) => error.message))
 		}),
 	)

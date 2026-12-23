@@ -10,10 +10,14 @@ import {
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { Chips } from '@amberite/ui/components/base/Chips'
-import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
+import {
+	IconEditorModal,
+	randomIcon,
+} from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
-import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
 import {
 	SettingsFieldRow,
@@ -24,6 +28,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
+import BugIcon from '@modrinth/assets/icons/bug.svg?view'
 import CircleAlertIcon from '@modrinth/assets/icons/circle-alert.svg?view'
 import CodeIcon from '@modrinth/assets/icons/code.svg?view'
 import CoffeeIcon from '@modrinth/assets/icons/coffee.svg?view'
@@ -31,14 +36,12 @@ import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import HammerIcon from '@modrinth/assets/icons/hammer.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
-import PaletteIcon from '@modrinth/assets/icons/palette.svg?view'
 import PencilIcon from '@modrinth/assets/icons/pencil.svg?view'
 import RotateClockwiseIcon from '@modrinth/assets/icons/rotate-clockwise.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import ShieldIcon from '@modrinth/assets/icons/shield.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -53,6 +56,9 @@ import { JavaVersions, RecommendedJava, SystemMemory } from '../../java/java.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
 import { memorySlider } from '../../java/memory-slider.ts'
 import { SettingsTab } from '../../settings/message.ts'
+import { RelinkShare } from '../../sharing/components/RelinkShare.ts'
+import { InstanceTroubleshooting } from '../../troubleshooting/InstanceTroubleshooting.ts'
+import { troubleshootingMessages } from '../../troubleshooting/messages.ts'
 import { ChangeInstanceIcon, EditInstance, RepairInstance, SetInstanceGroups } from '../commands.ts'
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
 import {
@@ -80,31 +86,9 @@ const messages = defineMessages({
 	window: { id: 'instance.settings.tabs.window.label', defaultMessage: 'Window' },
 	hooks: { id: 'instance.settings.tabs.hooks.label', defaultMessage: 'Launch hooks' },
 	name: { id: 'instance.settings.tabs.general.name', defaultMessage: 'Name' },
-	icon: { id: 'instance.settings.tabs.general.icon', defaultMessage: 'Icon' },
-	editIcon: { id: 'instance.settings.tabs.general.edit-icon', defaultMessage: 'Edit icon' },
-	selectIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.select',
-		defaultMessage: 'Select icon',
-	},
-	replaceIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.replace',
-		defaultMessage: 'Replace icon',
-	},
-	createIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.create',
-		defaultMessage: 'Create an icon',
-	},
-	editCreatedIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.edit-created',
-		defaultMessage: 'Edit icon',
-	},
-	removeIcon: {
-		id: 'instance.settings.tabs.general.edit-icon.remove',
-		defaultMessage: 'Remove icon',
-	},
 	duplicateInstance: {
 		id: 'instance.settings.tabs.general.duplicate-instance',
-		defaultMessage: 'Duplicate instance',
+		defaultMessage: 'Duplicate',
 	},
 	duplicateDescription: {
 		id: 'instance.settings.tabs.general.duplicate-instance.description',
@@ -345,8 +329,8 @@ const Message = UiSchema.TaggedEnum({
 	Reset: { section: CustomSection },
 	ClickedAppSettings: { section: CustomSection },
 	ToggledGroup: { groupId: Schema.String },
-	ToggledIconMenu: { open: Schema.Boolean },
 	ClickedIcon: { change: Schema.Literals(['pick', 'remove']) },
+	RandomizedIcon: {},
 	ToggledIconEditor: { open: Schema.Boolean },
 	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
 	EditedInstall: { draft: Schema.NullOr(InstallDraft) },
@@ -392,7 +376,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 		/** Sections switched to custom that set no value of their own yet. */
 		customized: Schema.Array(CustomSection),
 		install: Schema.NullOr(InstallDraft),
-		iconMenu: Schema.Boolean,
 		iconEditor: Schema.Boolean,
 	}),
 	message: Message,
@@ -435,7 +418,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 		memory: null,
 		customized: [],
 		install: null,
-		iconMenu: false,
 		iconEditor: false,
 	}),
 	update: {
@@ -486,12 +468,15 @@ const InstanceSettingsModalNoDeps = Html.component({
 				}).pipe(done),
 			)
 		},
-		ToggledIconMenu: ($, { open }) => $.evolve({ iconMenu: open }),
 		ClickedIcon: ($, { change }) =>
-			$.evolve({ iconMenu: false }).run(
-				ChangeInstanceIcon.make({ instanceId: $.props.instance.id, change }).pipe(done),
-			),
-		ToggledIconEditor: ($, { open }) => $.evolve({ iconEditor: open, iconMenu: false }),
+			$.run(ChangeInstanceIcon.make({ instanceId: $.props.instance.id, change }).pipe(done)),
+		RandomizedIcon: ($) => {
+			const icon = randomIcon($.props.instance.iconConfig)
+			return icon === undefined
+				? $.model
+				: $.run(SaveEditedIcon.make({ instanceId: $.props.instance.id, ...icon }).pipe(done))
+		},
+		ToggledIconEditor: ($, { open }) => $.evolve({ iconEditor: open }),
 		SavedIcon: ($, { config, symbolAsset }) =>
 			$.run(
 				SaveEditedIcon.make({ instanceId: $.props.instance.id, config, symbolAsset }).pipe(
@@ -640,77 +625,30 @@ const InstanceSettingsModalNoDeps = Html.component({
 
 		const generalTab = () => {
 			const groups = AsyncResult.isSuccess(h.queries.groups) ? h.queries.groups.value : undefined
-			const hasIcon = instance.iconPath !== null
 			const channelDescription = {
 				release: messages.releaseDescription,
 				beta: messages.betaDescription,
 				alpha: messages.alphaDescription,
 			}
 			return h.div.class('block').children(
-				h.div.class('group relative float-end ml-10 w-fit').children(
-					h.div.class('flex flex-col gap-1').children(
-						h.span.class('text-lg font-semibold text-contrast').children(t(messages.icon)),
-						ActionMenu(h, {
-							key: 'icon-menu',
-							label: t(messages.editIcon),
-							open: model.iconMenu,
-							onOpenChange: (open) => Message.ToggledIconMenu({ open }),
-							options: [
-								{
-									id: 'select',
-									label: t(hasIcon ? messages.replaceIcon : messages.selectIcon),
-									icon: UploadIcon,
-									onPick: Message.ClickedIcon({ change: 'pick' }),
-								},
-								{
-									id: 'create',
-									label: t(
-										instance.iconConfig === null ? messages.createIcon : messages.editCreatedIcon,
-									),
-									icon: PaletteIcon,
-									onPick: Message.ToggledIconEditor({ open: true }),
-								},
-								...(hasIcon
-									? [
-											{
-												id: 'remove',
-												label: t(messages.removeIcon),
-												icon: TrashIcon,
-												onPick: Message.ClickedIcon({ change: 'remove' as const }),
-											},
-										]
-									: []),
-							],
-							view: ({ button }) =>
-								button(
-									h.button
-										.attrs({ type: 'button', 'aria-label': t(messages.editIcon) })
-										.class(
-											'group/icon relative m-0 block cursor-pointer appearance-none border-none bg-transparent p-0 transition-transform active:scale-95',
-										),
-								).children(
-									InstanceIcon(h, {
-										props: {
-											instanceId: instance.id,
-											name: instance.name,
-											iconPath: instance.iconPath,
-											size: '108px',
-											noShadow: true,
-											class: 'transition-[filter] group-hover/icon:brightness-75',
-										},
-									}),
-									h.span
-										.class(
-											'absolute top-0 flex h-full w-full items-center justify-center opacity-0 transition-all group-hover/icon:opacity-100',
-										)
-										.children(
-											EditIcon(h)
-												.attr('aria-hidden', 'true')
-												.class('h-10 w-10 text-white opacity-70'),
-										),
-								),
+				h.div.class('float-end ml-10 w-fit').children(
+					InstanceIconPicker(h, intl, {
+						icon: InstanceIcon(h, {
+							props: {
+								instanceId: instance.id,
+								name: instance.name,
+								iconPath: instance.iconPath,
+								size: '100%',
+								noShadow: true,
+							},
 						}),
-					),
+						removable: instance.iconPath !== null,
+						busy: h.isRunning(SaveEditedIcon),
+						onUpload: Message.ClickedIcon({ change: 'pick' }),
+						onRemove: Message.ClickedIcon({ change: 'remove' }),
+						onRandomize: Message.RandomizedIcon(),
+						onCustomize: Message.ToggledIconEditor({ open: true }),
+					}),
 				),
 				h.label
 					.attr('for', 'instance-name')
@@ -723,7 +661,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						value: draft('name', instance.name),
 						autocomplete: 'off',
 						maxlength: 80,
-						wrapperClass: 'flex-grow',
+						wrapperClass: 'w-full max-w-md',
 						onInput: (text) => Message.Typed({ field: 'name', text: String(text ?? '') }),
 						input: (input) => input.on('change', Message.Committed({ field: 'name' })),
 					}),
@@ -741,16 +679,16 @@ const InstanceSettingsModalNoDeps = Html.component({
 						),
 				h.div.class('mt-6 flex flex-col gap-2.5').children(
 					heading(t(messages.updateChannel)),
-					Chips(h, {
-						items: ReleaseChannel.literals,
-						selected: instance.updateChannel,
-						capitalize: false,
-						neverEmpty: true,
-						ariaLabel: t(messages.selectUpdateChannel),
-						disabledItems: h.isRunning(EditInstance) ? ReleaseChannel.literals : [],
-						formatLabel: (channel) => t(messages[channel]),
-						onInput: (channel) =>
-							Message.Changed({ update: { updateChannel: channel ?? instance.updateChannel } }),
+					SegmentedControl(h, {
+						key: 'update-channel',
+						items: ReleaseChannel.literals.map((channel) => ({
+							value: channel,
+							label: t(messages[channel]),
+						})),
+						value: instance.updateChannel,
+						label: t(messages.selectUpdateChannel),
+						disabled: h.isRunning(EditInstance),
+						onSelect: (updateChannel) => Message.Changed({ update: { updateChannel } }),
 					}),
 					h.p.class('m-0').children(t(channelDescription[instance.updateChannel])),
 				),
@@ -824,6 +762,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 					),
 					h.span.class('text-primary').children(t(messages.repairDescription)),
 				)
+			const relink = RelinkShare(h, { key: 'relink', props: { instance } })
 			if (instance.link !== null || model.install === null)
 				return h.div.class('flex flex-col gap-6').children(
 					h.div.class('flex flex-col gap-2.5').children(
@@ -857,6 +796,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						],
 					),
 					repair,
+					relink,
 				)
 			const install = model.install
 			const edit = (change: Partial<typeof install>) =>
@@ -965,6 +905,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						),
 				),
 				repair,
+				relink,
 			)
 		}
 
@@ -1182,13 +1123,20 @@ const InstanceSettingsModalNoDeps = Html.component({
 				? generalTab()
 				: model.tab === 'installation'
 					? installationTab()
-					: model.tab === 'sandbox'
-						? sandboxTab()
-						: model.tab === 'java'
-							? javaTab()
-							: model.tab === 'window'
-								? windowTab()
-								: hooksTab()
+					: model.tab === 'troubleshooting'
+						? InstanceTroubleshooting(h, {
+								key: 'troubleshooting',
+								props: {
+									instance: { id: instance.id, name: instance.name, iconPath: instance.iconPath },
+								},
+							})
+						: model.tab === 'sandbox'
+							? sandboxTab()
+							: model.tab === 'java'
+								? javaTab()
+								: model.tab === 'window'
+									? windowTab()
+									: hooksTab()
 		return h.div.class('contents').children(
 			TabbedModal(h, {
 				props: {
@@ -1197,6 +1145,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 					tabs,
 					selected: model.tab,
 					hasBreadcrumb: true,
+					compact: true,
 				},
 				onEmit: {
 					Hide: () => Message.RequestedHide(),
@@ -1204,17 +1153,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 					Selected: ({ value }) => Message.PickedTab({ tab: value }),
 				},
 				slots: {
-					breadcrumb: [
-						InstanceIcon(h, {
-							props: {
-								instanceId: instance.id,
-								name: instance.name,
-								iconPath: instance.iconPath,
-								size: '24px',
-							},
-						}),
-						h.span.class('truncate').children(instance.name),
-					],
+					breadcrumb: h.span.class('truncate').children(instance.name),
 					content,
 				},
 			}),
@@ -1245,6 +1184,12 @@ const sidebarTabs = (intl: VIntl): ReadonlyArray<TabbedModalTab> => {
 			value: 'installation',
 			label: t(messages.installation),
 			icon: WrenchIcon,
+			category: instance,
+		},
+		{
+			value: 'troubleshooting',
+			label: t(troubleshootingMessages.tabTitle),
+			icon: BugIcon,
 			category: instance,
 		},
 		{
