@@ -1,5 +1,10 @@
 import { Accounts, MinecraftAccount } from '@amberite/contracts/accounts'
-import { User } from '@amberite/contracts/backend'
+import {
+	AccountLocked,
+	InvalidCredentials,
+	LinkedMinecraftAccount,
+	User,
+} from '@amberite/contracts/backend'
 import { AppDirectory, AppInfo, AppUpdate, Onboarding } from '@amberite/contracts/host'
 import { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
 import * as Effect from 'effect/Effect'
@@ -53,6 +58,30 @@ export class GetUsers extends Query.Service<GetUsers>()('accounts/GetUsers', {
 				({ ids }) =>
 					ids.length === 0 ? Effect.succeed([]) : backend.GetUsers({ ids }),
 		),
+	)
+}
+
+/** Every read of the linked Minecraft accounts; linking, unlinking and a new main one invalidate it. */
+export const LinkedAccountsTag = Query.Tag('accounts/linked-minecraft')
+
+/** The Minecraft accounts linked to the signed-in Amberite account, the main one first. */
+export class LinkedMinecraftAccounts extends Query.Service<LinkedMinecraftAccounts>()(
+	'accounts/LinkedMinecraftAccounts',
+	{
+		/** The signed-in account, so another one never shows this one's. */
+		args: { userId: Schema.String },
+		success: Schema.Array(LinkedMinecraftAccount),
+		error: Schema.Union([
+			InvalidCredentials,
+			AccountLocked,
+			Schema.instanceOf(RpcClientError.RpcClientError),
+		]),
+		tags: [LinkedAccountsTag],
+		staleTime: '5 minutes',
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(Backend, (backend) => () => backend.ListMinecraftAccounts()),
 	)
 }
 

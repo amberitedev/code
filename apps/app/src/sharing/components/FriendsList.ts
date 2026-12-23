@@ -33,7 +33,8 @@ import { Command, Component, UiSchema, type View } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { PreviewCard } from 'effect/ui/kit'
 
-import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
+import { minecraftNameOf, nameOf } from '../../account/names.ts'
+import { AccountWindows, OpenedSignIn } from '../../account/windows.ts'
 import { cardBatch, sections } from '../friends.ts'
 import { AddFriendsRow, SendFriendRequests } from './AddFriendsRow.ts'
 import { FriendCard, friendStatus, profileHref } from './FriendCard.ts'
@@ -99,7 +100,6 @@ const Message = UiSchema.TaggedEnum({
 	ClosedCard: {},
 	PickedAction: { action: FriendAction, userId: Schema.String },
 	ClickedSignIn: {},
-	ClosedSignIn: {},
 	FailedAction: { reason: Schema.String },
 	Acted: {},
 	Saved: {},
@@ -174,7 +174,6 @@ export const FriendsListNoDeps = Html.component({
 		/** Kept after it closes, so the card fades out with its content. */
 		card: Schema.NullOr(Schema.String),
 		cardOpen: Schema.Boolean,
-		signingIn: Schema.Boolean,
 		requestsOpen: Schema.Boolean,
 	}),
 	message: Message,
@@ -190,7 +189,6 @@ export const FriendsListNoDeps = Html.component({
 		menu: null,
 		card: null,
 		cardOpen: false,
-		signingIn: false,
 		requestsOpen: true,
 	}),
 	update: {
@@ -221,8 +219,7 @@ export const FriendsListNoDeps = Html.component({
 		ClosedCard: ($) => $.evolve({ cardOpen: false }),
 		PickedAction: ($, { action, userId }) =>
 			$.evolve({ menu: null, cardOpen: false }).run(ActOnFriend.make({ action, userId })),
-		ClickedSignIn: ($) => $.evolve({ signingIn: true }),
-		ClosedSignIn: ($) => $.evolve({ signingIn: false }),
+		ClickedSignIn: ($) => $.send(AccountWindows, OpenedSignIn({ required: false })),
 		FailedAction: ($, { reason }) => $.send(Notifications, friendsNotChanged($.reads.intl, reason)),
 		Acted: ($) => $.model,
 		Saved: ($) => $.model,
@@ -295,15 +292,6 @@ export const FriendsListNoDeps = Html.component({
 								.class('w-full')
 								.on('click', Message.ClickedSignIn())
 								.children(UserIcon(h), t(messages.signIn)),
-					!signedIn &&
-						SignInRequiredModal(h, {
-							key: 'signIn',
-							props: { open: model.signingIn },
-							onEmit: {
-								Hide: () => Message.ClosedSignIn(),
-								SignedIn: () => Message.ClosedSignIn(),
-							},
-						}),
 				)
 
 		const settings = AsyncResult.isSuccess(h.queries.settings) ? h.queries.settings.value : null
@@ -433,19 +421,21 @@ export const FriendsListNoDeps = Html.component({
 														badge: online,
 														grayscale: !online && accepted,
 													}).class(!online && !waiting && 'opacity-60'),
-													h.span
-														.class('flex min-w-0 flex-col')
-														.children(
-															h.span
-																.class(
-																	'truncate text-sm font-medium',
-																	online || waiting ? 'text-contrast' : 'text-secondary',
-																)
-																.children(username),
-															h.span
-																.class('block truncate text-xs text-secondary')
-																.children(friendStatus(h, intl, friend)),
-														),
+													h.span.class('flex min-w-0 flex-col').children(
+														h.span
+															.class(
+																'truncate text-sm font-medium',
+																online || waiting ? 'text-contrast' : 'text-secondary',
+															)
+															.children(nameOf(friend)),
+														h.span
+															.class('block truncate text-xs text-secondary')
+															// Display names are not unique, so a stranger's request says who asks.
+															.children(
+																(waiting && minecraftNameOf(friend)) ||
+																	friendStatus(h, intl, friend),
+															),
+													),
 												),
 											!accepted &&
 												h.div

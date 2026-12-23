@@ -1,11 +1,10 @@
 import { WatchOnboarding } from '@amberite/client-runtime/queries/desktop'
 import type { Onboarding } from '@amberite/contracts/host'
-import { MinecraftSignInFailed, SignInFailed } from '@amberite/contracts/accounts'
+import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import RadioButtonIcon from '@modrinth/assets/icons/radio-button.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -19,8 +18,6 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { NewInstance, OpenedNewInstance } from '../../shell/new-instance.ts'
-import { signInFailedNotification } from '../sign-in-failure.ts'
-import { SignIn } from './AccountButton.ts'
 import {
 	MinecraftAccountsCard,
 	MinecraftSignInErrorModal,
@@ -37,10 +34,6 @@ const messages = defineMessages({
 	loginMinecraft: {
 		id: 'onboarding-checklist.login-minecraft',
 		defaultMessage: 'Sign in to Minecraft',
-	},
-	loginModrinth: {
-		id: 'onboarding-checklist.login-modrinth',
-		defaultMessage: 'Sign in to Modrinth',
 	},
 	playingAs: { id: 'app.sidebar.playing-as', defaultMessage: 'Playing as' },
 })
@@ -93,12 +86,9 @@ export class SetChecklistDismissed extends Command.Service<SetChecklistDismissed
 const Message = UiSchema.TaggedEnum({
 	ClickedCreateInstance: {},
 	ClickedSignInToMinecraft: {},
-	ClickedSignIn: {},
 	ClickedDismiss: {},
 	EndedMinecraftSignIn: { failure: Schema.NullOr(MinecraftSignInFailed) },
 	HidFailure: {},
-	FailedSignIn: { failure: SignInFailed },
-	Ignored: {},
 })
 
 const steps = (onboarding: Onboarding) =>
@@ -114,12 +104,6 @@ const steps = (onboarding: Onboarding) =>
 			label: messages.loginMinecraft,
 			complete: onboarding.signedIntoMinecraft,
 			click: Message.ClickedSignInToMinecraft(),
-		},
-		{
-			id: 'login-modrinth',
-			label: messages.loginModrinth,
-			complete: onboarding.signedIntoAccount,
-			click: Message.ClickedSignIn(),
 		},
 	] as const
 
@@ -153,25 +137,8 @@ export const OnboardingSidebarNoDeps = Html.component({
 				),
 			),
 		EndedMinecraftSignIn: ($, { failure }) => $.evolve({ failure }),
-		ClickedSignIn: ($) =>
-			$.run(
-				SignIn.make({ flow: 'signIn', addAccount: false }).pipe(
-					Command.match({
-						onSuccess: () => Message.Ignored(),
-						onFailure: (failure) => Message.FailedSignIn({ failure }),
-					}),
-				),
-			),
-		FailedSignIn: ($, { failure }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: signInFailedNotification($.reads.intl, failure),
-				}),
-			),
 		ClickedDismiss: ($) => $.run(SetChecklistDismissed.make({ dismissed: true })),
 		HidFailure: ($) => $.evolve({ failure: null }),
-		Ignored: ($) => $.model,
 	},
 	view: (h, model) => {
 		if (!AsyncResult.isSuccess(h.queries.onboarding)) return h.div.class('contents')
@@ -285,7 +252,6 @@ export const OnboardingSidebar = OnboardingSidebarNoDeps.pipe(
 			ChecklistDismissed.layer,
 			SetChecklistDismissed.layer,
 			SignInToMinecraft.layer,
-			SignIn.layer,
 		),
 	),
 )

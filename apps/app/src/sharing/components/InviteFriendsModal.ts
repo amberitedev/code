@@ -14,6 +14,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { minecraftNameOf, nameOf } from '../../account/names.ts'
 import { InviteLinks } from './InviteLinks.ts'
 import { ShareAction } from './ShareAction.ts'
 
@@ -90,14 +91,23 @@ const InviteFriendsModalNoDeps = Html.component({
 						content: h.ul.class('m-0 flex list-none flex-col gap-1 p-0').children(
 							friends.map((friend) => {
 								const member = members.find((each) => each.id === friend.userId)
+								const minecraftName = minecraftNameOf(friend)
 								return h.li
 									.key(friend.userId)
 									.class('flex items-center gap-3 rounded-xl px-2 py-1.5')
 									.children(
 										UserAvatar(h, { key: friend.userId, src: friend.avatarUrl }),
-										h.span
-											.class('min-w-0 flex-1 truncate font-medium text-contrast')
-											.children(friend.username),
+										h.div
+											.class('flex min-w-0 flex-1 items-baseline gap-2')
+											.children(
+												h.span
+													.class('min-w-0 truncate font-medium text-contrast')
+													.children(nameOf(friend)),
+												minecraftName !== null &&
+													h.span
+														.class('min-w-0 truncate text-sm text-secondary')
+														.children(minecraftName),
+											),
 										member === undefined
 											? Button(h, { size: 'sm', disabled: busy })
 													.on('click', Message.ClickedInvite({ userId: friend.userId }))

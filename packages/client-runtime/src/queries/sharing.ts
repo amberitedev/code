@@ -263,6 +263,7 @@ export class InstalledShares extends Query.StreamService<InstalledShares>()(
 export const ShareMember = Schema.Struct({
 	id: Schema.String,
 	username: Schema.String,
+	displayName: Schema.NullOr(Schema.String),
 	avatarUrl: Schema.NullOr(Schema.String),
 	/** Null while the invite is pending. */
 	joinedAt: Schema.NullOr(Schema.String),
@@ -296,6 +297,7 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 												return {
 													id: user.id,
 													username: profile?.username ?? user.id,
+													displayName: profile?.displayName ?? null,
 													avatarUrl: profile?.avatarUrl ?? null,
 													joinedAt: user.joinedAt,
 													lastPlayed: user.lastPlayed,

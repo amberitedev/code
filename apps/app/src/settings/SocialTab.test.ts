@@ -20,7 +20,7 @@ const scene = Effect.map(HtmlScene.make(SocialTabNoDeps, { userId: 'me' }), (sce
 		.loaded('friends', {
 			userId: 'me',
 			friends: [],
-			blocked: [{ userId: 'troll', username: 'Troll', avatarUrl: null }],
+			blocked: [{ userId: 'troll', username: 'Troll', displayName: null, avatarUrl: null }],
 			connection: 'online',
 		}),
 )

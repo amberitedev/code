@@ -26,7 +26,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
+import { nameOf } from '../../account/names.ts'
+import { AccountWindows, OpenedSignIn } from '../../account/windows.ts'
 import { AppRoute } from '../../routes.ts'
 import { InviteFriendsModal } from './InviteFriendsModal.ts'
 import { InviteLinks } from './InviteLinks.ts'
@@ -84,7 +85,7 @@ const messages = defineMessages({
 	failed: { id: 'sharing.tab.failed', defaultMessage: 'Could not change the shared instance' },
 })
 
-const Modal = Schema.Literals(['invite', 'publish', 'update', 'leave', 'signIn'])
+const Modal = Schema.Literals(['invite', 'publish', 'update', 'leave'])
 
 /** What the members table shows: its search, sort and invite-method filter. */
 const MembersView = Schema.Struct({
@@ -157,7 +158,7 @@ export const ShareTabNoDeps = Html.component({
 				}),
 			)
 		},
-		ClickedSignIn: ($) => $.evolve({ modal: 'signIn' }),
+		ClickedSignIn: ($) => $.send(AccountWindows, OpenedSignIn({ required: true })),
 		Acted: ($) => $.model,
 		FailedAction: ($, { reason }) =>
 			$.send(
@@ -204,11 +205,6 @@ export const ShareTabNoDeps = Html.component({
 					props: { instanceId: instance.id },
 					onEmit: { Closed: () => Message.ClosedModal() },
 				}),
-			SignInRequiredModal(h, {
-				key: 'signIn',
-				props: { open: model.modal === 'signIn' },
-				onEmit: { Hide: () => Message.ClosedModal(), SignedIn: () => Message.ClosedModal() },
-			}),
 			ConfirmModal(h, {
 				key: 'remove',
 				props: {
@@ -291,7 +287,7 @@ export const ShareTabNoDeps = Html.component({
 					intl: h.reads.intl,
 					rows: others(value).map((member) => ({
 						id: member.id,
-						username: member.username,
+						username: nameOf(member),
 						avatarUrl: member.avatarUrl,
 						joinedAt: member.joinedAt === null ? null : Date.parse(member.joinedAt),
 						lastPlayedAt: member.lastPlayed === null ? null : Date.parse(member.lastPlayed),
@@ -304,7 +300,10 @@ export const ShareTabNoDeps = Html.component({
 					pushUpdate: Button(h, { size: 'lg' })
 						.on('click', Message.Opened({ modal: 'publish' }))
 						.children(UploadIcon(h), t(messages.pushUpdate)),
-					userHref: (row) => AppRoute.User.href({ params: { user: row.username } }),
+					userHref: (row) =>
+						AppRoute.User.href({
+							params: { user: value.find(({ id }) => id === row.id)?.username ?? row.id },
+						}),
 					onView: (view) => Message.ChangedMembersView({ view }),
 					onInvite: Message.Opened({ modal: 'invite' }),
 					onRemove: (row) =>

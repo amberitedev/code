@@ -10,6 +10,7 @@ import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import CalendarIcon from '@modrinth/assets/icons/calendar.svg?view'
+import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import UserMinusIcon from '@modrinth/assets/icons/user-minus.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
@@ -20,6 +21,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { minecraftNameOf, nameOf } from '../../account/names.ts'
 import { AppRoute } from '../../routes.ts'
 import { friendMessages } from './friend-messages.ts'
 
@@ -29,6 +31,10 @@ const messages = defineMessages({
 		defaultMessage: 'Friends since {date}',
 	},
 	joined: { id: 'friends.profile-card.joined', defaultMessage: 'Joined Amberite {date}' },
+	minecraftName: {
+		id: 'friends.profile-card.minecraft-name',
+		defaultMessage: '{name} in Minecraft',
+	},
 	label: { id: 'friends.profile-card.label', defaultMessage: "{username}'s profile" },
 })
 
@@ -84,6 +90,7 @@ const FriendCardNoDeps = Html.component({
 		const intl = h.reads.intl
 		const t = intl.formatMessage
 		const date = useFormatDateTime(intl, { dateStyle: 'medium' })
+		const minecraftName = minecraftNameOf(friend)
 		const user = AsyncResult.isSuccess(h.queries.users)
 			? h.queries.users.value.find((each) => each.id === friend.userId)
 			: undefined
@@ -106,7 +113,7 @@ const FriendCardNoDeps = Html.component({
 				.children(icon(h).class('size-4 shrink-0').attr('aria-hidden', 'true'), text)
 
 		return h.div
-			.attrs({ role: 'dialog', 'aria-label': t(messages.label, { username: friend.username }) })
+			.attrs({ role: 'dialog', 'aria-label': t(messages.label, { username: nameOf(friend) }) })
 			.class('p-4')
 			.children(
 				h.div.class('flex items-center gap-3').children(
@@ -119,7 +126,7 @@ const FriendCardNoDeps = Html.component({
 					h.div.class('flex min-w-0 flex-col').children(
 						h.span
 							.class('truncate text-lg leading-tight font-bold text-contrast')
-							.children(friend.username),
+							.children(nameOf(friend)),
 						h.span
 							.class('block truncate text-secondary')
 							.attr('title', friend.presence?.playing ?? undefined)
@@ -128,12 +135,14 @@ const FriendCardNoDeps = Html.component({
 				),
 				user?.bio &&
 					h.p.class('m-0 mt-3 break-words whitespace-pre-line text-primary').children(user.bio),
-				(friend.accepted || user !== undefined) &&
+				(friend.accepted || user !== undefined || minecraftName !== null) &&
 					h.div
 						.class(
 							'mt-3 flex flex-col gap-1.5 border-0 border-t border-solid border-surface-5 pt-3 text-secondary',
 						)
 						.children(
+							minecraftName !== null &&
+								row(BoxIcon, t(messages.minecraftName, { name: minecraftName })),
 							friend.accepted &&
 								row(UsersIcon, t(messages.friendsSince, { date: date(friend.created) })),
 							user !== undefined &&

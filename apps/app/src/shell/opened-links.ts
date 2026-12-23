@@ -17,7 +17,7 @@ import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Command, Component, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { SignInRequiredModal } from '../account/components/SignInRequiredModal.ts'
+import { SignInModal } from '../account/components/SignInModal.ts'
 import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
@@ -448,8 +448,8 @@ export const OpenedLinksView = Html.component({
 	],
 	view: (h, model) =>
 		h.div.class('contents').children(
-			SignInRequiredModal(h, {
-				props: { open: model.signInFor !== null },
+			SignInModal(h, {
+				props: { open: model.signInFor !== null, required: true },
 				onEmit: {
 					Hide: () => Message.CanceledSignInForRequest(),
 					SignedIn: () => Message.SignedInForRequest(),

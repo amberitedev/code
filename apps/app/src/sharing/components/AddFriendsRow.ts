@@ -19,12 +19,13 @@ import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Combobox } from 'effect/ui/kit'
 
+import { minecraftNameOf, nameOf } from '../../account/names.ts'
 import { peopleToAdd } from '../friends.ts'
 
 const messages = defineMessages({
 	placeholder: {
-		id: 'friends.add-friend.inline.placeholder',
-		defaultMessage: 'Amberite username',
+		id: 'friends.add-friend.inline.minecraft-placeholder',
+		defaultMessage: 'Minecraft username',
 	},
 	noResults: { id: 'friends.add-friend.inline.no-results', defaultMessage: 'No users found' },
 	searching: { id: 'label.searching', defaultMessage: 'Searching...' },
@@ -49,11 +50,11 @@ export class SendFriendRequests extends Command.Service<SendFriendRequests>()(
 			Desktop,
 			(desktop) =>
 				({ users }) =>
-					Effect.forEach(users, ({ id, username }) =>
-						desktop.AddFriend({ user: id }).pipe(
+					Effect.forEach(users, (user) =>
+						desktop.AddFriend({ user: user.id }).pipe(
 							Effect.match({
 								onSuccess: () => [],
-								onFailure: (error) => [`${username}: ${error.message}`],
+								onFailure: (error) => [`${nameOf(user)}: ${error.message}`],
 							}),
 						),
 					).pipe(Effect.map((failures) => failures.flat())),
@@ -148,7 +149,7 @@ export const AddFriendsRowNoDeps = Html.component({
 							open: model.open,
 							value: null,
 							inputValue: model.query,
-							items: found.map((user) => ({ value: user.id, label: user.username })),
+							items: found.map((user) => ({ value: user.id, label: nameOf(user) })),
 							filter: 'none',
 							autoHighlight: true,
 							side: 'bottom',
@@ -211,8 +212,10 @@ export const AddFriendsRowNoDeps = Html.component({
 													.empty(h.div.class('p-4 text-center text-sm text-secondary empty:hidden'))
 													.children(t(searching ? messages.searching : messages.noResults)),
 												combobox.list(h.div.class('flex flex-col p-2 empty:hidden')).children(
-													combobox.items.map((item) =>
-														combobox
+													combobox.items.map((item) => {
+														const user = found.find(({ id }) => id === item.value)
+														const minecraftName = user === undefined ? null : minecraftNameOf(user)
+														return combobox
 															.item({ element: h.div.key(String(item.value)), value: item.value })
 															.class(
 																'flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-1.5 text-left text-contrast data-[highlighted]:bg-surface-4',
@@ -221,9 +224,7 @@ export const AddFriendsRowNoDeps = Html.component({
 																Avatar(h, {
 																	key: `found-${item.value}`,
 																	props: {
-																		src:
-																			found.find((user) => user.id === item.value)?.avatarUrl ??
-																			null,
+																		src: user?.avatarUrl ?? null,
 																		size: large ? '2rem' : '1.5rem',
 																		circle: true,
 																		noShadow: true,
@@ -235,8 +236,12 @@ export const AddFriendsRowNoDeps = Html.component({
 																		large ? 'text-base' : 'text-sm',
 																	)
 																	.children(item.label),
-															),
-													),
+																minecraftName !== null &&
+																	h.span
+																		.class('min-w-0 truncate text-sm text-secondary')
+																		.children(minecraftName),
+															)
+													}),
 												),
 											),
 									),
@@ -270,7 +275,7 @@ export const AddFriendsRowNoDeps = Html.component({
 									h.button
 										.attrs({
 											type: 'button',
-											'aria-label': t(messages.removeUser, { username: user.username }),
+											'aria-label': t(messages.removeUser, { username: nameOf(user) }),
 										})
 										.class(
 											'group inline-flex max-w-full cursor-pointer items-center rounded-full border border-solid border-surface-5 bg-surface-4 font-semibold text-contrast transition-colors duration-150 hover:bg-surface-5',
@@ -289,7 +294,7 @@ export const AddFriendsRowNoDeps = Html.component({
 													noShadow: true,
 												},
 											}),
-											h.span.class('min-w-0 truncate').children(user.username),
+											h.span.class('min-w-0 truncate').children(nameOf(user)),
 											XIcon(h)
 												.class(
 													'shrink-0 text-secondary transition-colors duration-150 group-hover:text-contrast',

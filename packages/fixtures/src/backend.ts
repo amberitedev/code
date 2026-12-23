@@ -27,7 +27,7 @@ export async function rpc<const T extends Tag>(
 }
 
 /** Calls one of the dev runner's RPCs, which ask for its secret instead of an account. */
-export function devRpc<const T extends 'Session' | 'Sql' | 'Outbox'>(
+export function devRpc<const T extends 'Session' | 'Sql'>(
 	tag: T,
 	payload: Payload<T>,
 ): Promise<Success<T>> {

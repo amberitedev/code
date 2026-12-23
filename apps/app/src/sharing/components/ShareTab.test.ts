@@ -77,6 +77,7 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof ShareTabNoDeps>) => void) =
 const ana = {
 	id: 'ana',
 	username: 'ana',
+	displayName: null,
 	avatarUrl: null,
 	joinedAt: '2026-01-01T00:00:00Z',
 	lastPlayed: null,

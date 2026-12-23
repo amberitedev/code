@@ -33,6 +33,7 @@ import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { nameOf } from '../../account/names.ts'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
 import { runs } from '../../servers/servers.ts'
@@ -201,7 +202,8 @@ const sharedBy = (
 	managerName: string | null = null,
 ) => {
 	if (owned) return intl.formatMessage(messages.sharedByYou)
-	const name = managerName ?? people.find(({ userId }) => userId === ownerId)?.username
+	const owner = people.find(({ userId }) => userId === ownerId)
+	const name = managerName ?? (owner && nameOf(owner))
 	return name === undefined ? undefined : intl.formatMessage(messages.sharedBy, { name })
 }
 

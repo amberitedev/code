@@ -9,6 +9,7 @@ export const SettingsTab = Schema.Literals([
 	'behavior',
 	'language',
 	'featureFlags',
+	'account',
 	'profile',
 	'social',
 	'privacy',

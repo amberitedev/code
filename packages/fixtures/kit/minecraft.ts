@@ -1,0 +1,27 @@
+import { minecraftId } from '../../../apps/backend/tests/mojang.mjs'
+import { rpc } from '../src/backend.ts'
+import { type Account, type App } from '../src/context.ts'
+import { sql } from '../src/rows.ts'
+
+/**
+ * Adds Minecraft accounts to an App's launcher, made up but good for signing in to Amberite: the
+ * dev stack stands in for Mojang. An account of the stack stands for its main Minecraft account.
+ * The first one is active.
+ */
+export async function minecraftAccounts(
+	app: App,
+	accounts: ReadonlyArray<string | Account | App>,
+): Promise<void> {
+	for (const [index, account] of accounts.entries()) {
+		const { id, name } =
+			typeof account === 'string'
+				? { id: minecraftId(account), name: account }
+				: (await rpc(account, 'ListMinecraftAccounts', undefined))[0]!
+		await sql(
+			app,
+			`INSERT INTO minecraft_users (uuid, active, username, access_token, refresh_token, expires)
+			VALUES (?, ?, ?, ?, '', ?)`,
+			[id, index === 0 ? 1 : 0, name, `dev:${id}:${name}`, Date.UTC(2100, 0) / 1000],
+		)
+	}
+}

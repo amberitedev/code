@@ -67,6 +67,8 @@ import {
 	SelectedSettingsTab,
 	Settings,
 } from './shell/open-settings.ts'
+import { SignInWindow } from './account/components/SignInWindow.ts'
+import { ProvideAccountWindows } from './account/windows.ts'
 import { OpenedLinks } from './shell/opened-links.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
@@ -574,17 +576,24 @@ export const App = Html.component({
 																	slots: {
 																		default: ProvideNewInstance(h, {
 																			view: () =>
-																				ProvideSettings(h, {
+																				ProvideAccountWindows(h, {
 																					view: () =>
-																						ProvideDebugExports(h, {
+																						ProvideSettings(h, {
 																							view: () =>
-																								h.div.class('contents').children(
-																									Shell(h, {
-																										props: { route: model.route, windowControls },
-																									}),
-																									OpenedLinks(h, {}),
-																									Warnings(h, {}),
-																								),
+																								ProvideDebugExports(h, {
+																									view: () =>
+																										h.div.class('contents').children(
+																											Shell(h, {
+																												props: {
+																													route: model.route,
+																													windowControls,
+																												},
+																											}),
+																											OpenedLinks(h, {}),
+																											SignInWindow(h, {}),
+																											Warnings(h, {}),
+																										),
+																								}),
 																						}),
 																				}),
 																		}),

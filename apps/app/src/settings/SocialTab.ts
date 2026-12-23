@@ -22,6 +22,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { nameOf } from '../account/names.ts'
 import { ActOnFriend } from '../sharing/components/FriendsList.ts'
 
 const messages = defineMessages({
@@ -325,13 +326,13 @@ export const SocialTabNoDeps = Html.component({
 										src: row.avatarUrl,
 										size: '2rem',
 									}),
-									h.span.class('truncate font-semibold text-contrast').children(row.username),
+									h.span.class('truncate font-semibold text-contrast').children(nameOf(row)),
 								),
 							],
 							actions: ({ row }) => [
 								h.div.class('flex justify-end').children(
 									Button(h, { type: 'outlined', disabled: h.isRunning(ActOnFriend) })
-										.attr('aria-label', t(messages.unblockUser, { username: row.username }))
+										.attr('aria-label', t(messages.unblockUser, { username: nameOf(row) }))
 										.on('click', Message.ClickedUnblock({ userId: row.userId }))
 										.children(t(messages.unblock)),
 								),

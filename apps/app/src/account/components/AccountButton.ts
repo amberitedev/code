@@ -4,7 +4,6 @@ import {
 	WatchAccounts,
 	WatchClientSettings,
 } from '@amberite/client-runtime/queries/desktop'
-import { SignInFailed, SignInFlow } from '@amberite/contracts/accounts'
 import type { User } from '@amberite/contracts/backend'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
@@ -30,24 +29,25 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
 import { AddFriendModal } from '../../sharing/components/AddFriendModal.ts'
-import { signInFailedNotification } from '../sign-in-failure.ts'
+import { nameOf } from '../names.ts'
+import { AccountWindows, OpenedSignIn } from '../windows.ts'
 
 const messages = defineMessages({
 	accountChangeFailed: {
 		id: 'app.account.change-failed',
 		defaultMessage: 'Could not change accounts',
 	},
-	modrinthAccount: { id: 'app.nav.modrinth-account', defaultMessage: 'Modrinth account' },
+	account: { id: 'app.nav.amberite-account', defaultMessage: 'Amberite account' },
 	viewProfile: { id: 'app.nav.view-profile', defaultMessage: 'View profile' },
 	addFriend: { id: 'friends.action.add-friend', defaultMessage: 'Add a friend' },
-	signIn: { id: 'app.nav.sign-in-to-modrinth-account', defaultMessage: 'Sign into Modrinth' },
+	signIn: { id: 'app.nav.sign-in-to-amberite', defaultMessage: 'Sign in to Amberite' },
 	switchAccount: { id: 'app.nav.switch-account', defaultMessage: 'Switch account' },
 	addAccount: { id: 'app.nav.add-account', defaultMessage: 'Add account' },
 	removeAccount: { id: 'app.nav.remove-account', defaultMessage: 'Remove account' },
 })
 
 const Message = UiSchema.TaggedEnum({
-	ClickedSignIn: { addAccount: Schema.Boolean },
+	ClickedSignIn: {},
 	ClickedSwitch: { userId: Schema.String },
 	ClickedRemove: { userId: Schema.String },
 	ClickedSignOut: {},
@@ -55,7 +55,6 @@ const Message = UiSchema.TaggedEnum({
 	ClickedAddFriend: {},
 	ClosedAddFriend: {},
 	Failed: { detail: Schema.String },
-	SignInFailed: { failure: SignInFailed },
 	Done: {},
 })
 
@@ -65,36 +64,6 @@ const AccountButtonEvents = UiSchema.TaggedEnum({
 })
 
 const failed = (error: { readonly message: string }) => Message.Failed({ detail: error.message })
-
-const unknownFailure = (detail: string) => new SignInFailed({ reason: 'unknown', detail })
-
-/**
- * Signs in through the browser and waits for it to come back, succeeding with whether it signed
- * in. Closing the browser tab leaves it waiting until the next sign-in, which cancels this one: a
- * cancel is no failure. Every other end fails, so a waiting view always stops waiting.
- */
-export class SignIn extends Command.Service<SignIn>()('account/SignIn', {
-	args: { flow: SignInFlow, addAccount: Schema.Boolean },
-	success: Schema.Boolean,
-	error: SignInFailed,
-	mode: 'switch',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Desktop,
-			(desktop) =>
-				({ flow, addAccount }) =>
-					desktop.SignIn({ flow, addAccount }).pipe(
-						Effect.as(true),
-						Effect.catchTags({
-							SignInCanceled: () => Effect.succeed(false),
-							RpcClientError: (error) => Effect.fail(unknownFailure(error.message)),
-						}),
-						Effect.catchDefect((defect) => Effect.fail(unknownFailure(String(defect)))),
-					),
-		),
-	)
-}
 
 export class SwitchAccount extends Command.Service<SwitchAccount>()('account/SwitchAccount', {
 	args: { userId: Schema.String },
@@ -174,28 +143,13 @@ export const AccountMenu = Html.component({
 }).make({
 	init: () => ({ addingFriend: false }),
 	update: {
-		ClickedSignIn: ($, { addAccount }) =>
-			$.run(
-				SignIn.make({ flow: 'signIn', addAccount }).pipe(
-					Command.match({
-						onSuccess: () => Message.Done(),
-						onFailure: (failure) => Message.SignInFailed({ failure }),
-					}),
-				),
-			),
+		ClickedSignIn: ($) => $.send(AccountWindows, OpenedSignIn({ required: false })),
 		ClickedSwitch: ($, { userId }) => $.run(SwitchAccount.make({ userId })),
 		ClickedRemove: ($, { userId }) => $.run(RemoveAccount.make({ userId })),
 		ClickedSignOut: ($) => $.run(SignOut.make()),
 		ClickedFeatureFlags: ($) => $.emit(AccountButtonEvents.OpenFeatureFlags()),
 		ClickedAddFriend: ($) => $.evolve({ addingFriend: true }),
 		ClosedAddFriend: ($) => $.evolve({ addingFriend: false }),
-		SignInFailed: ($, { failure }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: signInFailedNotification($.reads.intl, failure),
-				}),
-			),
 		Failed: ($, { detail }) =>
 			$.send(
 				Notifications,
@@ -226,7 +180,7 @@ export const AccountMenu = Html.component({
 				),
 			...saved.map((id) => {
 				const user = userOf(users, id)
-				const name = user?.username ?? id
+				const name = user === undefined ? id : nameOf(user)
 				return h.div
 					.key(`account-${id}`)
 					.class('flex items-center gap-1')
@@ -263,7 +217,7 @@ export const AccountMenu = Html.component({
 				.key('add-account')
 				.attr('type', 'button')
 				.class(ITEM)
-				.on('click', Message.ClickedSignIn({ addAccount: true }))
+				.on('click', Message.ClickedSignIn())
 				.children(PlusIcon(h), intl.formatMessage(messages.addAccount)),
 		]
 
@@ -276,7 +230,7 @@ export const AccountMenu = Html.component({
 					.class(
 						'flex h-12 w-12 cursor-pointer items-center justify-center rounded border-none bg-transparent text-2xl transition-colors hover:bg-button-bg',
 					)
-					.on('click', Message.ClickedSignIn({ addAccount: false }))
+					.on('click', Message.ClickedSignIn())
 					.children(LogInIcon(h).class('text-brand')),
 			})
 
@@ -285,7 +239,7 @@ export const AccountMenu = Html.component({
 				side: 'right',
 				align: 'end',
 				closeOnClick: true,
-				label: intl.formatMessage(signedIn === null ? messages.signIn : messages.modrinthAccount),
+				label: intl.formatMessage(signedIn === null ? messages.signIn : messages.account),
 				class:
 					'flex h-12 w-12 cursor-pointer items-center justify-center rounded border-none bg-transparent text-2xl transition-colors hover:bg-button-bg',
 				panelClass: 'flex min-w-60 flex-col gap-0.5 p-2',
@@ -392,7 +346,6 @@ export const AccountButton = Html.component({
 				WatchAccounts.layer,
 				WatchClientSettings.layer,
 				GetUsers.layer,
-				SignIn.layer,
 				SwitchAccount.layer,
 				RemoveAccount.layer,
 				SignOut.layer,

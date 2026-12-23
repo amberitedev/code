@@ -65,6 +65,7 @@ import {
 	LanguageTab,
 } from './display-tabs.ts'
 import { AccountRequired } from './AccountRequired.ts'
+import { AccountTab } from './AccountTab.ts'
 import { SettingsMessage, SettingsTab } from './message.ts'
 import { ProfileTab } from './ProfileTab.ts'
 import { SharingTab } from './SharingTab.ts'
@@ -104,17 +105,21 @@ const messages = defineMessages({
 	launchHooks: { id: 'app.settings.tabs.launch-hooks', defaultMessage: 'Launch hooks' },
 	resources: { id: 'app.settings.tabs.resources', defaultMessage: 'Resources' },
 	accountRequired: {
-		id: 'settings.profile.sign-in-required.title',
-		defaultMessage: 'Modrinth account required',
+		id: 'settings.account-required.title',
+		defaultMessage: 'Sign in to Amberite',
 	},
 	profileSignIn: {
-		id: 'settings.profile.sign-in-required.description',
-		defaultMessage: 'Sign in with a Modrinth account to customize your public profile.',
+		id: 'settings.profile.signed-out',
+		defaultMessage: 'Sign in with your Minecraft account to have a profile friends can see.',
 	},
 	socialSignIn: {
-		id: 'settings.social.sign-in-required.description',
-		defaultMessage:
-			'You can control who can interact with you, and manage blocked users with a Modrinth Account',
+		id: 'settings.social.signed-out',
+		defaultMessage: 'Sign in to choose who can interact with you and to manage blocked people.',
+	},
+	accountTab: { id: 'app.settings.tabs.account', defaultMessage: 'Account' },
+	accountSignIn: {
+		id: 'settings.account.signed-out',
+		defaultMessage: 'Sign in with your Minecraft account to share instances and add friends.',
 	},
 	sharingSignIn: {
 		id: 'app.settings.sharing.sign-in-required.description',
@@ -276,6 +281,7 @@ const TABS: ReadonlyArray<TabDefinition> = [
 		label: commonSettingsMessages.featureFlags,
 		category: 'display',
 	},
+	{ value: 'account', icon: CircleUserIcon, label: messages.accountTab, category: 'account' },
 	{ value: 'profile', icon: UserIcon, label: commonSettingsMessages.profile, category: 'account' },
 	{
 		value: 'social',
@@ -525,6 +531,10 @@ export const SettingsModalNoDeps = Html.component({
 								}),
 						},
 					})
+				case 'account':
+					return forAccount(CircleUserIcon, intl.formatMessage(messages.accountSignIn), (id) =>
+						AccountTab(h, { key: `account-${id}`, props: { userId: id } }),
+					)
 				case 'profile':
 					return forAccount(CircleUserIcon, intl.formatMessage(messages.profileSignIn), (id) =>
 						ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),

@@ -25,6 +25,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { minecraftAuthErrors } from '../minecraft-sign-in-errors.ts'
+import { minecraftHead } from './MinecraftHead.ts'
 
 const messages = defineMessages({
 	notSignedIn: { id: 'minecraft-account.not-signed-in', defaultMessage: 'Not signed in' },
@@ -35,28 +36,27 @@ const messages = defineMessages({
 	signInToMinecraft: { id: 'minecraft-account.sign-in', defaultMessage: 'Sign in to Minecraft' },
 })
 
-/** A head render of a Minecraft account's skin. */
-const minecraftHead = (id: string) => `https://mc-heads.net/avatar/${id}/128`
-
 const asFailure = (error: { readonly message: string }) =>
 	new MinecraftSignInFailed({ reason: 'unknown', detail: error.message })
 
 /**
- * Signs in to Minecraft in its own window and plays as the new account. Closing the window is no
- * failure. The sidebar's card, the onboarding checklist and the failure modal each offer it.
+ * Signs in to Minecraft in its own window and plays as the new account, whose id it succeeds with.
+ * Closing the window is no failure and gives null. Someone signed out of Amberite is signed in to
+ * it too. The sidebar's card, the onboarding checklist and the failure modal each offer it.
  */
 export class SignInToMinecraft extends Command.Service<SignInToMinecraft>()(
 	'account/SignInToMinecraft',
-	{ error: MinecraftSignInFailed, mode: 'switch' },
+	{ success: Schema.NullOr(Schema.String), error: MinecraftSignInFailed, mode: 'switch' },
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
 			(desktop) => () =>
 				desktop.SignInToMinecraft().pipe(
-					Effect.flatMap(({ id }) => desktop.SetActiveMinecraftAccount({ id })),
+					Effect.tap(({ id }) => desktop.SetActiveMinecraftAccount({ id })),
+					Effect.map(({ id }) => id),
 					Effect.catchTags({
-						SignInCanceled: () => Effect.void,
+						SignInCanceled: () => Effect.succeed(null),
 						AccountNotFound: (error) => Effect.fail(asFailure(error)),
 						RpcClientError: (error) => Effect.fail(asFailure(error)),
 					}),
