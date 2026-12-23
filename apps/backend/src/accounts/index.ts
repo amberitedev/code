@@ -18,7 +18,6 @@ import {
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import zxcvbn from 'zxcvbn'
 
 import {
 	accountFor,
@@ -55,13 +54,6 @@ const invalid = (message: string) => new InvalidInput({ message })
 export const valid = <T>(schema: Schema.Codec<T>, value: unknown) =>
 	Effect.mapError(Schema.decodeUnknownEffect(schema)(value), (error) => invalid(error.message))
 
-const isPassword = Schema.is(Password)
-
-const requireStrongPassword = (password: string, username: string, email: string) =>
-	isPassword(password) && zxcvbn(password, [username, email]).score >= 3
-		? Effect.void
-		: Effect.fail(invalid('Specified password is too weak! Please improve its strength.'))
-
 const usernameTaken = () => new UsernameTaken({ message: 'Username is already taken on Modrinth.' })
 
 const emailOwner = (email: string) =>
@@ -74,7 +66,7 @@ const requireNewAccount = Effect.fn('accounts.requireNewAccount')(function* ({
 }: NewAccount) {
 	yield* valid(Username, username)
 	yield* valid(Email, email)
-	yield* requireStrongPassword(password, username, email)
+	yield* valid(Password, password)
 	if (yield* findUser(username)) return yield* usernameTaken()
 	if (yield* emailOwner(email)) return yield* Conflict.of('emailTakenSignIn')
 })
@@ -282,7 +274,7 @@ export const accountHandlers = {
 			return yield* invalid(
 				'You must have another authentication method added to remove password authentication!',
 			)
-		yield* requireStrongPassword(newPassword, user.username, user.email)
+		yield* valid(Password, newPassword)
 		if (flow) yield* consumeFlow(flow)
 		yield* run`UPDATE users SET password_hash = ${yield* hashPassword(newPassword)} WHERE id = ${user.id}`
 		yield* addNotification(user.id, { type: 'password_changed' })

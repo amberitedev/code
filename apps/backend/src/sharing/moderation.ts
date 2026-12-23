@@ -15,6 +15,7 @@ const requireModerator = Effect.gen(function* () {
 
 export const moderationHandlers = {
 	GetBlacklistStatus: Effect.fn('sharing.moderation.GetBlacklistStatus')(function* ({ userId }) {
+		if (userId !== (yield* CurrentAccount).id) yield* requireModerator
 		return {
 			blacklisted: !!(yield* first`SELECT 1 FROM sharing_blacklist WHERE user_id = ${userId}`),
 		}

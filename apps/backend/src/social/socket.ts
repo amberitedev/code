@@ -12,7 +12,7 @@ import * as Schema from 'effect/Schema'
 import { Headers as HttpHeaders } from 'effect/http'
 
 import { accountFor, tokenOf } from '../common/auth'
-import { all, Bindings, requestServices, type Services } from '../common/services'
+import { all, Bindings, requestServices, run, type Services } from '../common/services'
 import type { Env } from '../common/types'
 
 /** What each socket keeps through hibernation. */
@@ -25,22 +25,15 @@ const decodeMessage = Schema.decodeUnknownOption(
 	Schema.fromJsonString(Schema.toCodecJson(FriendsClientMessage)),
 )
 
-/** Storage key of the friends this account knows are online, kept while it is online itself. */
-const ONLINE_FRIENDS = 'online-friends'
-
 /**
  * One object per account keeps all its installations online through Worker hibernation. A socket
  * is trusted until its session's expiry, checked in memory; revoking a session early calls
- * `revalidateSessions`. Coming online asks every friend's object for its presence, and from then on
- * only the objects of friends who are online are woken by a status change.
+ * `revalidateSessions`. While it has a socket its account is in `online_accounts`, so a presence
+ * change calls only the objects of friends who are online.
  */
 export class FriendsHub extends DurableObject<Env> {
-	/** The friends known to be online, as stored under `ONLINE_FRIENDS`; loaded on first use. */
-	private known?: Set<string> | null
-
 	async fetch(request: Request): Promise<Response> {
 		const account = await this.run(accountFor(tokenOf(HttpHeaders.fromInput(request.headers))))
-		const wasOnline = this.online().length > 0
 		const pair = new WebSocketPair()
 		const connection: Connection = {
 			userId: account.id,
@@ -49,23 +42,15 @@ export class FriendsHub extends DurableObject<Env> {
 			presence: { userId: account.id, profileName: null, lastUpdate: iso(nowMillis()) },
 		}
 		pair[1].serializeAttachment(connection)
+		// Accepted before the account is listed online, so a friend who finds it there is heard.
 		this.ctx.acceptWebSocket(pair[1])
 		await this.scheduleExpiry()
+		await this.run(setOnline(account.id))
 		// The same call that tells each friend this account is online answers with their presence.
-		// Another installation of an account already online asks only the friends known online.
-		// Answers are merged, not assigned: a friend who connects while this call waits on D1 or
-		// another object is added by `notify` and has no socket yet to answer with.
-		if (!wasOnline) this.known = new Set()
-		const statuses = (
-			await this.broadcast(
-				account.id,
-				{ _tag: 'StatusUpdate', status: connection.presence },
-				!wasOnline,
-			)
-		).filter((status) => status !== null)
-		const known = new Set(await this.knownOnline())
-		for (const status of statuses) known.add(status.userId)
-		await this.remember(known, !wasOnline)
+		const statuses = await this.broadcast(account.id, {
+			_tag: 'StatusUpdate',
+			status: connection.presence,
+		})
 		pair[1].send(encodeMessage({ _tag: 'FriendStatuses', statuses }))
 		return new Response(null, { status: 101, webSocket: pair[0] })
 	}
@@ -76,36 +61,24 @@ export class FriendsHub extends DurableObject<Env> {
 		return socket ? attachment(socket).presence : null
 	}
 
-	/**
-	 * Sends each message to every online installation of this account, and keeps the friends
-	 * known online up to date from the presence messages among them.
-	 */
-	async notify(...messages: FriendsServerMessage[]): Promise<void> {
+	/** Sends each message to every online installation of this account. */
+	notify(...messages: FriendsServerMessage[]): void {
 		const sockets = this.online()
 		if (!sockets.length) return
 		const texts = messages.map((message) => encodeMessage(message))
 		for (const socket of sockets) for (const text of texts) socket.send(text)
-		const changes = messages.flatMap((message): [string, boolean][] => {
-			if (message._tag === 'StatusUpdate') return [[message.status.userId, true]]
-			if (message._tag === 'UserOffline') return [[message.id, false]]
-			if (message._tag === 'FriendRequestRejected') return [[message.from, false]]
-			return []
-		})
-		if (!changes.length) return
-		const current = await this.knownOnline()
-		// Unknown stays unknown, so the next broadcast asks every friend instead of a partial set.
-		if (!current) return
-		const known = new Set(current)
-		for (const [id, online] of changes)
-			if (online) known.add(id)
-			else known.delete(id)
-		await this.remember(known)
 	}
 
-	/** A friend's presence changed: passes it on and answers with this account's own. */
-	async friendPresence(message: FriendsServerMessage): Promise<UserStatus | null> {
-		await this.notify(message)
-		return this.status()
+	/**
+	 * A friend's presence changed: passes it on and answers with the presence of this account,
+	 * `userId`. One with no installation left is listed online only because its object lost its
+	 * sockets without a close event, as a deploy does, so it takes itself off.
+	 */
+	async friendPresence(userId: string, message: FriendsServerMessage): Promise<UserStatus | null> {
+		this.notify(message)
+		const status = this.status()
+		if (!status) await this.takeOffline(userId)
+		return status
 	}
 
 	async webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): Promise<void> {
@@ -193,49 +166,24 @@ export class FriendsHub extends DurableObject<Env> {
 	}
 
 	private async wentOffline(userId: string): Promise<void> {
-		await this.broadcast(userId, { _tag: 'UserOffline', id: userId })
-		// A reconnect during the broadcast already rebuilt the set.
+		await this.takeOffline(userId)
 		if (this.online().length) return
-		// Offline, it hears of no friend coming online, so what it knew goes stale.
-		this.known = null
-		await this.ctx.storage.delete(ONLINE_FRIENDS)
+		await this.broadcast(userId, { _tag: 'UserOffline', id: userId })
 	}
 
-	/**
-	 * Sends a presence message to the friends known online, or with `everyone` (or nothing known)
-	 * to every friend, and returns each one's own presence. Friendship is read from D1 each time,
-	 * so a stale entry never reaches someone who is no longer a friend.
-	 */
-	private async broadcast(
-		userId: string,
-		message: FriendsServerMessage,
-		everyone = false,
-	): Promise<(UserStatus | null)[]> {
-		const known = everyone ? null : await this.knownOnline()
-		if (known && !known.size) return []
-		const friends = await this.run(friendIds(userId))
-		return Promise.all(
-			(known ? friends.filter((id) => known.has(id)) : friends).map((id) =>
-				this.env.FRIENDS.getByName(id).friendPresence(message),
-			),
+	private async takeOffline(userId: string): Promise<void> {
+		await this.run(run`DELETE FROM online_accounts WHERE user_id = ${userId}`)
+		// An installation that connected meanwhile may have listed the account before the delete.
+		if (this.online().length) await this.run(setOnline(userId))
+	}
+
+	/** Sends a presence message to every friend online, and returns each one's own presence. */
+	private async broadcast(userId: string, message: FriendsServerMessage): Promise<UserStatus[]> {
+		const friends = await this.run(onlineFriends(userId))
+		const statuses = await Promise.all(
+			friends.map((id) => this.env.FRIENDS.getByName(id).friendPresence(id, message)),
 		)
-	}
-
-	private async knownOnline(): Promise<Set<string> | null> {
-		if (this.known === undefined) {
-			const stored = await this.ctx.storage.get<string[]>(ONLINE_FRIENDS)
-			this.known = stored ? new Set(stored) : null
-		}
-		return this.known
-	}
-
-	/** `force` writes even an unchanged set, for one so far held only in memory. */
-	private async remember(known: Set<string>, force = false): Promise<void> {
-		const before = await this.knownOnline()
-		if (!force && before && before.size === known.size && [...known].every((id) => before.has(id)))
-			return
-		this.known = known
-		await this.ctx.storage.put(ONLINE_FRIENDS, [...known])
+		return statuses.filter((status) => status !== null)
 	}
 
 	private async scheduleExpiry(): Promise<void> {
@@ -248,10 +196,13 @@ function attachment(socket: WebSocket): Connection {
 	return socket.deserializeAttachment() as Connection
 }
 
-const friendIds = (userId: string) =>
+const setOnline = (userId: string) =>
+	run`INSERT OR IGNORE INTO online_accounts (user_id) VALUES (${userId})`
+
+const onlineFriends = (userId: string) =>
 	all<{
 		id: string
-	}>`SELECT CASE WHEN user_id = ${userId} THEN friend_id ELSE user_id END AS id FROM friends WHERE accepted = 1 AND (user_id = ${userId} OR friend_id = ${userId})`.pipe(
+	}>`SELECT o.user_id AS id FROM friends f JOIN online_accounts o ON o.user_id = CASE WHEN f.user_id = ${userId} THEN f.friend_id ELSE f.user_id END WHERE f.accepted = 1 AND (f.user_id = ${userId} OR f.friend_id = ${userId})`.pipe(
 		Effect.map((rows) => rows.map((row) => row.id)),
 	)
 
@@ -265,18 +216,6 @@ export const notifyUser = (userId: string, ...messages: FriendsServerMessage[]) 
 	).pipe(
 		Effect.catchCause((cause) => Effect.logError('Live notification failed', Cause.squash(cause))),
 	)
-
-export const friendsStatuses = Effect.fn('social.socket.friendsStatuses')(function* (
-	userId: string,
-) {
-	const env = yield* Bindings
-	const statuses = yield* Effect.forEach(
-		yield* friendIds(userId),
-		(id) => Effect.promise(() => env.FRIENDS.getByName(id).status()),
-		{ concurrency: 'unbounded' },
-	)
-	return statuses.filter((status) => status !== null)
-})
 
 /** Hands the App's socket to its account's `FriendsHub`. */
 export const friendsSocket = Effect.fn('social.socket.friendsSocket')(function* (request: Request) {

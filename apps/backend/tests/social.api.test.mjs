@@ -125,8 +125,17 @@ NodeTest.test(
 					"INSERT INTO friends (user_id,friend_id,accepted,created) VALUES ('alice','bob',1,'2026-01-01')",
 				)
 				.run()
+			const online = async () =>
+				(
+					await backend.db.prepare('SELECT user_id FROM online_accounts ORDER BY user_id').all()
+				).results.map((row) => row.user_id)
+			// A deploy drops sockets without closing them, so Bob is still listed. Alice learns he is not
+			// online by asking, which also takes him off.
+			await backend.db.prepare("INSERT INTO online_accounts (user_id) VALUES ('bob')").run()
 			const alice = await connect(backend, 'alice')
-			await alice.next((message) => message._tag === 'FriendStatuses')
+			const alone = await alice.next((message) => message._tag === 'FriendStatuses')
+			NodeAssert.deepEqual(alone.statuses, [])
+			NodeAssert.deepEqual(await online(), ['alice'])
 			// Bob learns Alice is online from her answer; Alice learns of Bob from his message.
 			const bob = await connect(backend, 'bob')
 			const synced = await bob.next((message) => message._tag === 'FriendStatuses')
@@ -147,6 +156,7 @@ NodeTest.test(
 			await alice.next(playing('bob'))
 			bob.socket.close()
 			await alice.next((message) => message._tag === 'UserOffline' && message.id === 'bob')
+			NodeAssert.deepEqual(await online(), ['alice'])
 			alice.socket.close()
 		} finally {
 			await backend.dispose()

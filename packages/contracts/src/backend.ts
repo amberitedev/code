@@ -206,17 +206,10 @@ export class Unavailable extends Schema.TaggedError<Unavailable>()('Unavailable'
 
 /** Over a limit, such as a share's size or the account's storage. `limit` is in the unit of `reason`. */
 export class LimitReached extends Schema.TaggedError<LimitReached>()('LimitReached', {
-	reason: Schema.Literals(['files', 'shareGigabytes', 'storageGigabytes']),
+	reason: Schema.Literals(['shareGigabytes', 'storageGigabytes']),
 	limit: Count,
 	message: Schema.String,
 }) {
-	static files(limit: number) {
-		return new LimitReached({
-			reason: 'files',
-			limit,
-			message: `A shared instance can hold at most ${limit} files`,
-		})
-	}
 	static shareGigabytes(limit: number) {
 		return new LimitReached({
 			reason: 'shareGigabytes',
@@ -373,7 +366,7 @@ export const Email = Schema.String.check(
 	Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, { message: 'Invalid email address!' }),
 )
 
-/** A password of a length the backend takes. It also scores its strength. */
+/** A password of a length the backend takes. */
 export const Password = Schema.String.check(
 	Schema.isMinLength(8, { message: 'Password must be at least 8 characters' }),
 	Schema.isMaxLength(256, { message: 'Password must be at most 256 characters' }),
@@ -381,7 +374,7 @@ export const Password = Schema.String.check(
 
 export const NewAccount = Schema.Struct({
 	username: Schema.String.check(Schema.isBetweenLength(1, 39)),
-	/** Its length and strength are the backend's to check, which refuses a weak one. */
+	/** Its length is the backend's to check. */
 	password: Schema.String,
 	email: Schema.String.check(Schema.isBetweenLength(1, 254)),
 	accountConsent: Schema.optionalKey(Schema.Boolean),
@@ -899,7 +892,7 @@ export const SharedInstanceSummary = Schema.Struct({
 })
 export type SharedInstanceSummary = typeof SharedInstanceSummary.Type
 
-/** A version as the backend stores it. Past `MAX_VERSION_FILES` files a push is refused. */
+/** A version as the backend stores it. */
 export const VersionManifest = Schema.Struct({
 	content: VersionContent,
 	/** The hash of its sorted distinct object hashes, which names it on the stores. */
@@ -956,35 +949,33 @@ export const CreatedVersion = Schema.Struct({
 })
 export type CreatedVersion = typeof CreatedVersion.Type
 
-/** Files of one push request. */
-const PushFiles = Schema.Array(ExternalFile).check(Schema.isMaxLength(PUSH_BATCH_FILES))
-/** A push's requests before its last: enough for `MAX_VERSION_FILES` files. */
-const PushBatch = Schema.Int.check(
-	Schema.isBetween({ minimum: 0, maximum: Math.ceil(MAX_VERSION_FILES / PUSH_BATCH_FILES) - 1 }),
-)
+/** The batches of files a push of `MAX_VERSION_FILES` files takes. */
+const MAX_PUSH_BATCHES = Math.ceil(MAX_VERSION_FILES / PUSH_BATCH_FILES)
 
 /**
- * Files of a push too large for one request, sent before its last, numbered from 0. Sending a
- * batch again replaces it.
+ * Some of a push's files, sent before the push itself. Files are sorted by `object` across the
+ * whole push, and batches are sent in order, numbered from 0. Sending a batch again replaces it.
  */
 export const VersionFiles = Schema.Struct({
 	/** The version the files belong to. */
 	versionHash: Sha256,
-	batch: PushBatch,
-	files: PushFiles,
+	batch: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_PUSH_BATCHES - 1 })),
+	files: Schema.Array(ExternalFile).check(
+		Schema.isMinLength(1),
+		Schema.isMaxLength(PUSH_BATCH_FILES),
+	),
 })
 export type VersionFiles = typeof VersionFiles.Type
 
 /**
- * A push, or its last request. The files `batches` earlier `VersionFiles` carried come first,
- * then `files`; a push that fits sends them all here. One with the same files as a version still
- * uploading resumes it.
+ * A push, of the files its `batches` `VersionFiles` carried. One with the same files as a version
+ * still uploading resumes it.
  */
 export const NewInstanceVersion = Schema.Struct({
 	content: VersionContent,
 	versionHash: Sha256,
-	files: PushFiles,
-	batches: PushBatch,
+	/** None for a version without files. */
+	batches: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_PUSH_BATCHES })),
 	/** The owner's Core that runs a server of this share, which then holds its files. */
 	serverCore: Schema.optionalKey(Text(64)),
 })
@@ -1336,9 +1327,11 @@ export const AccountRpcs = RpcGroup.make(
 	}),
 	Rpc.make('RemoveIcon', { payload: ShareId, error: Schema.Union([NotFound, Forbidden]) }),
 	Rpc.make('GetShareStorage', { success: ShareStorage }),
+	/** The caller's own, or anyone's for a moderator. */
 	Rpc.make('GetBlacklistStatus', {
 		payload: { userId: Schema.String },
 		success: Schema.Struct({ blacklisted: Schema.Boolean }),
+		error: Forbidden,
 	}),
 	/** This and the next two are for moderators only. */
 	Rpc.make('BlacklistUsers', { payload: { userIds: IdList }, error: Forbidden }),
@@ -1377,8 +1370,6 @@ export const AccountRpcs = RpcGroup.make(
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
 	Rpc.make('ListFriends', { success: Schema.Array(UserFriend) }),
-	/** The friends who are online and what they are playing. */
-	Rpc.make('ListFriendStatuses', { success: Schema.Array(UserStatus) }),
 	/** Sends a request to the user with this id or username, or accepts theirs. */
 	Rpc.make('AddFriend', {
 		payload: { id: Schema.String },

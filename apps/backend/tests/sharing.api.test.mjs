@@ -57,6 +57,9 @@ function file(fileName, fileType, size, key = fileType === 'config') {
 	}
 }
 
+/** Files in the order a push sends them. */
+const sorted = (files) => files.toSorted((a, b) => (a.object < b.object ? -1 : 1))
+
 /** A version's hash: the hash of its distinct object hashes, sorted, as raw bytes. */
 function root(files) {
 	const objects = [...new Set(files.map((entry) => entry.object))].sort()
@@ -149,23 +152,34 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 				})
 			return { live, events, told }
 		}
-		/** A push that fits one request, with its files already encrypted and named. */
-		const newVersion = (files, overrides = {}) => ({
+		/** A push without files. */
+		const newVersion = (overrides = {}) => ({
 			content: { ...content, ...overrides },
-			versionHash: root(files),
-			files,
+			versionHash: EMPTY_ROOT,
 			batches: 0,
 		})
-		/** `create_version`: whole batches of the files first, then the rest. */
-		const push = async (id, external, user = 'mra_owner') => {
+		/** Sends a push's files, already encrypted and named, in batches, and answers how many. */
+		const sendFiles = async (id, external, user) => {
+			const files = sorted(external)
 			const versionHash = root(external)
 			let batch = 0
-			for (; (batch + 1) * PUSH_BATCH_FILES < external.length; batch++) {
-				const files = external.slice(batch * PUSH_BATCH_FILES, (batch + 1) * PUSH_BATCH_FILES)
-				await call('AddVersionFiles', { id, versionHash, batch, files }, user)
-			}
-			const files = external.slice(batch * PUSH_BATCH_FILES)
-			return call('CreateVersion', { id, ...newVersion(files), versionHash, batches: batch }, user)
+			for (; batch * PUSH_BATCH_FILES < files.length; batch++)
+				await call(
+					'AddVersionFiles',
+					{
+						id,
+						versionHash,
+						batch,
+						files: files.slice(batch * PUSH_BATCH_FILES, (batch + 1) * PUSH_BATCH_FILES),
+					},
+					user,
+				)
+			return { versionHash, batches: batch }
+		}
+		/** `create_version`: the files in batches, then the version of them. */
+		const push = async (id, external, { user = 'mra_owner', ...options } = {}) => {
+			const sent = await sendFiles(id, external, user)
+			return call('CreateVersion', { id, ...newVersion(), ...sent, ...options }, user)
 		}
 		/** What R2 keeps of each of `versions`: its manifest and its object list. */
 		const stored = (id, versions) =>
@@ -281,10 +295,10 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		NodeAssert.equal(store.claims.bytes, bytes([jar, config]))
 		NodeAssert.ok(store.claims.iat > 0)
 		NodeAssert.equal(store.claims.exp - store.claims.iat, 3600)
-		NodeAssert.deepEqual((await call('GetVersion', { id, version: 2 })).manifest.externalFiles, [
-			jar,
-			config,
-		])
+		NodeAssert.deepEqual(
+			(await call('GetVersion', { id, version: 2 })).manifest.externalFiles,
+			sorted([jar, config]),
+		)
 		NodeAssert.deepEqual(await manifests(id), stored(id, [1, 2]))
 		NodeAssert.deepEqual(
 			{
@@ -367,7 +381,7 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		NodeAssert.equal(shown.ready, true)
 		NodeAssert.deepEqual(
 			shown.manifest.externalFiles.map((entry) => entry.fileName),
-			[jar.fileName, config.fileName],
+			sorted([jar, config]).map((entry) => entry.fileName),
 		)
 		NodeAssert.ok(shown.manifest.externalFiles.every((entry) => entry.key === undefined))
 		NodeAssert.equal(shown.download, undefined)
@@ -402,31 +416,43 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 				Array.from({ length: 4097 }, (_, index) => file(`${index}.jar`, 'mod', 1)),
 			),
 		)
+		const mismatched = { id, versionHash: root([config]), batches: 1 }
+		await call('AddVersionFiles', { ...mismatched, batch: 0, files: [jar] })
 		await refused(
-			call('CreateVersion', { id, ...newVersion([jar]), versionHash: root([config]) }),
+			call('CreateVersion', { ...newVersion(), ...mismatched }),
 			'InvalidInput',
 			'the root must match the files',
 		)
+		await refused(
+			call('AddVersionFiles', { ...mismatched, batch: 0, files: sorted([jar, config]).reverse() }),
+			'InvalidInput',
+			'files come sorted by object',
+		)
 
-		// A push past one request's files sends whole batches first, and its last request joins
-		// them in order and clears them. One with a batch missing is refused.
+		// A large push's batches each add to the last, so one with a batch missing is refused, and
+		// the version clears them. A batch sent again replaces itself.
 		const big = await call('CreateSharedInstance', { name: 'Big' })
 		const many = Array.from({ length: PUSH_BATCH_FILES + 1 }, (_, index) =>
 			file(`${index}.jar`, 'mod', 1),
 		)
-		await refused(
-			call('CreateVersion', {
-				id: big.id,
-				...newVersion(many.slice(PUSH_BATCH_FILES)),
-				versionHash: root(many),
-				batches: 1,
-			}),
-			'InvalidInput',
-		)
-		const bigVersion = await push(big.id, many)
+		const last = {
+			id: big.id,
+			versionHash: root(many),
+			batch: 1,
+			files: sorted(many).slice(PUSH_BATCH_FILES),
+		}
+		await refused(call('AddVersionFiles', last), 'InvalidInput')
+		await sendFiles(big.id, many)
+		await call('AddVersionFiles', last)
+		const bigVersion = await call('CreateVersion', {
+			id: big.id,
+			...newVersion(),
+			versionHash: root(many),
+			batches: 2,
+		})
 		const bigManifest = (await call('GetVersion', { id: big.id, version: bigVersion.version }))
 			.manifest
-		NodeAssert.deepEqual(bigManifest.externalFiles, many)
+		NodeAssert.deepEqual(bigManifest.externalFiles, sorted(many))
 		NodeAssert.deepEqual(await manifests(big.id), stored(big.id, [bigVersion.version]))
 		await call('DeleteSharedInstance', { id: big.id })
 		await refused(push(id, [file('huge.jar', 'mod', GB)]), 'LimitReached')
@@ -594,11 +620,7 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		const served = await call('CreateSharedInstance', { name: 'Served' })
 		await call('InviteInstanceUsers', { id: served.id, userIds: ['friend'] })
 		const world = file('world.jar', 'mod', 1000)
-		const servedVersion = await call('CreateVersion', {
-			id: served.id,
-			...newVersion([world]),
-			serverCore: 'core',
-		})
+		const servedVersion = await push(served.id, [world], { serverCore: 'core' })
 		NodeAssert.equal(servedVersion.upload.core.id, 'core')
 		const placed = async () => ({
 			...(await db
@@ -864,7 +886,7 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		const packVersion = (overrides) =>
 			asCore('CreateServerShareVersion', {
 				id: serverShare.id,
-				...newVersion([], { removedFiles, ...overrides }),
+				...newVersion({ removedFiles, ...overrides }),
 			})
 		await refused(packVersion({}), 'InvalidInput')
 		const outside = { type: 'path', parent: 'config', filename: 'a.toml' }
@@ -962,7 +984,7 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 			{ type: 'path', parent: 'mods', filename: 'extra.jar.disabled' },
 		]
 		const withRemoved = (removedFiles, modpackId = 'PACKPACK') =>
-			call('CreateVersion', { id: pack.id, ...newVersion([], { modpackId, removedFiles }) })
+			call('CreateVersion', { id: pack.id, ...newVersion({ modpackId, removedFiles }) })
 		for (const [bad, modpack] of [
 			[[removed[0]], null],
 			[[{ type: 'path', parent: 'config', filename: 'a.jar' }]],
@@ -1021,6 +1043,11 @@ NodeTest.test('sharing API as the App and Cores use it, with files in the pool',
 		await db.prepare("UPDATE users SET role = 'moderator' WHERE id = 'stranger'").run()
 		const barred = { userIds: ['friend', 'open'] }
 		await call('BlacklistUsers', barred, 'mra_stranger')
+		// Whether an account is barred is for it and moderators to know.
+		const isBarred = (userId, user) => call('GetBlacklistStatus', { userId }, user)
+		NodeAssert.deepEqual(await isBarred('friend', 'mra_stranger'), { blacklisted: true })
+		NodeAssert.deepEqual(await isBarred('friend', 'mra_friend'), { blacklisted: true })
+		await refused(isBarred('friend', 'mra_owner'), 'Forbidden')
 		for (const user of ['mra_friend', 'mra_open'])
 			await refused(call('GetSharedInstance', { id: batch.id }, user), 'Forbidden', user)
 		await call('UnblacklistUsers', barred, 'mra_stranger')

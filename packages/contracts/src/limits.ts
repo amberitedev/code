@@ -28,7 +28,10 @@ export const MAX_COMPRESSION_RATIO = 100
  */
 export const DISK_MARGIN_BYTES = 268435456
 
-/** The most files one share version may hold. The backend enforces it. */
+/**
+ * The most files one share version may hold. The App checks it before it uploads anything; the
+ * backend takes no more batches than this many files fill.
+ */
 export const MAX_VERSION_FILES = 4096
 
 /**

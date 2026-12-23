@@ -12,8 +12,9 @@ import { MAX_VERSION_FILES, PUSH_BATCH_FILES } from '@amberite/contracts/limits'
 import { HeldVersion } from '@amberite/contracts/store'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
+import * as SchemaGetter from 'effect/SchemaGetter'
 import * as SchemaIssue from 'effect/SchemaIssue'
-import { RpcGroup, RpcMiddleware } from 'effect/rpc'
+import { RpcGroup } from 'effect/rpc'
 
 // Decoding thousands of files as structs costs a Worker more CPU than a Free-plan request may
 // spend. Calls that carry a version's files use schemas with the contract's Type and Encoded, and
@@ -29,17 +30,17 @@ const isCount = (value: unknown): value is number =>
 const SHA1 = /^[0-9a-f]{40}$/
 const SHA256 = /^[0-9a-f]{64}$/
 
-/** A list of up to `max` items, each read by `read`, which gives undefined for a wrong one. */
+/** A list of `min` to `max` items, each read by `read`, which gives undefined for a wrong one. */
 const checked = <S extends Schema.Top>(
 	read: (value: unknown) => S['Type'] | undefined,
 	expected: string,
-	max = Infinity,
+	{ min = 0, max }: { min?: number; max: number },
 ) =>
 	Schema.declareConstructor<ReadonlyArray<S['Type']>, ReadonlyArray<S['Encoded']>>()(
 		[],
 		() => (input, ast, options) => {
 			const wrong = () => Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
-			if (!Array.isArray(input) || input.length > max) return wrong()
+			if (!Array.isArray(input) || input.length < min || input.length > max) return wrong()
 			const items: S['Type'][] = []
 			for (const value of input) {
 				const item = read(value)
@@ -103,25 +104,46 @@ const heldVersion = (value: unknown): HeldVersion | undefined => {
 const PushedFiles = checked<typeof ExternalFile>(
 	pushedFile,
 	'files with names, types, sizes and hashes',
-	PUSH_BATCH_FILES,
+	{ min: 1, max: PUSH_BATCH_FILES },
 )
-
-const StoredVersion = Schema.Struct({
-	...InstanceVersion.fields,
-	manifest: Schema.Struct({
-		...VersionManifest.fields,
-		content: Schema.Struct({
-			...VersionContent.fields,
-			removedFiles: stored<typeof RemovedFile>(),
-		}),
-		externalFiles: stored<typeof ExternalFile>(),
-	}),
-})
 
 const StoredInvite = Schema.Struct({
 	...Invite.fields,
-	version: Schema.optionalKey(StoredVersion),
+	version: Schema.optionalKey(
+		Schema.Struct({
+			...InstanceVersion.fields,
+			manifest: Schema.Struct({
+				...VersionManifest.fields,
+				content: Schema.Struct({
+					...VersionContent.fields,
+					removedFiles: stored<typeof RemovedFile>(),
+				}),
+				externalFiles: stored<typeof ExternalFile>(),
+			}),
+		}),
+	),
 })
+
+/**
+ * A manifest as R2 stores it, in the JSON its call answers. `rpc.ts` streams it into the answer
+ * unread, where the answer's own JSON says `PLACE`.
+ */
+export class StoredManifest {
+	static readonly PLACE = '<stored manifest>'
+	constructor(readonly object: R2ObjectBody) {}
+}
+
+const StreamedVersion = Schema.Struct({
+	...InstanceVersion.fields,
+	manifest: Schema.instanceOf(StoredManifest, {
+		toCodecJson: () =>
+			Schema.link<StoredManifest>()(Schema.String, {
+				encode: SchemaGetter.transform(() => StoredManifest.PLACE),
+				decode: SchemaGetter.forbidden(() => 'A stored manifest is only ever sent'),
+			}),
+	}),
+})
+export type StreamedVersion = typeof StreamedVersion.Type
 
 type Rpcs = RpcGroup.Rpcs<typeof BackendRpcs>
 
@@ -135,19 +157,18 @@ const Push = Schema.Struct({
 	...push.payloadSchema.fields,
 	content: Schema.Struct({
 		...VersionContent.fields,
-		removedFiles: checked<typeof RemovedFile>(
-			removedFile,
-			'removed versions and paths',
-			MAX_VERSION_FILES,
-		),
+		removedFiles: checked<typeof RemovedFile>(removedFile, 'removed versions and paths', {
+			max: MAX_VERSION_FILES,
+		}),
 	}),
-	files: PushedFiles,
 })
 const addFiles = contract('AddVersionFiles')
 const AddFiles = Schema.Struct({ ...addFiles.payloadSchema.fields, files: PushedFiles })
 const Storage = Schema.Struct({
 	...StorageReport.fields,
-	versions: checked<typeof HeldVersion>(heldVersion, 'versions with a hash and a size', 10_000),
+	versions: checked<typeof HeldVersion>(heldVersion, 'versions with a hash and a size', {
+		max: 10_000,
+	}),
 })
 
 /** Fails to compile unless `A` and `B` have the same Type and the same Encoded. */
@@ -161,13 +182,9 @@ const sameWire: [
 	Same<typeof Push, typeof push.payloadSchema>,
 	Same<typeof AddFiles, typeof addFiles.payloadSchema>,
 	Same<typeof Storage, typeof StorageReport>,
-	Same<typeof StoredVersion, typeof InstanceVersion>,
 	Same<typeof StoredInvite, typeof Invite>,
-] = [true, true, true, true, true]
+] = [true, true, true, true]
 void sameWire
-
-/** Answers a defect as one with a generic message and reports it, so no internals leak. */
-export class Reported extends RpcMiddleware.Service<Reported>()('Reported') {}
 
 /** Every call the backend answers, as the contract declares it. */
 export const Served = BackendRpcs.omit(
@@ -181,21 +198,18 @@ export const Served = BackendRpcs.omit(
 	'GetLatestShareVersion',
 	'GetShareVersion',
 	'GetInvite',
+).add(
+	addFiles.setPayload(AddFiles),
+	push.setPayload(Push),
+	contract('AddServerShareVersionFiles').setPayload(AddFiles),
+	contract('CreateServerShareVersion').setPayload(Push),
+	contract('ReportStorage').setPayload(Storage),
+	contract('GetLatestVersion').setSuccess(StreamedVersion),
+	contract('GetVersion').setSuccess(StreamedVersion),
+	contract('GetLatestShareVersion').setSuccess(StreamedVersion),
+	contract('GetShareVersion').setSuccess(StreamedVersion),
+	contract('GetInvite').setSuccess(StoredInvite),
 )
-	.add(
-		addFiles.setPayload(AddFiles),
-		push.setPayload(Push),
-		contract('AddServerShareVersionFiles').setPayload(AddFiles),
-		contract('CreateServerShareVersion').setPayload(Push),
-		contract('ReportStorage').setPayload(Storage),
-		contract('GetLatestVersion').setSuccess(StoredVersion),
-		contract('GetVersion').setSuccess(StoredVersion),
-		contract('GetLatestShareVersion').setSuccess(StoredVersion),
-		contract('GetShareVersion').setSuccess(StoredVersion),
-		contract('GetInvite').setSuccess(StoredInvite),
-	)
-	// Added last, so it wraps the credential checks too.
-	.middleware(Reported)
 
 /** The handlers a domain answers: its share of {@link Served}, typed by each call. */
 export type Handlers = Partial<RpcGroup.HandlersFrom<RpcGroup.Rpcs<typeof Served>>>
