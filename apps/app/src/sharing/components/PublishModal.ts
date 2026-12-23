@@ -1,14 +1,19 @@
+import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
+import type { Where } from '@amberite/client-runtime/instances'
 import { AccountShareStorage, PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import type { SharedInstancePublishPreview } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { SplitButton } from '@amberite/ui/components/base/buttons/SplitButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
+import CircleAlertIcon from '@modrinth/assets/icons/circle-alert.svg?view'
+import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
@@ -19,6 +24,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { OpenedSettings, Settings } from '../../shell/open-settings.ts'
+import { causeMessage } from '../../causeMessage.ts'
 import { isChecked, pushStorage } from '../push-storage.ts'
 import { DiffList } from './DiffList.ts'
 
@@ -32,6 +38,32 @@ const messages = defineMessages({
 	blocked: { id: 'sharing.publish.blocked', defaultMessage: 'A share cannot carry this file' },
 	loading: { id: 'sharing.publish.loading', defaultMessage: 'Comparing with the shared version…' },
 	push: { id: 'sharing.publish.push', defaultMessage: 'Push update' },
+	pushAndRestart: {
+		id: 'instance.shared-instance.publish-review.push-and-restart-button',
+		defaultMessage: 'Push and restart',
+	},
+	pushOnly: {
+		id: 'instance.shared-instance.publish-review.push-only-button',
+		defaultMessage: 'Push update only',
+	},
+	pushAndPlay: { id: 'servers.play.push-and-play', defaultMessage: 'Push update and play' },
+	pushRestartAndPlay: {
+		id: 'servers.play.push-restart-and-play',
+		defaultMessage: 'Push, restart and play',
+	},
+	playDescription: {
+		id: 'servers.play.share-changes-play-body',
+		defaultMessage:
+			'Starting the server will push these changes to all invited players. They will be asked to update their instance the next time they play.',
+	},
+	needsRestart: {
+		id: 'instance.shared-instance.publish-review.restart-warning',
+		defaultMessage: 'These changes require a server restart to take effect.',
+	},
+	moreOptions: {
+		id: 'instance.shared-instance.publish-review.more-options',
+		defaultMessage: 'More push options',
+	},
 	cancel: { id: 'sharing.publish.cancel', defaultMessage: 'Cancel' },
 	thisPush: { id: 'sharing.publish.storage.push', defaultMessage: 'This push' },
 	yourStorage: { id: 'sharing.publish.storage.account', defaultMessage: 'Your storage' },
@@ -56,7 +88,8 @@ const messages = defineMessages({
 })
 
 const Message = UiSchema.TaggedEnum({
-	ClickedPush: {},
+	ClickedPush: { restart: Schema.Boolean },
+	ToggledOptions: { open: Schema.Boolean },
 	ToggledFile: { path: Schema.String },
 	Hid: {},
 	Pushed: { sharedInstanceId: Schema.String },
@@ -77,7 +110,10 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 		serverCoreId: Schema.NullOr(Schema.String),
 	},
 	success: Message,
-	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId }), AccountShareStorage],
+	invalidates: ({ instanceId }) => [
+		PublishPreview.entry({ where: { _tag: 'Local' }, instanceId }),
+		AccountShareStorage,
+	],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -95,6 +131,36 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 										error._tag === 'PublishFailed' &&
 										(error.kind === 'tooLarge' || error.kind === 'limitReached'),
 								}),
+						}),
+					),
+		),
+	)
+}
+
+/** Pushes a new version of a server's own share, which its Core holds. */
+export class PublishServer extends Command.Service<PublishServer>()('sharing/PublishServer', {
+	args: {
+		coreId: Schema.String,
+		serverId: Schema.String,
+		filePaths: Schema.Array(Schema.String),
+		removedPaths: Schema.Array(Schema.String),
+		restart: Schema.Boolean,
+	},
+	success: Message,
+	invalidates: () => [PublishPreview, AccountShareStorage],
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, ...push }) =>
+					Effect.scoped(
+						Effect.flatMap(cores.client(coreId), (core) => core.ShareServer(push)),
+					).pipe(
+						Effect.matchCause({
+							onSuccess: ({ sharedInstanceId }) => Message.Pushed({ sharedInstanceId }),
+							onFailure: (cause) =>
+								Message.FailedPush({ reason: causeMessage(cause), limit: false }),
 						}),
 					),
 		),
@@ -200,28 +266,48 @@ const storageMeters = (
 	)
 }
 
+const whereOf = (server: { readonly coreId: string } | undefined): Where =>
+	server === undefined ? { _tag: 'Local' } : { _tag: 'Core', coreId: server.coreId, name: '' }
+
 /**
  * What a push would change for the share's members, and which of the instance's own files go with
  * it. `serverCoreId` is the Core of a linked server the push comes from, which keeps the share's
- * home copy. The parent draws it while it is wanted and drops it on `Closed`.
+ * home copy. With `server`, it pushes that server's own share instead, and `instanceId` is the
+ * server's. The parent draws it while it is wanted and drops it on `Closed`.
  */
 export const PublishModalNoDeps = Html.component({
 	name: 'PublishModal',
-	props: Schema.Struct({ instanceId: Schema.String, serverCoreId: Schema.NullOr(Schema.String) }),
+	props: Schema.Struct({
+		instanceId: Schema.String,
+		serverCoreId: Schema.NullOr(Schema.String),
+		server: Schema.optional(
+			Schema.Struct({
+				coreId: Schema.String,
+				/** It runs, so what changed needs a restart to take effect. */
+				running: Schema.Boolean,
+				/** The server is played once the push went through. */
+				thenPlay: Schema.Boolean,
+			}),
+		),
+	}),
 	model: Schema.Struct({
 		toggled: Schema.Array(Schema.String),
 		closing: Schema.Boolean,
+		optionsOpen: Schema.Boolean,
 		error: Schema.NullOr(Schema.Struct({ reason: Schema.String, limit: Schema.Boolean })),
 	}),
 	message: Message,
 	events: PublishModalEvents,
 	reads: { intl: I18n },
 	queries: {
-		preview: { query: PublishPreview, args: ({ props }) => ({ instanceId: props.instanceId }) },
+		preview: {
+			query: PublishPreview,
+			args: ({ props }) => ({ where: whereOf(props.server), instanceId: props.instanceId }),
+		},
 		storage: { query: AccountShareStorage, args: () => ({}) },
 	},
 }).make({
-	init: () => ({ toggled: [], closing: false, error: null }),
+	init: () => ({ toggled: [], closing: false, optionsOpen: false, error: null }),
 	update: {
 		ToggledFile: ($, { path }) =>
 			$.evolve({
@@ -230,22 +316,26 @@ export const PublishModalNoDeps = Html.component({
 					? $.model.toggled.filter((each) => each !== path)
 					: [...$.model.toggled, path],
 			}),
-		ClickedPush: ($) => {
+		ToggledOptions: ($, { open }) => $.evolve({ optionsOpen: open }),
+		ClickedPush: ($, { restart }) => {
 			const preview = $.queries.preview
 			if (!AsyncResult.isSuccess(preview) || preview.value === null) return $.model
 			const files = preview.value.files.filter((file) => !file.blocked)
-			return $.evolve({ error: null }).run(
-				PublishShare.make({
-					instanceId: $.props.instanceId,
-					serverCoreId: $.props.serverCoreId,
-					filePaths: files
-						.filter((file) => !file.shared && isChecked(file, $.model.toggled))
-						.map((file) => file.path),
-					removedPaths: files
-						.filter((file) => file.shared && !isChecked(file, $.model.toggled))
-						.map((file) => file.path),
-				}),
-			)
+			const { instanceId, serverCoreId, server } = $.props
+			const paths = {
+				filePaths: files
+					.filter((file) => !file.shared && isChecked(file, $.model.toggled))
+					.map((file) => file.path),
+				removedPaths: files
+					.filter((file) => file.shared && !isChecked(file, $.model.toggled))
+					.map((file) => file.path),
+			}
+			const next = $.evolve({ error: null, optionsOpen: false })
+			return server === undefined
+				? next.run(PublishShare.make({ instanceId, serverCoreId, ...paths }))
+				: next.run(
+						PublishServer.make({ coreId: server.coreId, serverId: instanceId, restart, ...paths }),
+					)
 		},
 		Hid: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: null })),
 		Pushed: ($, { sharedInstanceId }) =>
@@ -259,14 +349,18 @@ export const PublishModalNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const pushing = h.isRunning(PublishShare)
+		const pushing = h.isRunning(PublishShare) || h.isRunning(PublishServer)
+		const { server } = h.props
 		const body = AsyncResult.match(h.queries.preview, {
 			onInitial: () => h.p.class('m-0 text-secondary').children(t(messages.loading)),
 			onFailure: ({ cause }) =>
 				h.p.attr('role', 'alert').class('m-0 text-red').children(Cause.pretty(cause)),
-			onSuccess: ({ value }) =>
-				h.div.class('flex flex-col gap-4').children(
-					h.p.class('m-0 text-secondary').children(t(messages.description)),
+			onSuccess: ({ value }) => {
+				const needsRestart = server?.running === true && (value?.diffs.length ?? 0) > 0
+				return h.div.class('flex flex-col gap-4').children(
+					h.p
+						.class('m-0 text-secondary')
+						.children(t(server?.thenPlay ? messages.playDescription : messages.description)),
 					DiffList(h, { diffs: value?.diffs ?? [], intl: h.reads.intl }),
 					value !== null &&
 						value.files.length > 0 &&
@@ -303,18 +397,55 @@ export const PublishModalNoDeps = Html.component({
 						})
 							.class('shadow-none')
 							.attr('role', 'alert'),
+					needsRestart &&
+						h.div
+							.class('flex flex-row items-start gap-2 text-primary')
+							.children(
+								CircleAlertIcon(h).class('size-6 shrink-0 text-orange').attr('aria-hidden', 'true'),
+								h.span.class('leading-6').children(t(messages.needsRestart)),
+							),
 					h.div.class('flex justify-end gap-2').children(
 						Button(h, {}).on('click', Message.Hid()).children(t(messages.cancel)),
-						Button(h, {
-							type: 'colored',
-							color: 'brand',
-							loading: pushing,
-							disabled: value !== null && unchanged(value, model.toggled),
-						})
-							.on('click', Message.ClickedPush())
-							.children(UploadIcon(h), t(messages.push)),
+						needsRestart
+							? SplitButton(h, {
+									key: 'push',
+									type: 'colored',
+									color: 'orange',
+									disabled: pushing,
+									menuLabel: t(messages.moreOptions),
+									open: model.optionsOpen,
+									onOpenChange: (open) => Message.ToggledOptions({ open }),
+									options: [
+										{
+											id: 'push-only',
+											label: t(messages.pushOnly),
+											icon: UploadIcon,
+											onPick: Message.ClickedPush({ restart: false }),
+										},
+									],
+									primary: Button(h, { type: 'colored', color: 'orange', loading: pushing })
+										.on('click', Message.ClickedPush({ restart: true }))
+										.children(
+											RotateCounterClockwiseIcon(h),
+											t(server?.thenPlay ? messages.pushRestartAndPlay : messages.pushAndRestart),
+										),
+								})
+							: Button(h, {
+									type: 'colored',
+									color: 'brand',
+									loading: pushing,
+									// A server's share takes a push with nothing changed, as its players' first version.
+									disabled:
+										server === undefined && value !== null && unchanged(value, model.toggled),
+								})
+									.on('click', Message.ClickedPush({ restart: false }))
+									.children(
+										UploadIcon(h),
+										t(server?.thenPlay ? messages.pushAndPlay : messages.push),
+									),
 					),
-				),
+				)
+			},
 		})
 		return NewModal(h, {
 			props: {
@@ -331,6 +462,11 @@ export const PublishModalNoDeps = Html.component({
 
 export const PublishModal = PublishModalNoDeps.pipe(
 	Component.provide(
-		Layer.mergeAll(PublishPreview.layer, AccountShareStorage.layer, PublishShare.layer),
+		Layer.mergeAll(
+			PublishPreview.layer,
+			AccountShareStorage.layer,
+			PublishShare.layer,
+			PublishServer.layer,
+		),
 	),
 )

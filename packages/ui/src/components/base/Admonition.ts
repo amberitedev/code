@@ -120,6 +120,8 @@ const AdmonitionTimestamp = Html.component({
 })
 
 export interface AdmonitionOptions<M, R> {
+	/** Needed when one component draws several admonitions with a timestamp. */
+	readonly key?: string | undefined
 	readonly type?: AdmonitionType
 	readonly header?: string
 	readonly body?: string
@@ -151,6 +153,7 @@ export interface AdmonitionOptions<M, R> {
 export const Admonition = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		type = 'info',
 		header = '',
 		body = '',
@@ -219,7 +222,10 @@ export const Admonition = <M, R = never>(
 									.children(
 										headerContent ?? header,
 										normalizedTimestamp &&
-											AdmonitionTimestamp(h, { props: { timestamp: normalizedTimestamp } }),
+											AdmonitionTimestamp(h, {
+												...(key === undefined ? {} : { key: `timestamp-${key}` }),
+												props: { timestamp: normalizedTimestamp },
+											}),
 									),
 							(children !== undefined || body) &&
 								h.div

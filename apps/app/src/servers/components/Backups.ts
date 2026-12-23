@@ -1,4 +1,4 @@
-import type { ActiveOperation, Backup, BackupOperation } from '@amberite/contracts/core'
+import type { Backup } from '@amberite/contracts/core'
 import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
 import { dangerous, ServerBackups } from '@amberite/client-runtime/servers'
@@ -43,6 +43,7 @@ import { Html } from 'effect/ui/html'
 
 import { DownloadFromCore, Transfer } from '../files.ts'
 import { answer } from '../servers.ts'
+import { BackupStep, StepServerBackup } from '../stepBackup.ts'
 import { BackupSlots } from './BackupSlots.ts'
 
 /** The question that is open. `backupIds` stays while it closes, so its text does not change. */
@@ -68,7 +69,7 @@ const Message = UiSchema.TaggedEnum({
 	SubmittedRename: { fallback: Schema.String },
 	ConfirmedRestore: {},
 	ConfirmedDelete: {},
-	ClickedStep: { step: Schema.suspend(() => Step) },
+	ClickedStep: { step: BackupStep },
 	ClickedDownload: { backupId: Schema.String, name: Schema.String },
 	Downloaded: { transfer: Transfer },
 	Succeeded: {},
@@ -159,56 +160,6 @@ export class DeleteServerBackups extends Command.Service<DeleteServerBackups>()(
 		}),
 	)
 }
-
-/** Retry a failed backup, dismiss an operation that failed, or drop a queued one. */
-const Step = Schema.Union([
-	Schema.TaggedStruct('Retry', { backupId: Schema.String }),
-	Schema.TaggedStruct('Dismiss', { operationId: Schema.Int }),
-	Schema.TaggedStruct('Cancel', { operationId: Schema.Int }),
-])
-
-export class StepServerBackup extends Command.Service<StepServerBackup>()('servers/StepBackup', {
-	args: { ...target, step: Step },
-	success: Message,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId, serverId, step }) =>
-					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) =>
-							step._tag === 'Retry'
-								? core.RetryBackup({ serverId, backupId: step.backupId })
-								: step._tag === 'Dismiss'
-									? core.AckOperation({ serverId, operationId: step.operationId })
-									: core.CancelOperation({ serverId, operationId: step.operationId }),
-						),
-					).pipe(
-						match(
-							step._tag === 'Retry'
-								? 'Could not retry the backup'
-								: step._tag === 'Cancel'
-									? 'Could not cancel'
-									: 'Could not dismiss that',
-						),
-					),
-		),
-	)
-}
-
-const doing = (type: ActiveOperation['operationType']) =>
-	type === 'create' ? 'Backing up' : 'Restoring'
-
-/** What failed and nobody dismissed yet, newest first. */
-const failures = (backups: ReadonlyArray<Backup>) =>
-	backups.flatMap((backup) =>
-		backup.history
-			.filter(
-				(operation: BackupOperation) => operation.shouldPrompt && operation.state === 'failed',
-			)
-			.map((operation) => ({ backup, operation })),
-	)
 
 const size = (bytes: number | null) =>
 	bytes === null ? '' : `${(bytes / 1024 ** 2).toFixed(bytes < 1024 ** 3 ? 0 : 1)} MB`
@@ -671,7 +622,6 @@ export const Backups = Html.component({
 						}),
 					onSuccess: ({ value }) => {
 						const { intl } = h.reads
-						const names = new Map(value.backups.map((backup) => [backup.id, backup.name]))
 						const kept = value.backups.filter(
 							({ status }) => status === 'done' || status === 'error',
 						)
@@ -697,45 +647,6 @@ export const Backups = Html.component({
 									: `All ${value.options.splitManual} manual backup slots are in use`
 								: undefined
 						return h.div.class('flex flex-col gap-6').children(
-							h.div.class('backup-operations flex flex-col gap-4 empty:hidden').children(
-								value.activeOperations.map((operation) =>
-									Admonition(h, {
-										type: 'info',
-										header: `${doing(operation.operationType)} ${names.get(operation.backupId) ?? 'a backup'}`,
-										body:
-											operation.startedAt === null
-												? 'Queued'
-												: `${Math.round((operation.progress ?? 0) * 100)}%`,
-										progress: operation.progress ?? undefined,
-										...(operation.startedAt === null && {
-											actions: [
-												Button(h, {})
-													.on(
-														'click',
-														Message.ClickedStep({
-															step: { _tag: 'Cancel', operationId: operation.operationId },
-														}),
-													)
-													.children('Cancel'),
-											],
-										}),
-									}).key(`operation-${operation.operationId}`),
-								),
-								failures(value.backups).map(({ backup, operation }) =>
-									Admonition(h, {
-										type: 'critical',
-										header:
-											operation.operationType === 'create'
-												? `Backing up ${backup.name} failed`
-												: `Restoring ${backup.name} failed`,
-										body: operation.error ?? '',
-										dismissible: true,
-										onDismiss: Message.ClickedStep({
-											step: { _tag: 'Dismiss', operationId: operation.operationId },
-										}),
-									}).key(`failed-${operation.operationId}`),
-								),
-							),
 							BackupSlots(h, value),
 							h.section.class('flex flex-col gap-4').children(
 								h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Backup history'),
