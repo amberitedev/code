@@ -36,8 +36,8 @@ milestones: the **alpha** is the first build other people install, and it goes t
 - **Whitelist.** New servers have it on. Sharing a server adds the friend's Minecraft accounts,
   and unsharing removes them.
 - **Cores.** A Core runs on a machine you own, a home server first. One command installs it
-  there. On your own PC the App sets it up with no terminal. A Core signs in with a code approved
-  in the App.
+  there. On your own PC the App hosts by itself, with no Core to install. A Core signs in with a
+  code approved in the App.
 - **Joining.** Friends join a server with no port forwarded. The two computers connect directly,
   and the backend only introduces them. Two strict routers cannot connect, and the App says so.
 - **Website.** Static: landing page, downloads, links that open the App, terms and privacy.
@@ -68,8 +68,8 @@ Each group is about one chat.
 **Hosting on your own machine**
 
 - The Core's first release, with an install command for Windows as well as Linux.
-- "Set up a Core on this PC" in the App: download, install and pair, with nothing to type. This
-  is the feature that has to feel effortless.
+- "Set up hosting" in the App: hosting is built in and off until then, with nothing to type and no
+  second program. This is the feature that has to feel effortless.
 - A server behind a router that blocks ports gets a plain explanation and the fix.
 
 **Production**
@@ -113,7 +113,7 @@ Each group is about one chat.
 
 - **Now, side by side:** the whitelist, the two-servers fix, the Core's first release, the App's release
   pipeline.
-- **After the Core's first release:** setting up a Core from the App.
+- **After the Core's first release:** hosting built into the App.
 - **After the domain and the card:** deploying the backend, the website.
 - **Last before the alpha:** the freeze, the full pass, friends.
 - **Between the alpha and the release:** playing without port forwarding, identity, translations.
