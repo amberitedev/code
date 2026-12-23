@@ -8,6 +8,7 @@ import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import LoaderCircleIcon from '@modrinth/assets/icons/loader-circle.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -243,21 +244,24 @@ export const ContentStorage = Html.component({
 						h.p.class('m-0 text-secondary').children(t(messages.description)),
 					),
 					value === null
-						? h.div.class('h-3.5 rounded-full bg-surface-5').attr('aria-hidden', 'true')
+						? h.div
+								.class('h-3.5 overflow-hidden rounded-full bg-surface-4')
+								.attr('aria-hidden', 'true')
+								.children(h.div.class('h-full rounded-full bg-[var(--color-base)] opacity-50'))
 						: SegmentedBar(h, { segments, legend: true }),
 					h.div.class('flex flex-wrap items-center gap-2').children(
 						Tooltip(h, {
 							key: 'clear',
 							text: t(messages.clearDescription),
 							trigger: Button(h, {
-								type: 'colored-text',
+								type: 'colored',
 								color: 'red',
 								nativeType: 'button',
 								disabled: model.clearing || value === null || value.unusedCacheBytes === 0,
 							})
 								.on('click', Message.ClickedClear())
 								.children(
-									TrashIcon(h).attr('aria-hidden', 'true'),
+									(model.clearing ? LoaderCircleIcon(h) : TrashIcon(h)).attr('aria-hidden', 'true'),
 									t(model.clearing ? messages.clearing : messages.clear),
 								),
 						}),
@@ -268,7 +272,7 @@ export const ContentStorage = Html.component({
 						.children(
 							model.cleared !== null &&
 								h.p
-									.class('m-0 text-sm text-brand')
+									.class('m-0 text-sm text-green')
 									.children(
 										model.cleared > 0
 											? t(messages.cleared, { size: formatBytes(model.cleared, 1) })
