@@ -99,10 +99,6 @@ const messages = defineMessages({
 	window: { id: 'app.settings.tabs.window', defaultMessage: 'Window' },
 	launchHooks: { id: 'app.settings.tabs.launch-hooks', defaultMessage: 'Launch hooks' },
 	resources: { id: 'app.settings.tabs.resources', defaultMessage: 'Resources' },
-	accountRequired: {
-		id: 'settings.profile.sign-in-required.title',
-		defaultMessage: 'Modrinth account required',
-	},
 	profileSignIn: {
 		id: 'settings.profile.sign-in-required.description',
 		defaultMessage: 'Sign in with a Modrinth account to customize your public profile.',
@@ -404,7 +400,7 @@ export const SettingsModalNoDeps = Html.component({
 				userId === null
 					? AccountRequired(h, {
 							key: `signed-out-${selected}`,
-							props: { icon, heading: intl.formatMessage(messages.accountRequired), description },
+							props: { icon, description },
 						})
 					: tab(userId)
 			const system: SystemContext = {

@@ -2,6 +2,7 @@ import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import LinkIcon from '@modrinth/assets/icons/link.svg?view'
+import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import * as Layer from 'effect/Layer'
@@ -15,6 +16,7 @@ import { AddCore } from '../servers/components/AddCore.ts'
 import { NewServer } from '../servers/components/NewServer.ts'
 import { ServerGrid } from '../servers/components/ServerGrid.ts'
 import { RetryCores } from '../servers/retryCores.ts'
+import { AccountRequired } from '../settings/AccountRequired.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 
 const Open = Schema.Literals(['none', 'addCore', 'newServer'])
@@ -83,10 +85,12 @@ export const ServersPage = Html.component({
 						onSuccess: ({ value }) =>
 							value === null
 								? h.div.class(centered).children(
-										EmptyState(h, {
-											type: 'empty',
-											heading: 'Sign in to see your servers',
-											description: 'Your servers live on the Cores paired to your account.',
+										AccountRequired(h, {
+											key: 'signed-out',
+											props: {
+												icon: ServerStackIcon,
+												description: 'Sign in to host servers on a Core you control',
+											},
 										}),
 									)
 								: value.length === 0
