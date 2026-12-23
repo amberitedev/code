@@ -27,6 +27,7 @@ rsfx::import!({
     AccountRpcs,
     Accounts,
     MinecraftAccount,
+    MinecraftSignIn,
     MinecraftSignInFailed,
     MinecraftSignInFailure,
     MinecraftUnreachable,
@@ -113,10 +114,7 @@ pub fn handlers(
                                 error => sign_in_failed(&error),
                             })?;
                     focus_main_window(&host.app).await;
-                    Ok(account_rpcs::SignInSuccess {
-                        minecraft_id: account.offline_profile.id,
-                        created,
-                    })
+                    Ok(minecraft_sign_in(&desktop, &account, created).await)
                 }
             }
         })
@@ -210,20 +208,21 @@ pub fn handlers(
                     let desktop = host.ready().await.map_err(never)?;
                     let account =
                         microsoft_sign_in(&desktop, &host.app).await?;
-                    // They can already play, so this half may fail alone.
-                    if desktop.sessions.backend().is_none()
-                        && let Err(error) = amberite::sign_in(
+                    let created = desktop.sessions.backend().is_none()
+                        && amberite::sign_in(
                             &desktop,
                             &host.presence,
                             &account,
                         )
                         .await
-                    {
-                        tracing::warn!(
-                            "Could not sign in to Amberite: {error}"
-                        );
-                    }
-                    Ok(minecraft_account(account.account_summary().await))
+                        // They can already play, so this half may fail alone.
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(
+                                "Could not sign in to Amberite: {error}"
+                            );
+                            false
+                        });
+                    Ok(minecraft_sign_in(&desktop, &account, created).await)
                 }
             }
         })
@@ -321,6 +320,21 @@ fn minecraft_account(
         id: summary.profile.id,
         name: summary.profile.name,
         active: summary.active,
+    }
+}
+
+/// A finished sign-in with `account`, which `created` an Amberite account.
+async fn minecraft_sign_in(
+    desktop: &Desktop,
+    account: &Credentials,
+    created: bool,
+) -> MinecraftSignIn {
+    MinecraftSignIn {
+        minecraft_id: account.offline_profile.id,
+        ask_about_others: created
+            && minecraft_auth::users(desktop)
+                .await
+                .is_ok_and(|accounts| accounts.len() > 1),
     }
 }
 

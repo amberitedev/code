@@ -213,7 +213,7 @@ Fixture users have no real Minecraft account, so the runner also serves a stand-
 endpoints that sign-in reads ([`scripts/dev/mojang.ts`](../../scripts/dev/mojang.ts)). Debug builds
 of the App ask it, and not Mojang, about a launcher account whose token starts with `dev:`. It signs
 with a key in `.data/backend/mojang-key.pem`, which the Worker trusts beside Mojang's through
-`TEST_MOJANG_KEY`. Never set that variable on a deployed Worker: whoever holds the key can sign in
+`TEST_MOJANG_KEY`. Never set that variable on the production Worker: whoever holds the key can sign in
 as anyone.
 
 ## Dev state

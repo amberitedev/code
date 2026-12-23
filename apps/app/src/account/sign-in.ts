@@ -1,6 +1,7 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { LinkedAccountsTag, UsersTag } from '@amberite/client-runtime/queries/desktop'
 import {
+	MinecraftSignIn,
 	MinecraftSignInFailed,
 	NotLinked,
 	SignInFailed,
@@ -18,7 +19,7 @@ const unknownFailure = (detail: string) => new SignInFailed({ reason: 'unknown',
  */
 export class SignIn extends Command.Service<SignIn>()('account/SignIn', {
 	args: { minecraftId: Schema.NullOr(Schema.String) },
-	success: Schema.NullOr(Schema.Struct({ minecraftId: Schema.String, created: Schema.Boolean })),
+	success: Schema.NullOr(MinecraftSignIn),
 	error: Schema.Union([SignInFailed, MinecraftSignInFailed]),
 	mode: 'switch',
 }) {

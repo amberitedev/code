@@ -1,12 +1,8 @@
-import { Notification, PreferencesUpdate, SharedInstance } from '@amberite/contracts/backend'
+import { PreferencesUpdate, SharedInstance } from '@amberite/contracts/backend'
 import * as Schema from 'effect/Schema'
 
 /** A JSON array of ids, the form SQL's `json_each` reads. */
 export const idList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)))
-
-export const notificationBodyJson = Schema.encodeSync(
-	Schema.fromJsonString(Notification.fields.body),
-)
 
 export const iconConfigJson = Schema.encodeSync(
 	Schema.fromJsonString(SharedInstance.fields.iconConfig),

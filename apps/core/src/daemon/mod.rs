@@ -309,7 +309,7 @@ pub async fn start_engine(
 ) -> Result<Arc<Engine>> {
     engine::install_crypto_provider();
     let accounts = backend_url
-        .map(|url| engine::AccountEndpoints::new(url))
+        .map(engine::AccountEndpoints::new)
         .transpose()
         .map_err(|error| eyre!("{error:#}"))?;
     Engine::new(engine::EngineConfig {

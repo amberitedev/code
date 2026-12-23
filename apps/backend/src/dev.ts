@@ -34,7 +34,7 @@ export const devHandlers = {
 		if (existing && !existing.is_dev) return yield* Forbidden.of('scenarioLogin')
 		if (existing && (yield* accountLock(existing.id))) return yield* Forbidden.of('accountLocked')
 		const id = existing?.id ?? (yield* randomId())
-		const { session, insert } = yield* newSessionFor(headers, id)
+		const { session, insert } = yield* newSessionFor(headers, id, null)
 		const sql = yield* D1Client
 		yield* Effect.orDie(
 			sql.batch([

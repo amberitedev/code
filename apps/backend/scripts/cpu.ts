@@ -829,5 +829,6 @@ try {
 		process.exitCode = 1
 	}
 } finally {
+	wrangler(['secret', 'delete', 'TEST_MOJANG_KEY', '--name', WORKER], 'y')
 	await clean()
 }

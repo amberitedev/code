@@ -94,6 +94,17 @@ export class TooManyMinecraftAccounts extends Schema.TaggedError<TooManyMinecraf
 	{ limit: Schema.Int },
 ) {}
 
+/** A finished sign-in with Minecraft. */
+export const MinecraftSignIn = Schema.Struct({
+	minecraftId: Schema.String.check(Schema.isUUID()),
+	/**
+	 * It made a new Amberite account, and the launcher has other Minecraft accounts that may be
+	 * theirs too.
+	 */
+	askAboutOthers: Schema.Boolean,
+})
+export type MinecraftSignIn = typeof MinecraftSignIn.Type
+
 export const AccountRpcs = RpcGroup.make(
 	/** The saved Amberite accounts and who is signed in, now and after each change. */
 	Rpc.make('WatchAccounts', { success: Accounts, stream: true }),
@@ -103,12 +114,7 @@ export const AccountRpcs = RpcGroup.make(
 	 */
 	Rpc.make('SignIn', {
 		payload: { minecraftId: Schema.NullOr(Schema.String.check(Schema.isUUID())) },
-		success: Schema.Struct({
-			/** The Minecraft account it signed in with. */
-			minecraftId: Schema.String.check(Schema.isUUID()),
-			/** It was that account's first sign-in, which made the Amberite account. */
-			created: Schema.Boolean,
-		}),
+		success: MinecraftSignIn,
 		error: Schema.Union([SignInCanceled, MinecraftSignInFailed, SignInFailed, AccountNotFound]),
 	}),
 	/**
@@ -134,7 +140,7 @@ export const AccountRpcs = RpcGroup.make(
 	 * the Minecraft account's too, if it can.
 	 */
 	Rpc.make('SignInToMinecraft', {
-		success: MinecraftAccount,
+		success: MinecraftSignIn,
 		error: Schema.Union([SignInCanceled, MinecraftSignInFailed]),
 	}),
 	Rpc.make('SetActiveMinecraftAccount', {

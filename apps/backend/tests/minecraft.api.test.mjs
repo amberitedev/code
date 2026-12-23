@@ -120,7 +120,11 @@ NodeTest.test('the first sign-in makes the account, and any linked account signs
 			steve.call('UnlinkMinecraftAccount', { id: minecraftId('Herobrine') }),
 			'NotFound',
 		)
+		// Unlinking ends the sessions that account opened, except the one that unlinks it.
+		const elsewhere = await signIn(player('Steve'))
 		await steve.call('UnlinkMinecraftAccount', { id: minecraftId('Steve') })
+		await refused(elsewhere.call('GetCurrentUser'), 'InvalidCredentials')
+		NodeAssert.equal((await alex.call('GetCurrentUser')).id, steve.id)
 		NodeAssert.deepEqual(await linked(), ['*Alex'])
 		const again = await signIn(player('Steve'))
 		NodeAssert.ok(again.created && again.id !== steve.id, 'an unlinked account starts afresh')
@@ -178,7 +182,7 @@ NodeTest.test('sessions rotate once, are revoked by their owner, and are swept w
 		const insert = (id, refreshExpires) =>
 			backend.db
 				.prepare(
-					"INSERT INTO sessions SELECT ?1, ?1, user_id, created, last_login, '2020-01-01', ?2, user_agent, ip FROM sessions WHERE user_id = ?3 LIMIT 1",
+					"INSERT INTO sessions SELECT ?1, ?1, user_id, created, last_login, '2020-01-01', ?2, user_agent, ip, minecraft_id FROM sessions WHERE user_id = ?3 LIMIT 1",
 				)
 				.bind(id, refreshExpires, alex.id)
 				.run()

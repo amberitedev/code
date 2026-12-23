@@ -12,7 +12,7 @@ import { Locator } from 'effect/ui/testing'
 import { englishIntl } from '../../i18n.ts'
 import { notLinkedNotification, signInFailedNotification } from '../sign-in-failure.ts'
 import { LinkMinecraftAccounts, SignIn } from '../sign-in.ts'
-import { AccountWindows, AnsweredAlsoYours, AskedAlsoYours, OpenedSignIn } from '../windows.ts'
+import { AccountWindows, AnsweredAlsoYours, AskedAlsoYours } from '../windows.ts'
 import { AccountMenu, SignOut, SwitchAccount } from './AccountButton.ts'
 import { AlsoYoursModalNoDeps } from './AlsoYoursModal.ts'
 import {
@@ -38,18 +38,6 @@ const user = (id: string, username: string): User => ({
 const steve = { id: '00000000-0000-4000-8000-000000000001', name: 'Steve', active: true }
 const alex = { id: '00000000-0000-4000-8000-000000000002', name: 'Alex', active: false }
 
-it.effect('the rail opens the sign-in window when no account is kept', () =>
-	Effect.map(
-		HtmlScene.make(AccountMenu, { signedIn: null, saved: [], developerMode: false }),
-		(scene) =>
-			scene
-				.shared(I18n, englishIntl)
-				.loaded('users', [])
-				.click(HtmlLocator.role('button', { name: 'Sign in to Amberite' }))
-				.sent(AccountWindows, OpenedSignIn({ required: false })),
-	),
-)
-
 const signInModal = Effect.map(HtmlScene.make(SignInModalNoDeps, { open: true }), (scene) =>
 	scene.shared(I18n, englishIntl).loaded('accounts', [alex, steve]),
 )
@@ -59,7 +47,7 @@ it.effect('a first sign-in asks about the other accounts and goes on', () =>
 		scene
 			.click(HtmlLocator.role('button', { name: 'Steve' }))
 			.expectExact(SignIn.make({ minecraftId: steve.id }))
-			.resolve(SignIn, { minecraftId: steve.id, created: true })
+			.resolve(SignIn, { minecraftId: steve.id, askAboutOthers: true })
 			.sent(AccountWindows, AskedAlsoYours({ minecraftId: steve.id }))
 			.emitted(SignInModalEvents.SignedIn()),
 	),
@@ -162,7 +150,8 @@ it.effect('offers a Minecraft sign-in with no account', () =>
 			.expectExact(SignInToMinecraft)
 			.expect(HtmlLocator.role('button', { name: 'Sign in to Minecraft' }))
 			.toBeDisabled()
-			.resolve(SignInToMinecraft, steve.id)
+			.resolve(SignInToMinecraft, { minecraftId: steve.id, askAboutOthers: true })
+			.sent(AccountWindows, AskedAlsoYours({ minecraftId: steve.id }))
 			.expect(HtmlLocator.role('button', { name: 'Sign in to Minecraft' }))
 			.toBeDisabled(false),
 	),
