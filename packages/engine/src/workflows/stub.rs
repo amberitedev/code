@@ -1,11 +1,11 @@
-//! Install steps a test decides, so the workflow tests download nothing.
+//! Install steps a test decides, so the engine's and Core's workflow tests download nothing.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
 use crate::ErrorKind;
 
-pub(crate) enum Install {
+pub enum Install {
     Hang,
     Fail,
     Succeed,
@@ -18,12 +18,12 @@ static FAILED_REMOVALS: Mutex<BTreeMap<String, usize>> =
     Mutex::new(BTreeMap::new());
 
 /// Fails the next `times` deletions of `instance_id` by its cleanup.
-pub(crate) fn fail_removals(instance_id: &str, times: usize) {
+pub fn fail_removals(instance_id: &str, times: usize) {
     removals().insert(instance_id.to_owned(), times);
 }
 
 /// The deletions of `instance_id` that will still fail.
-pub(crate) fn failing_removals(instance_id: &str) -> usize {
+pub fn failing_removals(instance_id: &str) -> usize {
     removals().get(instance_id).copied().unwrap_or(0)
 }
 
@@ -48,15 +48,12 @@ fn removals() -> std::sync::MutexGuard<'static, BTreeMap<String, usize>> {
 }
 
 /// The install steps of `instance_id`, one per attempt.
-pub(crate) fn installs(
-    instance_id: &str,
-    steps: impl IntoIterator<Item = Install>,
-) {
+pub fn installs(instance_id: &str, steps: impl IntoIterator<Item = Install>) {
     lock().insert(instance_id.to_owned(), steps.into_iter().collect());
 }
 
 /// The attempts of `instance_id` that have not run.
-pub(crate) fn left(instance_id: &str) -> usize {
+pub fn left(instance_id: &str) -> usize {
     lock().get(instance_id).map_or(0, VecDeque::len)
 }
 

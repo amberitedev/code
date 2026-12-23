@@ -1037,6 +1037,75 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
     );
 }
 
+/// Cancelling or retrying the failed run puts its backup back, over whatever another run did.
+#[tokio::test]
+async fn no_install_starts_over_one_that_failed_and_waits() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-failed").await;
+    let install = |run_id: &str| {
+        InstallPackToExistingInstanceDiscard(InstallPackToExistingInstance {
+            run_id: run_id.into(),
+            ..over.install.clone()
+        })
+    };
+    stub::installs(over.id, [Install::Fail, Install::Succeed]);
+    let first = client.call(install("first")).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &first).is_some()).await;
+
+    let refused = client.call(install("second")).await;
+    assert_eq!(failed(refused), "EarlierInstallFailed");
+    let hosted =
+        crate::install::install_existing_instance(&engine, over.id, true).await;
+    assert!(hosted.is_err());
+    assert_eq!(stub::left(over.id), 1);
+
+    // The failed run itself is not refused.
+    assert_eq!(client.call(install("first")).await.unwrap(), first);
+    client
+        .call(InstallPackToExistingInstanceResume {
+            execution_id: first.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&first)).await;
+    assert_eq!(stub::left(over.id), 0);
+}
+
+/// Both start while neither has failed, so only the one that waits can tell.
+#[tokio::test]
+async fn an_install_that_waited_for_one_that_failed_changes_nothing() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-queued").await;
+    stub::installs(over.id, [Install::Fail, Install::Succeed]);
+    let mut runs = Vec::new();
+    engine
+        .instance_locks
+        .install(over.id, async {
+            for run_id in ["one", "two"] {
+                let install = InstallPackToExistingInstance {
+                    run_id: run_id.into(),
+                    ..over.install.clone()
+                };
+                let started = client
+                    .call(InstallPackToExistingInstanceDiscard(install))
+                    .await;
+                runs.push(started.unwrap());
+            }
+        })
+        .await;
+    watch_until(&client, |rows| {
+        runs.iter().all(|run| failed_with(rows, run).is_some())
+    })
+    .await;
+    assert_eq!(stub::left(over.id), 1);
+}
+
 #[tokio::test]
 async fn a_resumed_pack_install_restores_its_backup_before_trying_again() {
     let dir = tempfile::tempdir().unwrap();

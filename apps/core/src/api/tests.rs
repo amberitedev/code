@@ -8,6 +8,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
+use engine::install::stub::{self, Install};
 use futures::StreamExt;
 use http_body_util::BodyExt;
 use rsfx::rpc::{CallOptions, RpcClient, RpcError};
@@ -31,7 +32,8 @@ use crate::{
 };
 
 rsfx::import!({
-    Action, BackupStatus, OperationState, OperationType, PowerAction, ServerState
+    Action, BackupStatus, LinkedPackState, OperationState, OperationType,
+    PowerAction, ServerState
 } from "@amberite/contracts/core");
 rsfx::import!({ ReleaseChannel } from "@amberite/contracts/engine");
 
@@ -1250,8 +1252,6 @@ fn follow_instance(core: &Core, share: &str) -> FollowInstance {
 
 #[tokio::test]
 async fn a_stopped_server_follows_an_instance_at_once() {
-    rsfx::import!({ LinkedPackState } from "@amberite/contracts/core");
-
     let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
     let core = core_with_backend(Some(&share_versions(version).await)).await;
     let owner = core.client(&core.sign_in("owner").await).await;
@@ -1273,8 +1273,6 @@ async fn a_stopped_server_follows_an_instance_at_once() {
 
 #[tokio::test]
 async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
-    rsfx::import!({ LinkedPackState } from "@amberite/contracts/core");
-
     let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
     let core =
         core_with_backend(Some(&share_versions(Arc::clone(&version)).await))
@@ -1317,6 +1315,122 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
             .await,
         0
     );
+}
+
+/// Waits until server `A` shows its instance's version as `state`, or applied with none.
+async fn linked_until(client: &Client, state: Option<LinkedPackState>) {
+    let mut watch = client.stream(WatchServers {});
+    loop {
+        let servers = watch.next().await.unwrap().unwrap();
+        let linked = servers[0].linked_instance.as_ref();
+        if linked.map(|linked| &linked.state) == state.as_ref() {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_version_that_failed_is_refused_a_second_and_applies_on_a_retry() {
+    let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
+    let core = core_with_backend(Some(&share_versions(version).await)).await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    stub::installs(&core.server, [Install::Fail, Install::Succeed]);
+    owner.call(follow_instance(&core, "share")).await.unwrap();
+    linked_until(&owner, Some(LinkedPackState::Failed)).await;
+
+    refused!(
+        owner.call(follow_instance(&core, "share")).await,
+        FollowInstanceError::ServerBusy
+    );
+    assert_eq!(stub::left(&core.server), 1);
+
+    retry_update(&core).await;
+    linked_until(&owner, None).await;
+    assert_eq!(stub::left(&core.server), 0);
+}
+
+/// Retries the server's failed update, as the App's download manager does.
+async fn retry_update(core: &Core) {
+    rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
+    use engine_rpcs::{ApplyShareResume, WatchWorkflows};
+
+    let token = core.sign_in("owner").await;
+    let client = rpc_socket::<EngineRpcs>(&core.router, Some(&token))
+        .await
+        .unwrap();
+    let runs = client.stream(WatchWorkflows {}).next().await.unwrap();
+    let execution_id = runs.unwrap().remove(0).execution_id;
+    client
+        .call(ApplyShareResume { execution_id })
+        .await
+        .unwrap();
+}
+
+/// Marks a version as applying to the server, as a Core that stopped mid-update left it.
+async fn left_applying(core: &Core) {
+    sqlx::query(
+        "INSERT INTO follows (server_id, instance_id, instance_name, shared_instance_id, state) \
+         VALUES (?, 'app-instance', 'Our pack', 'share', 'applying')",
+    )
+    .bind(&core.server)
+    .execute(&core.state.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_version_left_applying_with_no_install_applies_again() {
+    let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
+    let core = core_with_backend(Some(&share_versions(version).await)).await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    stub::installs(&core.server, [Install::Succeed]);
+    left_applying(&core).await;
+
+    tokio::spawn(super::follow::apply_on_stop(Arc::clone(&core.state)));
+    linked_until(&owner, None).await;
+    assert_eq!(stub::left(&core.server), 0);
+}
+
+#[tokio::test]
+async fn an_install_core_took_up_again_still_reports_how_it_ended() {
+    let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
+    let core = core_with_backend(Some(&share_versions(version).await)).await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    stub::installs(&core.server, [Install::Fail, Install::Succeed]);
+    let engine = &core.state.engine;
+    engine::install::apply_followed_share(engine, &core.server, "share")
+        .await
+        .unwrap();
+    left_applying(&core).await;
+
+    tokio::spawn(super::follow::apply_on_stop(Arc::clone(&core.state)));
+    linked_until(&owner, Some(LinkedPackState::Failed)).await;
+    retry_update(&core).await;
+    linked_until(&owner, None).await;
+}
+
+/// A run left waiting would refuse the server's start and its next install.
+#[tokio::test]
+async fn a_failed_loader_install_leaves_the_server_as_it_was() {
+    use crate::servers::platform::{self, Platform};
+
+    let core = core().await;
+    let engine = &core.state.engine;
+    let fabric = |game_version: &str| Platform {
+        loader: engine::state::ModLoader::Fabric,
+        game_version: game_version.into(),
+        loader_version: Some("0.16.0".into()),
+    };
+    let before = fabric("1.21.1");
+    platform::set(engine, &core.server, &before).await.unwrap();
+    stub::installs(&core.server, [Install::Fail]);
+
+    let failed =
+        platform::install(engine, &core.server, &fabric("1.21.4")).await;
+    assert!(failed.is_err());
+    assert!(!core.state.servers.engine_installing(&core.server));
+    let now = platform::platform(engine, &core.server).await.unwrap();
+    assert_eq!(now, Some(before));
 }
 
 #[tokio::test]

@@ -227,11 +227,13 @@ pub(crate) async fn instance_update_backup_is_complete(
     )
 }
 
-/// Deletes an update's backup and lets the content store drop what it kept for it.
+/// Deletes an update's backup and lets the content store drop what it kept for it. Its snapshot
+/// goes first, so a backup whose deletion stops part-way no longer counts as whole.
 pub(crate) async fn discard_instance_update_backup(
     staging_dir: &Path,
     content_store: &ContentStore,
 ) -> crate::Result<()> {
+    remove_path(&staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE)).await?;
     if let Err(error) = crate::util::io::remove_dir_all(staging_dir).await
         && error.kind() != std::io::ErrorKind::NotFound
     {
@@ -593,4 +595,63 @@ pub(crate) async fn reset_orphaned_install_stages(
         crate::changes::instance(state, &instance.id);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::engine;
+
+    /// Keeps the file at `path` from being deleted until the answer drops.
+    #[cfg(windows)]
+    fn hold(path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    }
+
+    /// Keeps the file at `path` from being deleted until the answer drops.
+    #[cfg(unix)]
+    fn hold(path: &Path) -> impl Drop {
+        use std::os::unix::fs::PermissionsExt;
+        struct Held(PathBuf);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                let writable = std::fs::Permissions::from_mode(0o755);
+                std::fs::set_permissions(&self.0, writable).unwrap();
+            }
+        }
+        let folder = path.parent().unwrap().to_path_buf();
+        let read_only = std::fs::Permissions::from_mode(0o555);
+        std::fs::set_permissions(&folder, read_only).unwrap();
+        Held(folder)
+    }
+
+    /// Restoring what is left of it would delete the rest from the instance.
+    #[tokio::test]
+    async fn a_half_deleted_backup_is_not_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        let staging = instance_update_backup_dir("run", &engine.directories);
+        let mods = staging
+            .join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR)
+            .join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("a.jar"), "a").unwrap();
+        std::fs::write(staging.join(SHARED_INSTANCE_ROLLBACK_FILE), "{}")
+            .unwrap();
+
+        let held = hold(&mods.join("a.jar"));
+        let discard =
+            || discard_instance_update_backup(&staging, &engine.content_store);
+        assert!(discard().await.is_err());
+        assert!(!instance_update_backup_is_complete(&staging).await.unwrap());
+
+        drop(held);
+        discard().await.unwrap();
+        assert!(!staging.exists());
+    }
 }

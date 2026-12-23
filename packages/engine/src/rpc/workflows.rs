@@ -5,14 +5,17 @@ use rsfx::rpc::{
 use rsfx::workflow::Workflow;
 
 use super::engine_rpcs::{
-    ApplyShareDiscard, ApplyShareError, ApplyShareResume,
-    BulkUpdateContentDiscard, BulkUpdateContentError, BulkUpdateContentResume,
-    CancelWorkflow, CopyInstanceDiscard, CopyInstanceResume,
-    CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
+    ApplyShareDiscard, ApplyShareDiscardError, ApplyShareError,
+    ApplyShareResume, BulkUpdateContentDiscard, BulkUpdateContentDiscardError,
+    BulkUpdateContentError, BulkUpdateContentResume, CancelWorkflow,
+    CopyInstanceDiscard, CopyInstanceResume, CreateInstanceDiscard,
+    CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateModpackInstanceResume, CreateSharedInstanceDiscard,
     CreateSharedInstanceResume, ImportInstanceDiscard, ImportInstanceResume,
-    InstallExistingInstanceDiscard, InstallExistingInstanceError,
-    InstallExistingInstanceResume, InstallPackToExistingInstanceDiscard,
+    InstallExistingInstanceDiscard, InstallExistingInstanceDiscardError,
+    InstallExistingInstanceError, InstallExistingInstanceResume,
+    InstallPackToExistingInstanceDiscard,
+    InstallPackToExistingInstanceDiscardError,
     InstallPackToExistingInstanceError, InstallPackToExistingInstanceResume,
     WatchWorkflows,
 };
@@ -27,6 +30,7 @@ rsfx::import!({
     CreateSharedInstance,
     HostAccess,
     CopyInstance, ImportInstance, InstallExistingInstance, InstallPackToExistingInstance, InstanceRunning,
+    EarlierInstallFailed,
     InstallFailed, WorkflowRun, WorkflowRunNotFound
 } from "@amberite/contracts/engine");
 
@@ -221,9 +225,7 @@ impl Handlers {
         super::engine_rpcs::InstallExistingInstance(payload): super::engine_rpcs::InstallExistingInstance,
         _: RpcContext,
     ) -> Result<(), Failure<InstallExistingInstanceError>> {
-        self.refuse_running(&payload)
-            .await
-            .map_err(Failure::widen)?;
+        self.refuse_busy(&payload).await?;
         self.execute(payload).await.map_err(Failure::widen)
     }
 
@@ -231,8 +233,8 @@ impl Handlers {
         &self,
         InstallExistingInstanceDiscard(payload): InstallExistingInstanceDiscard,
         _: RpcContext,
-    ) -> Result<String, Failure<InstanceRunning>> {
-        self.refuse_running(&payload).await?;
+    ) -> Result<String, Failure<InstallExistingInstanceDiscardError>> {
+        self.refuse_busy(&payload).await?;
         self.execute_discard(payload).await
     }
 
@@ -249,9 +251,7 @@ impl Handlers {
         super::engine_rpcs::InstallPackToExistingInstance(payload): super::engine_rpcs::InstallPackToExistingInstance,
         _: RpcContext,
     ) -> Result<(), Failure<InstallPackToExistingInstanceError>> {
-        self.refuse_running(&payload)
-            .await
-            .map_err(Failure::widen)?;
+        self.refuse_busy(&payload).await?;
         self.execute(payload).await.map_err(Failure::widen)
     }
 
@@ -259,8 +259,9 @@ impl Handlers {
         &self,
         InstallPackToExistingInstanceDiscard(payload): InstallPackToExistingInstanceDiscard,
         _: RpcContext,
-    ) -> Result<String, Failure<InstanceRunning>> {
-        self.refuse_running(&payload).await?;
+    ) -> Result<String, Failure<InstallPackToExistingInstanceDiscardError>>
+    {
+        self.refuse_busy(&payload).await?;
         self.execute_discard(payload).await
     }
 
@@ -278,9 +279,7 @@ impl Handlers {
         super::engine_rpcs::ApplyShare(payload): super::engine_rpcs::ApplyShare,
         _: RpcContext,
     ) -> Result<(), Failure<ApplyShareError>> {
-        self.refuse_running(&payload)
-            .await
-            .map_err(Failure::widen)?;
+        self.refuse_busy(&payload).await?;
         self.execute(payload).await.map_err(Failure::widen)
     }
 
@@ -288,8 +287,8 @@ impl Handlers {
         &self,
         ApplyShareDiscard(payload): ApplyShareDiscard,
         _: RpcContext,
-    ) -> Result<String, Failure<InstanceRunning>> {
-        self.refuse_running(&payload).await?;
+    ) -> Result<String, Failure<ApplyShareDiscardError>> {
+        self.refuse_busy(&payload).await?;
         self.execute_discard(payload).await
     }
 
@@ -306,9 +305,7 @@ impl Handlers {
         super::engine_rpcs::BulkUpdateContent(payload): super::engine_rpcs::BulkUpdateContent,
         _: RpcContext,
     ) -> Result<(), Failure<BulkUpdateContentError>> {
-        self.refuse_running(&payload)
-            .await
-            .map_err(Failure::widen)?;
+        self.refuse_busy(&payload).await?;
         self.execute(payload).await.map_err(Failure::widen)
     }
 
@@ -316,8 +313,8 @@ impl Handlers {
         &self,
         BulkUpdateContentDiscard(payload): BulkUpdateContentDiscard,
         _: RpcContext,
-    ) -> Result<String, Failure<InstanceRunning>> {
-        self.refuse_running(&payload).await?;
+    ) -> Result<String, Failure<BulkUpdateContentDiscardError>> {
+        self.refuse_busy(&payload).await?;
         self.execute_discard(payload).await
     }
 
@@ -354,12 +351,16 @@ impl Handlers {
         Ok(())
     }
 
-    /// Refuses a new run while its instance's game is open. A retry of a run that started joins
-    /// it instead; the run's own step refuses the game opened in between.
-    async fn refuse_running<K: Kind>(
+    /// Refuses a new run while its instance's game is open, or while an earlier run on it failed
+    /// and waits. A retry of a run that started joins it instead; the run's own step refuses the
+    /// game opened in between.
+    async fn refuse_busy<K: Kind, E>(
         &self,
         payload: &K,
-    ) -> Result<(), Failure<InstanceRunning>> {
+    ) -> Result<(), Failure<E>>
+    where
+        E: From<InstanceRunning> + From<EarlierInstallFailed>,
+    {
         let workflows = &self.engine.workflows.engine;
         let execution_id = workflows.execution_id(payload);
         if workflows
@@ -370,17 +371,18 @@ impl Handlers {
         {
             return Ok(());
         }
-        let instance_id = payload.instance_id();
+        let instance_id = payload.instance_id().to_owned();
         let running = crate::state::instance_has_running_process(
-            instance_id,
+            &instance_id,
             &self.engine,
         )
         .await
         .map_err(|error| die(format!("{error:#}")))?;
         if running {
-            return Err(fail(InstanceRunning {
-                instance_id: instance_id.to_owned(),
-            }));
+            return Err(fail(InstanceRunning { instance_id }));
+        }
+        if self.engine.workflows.runs.paused(&instance_id) {
+            return Err(fail(EarlierInstallFailed { instance_id }));
         }
         Ok(())
     }

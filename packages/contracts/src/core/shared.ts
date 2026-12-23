@@ -44,7 +44,8 @@ const busy: Record<ServerState, string> = {
 	running: 'Stop the server first.',
 	notRunning: 'The server is not running.',
 	starting: 'The server is still starting.',
-	installing: 'The server is installing. Try again once that is done.',
+	installing:
+		'An install of the server is not done. Wait for it, or retry or cancel it if it failed.',
 	backingUp: 'A backup is copying the server. Try again once it is done.',
 	unmanaged:
 		'The Core cannot reach this server, so it keeps running on its own. Stop it from the game, then start it again.',

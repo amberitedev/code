@@ -133,7 +133,7 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_Fil
 winreg = { workspace = true }
 
 [features]
-# `sharing::backend::fake`, for the App's and Core's tests.
+# `sharing::backend::fake` and `install::stub`, for the App's and Core's tests.
 testing = ["tokio/rt"]
 
 [lints]

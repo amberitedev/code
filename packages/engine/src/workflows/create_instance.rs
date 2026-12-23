@@ -97,7 +97,7 @@ async fn install(
                 )
                 .await?
                 .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             if let Some(step) = super::stub::next(instance_id) {
                 return step.run().await;
             }

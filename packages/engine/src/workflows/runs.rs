@@ -107,6 +107,22 @@ impl Runs {
             .collect()
     }
 
+    /// The run of `workflow` on the instance.
+    pub(super) fn find(
+        &self,
+        instance_id: &str,
+        workflow: WorkflowName,
+    ) -> Option<String> {
+        self.rows
+            .get()
+            .into_values()
+            .find(|row| {
+                row.workflow == workflow
+                    && row.instance_id.as_deref() == Some(instance_id)
+            })
+            .map(|row| row.execution_id)
+    }
+
     pub(super) fn describe<K: Kind>(&self) {
         let describe: Describe = Arc::new(|engine, execution_id| {
             Box::pin(async move {
@@ -130,7 +146,7 @@ impl Runs {
             .insert(K::TAG, describe);
     }
 
-    pub(super) fn progress(&self, execution_id: &str) -> RunProgress {
+    pub(crate) fn progress(&self, execution_id: &str) -> RunProgress {
         RunProgress {
             execution_id: execution_id.to_owned(),
             runs: self.clone(),
