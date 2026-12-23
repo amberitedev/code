@@ -8,12 +8,18 @@
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import { fetchPrograms, readSharedEnv, recordTiming } from '../packages/prewarm/src/index.ts'
+import {
+	fetchPrograms,
+	processIsRunning,
+	readSharedEnv,
+	recordTiming,
+} from '../packages/prewarm/src/index.ts'
 
 /** `.data/setup.json`. */
 type SetupStatus = {
 	readonly status: 'running' | 'done' | 'failed'
 	readonly pid?: number
+	readonly startedAt?: string
 	/** What was installed, as `dependencies()` names it. */
 	readonly dependencies?: string
 }
@@ -111,11 +117,17 @@ async function prefetchPrograms(): Promise<void> {
 /** The last setup, once it no longer runs. `undefined` when this checkout never had one. */
 async function settledSetup(): Promise<SetupStatus | undefined> {
 	let status = last
-	const running = () => status?.status === 'running' && status.pid && isRunning(status.pid)
+	// Windows can give a killed setup's PID to another process, so no setup counts as running for long.
+	const running = () =>
+		status?.status === 'running' &&
+		status.pid &&
+		processIsRunning(status.pid) &&
+		Date.now() - Date.parse(status.startedAt ?? '') < 30 * 60_000
 	if (running()) console.log('[setup] waiting for the setup in progress')
 	while (running()) {
 		await new Promise((resolve) => setTimeout(resolve, 250))
-		status = readStatus()
+		// Windows refuses a read while the file is being replaced.
+		status = readStatus() ?? status
 	}
 	return status
 }
@@ -214,15 +226,6 @@ function readStatus(): SetupStatus | undefined {
 		return JSON.parse(NodeFS.readFileSync(statusPath, 'utf8'))
 	} catch {
 		return undefined
-	}
-}
-
-function isRunning(pid: number): boolean {
-	try {
-		process.kill(pid, 0)
-		return true
-	} catch {
-		return false
 	}
 }
 

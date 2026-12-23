@@ -14,4 +14,4 @@ export {
 	programsBuild,
 } from './programs.ts'
 export { recordTiming } from './timings.ts'
-export { engineEnvFile, programFile, readSharedEnv } from './util.ts'
+export { engineEnvFile, processIsRunning, programFile, readSharedEnv } from './util.ts'

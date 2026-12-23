@@ -23,6 +23,7 @@ import {
 	checkCrates,
 	clippyCrates,
 	ensureProgram,
+	processIsRunning,
 	programFile,
 	programKey,
 	programsArtifact,
@@ -1340,16 +1341,6 @@ async function readRunner(paths: WorktreePaths): Promise<RuntimeFile | undefined
 		: undefined
 }
 
-function processIsRunning(pid: number): boolean {
-	try {
-		process.kill(pid, 0)
-		return true
-	} catch (error) {
-		// Running, as another user or elevated.
-		return isRecord(error) && error.code === 'EPERM'
-	}
-}
-
 /**
  * When the process with `pid` was created, as the OS reports it, or `undefined` when none runs.
  * Not synchronous: PowerShell can take seconds to start.
@@ -1525,8 +1516,7 @@ function setupIsRunning(data: string): boolean {
 		)
 		if (!isRecord(setup) || setup.status !== 'running' || typeof setup.pid !== 'number')
 			return false
-		process.kill(setup.pid, 0)
-		return true
+		return processIsRunning(setup.pid)
 	} catch {
 		return false
 	}

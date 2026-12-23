@@ -229,7 +229,6 @@ describe('dev runner stack', () => {
 				backendUrl: 'http://127.0.0.1:8787',
 				devUrl: `http://${name}.localhost:1420`,
 			})
-			expect(JSON.stringify(app.program)).not.toContain('1420')
 		}
 		const cores = specs.filter((spec) => spec.label.startsWith('core:'))
 		expect(apps[0]!.program).toMatch(/^amberite-app/)

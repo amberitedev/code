@@ -399,9 +399,10 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 			? whenStatus((status) => status.programs.backend === 'running').pipe(Effect.asVoid)
 			: Effect.void
 		// In a fiber of its own, so stopping one program never takes the build from the others.
-		const built = prebuilt
-			? Effect.succeed(prebuilt)
-			: Fiber.join(yield* launcher.build('stack').pipe(Effect.forkDetach))
+		const built =
+			prebuilt || !starting.some((spec) => spec.program)
+				? Effect.succeed(prebuilt ?? Option.none())
+				: Fiber.join(yield* launcher.build('stack').pipe(Effect.forkDetach))
 		for (const spec of starting) yield* startProgram(spec, { built, gate })
 	})
 

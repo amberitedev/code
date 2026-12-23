@@ -20,8 +20,10 @@ const NOTE = 'amberite-install.json'
 
 /** The folder in `java_versions` an install is in, or `undefined` for one from elsewhere. */
 function keptIn(app: App, install: JavaVersion): string | undefined {
-	const [name, ...rest] = NodePath.relative(folder(app), install.path).split(NodePath.sep)
-	if (!name || name === '..' || NodePath.isAbsolute(name) || rest.length === 0) return undefined
+	const inside = NodePath.relative(folder(app), install.path)
+	const [name, ...rest] = inside.split(NodePath.sep)
+	// Absolute for a Java on another drive.
+	if (NodePath.isAbsolute(inside) || !name || name === '..' || rest.length === 0) return undefined
 	return NodeFS.existsSync(install.path) ? NodePath.join(folder(app), name) : undefined
 }
 
