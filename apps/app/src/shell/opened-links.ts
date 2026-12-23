@@ -38,6 +38,7 @@ import { offersSandbox } from '../playing/sandbox.ts'
 import { AppRoute } from '../routes.ts'
 import { AddCore } from '../servers/components/AddCore.ts'
 import { takeOpenRequests } from './open-requests.ts'
+import { AddedPopup, Popups } from './popups.ts'
 import { FindOpenedInstall, InstallModpackFile, OpenedInstall } from './opened-installs.ts'
 
 /** An opened `.mrpack` file Modrinth doesn't fully know, waiting for the user to confirm. */
@@ -71,7 +72,7 @@ const Message = UiSchema.TaggedEnum({
 	FoundServerProject: { install: ServerInstall },
 	ConfirmedServerProject: {},
 	ClosedServerProject: {},
-	InstalledServerProject: { projectId: Schema.String },
+	ServerInstalled: { projectId: Schema.String, instanceId: Schema.String, name: Schema.String },
 	JoinedHostedServer: { serverId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
 	Played: {},
 	PlayNeedsMinecraftAccount: {},
@@ -346,8 +347,8 @@ export const OpenedLinksView = Html.component({
 				: $.evolve({ serverOffer: null }).run(
 						InstallServerProject.make($.model.serverOffer).pipe(
 							Command.map((outcome) =>
-								outcome._tag === 'Installed'
-									? Message.InstalledServerProject({ projectId: outcome.projectId })
+								outcome._tag === 'ServerInstalled'
+									? Message.ServerInstalled(outcome)
 									: Message.FailedOpening({
 											title: 'Could not install the server',
 											detail: outcome.reason,
@@ -355,8 +356,7 @@ export const OpenedLinksView = Html.component({
 							),
 						),
 					),
-		// The link asked to play, so the finished install joins the server.
-		InstalledServerProject: ($, { projectId }) => $.run(joinServerProject(projectId)),
+		ServerInstalled: ($, server) => $.send(Popups, AddedPopup.ServerInstalled(server)),
 		JoinedHostedServer: ($, { serverId, instanceId }) =>
 			$.run(
 				Router.push(
@@ -512,7 +512,7 @@ export const OpenedLinksView = Html.component({
 				props: {
 					open: model.serverOffer !== null,
 					title: `Install ${model.serverOffer?.name ?? ''} to play?`,
-					description: 'This makes a new instance for the server, then joins it.',
+					description: 'This makes a new instance for the server.',
 					proceedIcon: DownloadIcon,
 					proceedLabel: 'Install',
 					danger: false,

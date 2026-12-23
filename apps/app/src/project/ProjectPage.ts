@@ -97,6 +97,7 @@ import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToI
 import { CopyText } from '../CopyText.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
+import { AddedPopup, Popups } from '../shell/popups.ts'
 import { ProjectCreators } from './ProjectCreators.ts'
 import {
 	type FilterType,
@@ -130,7 +131,6 @@ const messages = defineMessages({
 	files: { id: 'project.version.files', defaultMessage: 'Files' },
 	noChangelog: { id: 'project.version.no-changelog', defaultMessage: 'No changelog provided.' },
 	installFailed: { id: 'project.install-failed', defaultMessage: 'Could not install {project}' },
-	installed: { id: 'project.installed', defaultMessage: 'Installed {project}' },
 	allVersions: { id: 'app.project.version.all-versions', defaultMessage: 'All versions' },
 	installingVersion: { id: 'app.project.version.installing', defaultMessage: 'Installing' },
 	downloadInBrowser: {
@@ -181,6 +181,7 @@ const Message = UiSchema.TaggedEnum({
 	ChangedContextMenu: { open: Schema.Boolean },
 	ClickedCopyLink: {},
 	Installed: { projectId: Schema.String },
+	ServerInstalled: { projectId: Schema.String, instanceId: Schema.String, name: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 	AlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
@@ -630,20 +631,9 @@ export const ProjectPage = Html.component({
 						},
 					}),
 				),
-			Installed: ($) => {
-				const project = $.queries.project
-				return $.evolve({ installing: false }).send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.installed, {
-								project: AsyncResult.isSuccess(project) ? project.value.title : '',
-							}),
-							type: 'success',
-						},
-					}),
-				)
-			},
+			Installed: ($) => $.evolve({ installing: false }),
+			ServerInstalled: ($, server) =>
+				$.evolve({ installing: false }).send(Popups, AddedPopup.ServerInstalled(server)),
 			InstallFailed: ($, { reason }) => {
 				const project = $.queries.project
 				return $.evolve({ installing: false }).send(

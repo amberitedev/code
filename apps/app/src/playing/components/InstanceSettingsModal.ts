@@ -161,7 +161,6 @@ const messages = defineMessages({
 		defaultMessage:
 			'Reinstalls Minecraft dependencies and checks for corruption. This may resolve issues if your game is not launching due to launcher-related errors.',
 	},
-	repairing: { id: 'app.instance.settings.repairing', defaultMessage: 'Repairing {name}' },
 	usingDefaults: {
 		id: 'instance.settings.source.using-app-defaults',
 		defaultMessage: 'Using the defaults from your app settings.',
@@ -511,17 +510,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 					}),
 				),
 			),
-		Repairing: ($) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.repairing, { name: $.props.instance.name }),
-						type: 'info',
-						autoCloseMs: 4000,
-					},
-				}),
-			).emit(InstanceSettingsModalEvents.Closed()),
+		Repairing: ($) => $.emit(InstanceSettingsModalEvents.Closed()),
 		ClickedDuplicate: ($) => $.emit(InstanceSettingsModalEvents.Duplicate()),
 		ClickedDelete: ($) => $.emit(InstanceSettingsModalEvents.Delete()),
 		Done: ($) => $.evolve({ memory: null }),

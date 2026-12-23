@@ -71,6 +71,7 @@ import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredM
 import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
+import { AddedPopup, Popups } from '../shell/popups.ts'
 import { BrowseHeader } from './BrowseHeader.ts'
 import { BrowseSidebar } from './BrowseSidebar.ts'
 import { Choosing, ChooseVersionModal, InstallVersionAlone } from './ChooseVersionModal.ts'
@@ -309,6 +310,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClosedPicker: {},
 	Installed: { projectId: Schema.String },
+	ServerInstalled: { projectId: Schema.String, instanceId: Schema.String, name: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 	AlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
@@ -372,8 +374,6 @@ export const BrowsePage = Html.component({
 		addingServer: Schema.NullOr(ServerToAdd),
 		/** Servers added to an instance since the page opened. */
 		addedServers: Schema.Array(Schema.String),
-		/** Servers installed to be played, once the install finishes. */
-		playing: Schema.Record(Schema.String, Schema.Struct(ServerInstall.fields)),
 		/** The title of each project an install was asked for, to name it if the install fails. */
 		titles: Schema.Record(Schema.String, Schema.String),
 		picking: Schema.NullOr(Picking),
@@ -530,7 +530,6 @@ export const BrowsePage = Html.component({
 			installing: [],
 			justInstalled: [],
 			minecraftRequired: false,
-			playing: {},
 			addingServer: null,
 			addedServers: [],
 			titles: {},
@@ -812,10 +811,7 @@ export const BrowsePage = Html.component({
 					installing: (ids) => [...ids, server.projectId],
 					titles: (titles) => ({ ...titles, [server.projectId]: server.name }),
 				}).run(join(server)),
-			InstallServerForPlay: ($, { server }) =>
-				$.evolve({ playing: (playing) => ({ ...playing, [server.projectId]: server }) }).run(
-					InstallServerProject.make(server),
-				),
+			InstallServerForPlay: ($, { server }) => $.run(InstallServerProject.make(server)),
 			Played: ($, { projectId }) => $.evolve(without(projectId)),
 			NeededMinecraftAccount: ($, { projectId }) =>
 				$.evolve(without(projectId)).evolve({ minecraftRequired: true }),
@@ -891,16 +887,13 @@ export const BrowsePage = Html.component({
 				)
 			},
 			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
-			Installed: ($, { projectId }) => {
-				const server = $.model.playing[projectId]
-				return server === undefined
-					? $.evolve({
-							installing: (ids) => ids.filter((id) => id !== projectId),
-							justInstalled: (ids) =>
-								$.props.instanceId === undefined ? ids : [...ids, projectId],
-						})
-					: $.run(join(server))
-			},
+			Installed: ($, { projectId }) =>
+				$.evolve({
+					installing: (ids) => ids.filter((id) => id !== projectId),
+					justInstalled: (ids) => ($.props.instanceId === undefined ? ids : [...ids, projectId]),
+				}),
+			ServerInstalled: ($, server) =>
+				$.evolve(without(server.projectId)).send(Popups, AddedPopup.ServerInstalled(server)),
 			InstallFailed: ($, { projectId, reason }) =>
 				$.evolve(without(projectId)).send(
 					Notifications,
@@ -1349,8 +1342,6 @@ type H = Html.H<typeof Message.Type>
 /** The changes that end a project's install or play: it is no longer pending. */
 const without = (projectId: string) => ({
 	installing: (ids: ReadonlyArray<string>) => ids.filter((id) => id !== projectId),
-	playing: (playing: Readonly<Record<string, ServerInstall>>) =>
-		Object.fromEntries(Object.entries(playing).filter(([id]) => id !== projectId)),
 })
 
 /** Joins a server from the instance that plays it; `InstallServerForPlay` when none does. */

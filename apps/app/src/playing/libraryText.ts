@@ -133,6 +133,10 @@ export const messages = defineMessages({
 		id: 'app.instance.action.shortcut-created',
 		defaultMessage: 'Shortcut created',
 	},
+	shortcutFailed: {
+		id: 'app.instance.shortcut.creation-error',
+		defaultMessage: 'Error creating shortcut',
+	},
 	repair: { id: 'app.library.instance.repair', defaultMessage: 'Repair' },
 	editIcon: { id: 'instance.settings.tabs.general.edit-icon', defaultMessage: 'Edit icon' },
 	selectIcon: {

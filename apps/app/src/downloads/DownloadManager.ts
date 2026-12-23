@@ -240,7 +240,13 @@ export const DownloadManager = Html.component({
 			Failed: ($, { reason }) =>
 				$.send(
 					Notifications,
-					NotificationChange.Added({ notification: { title: reason, type: 'error' } }),
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+							text: reason,
+							type: 'error',
+						},
+					}),
 				),
 		},
 		view: (h) => {

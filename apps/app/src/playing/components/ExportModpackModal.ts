@@ -18,6 +18,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, Query, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { AddedPopup, Popups } from '../../shell/popups.ts'
 import { ActionFailed } from '../commands.ts'
 
 const messages = defineMessages({
@@ -28,7 +29,6 @@ const messages = defineMessages({
 	files: { id: 'app.instance.export.files', defaultMessage: 'Files to include' },
 	modpack: { id: 'app.instance.export.file-type', defaultMessage: 'Modrinth modpack' },
 	export: { id: 'app.instance.export.export', defaultMessage: 'Export' },
-	exported: { id: 'app.instance.export.exported', defaultMessage: 'Modpack exported' },
 })
 
 /** The files and folders at the top of the instance's folder a modpack can hold. */
@@ -50,7 +50,7 @@ class ExportCandidates extends Query.Service<ExportCandidates>()('playing/Export
 	)
 }
 
-/** Asks where to save the `.mrpack`, then writes it. Answers false when no place was picked. */
+/** Asks where to save the `.mrpack`, then writes it. Answers where it went, or null when no place was picked. */
 class ExportModpack extends Command.Service<ExportModpack>()('playing/ExportModpack', {
 	args: {
 		instanceId: Schema.String,
@@ -60,7 +60,7 @@ class ExportModpack extends Command.Service<ExportModpack>()('playing/ExportModp
 		include: Schema.Array(Schema.String),
 		fileType: Schema.String,
 	},
-	success: Schema.Boolean,
+	success: Schema.NullOr(Schema.String),
 	error: ActionFailed,
 }) {
 	static readonly layer = this.toLayer(
@@ -73,11 +73,11 @@ class ExportModpack extends Command.Service<ExportModpack>()('playing/ExportModp
 						defaultPath: `${pack.name} ${pack.versionId}.mrpack`,
 						filters: [{ name: fileType, extensions: ['mrpack'] }],
 					})
-					if (path === undefined) return false
+					if (path === undefined) return null
 					yield* desktop
 						.ExportModpack({ ...pack, path, description: description.trim() || null })
 						.pipe(Effect.mapError((error) => new ActionFailed({ reason: error.message })))
-					return true
+					return path
 				})
 		}),
 	)
@@ -89,7 +89,7 @@ const Message = UiSchema.TaggedEnum({
 	ChangedDescription: { description: Schema.String },
 	ToggledPath: { path: Schema.String },
 	ClickedExport: {},
-	Exported: { picked: Schema.Boolean },
+	Exported: { path: Schema.NullOr(Schema.String) },
 	Failed: { reason: Schema.String },
 	RequestedHide: {},
 })
@@ -150,25 +150,18 @@ const ExportModpackModalNoDeps = Html.component({
 					fileType: $.reads.intl.formatMessage(messages.modpack),
 				}).pipe(
 					Command.match({
-						onSuccess: (picked) => Message.Exported({ picked }),
+						onSuccess: (path) => Message.Exported({ path }),
 						onFailure: (error) => Message.Failed({ reason: error.reason }),
 					}),
 				),
 			)
 		},
-		Exported: ($, { picked }) =>
-			picked
-				? $.send(
-						Notifications,
-						NotificationChange.Added({
-							notification: {
-								title: $.reads.intl.formatMessage(messages.exported),
-								type: 'success',
-								autoCloseMs: 4000,
-							},
-						}),
-					).emit(ExportModpackModalEvents.Closed())
-				: $.model,
+		Exported: ($, { path }) =>
+			path === null
+				? $.model
+				: $.send(Popups, AddedPopup.ExportComplete({ path })).emit(
+						ExportModpackModalEvents.Closed(),
+					),
 		Failed: ($, { reason }) =>
 			$.send(
 				Notifications,

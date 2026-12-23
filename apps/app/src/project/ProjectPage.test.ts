@@ -3,7 +3,6 @@ import type { Project, ProjectV3, Version } from '@amberite/contracts/modrinth'
 import { TrackRows } from '@amberite/ui/components/base/page-header/metadata/index'
 import { InnerHtml } from '@amberite/ui/directives/html'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -265,9 +264,5 @@ it.effect('another version of an installed project replaces its file', () =>
 				}),
 			)
 			.resolve(SwitchVersion, { _tag: 'Switched' })
-			.sent(
-				Notifications,
-				NotificationChange.Added({ notification: { title: 'Installed Sodium', type: 'success' } }),
-			)
 	}),
 )

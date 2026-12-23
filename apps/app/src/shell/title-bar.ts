@@ -5,6 +5,7 @@ import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { ActiveDownloads } from '../downloads/ActiveDownloads.ts'
 import { DownloadManager } from '../downloads/DownloadManager.ts'
 import { InstanceTray } from '../playing/components/InstanceTray.ts'
 import type { AppRoute } from '../routes.ts'
@@ -103,6 +104,7 @@ export const TitleBar = <M>(
 							.children(RightArrowIcon(h)),
 					UpdateButton(h, {}),
 					DownloadManager(h, { key: 'downloads' }),
+					ActiveDownloads(h, { key: 'active' }),
 					InstanceTray(h, { key: 'tray' }),
 				),
 		)

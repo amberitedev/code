@@ -390,7 +390,11 @@ export const QuickInstancesNoDeps = Html.component({
 					}).pipe(
 						Command.match({
 							onSuccess: (path) => Message.CreatedShortcut({ path }),
-							onFailure: ({ reason }) => Message.Failed({ title: errorTitle, reason }),
+							onFailure: ({ reason }) =>
+								Message.Failed({
+									title: $.reads.intl.formatMessage(actionMessages.shortcutFailed),
+									reason,
+								}),
 						}),
 					),
 				)

@@ -1,10 +1,16 @@
 import { Engine } from '@amberite/client-runtime/engine'
+import { defineMessages } from '@amberite/ui/composables/i18n'
+import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+
+const messages = defineMessages({
+	warning: { id: 'app.notification.warning', defaultMessage: 'Warning' },
+})
 
 const Message = UiSchema.TaggedEnum({ Warned: { message: Schema.String } })
 
@@ -13,6 +19,7 @@ export const Warnings = Html.component({
 	name: 'Warnings',
 	model: Schema.Null,
 	message: Message,
+	reads: { intl: I18n },
 }).make({
 	init: () => null,
 	update: {
@@ -20,7 +27,11 @@ export const Warnings = Html.component({
 			$.send(
 				Notifications,
 				NotificationChange.Added({
-					notification: { title: 'Warning', text: message, type: 'warning' },
+					notification: {
+						title: $.reads.intl.formatMessage(messages.warning),
+						text: message,
+						type: 'warning',
+					},
 				}),
 			),
 	},

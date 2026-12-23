@@ -17,6 +17,16 @@ const InstallOutcome = UiSchema.TaggedEnum({
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 })
 
+/** `ServerInstalled`: the server project's new instance is ready to play. */
+const ServerInstallOutcome = UiSchema.TaggedEnum({
+	ServerInstalled: {
+		projectId: Schema.String,
+		instanceId: Schema.String,
+		name: Schema.String,
+	},
+	InstallFailed: { projectId: Schema.String, reason: Schema.String },
+})
+
 const LOADERS = new Set(['fabric', 'forge', 'neoforge', 'quilt'])
 
 /** Maps a Modrinth project type to the engine's: Modrinth says `shader` and so does the engine. */
@@ -182,7 +192,7 @@ export class InstallServerProject extends Command.Service<InstallServerProject>(
 	'content/InstallServerProject',
 	{
 		args: ServerInstall.fields,
-		success: InstallOutcome,
+		success: ServerInstallOutcome,
 	},
 ) {
 	static readonly layer = this.toLayer(
@@ -214,7 +224,7 @@ export class InstallServerProject extends Command.Service<InstallServerProject>(
 								const gameVersion =
 									content.recommendedGameVersion ?? content.supportedGameVersions[0]
 								if (gameVersion === undefined)
-									return InstallOutcome.InstallFailed({
+									return ServerInstallOutcome.InstallFailed({
 										projectId,
 										reason: 'The server names no Minecraft version to play it on.',
 									})
@@ -230,12 +240,12 @@ export class InstallServerProject extends Command.Service<InstallServerProject>(
 								})
 							}
 							yield* engine.EnsureManagedInstanceServer({ instanceId, name, address })
-							return InstallOutcome.Installed({ projectId })
+							return ServerInstallOutcome.ServerInstalled({ projectId, instanceId, name })
 						}),
 					).pipe(
 						Effect.catchCause((cause) =>
 							Effect.succeed(
-								InstallOutcome.InstallFailed({ projectId, reason: causeMessage(cause) }),
+								ServerInstallOutcome.InstallFailed({ projectId, reason: causeMessage(cause) }),
 							),
 						),
 						Effect.provideContext(context),
