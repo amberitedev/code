@@ -28,6 +28,8 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { getFileExtensionIcon } from '@amberite/ui/utils/auto-icons'
 import { getFileExtension, isEditableFile } from '@amberite/ui/utils/file-extensions'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
 import BracesIcon from '@modrinth/assets/icons/braces.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
@@ -57,7 +59,7 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Mount, Query, Router, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, Query, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
 import { Opener } from '@rsfx/platform-tauri'
@@ -164,6 +166,14 @@ const messages = defineMessages({
 			'The following {count} files already exist on your server, and will be overwritten if you proceed with extraction.',
 	},
 	overwrite: { id: 'files.conflict-modal.overwrite-button', defaultMessage: 'Overwrite' },
+	overwrittenCount: {
+		id: 'files.conflict-modal.overwritten-count',
+		defaultMessage: '{count} overwritten',
+	},
+	checkingConflicts: {
+		id: 'files.conflict-modal.checking-conflicts',
+		defaultMessage: 'Checking for conflicting files…',
+	},
 	readOnlyFile: {
 		id: 'files.editor.read-only',
 		defaultMessage: 'This file is managed by Amberite and cannot be edited here.',
@@ -258,6 +268,9 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDownload: { item: InstanceFileItem },
 	ClickedExtract: { item: InstanceFileItem },
 	CheckedExtract: { item: InstanceFileItem, conflicts: Schema.Array(Schema.String) },
+	/** Looking for conflicts takes long enough to say so. */
+	CheckingTookLong: {},
+	CheckExtractFailed: { reason: Schema.String },
 	ClickedZip: { item: InstanceFileItem },
 	SelectedRow: { path: Schema.String, selected: Schema.Boolean },
 	SelectedAll: { paths: Schema.Array(Schema.String) },
@@ -520,7 +533,7 @@ export class CheckExtract extends Command.Service<CheckExtract>()('files/CheckEx
 						Effect.match({
 							onSuccess: (dry) =>
 								Message.CheckedExtract({ item, conflicts: dry?.conflicting_files ?? [] }),
-							onFailure: (error) => Message.Failed({ title: 'failed', reason: error.message }),
+							onFailure: (error) => Message.CheckExtractFailed({ reason: error.message }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -639,6 +652,8 @@ export const FileList = Html.component({
 		search: Schema.String,
 		sort: FileSortState,
 		dialog: Dialog,
+		/** The zip being checked for files its extraction would replace, until the user gives up. */
+		checking: Schema.NullOr(Schema.Struct({ path: Schema.String, slow: Schema.Boolean })),
 		name: Schema.String,
 		/** The path of the open file, and what it holds once read. */
 		opened: Schema.NullOr(Schema.String),
@@ -682,6 +697,7 @@ export const FileList = Html.component({
 				search: '',
 				sort: initialFileSortState,
 				dialog: { _tag: 'None' },
+				checking: null,
 				name: '',
 				opened: editing ?? null,
 				editing: null,
@@ -754,7 +770,7 @@ export const FileList = Html.component({
 									? 'archive.zip'
 									: '',
 				}),
-			ClosedDialog: ($) => $.evolve({ dialog: { _tag: 'None' } }),
+			ClosedDialog: ($) => $.evolve({ dialog: { _tag: 'None' }, checking: null }),
 			TypedName: ($, { name }) => $.evolve({ name }),
 			Submitted: ($) => {
 				const { dialog, name, path, selected } = $.model
@@ -875,11 +891,31 @@ export const FileList = Html.component({
 					}),
 				),
 			ClickedExtract: ($, { item }) =>
-				$.run(CheckExtract.make({ where: $.props.where, instanceId: $.props.instanceId, item })),
+				$.evolve({ checking: { path: item.path, slow: false } }).run(
+					CheckExtract.make({ where: $.props.where, instanceId: $.props.instanceId, item }),
+				),
+			CheckingTookLong: ($) =>
+				$.evolve({ checking: $.model.checking && { ...$.model.checking, slow: true } }),
+			CheckExtractFailed: ($, { reason }) =>
+				$.evolve({ checking: null }).send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.failed),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				),
 			CheckedExtract: ($, { item, conflicts }) =>
-				conflicts.length === 0
-					? $.run(extract($.props, item))
-					: $.evolve({ dialog: { _tag: 'Conflicts', item, files: conflicts } }),
+				$.model.checking?.path !== item.path
+					? $.model
+					: conflicts.length === 0
+						? $.evolve({ checking: null }).run(extract($.props, item))
+						: $.evolve({
+								checking: null,
+								dialog: { _tag: 'Conflicts', item, files: conflicts },
+							}),
 			ClickedZip: ($, { item }) =>
 				$.run(
 					ChangeFiles.make({
@@ -1018,6 +1054,12 @@ export const FileList = Html.component({
 			),
 			isUnsaved(model.editing) &&
 				Router.blocked('files', (attempt) => Message.TriedToLeave({ attempt })),
+			model.checking !== null &&
+				Subscription.make('checking', model.checking.path, () =>
+					Stream.fromEffect(Effect.sleep('1 second')).pipe(
+						Stream.map(() => Message.CheckingTookLong()),
+					),
+				),
 		],
 		view: (h, model) => {
 			const intl = h.reads.intl
@@ -1213,7 +1255,13 @@ export const FileList = Html.component({
 						AfterHide: () => undefined,
 					},
 				}),
-				Conflicts(h, intl, h.props.where, dialog._tag === 'Conflicts' ? dialog.files : null),
+				Conflicts(
+					h,
+					intl,
+					h.props.where,
+					dialog._tag === 'Conflicts' ? dialog.files : null,
+					model.checking?.slow === true,
+				),
 			)
 		},
 	})
@@ -1691,11 +1739,17 @@ const SelectionBar = (
 	})
 
 /** The files extracting a zip would replace, for the user to agree to before it does. */
-const Conflicts = (h: H, intl: VIntl, where: Where, files: ReadonlyArray<string> | null) =>
+const Conflicts = (
+	h: H,
+	intl: VIntl,
+	where: Where,
+	files: ReadonlyArray<string> | null,
+	checking: boolean,
+) =>
 	NewModal(h, {
 		key: 'conflicts',
 		props: {
-			open: files !== null,
+			open: files !== null || checking,
 			header: intl.formatMessage(messages.conflictHeader),
 			maxWidth: '500px',
 			width: '500px',
@@ -1703,30 +1757,55 @@ const Conflicts = (h: H, intl: VIntl, where: Where, files: ReadonlyArray<string>
 		onEmit: { Hide: () => Message.ClosedDialog(), AfterHide: () => undefined },
 		slots: {
 			body: h.div.class('flex flex-col gap-4').children(
-				Admonition(h, {
-					type: 'warning',
-					header: intl.formatMessage(messages.conflictWarningHeader),
-					body: intl.formatMessage(
-						where._tag === 'Core' ? messages.conflictWarningServer : messages.conflictWarning,
-						{ count: files?.length ?? 0 },
-					),
-				}),
-				h.ul
-					.class('m-0 flex max-h-64 flex-col gap-1 overflow-y-auto p-0')
-					.children(
-						(files ?? []).map((file) =>
-							h.li.key(file).class('list-none truncate text-sm text-contrast').children(file),
+				checking &&
+					h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.checkingConflicts)),
+				!checking &&
+					Admonition(h, {
+						type: 'warning',
+						header: intl.formatMessage(messages.conflictWarningHeader),
+						body: intl.formatMessage(
+							where._tag === 'Core' ? messages.conflictWarningServer : messages.conflictWarning,
+							{ count: files?.length ?? 0 },
 						),
-					),
+					}),
+				!checking &&
+					h.div
+						.class('flex items-center gap-1')
+						.children(
+							MinusIcon(h).attr('aria-hidden', 'true'),
+							intl.formatMessage(messages.overwrittenCount, { count: files?.length ?? 0 }),
+						),
+				!checking &&
+					h.ul
+						.class(
+							'm-0 flex max-h-[272px] flex-col overflow-y-auto rounded-xl border border-solid border-surface-5 bg-surface-2 px-4 py-2',
+						)
+						.children(
+							(files ?? []).map((file) =>
+								h.li
+									.key(file)
+									.class('flex h-10 list-none items-center gap-2 text-sm font-medium text-contrast')
+									.children(
+										MinusIcon(h).class('shrink-0 text-red').attr('aria-hidden', 'true'),
+										h.span.class('min-w-0 truncate').attr('title', file).children(file),
+									),
+							),
+						),
 				h.div
 					.class('flex justify-end gap-2')
 					.children(
 						Button(h, { type: 'outlined' })
 							.on('click', Message.ClosedDialog())
-							.children(intl.formatMessage(commonMessages.cancelButton)),
-						Button(h, { type: 'colored', color: 'brand' })
+							.children(
+								XIcon(h).attr('aria-hidden', 'true'),
+								intl.formatMessage(commonMessages.cancelButton),
+							),
+						Button(h, { type: 'colored', color: 'brand', disabled: checking })
 							.on('click', Message.ConfirmedOverwrite())
-							.children(intl.formatMessage(messages.overwrite)),
+							.children(
+								CheckIcon(h).attr('aria-hidden', 'true'),
+								intl.formatMessage(messages.overwrite),
+							),
 					),
 			),
 		},
