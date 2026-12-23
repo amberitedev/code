@@ -16,6 +16,7 @@ import { accountLocked, newSessionFor } from '../common/auth'
 import { randomId } from '../common/crypto'
 import { all, first } from '../common/services'
 import { nowIso } from '../common/time'
+import { accountsChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { checkProof, type ProvenAccount } from './proof'
 
@@ -110,13 +111,14 @@ export const minecraftHandlers = {
 				yield* copyUsername(user.id),
 			]),
 		)
+		yield* accountsChanged(user.id)
 		return { taken: proven.filter((_, index) => !answers[index]?.length).map(({ id }) => id) }
 	}),
 	UnlinkMinecraftAccount: Effect.fn('accounts.UnlinkMinecraftAccount')(function* ({ id }) {
 		const user = yield* CurrentAccount
 		const unlinked =
 			yield* first`DELETE FROM minecraft_accounts WHERE id = ${id} AND user_id = ${user.id} AND id != (SELECT main_minecraft FROM users WHERE id = ${user.id}) RETURNING 1`
-		if (unlinked) return
+		if (unlinked) return yield* accountsChanged(user.id)
 		const isMain =
 			yield* first`SELECT 1 FROM users WHERE id = ${user.id} AND main_minecraft = ${id}`
 		return yield* isMain ? Conflict.of('mainMinecraftAccount') : NotFound.of('minecraftAccount')

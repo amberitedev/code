@@ -12,7 +12,6 @@ import {
 	Unavailable,
 	WrongCode,
 } from '@amberite/contracts/backend'
-import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 
@@ -92,12 +91,6 @@ const httpsAddress = (value: string) =>
 				() => invalidAddress('A Core address must use HTTPS'),
 			),
 		),
-	)
-
-/** A call to a Durable Object whose failure is logged and nothing more. */
-const loggedOnly = (what: string, call: () => Promise<unknown>) =>
-	Effect.promise(call).pipe(
-		Effect.catchCause((cause) => Effect.logWarning(what, Cause.squash(cause))),
 	)
 
 const publicCore = (row: ListedRow): ListedCore => ({

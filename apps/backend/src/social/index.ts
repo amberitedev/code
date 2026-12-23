@@ -26,6 +26,7 @@ import { IMAGE_HEADERS, imageType } from '../common/images'
 import { type NotificationRow, notificationResponse } from '../common/notifications'
 import { all, Bindings, first, Origin, run } from '../common/services'
 import type { UserRow } from '../common/types'
+import { coresPlayedBy, playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { sweepFiles } from '../sharing'
 import {
@@ -210,7 +211,9 @@ const deleteUser = Effect.fn('social.deleteUser')(function* (target: UserRow) {
 	const instances = yield* all<{
 		id: string
 	}>`SELECT id FROM shared_instances WHERE owner_id = ${target.id}`
+	const cores = yield* coresPlayedBy(target.id)
 	yield* run`DELETE FROM users WHERE id = ${target.id}`
+	yield* playersChanged(cores)
 	yield* Effect.promise(() => env.FRIENDS.getByName(target.id).revalidateSessions())
 	// Listed rather than read from the row: overlapping uploads can each leave an image behind.
 	const avatars = yield* Effect.promise(() => env.FILES.list({ prefix: `avatars/${target.id}/` }))

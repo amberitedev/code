@@ -707,15 +707,16 @@ export const Listener = Schema.Struct({
 })
 export type Listener = typeof Listener.Type
 
-/** What the backend sends a Core on its link socket: a device to dial back. */
-export const Introduction = Schema.Struct({
-	/** Names the answer. */
-	request: Schema.String,
-	dialer: Dialer,
+/** What the backend sends a Core on its link socket. */
+export const LinkMessage = Schema.TaggedUnion({
+	/** A device to dial back. `request` names the answer. */
+	Introduction: { request: Schema.String, dialer: Dialer },
+	/** `ListPlayerAccounts` answers something else than before. */
+	PlayersChanged: {},
 })
-export type Introduction = typeof Introduction.Type
+export type LinkMessage = typeof LinkMessage.Type
 
-/** What a Core answers on its link socket: where it listens for the device. */
+/** What a Core answers to an introduction: where it listens for the device. */
 export const Introduced = Schema.Struct({
 	request: Schema.String.check(Schema.isBetweenLength(1, 64)),
 	candidates: Candidates,
@@ -1556,7 +1557,7 @@ export const Paths = {
 	rpc: '/rpc',
 	/** A Core waits here, with its key, until the owner approves its code: a `null` message. */
 	waitForSignIn: '/core/auth/wait',
-	/** A paired Core keeps this socket open: `Introduction`s in, `Introduced`s out. */
+	/** A paired Core keeps this socket open: `LinkMessage`s in, `Introduced`s out. */
 	linkCore: '/core/link',
 	/** The App's friends socket, `?code=<session>`: `FriendsServerMessage`s in, `FriendsClientMessage`s out. */
 	friends: '/_internal/launcher_socket',

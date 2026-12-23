@@ -24,6 +24,7 @@ import {
 	pushNotification,
 } from '../common/notifications'
 import { all, first, run } from '../common/services'
+import { playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { invitableUsers } from '../social/preferences'
 import {
@@ -41,7 +42,7 @@ import {
 	revokedForbidden,
 	sharer,
 } from './access'
-import { type HostedServerRow, dropServers } from './servers'
+import { type HostedServerRow, coresFollowing, dropServers } from './servers'
 import { type VersionRow, readManifest } from './versions'
 
 // Who a share is given to: its members, invited by name or by link, and the invitations they
@@ -285,6 +286,7 @@ export const memberHandlers = {
 		if (ids.some((other) => other !== user.id)) yield* owner(item, user.id)
 		if (ids.includes(item.owner_id)) return yield* Forbidden.of('ownerCannotLeave')
 		if (!ids.length) return
+		const cores = yield* coresFollowing(item.id)
 		yield* Effect.orDie(
 			sql.batch([
 				sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`,
@@ -298,6 +300,7 @@ export const memberHandlers = {
 				...(yield* dropServers(item.id, ids)),
 			]),
 		)
+		yield* playersChanged(cores)
 		yield* notifyMembers(item.id, 'users', user.id)
 		yield* notifyUsers(
 			ids.filter((other) => other !== user.id),
@@ -341,11 +344,14 @@ export const memberHandlers = {
 		const [members, players] = yield* Effect.orDie(
 			sql.batch([
 				sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${user.id} AND joined_at IS NULL RETURNING 1`,
-				sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND joined_at IS NULL AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING 1`,
+				sql<{
+					core_id: string
+				}>`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND joined_at IS NULL AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING core_id`,
 				yield* readInvites(item.id, user.id),
 			]),
 		)
 		if (members.length || players.length) yield* notifyMembers(item.id, 'users', user.id)
+		yield* playersChanged(players.map(({ core_id }) => core_id))
 	}),
 	AcceptInvite: Effect.fn('sharing.invites.AcceptInvite')(function* ({ id, inviteId }) {
 		const user = yield* sharer
@@ -375,6 +381,7 @@ export const memberHandlers = {
 		)
 		yield* member(item, user.id).pipe(Effect.catchTags({ NotMember: revokedForbidden }))
 		yield* installedOnce(item, user.id)
+		if (usable.core_id) yield* playersChanged([usable.core_id])
 		yield* notifyMembers(item.id, 'users', user.id)
 	}),
 	DeleteInvite: Effect.fn('sharing.invites.DeleteInvite')(function* ({ id, inviteId }) {

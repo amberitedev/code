@@ -1,10 +1,11 @@
 import {
 	type Dialer,
 	Introduced,
-	type Introduction,
+	type LinkMessage,
 	type Listener,
 } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -12,7 +13,7 @@ import { SecureRandom } from 'effect/crypto'
 import { Headers } from 'effect/http'
 
 import { listedCoreFor, tokenOf } from '../common/auth'
-import { Bindings } from '../common/services'
+import { all, Bindings } from '../common/services'
 import type { Env } from '../common/types'
 
 /** How long a Core may take to answer an introduction. It asks a STUN server first. */
@@ -40,26 +41,32 @@ export class CoreLink extends DurableObject<Env> {
 
 	/** Tell the Core about `dialer` and answer with where the Core is, or null when it is off. */
 	async introduce(dialer: Dialer): Promise<Listener | null> {
-		const sockets = this.ctx.getWebSockets()
-		if (!sockets.length) return null
 		const request = SecureRandom.uuidV4Unsafe()
-		const introduction: Introduction = { request, dialer }
-		// A socket the Core replaced may still be closing; sending on it throws.
-		let sent = 0
-		for (const socket of sockets) {
-			try {
-				socket.send(JSON.stringify(introduction))
-				sent++
-			} catch {
-				continue
-			}
-		}
-		if (!sent) return null
+		if (!this.send({ _tag: 'Introduction', request, dialer })) return null
 		const answered = Effect.callback<Listener | null>((resume) => {
 			this.waiting.set(request, (answer) => resume(Effect.succeed(answer)))
 			return Effect.sync(() => this.waiting.delete(request))
 		}).pipe(Effect.timeoutOption(ANSWER_MS), Effect.map(Option.getOrElse(() => null)))
 		return Effect.runPromise(answered)
+	}
+
+	/** Tell the Core to ask who may play again. One that is off asks when it next connects. */
+	playersChanged(): void {
+		this.send({ _tag: 'PlayersChanged' })
+	}
+
+	/** Whether a socket took the message. One the Core replaced may still be closing, and throws. */
+	private send(message: LinkMessage): boolean {
+		let sent = false
+		for (const socket of this.ctx.getWebSockets()) {
+			try {
+				socket.send(JSON.stringify(message))
+				sent = true
+			} catch {
+				continue
+			}
+		}
+		return sent
 	}
 
 	webSocketMessage(_socket: WebSocket, raw: string | ArrayBuffer): void {
@@ -93,6 +100,43 @@ export class CoreLink extends DurableObject<Env> {
 		for (const answer of this.waiting.values()) answer(null)
 	}
 }
+
+/** A call to a Durable Object whose failure is logged and nothing more. */
+export const loggedOnly = (what: string, call: () => Promise<unknown>) =>
+	Effect.promise(call).pipe(
+		Effect.catchCause((cause) => Effect.logWarning(what, Cause.squash(cause))),
+	)
+
+/**
+ * Tells Cores that who may play on their servers changed. A failure is only logged: the
+ * Core asks again when it next connects.
+ */
+export const playersChanged = Effect.fn('cores.link.playersChanged')(function* (
+	coreIds: readonly string[],
+) {
+	const env = yield* Bindings
+	yield* Effect.forEach(
+		new Set(coreIds),
+		(id) =>
+			loggedOnly('Could not tell a Core that its players changed', () =>
+				env.CORE_LINK.getByName(id).playersChanged(),
+			),
+		{ concurrency: 'unbounded', discard: true },
+	)
+})
+
+/** The Cores `userId` owns or plays on. */
+export const coresPlayedBy = (userId: string) =>
+	Effect.map(
+		all<{
+			id: string
+		}>`SELECT id FROM cores WHERE owner_id = ${userId} UNION SELECT core_id FROM hosted_server_players WHERE user_id = ${userId}`,
+		(rows) => rows.map(({ id }) => id),
+	)
+
+/** {@link playersChanged} for a user whose linked Minecraft accounts changed. */
+export const accountsChanged = (userId: string) =>
+	Effect.flatMap(coresPlayedBy(userId), playersChanged)
 
 /** Core, signed in: the WebSocket it is introduced to dialers on. */
 export const linkCore = Effect.fn('cores.link.linkCore')(function* (request: Request) {

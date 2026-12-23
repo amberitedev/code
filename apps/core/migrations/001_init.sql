@@ -68,6 +68,14 @@ CREATE TABLE follows (
     start_after INTEGER NOT NULL DEFAULT 0
 );
 
+-- The Minecraft accounts sharing already put on, or the owner took off, a server's whitelist, while
+-- the server is shared with them. So each is added once, and one taken off by hand stays off.
+CREATE TABLE shared_players (
+    server_id TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    minecraft_id TEXT NOT NULL,
+    PRIMARY KEY (server_id, minecraft_id)
+);
+
 -- Every time a server ran. The live process identity (pid, start time, boot id) is in
 -- `runs/<server>/`; this is the history.
 CREATE TABLE runs (

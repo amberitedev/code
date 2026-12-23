@@ -13,6 +13,7 @@ import * as Schema from 'effect/Schema'
 
 import { notifyMembers, notifyUsers } from '../common/notifications'
 import { all, first, run } from '../common/services'
+import { playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { type InstanceRow, PLAYERS, instance, now, sharer } from './access'
 import { createLink, inviteesOf, notifyReadyInvites } from './invites'
@@ -71,7 +72,17 @@ export const forgetServer = Effect.fn('sharing.servers.forgetServer')(function* 
 		),
 	)
 	yield* notifyMembers(server.instance_id, 'users')
+	yield* playersChanged([coreId])
 })
+
+/** The Cores with a server that follows the share, for `playersChanged` once it is gone. */
+export const coresFollowing = (instanceId: string) =>
+	Effect.map(
+		all<{
+			core_id: string
+		}>`SELECT DISTINCT core_id FROM hosted_servers WHERE instance_id = ${instanceId}`,
+		(rows) => rows.map(({ core_id }) => core_id),
+	)
 
 /**
  * Record which share a Core server follows and what it is called. The share is the server's own
@@ -218,6 +229,7 @@ export const playerHandlers = {
 		const { allowed, failed } = yield* inviteesOf(user.id, userIds)
 		if (allowed.length)
 			yield* run`INSERT OR IGNORE INTO hosted_server_players (core_id,server_id,user_id,join_type) SELECT ${coreId}, ${serverId}, value, 'invite' FROM json_each(${idList(allowed)})`
+		yield* playersChanged([coreId])
 		yield* notifyReadyInvites(followed.instance_id)
 		yield* notifyMembers(followed.instance_id, 'users', user.id)
 		return { failed }
@@ -235,6 +247,7 @@ export const playerHandlers = {
 			return yield* Forbidden.of('serverOwnerOnly')
 		if (ids.length)
 			yield* run`DELETE FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`
+		yield* playersChanged([coreId])
 		if (roles.server) {
 			const share = roles.server.instance_id
 			yield* notifyMembers(share, 'users', user.id)
