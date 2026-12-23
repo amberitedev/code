@@ -10,15 +10,20 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { expect, it } from '@effect/vitest'
 
 import {
+	InstallToPlayModal,
+	InstallToPlayModalEvents,
+} from '../content/components/InstallToPlayModal.ts'
+import {
 	ModpackAlreadyInstalledModal,
 	ModpackAlreadyInstalledModalEvents,
 } from '../content/components/ModpackAlreadyInstalledModal.ts'
-import { InstallModpack, InstallProject } from '../content/install.ts'
+import { InstallModpack, InstallProject, InstallServerProject } from '../content/install.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
 import { BrowsePage, conflictOf } from './BrowsePage.ts'
 import { ChooseVersionModal, ChooseVersionModalEvents } from './ChooseVersionModal.ts'
+import { JoinServerProject } from '../playing/commands.ts'
 import { instance } from '../playing/testInstance.ts'
 import { RevealOpened } from './BrowseSidebar.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
@@ -43,28 +48,51 @@ const install = HtmlLocator.role('button', { name: 'Install' })
 const args = { projectId: 'pack', versionId: 'v1', title: 'Pack', iconUrl: null }
 const found = { instanceId: 'local:survival', name: 'Survival' }
 
+const filterSection = (title: string) =>
+	Locator.make(`the ${title} section`, (root) =>
+		Locator.elements(root).filter(
+			(node) => node.tag === 'section' && Locator.textOf(node).startsWith(title),
+		),
+	)
+
 /** The page with its tags, instances and one result there. */
-const openPage = (props: { projectType: string; dependencies?: ReadonlyArray<string> }) =>
-	Effect.map(HtmlScene.make(BrowsePage, props), (scene) =>
-		scene
+const openPage = (
+	props: { projectType: string; dependencies?: ReadonlyArray<string> },
+	hit: SearchHit = pack,
+) =>
+	Effect.map(HtmlScene.make(BrowsePage, props), (scene) => {
+		const withTags = scene
 			.shared(I18n, englishIntl)
 			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
 			.expectMount(IntoSidebar())
 			.expectMount(FocusInputOnClick({}))
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
-			.expectMount(
-				Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
-				FocusInputOnClick({}),
-			)
+		// Servers have filters of their own, and no "Depends on" search.
+		const settled =
+			props.projectType === 'server'
+				? ['Type', 'Region', 'Status'].reduce(
+						(scene, title) =>
+							scene.expectMount(
+								Locator.inside(filterSection(title), Locator.className('overflow-y-clip')),
+								AnimateHeight({}),
+							),
+						withTags,
+					)
+				: withTags
+						.expectMount(
+							Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
+							FocusInputOnClick({}),
+						)
+						.expectMount(AnimateHeight({}))
+		return settled
 			.loaded('instances', [])
 			.loaded('pings', {})
 			.loaded('settings', clientSettings)
-			.loaded('results', { hits: [pack], hitsPerPage: 20, totalHits: 1 })
+			.loaded('results', { hits: [hit], hitsPerPage: 20, totalHits: 1 })
 			.expectMount(HtmlLocator.role('button', { name: 'Results per page: 20' }), AnimateWidth({}))
 			.expectMount(HtmlLocator.role('button', { name: 'Sort: Relevance' }), AnimateWidth({}))
-			.expectMount(AnimateHeight({}))
-			.expectMount(RevealOpened({})),
-	)
+			.expectMount(RevealOpened({}))
+	})
 
 it.effect('a modpack this machine has asks before it becomes a second instance', () =>
 	Effect.map(openPage({ projectType: 'modpack' }), (scene) =>
@@ -86,6 +114,41 @@ it.effect('a modpack this machine has asks before it becomes a second instance',
 			),
 	),
 )
+
+it.effect('playing a modpack server no instance has asks first, then installs and joins it', () => {
+	const content = { kind: 'modpack' as const, projectId: 'pack', versionId: 'v1' }
+	const address = 'play.example.net'
+	const smp = { ...pack, projectId: 'smp', projectTypes: ['minecraft_java_server'], title: 'SMP' }
+	const play = HtmlLocator.role('button', { name: 'Play' })
+	const modal = 'install-to-play:smp'
+	return Effect.map(
+		openPage({ projectType: 'server' }, { ...smp, minecraftJavaServer: { address, content } }),
+		(scene) =>
+			scene
+				.keepPending('pings')
+				.click(play)
+				.resolve(JoinServerProject, null)
+				.expectNone()
+				// Closed without installing, the server can be played again.
+				.childEmit(InstallToPlayModal, modal, InstallToPlayModalEvents.Closed())
+				.click(play)
+				.resolve(JoinServerProject, null)
+				.childEmit(InstallToPlayModal, modal, InstallToPlayModalEvents.Install())
+				.expectExact(
+					InstallServerProject.make({
+						projectId: 'smp',
+						name: 'SMP',
+						iconUrl: null,
+						address,
+						content,
+					}),
+				)
+				.resolve(InstallServerProject, { _tag: 'Installed', projectId: 'smp' })
+				.expectExact(JoinServerProject.make({ projectId: 'smp' }))
+				.resolve(JoinServerProject, 'smp-instance')
+				.childEmit(InstallToPlayModal, modal, InstallToPlayModalEvents.Closed()),
+	)
+})
 
 const matches = {
 	hits: [{ ...pack, projectId: 'create', projectTypes: ['mod'], title: 'Create' }],
@@ -194,11 +257,7 @@ it.effect(
 	() => {
 		const at = { where: { _tag: 'Local' as const }, instanceId: 'survival' }
 		const mod = { ...pack, projectId: 'sodium', projectTypes: ['mod'], title: 'Sodium' }
-		const loaderSection = Locator.make('the Loader section', (root) =>
-			Locator.elements(root).filter(
-				(node) => node.tag === 'section' && Locator.textOf(node).startsWith('Loader'),
-			),
-		)
+		const loaderSection = filterSection('Loader')
 		const fabric = { name: 'fabric', icon: '', supportedProjectTypes: ['mod'] }
 		return Effect.map(
 			HtmlScene.make(BrowsePage, { projectType: 'mod', instanceId: 'survival' }),

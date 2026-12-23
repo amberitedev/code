@@ -12,6 +12,11 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { SwitchVersion } from '../content/components/SwitchVersionModal.ts'
+import {
+	InstallToPlayModal,
+	InstallToPlayModalEvents,
+} from '../content/components/InstallToPlayModal.ts'
+import { InstallServerProject } from '../content/install.ts'
 import { englishIntl } from '../i18n.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { ProjectPage } from './ProjectPage.ts'
@@ -160,6 +165,43 @@ it.effect('a server project shows its live players in the header', () =>
 			.expect(Locator.text('21 online'))
 			.toExist(),
 	),
+)
+
+it.effect('playing a modpack server no instance has asks before it installs', () =>
+	scene({ id: 'aero', tab: 'description' }, (s) => {
+		const content = { kind: 'modpack' as const, projectId: 'pack', versionId: 'v1' }
+		const address = 'play.example.com'
+		quiet(
+			s
+				.keepPending('versions')
+				.loaded('project', { ...project, id: 'aero', title: 'Aero SMP' })
+				.loaded('projectV3', { ...server, minecraftJavaServer: { address, content } }),
+		)
+			.keepPending('modpackVersion')
+			.keepPending('modpackProject')
+			.expectMount(InnerHtml({ html: '<p>Body</p>\n' }))
+			.expectMount(TrackRows())
+			.click(HtmlLocator.role('button', { name: 'Play' }))
+			.expectNone()
+			.childEmit(InstallToPlayModal, 'install-to-play', InstallToPlayModalEvents.Install())
+			.expectExact(
+				InstallServerProject.make({
+					projectId: 'aero',
+					name: 'Aero SMP',
+					iconUrl: null,
+					address,
+					content,
+				}),
+			)
+			.resolve(InstallServerProject, { _tag: 'Installed', projectId: 'aero' })
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: { title: 'Installed Aero SMP', type: 'success' },
+				}),
+			)
+			.childEmit(InstallToPlayModal, 'install-to-play', InstallToPlayModalEvents.Closed())
+	}),
 )
 
 it.effect('a project opened for an instance shows the instance above it', () =>

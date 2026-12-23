@@ -487,7 +487,10 @@ export const OpenedLinksView = Html.component({
 			}),
 			InstallToInstanceModal(h, {
 				key: 'install-project',
-				props: { picking: model.offer?._tag === 'Project' ? model.offer.picking : null },
+				props: {
+					picking: model.offer?._tag === 'Project' ? model.offer.picking : null,
+					showProject: true,
+				},
 				onEmit: { Closed: () => Message.ClosedInstall() },
 			}),
 			model.offer?._tag === 'Modpack' &&
