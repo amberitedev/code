@@ -340,13 +340,13 @@ export const SandboxSettingsFormNoDeps = Html.component({
 							}),
 						),
 					],
-				}),
+				}).class('shadow-none'),
 				unavailableReason !== null &&
 					sandboxed &&
 					Admonition(h, {
 						type: 'critical',
 						body: intl.formatMessage(messages.unavailable, { reason: unavailableReason }),
-					}),
+					}).class('shadow-none'),
 				row(
 					'sandbox-mode',
 					intl.formatMessage(instance ? messages.instanceTitle : messages.title),

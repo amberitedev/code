@@ -209,7 +209,7 @@ export const AppearanceTab = (h: Html.H<SettingsMessage>, context: DisplayContex
 			}).class('mt-6'),
 		),
 		h.div
-			.class('mt-8 border-0 border-t border-solid border-divider pt-6')
+			.class('mt-8 border-0 border-t border-solid border-surface-5 pt-6')
 			.children(
 				h.div
 					.class('flex flex-col gap-6')

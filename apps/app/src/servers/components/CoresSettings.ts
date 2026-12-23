@@ -351,7 +351,7 @@ export const CoresSettings = Html.component({
 								.on('click', Message.ClickedRemove({ core: picked }))
 								.children(UnlinkIcon(h), 'Remove'),
 						],
-					}),
+					}).class('shadow-none'),
 				protocol < PROTOCOL_VERSION &&
 					Admonition(h, {
 						type: 'warning',
@@ -361,12 +361,12 @@ export const CoresSettings = Html.component({
 								.on('click', Message.ClickedUpdate({ core: picked }))
 								.children(UpdatedIcon(h), 'Update this Core'),
 						],
-					}),
+					}).class('shadow-none'),
 				protocol > PROTOCOL_VERSION &&
 					Admonition(h, {
 						type: 'warning',
 						body: 'This Core is newer than this App. Update Amberite.',
-					}),
+					}).class('shadow-none'),
 				storage !== null && [
 					h.section
 						.attr('aria-labelledby', 'core-pool-title')
@@ -390,7 +390,7 @@ export const CoresSettings = Html.component({
 								Admonition(h, {
 									type: 'warning',
 									body: "Friends can't store files here until Core runs as a service.",
-								}),
+								}).class('shadow-none'),
 						),
 					storageSection(h, {
 						core: picked,

@@ -100,7 +100,7 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 		const rows = AsyncResult.isSuccess(instances)
 			? instances.value.filter(({ id }) => hiddenIds.has(id))
 			: []
-		return h.section.class('mt-8 border-0 border-t border-solid border-divider pt-6').children(
+		return h.section.class('mt-8 border-0 border-t border-solid border-surface-5 pt-6').children(
 			h.h2
 				.class('m-0 text-xl font-semibold text-contrast')
 				.children(intl.formatMessage(messages.title)),
@@ -114,7 +114,7 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 							h.div
 								.key(instance.id)
 								.class(
-									'relative flex items-center gap-3 rounded-xl bg-surface-3 p-3 transition-[filter] hover:brightness-110',
+									'relative flex items-center gap-3 rounded-[20px] bg-surface-3 p-3 transition-[filter] hover:brightness-110',
 								)
 								.children(
 									h.button
@@ -123,7 +123,7 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 											'aria-label': intl.formatMessage(messages.open, { name: instance.name }),
 										})
 										.class(
-											'absolute inset-0 cursor-pointer rounded-xl border-none bg-transparent -outline-offset-2',
+											'absolute inset-0 cursor-pointer rounded-[20px] border-none bg-transparent -outline-offset-2',
 										)
 										.on('click', Message.ClickedOpen({ instanceId: instance.id })),
 									InstanceIcon(h, {

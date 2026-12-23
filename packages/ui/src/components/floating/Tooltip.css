@@ -11,6 +11,11 @@
 		overlay 0.08s allow-discrete;
 }
 
+/* Its trigger was scrolled out of view. */
+.tooltip-positioner[data-anchor-hidden] {
+	visibility: hidden;
+}
+
 /* The old floating-vue tooltip: fades and grows in from 90%, and fades out growing to 110%. */
 .tooltip-popup {
 	transition:
