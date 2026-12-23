@@ -446,7 +446,6 @@ fn onboarding(
     Onboarding {
         created_instance: checklist.has_created_instance,
         signed_into_minecraft: checklist.has_logged_into_minecraft,
-        signed_into_account: checklist.has_logged_into_modrinth,
         show_checklist: checklist.show_checklist,
     }
 }

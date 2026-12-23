@@ -609,7 +609,7 @@ fn answer_share(fake: &FakeBackend) {
 async fn signed_in(dir: &std::path::Path, url: &str) -> Arc<Engine> {
     let mut config = config(dir.to_path_buf()).await;
     config.side = shared::Side::Client;
-    config.accounts = Some(AccountEndpoints::new(url, None).unwrap());
+    config.accounts = Some(AccountEndpoints::new(url).unwrap());
     let engine = Engine::new(config).await.unwrap();
     engine.sessions.set_backend_session(Some(BackendSession {
         base_url: url.parse().unwrap(),

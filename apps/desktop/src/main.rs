@@ -90,6 +90,15 @@ async fn start_engine(
         reactions::start(&state, Arc::clone(&presence), app.clone(), paths);
         #[cfg(debug_assertions)]
         dev::sign_in(&state, &presence).await;
+        let renamed = state.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = accounts::amberite::update_names(&renamed).await
+            {
+                tracing::warn!(
+                    "Could not update Minecraft names on Amberite: {error}"
+                );
+            }
+        });
         let prewarming = state.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(error) =

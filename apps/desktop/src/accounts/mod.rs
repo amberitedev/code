@@ -1,6 +1,6 @@
+pub mod amberite;
 pub mod minecraft_auth;
 pub mod mr_auth;
-pub mod oauth_utils;
 pub mod rpc;
 pub mod self_hosted;
 pub mod state;

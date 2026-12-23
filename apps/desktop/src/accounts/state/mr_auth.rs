@@ -1,14 +1,11 @@
 use crate::accounts::self_hosted::client;
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use engine::Sessions;
 use engine::self_hosted::accounts::api;
-use engine::{FetchSemaphore, Sessions, fetch_advanced};
-use reqwest::Method;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 
 rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
-
-rsfx::import!({ User } from "@amberite/contracts/modrinth");
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ModrinthCredentials {
@@ -21,18 +18,12 @@ pub struct ModrinthCredentials {
 impl ModrinthCredentials {
     pub async fn get_and_refresh(
         db: &SqliteClient,
-        semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> engine::Result<Option<Self>> {
         let creds = Self::get_active(db.pool()).await?;
 
         if let Some(mut creds) = creds {
             if creds.expires < Utc::now() {
-                #[derive(Deserialize)]
-                struct Session {
-                    session: String,
-                }
-
                 let refreshed = match api(sessions) {
                     Some(api) => match client(api, &creds.session) {
                         Ok(backend) => backend
@@ -42,24 +33,7 @@ impl ModrinthCredentials {
                             .map(|answer| answer.session),
                         Err(_) => None,
                     },
-                    None => fetch_advanced(
-                        Method::POST,
-                        concat!(env!("MODRINTH_API_URL"), "session/refresh"),
-                        None,
-                        None,
-                        Some(("Authorization", &*creds.session)),
-                        None,
-                        None,
-                        Some("/v2/session/refresh"),
-                        semaphore,
-                        sessions,
-                    )
-                    .await
-                    .ok()
-                    .and_then(|resp| {
-                        serde_json::from_slice::<Session>(&resp).ok()
-                    })
-                    .map(|value| value.session),
+                    None => None,
                 };
 
                 if let Some(session) = refreshed {
@@ -197,62 +171,4 @@ impl ModrinthCredentials {
 fn changed(db: &SqliteClient) {
     db.reactivity()
         .invalidate([crate::accounts::keys::ACCOUNTS]);
-}
-
-pub const fn get_login_url() -> &'static str {
-    concat!(env!("MODRINTH_URL"), "auth/sign-in")
-}
-
-pub const fn get_signup_url() -> &'static str {
-    concat!(env!("MODRINTH_URL"), "auth/sign-up")
-}
-
-pub async fn finish_login_flow(
-    code: &str,
-    semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> engine::Result<ModrinthCredentials> {
-    // The authorization code actually is the access token, since labrinth doesn't
-    // issue separate authorization codes. Therefore, this is equivalent to an
-    // implicit OAuth grant flow, and no additional exchanging or finalization is
-    // needed. TODO not do this for the reasons outlined at
-    // https://oauth.net/2/grant-types/implicit/
-
-    let user_id = fetch_user_id(code, semaphore, sessions).await?;
-
-    Ok(ModrinthCredentials {
-        session: code.to_string(),
-        expires: Utc::now() + Duration::weeks(2),
-        user_id,
-        active: true,
-    })
-}
-
-async fn fetch_user_id(
-    token: &str,
-    semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> engine::Result<String> {
-    if let Some(api) = api(sessions) {
-        let user = client(api, token)?
-            .call(backend_rpcs::GetCurrentUser)
-            .await?;
-        return Ok(user.id);
-    }
-    let result = fetch_advanced(
-        Method::GET,
-        concat!(env!("MODRINTH_API_URL"), "user"),
-        None,
-        None,
-        Some(("Authorization", token)),
-        None,
-        None,
-        Some("/v2/user"),
-        semaphore,
-        sessions,
-    )
-    .await?;
-    let user: User = serde_json::from_slice(&result)?;
-
-    Ok(user.id)
 }

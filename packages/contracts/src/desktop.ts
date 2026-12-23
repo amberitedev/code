@@ -50,6 +50,8 @@ export type Screenshot = typeof Screenshot.Type
 export const Person = Schema.Struct({
 	userId: Schema.String,
 	username: Schema.String,
+	/** The name it chose to go by, shown first. */
+	displayName: Schema.NullOr(Schema.String),
 	avatarUrl: Schema.NullOr(Schema.String),
 })
 export type Person = typeof Person.Type

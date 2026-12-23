@@ -58,8 +58,7 @@ export class UpdateFailed extends Schema.TaggedError<UpdateFailed>()('UpdateFail
 export const Onboarding = Schema.Struct({
 	createdInstance: Schema.Boolean,
 	signedIntoMinecraft: Schema.Boolean,
-	signedIntoAccount: Schema.Boolean,
-	/** It hides for good once all three are done. */
+	/** It hides for good once both are done. */
 	showChecklist: Schema.Boolean,
 })
 export type Onboarding = typeof Onboarding.Type

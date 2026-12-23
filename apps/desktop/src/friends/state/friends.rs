@@ -54,12 +54,9 @@ impl FriendsSocket {
         }
         let sessions = &state.sessions;
 
-        let credentials = ModrinthCredentials::get_and_refresh(
-            state.pool(),
-            &state.api_semaphore,
-            sessions,
-        )
-        .await?;
+        let credentials =
+            ModrinthCredentials::get_and_refresh(state.pool(), sessions)
+                .await?;
 
         // Friends live only on our backend, so without one there is no socket.
         if let Some(credentials) = credentials

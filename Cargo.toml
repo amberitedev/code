@@ -22,7 +22,6 @@ rust-version = "1.95.0"
 repository = "https://github.com/modrinth/code"
 
 [workspace.dependencies]
-aes-gcm = "0.11.1"
 anyhow = "1.0.104"
 ashpd = { version = "0.11.0", default-features = false, features = ["tokio"] }
 async-minecraft-ping = { path = "packages/async-minecraft-ping" }

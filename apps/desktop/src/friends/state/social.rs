@@ -124,6 +124,7 @@ impl Social {
                 Some(Friend {
                     user_id: user.id.clone(),
                     username: user.username.clone(),
+                    display_name: user.display_name.clone(),
                     avatar_url: user.avatar_url.clone(),
                     accepted: row.accepted,
                     incoming: incoming(row, &account.user_id),
@@ -307,6 +308,7 @@ fn person(user: &User) -> Person {
     Person {
         user_id: user.id.clone(),
         username: user.username.clone(),
+        display_name: user.display_name.clone(),
         avatar_url: user.avatar_url.clone(),
     }
 }
