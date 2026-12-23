@@ -29,6 +29,8 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
+import { CopyText } from '../../CopyText.ts'
+import { copiedAddress, copyAddressLabel } from '../copiedAddress.ts'
 import { answer, isUp, joinAddress, runs } from '../servers.ts'
 import { ServerIcon } from './ServerIcon.ts'
 import { ServerPush } from './ServerPush.ts'
@@ -38,15 +40,6 @@ const messages = defineMessages({
 	configuring: {
 		id: 'servers.manage.header.configuring',
 		defaultMessage: 'Configuring server...',
-	},
-	copyAddress: { id: 'servers.manage.header.copy-address', defaultMessage: 'Copy server address' },
-	addressCopied: {
-		id: 'servers.manage.header.address-copied',
-		defaultMessage: 'Server address copied',
-	},
-	addressCopiedText: {
-		id: 'servers.manage.header.address-copied-text',
-		defaultMessage: "Your server's address has been copied to your clipboard.",
 	},
 	linkedTo: { id: 'servers.manage.header.linked-to', defaultMessage: 'Linked to' },
 	settings: { id: 'servers.manage.header.settings', defaultMessage: 'Server settings' },
@@ -101,15 +94,6 @@ export class SetServerPower extends Command.Service<SetServerPower>()('servers/S
 	)
 }
 
-const CopyAddress = Command.make(
-	'servers/CopyAddress',
-	{ args: { address: Schema.String } },
-	({ address }) =>
-		Effect.promise(() => navigator.clipboard.writeText(address)).pipe(
-			Effect.as(Message.CopiedAddress()),
-		),
-)
-
 /** A server's icon, name and what it runs, with its power buttons and settings. */
 export const ServerHeader = Html.component({
 	name: 'ServerHeader',
@@ -162,18 +146,9 @@ export const ServerHeader = Html.component({
 						},
 					}),
 				),
-			ClickedCopyAddress: ($, { address }) => $.run(CopyAddress.make({ address })),
-			CopiedAddress: ($) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.addressCopied),
-							text: $.reads.intl.formatMessage(messages.addressCopiedText),
-							type: 'success',
-						},
-					}),
-				),
+			ClickedCopyAddress: ($, { address }) =>
+				$.run(CopyText.make({ text: address }).pipe(Command.map(() => Message.CopiedAddress()))),
+			CopiedAddress: ($) => $.send(Notifications, copiedAddress($.reads.intl)),
 			ClickedSettings: ($) => $.emit(ServerHeaderEvents.OpenedSettings()),
 		},
 		view: (h, model) => {
@@ -279,7 +254,7 @@ export const ServerHeader = Html.component({
 									PageHeaderMetadataItem(h, {
 										key: 'address',
 										icon: LinkIcon,
-										tooltip: t(messages.copyAddress),
+										tooltip: t(copyAddressLabel),
 										action: Message.ClickedCopyAddress({ address }),
 										children: [address],
 									}),
@@ -342,4 +317,4 @@ export const ServerHeader = Html.component({
 			})
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(GetProject.layer, SetServerPower.layer)))
+	.pipe(Component.provide(Layer.mergeAll(GetProject.layer, SetServerPower.layer, CopyText.layer)))

@@ -77,7 +77,7 @@ const messages = defineMessages({
 		defaultMessage: 'Unpublishing...',
 	},
 	unpublishDescription: {
-		id: 'server.settings.sharing.unpublish-description',
+		id: 'server.settings.sharing.unpublish-share-description',
 		defaultMessage:
 			'Remove the shared instance for this server and stop sending content updates to players. Your server and its content will not be affected.',
 	},

@@ -17,7 +17,7 @@ import type { ContentSide, Sides } from '../sides.ts'
 const messages = defineMessages({
 	enabledFor: { id: 'content.enabled-for.label', defaultMessage: 'Enabled for' },
 	description: {
-		id: 'content.enabled-for.description',
+		id: 'hosting.content.enabled-for.description',
 		defaultMessage:
 			'Choose where this content goes. Installed on your server, or included in the instance players download.',
 	},
