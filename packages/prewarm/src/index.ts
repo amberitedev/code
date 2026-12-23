@@ -2,7 +2,7 @@
 // between checkouts: from a cache, from CI, or by compiling in a build output that starts as a
 // copy of another checkout's. It also runs Cargo's tests and Clippy in that build output.
 
-export { clippyCrates, testCrates } from './commands.ts'
+export { checkCrates, clippyCrates, testCrates } from './commands.ts'
 export { importedPackages, submodules } from './crates.ts'
 export {
 	ensureProgram,

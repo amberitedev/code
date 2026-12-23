@@ -1,9 +1,10 @@
-import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 
 import { expect, it } from 'vitest'
+
+import { check } from './check-rust-tests.ts'
 
 // Each file as check:changed names it, untracked; the lines the script reports in it.
 const FILES: Readonly<Record<string, readonly [source: string, lines: ReadonlyArray<number>]>> = {
@@ -77,15 +78,12 @@ it('reports sleeps, clock deltas and unmarked ignores in test code, and only the
 			NodeFS.writeFileSync(file, source)
 			return file.replaceAll('\\', '/')
 		})
-		const result = NodeChildProcess.spawnSync(
-			process.execPath,
-			[NodePath.join(import.meta.dirname, 'check-rust-tests.ts'), ...files],
-			{ encoding: 'utf8' },
-		)
+		const found = check(files)
 		const reported = Object.keys(FILES).map((name) =>
-			[...result.stderr.matchAll(/^(.+\.rs):(\d+): /gm)]
-				.filter(([, file]) => file!.endsWith(`/${name}`))
-				.map(([, , line]) => Number(line)),
+			found.flatMap((problem) => {
+				const [, file, line] = /^(.+\.rs):(\d+): /.exec(problem)!
+				return file!.endsWith(`/${name}`) ? [Number(line)] : []
+			}),
 		)
 		expect(reported).toEqual(Object.values(FILES).map(([, lines]) => lines))
 	} finally {

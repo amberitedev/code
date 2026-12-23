@@ -20,6 +20,7 @@ import * as Queue from 'effect/Queue'
 import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
 import {
+	checkCrates,
 	clippyCrates,
 	engineEnvFile,
 	ensureProgram,
@@ -330,11 +331,12 @@ async function main(): Promise<void> {
 	if (command === 'logs') return openLogs(paths)
 	if (command === 'build') return buildPrograms(paths, commandArgs)
 	if (command === 'test') return testCrates(paths, readSharedEnv(paths), commandArgs)
+	if (command === 'check') return checkCrates(paths, readSharedEnv(paths), commandArgs)
 	if (command === 'clippy') return clippyCrates(paths, readSharedEnv(paths), commandArgs)
 	if (command === 'open') return openTerminal(paths, commandArgs)
 	if (command !== 'dev') {
 		throw new DevRunnerError(
-			`Unknown command ${command ?? ''}. Expected dev, open, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test or clippy.`,
+			`Unknown command ${command ?? ''}. Expected dev, open, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, check or clippy.`,
 		)
 	}
 	return dev(paths, parseInput(commandArgs))
@@ -941,32 +943,14 @@ function readSharedEnv(paths: WorktreePaths): NodeJS.ProcessEnv {
 }
 
 /**
- * `build [--clippy <crate>]... [--test <crate>]...`: compiles the App and Core for this checkout's current Rust without
- * starting anything, so a later `dev` finds them ready. `dev` runs it before it starts the Cores and Apps.
- * With `--clippy` and `--test`, the crates are linted and then tested after it, failed or not. `--artifact` alone builds nothing
- * and prints the name CI keeps this build's programs under.
+ * `build`: compiles the App and Core for this checkout's current Rust without starting anything, so
+ * a later `dev` finds them ready. `dev` runs it before it starts the Cores and Apps. `--artifact`
+ * builds nothing and prints the name CI keeps this build's programs under.
  */
 async function buildPrograms(paths: WorktreePaths, args: ReadonlyArray<string>): Promise<void> {
-	if (args.length === 1 && args[0] === '--artifact') return buildProgramsOnce(paths, true)
-	const named = (flag: string) =>
-		args.filter((_, index) => index % 2 === 1 && args[index - 1] === flag)
-	if (
-		args.length % 2 === 1 ||
-		args.some((arg, index) => index % 2 === 0 && arg !== '--clippy' && arg !== '--test')
-	) {
-		throw new DevRunnerError('build takes only `--clippy <crate>` and `--test <crate>` pairs.')
+	if (args.some((arg) => arg !== '--artifact')) {
+		throw new DevRunnerError('build takes only `--artifact`.')
 	}
-	await buildProgramsOnce(paths)
-	// One after the other: they share this checkout's build output.
-	const linted = named('--clippy')
-	if (linted.length > 0) {
-		await clippyCrates(paths, readSharedEnv(paths), [...linted, '--test', ...named('--test')])
-	} else if (named('--test').length > 0) {
-		await testCrates(paths, readSharedEnv(paths), named('--test'))
-	}
-}
-
-async function buildProgramsOnce(paths: WorktreePaths, nameOnly = false): Promise<void> {
 	const ports = portsForOffset(0)
 	const specs = createStackSpecs({
 		branch: currentBranch(paths.worktree),
@@ -978,7 +962,7 @@ async function buildProgramsOnce(paths: WorktreePaths, nameOnly = false): Promis
 		shape: { apps: [{ name: 'alice' }], cores: 1, id: 'build' },
 	})
 	const spec = specs.find((candidate) => candidate.program)!
-	if (nameOnly) {
+	if (args.includes('--artifact')) {
 		console.log(programsArtifact(programKey(paths.worktree, spec.program!.build)))
 		return
 	}

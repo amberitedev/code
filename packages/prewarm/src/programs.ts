@@ -542,6 +542,38 @@ function saveProgram(build: ProgramBuild, folder: string): void {
 	}
 }
 
+/**
+ * The programs' packages and features with `crates` beside them, so every other crate is the one
+ * the programs compile. The crates' own default features come back on, except the App's, which the
+ * programs leave off.
+ */
+function besidePrograms(paths: Checkout, crates: ReadonlyArray<string>): ReadonlyArray<string> {
+	const defaults = [...localCrates(paths.worktree).values()].filter(
+		(crate) =>
+			crates.includes(crate.name) &&
+			crate.features.includes('default') &&
+			crate.name !== 'amberite-app',
+	)
+	return [
+		...PROGRAM_PACKAGES,
+		...crates.flatMap((crate) => (PROGRAM_PACKAGES.includes(crate) ? [] : ['--package', crate])),
+		...DEV_FEATURES,
+		...defaults.flatMap((crate) => ['--features', `${crate.name}/default`]),
+	]
+}
+
+/** `cargo check` of the App, the Core and `crates`, and of what their tests compile. */
+export function checkBuild(
+	paths: Checkout,
+	env: NodeJS.ProcessEnv,
+	crates: ReadonlyArray<string>,
+): Omit<TestBuild, 'inputs'> {
+	return {
+		...programsBuild(paths, env),
+		cargoArgs: ['check', '--locked', ...besidePrograms(paths, crates), '--all-targets'],
+	}
+}
+
 export function testBuild(
 	paths: Checkout,
 	env: NodeJS.ProcessEnv,
@@ -554,20 +586,11 @@ export function testBuild(
 	const targets = tested.flatMap((crate) => crate.testTargets)
 	return {
 		...shared,
-		// The programs' packages and features, so every crate the tests do not test is the one the
-		// programs compiled. Target flags then pick only the tested crates' tests. Their own default
-		// features come back on, except the App's, which the programs leave off.
+		// Target flags pick only the tested crates' tests.
 		cargoArgs: [
 			'test',
 			'--locked',
-			...PROGRAM_PACKAGES,
-			...crates.flatMap((crate) => (PROGRAM_PACKAGES.includes(crate) ? [] : ['--package', crate])),
-			...DEV_FEATURES,
-			...tested.flatMap((crate) =>
-				crate.features.includes('default') && crate.name !== 'amberite-app'
-					? ['--features', `${crate.name}/default`]
-					: [],
-			),
+			...besidePrograms(paths, crates),
 			// Cargo takes `--lib` once, for every selected package.
 			...(targets.includes('--lib') ? ['--lib'] : []),
 			...targets.filter((target) => target !== '--lib'),

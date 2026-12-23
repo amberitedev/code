@@ -4,6 +4,9 @@ import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
+// The test runs the script as its own process, which hides it from `vitest --changed`.
+import './ci-restore-mtimes.ts?raw'
+
 const SCRIPT = NodePath.join(import.meta.dirname, 'ci-restore-mtimes.ts')
 
 describe('ci-restore-mtimes', () => {

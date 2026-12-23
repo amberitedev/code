@@ -9,6 +9,8 @@ import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
+import { codeOnly } from './rust-source.ts'
+
 const QUARANTINE = /^\s*\/\/ quarantine: #\d+ \S/
 // `cfg(test)`, or `cfg(all(..., test, ...))`: compiled only into tests.
 const TEST_CFG =
@@ -33,62 +35,6 @@ const WAITS = [
 					/\btokio::time::(?:\{[^}]*)?\bInstant\b/.test(test))),
 	},
 ]
-
-/**
- * The source with every comment, string and character literal blanked to spaces, keeping its
- * length and line breaks, so code can be searched and braces matched.
- */
-function codeOnly(source: string): string {
-	const out = source.split('')
-	const blank = (from: number, to: number) => {
-		for (let i = from; i < to; i++) if (out[i] !== '\n') out[i] = ' '
-	}
-	let i = 0
-	while (i < source.length) {
-		let end = i + 1
-		if (source.startsWith('//', i)) {
-			end = source.indexOf('\n', i)
-			if (end < 0) end = source.length
-		} else if (source.startsWith('/*', i)) {
-			// Block comments nest.
-			let depth = 0
-			end = i
-			do {
-				if (source.startsWith('/*', end)) depth++
-				else if (source.startsWith('*/', end)) depth--
-				else {
-					end++
-					continue
-				}
-				end += 2
-			} while (depth > 0 && end < source.length)
-		} else if (/^b?r#*"/.test(source.slice(i, i + 260)) && !/\w/.test(source[i - 1] ?? '')) {
-			const close = `"${/^b?r(#*)"/.exec(source.slice(i, i + 260))![1]}`
-			const found = source.indexOf(close, source.indexOf('"', i) + 1)
-			end = found < 0 ? source.length : found + close.length
-		} else if (source[i] === '"') {
-			end = i + 1
-			while (end < source.length && source[end] !== '"') end += source[end] === '\\' ? 2 : 1
-			end++
-		} else if (source[i] === "'") {
-			// A character literal closes within a few characters; a lifetime never does.
-			const char = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'])'/.exec(
-				source.slice(i, i + 12),
-			)
-			if (!char) {
-				i++
-				continue
-			}
-			end = i + char[0].length
-		} else {
-			i++
-			continue
-		}
-		blank(i, end)
-		i = end
-	}
-	return out.join('')
-}
 
 type Range = { readonly from: number; readonly to: number; readonly paused: boolean }
 
@@ -171,23 +117,27 @@ function testFiles(files: ReadonlyArray<string>): ReadonlySet<string> {
 	return tests
 }
 
-const tracked = NodeChildProcess.execFileSync('git', ['ls-files', '-z', '--', '*.rs'], {
-	encoding: 'utf8',
-	maxBuffer: 64 * 1024 * 1024,
-})
-	.split('\0')
-	.filter((file) => file && NodeFS.existsSync(file))
-const named = process.argv.slice(2).map((file) => file.replaceAll('\\', '/'))
-// Named files may be new and untracked; they can be tests, or declare test modules, too.
-const tests = testFiles([...new Set([...tracked, ...named])])
-let failed = false
-for (const file of named.length > 0 ? named : tracked) {
-	for (const problem of problems(NodeFS.readFileSync(file, 'utf8'), tests.has(file))) {
-		console.error(`${file}:${problem}`)
-		failed = true
-	}
+/** What breaks the rules in `named`, or in every tracked file when none is, as `file:line: message`. */
+export function check(named: ReadonlyArray<string>): ReadonlyArray<string> {
+	const tracked = NodeChildProcess.execFileSync('git', ['ls-files', '-z', '--', '*.rs'], {
+		encoding: 'utf8',
+		maxBuffer: 64 * 1024 * 1024,
+	})
+		.split('\0')
+		.filter((file) => file && NodeFS.existsSync(file))
+	// Named files may be new and untracked; they can be tests, or declare test modules, too.
+	const tests = testFiles([...new Set([...tracked, ...named])])
+	return (named.length > 0 ? named : tracked).flatMap((file) =>
+		problems(NodeFS.readFileSync(file, 'utf8'), tests.has(file)).map(
+			(problem) => `${file}:${problem}`,
+		),
+	)
 }
-if (failed) {
-	console.error('\nSee docs/internals/testing.md, Waiting for work.')
-	process.exitCode = 1
+
+if (import.meta.main) {
+	const found = check(process.argv.slice(2).map((file) => file.replaceAll('\\', '/')))
+	if (found.length > 0) {
+		console.error(`${found.join('\n')}\n\nSee docs/internals/testing.md, Waiting for work.`)
+		process.exitCode = 1
+	}
 }

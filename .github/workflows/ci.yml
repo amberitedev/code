@@ -59,6 +59,7 @@ jobs:
               - .cargo/**
               - clippy.toml
               - scripts/check-rust-tests.ts
+              - scripts/rust-source.ts
               # Whole crate folders: crates compile in or test against files of every type.
               - apps/desktop/**
               - apps/core/**
@@ -75,9 +76,14 @@ jobs:
 
   checks:
     name: Lint, typecheck, and test
-    # GitHub's cache keeps installs and typecheck results between runs.
-    runs-on: ubuntu-latest
+    # The runner's cache keeps installs and typecheck results between runs. The repository variable
+    # CHECKS_RUNNER moves this job and "Modrinth spec" to another runner, such as
+    # blacksmith-2vcpu-ubuntu-2604, with no change here.
+    runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
     env:
+      # A pull request runs the unit tests its changes reach; every other run is the full suite, which
+      # catches what Vitest's import graph misses.
+      UNIT_TESTS: ${{ github.event_name == 'pull_request' && '--changed HEAD^1' || '' }}
       TYPECHECK_CACHE: |
         apps/backend/node_modules/.cache/typecheck.tsbuildinfo
         packages/contracts/node_modules/.cache/typecheck.tsbuildinfo
@@ -134,7 +140,7 @@ jobs:
             if "$@" > "$RUNNER_TEMP/$name.log" 2>&1; then echo 0; else echo $?; fi > "$RUNNER_TEMP/$name.status"
           }
           lane typecheck sh -c "pnpm --filter @amberite/backend --filter @amberite/contracts --filter @amberite/shared --filter @amberite/fixtures --filter @amberite/prewarm --filter @amberite/modrinth-ui-dev --filter @amberite/ui --filter @amberite/client-runtime --filter @amberite/app typecheck && pnpm --filter @amberite/backend test" &
-          lane unit pnpm test:unit &
+          lane unit pnpm test:unit $UNIT_TESTS &
           wait
           tail --pid="$(cat "$RUNNER_TEMP/text.pid")" -f /dev/null
           failed=
@@ -160,7 +166,7 @@ jobs:
   # only on a schedule: `if: github.event_name == 'schedule'`.
   live:
     name: Modrinth spec
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
