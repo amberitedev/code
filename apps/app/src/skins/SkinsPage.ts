@@ -1,3 +1,4 @@
+import type { MinecraftAccount } from '@amberite/contracts/accounts'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { MinecraftUnreachable } from '@amberite/contracts/accounts'
 import { Cape, InvalidSkinTexture, Skin } from '@amberite/contracts/skins'
@@ -394,6 +395,10 @@ const GRID =
 	'grid w-full grid-cols-3 gap-3 min-[1300px]:grid-cols-4 min-[1750px]:grid-cols-5 min-[2050px]:grid-cols-6'
 const CARD = 'relative aspect-[31/40] w-full min-w-0 box-border rounded-xl'
 
+const activeAccount = (
+	accounts: AsyncResult.AsyncResult<ReadonlyArray<MinecraftAccount>, unknown>,
+) => (AsyncResult.isSuccess(accounts) ? accounts.value.find(({ active }) => active) : undefined)
+
 /**
  * The skin selector: the skin worn now, previewed beside the account's own skins and Minecraft's
  * defaults. A click previews one, Apply wears it. Kept skins change arms and cape under Edit skin.
@@ -550,9 +555,11 @@ export const SkinsPageNoDeps = Html.component({
 	},
 	subscriptions: ({ queries }) => [
 		HtmlSubscription.onConnectivity((online) => Message.ChangedConnectivity({ online })),
-		// Applying a skin, or switching account, ends the preview once the worn skin is another.
-		Subscription.make('worn', skinKey(wornOf(queries.skins)), () =>
-			Stream.make(Message.ChangedWorn()),
+		// Applying a skin or switching account ends the preview. Two accounts can wear the same skin.
+		Subscription.make(
+			'worn',
+			`${activeAccount(queries.accounts)?.id ?? ''}:${skinKey(wornOf(queries.skins))}`,
+			() => Stream.make(Message.ChangedWorn()),
 		),
 	],
 	head: () => [Head.title('Skins')],
@@ -574,9 +581,7 @@ export const SkinsPageNoDeps = Html.component({
 		const settings = AsyncResult.isSuccess(h.queries.settings)
 			? h.queries.settings.value
 			: undefined
-		const accountName = AsyncResult.isSuccess(h.queries.accounts)
-			? h.queries.accounts.value.find(({ active }) => active)?.name
-			: undefined
+		const accountName = activeAccount(h.queries.accounts)?.name
 		const nametag = settings?.hideNametagSkinsPage === true ? undefined : accountName
 		const pending = model.previewing !== null && !sameSkin(model.previewing, worn)
 		const picture = (skin: Skin) =>
