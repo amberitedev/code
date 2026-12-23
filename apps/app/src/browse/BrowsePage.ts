@@ -1,5 +1,5 @@
 import type { Instance } from '@amberite/contracts/engine'
-import type { GameVersion, SearchHit } from '@amberite/contracts/modrinth'
+import type { SearchHit } from '@amberite/contracts/modrinth'
 import { SearchIndex } from '@amberite/contracts/modrinth'
 import { Where } from '@amberite/client-runtime/instances'
 import {
@@ -7,7 +7,12 @@ import {
 	InstanceInfo,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
-import { GetProject, GetTags, SearchProjects } from '@amberite/client-runtime/queries/modrinth'
+import {
+	GetProject,
+	GetTags,
+	SearchProjects,
+	type Tags,
+} from '@amberite/client-runtime/queries/modrinth'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -137,19 +142,25 @@ const GhostCards = <M>(h: Html.H<M>, count: number) =>
 const VIEW_SIZES = [5, 10, 15, 20, 50, 100] as const
 
 /** The project types Browse has tabs for, in the old order. */
-const TABS = ['modpack', 'mod', 'resourcepack', 'datapack', 'shader', 'server'] as const
+const TABS = ['modpack', 'mod', 'plugin', 'resourcepack', 'datapack', 'shader', 'server'] as const
 
 /** The project types a page added to `target` can't take, so their tabs are left out. */
 const fits = (
 	tab: string,
 	target: { readonly loader: string; readonly gameVersion: string; readonly playsServer: boolean },
-	gameVersions: ReadonlyArray<GameVersion>,
+	tags: Tags | undefined,
 ) => {
 	if (tab === 'modpack' || tab === 'server') return false
 	if (tab === 'mod') return target.loader !== 'vanilla'
+	if (tab === 'plugin')
+		return tags?.loaders.some(
+			({ name, supportedProjectTypes }) =>
+				name === target.loader && supportedProjectTypes.includes('plugin'),
+		)
 	if (tab !== 'datapack') return true
 	// Newest first: data packs came with 1.13.
-	const position = (version: string) => gameVersions.findIndex((each) => each.version === version)
+	const position = (version: string) =>
+		(tags?.gameVersions ?? []).findIndex((each) => each.version === version)
 	const first = position('1.13')
 	return !target.playsServer && (first === -1 || position(target.gameVersion) <= first)
 }
@@ -967,11 +978,11 @@ export const BrowsePage = Html.component({
 			// A server is added to an instance from its worlds, which has only the one tab.
 			const tabs =
 				instanceId === undefined
-					? TABS
+					? TABS.filter((tab) => tab !== 'plugin')
 					: projectType === 'server'
 						? []
-						: TABS.filter(
-								(tab) => target === undefined || fits(tab, target, tags?.gameVersions ?? []),
+						: TABS.filter((tab) =>
+								target === undefined ? tab !== 'plugin' : fits(tab, target, tags),
 							)
 			// The loaders of a resource or data pack say nothing about it.
 			const excludeLoaders = ['resourcepack', 'datapack'].includes(projectType)
