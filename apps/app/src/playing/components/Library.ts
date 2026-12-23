@@ -224,6 +224,22 @@ const ownGroups = (groups: Loaded['groups']) =>
 const instancesOf = (entries: ReadonlyArray<ListedInstance>) =>
 	entries.flatMap((entry) => (entry._tag === 'Local' ? [entry.instance] : []))
 
+/** The view once a new group is first, with the ungrouped instances still after the same groups. */
+const withNewGroup = (view: LibraryView) => {
+	const { ungroupedAt } = view.displays[view.tab]
+	return ungroupedAt === undefined ? view : changeDisplay(view, { ungroupedAt: ungroupedAt + 1 })
+}
+
+const deleteGroup = ({ groups }: Pick<Loaded, 'groups'>, id: string) => {
+	const index = ownGroups(groups).findIndex((group) => group.id === id)
+	return DeleteInstanceGroup.make({ id }).pipe(
+		Command.match({
+			onSuccess: () => Message.DeletedGroup({ index }),
+			onFailure: ({ reason }) => Message.FailedAction({ reason }),
+		}),
+	)
+}
+
 /** Moves instances between groups, and says when they are there. Without changes there is no move. */
 const place = (updates: ReadonlyArray<GroupMembership>, placed: () => Message) =>
 	updates.length === 0
@@ -650,7 +666,7 @@ export const LibraryNoDeps = Html.component({
 			if (editor?.groupId !== null) return done
 			// A new group shows once the library groups by them, which only Installed does.
 			const view = changeDisplay(
-				{ ...viewOf($.model, $.queries), tab: 'installed' },
+				withNewGroup({ ...viewOf($.model, $.queries), tab: 'installed' }),
 				{ groupBy: 'group' },
 			)
 			return done.evolve({ view }).run(SaveLibraryView.make({ view }))
@@ -677,7 +693,12 @@ export const LibraryNoDeps = Html.component({
 				),
 			)
 		},
-		GroupedPicks: ($, { id }) => $.evolve({ selection: noSelection, renaming: id }),
+		GroupedPicks: ($, { id }) => {
+			const view = withNewGroup(viewOf($.model, $.queries))
+			return $.evolve({ view, selection: noSelection, renaming: id }).run(
+				SaveLibraryView.make({ view }),
+			)
+		},
 		ClickedUngroupPicks: ($) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
 			const { picks } = $.model.selection
@@ -693,16 +714,19 @@ export const LibraryNoDeps = Html.component({
 		ChangedRenaming: ($, { renaming }) => (renaming ? $.model : $.evolve({ renaming: null })),
 		RenamedGroup: ($, { id, name }) => $.run(RenameInstanceGroup.make({ id, name }).pipe(finished)),
 		ClickedDeleteGroup: ($, { id, ask }) =>
-			ask
-				? $.evolve({ deletingGroup: id })
-				: $.run(DeleteInstanceGroup.make({ id }).pipe(finished)),
+			ask ? $.evolve({ deletingGroup: id }) : $.run(deleteGroup($.queries, id)),
 		CancelledDeleteGroup: ($) => $.evolve({ deletingGroup: null }),
 		ConfirmedDeleteGroup: ($) =>
 			$.model.deletingGroup === null
 				? $.model
-				: $.evolve({ deletingGroup: null }).run(
-						DeleteInstanceGroup.make({ id: $.model.deletingGroup }).pipe(finished),
-					),
+				: $.evolve({ deletingGroup: null }).run(deleteGroup($.queries, $.model.deletingGroup)),
+		DeletedGroup: ($, { index }) => {
+			const before = viewOf($.model, $.queries)
+			const { ungroupedAt } = before.displays[before.tab]
+			if (ungroupedAt === undefined || index >= ungroupedAt) return $.model
+			const view = changeDisplay(before, { ungroupedAt: ungroupedAt - 1 })
+			return $.evolve({ view }).run(SaveLibraryView.make({ view }))
+		},
 		ClickedInstall: ($, { shares }) => {
 			const pending = pendingIds($.model)
 			const queue = shares.filter(({ id }) => !pending.has(id))

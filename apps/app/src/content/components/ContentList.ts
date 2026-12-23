@@ -307,6 +307,17 @@ export const ContentListNoDeps = Html.component({
 				].map((id) => ({ id })),
 		},
 	},
+	// Leaving ends a running change, so nothing would tell this page that it finished.
+	restore: (model) => ({
+		...model,
+		busy: [],
+		bulk: null,
+		groupPending: null,
+		updatingAll: false,
+		switching: null,
+		removing: { ...model.removing, open: false },
+		deletingGroup: { ...model.deletingGroup, open: false },
+	}),
 	// Bound so a run they start outlives a re-render that moves them, such as the lock appearing.
 	children: ($) => {
 		const { where, instanceId } = $.props

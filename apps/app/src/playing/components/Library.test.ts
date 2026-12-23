@@ -21,6 +21,7 @@ import { clientSettings } from '../../settings/fixtures.ts'
 import { InstallShare, JoinShare, JoinShareEvents } from '../../sharing/components/JoinShare.ts'
 import {
 	CreateInstanceGroup,
+	DeleteInstanceGroup,
 	GiveUpShare,
 	PlayInstance,
 	SetGroupMemberships,
@@ -189,6 +190,41 @@ it.effect('plays an instance from its card, and asks for a Minecraft account wit
 			.fail(PlayInstance, new MinecraftAccountRequired())
 			.expect(minecraftPrompt)
 			.toExist(),
+	),
+)
+
+const ungroupedAt = (place: number): LibraryView => ({
+	...defaultLibraryView,
+	displays: {
+		...defaultLibraryView.displays,
+		installed: {
+			...defaultLibraryView.displays.installed,
+			groupBy: 'group',
+			ungroupedAt: place,
+		},
+	},
+})
+
+it.effect('keeps the ungrouped instances after the same groups when one goes', () =>
+	scene(
+		(s) =>
+			listed(s, [instance('Survival')])
+				.loaded('groups', {
+					groups: [
+						{ id: 'building', name: 'Building' },
+						{ id: 'farming', name: 'Farming' },
+					],
+					memberships: {},
+				})
+				.childEmit(
+					GroupHeader,
+					'header:building',
+					GroupHeaderEvents.RequestedDelete({ shift: true }),
+				)
+				.resolve(DeleteInstanceGroup, Component.noop)
+				.expectExact(SaveLibraryView.make({ view: ungroupedAt(0) }))
+				.resolve(SaveLibraryView, Component.noop),
+		{ view: ungroupedAt(1) },
 	),
 )
 

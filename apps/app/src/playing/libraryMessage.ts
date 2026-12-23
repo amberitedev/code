@@ -86,6 +86,8 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClickedDeleteGroup: { id: Schema.String, ask: Schema.Boolean },
 	ConfirmedDeleteGroup: {},
 	CancelledDeleteGroup: {},
+	/** `index` is where it was among the user's groups. */
+	DeletedGroup: { index: Schema.Number },
 	ClickedInstall: { shares: Schema.Array(AccessibleShare) },
 	AcceptedInstall: { preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	SkippedInstall: {},

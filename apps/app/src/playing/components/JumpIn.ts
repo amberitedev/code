@@ -225,20 +225,24 @@ const JumpResize = Html.component({
 				.onMount(
 					DragDivider({ stepRem: 5.75 }).pipe(Mount.map((rows) => ResizeMessage.Dragged({ rows }))),
 				)
-				.on('keydown', ({ key }) => {
-					switch (key) {
-						case 'ArrowUp':
-							return nudged(-1)
-						case 'ArrowDown':
-							return nudged(1)
-						case 'Home':
-							return ResizeMessage.Asked({ count: min })
-						case 'End':
-							return ResizeMessage.Asked({ count: max })
-						default:
-							return undefined
-					}
-				})
+				.on(
+					'keydown',
+					({ key }) => {
+						switch (key) {
+							case 'ArrowUp':
+								return nudged(-1)
+							case 'ArrowDown':
+								return nudged(1)
+							case 'Home':
+								return ResizeMessage.Asked({ count: min })
+							case 'End':
+								return ResizeMessage.Asked({ count: max })
+							default:
+								return undefined
+						}
+					},
+					{ preventDefault: true },
+				)
 				.children(
 					h.div
 						.class('flex flex-col gap-0.5')
