@@ -1,4 +1,4 @@
-package dev.amberite.mcrun.agent;
+package mcrun.agent;
 
 import java.io.File;
 import java.io.InputStream;

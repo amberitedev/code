@@ -1,4 +1,4 @@
-package dev.amberite.mcrun.agent;
+package mcrun.agent;
 
 import java.lang.reflect.Method;
 import java.util.Set;

@@ -27,13 +27,13 @@ tasks.shadowJar {
     // Committed, so `cargo add mcrun` needs no JDK.
     destinationDirectory = layout.projectDirectory
     manifest {
-        attributes["Premain-Class"] = "dev.amberite.mcrun.agent.Agent"
-        attributes["Automatic-Module-Name"] = "dev.amberite.mcrun.agent"
+        attributes["Premain-Class"] = "mcrun.agent.Agent"
+        attributes["Automatic-Module-Name"] = "mcrun.agent"
     }
     exclude("module-info.class", "META-INF/maven/**")
     // Java puts the agent on the class path, where mod loaders would find a second ASM.
     enableAutoRelocation = true
-    relocationPrefix = "dev.amberite.mcrun.shadow"
+    relocationPrefix = "mcrun.shadow"
     addMultiReleaseAttribute = false
 }
 

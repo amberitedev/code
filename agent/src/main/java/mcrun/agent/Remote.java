@@ -1,4 +1,4 @@
-package dev.amberite.mcrun.agent;
+package mcrun.agent;
 
 import java.io.DataInputStream;
 import java.io.File;
@@ -164,10 +164,13 @@ final class Remote {
                 new Packet(request.id, STATE, Minecraft.state()).write(out);
                 break;
             case STOP:
-                // On its own thread, because it waits while the server loads. Before the answer, which
-                // fails when the other end is gone already.
-                thread("mcrun stop", Remote::stop);
-                new Packet(request.id, STOP, new byte[0]).write(out);
+                try {
+                    new Packet(request.id, STOP, new byte[0]).write(out);
+                } finally {
+                    // Also when the other end is gone already. On its own thread, because it waits
+                    // while the server loads.
+                    thread("mcrun stop", Remote::stop);
+                }
                 break;
             default:
                 // Clients send a packet like this after a command to learn where its answer ends.

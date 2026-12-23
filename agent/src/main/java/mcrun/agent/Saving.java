@@ -1,4 +1,4 @@
-package dev.amberite.mcrun.agent;
+package mcrun.agent;
 
 /** Keeps Minecraft from writing its world while a program copies it, and never for too long. */
 final class Saving {
