@@ -155,7 +155,8 @@ final class Remote {
                         () -> Saving.pause(Long.parseLong(new String(request.body, StandardCharsets.UTF_8))));
                 break;
             case RESUME_SAVING:
-                answerWhenReady(request, out, Saving::resume);
+                answerWhenReady(
+                        request, out, () -> Saving.resume(new String(request.body, StandardCharsets.UTF_8)));
                 break;
             case STACK_TRACE:
                 answer(request, out, MainThread::stackTrace);

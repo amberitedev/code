@@ -33,8 +33,8 @@ pub enum State {
 pub struct Stats {
     /// The names of everyone online.
     pub players: Vec<String>,
-    /// Over the last 5 seconds. 20 when the server keeps up. 0 when it is frozen, when it has only
-    /// just started, and when it pauses because nobody is online.
+    /// Over the last 5 seconds, and at most 100. 20 when the server keeps up. 0 when it is frozen,
+    /// when it has only just started, and when it pauses because nobody is online.
     pub ticks_per_second: f64,
     /// How long the last 100 ticks took on average. More than 50 ms is too slow for 20 a second.
     pub tick_time: Duration,
@@ -97,13 +97,14 @@ impl Remote {
         self.ask(COMMAND, command, timeout)
     }
 
-    pub fn pause_saving(&mut self, at_most: Duration) -> Result<()> {
-        self.ask(PAUSE_SAVING, &most(at_most.as_millis()).to_string(), None)?;
-        Ok(())
+    /// Which pause this is, for `resume_saving`.
+    pub fn pause_saving(&mut self, at_most: Duration) -> Result<String> {
+        self.ask(PAUSE_SAVING, &most(at_most.as_millis()).to_string(), None)
     }
 
-    pub fn resume_saving(&mut self) -> Result<()> {
-        self.ask(RESUME_SAVING, "", None)?;
+    /// Ends that pause, or any when it is empty.
+    pub fn resume_saving(&mut self, pause: &str) -> Result<()> {
+        self.ask(RESUME_SAVING, pause, None)?;
         Ok(())
     }
 

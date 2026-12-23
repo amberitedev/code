@@ -47,7 +47,7 @@ impl Output {
         let mut wanted = lines;
         let mut offset = start_of_last(&mut file, &mut wanted)?;
         if offset == 0
-            && wanted > 0
+            && lines > 0
             && let Some(mut earlier) = open(&output.earlier)?
         {
             offset = start_of_last(&mut earlier, &mut wanted)?;
@@ -92,6 +92,10 @@ impl Output {
     /// Whether there may be more.
     fn read_part(&mut self, file: &mut File, lines: &mut Vec<String>) -> io::Result<bool> {
         let part = read_at(file, self.offset, PART_BYTES)?;
+        // It may have started over just before that, and the part is from somewhere else then.
+        if !self.is_here(file)? {
+            return Ok(false);
+        }
         for piece in part.split_inclusive(|byte| *byte == b'\n') {
             let room = LINE_BYTES.saturating_sub(self.unfinished.len());
             self.unfinished
@@ -203,6 +207,14 @@ mod tests {
             output.read().unwrap(),
             ["a new file, longer than the old one"]
         );
+
+        // It started over halfway a line, and between a line and its end.
+        for (earlier, current) in [("one\nthr", "ee\nfour\n"), ("one\nthree", "\nfour\n")] {
+            fs::write(folder.join(EARLIER), earlier).unwrap();
+            fs::write(folder.join(OUTPUT), current).unwrap();
+            let mut last = Output::last(&folder, 2).unwrap();
+            assert_eq!(last.read().unwrap(), ["three", "four"]);
+        }
 
         // Another run, which has nothing to do with the earlier part.
         fs::remove_file(folder.join(EARLIER)).unwrap();

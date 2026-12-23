@@ -111,7 +111,8 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Java prints this when it runs out. Only the last part counts, as a server can also recover.
+/// Java prints this when it runs out, and Minecraft may log it as an error. What a player says is
+/// logged as `INFO`. Only the last part counts, as a server can also recover.
 fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
     let mut last = LAST_BYTES;
     for name in [OUTPUT, EARLIER] {
@@ -122,7 +123,10 @@ fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
         output.seek(SeekFrom::End(-(length as i64)))?;
         let mut end = Vec::new();
         output.take(length).read_to_end(&mut end)?;
-        if String::from_utf8_lossy(&end).contains("java.lang.OutOfMemoryError") {
+        if String::from_utf8_lossy(&end)
+            .lines()
+            .any(|line| line.contains("java.lang.OutOfMemoryError") && !line.contains("INFO]"))
+        {
             return Ok(true);
         }
         last -= length;
@@ -135,16 +139,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_server_that_recovered_did_not_run_out_of_memory() {
+    fn only_running_out_of_memory_at_the_end_counts() {
         let folder = std::env::temp_dir().join(format!("mcrun-end-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("end"), "crashed\nreport.txt").unwrap();
         fs::write(folder.join(EARLIER), "java.lang.OutOfMemoryError").unwrap();
         fs::write(folder.join(OUTPUT), "went on for a bit").unwrap();
         assert_eq!(End::read(&folder).unwrap(), End::OutOfMemory);
+        let crashed = || End::Crashed {
+            report: "report.txt".into(),
+        };
         fs::write(folder.join(OUTPUT), vec![b' '; LAST_BYTES as usize]).unwrap();
-        let report = "report.txt".into();
-        assert_eq!(End::read(&folder).unwrap(), End::Crashed { report });
+        assert_eq!(End::read(&folder).unwrap(), crashed());
+        let said = "[12:00:00] [Server thread/INFO]: <Steve> java.lang.OutOfMemoryError";
+        fs::write(folder.join(EARLIER), said).unwrap();
+        fs::write(folder.join(OUTPUT), "").unwrap();
+        assert_eq!(End::read(&folder).unwrap(), crashed());
         fs::remove_dir_all(&folder).unwrap();
     }
 }
