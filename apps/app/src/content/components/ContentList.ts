@@ -642,7 +642,10 @@ export const ContentListNoDeps = Html.component({
 			h.children.linkedCard(),
 			ReadyTransition(h, {
 				key: 'ready',
-				pending: AsyncResult.isInitial(h.queries.content) || AsyncResult.isInitial(h.queries.view),
+				pending:
+					AsyncResult.isInitial(h.queries.content) ||
+					AsyncResult.isInitial(h.queries.view) ||
+					AsyncResult.isInitial(h.queries.groups),
 				content: AsyncResult.match(h.queries.content, {
 					onInitial: () => h.p.class('text-secondary').children(t(messages.loading)),
 					onFailure: ({ cause }) => LoadFailed(h, intl, where, t(messages.failedToLoad), cause),
