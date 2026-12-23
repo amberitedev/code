@@ -38,5 +38,6 @@ export const isListed = (
 /** Played most recently first, then created most recently. */
 export const byRecentlyPlayed = (a: Instance, b: Instance) => lastActive(b) - lastActive(a)
 
-const lastActive = (instance: Instance) =>
+/** When it was last played, or created while it never was. */
+export const lastActive = (instance: Pick<Instance, 'lastPlayed' | 'created'>) =>
 	(instance.lastPlayed ?? instance.created).epochMilliseconds

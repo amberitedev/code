@@ -1,7 +1,8 @@
+import type { ServerOnCore } from '@amberite/client-runtime/instanceList'
 import type { Server } from '@amberite/contracts/core'
 import { describe, expect, it } from 'vitest'
 
-import { joinAddress, listed, powerLabel, type ServerOnCore } from './servers.ts'
+import { joinAddress, listed, powerLabel } from './servers.ts'
 
 const server = (overrides: Partial<Server>): Server =>
 	({
@@ -16,6 +17,7 @@ const server = (overrides: Partial<Server>): Server =>
 const on = (overrides: Partial<Server>): ServerOnCore => ({
 	coreId: 'core',
 	coreName: 'Home',
+	online: true,
 	server: server(overrides),
 })
 

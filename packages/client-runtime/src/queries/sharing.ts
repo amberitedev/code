@@ -1,4 +1,4 @@
-import { ShareStorage } from '@amberite/contracts/backend'
+import { SharedInstanceSummary, ShareStorage } from '@amberite/contracts/backend'
 import {
 	BackendRefused,
 	EngineError,
@@ -21,17 +21,68 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Query } from 'effect/ui'
 
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
 import { Engine } from '../engine.ts'
 import { Where } from '../instances.ts'
+import { Session } from '../session.ts'
 
-/** How the user reached a share: an invite link, or the owner's invite in their notifications. */
+/** A share the account can install, and whether it owns it. */
+export const AccessibleShare = Schema.Struct({
+	...SharedInstanceSummary.fields,
+	owned: Schema.Boolean,
+})
+export type AccessibleShare = typeof AccessibleShare.Type
+
+/**
+ * Every share the account can install, on this machine already or not; none while signed out or
+ * the backend cannot be reached, when none could be installed. Nothing pushes a change made
+ * elsewhere, so a command that changes them invalidates this, and reopening the list asks again.
+ */
+export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
+	'sharing/AccessibleShares',
+	{ success: Schema.Array(AccessibleShare), idleTimeToLive: '30 seconds' },
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const backend = yield* Backend
+			const { signedIn } = yield* Session
+			return () =>
+				SubscriptionRef.changes(signedIn).pipe(
+					Stream.switchMap((account) =>
+						account === null
+							? Stream.succeed([])
+							: Stream.fromEffect(
+									backend.ListSharedInstances().pipe(
+										Effect.map((shares) =>
+											shares.map((share) => ({
+												...share,
+												owned: share.ownerId === account.userId,
+											})),
+										),
+										// Failing would close the stream, which then misses the next sign-in or sign-out.
+										Effect.catch((error) =>
+											Effect.as(Effect.logWarning('Could not list the shares', error), []),
+										),
+									),
+								),
+					),
+				)
+		}),
+	)
+}
+
+/**
+ * How the user reached a share: an invite link, the owner's invite in their notifications, or the
+ * list of shares they joined before.
+ */
 export const JoinSource = Schema.TaggedUnion({
 	Link: { inviteId: Schema.String },
 	Pending: { sharedInstanceId: Schema.String, name: Schema.String },
+	Joined: { share: AccessibleShare },
 })
 export type JoinSource = typeof JoinSource.Type
 
@@ -70,32 +121,46 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 			(engine) =>
 				({ source }) =>
 					Effect.gen(function* () {
-						const preview =
-							source._tag === 'Link'
-								? yield* Effect.map(
-										engine.GetSharedInstanceInvitePreview({ inviteId: source.inviteId }),
-										(invite) => ({
-											...invite.preview,
-											inviter: invite.inviter,
-											managerId: invite.managerId,
-											serverManagerName: invite.serverManagerName,
-											serverManagerIconUrl: invite.serverManagerIconUrl,
-											instanceIconUrl: invite.instanceIconUrl,
-											instanceIconConfig: invite.instanceIconConfig,
-										}),
-									)
-								: {
-										...(yield* engine.GetSharedInstanceInstallPreview({
-											sharedInstanceId: source.sharedInstanceId,
-											name: source.name,
-										})),
-										inviter: null,
-										managerId: null,
-										serverManagerName: null,
-										serverManagerIconUrl: null,
-										instanceIconUrl: null,
-										instanceIconConfig: null,
-									}
+						const unknown = {
+							inviter: null,
+							managerId: null,
+							serverManagerName: null,
+							serverManagerIconUrl: null,
+							instanceIconUrl: null,
+							instanceIconConfig: null,
+						}
+						const preview = yield* JoinSource.match(source, {
+							Link: ({ inviteId }) =>
+								Effect.map(engine.GetSharedInstanceInvitePreview({ inviteId }), (invite) => ({
+									...invite.preview,
+									inviter: invite.inviter,
+									managerId: invite.managerId,
+									serverManagerName: invite.serverManagerName,
+									serverManagerIconUrl: invite.serverManagerIconUrl,
+									instanceIconUrl: invite.instanceIconUrl,
+									instanceIconConfig: invite.instanceIconConfig,
+								})),
+							Pending: ({ sharedInstanceId, name }) =>
+								Effect.map(
+									engine.GetSharedInstanceInstallPreview({ sharedInstanceId, name }),
+									(install) => ({ ...install, ...unknown }),
+								),
+							Joined: ({ share }) =>
+								Effect.map(
+									engine.GetSharedInstanceInstallPreview({
+										sharedInstanceId: share.id,
+										name: share.name,
+									}),
+									(install) => ({
+										...install,
+										...unknown,
+										// The engine installs a share with no manager as its owner's own.
+										managerId: share.owned ? null : share.ownerId,
+										instanceIconUrl: share.icon,
+										instanceIconConfig: share.iconConfig,
+									}),
+								),
+						})
 						const instances = yield* Stream.runHead(engine.WatchInstances()).pipe(
 							Effect.map(Option.getOrElse(() => [])),
 							Effect.orDie,
@@ -159,10 +224,13 @@ export class WatchInstance extends Query.StreamService<WatchInstance>()('sharing
 /** The account's share storage: its allowance, and the shares it owns with the Cores holding each. */
 export class AccountShareStorage extends Query.Service<AccountShareStorage>()(
 	'sharing/AccountShareStorage',
-	{ success: ShareStorage, staleTime: '30 seconds' },
+	{ success: ShareStorage, error: Schema.String, staleTime: '30 seconds' },
 ) {
 	static readonly layer = this.toLayer(
-		Effect.map(Backend, (backend) => () => backend.GetShareStorage().pipe(Effect.orDie)),
+		Effect.map(
+			Backend,
+			(backend) => () => backend.GetShareStorage().pipe(Effect.mapError((error) => error.message)),
+		),
 	)
 }
 

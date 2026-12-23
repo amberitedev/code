@@ -1,9 +1,13 @@
 import { Engine } from '@amberite/client-runtime/engine'
-import { PublishPreview } from '@amberite/client-runtime/queries/sharing'
+import { AccountShareStorage, PublishPreview } from '@amberite/client-runtime/queries/sharing'
+import type { SharedInstancePublishPreview } from '@amberite/contracts/engine'
+import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
+import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
-import { defineMessages } from '@amberite/ui/composables/i18n'
+import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import * as Cause from 'effect/Cause'
@@ -14,6 +18,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { OpenedSettings, Settings } from '../../shell/open-settings.ts'
+import { isChecked, pushStorage } from '../push-storage.ts'
 import { DiffList } from './DiffList.ts'
 
 const messages = defineMessages({
@@ -27,6 +33,26 @@ const messages = defineMessages({
 	loading: { id: 'sharing.publish.loading', defaultMessage: 'Comparing with the shared version…' },
 	push: { id: 'sharing.publish.push', defaultMessage: 'Push update' },
 	cancel: { id: 'sharing.publish.cancel', defaultMessage: 'Cancel' },
+	thisPush: { id: 'sharing.publish.storage.push', defaultMessage: 'This push' },
+	yourStorage: { id: 'sharing.publish.storage.account', defaultMessage: 'Your storage' },
+	usedOf: { id: 'sharing.publish.storage.used-of', defaultMessage: '{used} of {limit}' },
+	otherShares: { id: 'sharing.publish.storage.others', defaultMessage: 'Your other shares' },
+	thisShare: { id: 'sharing.publish.storage.share', defaultMessage: 'This share, once pushed' },
+	overShare: {
+		id: 'sharing.publish.storage.over-share',
+		defaultMessage:
+			'This push may be over the {limit} one shared instance can hold. Untick some files if it is refused.',
+	},
+	overAccount: {
+		id: 'sharing.publish.storage.over-account',
+		defaultMessage:
+			'This push may need more than your {limit} of shared storage. Untick some files, or free space in Settings > Sharing.',
+	},
+	failed: { id: 'sharing.publish.failed', defaultMessage: 'Could not push the update' },
+	openSettings: {
+		id: 'sharing.publish.open-settings',
+		defaultMessage: 'Open Settings > Sharing',
+	},
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -34,7 +60,9 @@ const Message = UiSchema.TaggedEnum({
 	ToggledFile: { path: Schema.String },
 	Hid: {},
 	Pushed: { sharedInstanceId: Schema.String },
-	FailedPush: { reason: Schema.String },
+	/** `limit` when a storage limit refused it, which `reason` names. */
+	FailedPush: { reason: Schema.String, limit: Schema.Boolean },
+	ClickedSettings: {},
 })
 
 /** `pushed` is the share's id once a push went through. */
@@ -49,7 +77,7 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 		serverCoreId: Schema.NullOr(Schema.String),
 	},
 	success: Message,
-	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId })],
+	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId }), AccountShareStorage],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -60,16 +88,18 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 						Effect.catchTags({ RpcClientError: Effect.die }),
 						Effect.match({
 							onSuccess: (share) => Message.Pushed({ sharedInstanceId: share.id }),
-							onFailure: (error) => Message.FailedPush({ reason: error.message }),
+							onFailure: (error) =>
+								Message.FailedPush({
+									reason: error.message,
+									limit:
+										error._tag === 'PublishFailed' &&
+										(error.kind === 'tooLarge' || error.kind === 'limitReached'),
+								}),
 						}),
 					),
 		),
 	)
 }
-
-/** A file is shared when the latest version has it, unless the owner toggled it. */
-const isChecked = (file: { path: string; shared: boolean }, toggled: ReadonlyArray<string>) =>
-	file.shared !== toggled.includes(file.path)
 
 /** Nothing differs from the latest version and no file was toggled, so a push has nothing to add. */
 const unchanged = (
@@ -82,6 +112,94 @@ const unchanged = (
 	preview.diffs.length === 0 &&
 	!preview.files.some((file) => !file.blocked && toggled.includes(file.path))
 
+const settingsButton = (h: Html.H<typeof Message.Type>, intl: VIntl) =>
+	Button(h, { size: 'sm' })
+		.on('click', Message.ClickedSettings())
+		.children(intl.formatMessage(messages.openSettings))
+
+/**
+ * What the push would hold against each storage limit, and a warning when it goes over one, unless
+ * the push was `refused` for it already and says so itself.
+ */
+const storageMeters = (
+	h: Html.H<typeof Message.Type>,
+	intl: VIntl,
+	preview: SharedInstancePublishPreview,
+	toggled: ReadonlyArray<string>,
+	storage: AsyncResult.AsyncResult<typeof AccountShareStorage.success.Type, string>,
+	refused: boolean,
+) => {
+	const t = intl.formatMessage
+	const formatBytes = useFormatBytes(intl)
+	const { version, account } = pushStorage(
+		preview,
+		toggled,
+		AsyncResult.isSuccess(storage) ? storage.value : null,
+	)
+	const meter = (
+		label: string,
+		used: number,
+		limit: number,
+		segments: Parameters<typeof SegmentedBar>[1]['segments'],
+	) =>
+		h.div
+			.class('flex flex-col gap-2')
+			.children(
+				h.div
+					.class('flex items-baseline justify-between gap-4')
+					.children(
+						h.span.class('font-semibold text-contrast').children(label),
+						h.span
+							.class('font-semibold tabular-nums', used > limit ? 'text-red' : 'text-contrast')
+							.children(
+								t(messages.usedOf, { used: formatBytes(used, 1), limit: formatBytes(limit, 0) }),
+							),
+					),
+				SegmentedBar(h, { segments, legend: segments.length > 1, max: limit }),
+			)
+	return h.div.class('flex flex-col gap-4').children(
+		meter(t(messages.thisPush), version.bytes, version.limit, [
+			{
+				id: 'push',
+				label: t(messages.thisPush),
+				value: version.bytes,
+				color: version.over ? 'bg-red' : 'bg-brand',
+				display: formatBytes(version.bytes, 1),
+			},
+		]),
+		account !== null &&
+			meter(t(messages.yourStorage), account.others + account.share, account.allowance, [
+				{
+					id: 'others',
+					label: t(messages.otherShares),
+					value: account.others,
+					color: 'bg-gray',
+					display: formatBytes(account.others, 1),
+				},
+				{
+					id: 'share',
+					label: t(messages.thisShare),
+					value: account.share,
+					color: account.over ? 'bg-red' : 'bg-brand',
+					display: formatBytes(account.share, 1),
+				},
+			]),
+		!refused &&
+			version.over &&
+			Admonition(h, {
+				type: 'warning',
+				body: t(messages.overShare, { limit: formatBytes(version.limit, 0) }),
+			}),
+		!refused &&
+			account?.over === true &&
+			Admonition(h, {
+				type: 'warning',
+				body: t(messages.overAccount, { limit: formatBytes(account.allowance, 0) }),
+				actions: [settingsButton(h, intl)],
+			}),
+	)
+}
+
 /**
  * What a push would change for the share's members, and which of the instance's own files go with
  * it. `serverCoreId` is the Core of a linked server the push comes from, which keeps the share's
@@ -93,19 +211,21 @@ export const PublishModalNoDeps = Html.component({
 	model: Schema.Struct({
 		toggled: Schema.Array(Schema.String),
 		closing: Schema.Boolean,
-		error: Schema.NullOr(Schema.String),
+		error: Schema.NullOr(Schema.Struct({ reason: Schema.String, limit: Schema.Boolean })),
 	}),
 	message: Message,
 	events: PublishModalEvents,
 	reads: { intl: I18n },
 	queries: {
 		preview: { query: PublishPreview, args: ({ props }) => ({ instanceId: props.instanceId }) },
+		storage: { query: AccountShareStorage, args: () => ({}) },
 	},
 }).make({
 	init: () => ({ toggled: [], closing: false, error: null }),
 	update: {
 		ToggledFile: ($, { path }) =>
 			$.evolve({
+				error: null,
 				toggled: $.model.toggled.includes(path)
 					? $.model.toggled.filter((each) => each !== path)
 					: [...$.model.toggled, path],
@@ -130,7 +250,12 @@ export const PublishModalNoDeps = Html.component({
 		Hid: ($) => $.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: null })),
 		Pushed: ($, { sharedInstanceId }) =>
 			$.evolve({ closing: true }).emit(PublishModalEvents.Closed({ pushed: sharedInstanceId })),
-		FailedPush: ($, { reason }) => $.evolve({ error: reason }),
+		FailedPush: ($, { reason, limit }) => $.evolve({ error: { reason, limit } }),
+		// Settings take the review's place, so two modals never stack.
+		ClickedSettings: ($) =>
+			$.evolve({ closing: true })
+				.send(Settings, OpenedSettings({ tab: 'sharing' }))
+				.emit(PublishModalEvents.Closed({ pushed: null })),
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
@@ -160,8 +285,22 @@ export const PublishModalNoDeps = Html.component({
 								),
 							),
 						),
+					value !== null &&
+						storageMeters(
+							h,
+							h.reads.intl,
+							value,
+							model.toggled,
+							h.queries.storage,
+							model.error?.limit === true,
+						),
 					model.error !== null &&
-						h.p.attr('role', 'alert').class('m-0 text-red').children(model.error),
+						Admonition(h, {
+							type: 'critical',
+							header: t(messages.failed),
+							body: model.error.reason,
+							...(model.error.limit ? { actions: [settingsButton(h, h.reads.intl)] } : {}),
+						}).attr('role', 'alert'),
 					h.div.class('flex justify-end gap-2').children(
 						Button(h, {}).on('click', Message.Hid()).children(t(messages.cancel)),
 						Button(h, {
@@ -184,5 +323,7 @@ export const PublishModalNoDeps = Html.component({
 })
 
 export const PublishModal = PublishModalNoDeps.pipe(
-	Component.provide(Layer.mergeAll(PublishPreview.layer, PublishShare.layer)),
+	Component.provide(
+		Layer.mergeAll(PublishPreview.layer, AccountShareStorage.layer, PublishShare.layer),
+	),
 )

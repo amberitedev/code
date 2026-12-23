@@ -1,3 +1,4 @@
+import { reachOf, serversOnCores } from '@amberite/client-runtime/instanceList'
 import { CoreReachable, CoreServers } from '@amberite/client-runtime/servers'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
@@ -21,7 +22,7 @@ import { Html } from 'effect/ui/html'
 import { GhostBlock } from '@amberite/ui/components/base/GhostBlock'
 import { ServerListing } from './ServerListing.ts'
 import { CoreRef, CoreRemoval, RemoveCore } from '../removeCore.ts'
-import { listed, reachOf, type ServerOnCore } from '../servers.ts'
+import { listed } from '../servers.ts'
 
 const Message = UiSchema.TaggedEnum({
 	...CoreRemoval,
@@ -102,33 +103,22 @@ export const ServerGrid = Html.component({
 			const reveal = model.waited
 				? 'transition-opacity duration-150 motion-reduce:transition-none [@starting-style]:opacity-0'
 				: undefined
-			const names = new Map(h.props.cores.map((core) => [core.id, core.name]))
-			const all: Array<ServerOnCore> = []
-			let offline = 0
-			const gone = h.props.cores.filter(
-				(core) => reachOf(h.queries.reachable, core.id) === 'notOnAccount',
-			)
-			for (const { args, result } of h.queries.servers) {
-				if (gone.some((core) => core.id === args.coreId)) continue
-				const servers = AsyncResult.isSuccess(result)
-					? result.value
-					: AsyncResult.isFailure(result)
-						? (Option.getOrUndefined(result.previousSuccess)?.value ?? [])
-						: []
-				// A feed that ended after answering is a Core with nothing more to say; only reach says it is down.
-				if (
-					(AsyncResult.isFailure(result) && Option.isNone(result.previousSuccess)) ||
-					reachOf(h.queries.reachable, args.coreId) !== 'online'
-				)
-					offline += 1
-				for (const server of servers)
-					all.push({ coreId: args.coreId, coreName: names.get(args.coreId) ?? '', server })
-			}
+			const { reachable, servers } = h.queries
+			const { cores } = h.props
+			const gone = cores.filter((core) => reachOf(reachable, core.id) === 'notOnAccount')
+			// A feed that ended after answering is a Core with nothing more to say; only reach says it is down.
+			const offline = servers.filter(
+				({ args, result }) =>
+					!gone.some((core) => core.id === args.coreId) &&
+					((AsyncResult.isFailure(result) && Option.isNone(result.previousSuccess)) ||
+						reachOf(reachable, args.coreId) !== 'online'),
+			).length
+			const all = serversOnCores(cores, servers, reachable)
 			const shown = listed(all, h.props.search)
-			const live = h.props.cores.length - gone.length
+			const live = cores.length - gone.length
 			// Only when every Core is down is there nothing to show, as in the old App.
 			const unreachable = live > 0 && offline === live
-			const loading = h.queries.servers.some(({ result }) => AsyncResult.isInitial(result))
+			const loading = servers.some(({ result }) => AsyncResult.isInitial(result))
 			const centered = 'flex min-h-[60vh] grow items-center justify-center'
 			const hasServers = !unreachable && all.length > 0
 			return h.div.class('flex grow flex-col').children(

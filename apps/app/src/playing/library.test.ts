@@ -1,12 +1,23 @@
+import { instanceList } from '@amberite/client-runtime/instanceList'
+import type { Instance } from '@amberite/contracts/engine'
 import { describe, expect, it } from 'vitest'
 
-import { defaultLibraryDisplay, libraryGroups, UNGROUPED } from './library.ts'
-import { instance } from './testInstance.ts'
+import {
+	defaultLibraryDisplay,
+	filterValues,
+	libraryGroups,
+	UNGROUPED,
+	visibleEntries,
+} from './library.ts'
+import { instance, onCore, share } from './testInstance.ts'
 
 const noGroups = { groups: [], memberships: {} }
 
 const names = (groups: ReturnType<typeof libraryGroups>) =>
-	groups.map((group) => [group.name, group.instances.map((instance) => instance.name)])
+	groups.map((group) => [group.name, group.entries.map((entry) => entry.id)])
+
+const local = (instances: ReadonlyArray<Instance>) =>
+	instanceList({ local: instances, servers: [], shares: [] })
 
 describe('libraryGroups', () => {
 	it('leaves out hidden and locked instances and matches the search by name', () => {
@@ -18,8 +29,7 @@ describe('libraryGroups', () => {
 			instance('Creative'),
 		]
 		const groups = libraryGroups(
-			instances,
-			new Set(['Hidden survival']),
+			visibleEntries(local(instances), new Set(['Hidden survival'])),
 			' SURV ',
 			{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'none' },
 			noGroups,
@@ -29,8 +39,7 @@ describe('libraryGroups', () => {
 
 	it('sorts names with numbers in order', () => {
 		const groups = libraryGroups(
-			[instance('Pack 10'), instance('Pack 9'), instance('pack 1')],
-			new Set(),
+			local([instance('Pack 10'), instance('Pack 9'), instance('pack 1')]),
 			'',
 			{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'none' },
 			noGroups,
@@ -47,8 +56,7 @@ describe('libraryGroups', () => {
 		expect(
 			names(
 				libraryGroups(
-					instances,
-					new Set(),
+					local(instances),
 					'',
 					{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'loader' },
 					noGroups,
@@ -62,8 +70,7 @@ describe('libraryGroups', () => {
 		expect(
 			names(
 				libraryGroups(
-					instances,
-					new Set(),
+					local(instances),
 					'',
 					{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'gameVersion' },
 					noGroups,
@@ -85,8 +92,7 @@ describe('libraryGroups', () => {
 		expect(
 			names(
 				libraryGroups(
-					instances,
-					new Set(),
+					local(instances),
 					'',
 					{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'instanceType' },
 					noGroups,
@@ -100,8 +106,7 @@ describe('libraryGroups', () => {
 	})
 	it('shows an instance in each of its groups, every group even when empty, and the rest last', () => {
 		const groups = libraryGroups(
-			[instance('Both'), instance('Faved'), instance('Loose')],
-			new Set(),
+			local([instance('Both'), instance('Faved'), instance('Loose')]),
 			'',
 			{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'group' },
 			{
@@ -113,7 +118,7 @@ describe('libraryGroups', () => {
 				memberships: { Both: ['group:favorites', 'building'], Faved: ['group:favorites'] },
 			},
 		)
-		expect(groups.map((group) => [group.id, group.instances.map(({ name }) => name)])).toEqual([
+		expect(groups.map((group) => [group.id, group.entries.map((entry) => entry.id)])).toEqual([
 			['group:favorites', ['Both', 'Faved']],
 			['building', ['Both']],
 			['empty', []],
@@ -122,8 +127,7 @@ describe('libraryGroups', () => {
 	})
 	it('leaves out the ungrouped section when every instance is in a group', () => {
 		const groups = libraryGroups(
-			[instance('Faved')],
-			new Set(),
+			local([instance('Faved')]),
 			'',
 			{ ...defaultLibraryDisplay, sortBy: 'name', groupBy: 'group' },
 			{
@@ -135,12 +139,11 @@ describe('libraryGroups', () => {
 	})
 	it('keeps the instances every filter picks, and drops the groups a filter empties', () => {
 		const groups = libraryGroups(
-			[
+			local([
 				instance('Fabric 1.21', { gameVersion: '1.21.1' }),
 				instance('Fabric 1.20', { gameVersion: '1.20.1' }),
 				instance('Forge 1.21', { loader: 'forge', gameVersion: '1.21.1' }),
-			],
-			new Set(),
+			]),
 			'',
 			{
 				...defaultLibraryDisplay,
@@ -154,5 +157,27 @@ describe('libraryGroups', () => {
 			},
 		)
 		expect(names(groups)).toEqual([['', ['Fabric 1.21']]])
+	})
+
+	it('sorts, groups and filters servers and shares to install with the instances', () => {
+		const entries = instanceList({
+			local: [instance('Survival')],
+			servers: [onCore('Lobby', { loader: null, gameVersion: null })],
+			shares: [share('Theirs', { loader: 'forge' }), share('Mine', { owned: true })],
+		})
+		const by = (display: Partial<typeof defaultLibraryDisplay>) =>
+			names(libraryGroups(entries, '', { ...defaultLibraryDisplay, ...display }, noGroups))
+
+		expect(by({ sortBy: 'name', groupBy: 'instanceType' })).toEqual([
+			['custom', ['Survival']],
+			['notInstalled', ['Mine', 'Theirs']],
+			['server', ['Lobby']],
+		])
+		expect(
+			by({
+				filters: { ...defaultLibraryDisplay.filters, sharing: ['shared'], owner: ['others'] },
+			}),
+		).toEqual([['', ['Theirs']]])
+		expect(filterValues(entries, 'loader')).toEqual(['fabric', '', 'forge'])
 	})
 })

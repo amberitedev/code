@@ -1,6 +1,9 @@
+import { CoreOffline } from '@amberite/client-runtime/instances'
+import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contracts/playing'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
+import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
@@ -10,10 +13,26 @@ import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { CreateInstanceGroup, PlayInstance, SetInstanceGroupOrder } from '../commands.ts'
+import {
+	CreateInstanceGroup,
+	GiveUpShare,
+	PlayInstance,
+	SetInstanceGroupOrder,
+} from '../commands.ts'
 import { defaultLibraryDisplay } from '../library.ts'
-import { instance } from '../testInstance.ts'
+import { instance, onCore, share } from '../testInstance.ts'
 import { LibraryEvents, LibraryNoDeps, SaveLibraryDisplay } from './Library.ts'
+
+const home: ListedCore = {
+	id: 'home',
+	name: 'Home',
+	version: '0.1.0',
+	address: '192.168.1.5:8443',
+	publicAddress: null,
+	certFingerprint: null,
+	created: '2026-12-01T00:00:00Z',
+	lastSeen: '2026-12-01T00:00:00Z',
+}
 
 /** Instances on screen: the search field focuses its input on click. */
 const listed = (s: HtmlScene.Steps<typeof LibraryNoDeps>, instances: ReadonlyArray<Instance>) =>
@@ -51,6 +70,9 @@ const scene = (
 				.loaded('launching', [])
 				.loaded('hidden', ['Hidden'])
 				.keepPending('settings')
+				.loaded('cores', [home])
+				.loaded('servers', { coreId: 'home' }, [])
+				.loaded('shares', [])
 				.loaded('groups', { groups: [], memberships: {} })
 				.expectMount(FocusInputOnClick({})),
 		),
@@ -144,5 +166,32 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 			.click(HtmlLocator.role('button', { name: 'Delete group' }))
 			.expect(openModal('the delete group prompt', 'Delete group'))
 			.toExist(),
+	),
+)
+
+it.effect("shows a Core's servers as last seen while the Core is off", () =>
+	scene((s) =>
+		listed(s, [instance('Survival')])
+			.loaded('servers', { coreId: 'home' }, [onCore('Lobby').server])
+			.loadFailed('servers', { coreId: 'home' }, new CoreOffline({ coreId: 'home' }))
+			.expect(card('Lobby'))
+			.toExist()
+			.expect(Locator.text('Offline · Home'))
+			.toExist(),
+	),
+)
+
+const skyblock = share('Skyblock')
+
+it.effect('asks before leaving a share it has not installed', () =>
+	scene((s) =>
+		listed(s, [instance('Survival')])
+			.loaded('shares', [skyblock])
+			.click(HtmlLocator.role('menuitem', { name: 'Leave shared instance' }))
+			.expect(openModal('the leave prompt', 'Leave shared instance'))
+			.toExist()
+			.childEmit(ConfirmModal, 'give-up-share', ConfirmModalEvents.Proceed())
+			.expectExact(GiveUpShare)
+			.resolve(GiveUpShare, Component.noop),
 	),
 )

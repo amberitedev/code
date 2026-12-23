@@ -3,6 +3,7 @@ import { Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
+import { AccessibleShares, AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import { InstanceLink, InstanceUpdate } from '@amberite/contracts/engine'
 import { MinecraftAccountRequired, QuickPlay } from '@amberite/contracts/playing'
 import { Dialog, Opener } from '@rsfx/platform-tauri'
@@ -299,6 +300,28 @@ export class RemoveInstance extends Command.Service<RemoveInstance>()('playing/R
 			(engine) =>
 				({ instanceId }) =>
 					engine.RemoveInstance({ id: instanceId }).pipe(Effect.mapError(failed)),
+		),
+	)
+}
+
+/**
+ * Gives up a share this machine has no instance of: its owner deletes it for everyone, a member
+ * leaves it.
+ */
+export class GiveUpShare extends Command.Service<GiveUpShare>()('playing/GiveUpShare', {
+	args: { sharedInstanceId: Schema.String, owned: Schema.Boolean },
+	error: ActionFailed,
+	invalidates: () => [AccessibleShares, AccountShareStorage],
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ sharedInstanceId, owned }) =>
+					(owned
+						? engine.UnpublishRemoteSharedInstance({ sharedInstanceId })
+						: engine.LeaveRemoteSharedInstance({ sharedInstanceId })
+					).pipe(Effect.mapError(failed)),
 		),
 	)
 }

@@ -1,5 +1,9 @@
 import { Engine } from '@amberite/client-runtime/engine'
-import { JoinSource, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
+import {
+	AccessibleShares,
+	JoinSource,
+	ShareJoinPreview,
+} from '@amberite/client-runtime/queries/sharing'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
@@ -50,6 +54,7 @@ const JoinShareEvents = UiSchema.TaggedEnum({
 class JoinShareCommand extends Command.Service<JoinShareCommand>()('sharing/JoinShare', {
 	args: { source: JoinSource, preview: ShareJoinPreview.success },
 	success: Message,
+	invalidates: () => [AccessibleShares],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
@@ -57,17 +62,16 @@ class JoinShareCommand extends Command.Service<JoinShareCommand>()('sharing/Join
 			const random = yield* SecureRandom.SecureRandom
 			return ({ source, preview }) =>
 				Effect.gen(function* () {
-					yield* source._tag === 'Link'
-						? engine.AcceptSharedInstanceInvite({
-								sharedInstanceId: preview.sharedInstanceId,
-								inviteId: source.inviteId,
-							})
-						: engine.AcceptPendingSharedInstanceInvite({
-								sharedInstanceId: preview.sharedInstanceId,
-							})
+					const { sharedInstanceId } = preview
+					yield* JoinSource.match(source, {
+						Link: ({ inviteId }) =>
+							engine.AcceptSharedInstanceInvite({ sharedInstanceId, inviteId }),
+						Pending: () => engine.AcceptPendingSharedInstanceInvite({ sharedInstanceId }),
+						Joined: () => Effect.void,
+					})
 					yield* engine.CreateSharedInstanceDiscard({
 						instanceId: `local:${yield* random.uuidV4()}`,
-						sharedInstanceId: preview.sharedInstanceId,
+						sharedInstanceId,
 						name: preview.name,
 						managerId: preview.managerId,
 						serverManagerName: preview.serverManagerName,
