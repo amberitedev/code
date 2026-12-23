@@ -20,8 +20,7 @@ type SetupStatus = {
 
 const RSFX = 'packages/effect-rs'
 
-const worktree = git(['rev-parse', '--show-toplevel'], process.cwd())
-const primary = primaryWorktree(worktree)
+const worktree = NodePath.resolve(import.meta.dirname, '..')
 const data = NodePath.join(worktree, '.data')
 const statusPath = NodePath.join(data, 'setup.json')
 const startedAt = new Date().toISOString()
@@ -95,7 +94,7 @@ async function installCurrent(): Promise<string | undefined> {
 
 async function prefetchPrograms(): Promise<void> {
 	try {
-		const paths = { primary, worktree }
+		const paths = { primary: primaryWorktree(worktree), worktree }
 		console.log('[setup] looking for the App and Core CI built. Everything else is ready.')
 		const found = await fetchPrograms(paths, readSharedEnv(paths))
 		console.log(
@@ -201,7 +200,13 @@ function finish(ok: boolean): void {
 	const result = cancelled ? 'cancelled' : ok ? 'ok' : 'failed'
 	writeStatus(result === 'ok' ? 'done' : 'failed')
 	ms.total = Math.round(performance.now() - started)
-	recordTiming(primary, { kind: 'setup', worktree, branch: currentBranch(), result, ms })
+	recordTiming(primaryWorktree(worktree), {
+		kind: 'setup',
+		worktree,
+		branch: currentBranch(),
+		result,
+		ms,
+	})
 }
 
 function readStatus(): SetupStatus | undefined {
