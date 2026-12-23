@@ -12,8 +12,8 @@
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
-		"@effect/sql-d1": "4.2.0",
-		"effect": "4.2.0"
+		"@effect/sql-d1": "4.2.2",
+		"effect": "4.2.2"
 	},
 	"devDependencies": {
 		"@alchemy.run/cloudflare": "2.0.0-beta.88",

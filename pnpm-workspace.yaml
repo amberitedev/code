@@ -10,6 +10,12 @@ packages:
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
 minimumReleaseAge: 1440 # 1 day
+minimumReleaseAgeExclude:
+  - '@effect/platform-node-shared@4.2.2'
+  - '@effect/platform-node@4.2.2'
+  - '@effect/sql-d1@4.2.2'
+  - '@effect/vitest@4.2.2'
+  - effect@4.2.2
 # Every checkout links its packages from one shared copy in the store instead of copying them, so
 # installing in a new worktree takes about a minute instead of eight.
 enableGlobalVirtualStore: true

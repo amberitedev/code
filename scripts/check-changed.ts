@@ -307,23 +307,41 @@ function shareBuildInfo(file: string, direction: 'in' | 'out'): void {
  */
 function checkoutHash(): string {
 	const hash = NodeCrypto.createHash('sha256')
-	hash.update(git(['ls-files', '-s', '-z'])).update('\0')
-	const dirty = [...new Set(git(['ls-files', '-m', '-o', '--exclude-standard', '-z']).split('\0'))]
-		.filter(Boolean)
-		.sort()
-	const present = dirty.filter((file) => NodeFS.existsSync(NodePath.join(root, file)))
-	const blobs = new Map(
-		present.length > 0
-			? git(['hash-object', '--stdin-paths'], present.join('\n'))
-					.split('\n')
-					.map((blob, index) => [present[index]!, blob.trim()] as const)
-			: [],
-	)
-	for (const file of dirty) hash.update(`${file}\0${blobs.get(file) ?? 'deleted'}\0`)
+	hashFiles(hash, root)
 	const installed = NodePath.join(root, 'node_modules', '.pnpm', 'lock.yaml')
 	hash.update(NodeFS.existsSync(installed) ? NodeFS.readFileSync(installed) : 'none').update('\0')
 	hash.update(JSON.stringify(Object.entries(process.env).sort(([a], [b]) => (a < b ? -1 : 1))))
 	return hash.digest('hex')
+}
+
+function hashFiles(hash: NodeCrypto.Hash, repository: string): void {
+	const inRepository = (args: ReadonlyArray<string>, input?: string) =>
+		git(['-C', repository, ...args], input)
+	hash.update(inRepository(['ls-files', '-s', '-z'])).update('\0')
+	const dirty = [
+		...new Set(inRepository(['ls-files', '-m', '-o', '--exclude-standard', '-z']).split('\0')),
+	]
+		.filter(Boolean)
+		.sort()
+	const stats = new Map(
+		dirty.map((file) => [
+			file,
+			NodeFS.statSync(NodePath.join(repository, file), { throwIfNoEntry: false }),
+		]),
+	)
+	const present = dirty.filter((file) => stats.get(file)?.isFile())
+	const blobs = new Map(
+		present.length > 0
+			? inRepository(['hash-object', '--stdin-paths'], present.join('\n'))
+					.split('\n')
+					.map((blob, index) => [present[index]!, blob.trim()] as const)
+			: [],
+	)
+	for (const file of dirty) {
+		hash.update(`${file}\0${blobs.get(file) ?? 'deleted'}\0`)
+		// A submodule at another commit, or with edits of its own, is listed as its folder.
+		if (stats.get(file)?.isDirectory()) hashFiles(hash, NodePath.join(repository, file))
+	}
 }
 
 function stepKey(step: Step, checkout: string): string {

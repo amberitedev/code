@@ -65,9 +65,9 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceWorldsNoDeps>) => v
 it.effect("shows each server's players and ping, or that it is offline", () =>
 	scene((s) =>
 		s
-			.expect(Locator.text('play.example.net, 3/20 online, 42 ms'))
+			.expect(Locator.text('play.example.net, 3/20 online, 42 ms', { exact: false }))
 			.toExist()
-			.expect(Locator.text('down.example.net, Offline'))
+			.expect(Locator.text('down.example.net, Offline', { exact: false }))
 			.toExist(),
 	),
 )

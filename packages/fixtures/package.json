@@ -13,9 +13,9 @@
 	},
 	"dependencies": {
 		"@amberite/contracts": "workspace:*",
-		"@effect/platform-node": "4.2.0",
+		"@effect/platform-node": "4.2.2",
 		"@rsfx/platform-tauri": "workspace:*",
-		"effect": "4.2.0"
+		"effect": "4.2.2"
 	},
 	"devDependencies": {
 		"@e2e-dev/web": "0.17.2",

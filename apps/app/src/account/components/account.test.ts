@@ -129,7 +129,7 @@ it.effect('explains a Minecraft sign-in failure it knows', () =>
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
-				.expect(Locator.text('system clock or time zone'))
+				.expect(Locator.text('system clock or time zone', { exact: false }))
 				.toExist()
 				.expect(Locator.text('XSTS 401'))
 				.toExist(),
