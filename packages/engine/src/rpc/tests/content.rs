@@ -442,7 +442,7 @@ async fn a_servers_data_pack_is_switched_off_and_on_and_removed() {
     std::fs::create_dir_all(&packs).unwrap();
     std::fs::write(packs.join("a.zip"), b"not a pack").unwrap();
     client
-        .call(SyncContentFiles {
+        .call(RefreshContentUpdates {
             instance_id: "mine".into(),
         })
         .await

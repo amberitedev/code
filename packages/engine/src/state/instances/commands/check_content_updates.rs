@@ -45,6 +45,8 @@ pub(crate) async fn refresh_content_updates(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<()> {
+    // The watcher skips a server's world, so data packs copied into it are only found here.
+    sync_content_files(instance_id, state).await?;
     tokio::try_join!(
         check_content_updates_with_cache_behaviours(
             instance_id,
