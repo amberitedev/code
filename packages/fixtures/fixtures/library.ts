@@ -42,6 +42,13 @@ await patch(
 	{ bytes: ALLOWANCE_BYTES - 10_000, added: ALLOWANCE_BYTES - 10_000 },
 )
 
+await patch(
+	'backend',
+	'shared_instances',
+	{ id: worlds.share },
+	{ icon_config: '{"background":{"type":"color","value":"#1bd96a"},"symbol":"grass_block"}' },
+)
+
 const survival = await instance(alice, {
 	name: 'Survival',
 	loader: 'fabric',

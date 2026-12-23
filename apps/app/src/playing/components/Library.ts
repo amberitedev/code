@@ -89,6 +89,7 @@ import {
 	UNGROUPED,
 	visibleEntries,
 } from '../library.ts'
+import { drawnIcon } from './DrawnIcon.ts'
 import { LibraryCard } from './LibraryCard.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
@@ -171,7 +172,8 @@ const messages = defineMessages({
 	leaveShare: { id: 'app.library.share.leave', defaultMessage: 'Leave shared instance' },
 	leaveShareDescription: {
 		id: 'app.library.share.leave.description',
-		defaultMessage: 'You need a new invite to install {name} again.',
+		defaultMessage:
+			'This also removes you from servers that use {name}. You need a new invite to install it again.',
 	},
 	stopSharing: { id: 'app.library.share.stop', defaultMessage: 'Stop sharing' },
 	stopSharingDescription: {
@@ -1179,19 +1181,22 @@ const shareCard = (h: Html.H<Message>, intl: VIntl, share: AccessibleShare, comp
 				},
 			],
 		},
-		picture: h.div.class('size-full opacity-50').children(
-			Avatar(h, {
-				key: `icon:${share.id}`,
-				props: {
-					src: share.icon,
-					alt: '',
-					size: '100%',
-					tintBy: share.id,
-					padTransparentCorners: true,
-					class: compact ? '!rounded-lg' : '!rounded-2xl',
-				},
-			}),
-		),
+		picture: h.div
+			.class('size-full overflow-hidden opacity-50', compact ? 'rounded-lg' : 'rounded-2xl')
+			.children(
+				drawnIcon(h, share.iconConfig, '') ??
+					Avatar(h, {
+						key: `icon:${share.id}`,
+						props: {
+							src: share.icon,
+							alt: '',
+							size: '100%',
+							tintBy: share.id,
+							padTransparentCorners: true,
+							class: compact ? '!rounded-lg' : '!rounded-2xl',
+						},
+					}),
+			),
 		action: Tooltip(h, {
 			key: `install:${share.id}`,
 			text: intl.formatMessage(messages.install),

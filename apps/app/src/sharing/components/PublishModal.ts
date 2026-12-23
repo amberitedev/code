@@ -155,7 +155,7 @@ const storageMeters = (
 								t(messages.usedOf, { used: formatBytes(used, 1), limit: formatBytes(limit, 0) }),
 							),
 					),
-				SegmentedBar(h, { segments, max: limit }),
+				SegmentedBar(h, { segments, legend: segments.length > 1, max: limit }),
 			)
 	return h.div.class('flex flex-col gap-4').children(
 		meter(t(messages.thisPush), version.bytes, version.limit, [

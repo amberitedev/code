@@ -1,8 +1,6 @@
 import { GetProject } from '@amberite/client-runtime/queries/modrinth'
 import { Server } from '@amberite/contracts/core'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
-import { getIconSymbolAsset } from '@amberite/ui/components/base/icon-editor-modal/editor-catalog'
-import { iconBackgroundStyle } from '@amberite/ui/components/base/icon-editor-modal/generated-icon'
 import { Separator } from '@amberite/ui/components/servers/labels/Separator'
 import { TagIcon } from '@amberite/ui/components/base/TagIcon'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -18,6 +16,7 @@ import { Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { onEngine } from '../../content/engineCall.ts'
+import { drawnIcon } from '../../playing/components/DrawnIcon.ts'
 import { AppRoute } from '../../routes.ts'
 
 const messages = defineMessages({
@@ -55,31 +54,18 @@ class ServerIconImage extends Query.Service<ServerIconImage>()('servers/ServerIc
 }
 
 /** The server's icon: the editor's drawing, else its picture, else Minecraft's default. */
-const icon = <M>(h: Html.H<M>, server: Server, image: string | null) => {
-	const config = server.icon?.config ?? null
-	const symbol = config === null ? undefined : getIconSymbolAsset(config.symbol)
-	return h.div
+const icon = <M>(h: Html.H<M>, server: Server, image: string | null) =>
+	h.div
 		.class(
 			'relative flex size-16 shrink-0 overflow-hidden rounded-2xl border-[1px] border-solid border-button-border bg-button-bg shadow-sm',
 		)
 		.children(
-			config !== null && symbol !== undefined
-				? h.div
-						.class('size-full overflow-hidden')
-						.style(iconBackgroundStyle(config.background))
-						.children(
-							h.img
-								.attr('src', symbol)
-								.attr('alt', 'Server Icon')
-								.attr('draggable', 'false')
-								.class('size-full select-none object-cover'),
-						)
-				: h.img
-						.attr('src', image ?? MinecraftServerIcon)
-						.attr('alt', 'Server Icon')
-						.class('h-full w-full select-none object-fill'),
+			drawnIcon(h, server.icon?.config ?? null, 'Server Icon') ??
+				h.img
+					.attr('src', image ?? MinecraftServerIcon)
+					.attr('alt', 'Server Icon')
+					.class('h-full w-full select-none object-fill'),
 		)
-}
 
 /**
  * One server of the list, as the old App's `ServerListing` drew it: icon, name, the pack it uses
