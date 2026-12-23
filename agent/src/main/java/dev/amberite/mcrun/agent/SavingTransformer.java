@@ -8,6 +8,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
@@ -63,7 +64,7 @@ final class SavingTransformer implements ClassFileTransformer {
                 method.instructions.insert(returnWhilePaused(new InsnList()));
                 changed = true;
             } else if (ticksChunks(method)) {
-                method.instructions.insert(returnWhilePaused(savingIsOff(method)));
+                method.instructions.insert(returnWhilePaused(savingIsOff(node, method)));
                 changed = true;
             }
         }
@@ -77,7 +78,7 @@ final class SavingTransformer implements ClassFileTransformer {
 
     /** Saving everything goes over a set of chunks in the same way, but until that set is empty. */
     private static boolean unloadsEntities(MethodNode method) {
-        return method.desc.equals("()V") && callsSet(method, "removeIf") && !callsSet(method, "isEmpty");
+        return method.desc.equals("()V") && !method.name.startsWith("<") && callsSet(method, "removeIf") && !callsSet(method, "isEmpty");
     }
 
     private static boolean callsSet(MethodNode method, String name) {
@@ -106,15 +107,21 @@ final class SavingTransformer implements ClassFileTransformer {
 
     /**
      * How the method itself asks whether {@code save-off} was used. Minecraft turns saving on again
-     * before it stops, and then waits until this method has written everything.
+     * before it stops, and then waits until this method has written everything. A mod may have added
+     * other questions to the method, so this only takes {@code if (!this.world.savingIsOff())}.
      */
-    private static InsnList savingIsOff(MethodNode method) {
-        for (AbstractInsnNode ask : method.instructions.toArray()) {
-            AbstractInsnNode world = ask.getPrevious();
-            if (ask.getOpcode() == Opcodes.INVOKEVIRTUAL
+    private static InsnList savingIsOff(ClassNode node, MethodNode method) {
+        for (AbstractInsnNode world : method.instructions.toArray()) {
+            AbstractInsnNode self = world.getPrevious();
+            AbstractInsnNode ask = world.getNext();
+            if (world.getOpcode() == Opcodes.GETFIELD
+                    && ((FieldInsnNode) world).owner.equals(node.name)
+                    && self.getOpcode() == Opcodes.ALOAD
+                    && ((VarInsnNode) self).var == 0
+                    && ask.getOpcode() == Opcodes.INVOKEVIRTUAL
                     && ((MethodInsnNode) ask).desc.equals("()Z")
-                    && world.getOpcode() == Opcodes.GETFIELD
-                    && world.getPrevious().getOpcode() == Opcodes.ALOAD) {
+                    && ((FieldInsnNode) world).desc.equals("L" + ((MethodInsnNode) ask).owner + ";")
+                    && ask.getNext().getOpcode() == Opcodes.IFNE) {
                 InsnList list = new InsnList();
                 list.add(new VarInsnNode(Opcodes.ALOAD, 0));
                 list.add(world.clone(null));

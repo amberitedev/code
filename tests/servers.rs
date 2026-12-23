@@ -198,7 +198,7 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
         .expect("found again");
     assert_eq!(found.pid(), server.pid());
     assert_eq!(found.run("list").unwrap(), players);
-    // Minecraft only stops once it could write everything, also what waited for a pause to end.
+    // Minecraft waits until changed workstations are written before it stops, so a pause must let go.
     let player = player::join(test.port, "Steve");
     test.wait(&mut server, "show who is online", |server| {
         server.stats().unwrap().players == ["Steve"]
