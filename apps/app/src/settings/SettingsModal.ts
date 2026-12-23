@@ -116,6 +116,10 @@ const messages = defineMessages({
 		defaultMessage:
 			'You can control who can interact with you, and manage blocked users with a Modrinth Account',
 	},
+	coresSignIn: {
+		id: 'app.settings.cores.sign-in-required.description',
+		defaultMessage: 'Sign in to add a Core',
+	},
 	sharingSignIn: {
 		id: 'app.settings.sharing.sign-in-required.description',
 		defaultMessage: 'Sign in to share instances',
@@ -513,7 +517,9 @@ export const SettingsModalNoDeps = Html.component({
 						exporting: isExporting(h.reads.exports, null),
 					})
 				case 'cores':
-					return CoresSettings(h, { key: 'cores', props: {} })
+					return forAccount(ServerStackIcon, intl.formatMessage(messages.coresSignIn), () =>
+						CoresSettings(h, { key: 'cores', props: {} }),
+					)
 				case 'sandbox':
 					return SandboxSettingsForm(h, {
 						key: 'sandbox',
