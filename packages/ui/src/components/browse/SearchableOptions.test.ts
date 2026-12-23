@@ -62,6 +62,7 @@ it.effect('a snapshot is found by searching all versions, and removed by its chi
 		yield* play.click(button('Show all versions'))
 		yield* play.click(snapshot)
 		expect(play.root.model()).toEqual(['25w02a'])
+		yield* play.expect(search).toHaveValue('')
 		yield* play.click(button('Remove 25w02a'))
 		expect(play.root.model()).toEqual([])
 	}).pipe(Effect.provide(TestHost.layer())),

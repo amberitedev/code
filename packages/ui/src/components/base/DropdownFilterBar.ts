@@ -192,7 +192,8 @@ export const DropdownFilterBar = Html.component({
 						key,
 						options.map((option) => option.value),
 					)
-				: picked(key).length > 0 && !covered(key, picked(key)),
+				: // An open menu keeps its button after its last option is let go.
+					model.pill === key || (picked(key).length > 0 && !covered(key, picked(key))),
 		)
 		const addable = categories.filter(
 			({ key, options }) =>
@@ -257,9 +258,9 @@ export const DropdownFilterBar = Html.component({
 						? { side: 'bottom' as const, align: 'start' as const, sideOffset: 8 }
 						: { parentItem, sideOffset: 10, alignOffset: -8 }),
 					collisionPadding: 8,
-					// The options above are already the ones that match.
-					filter: null,
-					query: open ? model.query : '',
+					// The options above are already the ones that match. A query, even an empty one, turns off
+					// the menu's own typeahead, so only a searchable menu has one.
+					...(category.searchable === true ? { filter: null, query: open ? model.query : '' } : {}),
 				},
 				onEmit: {
 					RequestedOpen: () => onOpenChange(true),

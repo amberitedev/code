@@ -160,7 +160,9 @@ export const SearchableOptions = Html.component({
 				RequestedOpen: () => Message.RequestedOpen(),
 				RequestedClose: () => Message.RequestedClose(),
 				Picked: ({ value }) => (typeof value === 'string' ? Message.Found({ value }) : undefined),
-				RequestedInputValue: ({ inputValue }) => Message.Searched({ query: inputValue }),
+				// Picking also asks for the option's name in the field, which `Found` empties.
+				RequestedInputValue: ({ inputValue, reason }) =>
+					reason === 'item-press' ? undefined : Message.Searched({ query: inputValue }),
 				Highlighted: () => undefined,
 				Settled: () => undefined,
 			},
