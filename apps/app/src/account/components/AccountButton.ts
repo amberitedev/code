@@ -29,7 +29,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
-import { FocusFriendSearch } from '../../sharing/friend-search.ts'
+import { AddFriendModal } from '../../sharing/components/AddFriendModal.ts'
 import { signInFailedNotification } from '../sign-in-failure.ts'
 
 const messages = defineMessages({
@@ -53,6 +53,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedSignOut: {},
 	ClickedFeatureFlags: {},
 	ClickedAddFriend: {},
+	ClosedAddFriend: {},
 	Failed: { detail: Schema.String },
 	SignInFailed: { failure: SignInFailed },
 	Done: {},
@@ -158,7 +159,7 @@ export const AccountMenu = Html.component({
 		saved: Schema.Array(Schema.String),
 		developerMode: Schema.Boolean,
 	}),
-	model: Schema.Null,
+	model: Schema.Struct({ addingFriend: Schema.Boolean }),
 	message: Message,
 	events: AccountButtonEvents,
 	reads: { intl: I18n },
@@ -171,7 +172,7 @@ export const AccountMenu = Html.component({
 		},
 	},
 }).make({
-	init: () => null,
+	init: () => ({ addingFriend: false }),
 	update: {
 		ClickedSignIn: ($, { addAccount }) =>
 			$.run(
@@ -186,7 +187,8 @@ export const AccountMenu = Html.component({
 		ClickedRemove: ($, { userId }) => $.run(RemoveAccount.make({ userId })),
 		ClickedSignOut: ($) => $.run(SignOut.make()),
 		ClickedFeatureFlags: ($) => $.emit(AccountButtonEvents.OpenFeatureFlags()),
-		ClickedAddFriend: ($) => $.run(FocusFriendSearch.make().pipe(Command.asNoop)),
+		ClickedAddFriend: ($) => $.evolve({ addingFriend: true }),
+		ClosedAddFriend: ($) => $.evolve({ addingFriend: false }),
 		SignInFailed: ($, { failure }) =>
 			$.send(
 				Notifications,
@@ -207,7 +209,7 @@ export const AccountMenu = Html.component({
 			),
 		Done: ($) => $.model,
 	},
-	view: (h) => {
+	view: (h, model) => {
 		const { signedIn, saved, developerMode } = h.props
 		const intl = h.reads.intl
 		const users = AsyncResult.isSuccess(h.queries.users) ? h.queries.users.value : []
@@ -278,7 +280,7 @@ export const AccountMenu = Html.component({
 					.children(LogInIcon(h).class('text-brand')),
 			})
 
-		return FloatingMenu(h, {
+		const menu = FloatingMenu(h, {
 			props: {
 				side: 'right',
 				align: 'end',
@@ -340,6 +342,13 @@ export const AccountMenu = Html.component({
 				),
 			},
 		})
+		return h.div.class('contents').children(
+			menu,
+			AddFriendModal(h, {
+				props: { open: model.addingFriend },
+				onEmit: { Hide: () => Message.ClosedAddFriend() },
+			}),
+		)
 	},
 })
 
@@ -387,7 +396,6 @@ export const AccountButton = Html.component({
 				SwitchAccount.layer,
 				RemoveAccount.layer,
 				SignOut.layer,
-				FocusFriendSearch.layer,
 			),
 		),
 	)

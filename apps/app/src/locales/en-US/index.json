@@ -3881,11 +3881,8 @@
   "friends.action.sign-in": {
     "message": "Sign in"
   },
-  "friends.action.view-friend-requests": {
-    "message": "{count} friend {count, plural, one {request} other {requests}}"
-  },
   "friends.empty": {
-    "message": "Search for friends by name to see what they are playing and join them."
+    "message": "Add friends to see what they are playing and join them."
   },
   "friends.empty.title": {
     "message": "Play with friends"
@@ -3895,15 +3892,6 @@
   },
   "friends.friend.cancel-request": {
     "message": "Cancel request"
-  },
-  "friends.friend.last-online": {
-    "message": "Online {time}"
-  },
-  "friends.friend.offline": {
-    "message": "Offline"
-  },
-  "friends.friend.online": {
-    "message": "Online"
   },
   "friends.friend.remove-friend": {
     "message": "Remove friend"
@@ -3915,7 +3903,7 @@
     "message": "View profile"
   },
   "friends.heading.active": {
-    "message": "Active"
+    "message": "Playing"
   },
   "friends.heading.offline": {
     "message": "Offline"
@@ -3924,16 +3912,10 @@
     "message": "Online"
   },
   "friends.heading.pending": {
-    "message": "Pending"
+    "message": "Sent"
   },
   "friends.search-friends-placeholder": {
-    "message": "Search or add friends"
-  },
-  "friends.search.no-matches": {
-    "message": "No one by that name"
-  },
-  "friends.search.searching": {
-    "message": "Searching…"
+    "message": "Search friends..."
   },
   "friends.signed-out": {
     "message": "Sign in to add friends and see what they are playing."

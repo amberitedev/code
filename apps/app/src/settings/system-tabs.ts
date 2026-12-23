@@ -9,6 +9,7 @@ import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import {
 	SettingsFieldRow,
+	SettingsSection,
 	SettingsToggleRow,
 } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
@@ -49,6 +50,10 @@ const whole = (value: string | number | undefined) =>
 
 const privacyMessages = defineMessages({
 	telemetry: { id: 'app.settings.privacy.telemetry.title', defaultMessage: 'Telemetry' },
+	enableTelemetry: {
+		id: 'app.settings.privacy.telemetry.enable.title',
+		defaultMessage: 'Enable telemetry',
+	},
 	telemetryDescription: {
 		id: 'app.settings.privacy.telemetry.description',
 		defaultMessage:
@@ -66,15 +71,7 @@ const privacyMessages = defineMessages({
 })
 
 export const PrivacyTab = (h: Html.H<SettingsMessage>, { intl, client }: SystemContext) =>
-	h.div.class('flex flex-col gap-4').children(
-		SettingsToggleRow(h, {
-			id: 'telemetry',
-			heading: 'h2',
-			title: intl.formatMessage(privacyMessages.telemetry),
-			description: intl.formatMessage(privacyMessages.telemetryDescription),
-			value: client.telemetry,
-			onInput: (telemetry) => setClient(client, { telemetry }),
-		}),
+	h.div.children(
 		SettingsToggleRow(h, {
 			id: 'discord-rpc',
 			heading: 'h2',
@@ -82,6 +79,16 @@ export const PrivacyTab = (h: Html.H<SettingsMessage>, { intl, client }: SystemC
 			description: intl.formatMessage(privacyMessages.discordDescription),
 			value: client.discordRpc,
 			onInput: (discordRpc) => setClient(client, { discordRpc }),
+		}),
+		SettingsSection(h, {
+			title: intl.formatMessage(privacyMessages.telemetry),
+			children: SettingsToggleRow(h, {
+				id: 'telemetry',
+				title: intl.formatMessage(privacyMessages.enableTelemetry),
+				description: intl.formatMessage(privacyMessages.telemetryDescription),
+				value: client.telemetry,
+				onInput: (telemetry) => setClient(client, { telemetry }),
+			}),
 		}),
 	)
 

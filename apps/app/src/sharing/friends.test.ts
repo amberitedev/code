@@ -1,7 +1,7 @@
 import type { Friend } from '@amberite/contracts/desktop'
 import { describe, expect, it } from '@effect/vitest'
 
-import { incomingRequests, searchMatches, sections } from './friends.ts'
+import { cardBatch, peopleToAdd, sections } from './friends.ts'
 
 const friend = (username: string, rest: Partial<Friend> = {}): Friend => ({
 	userId: username,
@@ -15,44 +15,49 @@ const friend = (username: string, rest: Partial<Friend> = {}): Friend => ({
 })
 
 describe('sections', () => {
-	it('splits friends by what they are doing, and keeps requests apart', () => {
-		const { active, online, offline, pending } = sections([
-			friend('cleo', { presence: { playing: 'Skyblock' } }),
-			friend('ben', { presence: { playing: null } }),
-			friend('ana'),
-			friend('dan', { accepted: false }),
-			friend('eve', { accepted: false, incoming: true }),
-		])
-		expect([active, online, offline, pending].map((each) => each.map((f) => f.username))).toEqual([
-			['cleo'],
-			['ben'],
-			['ana'],
-			['dan'],
-		])
+	const friends = [
+		friend('cleo', { presence: { playing: 'Skyblock' } }),
+		friend('ben', { presence: { playing: null } }),
+		friend('ana'),
+		friend('dan', { accepted: false }),
+		friend('eve', { accepted: false, incoming: true, created: '2026-01-01T00:00:00Z' }),
+		friend('Neo', { accepted: false, incoming: true, created: '2026-02-01T00:00:00Z' }),
+	]
+	const names = (search?: string) =>
+		Object.values(sections(friends, search)).map((each) => each.map((f) => f.username))
+
+	it('splits friends by what they are doing, and requests by who sent them, newest first', () => {
+		expect(names()).toEqual([['Neo', 'eve'], ['cleo'], ['ben'], ['ana'], ['dan']])
 	})
 
-	it('lists the requests others sent, newest first', () => {
-		const requests = incomingRequests([
-			friend('old', { accepted: false, incoming: true, created: '2026-01-01T00:00:00Z' }),
-			friend('new', { accepted: false, incoming: true, created: '2026-02-01T00:00:00Z' }),
-			friend('sent', { accepted: false }),
-		])
-		expect(requests.map((each) => each.username)).toEqual(['new', 'old'])
+	it('narrows every section to the names that hold the search', () => {
+		expect(names(' NE ')).toEqual([['Neo'], [], [], [], []])
 	})
 })
 
-describe('searchMatches', () => {
-	it('offers to add only accounts that are not the user, a friend or blocked', () => {
-		const matches = searchMatches(
+describe('peopleToAdd', () => {
+	it('offers only accounts that match and are not the user, known, blocked or picked', () => {
+		const user = (id: string) => ({ id, username: id, avatarUrl: null })
+		const offered = peopleToAdd(
 			{
+				userId: 'alme',
 				friends: [friend('alex')],
 				blocked: [{ userId: 'alf', username: 'alf', avatarUrl: null }],
 			},
-			['me', 'alex', 'alf', 'alice'].map((id) => ({ id, username: id, avatarUrl: null })),
+			['alme', 'alex', 'alf', 'Alice', 'alma', 'bob'].map(user),
 			'al',
-			'me',
+			[user('alma')],
 		)
-		expect(matches.friends.map((each) => each.username)).toEqual(['alex'])
-		expect(matches.people.map((each) => each.username)).toEqual(['alice'])
+		expect(offered.map((each) => each.username)).toEqual(['Alice'])
+	})
+})
+
+describe('cardBatch', () => {
+	it('is the same for every friend in a group of at most 100, whatever their order', () => {
+		const friends = Array.from({ length: 120 }, (_, n) => friend(String(n).padStart(3, '0')))
+		const first = cardBatch(friends, '000')
+		expect(first).toHaveLength(100)
+		expect(cardBatch([...friends].reverse(), '099')).toEqual(first)
+		expect(cardBatch(friends, '119')).toHaveLength(20)
 	})
 })
