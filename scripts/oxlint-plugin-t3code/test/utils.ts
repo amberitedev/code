@@ -6,6 +6,9 @@ import * as NodePath from 'node:path'
 
 import { assert, test } from 'vitest'
 
+// oxlint loads the plugin in its own process. This import is for `vitest --changed`, which follows imports.
+import '../index.ts'
+
 // oxlint is a transitive dependency of vite-plus; resolve the real package through it rather than
 // hardcoding where the package manager put it.
 const oxlintPackageJsonPath = NodeModule.createRequire(
