@@ -14,6 +14,7 @@ import { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
 import { defineMessages } from '../../composables/i18n.ts'
+import { IconSchema } from '../../icons/Icon.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { menuItemClass, menuPopupClass, menuPositionerClass } from '../floating/ActionMenu.ts'
@@ -44,6 +45,7 @@ export const DropdownQuickFilter = Schema.Struct({
 	key: Schema.String,
 	value: Schema.String,
 	label: Schema.String,
+	icon: Schema.optional(IconSchema),
 })
 export type DropdownQuickFilter = typeof DropdownQuickFilter.Type
 
@@ -534,9 +536,9 @@ export const DropdownFilterBar = Html.component({
 					return Button(h, { type: active ? 'base' : 'outlined' })
 						.key(`quick:${quick.key}:${quick.value}`)
 						.attr('aria-pressed', active ? 'true' : 'false')
-						.class(pillClass(compact), '!font-medium', !active && '!text-primary')
+						.class(pillClass(compact), '!gap-1.5 !font-medium', !active && '!text-primary')
 						.on('click', Message.Picked({ key: quick.key, item: OPTION + quick.value }))
-						.children(quick.label)
+						.children(quick.icon?.(h).attr('aria-hidden', 'true'), quick.label)
 				}),
 				shown.map(pill),
 				!inline && addable.length > 0 && addMenu(),

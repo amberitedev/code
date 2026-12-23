@@ -31,8 +31,9 @@ export const ContentMessage = UiSchema.TaggedEnum({
 
 	ClickedChange: { paths: Paths, change: ContentChange },
 	/** Turns every selected file on or off. */
-	ClickedBulkChange: { paths: Paths, change: ContentChange },
-	ClickedRemove: { paths: Paths },
+	ClickedBulkChange: { paths: Paths, change: ContentChange.pick(['enable', 'disable']) },
+	/** `immediately` deletes without asking. */
+	ClickedRemove: { paths: Paths, immediately: Schema.Boolean },
 	ConfirmedRemove: {},
 	ClosedRemove: {},
 	/** `range` selects everything from the row picked before to this one. */

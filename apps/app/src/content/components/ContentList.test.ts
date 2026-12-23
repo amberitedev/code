@@ -1,7 +1,6 @@
 import { type ContentRow, type Instance, InstanceNotFound } from '@amberite/contracts/engine'
 import type { Project } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -97,13 +96,15 @@ it.effect(
 				.click(HtmlLocator.role('checkbox', { name: 'Select b.jar' }))
 				.click(deleteSelected)
 				.expectNone()
-				.childEmit(ConfirmModal, 'remove', ConfirmModalEvents.Proceed())
+				.click(HtmlLocator.role('button', { name: 'Delete 2 mods' }))
 				.expectExact(
 					ChangeContent.make({ ...at, paths: ['mods/a.jar', 'mods/b.jar'], change: 'remove' }),
 				)
+				.expect(Locator.text('Deleting 2 mods'))
+				.toExist()
+				.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/a.jar', 'mods/b.jar'] })
 				.expect(toolbar)
-				.toBeAbsent()
-				.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/a.jar', 'mods/b.jar'] }),
+				.toBeAbsent(),
 		),
 )
 
