@@ -59,6 +59,14 @@ function isLiteral(schema: Schema, definitions: Definitions): boolean {
 		: type.kind === 'literal'
 }
 
+/** Skips the check and completion of a value whose gaps mean something. */
+export class Exact {
+	readonly value: unknown
+	constructor(value: unknown) {
+		this.value = value
+	}
+}
+
 /**
  * Fills in what `value` leaves out, so a handler only names the fields it cares about and a field
  * Modrinth adds later arrives empty instead of `undefined`. With no value, answers an empty one.
@@ -69,6 +77,7 @@ export function complete(
 	definitions: Definitions,
 	name = '',
 ): unknown {
+	if (value instanceof Exact) return value.value
 	const type = resolve(schema, definitions)
 	if (value === undefined) return empty(type, definitions, name)
 	switch (type.kind) {
@@ -143,6 +152,7 @@ export function mismatches(
 	definitions: Definitions,
 	path = '',
 ): ReadonlyArray<Mismatch> {
+	if (value instanceof Exact) return []
 	const type = resolve(schema, definitions)
 	const wrong = (expected: string) => [
 		{ path, problem: `expected ${expected}, got ${JSON.stringify(value)?.slice(0, 80)}` },

@@ -1,6 +1,6 @@
 # What the server would report but is right as it is: fields and whole answers we leave empty, and
 # real data that differs from Modrinth's types. Anything else is printed, and fails the live test.
-# Answer it in a handler, or paste its line here, without the place in brackets.
+# Answer it in a handler, or paste its line here. For `No handler` lines, stop at the bracket.
 Event install_job answers payload.can_cancel: left out, so the app gets false
 Event install_job answers payload.can_pause: left out, so the app gets false
 Event install_job answers payload.canceling: left out, so the app gets false
@@ -73,45 +73,47 @@ GET archon /v1/servers/*/worlds/*/options/startup answers original_invocation: l
 GET archon /v1/servers/*/worlds/*/options/startup answers startup_command: left out, so the app gets null
 GET labrinth /v3/user answers campaigns: left out, so the app gets {"pride_26":null}
 GET labrinth /v3/user/* answers campaigns: left out, so the app gets {"pride_26":null}
-No handler for GET archon /v1/servers/*/action-log, so the app gets {"data":[],"users":{},"addons":{},"versions":{}}
-No handler for GET archon /v1/servers/*/icon, so the app gets 404
-No handler for GET archon /v1/servers/*/icon/metadata, so the app gets {"hash":"","config":null}
-No handler for GET archon /v1/servers/*/worlds/*/content/groups, so the app gets []
-No handler for GET labrinth /_internal/billing/customer, so the app gets {"object":"customer","id":"","address":null,"balance":null,"business_name":null,"cash_balance":null,"created":0,"currency":null,"customer_account":null,"default_source":null,"delinquent":null,"description":null,"discount":null,"email":null,"individual_name":null,"invoice_credit_balance":null,"invoice_prefix":null,"invoice_settings":null,"livemode":false,"metadata":null,"name":null,"next_invoice_sequence":null,"phone":null,"preferred_locales":null,"shipping":null,"sources":null,"subscriptions":null,"tax":null,"tax_exempt":null,"tax_ids":null,"test_clock":null}
-No handler for GET labrinth /_internal/billing/payment_methods, so the app gets null
-No handler for GET labrinth /_internal/billing/payments, so the app gets []
-No handler for GET labrinth /_internal/billing/subscriptions, so the app gets []
-No handler for GET sharedinstances /v1/instances, so the app gets []
-No handler for plugin:ads|hide_ads_window, so the app gets null
-No handler for plugin:ads|should_show_ads_consent_popup, so the app gets null
-No handler for plugin:auth|check_reachable, so the app gets null
-No handler for plugin:friends|friends, so the app gets []
-No handler for plugin:instance|instance_get_global_synced_options, so the app gets {"resource_packs":false,"data_packs":false,"game_options":false,"command_history":false,"multiplayer_servers":false,"creative_hotbars":false,"screenshots":false}
-No handler for plugin:instance|instance_get_hidden_ids, so the app gets []
-No handler for plugin:instance|instance_get_initialized_synced_options, so the app gets {"resource_packs":false,"data_packs":false,"game_options":false,"command_history":false,"multiplayer_servers":false,"creative_hotbars":false,"screenshots":false}
-No handler for plugin:instance|instance_get_synced_game_options_config, so the app gets {"summary_revision":"","canonical_revision":0,"catalog_revision":0,"total_participating":0,"categories":[],"settings":[]}
-No handler for plugin:instance|instance_list_content_groups, so the app gets []
-No handler for plugin:instance|instance_list_game_options_sync_sources, so the app gets []
-No handler for plugin:instance|instance_list_screenshot_groups, so the app gets []
-No handler for plugin:instance|instance_list_synced_packs, so the app gets []
-No handler for plugin:instance|instance_list_synced_servers, so the app gets []
-No handler for plugin:instance|instance_refresh_content_updates, so the app gets null
-No handler for plugin:instance|instance_share_cache_library, so the app gets null
-No handler for plugin:instance|instance_share_get_cached_library, so the app gets []
-No handler for plugin:instance|instance_share_refresh_locks, so the app gets null
-No handler for plugin:instance|instance_sync_content_files, so the app gets null
-No handler for plugin:logs|logs_clear_live_log_buffer, so the app gets null
-No handler for plugin:minecraft-skins|get_available_capes, so the app gets []
-No handler for plugin:minecraft-skins|get_skin_ears, so the app gets null
-No handler for plugin:mr-auth|report_session_validation, so the app gets null
-No handler for plugin:settings|settings_sandbox_unavailable_reason, so the app gets null
-No handler for plugin:users|get_blocked_users, so the app gets []
-No handler for plugin:utils|get_opening_command, so the app gets null
-No handler for plugin:utils|progress_bars_list, so the app gets {}
-No handler for plugin:utils|should_disable_mouseover, so the app gets null
-No handler for plugin:worlds|get_instance_protocol_version, so the app gets null
-No handler for plugin:worlds|get_server_status, so the app gets {"enforces_secure_chat":false}
-No handler for show_window, so the app gets null
+No handler for GET archon /v1/servers/*/action-log
+No handler for GET archon /v1/servers/*/icon
+No handler for GET archon /v1/servers/*/icon/metadata
+No handler for GET archon /v1/servers/*/worlds/*/content/groups
+No handler for GET labrinth /_internal/billing/customer
+No handler for GET labrinth /_internal/billing/payment_methods
+No handler for GET labrinth /_internal/billing/payments
+No handler for GET labrinth /_internal/billing/subscriptions
+No handler for GET labrinth /v3/friends
+No handler for GET sharedinstances /v1/instances
+No handler for plugin:ads|hide_ads_window
+No handler for plugin:ads|should_show_ads_consent_popup
+No handler for plugin:auth|check_reachable
+No handler for plugin:friends|friends
+No handler for plugin:instance|instance_get_global_synced_options
+No handler for plugin:instance|instance_get_hidden_ids
+No handler for plugin:instance|instance_get_initialized_synced_options
+No handler for plugin:instance|instance_get_synced_game_options_config
+No handler for plugin:instance|instance_list_content_groups
+No handler for plugin:instance|instance_list_game_options_sync_sources
+No handler for plugin:instance|instance_list_screenshot_groups
+No handler for plugin:instance|instance_list_synced_packs
+No handler for plugin:instance|instance_list_synced_servers
+No handler for plugin:instance|instance_refresh_content_updates
+No handler for plugin:instance|instance_set_global_synced_option
+No handler for plugin:instance|instance_share_cache_library
+No handler for plugin:instance|instance_share_get_cached_library
+No handler for plugin:instance|instance_share_refresh_locks
+No handler for plugin:instance|instance_sync_content_files
+No handler for plugin:logs|logs_clear_live_log_buffer
+No handler for plugin:minecraft-skins|get_available_capes
+No handler for plugin:minecraft-skins|get_skin_ears
+No handler for plugin:mr-auth|report_session_validation
+No handler for plugin:settings|settings_sandbox_unavailable_reason
+No handler for plugin:users|get_blocked_users
+No handler for plugin:utils|get_opening_command
+No handler for plugin:utils|progress_bars_list
+No handler for plugin:utils|should_disable_mouseover
+No handler for plugin:worlds|get_instance_protocol_version
+No handler for plugin:worlds|get_server_status
+No handler for show_window
 plugin:cache|get_project_v3_many answers [].mrpack_loaders: left out, so the app gets []
 plugin:install|install_create_instance answers can_cancel: left out, so the app gets false
 plugin:install|install_create_instance answers can_pause: left out, so the app gets false

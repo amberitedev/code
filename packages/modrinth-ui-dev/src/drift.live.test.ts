@@ -119,6 +119,8 @@ it('reads the arguments and answers the shapes the app uses', async () => {
 	expect(reads.length).toBeGreaterThan(30)
 	await Promise.all(reads.map((name) => invoke(name, args)))
 	await invoke('plugin:cache|get_search_results_v3', { id: '?query=sodium&limit=5' })
+	// Read out of Modrinth's Rust source, so a new layout there leaves none.
+	expect(await invoke('plugin:minecraft-skins|get_available_skins')).not.toEqual([])
 	expectRightAnswers()
 })
 
@@ -194,25 +196,25 @@ it('follows a server over its socket and its stream of changes', async () => {
 
 	const { url, token } = await ask('archon/modrinth/v0/servers/running/ws')
 	const socket = new WebSocket(url)
-	const stopped = new Promise<void>((resolve) => {
+	const power = (action: string) => post('archon/modrinth/v0/servers/running/power', { action })
+	const stopped = new Promise<void>((resolve, reject) => {
 		socket.on('message', (data) => {
 			const event = JSON.parse(String(data))
-			if (event.event === 'auth-ok') {
-				void post('archon/modrinth/v0/servers/running/power', { action: 'Stop' })
-			}
+			if (event.event === 'auth-ok') power('Stop').catch(reject)
 			if (event.event === 'state' && event.power_variant === 'idle') resolve()
 		})
 	})
 	socket.on('open', () => socket.send(JSON.stringify({ event: 'auth', jwt: token })))
 	await stopped
 	socket.close()
+	await power('Start')
 
 	expect((await reader?.read())?.value).toContain('protocol.reset')
 	await reader?.cancel()
 	expectRightAnswers()
 })
 
-/** The pages of the app, each with something only its own data puts there. */
+/** The pages of the app, each with something it only shows once it has loaded. */
 const PAGES = {
 	'/': 'Cozy survival',
 	'/browse/mod': 'Fabric API',
@@ -229,7 +231,7 @@ const PAGES = {
 	'/user/ui-dev': 'A made-up account',
 	'/hosting/manage/new': 'Setup server',
 	'/hosting/manage/': 'Suspended server',
-	'/hosting/manage/running': 'Press the green start button',
+	'/hosting/manage/running': 'A made-up warning',
 	'/hosting/manage/running/content': 'Lithium',
 	'/hosting/manage/running/files': 'server.properties',
 	'/hosting/manage/running/backups': 'Before the update',
@@ -242,7 +244,8 @@ it('opens every page with its content, no error and nothing missing', async () =
 	let current = '/'
 	page.on('pageerror', (error) => problems.push(`${current}: ${error.message}`))
 	page.on('response', (response) => {
-		if (response.status() >= 500) {
+		// Vite answers 504 for a library it has just prepared again, then reloads the page.
+		if (response.status() >= 500 && response.status() !== 504) {
 			problems.push(`${current}: ${response.status()} ${response.url()}`)
 		}
 	})
@@ -269,12 +272,13 @@ it('opens every page with its content, no error and nothing missing', async () =
 
 it('still fits the seams of the page', async () => {
 	const load = async (path: string) => (await fetch(server.origin + path)).text()
-	const [page, codec, config, http] = await Promise.all([
+	const [page, codec, config, root] = await Promise.all([
 		load('/'),
 		load('/src/providers/setup/app-event-codec.ts'),
 		load('/src/config.ts'),
-		load('/@fs/' + NodePath.join(import.meta.dirname, 'plugin-http.ts').replaceAll('\\', '/')),
+		load('/src/App.vue'),
 	])
+	expect(page).toContain('bridge.ts')
 	expect(page.indexOf('bridge.ts')).toBeLessThan(page.indexOf('/src/main.js'))
 	expect(page).toContain('/src/main.js')
 	expect(codec).toContain('decodeAppEvent = (event) => event')
@@ -282,6 +286,5 @@ it('still fits the seams of the page', async () => {
 		expect(config).toContain(`import.meta.env.${name}`)
 		expect(config).toContain(url)
 	}
-	expect(http).toContain('/__dev/other')
-	expect((await fetch(`${server.origin}/src/App.vue`)).status).toBe(200)
+	expect(root).toContain('plugin-http.ts')
 })

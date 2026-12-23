@@ -137,7 +137,7 @@ export async function instanceHandlers(app: App) {
 	const create = (setup: Setup, id: string = NodeCrypto.randomUUID()) => {
 		const instance = {
 			id,
-			path: setup.name.replace(/[^\w .-]/g, '_'),
+			path: id,
 			install_stage: 'installed',
 			name: setup.name,
 			icon_path: setup.iconPath ?? undefined,

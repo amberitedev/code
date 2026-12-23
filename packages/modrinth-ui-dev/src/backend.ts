@@ -36,14 +36,6 @@ export function route<Api_ extends Api, Path extends string, Body = undefined>(
 	return { api: api as Api, method, path, answer }
 }
 
-/** Skips the check and completion of an answer, for values whose gaps mean something. */
-export class Exact {
-	readonly value: unknown
-	constructor(value: unknown) {
-		this.value = value
-	}
-}
-
 const segments = (path: string) => path.split('/').filter(Boolean)
 
 /** The values of a pattern's `:name` and `*` parts, or nothing when `path` is another path. */
@@ -88,17 +80,16 @@ export type Backend = ReturnType<typeof createBackend>
 export function createBackend(options: BackendOptions) {
 	const { contract, commands, routes, publicApi, isPrivate } = options
 	const reported = new Set<string>()
-	/** Says `message` once, unless it is accepted. `at` is where Modrinth asks, which moves often. */
-	const report = (message: string, at?: string) => {
+	/** Says `message` once, unless it is accepted. `details` change often, so they do not count. */
+	const report = (message: string, details = '') => {
 		if (reported.has(message) || options.accepted.has(message)) return
 		reported.add(message)
-		options.report(at ? `${message} (${at})` : message)
+		options.report(message + details)
 	}
-	const unhandled = (name: string, value: unknown, at?: string) =>
-		report(`No handler for ${name}, so the app gets ${JSON.stringify(value)}`, at)
+	const unhandled = (name: string, value: unknown, at = 'not in its source') =>
+		report(`No handler for ${name}`, ` (${at}), so the app gets ${JSON.stringify(value)}`)
 
 	const finish = (name: string, schema: Schema, value: unknown) => {
-		if (value instanceof Exact) return value.value
 		const { definitions } = contract
 		const problems = value === undefined ? [] : mismatches(schema, value, definitions)
 		for (const { path, problem } of problems) {
@@ -146,8 +137,8 @@ export function createBackend(options: BackendOptions) {
 			)
 		const known = matching(contract.requests)
 		const handler = matching(routes)
-		if (!handler && method === 'GET' && api === 'labrinth' && !isPrivate(path)) {
-			const { search } = new URL(incoming.url)
+		const { search } = new URL(incoming.url)
+		if (!handler && method === 'GET' && api === 'labrinth' && !isPrivate(path + search)) {
 			const response = await publicApi.get(MODRINTH_API + path + search)
 			if (response.status !== 401 && response.status !== 403) return response
 		}

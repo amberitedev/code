@@ -11,6 +11,13 @@ export type PublicApi = {
 	readonly modrinth: <T>(path: string) => Promise<T>
 }
 
+type Head = { readonly status: number; readonly type: string }
+
+function toResponse({ status, type }: Head, body: Buffer<ArrayBuffer>): Response {
+	const empty = status === 204 || status === 304
+	return new Response(empty ? null : body, { status, headers: { 'content-type': type } })
+}
+
 /**
  * Reads public APIs without credentials and keeps good answers on disk, so screens show real
  * projects, look the same on every start and work offline.
@@ -20,30 +27,25 @@ export function createPublicApi(cacheFolder: string): PublicApi {
 	const pending = new Map<string, Promise<Response>>()
 
 	const load = async (url: string): Promise<Response> => {
-		const file = NodePath.join(
-			cacheFolder,
-			NodeCrypto.createHash('sha256').update(url).digest('hex').slice(0, 32),
-		)
+		const name = NodeCrypto.createHash('sha256').update(url).digest('hex').slice(0, 32)
+		const file = NodePath.join(cacheFolder, `${name}.answer`)
 		if (NodeFS.existsSync(file)) {
-			return new Response(NodeFS.readFileSync(file), {
-				headers: { 'content-type': NodeFS.readFileSync(`${file}.type`, 'utf8') },
-			})
+			const kept = NodeFS.readFileSync(file)
+			const end = kept.indexOf('\n')
+			return toResponse(JSON.parse(kept.subarray(0, end).toString()), kept.subarray(end + 1))
 		}
 		const response = await fetch(url, { headers: { 'user-agent': 'modrinth-app-ui-dev' } })
 		const type = response.headers.get('content-type') ?? 'application/octet-stream'
+		const head = { status: response.status, type }
 		const body = Buffer.from(await response.arrayBuffer())
-		if (response.ok) {
-			NodeFS.writeFileSync(`${file}.type`, type)
+		// What wants an account always will, and is asked on most pages.
+		if (response.ok || response.status === 401) {
 			// Renamed into place, since every checkout's server shares this folder.
 			const partial = `${file}.${process.pid}`
-			NodeFS.writeFileSync(partial, body)
+			NodeFS.writeFileSync(partial, Buffer.concat([Buffer.from(`${JSON.stringify(head)}\n`), body]))
 			NodeFS.renameSync(partial, file)
 		}
-		const empty = response.status === 204 || response.status === 304
-		return new Response(empty ? null : body, {
-			status: response.status,
-			headers: { 'content-type': type },
-		})
+		return toResponse(head, body)
 	}
 
 	const get = async (url: string) => {

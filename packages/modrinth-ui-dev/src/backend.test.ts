@@ -45,7 +45,11 @@ function setup(status = 200, routes: ReadonlyArray<Route> = []) {
 		isPrivate: (path) => path.includes('made-up'),
 	})
 	const send = (method: string, path: string) =>
-		backend.request('labrinth', new Request(`http://localhost${path}`, { method }), path)
+		backend.request(
+			'labrinth',
+			new Request(`http://localhost${path}`, { method }),
+			path.split('?')[0] ?? '',
+		)
 	return { asked, reports, backend, send }
 }
 
@@ -60,6 +64,7 @@ describe('requests without a handler', () => {
 		const { asked, send } = setup()
 		await send('PATCH', '/v2/project/sodium')
 		await send('GET', '/v2/project/made-up')
+		await send('GET', '/v2/project/sodium?ids=made-up')
 		expect(asked).toEqual([])
 	})
 
@@ -67,7 +72,7 @@ describe('requests without a handler', () => {
 		const { reports, send } = setup(401)
 		expect(await (await send('GET', '/v2/project/sodium')).json()).toEqual({ id: '' })
 		expect(reports).toEqual([
-			'No handler for GET labrinth /v2/project/*, so the app gets {"id":""} (client.ts:1)',
+			'No handler for GET labrinth /v2/project/* (client.ts:1), so the app gets {"id":""}',
 		])
 	})
 })
@@ -87,7 +92,7 @@ it('reports a required field a handler leaves out, unless that is accepted', asy
 	expect(reports).toEqual(['Event undefined answers id: left out, so the app gets ""'])
 })
 
-it('hands a route its path parts, body and query', async () => {
+it('hands a route its path parts, decoded', async () => {
 	const { send } = setup(200, [route('GET labrinth /v2/project/:id', ({ id }) => ({ id }))])
 	expect(await (await send('GET', '/v2/project/a%20b')).json()).toEqual({ id: 'a b' })
 })

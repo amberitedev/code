@@ -1,3 +1,4 @@
+import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import type * as NodeHttp from 'node:http'
 import * as NodeModule from 'node:module'
@@ -81,7 +82,9 @@ export async function startServer(options: ServerOptions) {
 		},
 	})
 	send = (event) => server.ws.send('modrinth-ui:event', backend.push(contract.events, event))
-	if (server.httpServer) serveSockets(server.httpServer, hosting, backend, contract)
+	if (server.httpServer) {
+		serveSockets(server.httpServer, { backend, hosting, app, contract }, report)
+	}
 	await server.listen()
 	return { origin, contract, commands, routes, close: () => server.close() }
 }
@@ -95,8 +98,11 @@ export const apiVariables = (origin: string) => ({
 
 /** The contract of a checkout, read once and kept beside its source. */
 function loadContract({ folder }: Checkout): Contract {
-	const { mtimeMs } = NodeFS.statSync(NodePath.join(SOURCE, 'contract.ts'))
-	const file = NodePath.join(folder, `.contract-${Math.floor(mtimeMs)}.json`)
+	const reader = NodeCrypto.createHash('sha256')
+	for (const name of ['contract.ts', 'schema.ts']) {
+		reader.update(NodeFS.readFileSync(NodePath.join(SOURCE, name)))
+	}
+	const file = NodePath.join(folder, `.contract-${reader.digest('hex').slice(0, 12)}.json`)
 	if (NodeFS.existsSync(file)) return JSON.parse(NodeFS.readFileSync(file, 'utf8')) as Contract
 	console.log('Reading what this version asks for from its source, once per version.')
 	const contract = readContract(folder)
@@ -153,8 +159,8 @@ type Backing = {
 
 async function answer(request: Request, { backend, hosting, app, contract }: Backing) {
 	// Any site open in the browser can reach localhost, but only our page may use this.
-	const site = request.headers.get('sec-fetch-site')
-	if (site === 'cross-site') return new Response(null, { status: 403 })
+	const site = request.headers.get('sec-fetch-site') ?? 'none'
+	if (site !== 'same-origin' && site !== 'none') return new Response(null, { status: 403 })
 
 	const url = new URL(request.url)
 	const [area = '', ...rest] = url.pathname.slice(1).split('/')
@@ -216,9 +222,8 @@ function syncStream(
 
 function serveSockets(
 	server: NonNullable<ViteDevServer['httpServer']>,
-	hosting: HostingHandlers,
-	backend: Backend,
-	{ socket: schema }: Contract,
+	{ backend, hosting, app, contract }: Backing,
+	report: (message: string) => void,
 ) {
 	const sockets = new WebSocketServer({ noServer: true })
 	server.on(
@@ -226,12 +231,24 @@ function serveSockets(
 		(request: NodeHttp.IncomingMessage, stream: NodeStream.Duplex, head: Buffer) => {
 			const id = /^\/__dev\/socket\/([^/?]+)/.exec(request.url ?? '')?.[1]
 			if (!id) return
+			if (![undefined, app.origin].includes(request.headers.origin)) return void stream.destroy()
 			sockets.handleUpgrade(request, stream, head, (socket) => {
-				const { receive, close } = hosting.openSocket(id, (event) =>
-					socket.send(JSON.stringify(backend.push(schema, event))),
-				)
-				socket.on('message', (data) => receive(JSON.parse(String(data)) as { event: string }))
-				socket.on('close', close)
+				// Thrown from here, an error would end the whole server.
+				const attempt = (run: () => void) => {
+					try {
+						run()
+					} catch (error) {
+						report(`The socket of server ${id} failed: ${String(error)}`)
+						socket.close()
+					}
+				}
+				attempt(() => {
+					const { receive, close } = hosting.openSocket(id, (event) =>
+						socket.send(JSON.stringify(backend.push(contract.socket, event))),
+					)
+					socket.on('message', (data) => attempt(() => receive(JSON.parse(String(data)))))
+					socket.on('close', close)
+				})
 			})
 		},
 	)

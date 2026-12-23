@@ -1,5 +1,6 @@
 import type { App } from '../app.ts'
 import { type Commands, type Route, route } from '../backend.ts'
+import { MODRINTH_API } from '../public-api.ts'
 
 /** The made-up Modrinth account. Requests that name it never reach the real API. */
 export const USER = {
@@ -129,9 +130,11 @@ export function accountHandlers(app: App) {
 		route('GET labrinth /v2/user', currentUser),
 		route('GET labrinth /v3/user', currentUser),
 		route('GET labrinth /v2/user/:id', ({ id }) =>
-			isUser(id) ? USER : app.publicApi.get(`https://api.modrinth.com/v2/user/${id}`),
+			isUser(id) ? USER : app.publicApi.get(`${MODRINTH_API}/v2/user/${id}`),
 		),
-		route('GET labrinth /v3/user/:id', ({ id }) => userOr(id, '')),
+		route('GET labrinth /v3/user/:id', ({ id }) =>
+			isUser(id) ? USER : app.publicApi.get(`${MODRINTH_API}/v3/user/${id}`),
+		),
 		route('GET labrinth /v3/user/:id/preferences', () => preferences),
 	]
 	return { commands, routes }

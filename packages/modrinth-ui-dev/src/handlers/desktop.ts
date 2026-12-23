@@ -2,37 +2,75 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
 import type { App } from '../app.ts'
-import { type Commands, Exact } from '../backend.ts'
+import type { Commands } from '../backend.ts'
+import { Exact } from '../schema.ts'
 
 const DEFAULT_SKINS = 'packages/app-lib/src/api/minecraft_skins/assets/default/default_skins.rs'
 
+/** What a new install starts with, except that every tab shows and nothing is sent anywhere. */
+const NEW_SETTINGS = {
+	theme: 'dark',
+	locale: 'en-US',
+	default_page: 'Home',
+	app_zoom: 100,
+	advanced_rendering: true,
+	telemetry: false,
+	personalized_ads: false,
+	discord_rpc: false,
+	developer_mode: false,
+	native_decorations: false,
+	collapsed_navigation: true,
+	toggle_sidebar: false,
+	hide_nametag_skins_page: false,
+	show_skin_selector_in_sidebar: true,
+	show_jump_in: true,
+	show_play_time: true,
+	show_files_tab_in_instances: true,
+	show_worlds_tab_in_instances: true,
+	show_screenshots_tab_in_instances: true,
+	always_show_copy_details: false,
+	hide_installed_modpacks: false,
+	compact_instance_cards: false,
+	advanced_filters_collapsed: true,
+	warn_on_unknown_modpacks: true,
+	skip_non_essential_warnings: false,
+	dismissed_photosensitivity_filter_warning: false,
+	friends_active_collapsed: false,
+	friends_online_collapsed: false,
+	friends_offline_collapsed: true,
+	friends_pending_collapsed: true,
+	friends_requests_collapsed: false,
+	sync_theme_across_devices: true,
+	sync_behavior_across_devices: true,
+	sync_features_across_devices: true,
+	refocus_on_game_close: false,
+	hide_on_process_start: false,
+	force_fullscreen: false,
+	max_concurrent_downloads: 10,
+	max_concurrent_writes: 10,
+	extra_launch_args: [],
+	custom_env_vars: [],
+	memory: { maximum: 2048 },
+	game_resolution: [854, 480],
+	hooks: {},
+	sandbox: {
+		mode: 'never',
+		allow_network: true,
+		allow_downloads: true,
+		allow_documents: false,
+		extra_paths: [],
+	},
+	migrated: true,
+	feature_flags: {},
+	version: 1,
+	skipped_update: null,
+	pending_update_toast_for_version: null,
+	auto_download_updates: null,
+}
+
 /** Settings, skins and the few facts the app asks about the computer it runs on. */
 export function desktopHandlers(app: App) {
-	let settings: object = {
-		theme: 'dark',
-		locale: 'en-US',
-		default_page: 'Home',
-		app_zoom: 100,
-		advanced_rendering: true,
-		telemetry: false,
-		show_jump_in: true,
-		show_play_time: true,
-		show_files_tab_in_instances: true,
-		show_worlds_tab_in_instances: true,
-		show_screenshots_tab_in_instances: true,
-		max_concurrent_downloads: 10,
-		max_concurrent_writes: 10,
-		extra_launch_args: [],
-		custom_env_vars: [],
-		memory: { maximum: 2048 },
-		game_resolution: [854, 480],
-		hooks: {},
-		sandbox: {},
-		migrated: true,
-		// The app fills the gaps with its own defaults, which `false` would override.
-		feature_flags: {},
-		version: 1,
-	}
+	let settings: typeof NEW_SETTINGS = NEW_SETTINGS
 	const skins = readDefaultSkins(NodePath.join(app.checkout, DEFAULT_SKINS))
 	let equipped = skins[0]?.texture_key
 
@@ -42,8 +80,12 @@ export function desktopHandlers(app: App) {
 
 	return {
 		'plugin:app|version': () => version,
-		'plugin:settings|settings_get': () => new Exact(settings),
-		'plugin:settings|settings_set': (args: { settings: object }) => {
+		'plugin:settings|settings_get': () => ({
+			...settings,
+			// The app fills the gaps with its own defaults, which `false` would override.
+			feature_flags: new Exact(settings.feature_flags),
+		}),
+		'plugin:settings|settings_set': (args: { settings: typeof NEW_SETTINGS }) => {
 			settings = args.settings
 		},
 		'plugin:onboarding-checklist|get_onboarding_checklist': () => ({

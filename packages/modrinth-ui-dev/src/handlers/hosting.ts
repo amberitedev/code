@@ -208,7 +208,7 @@ export async function hostingHandlers(app: App) {
 			location_metadata: {
 				region: 'ui-dev',
 				hostname: 'ui-dev',
-				url_host: 'example.com',
+				url_host: `${app.origin}/__dev/kyros/${server.id}`,
 				region_should_be_user_displayed: true,
 			},
 		},
@@ -421,6 +421,12 @@ export async function hostingHandlers(app: App) {
 					send({ event: 'install-progress', items: [] })
 					send(stateEvent(server))
 					send(stats(server))
+					if (server.power === 'running') {
+						const log = NodeFS.readFileSync(inside(root(id), LOG), 'utf8').trimEnd()
+						for (const line of log.split('\n')) {
+							send({ event: 'log', stream: 'stdout', message: line })
+						}
+					}
 					server.sockets.add(send)
 					timer = setInterval(() => send(stats(server)), 2000)
 				}
