@@ -84,4 +84,4 @@ export const minecraftId = (name) =>
 	NodeCrypto.createHash('sha256')
 		.update(name)
 		.digest('hex')
-		.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5')
+		.replace(/^(.{8})(.{4})(.{3})(.{3})(.{12}).*$/, '$1-$2-4$3-8$4-$5')
