@@ -172,6 +172,7 @@ const unitTests = changed.flatMap((file) => {
 		)
 	)
 		return []
+	if (file.endsWith('.live.test.ts')) return []
 	const test = `${file.replace(/(?:\.test)?\.ts$/, '')}.test.ts`
 	return NodeFS.existsSync(NodePath.join(root, test)) ? [test] : []
 })

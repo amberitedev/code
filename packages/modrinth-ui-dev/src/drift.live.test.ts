@@ -138,6 +138,12 @@ it('keeps what the app changes about an instance', async () => {
 	await instance('run', { instanceId })
 	expect(await invoke('plugin:process|process_get_all')).toHaveLength(1)
 	await instance('kill', { instanceId })
+
+	const link = await instance('share_create_invite_link', { instanceId, maxUses: 5 })
+	expect(await instance('share_get_invites', { instanceId })).toMatchObject([{ id: link.inviteId }])
+	await instance('share_publish', { instanceId, filePaths: [] })
+	expect((await instance('get', { instanceId })).shared_instance).toMatchObject({ role: 'owner' })
+	await instance('share_unpublish', { instanceId })
 	await instance('remove', { instanceId })
 	expect(await instance('get', { instanceId })).toBeNull()
 	expect(wrongAnswers()).toEqual([])

@@ -15,8 +15,8 @@ export async function createHandlers(app: App) {
 			...publicHandlers(app),
 			...account.commands,
 			...desktopHandlers(app),
-			...instances,
+			...instances.commands,
 		},
-		routes: [...account.routes, ...hosting.routes],
+		routes: [...account.routes, ...instances.routes, ...hosting.routes],
 	}
 }

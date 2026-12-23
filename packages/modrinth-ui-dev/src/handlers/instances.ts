@@ -14,6 +14,7 @@ import {
 } from '../app.ts'
 import type { Commands } from '../backend.ts'
 import { inside, listFiles, moveFile, writeFile } from '../files.ts'
+import { sharingHandlers } from './sharing.ts'
 
 type Content = {
 	id: string
@@ -329,7 +330,13 @@ export async function instanceHandlers(app: App) {
 		return NodePath.join(app.files, path)
 	}
 
+	const sharing = sharingHandlers((id, attachment) => {
+		find(id).instance.shared_instance = attachment
+		changed(id, 'edited')
+	})
+
 	const commands = {
+		...sharing.commands,
 		'plugin:instance|instance_list': () => [...entries.values()].map(({ instance }) => instance),
 		'plugin:instance|instance_get': ({ instanceId }: OfInstance) =>
 			entries.get(instanceId)?.instance ?? null,
@@ -626,5 +633,5 @@ export async function instanceHandlers(app: App) {
 		if (version) await createFromPack(version, 'modpack')
 	}
 	await seed()
-	return commands
+	return { commands, routes: sharing.routes }
 }
