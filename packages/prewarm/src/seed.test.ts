@@ -249,6 +249,9 @@ describe('seeding a build output', () => {
 			for (const file of watched) {
 				NodeFS.utimesSync(NodePath.join(primary, 'contracts', file), built, built)
 			}
+			// A checkout older than the source's build: its differing contract must still look new.
+			const older = new Date('2025-01-01T00:00:00Z')
+			NodeFS.utimesSync(NodePath.join(worktree, 'contracts', 'edited.ts'), older, older)
 			const debug = NodePath.join(output(primary), 'debug')
 			write(NodePath.join(debug, '.fingerprint', 'rsfx-0123456789abcdef', 'lib-rsfx'))
 			write(

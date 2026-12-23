@@ -499,7 +499,8 @@ function watchedFiles(
 /**
  * Cargo reruns a build script when a file it watches is newer than its last run. Files outside the
  * crates can be untracked, such as what an install wrote, so each one with the same bytes in `from`
- * takes its time there, unless written since `started`. Returns how many kept theirs.
+ * takes its time there, unless written since `started`, and every other one the time now: an older
+ * differing file would let the copied generated code stand. Returns how many kept theirs.
  */
 function setWatchedTimes(
 	worktree: string,
@@ -507,19 +508,31 @@ function setWatchedTimes(
 	paths: ReadonlyArray<string>,
 	started: number,
 ): number {
+	const now = new Date()
 	let kept = 0
 	for (const path of paths) {
 		const here = NodePath.join(worktree, path)
 		const there = NodePath.join(from, path)
+		let stat: NodeFS.Stats
 		try {
-			const stat = NodeFS.statSync(here)
-			if (!stat.isFile() || stat.mtimeMs > started) continue
-			if (!NodeFS.readFileSync(here).equals(NodeFS.readFileSync(there))) continue
+			stat = NodeFS.statSync(here)
+		} catch {
+			// Missing here, so the build script runs again.
+			continue
+		}
+		if (!stat.isFile() || stat.mtimeMs > started) continue
+		let same = false
+		try {
+			same = NodeFS.readFileSync(here).equals(NodeFS.readFileSync(there))
+		} catch {
+			// Missing in `from`: it differs.
+		}
+		if (same) {
 			const { atime, mtime } = NodeFS.statSync(there)
 			NodeFS.utimesSync(here, atime, mtime)
 			kept++
-		} catch {
-			// Missing on one side, so the build script runs again.
+		} else {
+			NodeFS.utimesSync(here, now, now)
 		}
 	}
 	return kept
