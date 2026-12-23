@@ -690,7 +690,11 @@ export const BrowsePage = Html.component({
 				$.evolve({
 					unlocked: (ids) => [...ids, id],
 					selected: (selected) => [
-						...selected.filter((s) => s.type !== id),
+						...settle(
+							selected,
+							$.props.projectType,
+							AsyncResult.isSuccess($.queries.tags) ? $.queries.tags.value : undefined,
+						).filter((s) => s.type !== id),
 						...providedBy($.props.projectType, targetOf($.queries.instance)).filter(
 							(s) => s.type === id,
 						),

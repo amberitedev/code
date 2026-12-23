@@ -544,11 +544,7 @@ export const ProjectVersions = <M>(
 						disabled: refreshing,
 					})
 						.on('click', on.refresh)
-						.children(
-							RefreshCwIcon(h)
-								.class(refreshing && 'animate-spin')
-								.attr('aria-hidden', 'true'),
-						),
+						.children(RefreshCwIcon(h).attr('aria-hidden', 'true')),
 				}),
 			],
 			filters: {
@@ -821,17 +817,15 @@ export const ProjectVersions = <M>(
 					},
 				}),
 			),
-		h.div
-			.class('mt-3 flex')
-			.children(
-				Pagination(h, {
-					key: 'bottom',
-					intl,
-					page,
-					count,
-					onPage: on.switchPage,
-					class: 'ml-auto',
-				}),
-			),
+		h.div.class('mt-3 flex').children(
+			Pagination(h, {
+				key: 'bottom',
+				intl,
+				page,
+				count,
+				onPage: on.switchPage,
+				class: 'ml-auto',
+			}),
+		),
 	)
 }

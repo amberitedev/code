@@ -285,7 +285,7 @@ export const ChooseVersionModal = Html.component({
 						version.id === first?.id ||
 						compatible(version)),
 			)
-			const anyway = selected !== undefined && (warned || !compatible(selected))
+			const anyway = selected !== undefined && !compatible(selected)
 			const needsLoader = !['resourcepack', 'datapack'].includes(choosing?.projectType ?? '')
 
 			const row = (version: Version) => {
@@ -509,7 +509,7 @@ export const ChooseVersionModal = Html.component({
 									.children(
 										TriangleAlertIcon(h).class('size-6 shrink-0'),
 										h.span.children(
-											warned && target !== undefined
+											warned && target !== undefined && !versions.some(compatible)
 												? intl.formatMessage(messages.noneMatch, {
 														compatibilityLabel: needsLoader
 															? `${formatLoaderLabel(target.loader)} ${target.gameVersion}`

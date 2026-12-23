@@ -83,7 +83,11 @@ import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
-import { SwitchTarget, SwitchVersionModal } from '../content/components/SwitchVersionModal.ts'
+import {
+	SwitchTarget,
+	SwitchVersion,
+	SwitchVersionModal,
+} from '../content/components/SwitchVersionModal.ts'
 import {
 	AlreadyInstalled,
 	InstallModpack,
@@ -497,6 +501,28 @@ export const ProjectPage = Html.component({
 				if (!AsyncResult.isSuccess(project)) return $.model
 				const { id, title, projectType, iconUrl } = project.value
 				const { instanceId, coreId } = $.props
+				const content = $.queries.content[0]?.result
+				const installed =
+					content !== undefined && AsyncResult.isSuccess(content)
+						? content.value.find((row) => row.project_id === id)
+						: undefined
+				// An install adds a file beside the one there, so another version replaces it instead.
+				if (instanceId !== undefined && installed !== undefined && versionId !== null)
+					return $.evolve({ installing: true }).run(
+						SwitchVersion.make({
+							where: whereOf(coreId),
+							instanceId,
+							projectPath: installed.path,
+							versionId,
+							title,
+						}).pipe(
+							Command.map((outcome) =>
+								outcome._tag === 'Failed'
+									? Message.InstallFailed({ projectId: id, reason: outcome.reason })
+									: Message.Installed({ projectId: id }),
+							),
+						),
+					)
 				if (instanceId !== undefined)
 					return $.evolve({ installing: true }).run(
 						InstallProject.make({
@@ -559,7 +585,7 @@ export const ProjectPage = Html.component({
 					? $.model
 					: $.run(
 							Router.push(AppRoute, {
-								_tag: 'InstanceContent',
+								_tag: $.props.coreId === undefined ? 'InstanceContent' : 'ServerManageContent',
 								params: { id: $.props.instanceId },
 								search: {},
 							}).pipe(Command.asNoop),
@@ -1343,6 +1369,7 @@ export const ProjectPage = Html.component({
 				InstanceInfo.layer,
 				InstanceContent.layer,
 				InstallProject.layer,
+				SwitchVersion.layer,
 				RefreshVersions.layer,
 				InstallModpack.layer,
 				InstallServerProject.layer,

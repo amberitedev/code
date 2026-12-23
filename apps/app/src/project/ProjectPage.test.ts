@@ -3,6 +3,7 @@ import type { Project, ProjectV3, Version } from '@amberite/contracts/modrinth'
 import { TrackRows } from '@amberite/ui/components/base/page-header/metadata/index'
 import { InnerHtml } from '@amberite/ui/directives/html'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -10,6 +11,7 @@ import * as Schema from 'effect/Schema'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { SwitchVersion } from '../content/components/SwitchVersionModal.ts'
 import { englishIntl } from '../i18n.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { ProjectPage } from './ProjectPage.ts'
@@ -245,6 +247,41 @@ it.effect('Switch version opens the version window on the installed file', () =>
 						loader: 'fabric',
 					},
 				}),
+			)
+	}),
+)
+
+it.effect('another version of an installed project replaces its file', () =>
+	scene({ id: 'sodium', tab: 'version', versionId: 'v2', instanceId: instance.id }, (s) => {
+		const args = { where: { _tag: 'Local' as const }, instanceId: instance.id }
+		quiet(
+			s
+				.keepPending('projectV3')
+				.loadedMany('content', [{ args, value: [installedFile] }])
+				.loadedMany('instance', [{ args, value: instance }])
+				.loaded('project', project)
+				.loaded('versions', [{ ...version, id: 'v2' }, version]),
+		)
+			.keepPending('versionsV3')
+			.expectMount(InnerHtml({ html: '<p>Fixes constraints.</p>\n' }))
+			.expectMount(installRows, TrackRows())
+			.expectMount(
+				Locator.className('page-header-metadata').pipe(Locator.and(Locator.not(installRows))),
+				TrackRows(),
+			)
+			.click(HtmlLocator.role('button', { name: 'Switch to version' }))
+			.expectExact(
+				SwitchVersion.make({
+					...args,
+					projectPath: installedFile.path,
+					versionId: 'v2',
+					title: 'Sodium',
+				}),
+			)
+			.resolve(SwitchVersion, { _tag: 'Switched' })
+			.sent(
+				Notifications,
+				NotificationChange.Added({ notification: { title: 'Installed Sodium', type: 'success' } }),
 			)
 	}),
 )

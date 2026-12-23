@@ -560,9 +560,9 @@ export const serverClausesOf = (selected: ReadonlyArray<FilterValue>): Array<str
 		if (type === 'advanced') return noneOf('disclosure_types', excluded)
 		if (type === 'server_status') {
 			// Modrinth lists a server as online when its last ping answered.
-			return [
-				`minecraft_java_server.ping.data ${options[0] === 'online' ? 'EXISTS' : 'NOT EXISTS'}`,
-			]
+			return options.length === 1
+				? [`minecraft_java_server.ping.data ${options[0] === 'online' ? 'EXISTS' : 'NOT EXISTS'}`]
+				: []
 		}
 		const field = type.startsWith('server_category_') ? 'categories' : SERVER_FIELDS[type]
 		return field === undefined
@@ -624,7 +624,7 @@ export const parseDependencyOption = (
 		: { projectId: option.slice(split + 1), types }
 }
 
-/** What a link's `dep` value picks: `ID`, `kinds:ID`, or `ID!=` form to leave one out, as the old App read it. */
+/** What a link's `dep` value picks: `ID`, `kinds:ID`, or `kinds!=ID` to leave one out, as the old App wrote it. */
 export const linkedDependency = (value: string): FilterValue => {
 	const negative = !value.includes(':') && value.includes('!=')
 	return {

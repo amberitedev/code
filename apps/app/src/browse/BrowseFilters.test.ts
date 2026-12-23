@@ -112,7 +112,11 @@ it("a link's dep value picks a project the way the old App read it", () => {
 		type: DEPENDS_ON,
 		option: 'required,optional:abc',
 	})
-	expect(linkedDependency('abc!=')).toEqual({ type: DEPENDS_ON, option: 'abc:', negative: true })
+	expect(linkedDependency('required!=abc')).toEqual({
+		type: DEPENDS_ON,
+		option: 'required:abc',
+		negative: true,
+	})
 })
 
 it('picking additional files as a whole stands for each kind the project type has', () => {
