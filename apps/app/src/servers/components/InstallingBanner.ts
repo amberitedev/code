@@ -15,7 +15,7 @@ const messages = defineMessages({
 	},
 	platformErrorHeader: {
 		id: 'servers.installing-banner.error.header.platform-without-version',
-		defaultMessage: 'Failed to install {loader} for Minecraft {version}',
+		defaultMessage: 'Failed to install {loader} for Minecraft {gameVersion}',
 	},
 	minecraftErrorHeader: {
 		id: 'servers.installing-banner.error.header.minecraft',
@@ -58,7 +58,7 @@ const messages = defineMessages({
 		defaultMessage: 'Server controls will unlock when installation finishes.',
 	},
 	stillWorking: {
-		id: 'servers.installing-banner.description.still-working',
+		id: 'servers.installing-banner.still-working',
 		defaultMessage: 'Still working, your installation is in progress...',
 	},
 })
@@ -85,6 +85,7 @@ export const installHeader = (
 				: formatMessage(failed ? messages.platformErrorHeader : messages.installingPlatform, {
 						loader: formatLoaderLabel(loader),
 						version,
+						gameVersion: version,
 					})
 	}
 	return formatMessage(failed ? messages.errorHeader : messages.preparingHeader)

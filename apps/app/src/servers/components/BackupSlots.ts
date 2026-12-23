@@ -54,6 +54,7 @@ const SlotCard = <M>(
 		used,
 		limit,
 		color,
+		off = false,
 		note,
 	}: {
 		readonly title: string
@@ -61,21 +62,22 @@ const SlotCard = <M>(
 		readonly used: number
 		readonly limit: number
 		readonly color: keyof typeof COLORS
+		/** It keeps none, so it says that in place of a count. */
+		readonly off?: boolean
 		readonly note: View.Content<M>
 	},
 ) =>
 	ServerStatCard(h, {
 		title,
 		icon,
-		valueContent:
-			limit === 0
-				? h.span.children('Off')
-				: h.span.children(
-						h.span.class('tabular-nums').children(String(used)),
-						h.span
-							.class('ml-1 whitespace-nowrap text-2xl font-semibold')
-							.children(` / ${limit} ${limit === 1 ? 'slot' : 'slots'}`),
-					),
+		valueContent: off
+			? h.span.children('Off')
+			: h.span.children(
+					h.span.class('tabular-nums').children(String(used)),
+					h.span
+						.class('ml-1 whitespace-nowrap text-2xl font-semibold')
+						.children(` / ${limit} ${limit === 1 ? 'slot' : 'slots'}`),
+				),
 		children: [
 			h.div.class('flex flex-col gap-3').children(
 				h.div
@@ -109,24 +111,25 @@ const SlotCard = <M>(
 export const BackupSlots = <M>(
 	h: Html.H<M>,
 	{ options, autoCount, manualCount, nextAutoBackupAt }: BackupsQueue,
-) =>
-	h.div.class('grid gap-3 md:grid-cols-2').children(
+) => {
+	const full = autoCount >= options.splitAutomatic
+	return h.div.class('grid gap-3 md:grid-cols-2').children(
 		SlotCard(h, {
 			title: 'Auto backups',
 			icon: CalendarClockIcon,
 			used: autoCount,
 			limit: options.splitAutomatic,
 			color: 'blue',
+			off: options.splitAutomatic === 0,
 			note:
-				nextAutoBackupAt === null
-					? h.span.children('No backups are made on a schedule')
-					: NextBackup(h, {
-							key: 'next',
-							props: {
-								at: DateTime.toEpochMillis(nextAutoBackupAt),
-								full: autoCount >= options.splitAutomatic,
-							},
-						}),
+				options.splitAutomatic === 0
+					? h.span.children('Turn on auto backups in settings')
+					: nextAutoBackupAt === null
+						? h.span.children(untilNext(0, full))
+						: NextBackup(h, {
+								key: 'next',
+								props: { at: DateTime.toEpochMillis(nextAutoBackupAt), full },
+							}),
 		}),
 		SlotCard(h, {
 			title: 'Manual backups',
@@ -137,3 +140,4 @@ export const BackupSlots = <M>(
 			note: h.span.children('Kept until you delete them'),
 		}),
 	)
+}

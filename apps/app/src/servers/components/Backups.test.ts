@@ -37,8 +37,9 @@ const queue = (backups: ReadonlyArray<Backup>): BackupsQueue => ({
 })
 
 const scene = (running: boolean, steps: (scene: HtmlScene.Steps<typeof Backups>) => void) =>
-	Effect.map(HtmlScene.make(Backups, { ...target, running }), (scene) =>
-		steps(scene.shared(I18n, englishIntl)),
+	Effect.map(
+		HtmlScene.make(Backups, { ...target, name: 'Survival', running, installing: false }),
+		(scene) => steps(scene.shared(I18n, englishIntl)),
 	)
 
 /** The search field sits in the section, the backup's name in a form. */
@@ -47,13 +48,16 @@ const field = (container: 'section' | 'form') =>
 
 const button = (name: string) => HtmlLocator.role('button', { name })
 
+/** The wide table's button; the narrow list draws its own, and CSS shows one of them. */
+const inTable = (name: string) => button(name).pipe(Locator.inside(Locator.tag('table')))
+
 it.effect('restores only a stopped server, and asks first', () =>
 	scene(false, (s) =>
 		s
 			.loaded('backups', queue([backup({})]))
 			.expectMount(field('section'), FocusInputOnClick({}))
 			.expectMount(field('form'), FocusInputOnClick({}))
-			.click(button('Restore'))
+			.click(inTable('Restore'))
 			.expect(Locator.text('Your server files will be replaced'))
 			.toExist()
 			.expectNone()
@@ -84,7 +88,7 @@ it.effect('does not restore over a running server', () =>
 			.loaded('backups', queue([backup({})]))
 			.expectMount(field('section'), FocusInputOnClick({}))
 			.expectMount(field('form'), FocusInputOnClick({}))
-			.expect(button('Restore'))
+			.expect(inTable('Restore'))
 			.toBeDisabled(),
 	),
 )

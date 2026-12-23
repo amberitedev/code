@@ -66,7 +66,7 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-const UpdateModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+const UpdateModalEvents = UiSchema.TaggedEnum({ Closed: { updated: Schema.Boolean } })
 
 /**
  * What updating a member's instance to the share's latest version changes, and the update. The
@@ -92,8 +92,8 @@ const UpdateModalNoDeps = Html.component({
 			$.evolve({ error: null }).run(
 				ApplyShareVersion.make({ instanceId: $.props.instanceId, share: { _tag: 'Latest' } }),
 			),
-		Hid: ($) => $.evolve({ closing: true }).emit(UpdateModalEvents.Closed()),
-		Applied: ($) => $.evolve({ closing: true }).emit(UpdateModalEvents.Closed()),
+		Hid: ($) => $.evolve({ closing: true }).emit(UpdateModalEvents.Closed({ updated: false })),
+		Applied: ($) => $.evolve({ closing: true }).emit(UpdateModalEvents.Closed({ updated: true })),
 		FailedApply: ($, { reason }) => $.evolve({ error: reason }),
 	},
 	view: (h, model) => {

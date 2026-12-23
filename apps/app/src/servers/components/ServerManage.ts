@@ -35,8 +35,10 @@ import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
 import { answer, isUp, joinAddress } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
+import { ConfigPushPrompt } from './ConfigPushPrompt.ts'
 import { ServerBanners } from './ServerBanners.ts'
 import { ServerHeader } from './ServerHeader.ts'
+import { ServerPlay } from './ServerPlay.ts'
 import { ServerSettingsModal } from './ServerSettingsModal.ts'
 import { ServerStats } from './ServerStats.ts'
 
@@ -51,8 +53,13 @@ export const ServerTab = Schema.Literals([
 ])
 export type ServerTab = typeof ServerTab.Type
 
+const SettingsTab = Schema.Literals(['general', 'backups'])
+
 const Message = UiSchema.TaggedEnum({
-	ToggledSettings: { open: Schema.Boolean },
+	OpenedSettings: { tab: SettingsTab },
+	ClosedSettings: {},
+	WroteFile: { path: Schema.String },
+	AnsweredPush: {},
 	ClickedRetry: {},
 	Retried: {},
 	ClickedCheckReach: { coreId: Schema.String },
@@ -100,6 +107,7 @@ const messages = defineMessages({
 	backups: { id: 'servers.manage.tab.backups', defaultMessage: 'Backups' },
 	activity: { id: 'servers.manage.tab.activity', defaultMessage: 'Activity' },
 	history: { id: 'servers.manage.tab.history', defaultMessage: 'History' },
+	installing: { id: 'servers.busy.installing', defaultMessage: 'Server is installing' },
 	backupCreating: {
 		id: 'servers.busy.backup-creating',
 		defaultMessage: 'Backup creation in progress',
@@ -189,8 +197,8 @@ export const historyOf = (
 const CARD =
 	'flex flex-col gap-2 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow'
 
-/** The Play tab: where players join, and who is on. */
-const play = (
+/** Whether players reach the server from the internet, and who is on. */
+const reach = (
 	h: Html.H<typeof Message.Type>,
 	coreId: string,
 	server: Server,
@@ -199,7 +207,6 @@ const play = (
 	const address = joinAddress(server)
 	const report = server.reachability
 	return h.div.class('flex flex-col gap-4').children(
-		h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Play'),
 		h.div.class(CARD).children(
 			h.span.class('font-semibold text-contrast').children('Server address'),
 			address === null
@@ -290,7 +297,10 @@ export const ServerManage = Html.component({
 		files: FilesPlace,
 	}),
 	model: Schema.Struct({
-		settingsOpen: Schema.Boolean,
+		/** The tab the settings window opens on. It stays while the window closes. */
+		settings: Schema.Struct({ open: Schema.Boolean, tab: SettingsTab }),
+		/** A file just saved in the Files tab, until the user says whether players get it. */
+		wrote: Schema.NullOr(Schema.String),
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -316,9 +326,12 @@ export const ServerManage = Html.component({
 	},
 })
 	.make({
-		init: () => ({ settingsOpen: false }),
+		init: () => ({ settings: { open: false, tab: 'general' }, wrote: null }),
 		update: {
-			ToggledSettings: ($, { open }) => $.evolve({ settingsOpen: open }),
+			OpenedSettings: ($, { tab }) => $.evolve({ settings: { open: true, tab } }),
+			ClosedSettings: ($) => $.evolve({ settings: { ...$.model.settings, open: false } }),
+			WroteFile: ($, { path }) => $.evolve({ wrote: path }),
+			AnsweredPush: ($) => $.evolve({ wrote: null }),
 			ClickedRetry: ($) => $.run(RetryServers.make({})),
 			Retried: ($) => $.model,
 			ClickedCheckReach: ($, { coreId }) =>
@@ -347,6 +360,15 @@ export const ServerManage = Html.component({
 			const backingUp = AsyncResult.isSuccess(h.queries.backups)
 				? h.queries.backups.value.activeOperations[0]
 				: undefined
+			const busy =
+				backingUp === undefined
+					? null
+					: t(
+							backingUp.operationType === 'create'
+								? messages.backupCreating
+								: messages.backupRestoring,
+						)
+			const unchangeable = server.installing ? t(messages.installing) : busy
 			const up = isUp(server.power)
 			const tab = h.props.tab
 			const coreName = h.props.cores.find((core) => core.id === coreId)?.name ?? ''
@@ -354,6 +376,7 @@ export const ServerManage = Html.component({
 			const userId = AsyncResult.isSuccess(h.queries.accounts)
 				? (h.queries.accounts.value.signedIn?.userId ?? null)
 				: null
+			const isOwner = userId !== null && server.ownerId === userId
 			const history = historyOf(
 				coreId,
 				server,
@@ -376,16 +399,9 @@ export const ServerManage = Html.component({
 								coreName,
 								server,
 								live,
-								busy:
-									backingUp === undefined
-										? null
-										: t(
-												backingUp.operationType === 'create'
-													? messages.backupCreating
-													: messages.backupRestoring,
-											),
+								busy,
 							},
-							onEmit: { OpenedSettings: () => Message.ToggledSettings({ open: true }) },
+							onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'general' }) },
 						}),
 					),
 					h.div.class('-mb-3', fill && 'shrink-0').children(
@@ -416,7 +432,7 @@ export const ServerManage = Html.component({
 								.children(t(messages.reconnecting)),
 						ServerBanners(h, {
 							key: `banners-${server.serverId}`,
-							props: { coreId, server, isOwner: userId !== null && server.ownerId === userId },
+							props: { coreId, server, isOwner },
 						}),
 						tab === 'overview' &&
 							h.div.class('relative flex flex-1 flex-col gap-4').children(
@@ -434,11 +450,24 @@ export const ServerManage = Html.component({
 									}),
 								),
 							),
-						tab === 'play' && play(h, coreId, server, h.isRunning(CheckServerReach)),
+						tab === 'play' && [
+							ServerPlay(h, {
+								key: `play-${server.serverId}`,
+								props: { coreId, server, isOwner },
+							}),
+							reach(h, coreId, server, h.isRunning(CheckServerReach)),
+						],
 						tab === 'backups' &&
 							Backups(h, {
 								key: `backups-${server.serverId}`,
-								props: { coreId, serverId: server.serverId, running: up },
+								props: {
+									coreId,
+									serverId: server.serverId,
+									name: server.name,
+									running: up,
+									installing: server.installing,
+								},
+								onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'backups' }) },
 							}),
 						tab === 'access' &&
 							Activity(h, {
@@ -465,16 +494,28 @@ export const ServerManage = Html.component({
 										: { projectType: h.props.projectType }),
 								},
 							}),
-						tab === 'files' &&
+						tab === 'files' && [
 							FileList(h, {
 								key: `files-${server.serverId}`,
-								props: { where, instanceId: server.serverId, ...h.props.files },
+								props: {
+									where,
+									instanceId: server.serverId,
+									...h.props.files,
+									...(unchangeable === null ? {} : { busy: unchangeable }),
+								},
+								onEmit: { Wrote: ({ path }) => Message.WroteFile({ path }) },
 							}),
+							ConfigPushPrompt(h, {
+								key: `config-push-${server.serverId}`,
+								props: { coreId, server, isOwner, wrote: model.wrote },
+								onEmit: { Closed: () => Message.AnsweredPush() },
+							}),
+						],
 					),
 					ServerSettingsModal(h, {
 						key: 'settings',
-						props: { open: model.settingsOpen, coreId, coreName, server },
-						onEmit: { Closed: () => Message.ToggledSettings({ open: false }) },
+						props: { ...model.settings, coreId, coreName, server },
+						onEmit: { Closed: () => Message.ClosedSettings() },
 					}),
 				),
 			)
