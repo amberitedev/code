@@ -701,7 +701,7 @@ export const LibraryNoDeps = Html.component({
 			const queue = shares.filter(({ id }) => !pending.has(id))
 			return $.evolve({ queue, queued: queue.length })
 		},
-		AcceptedInstall: ($, { preview }) => {
+		AcceptedInstall: ($, { preview, sandbox }) => {
 			const [share, ...queue] = $.model.queue
 			if (share === undefined) return $.model
 			const shareId = share.id
@@ -709,7 +709,7 @@ export const LibraryNoDeps = Html.component({
 				queue,
 				installs: [...$.model.installs, { shareId, instanceId: null, seen: false }],
 			}).run(
-				InstallShare.make({ source: { _tag: 'Joined', share }, preview }).pipe(
+				InstallShare.make({ source: { _tag: 'Joined', share }, preview, sandbox }).pipe(
 					Command.match({
 						onSuccess: (instanceId) => Message.StartedInstall({ shareId, instanceId }),
 						onFailure: ({ reason }) => Message.FailedInstall({ shareId, reason }),
@@ -927,7 +927,7 @@ export const LibraryNoDeps = Html.component({
 						review: { current: model.queued - model.queue.length + 1, total: model.queued },
 					},
 					onEmit: {
-						Accepted: ({ preview }) => Message.AcceptedInstall({ preview }),
+						Accepted: (accepted) => Message.AcceptedInstall(accepted),
 						Skipped: () => Message.SkippedInstall(),
 						Closed: () => Message.ClosedInstall(),
 					},

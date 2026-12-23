@@ -87,7 +87,7 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ConfirmedDeleteGroup: {},
 	CancelledDeleteGroup: {},
 	ClickedInstall: { shares: Schema.Array(AccessibleShare) },
-	AcceptedInstall: { preview: ShareJoinPreview.success },
+	AcceptedInstall: { preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	SkippedInstall: {},
 	ClosedInstall: {},
 	StartedInstall: { shareId: Schema.String, instanceId: Schema.String },

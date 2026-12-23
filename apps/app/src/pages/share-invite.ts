@@ -8,7 +8,7 @@ import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 import { JoinShare } from '../sharing/components/JoinShare.ts'
 
-const Accepted = { preview: ShareJoinPreview.success }
+const Accepted = { preview: ShareJoinPreview.success, sandbox: Schema.Boolean }
 const Message = UiSchema.TaggedEnum({ Accepted, Closed: {} })
 
 /** The user wants the share. The shell installs it, as this page goes away. */
@@ -27,7 +27,7 @@ export const ShareInvitePage = Html.component({
 }).make({
 	init: () => null,
 	update: {
-		Accepted: ($, { preview }) => $.emit(ShareInvitePageEvents.Accepted({ preview })),
+		Accepted: ($, accepted) => $.emit(ShareInvitePageEvents.Accepted(accepted)),
 		Closed: ($) =>
 			$.run(Router.push(AppRoute, { _tag: 'Home', params: {}, search: {} }).pipe(Command.asNoop)),
 	},
@@ -39,7 +39,7 @@ export const ShareInvitePage = Html.component({
 				props: { source: { _tag: 'Link', inviteId: h.props.inviteId } },
 				onEmit: {
 					Closed: () => Message.Closed(),
-					Accepted: ({ preview }) => Message.Accepted({ preview }),
+					Accepted: (accepted) => Message.Accepted(accepted),
 					Skipped: () => undefined,
 				},
 			}),
