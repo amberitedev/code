@@ -68,12 +68,13 @@ export class FriendsHub extends DurableObject<Env> {
 		return new Response(null, { status: 101, webSocket: pair[0] })
 	}
 
-	/** This account's presence as its friends see it: null when it is offline or hides it. */
+	/**
+	 * This account's presence as its friends see it: null when it is offline or hides it. One hidden
+	 * socket is enough, as a change that failed halfway leaves the older ones shown.
+	 */
 	status(): UserStatus | null {
-		const [socket] = this.online()
-		if (!socket) return null
-		const { hidden, presence } = attachment(socket)
-		return hidden ? null : presence
+		const connections = this.online().map(attachment)
+		return connections.some(({ hidden }) => hidden) ? null : (connections[0]?.presence ?? null)
 	}
 
 	/** The account `userId` began or stopped hiding its activity: its friends see it go or come. */
