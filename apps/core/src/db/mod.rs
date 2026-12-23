@@ -107,6 +107,7 @@ mod tests {
                 "runs",
                 "servers",
                 "sessions",
+                "shared_players",
                 "used_tickets",
                 "users",
             ]
