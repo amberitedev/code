@@ -91,7 +91,10 @@ export type DependencyContext = {
 						| { readonly iconUrl?: string | null | undefined }
 						| null
 						| undefined
-					readonly resolution?: { readonly linkToWork?: string | undefined } | null | undefined
+					readonly resolution?:
+						| { readonly linkToWork?: string | null | undefined }
+						| null
+						| undefined
 			  }
 			| null
 			| undefined
@@ -300,7 +303,7 @@ export const VersionPage = <M, R = never>(
 						version: context.version?.versionNumber,
 						link: context.project
 							? dependencyLink(context)
-							: context.dependency.attribution?.resolution?.linkToWork,
+							: (context.dependency.attribution?.resolution?.linkToWork ?? undefined),
 						hasProject: context.project !== undefined,
 						loading: false,
 					}))

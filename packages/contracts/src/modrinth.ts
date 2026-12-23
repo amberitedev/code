@@ -172,7 +172,7 @@ export const Dependency = Schema.Struct({
 				),
 				resolution: Schema.optionalKey(
 					Schema.NullOr(
-						Schema.Struct({ linkToWork: Schema.optionalKey(Schema.String) }).pipe(
+						Schema.Struct({ linkToWork: Schema.optionalKey(Schema.NullOr(Schema.String)) }).pipe(
 							Schema.encodeKeys({ linkToWork: 'link_to_work' }),
 						),
 					),
@@ -717,14 +717,14 @@ const Users = HttpApiGroup.make('users')
 		}),
 	)
 	.add(
-		HttpApiEndpoint.get('getUserOrganizations', '/v2/user/:id/organizations', {
+		HttpApiEndpoint.get('getUserOrganizations', '/v3/user/:id/organizations', {
 			params: { id: Schema.String },
 			success: Schema.Array(Organization),
 			error: userNotFound,
 		}),
 	)
 	.add(
-		HttpApiEndpoint.get('getUserCollections', '/v2/user/:id/collections', {
+		HttpApiEndpoint.get('getUserCollections', '/v3/user/:id/collections', {
 			params: { id: Schema.String },
 			success: Schema.Array(Collection),
 			error: userNotFound,
