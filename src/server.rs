@@ -5,7 +5,6 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
     time::Duration,
 };
 
@@ -446,7 +445,7 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
 /// Out of our console and process group, so closing or interrupting us does not reach the server.
 #[cfg(windows)]
 fn spawn_detached(command: &mut Command) -> io::Result<Child> {
-    use std::os::windows::process::CommandExt;
+    use std::{os::windows::process::CommandExt, sync::Mutex};
 
     use windows_sys::Win32::{
         Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT, SetHandleInformation},
