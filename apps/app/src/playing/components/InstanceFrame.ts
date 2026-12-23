@@ -1,9 +1,12 @@
+import { serversOnCores } from '@amberite/client-runtime/instanceList'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Crashes } from '@amberite/client-runtime/queries/playing/Crashes'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { ShareUpdatePreview } from '@amberite/client-runtime/queries/sharing'
+import { CoreServers } from '@amberite/client-runtime/servers'
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
@@ -49,6 +52,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
+import { instanceHistory, playShareId } from '../../sharing/history.ts'
 import { isInstalling, isListed, isPlaying } from '../instance.ts'
 import {
 	type ActionFailed,
@@ -67,6 +71,7 @@ import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { ExportModpackModal } from './ExportModpackModal.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { InstanceBanners } from '../../sharing/components/InstanceBanners.ts'
+import { coresOf } from '../../sharing/linked-servers.ts'
 import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
 import { instanceBadge, loaderItem, playedItems } from './instanceHeader.ts'
 import { folderOption, iconOptions } from './instanceMenu.ts'
@@ -258,6 +263,22 @@ export const InstanceFrameNoDeps = Html.component({
 				findInstance(queries.instances, props.instanceId)?.sharedInstance?.role === 'member'
 					? { instanceId: props.instanceId }
 					: undefined,
+		},
+		// Only a Play instance needs them, to find its server for the History tab.
+		cores: {
+			query: AccountCores,
+			args: ({ props, queries }) =>
+				playShareId(
+					AsyncResult.isSuccess(queries.instances)
+						? queries.instances.value.find((each) => each.id === props.instanceId)
+						: null,
+				) === null
+					? undefined
+					: {},
+		},
+		servers: {
+			queryMany: CoreServers,
+			args: ({ queries }) => coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
 		},
 	},
 }).make({
@@ -488,8 +509,10 @@ export const InstanceFrameNoDeps = Html.component({
 				label: intl.formatMessage(messages.historyTab),
 				href: AppRoute.InstanceHistory.href({ params: { id } }),
 				icon: HistoryIcon,
-				// PORT: Servers also shows it on the Play instance of a server the user owns.
-				shown: !instance.quarantined && instance.sharedInstance?.role === 'owner',
+				shown:
+					!instance.quarantined &&
+					instanceHistory(instance, serversOnCores(coresOf(h.queries.cores), h.queries.servers)) !==
+						null,
 			},
 		]
 		// The logs' console needs a bounded height, so only that tab's body scrolls.
@@ -804,6 +827,8 @@ export const InstanceFrame = InstanceFrameNoDeps.pipe(
 			ChangeInstanceIcon.layer,
 			Crashes.layer,
 			ShareUpdatePreview.layer,
+			AccountCores.layer,
+			CoreServers.layer,
 			DismissCrash.layer,
 			CreateShortcut.layer,
 			RemoveInstance.layer,

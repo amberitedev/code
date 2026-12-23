@@ -3,7 +3,7 @@ import {
 	LinkedModpackContent,
 	type ManagedContentItem,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
-import { JoinPreview, ShareContents } from '@amberite/client-runtime/queries/sharing'
+import { JoinPreview, NotInstalledContent } from '@amberite/client-runtime/queries/sharing'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
@@ -60,9 +60,9 @@ const COLUMNS = 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap
 const Source = Schema.TaggedUnion({
 	/** The modpack this instance follows. */
 	Modpack: { where: Where, instanceId: Schema.String },
-	/** A share nobody installed here yet. */
-	Share: {
-		contentVersionIds: JoinPreview.fields.contentVersionIds,
+	/** A share or modpack that is not installed here. */
+	NotInstalled: {
+		versionIds: JoinPreview.fields.contentVersionIds,
 		externalFiles: JoinPreview.fields.externalFiles,
 	},
 })
@@ -89,11 +89,11 @@ export const ManagedContentModal = Html.component({
 					? { where: source.where, instanceId: source.instanceId }
 					: undefined,
 		},
-		share: {
-			query: ShareContents,
+		notInstalled: {
+			query: NotInstalledContent,
 			args: ({ props: { open, source } }) =>
-				open && source._tag === 'Share'
-					? { contentVersionIds: source.contentVersionIds, externalFiles: source.externalFiles }
+				open && source._tag === 'NotInstalled'
+					? { versionIds: source.versionIds, externalFiles: source.externalFiles }
 					: undefined,
 		},
 	},
@@ -113,9 +113,9 @@ export const ManagedContentModal = Html.component({
 			const content: AsyncResult.AsyncResult<
 				ReadonlyArray<ManagedContentItem>,
 				unknown
-			> = source._tag === 'Modpack' ? queries.modpack : queries.share
+			> = source._tag === 'Modpack' ? queries.modpack : queries.notInstalled
 			const search =
-				source._tag === 'Share'
+				source._tag === 'NotInstalled'
 					? {}
 					: source.where._tag === 'Core'
 						? { i: source.instanceId, core: source.where.coreId }
@@ -295,4 +295,4 @@ export const ManagedContentModal = Html.component({
 			})
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, ShareContents.layer)))
+	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, NotInstalledContent.layer)))

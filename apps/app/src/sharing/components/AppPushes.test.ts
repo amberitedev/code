@@ -20,6 +20,9 @@ const { server } = onCore('Survival', {
 		error: null,
 	},
 })
+const other = onCore('Other', {
+	linkedInstance: { ...server.linkedInstance!, id: 'Oneblock', sharedInstanceId: 'another' },
+}).server
 const home = {
 	id: 'home',
 	name: 'Home',
@@ -37,7 +40,9 @@ const pushing = Effect.map(
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('cores', [home])
-			.loadedMany('servers', [{ args: { coreId: 'home' }, value: [server] }])
+			.loadedMany('servers', [
+				{ args: { coreId: 'home' }, value: [server, other, onCore('Plain').server] },
+			])
 			.resolve(FindShare, { sharedInstanceId: 'share', owner: true }),
 )
 
@@ -45,7 +50,24 @@ it.effect('servers that follow the instance apply a push, and one that would not
 	Effect.map(pushing, (scene) =>
 		scene
 			.childEmit(PublishModal, 'review', { _tag: 'Closed', pushed: 'share', restart: true })
-			.expectExact(FollowServers)
+			.expectExact(
+				FollowServers.make({
+					servers: [
+						{
+							coreId: 'home',
+							online: true,
+							serverId: server.serverId,
+							name: 'Survival',
+							players: 0,
+							linked: server.linkedInstance!,
+						},
+					],
+					instanceId: 'Skyblock',
+					instanceName: 'Skyblock',
+					sharedInstanceId: 'share',
+					restart: true,
+				}),
+			)
 			.resolve(FollowServers, { failed: [{ name: 'Survival', problem: 'coreOffline' }] })
 			.sent(
 				Notifications,

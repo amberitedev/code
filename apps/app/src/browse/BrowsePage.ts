@@ -57,6 +57,7 @@ import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
 import { CopyText } from '../CopyText.ts'
+import { InstallToPlayModal } from '../content/components/InstallToPlayModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
 	AlreadyInstalled,
@@ -170,7 +171,8 @@ const messages = defineMessages({
 	searchPlaceholder: { id: 'browse.search.placeholder', defaultMessage: 'Search {projectType}...' },
 	noResults: { id: 'browse.no-results', defaultMessage: 'No results found for your query!' },
 	projectTypes: { id: 'browse.project-types', defaultMessage: 'Project types' },
-	resultsPerPage: {
+	resultsPerPage: { id: 'browse.results-per-page', defaultMessage: 'Results per page' },
+	resultsPerPageCurrent: {
 		id: 'browse.results-per-page.current',
 		defaultMessage: 'Results per page: {count}',
 	},
@@ -298,6 +300,8 @@ const Message = UiSchema.TaggedEnum({
 	ChoseVersion: { versionId: Schema.String, compatible: Schema.Boolean },
 	ClosedVersions: {},
 	InstallServerForPlay: { server: Schema.Struct(ServerInstall.fields) },
+	ConfirmedInstallToPlay: {},
+	ClosedInstallToPlay: {},
 	ClickedPlay: { server: Schema.Struct(ServerInstall.fields) },
 	Played: { projectId: Schema.String },
 	NeededMinecraftAccount: { projectId: Schema.String },
@@ -374,6 +378,8 @@ export const BrowsePage = Html.component({
 		addingServer: Schema.NullOr(ServerToAdd),
 		/** Servers added to an instance since the page opened. */
 		addedServers: Schema.Array(Schema.String),
+		/** A modpack server no instance has yet, while the user confirms its install. */
+		installToPlay: Schema.NullOr(ServerInstall),
 		/** The title of each project an install was asked for, to name it if the install fails. */
 		titles: Schema.Record(Schema.String, Schema.String),
 		picking: Schema.NullOr(Picking),
@@ -530,6 +536,7 @@ export const BrowsePage = Html.component({
 			installing: [],
 			justInstalled: [],
 			minecraftRequired: false,
+			installToPlay: null,
 			addingServer: null,
 			addedServers: [],
 			titles: {},
@@ -805,13 +812,25 @@ export const BrowsePage = Html.component({
 					? started.run(InstallProject.make({ ...at, projectType }))
 					: started.run(InstallVersionAlone.make(at))
 			},
-			// Plays the server from the instance that has it, installing one first if none does.
+			// Plays the server from the instance that has it, installing one first if none does. A
+			// modpack asks before it installs, as in Modrinth.
 			ClickedPlay: ($, { server }) =>
 				$.evolve({
 					installing: (ids) => [...ids, server.projectId],
 					titles: (titles) => ({ ...titles, [server.projectId]: server.name }),
 				}).run(join(server)),
-			InstallServerForPlay: ($, { server }) => $.run(InstallServerProject.make(server)),
+			InstallServerForPlay: ($, { server }) =>
+				server.content.kind === 'modpack'
+					? $.evolve(without(server.projectId)).evolve({ installToPlay: server })
+					: $.run(InstallServerProject.make(server)),
+			ConfirmedInstallToPlay: ($) => {
+				const server = $.model.installToPlay
+				if (server === null) return $.model
+				return $.evolve({ installing: (ids) => [...ids, server.projectId] }).run(
+					InstallServerProject.make(server),
+				)
+			},
+			ClosedInstallToPlay: ($) => $.evolve({ installToPlay: null }),
 			Played: ($, { projectId }) => $.evolve(without(projectId)),
 			NeededMinecraftAccount: ($, { projectId }) =>
 				$.evolve(without(projectId)).evolve({ minecraftRequired: true }),
@@ -1157,7 +1176,10 @@ export const BrowsePage = Html.component({
 									SelectMenu(h, {
 										key: 'view',
 										icon: ListOrderedIcon,
-										label: intl.formatMessage(messages.resultsPerPage, { count: model.size }),
+										label: intl.formatMessage(messages.resultsPerPageCurrent, {
+											count: model.size,
+										}),
+										tooltip: intl.formatMessage(messages.resultsPerPage),
 										options: VIEW_SIZES.map((size) => ({
 											value: String(size),
 											label: String(size),
@@ -1292,11 +1314,17 @@ export const BrowsePage = Html.component({
 					AddServerToInstanceModal(h, {
 						key: 'add-server',
 						props: { adding: model.addingServer },
-						onEmit: {
-							Closed: () => Message.ClosedAddServer(),
-							Added: ({ projectId }) => Message.AddedServer({ projectId }),
-						},
+						onEmit: { Closed: () => Message.ClosedAddServer() },
 					}),
+					model.installToPlay !== null &&
+						InstallToPlayModal(h, {
+							key: `install-to-play:${model.installToPlay.projectId}`,
+							props: { install: model.installToPlay },
+							onEmit: {
+								Install: () => Message.ConfirmedInstallToPlay(),
+								Closed: () => Message.ClosedInstallToPlay(),
+							},
+						}),
 					MinecraftRequiredModal(h, {
 						key: 'minecraft-required',
 						props: { open: model.minecraftRequired },

@@ -229,24 +229,27 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 
 const isProjectType = Schema.is(ProjectType)
 
-/** What a share holds, named from Modrinth, for someone who has not installed it. */
-export class ShareContents extends Query.Service<ShareContents>()('sharing/ShareContents', {
-	args: {
-		contentVersionIds: JoinPreview.fields.contentVersionIds,
-		externalFiles: JoinPreview.fields.externalFiles,
+/** What a share or modpack holds, named from Modrinth, for someone who has not installed it. */
+export class NotInstalledContent extends Query.Service<NotInstalledContent>()(
+	'sharing/NotInstalledContent',
+	{
+		args: {
+			versionIds: JoinPreview.fields.contentVersionIds,
+			externalFiles: JoinPreview.fields.externalFiles,
+		},
+		success: Schema.Array(ManagedContentItem),
+		error: Schema.String,
+		staleTime: '5 minutes',
 	},
-	success: Schema.Array(ManagedContentItem),
-	error: Schema.String,
-	staleTime: '5 minutes',
-}) {
+) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Modrinth,
 			(modrinth) =>
-				({ contentVersionIds, externalFiles }) =>
+				({ versionIds, externalFiles }) =>
 					Effect.gen(function* () {
 						const known = yield* Effect.forEach(
-							contentVersionIds,
+							new Set(versionIds),
 							(id) =>
 								Effect.gen(function* () {
 									const version = yield* modrinth.getVersion(id)

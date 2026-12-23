@@ -26,7 +26,6 @@ import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import ArrowRightToLineIcon from '@modrinth/assets/icons/arrow-right-to-line.svg?view'
 import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import ShieldCheckIcon from '@modrinth/assets/icons/shield-check.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -40,6 +39,7 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
+import { InstallToPlayCard } from '../../content/components/InstallToPlayCard.ts'
 import { ManagedContentModal } from '../../content/components/ManagedContentModal.ts'
 import { drawnIcon } from '../../playing/components/DrawnIcon.ts'
 import { enableSandbox, offersSandbox } from '../../playing/sandbox.ts'
@@ -62,10 +62,6 @@ const messages = defineMessages({
 		id: 'app.modal.install-to-play.owner-install-note',
 		defaultMessage:
 			"This downloads the latest version you pushed. Changes on other installations that you haven't pushed won't be included.",
-	},
-	sharedInstance: {
-		id: 'app.modal.install-to-play.shared-instance',
-		defaultMessage: 'Shared instance',
 	},
 	unknownFiles: {
 		id: 'app.modal.install-to-play.unknown-files-warning',
@@ -110,7 +106,6 @@ const messages = defineMessages({
 		id: 'app.modal.install-to-play.queue-header',
 		defaultMessage: 'Install to play ({current} of {total})',
 	},
-	viewContents: { id: 'app.modal.install-to-play.view-contents', defaultMessage: 'View contents' },
 	contents: {
 		id: 'app.modal.install-to-play.shared-instance-content',
 		defaultMessage: 'Shared instance content',
@@ -344,44 +339,29 @@ export const JoinShareNoDeps = Html.component({
 								},
 							}),
 			),
-			h.div.class('flex flex-col gap-2.5').children(
-				h.div
-					.class('flex items-center justify-between')
-					.children(
-						h.span.class('font-semibold text-contrast').children(t(messages.sharedInstance)),
-						Button(h, { type: 'quiet' })
-							.on('click', Message.ClickedViewContents())
-							.children(EyeIcon(h).attr('aria-hidden', 'true'), t(messages.viewContents)),
-					),
-				h.div
-					.class('card-surface flex items-center gap-3 border-0 bg-surface-2 p-3 shadow-none')
-					.children(
-						icon === undefined
-							? Avatar(h, {
-									key: 'icon',
-									props: {
-										src: iconUrl,
-										alt: preview.name,
-										size: '56px',
-										noShadow: true,
-										padTransparentCorners: true,
-										class: '!rounded-2xl',
-									},
-								})
-							: h.div.class('size-14 shrink-0 overflow-hidden rounded-2xl').children(icon),
-						h.div
-							.class('flex min-w-0 flex-col gap-0.5')
-							.children(
-								h.span.class('truncate font-semibold text-contrast').children(preview.name),
-								h.span
-									.class('truncate text-sm font-medium text-secondary')
-									.children(
-										`${formatLoaderLabel(preview.loader)} ${preview.gameVersion}`,
-										preview.modCount > 0 && ` · ${t(messages.mods, { count: preview.modCount })}`,
-									),
-							),
-					),
-			),
+			InstallToPlayCard(h, {
+				intl,
+				icon:
+					icon === undefined
+						? Avatar(h, {
+								key: 'icon',
+								props: {
+									src: iconUrl,
+									alt: preview.name,
+									size: '56px',
+									noShadow: true,
+									padTransparentCorners: true,
+									class: '!rounded-2xl',
+								},
+							})
+						: h.div.class('size-14 shrink-0 overflow-hidden rounded-2xl').children(icon),
+				name: preview.name,
+				details: [
+					`${formatLoaderLabel(preview.loader)} ${preview.gameVersion}`,
+					...(preview.modCount > 0 ? [t(messages.mods, { count: preview.modCount })] : []),
+				].join(' · '),
+				onView: Message.ClickedViewContents(),
+			}),
 			warns &&
 				Admonition(h, {
 					type: 'warning',
@@ -499,8 +479,8 @@ export const JoinShareNoDeps = Html.component({
 				props: {
 					open: model.viewing,
 					source: {
-						_tag: 'Share',
-						contentVersionIds: preview.contentVersionIds,
+						_tag: 'NotInstalled',
+						versionIds: preview.contentVersionIds,
 						externalFiles: preview.externalFiles,
 					},
 					title: t(messages.contents),

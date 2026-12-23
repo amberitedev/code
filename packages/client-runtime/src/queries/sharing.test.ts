@@ -13,7 +13,7 @@ import { expect } from 'vite-plus/test'
 import { Backend } from '../backend.ts'
 import { Modrinth } from '../modrinth.ts'
 import { Session } from '../session.ts'
-import { AccessibleShares, ShareContents } from './sharing.ts'
+import { AccessibleShares, NotInstalledContent } from './sharing.ts'
 
 const share = (id: string, ownerId: string): SharedInstanceSummary => ({
 	id,
@@ -90,10 +90,12 @@ it.effect("lists a share's files, without the versions Modrinth no longer has", 
 				? Effect.succeed({ id, title: 'Complementary', projectType: 'shader', iconUrl: null })
 				: Effect.fail(new ProjectNotFound()),
 	} as unknown as Modrinth['Service'])
-	const layer = Layer.merge(ShareContents.layer, Query.layer()).pipe(Layer.provideMerge(modrinth))
+	const layer = Layer.merge(NotInstalledContent.layer, Query.layer()).pipe(
+		Layer.provideMerge(modrinth),
+	)
 	return Effect.gen(function* () {
-		const contents = yield* ShareContents.changes({
-			contentVersionIds: ['shader', 'gone', 'private'],
+		const contents = yield* NotInstalledContent.changes({
+			versionIds: ['shader', 'gone', 'private'],
 			externalFiles: [{ fileName: 'homemade.jar', fileType: 'mod' }],
 		}).pipe(Stream.filter(AsyncResult.isSuccess), Stream.runHead, Effect.flatMap(Effect.fromOption))
 		expect(

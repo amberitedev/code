@@ -1,4 +1,3 @@
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { UnknownFileWarningModal } from '@amberite/ui/components/modal/UnknownFileWarningModal'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
@@ -7,6 +6,7 @@ import { HtmlScene } from 'effect/ui/html/testing'
 
 import { InstallModpack } from '../content/install.ts'
 import { AllowRequest, installPack, OpenedLinksView, PreviewModpackFile } from './opened-links.ts'
+import { InstallLinkModal, InstallLinkModalEvents } from './InstallLinkModal.ts'
 import { FindOpenedInstall, InstallModpackFile, type OpenedInstall } from './opened-installs.ts'
 
 const path = 'C:/Downloads/pack.mrpack'
@@ -101,7 +101,7 @@ it.effect('a modpack link installs only once the user confirms', () =>
 		(scene) =>
 			scene
 				.expectNone()
-				.childEmit(ConfirmModal, 'install-modpack', { _tag: 'Proceed' })
+				.childEmit(InstallLinkModal, 'install-modpack', InstallLinkModalEvents.Install())
 				.expectExact(InstallModpack.make({ ...pack, duplicate: false }))
 				.resolve(InstallModpack, { _tag: 'Installed', projectId: 'pack' }),
 	),

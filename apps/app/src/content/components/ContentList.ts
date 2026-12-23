@@ -307,6 +307,17 @@ export const ContentListNoDeps = Html.component({
 				].map((id) => ({ id })),
 		},
 	},
+	// Leaving ends a running change, so nothing would tell this page that it finished.
+	restore: (model) => ({
+		...model,
+		busy: [],
+		bulk: null,
+		groupPending: null,
+		updatingAll: false,
+		switching: null,
+		removing: { ...model.removing, open: false },
+		deletingGroup: { ...model.deletingGroup, open: false },
+	}),
 	// Bound so a run they start outlives a re-render that moves them, such as the lock appearing.
 	children: ($) => {
 		const { where, instanceId } = $.props
@@ -320,14 +331,25 @@ export const ContentListNoDeps = Html.component({
 		return {
 			linkedCard:
 				linked !== null &&
-				Component.child(LinkedModpackCard, { props: { where, instanceId, linked, readOnly } }),
+				Component.child(LinkedModpackCard, {
+					props: {
+						where,
+						instanceId,
+						name: AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value.name : '',
+						linked,
+						readOnly,
+					},
+				}),
 			updateAll: Component.child(UpdateAllModal, {
 				props: { open: $.model.updatingAll, where, instanceId, items: $.model.updateItems },
 				onEmit: { Closed: () => ContentMessage.ClosedUpdateAll() },
 			}),
 			switchVersion: Component.child(SwitchVersionModal, {
 				props: { where, instanceId, target: $.model.switching },
-				onEmit: { Closed: () => ContentMessage.ClosedSwitchVersion() },
+				onEmit: {
+					Closed: () => ContentMessage.ClosedSwitchVersion(),
+					PickedPack: () => undefined,
+				},
 			}),
 		}
 	},

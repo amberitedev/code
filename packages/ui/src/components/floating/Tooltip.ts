@@ -110,6 +110,8 @@ export const Tooltip = <M, B extends View.PartTarget<'a' | 'button'>>(
 	options: {
 		readonly key?: string | undefined
 		readonly text: string | null | undefined
+		/** Drawn in the popup in place of `text`. */
+		readonly content?: View.Content<M, never> | undefined
 		readonly trigger: B
 		readonly side?: TooltipSide | undefined
 		readonly delay?: number | undefined
@@ -147,7 +149,7 @@ export const Tooltip = <M, B extends View.PartTarget<'a' | 'button'>>(
 									),
 								)
 								.children(
-									options.text,
+									options.content ?? options.text,
 									tooltip.arrow(
 										h.div.class(
 											'tooltip-arrow size-2 border-0 border-b border-r border-solid border-surface-5 bg-surface-3',

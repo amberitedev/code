@@ -14,7 +14,7 @@ import { I18n } from '../../providers/i18n.ts'
 import { commonMessages, groupingMessages } from '../../utils/common-messages.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
 import { IconButton } from './buttons/IconButton.ts'
-import { InlineEditableText } from './InlineEditableText.ts'
+import { InlineEditableText, Validate } from './InlineEditableText.ts'
 import { TagItem } from './TagItem.ts'
 
 const messages = defineMessages({
@@ -24,6 +24,8 @@ const messages = defineMessages({
 export const GroupHeaderEvents = UiSchema.TaggedEnum({
 	Toggled: {},
 	Renamed: { name: Schema.String },
+	/** `validate` refused the name, which stays in the field. */
+	RefusedName: { name: Schema.String },
 	/** Renaming began or ended, so the owner of `renaming` can turn it back off. */
 	Renaming: { renaming: Schema.Boolean },
 	MovedUp: {},
@@ -36,6 +38,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedToggle: {},
 	SetEditing: { editing: Schema.Boolean },
 	ChangedName: { name: Schema.String },
+	RefusedName: { name: Schema.String },
 	ClickedMove: { up: Schema.Boolean },
 	ClickedDelete: { shift: Schema.Boolean },
 })
@@ -57,6 +60,8 @@ export const GroupHeader = Html.component({
 		/** Starts renaming when it turns true, such as for a group just made. */
 		renaming: Schema.optional(Schema.Boolean),
 		maxNameLength: Schema.optional(Schema.Number),
+		/** Whether a new name will do. Without it, any but a blank one does. */
+		validate: Schema.optional(Validate),
 		/** Groups with no order of their own leave both out, which takes the move buttons away. */
 		canMoveUp: Schema.optional(Schema.Boolean),
 		canMoveDown: Schema.optional(Schema.Boolean),
@@ -76,6 +81,7 @@ export const GroupHeader = Html.component({
 				? $.model
 				: $.evolve({ editing }).emit(GroupHeaderEvents.Renaming({ renaming: editing })),
 		ChangedName: ($, { name }) => $.emit(GroupHeaderEvents.Renamed({ name })),
+		RefusedName: ($, { name }) => $.emit(GroupHeaderEvents.RefusedName({ name })),
 		ClickedMove: ($, { up }) =>
 			$.emit(up ? GroupHeaderEvents.MovedUp() : GroupHeaderEvents.MovedDown()),
 		ClickedDelete: ($, { shift }) => $.emit(GroupHeaderEvents.RequestedDelete({ shift })),
@@ -149,13 +155,13 @@ export const GroupHeader = Html.component({
 												editLabel: formatMessage(commonMessages.renameButton),
 												maxLength: h.props.maxNameLength,
 												maxWidth: '24rem',
-												validate: notBlank,
+												validate: h.props.validate ?? notBlank,
 												class: 'cursor-text select-none text-base !font-semibold',
 											},
 											onEmit: {
 												Input: () => undefined,
 												Change: ({ value }) => Message.ChangedName({ name: value }),
-												Invalid: () => undefined,
+												Invalid: ({ value }) => Message.RefusedName({ name: value }),
 												Editing: ({ editing }) => Message.SetEditing({ editing }),
 											},
 										}),

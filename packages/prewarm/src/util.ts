@@ -90,6 +90,19 @@ export function readEnv(path: string): NodeJS.ProcessEnv {
 	return NodeUtil.parseEnv(NodeFS.readFileSync(path, 'utf8'))
 }
 
+/** Settings from a checkout's env files, overridden by the environment. */
+export function readSharedEnv(paths: Checkout): NodeJS.ProcessEnv {
+	return {
+		...readEnv(NodePath.join(paths.worktree, 'packages', 'engine', engineEnvFile())),
+		...readEnv(NodePath.join(paths.primary, '.env.local')),
+		...readEnv(NodePath.join(paths.primary, 'apps', 'core', '.env.local')),
+		...readEnv(NodePath.join(paths.worktree, '.env.local')),
+		// Cores read server profiles from this checkout, so a change to them needs no push.
+		AMBERITE_SERVER_META_URL: NodePath.join(paths.worktree, 'meta') + NodePath.sep,
+		...process.env,
+	}
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

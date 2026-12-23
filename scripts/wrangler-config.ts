@@ -1,7 +1,24 @@
+import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
 import { buckets, databases, durableObjects, worker } from '../apps/backend/src/bindings.ts'
+
+/** In the local backend's storage folder: the `schemaStamp` its database was last brought up to. */
+export const SCHEMA_STAMP = 'migrations.stamp'
+
+/** Names the schema every migration of the backend adds up to. */
+export function schemaStamp(backend: string): string {
+	const migrations = NodePath.join(backend, 'migrations')
+	const stamp = NodeCrypto.createHash('sha256')
+	for (const file of NodeFS.readdirSync(migrations).sort()) {
+		stamp
+			.update(file)
+			.update('\0')
+			.update(NodeFS.readFileSync(NodePath.join(migrations, file)))
+	}
+	return stamp.digest('hex')
+}
 
 /**
  * Writes the wrangler config that runs the Worker locally, for `wrangler dev` and

@@ -75,6 +75,7 @@ import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
+import { InstallToPlayModal } from '../content/components/InstallToPlayModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
 	SwitchTarget,
@@ -86,6 +87,7 @@ import {
 	InstallModpack,
 	InstallProject,
 	InstallServerProject,
+	ServerInstall,
 	serverInstallOf,
 } from '../content/install.ts'
 import { JoinServerProject, playsServerProject, StopInstance } from '../playing/commands.ts'
@@ -161,6 +163,8 @@ export type ProjectTab = typeof ProjectTab.Type
 
 const Message = UiSchema.TaggedEnum({
 	ClickedInstall: { versionId: Schema.NullOr(Schema.String) },
+	ConfirmedInstallToPlay: {},
+	ClosedInstallToPlay: {},
 	ClosedPicker: {},
 	SetFilter: {
 		type: Schema.Literals(['channel', 'gameVersion', 'platform', 'environment']),
@@ -278,6 +282,8 @@ export const ProjectPage = Html.component({
 	model: Schema.Struct({
 		installing: Schema.Boolean,
 		picking: Schema.NullOr(Picking),
+		/** The server's modpack is not installed yet, while the user confirms its install. */
+		installToPlay: Schema.NullOr(ServerInstall),
 		duplicating: Schema.NullOr(AlreadyInstalled),
 		minecraftRequired: Schema.Boolean,
 		addingServer: Schema.NullOr(ServerToAdd),
@@ -413,6 +419,7 @@ export const ProjectPage = Html.component({
 		init: () => ({
 			installing: false,
 			picking: null,
+			installToPlay: null,
 			duplicating: null,
 			minecraftRequired: false,
 			addingServer: null,
@@ -532,6 +539,7 @@ export const ProjectPage = Html.component({
 				const server = AsyncResult.isSuccess($.queries.projectV3)
 					? serverInstallOf($.queries.projectV3.value)
 					: null
+				if (server?.content.kind === 'modpack') return $.evolve({ installToPlay: server })
 				if (server !== null)
 					return $.evolve({ installing: true }).run(InstallServerProject.make(server))
 				if (projectType === 'modpack') {
@@ -552,6 +560,11 @@ export const ProjectPage = Html.component({
 				}
 				return $.evolve({ picking: pickingOf(project.value, versionId) })
 			},
+			ConfirmedInstallToPlay: ($) =>
+				$.model.installToPlay === null
+					? $.model
+					: $.evolve({ installing: true }).run(InstallServerProject.make($.model.installToPlay)),
+			ClosedInstallToPlay: ($) => $.evolve({ installToPlay: null }),
 			ClosedPicker: ($) => $.evolve({ picking: null }),
 			AlreadyInstalled: ($, found) => $.evolve({ installing: false, duplicating: found }),
 			ClickedDuplicate: ($) => {
@@ -1239,11 +1252,23 @@ export const ProjectPage = Html.component({
 									props: { picking: model.picking },
 									onEmit: { Closed: () => Message.ClosedPicker() },
 								}),
+								model.installToPlay !== null &&
+									InstallToPlayModal(h, {
+										key: 'install-to-play',
+										props: { install: model.installToPlay },
+										onEmit: {
+											Install: () => Message.ConfirmedInstallToPlay(),
+											Closed: () => Message.ClosedInstallToPlay(),
+										},
+									}),
 								instanceId !== undefined &&
 									SwitchVersionModal(h, {
 										key: 'switch-version-modal',
 										props: { where: whereOf(coreId), instanceId, target: model.switching },
-										onEmit: { Closed: () => Message.ClosedSwitchVersion() },
+										onEmit: {
+											Closed: () => Message.ClosedSwitchVersion(),
+											PickedPack: () => undefined,
+										},
 									}),
 								ModpackAlreadyInstalledModal(h, {
 									key: 'duplicate',
@@ -1277,7 +1302,7 @@ export const ProjectPage = Html.component({
 								AddServerToInstanceModal(h, {
 									key: 'add-server-modal',
 									props: { adding: model.addingServer },
-									onEmit: { Closed: () => Message.ClosedAddServer(), Added: () => undefined },
+									onEmit: { Closed: () => Message.ClosedAddServer() },
 								}),
 								MinecraftRequiredModal(h, {
 									key: 'minecraft-required',

@@ -1,11 +1,14 @@
 import { MinecraftAccountRequired } from '@amberite/contracts/playing'
-import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { Router } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import {
+	InstallToPlayModal,
+	InstallToPlayModalEvents,
+} from '../content/components/InstallToPlayModal.ts'
 import { JoinHostedServer, JoinServerProject, PlayInstance } from '../playing/commands.ts'
 import { InstallServerProject } from '../content/install.ts'
 import { AddedPopup, Popups } from './popups.ts'
@@ -66,9 +69,8 @@ it.effect(
 				.expectExact(Router.Push, FindServerProject.make({ projectId: 'smp' }))
 				.resolve(Router.Push, 'navigated')
 				.resolve(FindServerProject, { _tag: 'FoundServerProject', install })
-				.expect(openModal)
-				.toExist()
-				.childEmit(ConfirmModal, 'install-server', ConfirmModalEvents.Proceed())
+				.expectNone()
+				.childEmit(InstallToPlayModal, 'install-server', InstallToPlayModalEvents.Install())
 				.expectExact(InstallServerProject.make(install))
 				.resolve(InstallServerProject, { _tag: 'ServerInstalled', ...installed })
 				.sent(Popups, AddedPopup.ServerInstalled(installed)),

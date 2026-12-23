@@ -382,7 +382,10 @@ export const PublishModalNoDeps = Html.component({
 						class:
 							'max-h-[clamp(120px,calc(100vh-470px),336px)] overflow-y-auto border-0 border-y border-solid border-surface-5',
 					},
-					onEmit: { Changed: ({ selected }) => Message.SelectedFiles({ selected }) },
+					onEmit: {
+						Changed: ({ selected }) => Message.SelectedFiles({ selected }),
+						Opened: () => undefined,
+					},
 				}),
 				h.div.class('flex flex-col gap-4 px-6 pt-4').children(
 					SharedFilesStorageMeter(h, { intl, used: bytes, limit: MAX_SHARE_BYTES }),

@@ -66,6 +66,31 @@ export const messages = defineMessages({
 		defaultMessage: 'Enter group name',
 	},
 	editGroupName: { id: 'app.library.group.edit-name', defaultMessage: 'Edit group name' },
+	renameGroupFailed: {
+		id: 'app.library.group.rename-failed',
+		defaultMessage: 'Unable to rename group',
+	},
+	groupNameEmpty: {
+		id: 'app.library.group.name-empty',
+		defaultMessage: 'Group names cannot be empty.',
+	},
+	groupNameReserved: {
+		id: 'app.library.group.name-reserved',
+		defaultMessage: '"None" is reserved and cannot be used as a group name.',
+	},
+	alreadyInGroup: {
+		id: 'app.library.drag.already-in-group',
+		defaultMessage: 'Already in this group',
+	},
+	duplicateIntoGroup: {
+		id: 'app.library.drag.duplicate-into-group',
+		defaultMessage:
+			'{count, plural, one {Duplicate into group} other {Duplicate # instances to group}}',
+	},
+	duplicateToGroup: {
+		id: 'app.library.drag.duplicate-to-group',
+		defaultMessage: 'Duplicate to group',
+	},
 	addToGroup: {
 		id: 'app.library.group.context-menu.add-to-group',
 		defaultMessage: 'Add to group',
@@ -99,6 +124,10 @@ export const messages = defineMessages({
 	},
 	sharedByYou: { id: 'app.library.instance.shared-by-you', defaultMessage: 'Shared by you' },
 	sharedBy: { id: 'app.library.instance.shared-by', defaultMessage: 'Shared by {name}' },
+	sharedByOwner: {
+		id: 'app.library.instance.shared-by-owner',
+		defaultMessage: 'Shared by <owner>{name}</owner>',
+	},
 	openWithName: { id: 'app.library.instance.open-with-name', defaultMessage: 'Open {name}' },
 	select: { id: 'app.library.instance.select', defaultMessage: 'Select instance' },
 	deselect: { id: 'app.library.instance.deselect', defaultMessage: 'Deselect instance' },

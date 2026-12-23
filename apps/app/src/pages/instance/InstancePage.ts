@@ -11,6 +11,7 @@ import { AppRoute } from '../../routes.ts'
 import type { SettingsTab } from '../../settings/message.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
 import { ShareTab } from '../../sharing/components/ShareTab.ts'
+import type { PageFallback } from '../../shell/CrashScreen.ts'
 import { PageLayout } from '../../shell/page-layout.ts'
 
 type InstanceRoute = Extract<
@@ -32,16 +33,18 @@ type InstanceRoute = Extract<
  * `/instance/:id` and its tabs: the instance frame, keyed by the instance so switching tabs keeps
  * it, around the tab the route names. Each tab's body is its owner's piece.
  */
-export const InstancePage = <M>(
+export const InstancePage = <M, F>(
 	h: Html.H<M>,
 	route: InstanceRoute,
 	onOpenSettings: (tab: SettingsTab) => M,
+	fallback: PageFallback<M, F>,
 ) => {
 	const id = route.params.id
 	const tab = <R>(tab: InstanceTab, body: View.Content<M, R>) =>
 		PageLayout(h, {
 			main: InstanceFrame(h, {
 				key: `instance:${id}`,
+				fallback,
 				props: {
 					instanceId: id,
 					tab,
@@ -62,6 +65,7 @@ export const InstancePage = <M>(
 				'content',
 				ContentList(h, {
 					key: `content:${id}`,
+					fallback,
 					props: {
 						where: { _tag: 'Local' },
 						instanceId: id,
@@ -74,6 +78,7 @@ export const InstancePage = <M>(
 				'files',
 				FileList(h, {
 					key: `files:${id}`,
+					fallback,
 					props: {
 						where: { _tag: 'Local' },
 						instanceId: id,
@@ -83,23 +88,30 @@ export const InstancePage = <M>(
 				}),
 			)
 		case 'InstanceShare':
-			return tab('share', ShareTab(h, { key: `share:${id}`, props: { instanceId: id } }))
+			return tab('share', ShareTab(h, { key: `share:${id}`, fallback, props: { instanceId: id } }))
 		case 'InstanceHistory':
 			return tab(
 				'history',
 				ShareHistory(h, {
 					key: `history:${id}`,
+					fallback,
 					props: { where: { _tag: 'Local' }, instanceId: id },
 				}),
 			)
 		case 'InstanceScreenshots':
 			return tab(
 				'screenshots',
-				Screenshots(h, { key: `screenshots:${id}`, props: { instanceId: id } }),
+				Screenshots(h, { key: `screenshots:${id}`, fallback, props: { instanceId: id } }),
 			)
 		case 'InstanceWorlds':
-			return tab('worlds', InstanceWorlds(h, { key: `worlds:${id}`, props: { instanceId: id } }))
+			return tab(
+				'worlds',
+				InstanceWorlds(h, { key: `worlds:${id}`, fallback, props: { instanceId: id } }),
+			)
 		case 'InstanceLogs':
-			return tab('logs', InstanceLogs(h, { key: `logs:${id}`, props: { instanceId: id } }))
+			return tab(
+				'logs',
+				InstanceLogs(h, { key: `logs:${id}`, fallback, props: { instanceId: id } }),
+			)
 	}
 }

@@ -11,6 +11,7 @@ import { InstanceTray } from '../playing/components/InstanceTray.ts'
 import type { AppRoute } from '../routes.ts'
 import { UpdateButton } from './app-update.ts'
 import { Breadcrumbs } from './Breadcrumbs.ts'
+import { OfflineIndicator } from './OfflineIndicator.ts'
 import { WINDOW_CONTROLS_WIDTH } from './window-controls.ts'
 
 const messages = defineMessages({
@@ -102,9 +103,10 @@ export const TitleBar = <M>(
 							.attr('aria-pressed', sidebarToggle.open ? 'true' : 'false')
 							.on('click', sidebarToggle.onToggle)
 							.children(RightArrowIcon(h)),
-					UpdateButton(h, {}),
 					DownloadManager(h, { key: 'downloads' }),
 					ActiveDownloads(h, { key: 'active' }),
+					OfflineIndicator(h, { key: 'offline' }),
+					UpdateButton(h, { key: 'update' }),
 					InstanceTray(h, { key: 'tray' }),
 				),
 		)
