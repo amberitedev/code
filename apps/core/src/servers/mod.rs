@@ -29,7 +29,7 @@ use std::{
     path::Path,
     process::Child,
     sync::{Arc, Mutex, MutexGuard, Weak},
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use color_eyre::eyre::Result;
@@ -43,7 +43,7 @@ use self::server_rows::{Ended, Outcome};
 use crate::{
     access::activity::Recorder, daemon::paths::Paths, util::if_present,
 };
-use shim::{Connection, ExitStatus, Message, RunRecord, ShimError};
+use shim::{Connection, EndedBy, ExitStatus, Message, RunRecord, ShimError};
 
 /// Where a server with a shim is in its run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -491,10 +491,11 @@ impl Servers {
     async fn crash_reported(&self, id: &str, run_id: &str) -> bool {
         let reported = async {
             let since = server_rows::started_at(&self.db, run_id).await?;
-            Ok::<_, color_eyre::Report>(crash_report_since(
-                &self.paths.server(id),
-                since,
-            )?)
+            let folder = self.paths.server(id);
+            let found = tokio::task::spawn_blocking(move || {
+                crash_report_since(&folder, since)
+            });
+            Ok::<_, color_eyre::Report>(found.await??)
         };
         reported.await.unwrap_or_else(|error| {
             warn!(server = %id, %error, "could not look for a crash report");
@@ -521,10 +522,14 @@ impl Servers {
         {
             let status =
                 status.as_ref().filter(|status| status.run_id == run_id);
-            let (outcome, exit_code) = server_rows::outcome(
-                status,
-                self.crash_reported(id, &run_id).await,
-            );
+            let (mut outcome, exit_code) = server_rows::outcome(status);
+            // Minecraft can exit with 0 after a crash.
+            if outcome == Outcome::Stopped
+                && status.is_some_and(|status| status.ended_by == EndedBy::Exit)
+                && self.crash_reported(id, &run_id).await
+            {
+                outcome = Outcome::Crashed;
+            }
             let last_lines = (outcome == Outcome::Crashed).then(|| {
                 let mut lines: Vec<String> =
                     console::tail(&self.paths.console_log(id), CRASH_LINES)
@@ -1162,17 +1167,16 @@ fn crash_report_since(folder: &Path, since: i64) -> io::Result<bool> {
         }
         reports => reports?,
     };
+    let since = UNIX_EPOCH + Duration::from_secs(since.unsigned_abs());
     // A file that cannot be read, such as one just removed, must not hide the others.
     Ok(reports.entries()?.flatten().any(|entry| {
         entry.file_name().to_string_lossy().starts_with("crash-")
-            && entry
-                .metadata()
-                .and_then(|metadata| metadata.modified())
-                .is_ok_and(|written| {
-                    chrono::DateTime::<chrono::Utc>::from(written.into_std())
-                        .timestamp()
-                        >= since
-                })
+            && entry.metadata().is_ok_and(|metadata| {
+                metadata.is_file()
+                    && metadata
+                        .modified()
+                        .is_ok_and(|written| written.into_std() >= since)
+            })
     }))
 }
 
@@ -1525,36 +1529,39 @@ mod tests {
     async fn a_clean_exit_after_a_crash_report_is_a_crash() {
         let (_dir, servers) = servers().await;
         let id = servers.create("A").await.unwrap().id;
+        // The watcher leaves runs this new alone.
+        let now = chrono::Utc::now().timestamp();
         let reports = servers.paths().server(&id).join("crash-reports");
         std::fs::create_dir_all(&reports).unwrap();
         std::fs::File::create(reports.join("crash-server.txt"))
             .unwrap()
             .set_modified(
-                std::time::UNIX_EPOCH + Duration::from_secs(1_000_000),
+                UNIX_EPOCH + Duration::from_secs(now.unsigned_abs() + 10),
             )
             .unwrap();
         std::fs::create_dir_all(servers.paths().run(&id)).unwrap();
 
-        for (run, started_at, outcome) in [
-            ("crashed", 999_990, Outcome::Crashed),
+        for (run, started_at, ended_by, outcome) in [
+            ("crashed", now, EndedBy::Exit, Outcome::Crashed),
+            ("asked to stop", now, EndedBy::Stop, Outcome::Stopped),
             // The report is an earlier run's.
-            ("stopped in game", 1_000_010, Outcome::Stopped),
+            ("stopped in game", now + 20, EndedBy::Exit, Outcome::Stopped),
         ] {
-            server_rows::start_run(&servers.db, &id, run, started_at)
-                .await
-                .unwrap();
             shim::write_json(
                 &servers.paths().run_status(&id),
                 &ExitStatus {
                     v: shim::PROTOCOL,
                     run_id: run.into(),
                     exit_code: Some(0),
-                    ended_at: 1_000_020,
-                    ended_by: shim::EndedBy::Exit,
+                    ended_at: now + 30,
+                    ended_by,
                     error: None,
                 },
             )
             .unwrap();
+            server_rows::start_run(&servers.db, &id, run, started_at)
+                .await
+                .unwrap();
             servers.finish(&id, i64::MAX, None).await;
             assert_eq!(
                 server_rows::run_outcome(&servers.db, run).await.unwrap(),

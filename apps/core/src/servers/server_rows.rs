@@ -349,20 +349,15 @@ pub async fn started_at(db: &SqlitePool, run_id: &str) -> sqlx::Result<i64> {
 }
 
 /// How a run ended, from the status file the shim wrote for it. Without one the shim died
-/// with Java, or the machine went down: a crash. `crash_reported` says Minecraft wrote a crash
-/// report during the run, since a server can exit with 0 after a crash.
-pub fn outcome(
-    status: Option<&ExitStatus>,
-    crash_reported: bool,
-) -> (Outcome, Option<i32>) {
+/// with Java, or the machine went down: a crash.
+pub fn outcome(status: Option<&ExitStatus>) -> (Outcome, Option<i32>) {
     let Some(status) = status else {
         return (Outcome::Crashed, None);
     };
     let outcome = match (status.ended_by, status.exit_code) {
         (EndedBy::Kill, _) => Outcome::Killed,
-        (EndedBy::Stop, _) => Outcome::Stopped,
-        // Stopped from the console or in game.
-        (EndedBy::Exit, Some(0)) if !crash_reported => Outcome::Stopped,
+        // Asked to stop, or stopped from the console or in game.
+        (EndedBy::Stop, _) | (EndedBy::Exit, Some(0)) => Outcome::Stopped,
         (EndedBy::Exit, _) => Outcome::Crashed,
     };
     (outcome, status.exit_code)
@@ -405,26 +400,26 @@ mod tests {
 
     #[test]
     fn outcomes_follow_who_ended_the_run() {
-        assert_eq!(outcome(None, false), (Outcome::Crashed, None));
+        assert_eq!(outcome(None), (Outcome::Crashed, None));
         assert_eq!(
-            outcome(Some(&status(EndedBy::Exit, Some(0))), false),
+            outcome(Some(&status(EndedBy::Exit, Some(0)))),
             (Outcome::Stopped, Some(0))
         );
         assert_eq!(
-            outcome(Some(&status(EndedBy::Exit, Some(1))), false),
+            outcome(Some(&status(EndedBy::Exit, Some(1)))),
             (Outcome::Crashed, Some(1))
         );
         assert_eq!(
-            outcome(Some(&status(EndedBy::Stop, Some(130))), true),
+            outcome(Some(&status(EndedBy::Stop, Some(130)))),
             (Outcome::Stopped, Some(130))
         );
         assert_eq!(
-            outcome(Some(&status(EndedBy::Kill, Some(137))), true),
+            outcome(Some(&status(EndedBy::Kill, Some(137)))),
             (Outcome::Killed, Some(137))
         );
         // Java never started.
         assert_eq!(
-            outcome(Some(&status(EndedBy::Exit, None)), false),
+            outcome(Some(&status(EndedBy::Exit, None))),
             (Outcome::Crashed, None)
         );
     }
