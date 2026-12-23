@@ -11,6 +11,8 @@ import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import HomeIcon from '@modrinth/assets/icons/home.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
+import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import ShareIcon from '@modrinth/assets/icons/share.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import * as Effect from 'effect/Effect'
 import { Component, Mount } from 'effect/ui'
@@ -35,6 +37,8 @@ const messages = defineMessages({
 	newFile: { id: 'files.navbar.new-file', defaultMessage: 'New file' },
 	newFolder: { id: 'files.navbar.new-folder', defaultMessage: 'New folder' },
 	refreshing: { id: 'label.refreshing', defaultMessage: 'Refreshing...' },
+	shareToMclogs: { id: 'files.navbar.share-to-mclogs', defaultMessage: 'Share to mclo.gs' },
+	findInFile: { id: 'files.navbar.find-in-file', defaultMessage: 'Find in file' },
 })
 
 /**
@@ -115,6 +119,7 @@ export const FileToolbar = <M>(
 		search,
 		refresh,
 		add,
+		file,
 		onOpen,
 	}: {
 		readonly intl: VIntl
@@ -134,6 +139,15 @@ export const FileToolbar = <M>(
 			readonly onUpload: (files: ReadonlyArray<File>) => M
 			readonly onCreate: (kind: NewItem) => M
 		}
+		/** What the open text file can do. */
+		readonly file:
+			| {
+					readonly finding: boolean
+					readonly onFind: M
+					/** Left out for a file that is not a log. */
+					readonly onShare: M | undefined
+			  }
+			| undefined
 		readonly onOpen: (path: string) => M
 	},
 ) => {
@@ -203,6 +217,28 @@ export const FileToolbar = <M>(
 												),
 									),
 							),
+					),
+				file !== undefined &&
+					h.div.class('flex gap-2').children(
+						file.onShare !== undefined &&
+							Tooltip(h, {
+								key: 'share',
+								text: t(messages.shareToMclogs),
+								trigger: IconButton(h, { type: 'quiet', label: t(messages.shareToMclogs) })
+									.on('click', file.onShare)
+									.children(ShareIcon(h).attr('aria-hidden', 'true')),
+							}),
+						Tooltip(h, {
+							key: 'find',
+							text: t(messages.findInFile),
+							trigger: IconButton(h, {
+								label: t(messages.findInFile),
+								...(file.finding ? { type: 'colored', color: 'brand' } : { type: 'quiet' }),
+							})
+								.attr('aria-pressed', file.finding ? 'true' : 'false')
+								.on('click', file.onFind)
+								.children(SearchIcon(h).attr('aria-hidden', 'true')),
+						}),
 					),
 				editing === undefined &&
 					FileDrop(h, {

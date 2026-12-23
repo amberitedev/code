@@ -9,18 +9,13 @@ import { Checkbox, CheckboxEvents } from 'effect/ui/kit/Checkbox'
 import { Menu, MenuEvents } from 'effect/ui/kit/Menu'
 import { Router } from 'effect/ui'
 import { Locator } from 'effect/ui/testing'
-import { it } from '@effect/vitest'
+import { expect, it } from '@effect/vitest'
+import { AceEditorEvent, AceEditorMount } from '@amberite/ui/composables/ace-editor'
 
 import { englishIntl } from '../i18n.ts'
-import {
-	ChangeFiles,
-	CheckExtract,
-	DownloadFile,
-	FileList,
-	type FilesPlace,
-	ReadTextFile,
-} from './FileList.ts'
+import { ChangeFiles, CheckExtract, FileList, type FilesPlace, ReadTextFile } from './FileList.ts'
 import { AppRoute } from '../routes.ts'
+import { FillPage, type FileSearch, type FileSearchAction, searchFile } from './FileEditor.ts'
 import { BreadcrumbMarquee } from './FileToolbar.ts'
 
 const item = (path: string, type: InstanceFileItem['type']): InstanceFileItem => ({
@@ -41,7 +36,9 @@ const searchField = Locator.and(field, Locator.not(nameField))
 
 const header = Locator.className('sticky')
 const breadcrumbs = Locator.className('breadcrumbs')
-const submitRename = HtmlLocator.role('button', { name: 'Rename' })
+const nameForm = Locator.tag('form')
+/** The code editor's own text changed. */
+const typed = (value: string) => AceEditorEvent.Changed({ value })
 const pick = (value: string) => MenuEvents.Picked({ value })
 
 const at = { where: { _tag: 'Local' as const }, instanceId: 'local:survival' }
@@ -65,13 +62,16 @@ const folder = (
 		steps(
 			place.editing === undefined
 				? shown.expectMount(header, StickyObserverMount({ label: 'FileList' }))
-				: shown,
+				: shown.expectMount(Locator.className('h-[300px]'), FillPage({})),
 		)
 	})
 
 const saveFile = HtmlLocator.role('button', { name: 'Save' }).pipe(
 	Locator.inside(Locator.className('floating-action-bar')),
 )
+const extractionStarted = NotificationChange.Added({
+	notification: { title: 'Extraction started', type: 'success' },
+})
 const attempt = { _tag: 'Navigate' as const, href: '/', replace: false }
 const save = ChangeFiles.make({
 	...at,
@@ -83,23 +83,66 @@ it.effect('renaming a file inside a folder keeps it in that folder', () =>
 		scene
 			.childEmit(Menu, 'config/options.txt', pick('rename'))
 			.type(HtmlLocator.role('textbox').pipe(Locator.inside(Locator.tag('form'))), 'renamed.txt')
-			.click(submitRename)
+			.submit(nameForm)
 			.expectExact(
 				ChangeFiles.make({
 					...at,
 					action: { _tag: 'Move', source: 'config/options.txt', destination: 'config/renamed.txt' },
 				}),
 			)
-			.resolve(ChangeFiles, { _tag: 'Done', action: 'Move' }),
+			.resolve(ChangeFiles, {
+				_tag: 'Moved',
+				source: 'config/options.txt',
+				destination: 'config/renamed.txt',
+			})
+			.subscription('effect/ui/html/document:"keydown"', { _tag: 'PressedUndo' })
+			.expectExact(
+				ChangeFiles.make({
+					...at,
+					action: {
+						_tag: 'Move',
+						source: 'config/renamed.txt',
+						destination: 'config/options.txt',
+						by: 'undo',
+					},
+				}),
+			)
+			.resolve(ChangeFiles, {
+				_tag: 'Moved',
+				source: 'config/renamed.txt',
+				destination: 'config/options.txt',
+				by: 'undo',
+			})
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Rename undone',
+						text: 'options.txt has been restored to its original name',
+						type: 'success',
+					},
+				}),
+			),
 	),
 )
 
-it.effect('a text file opens in the editor and anything else downloads', () =>
-	folder([item('icon.png', 'file'), item('options.txt', 'file')], {}, (scene) =>
+it.effect('a name that cannot be used says why, and nothing changes', () =>
+	folder([item('config', 'directory')], {}, (scene) =>
 		scene
-			.click(Locator.text('icon.png'))
-			.expectExact(DownloadFile.make({ ...at, path: 'icon.png', name: 'icon.png' }))
-			.resolve(DownloadFile, { _tag: 'Ignored' })
+			.childEmit(Menu, 'config', pick('rename'))
+			.type(HtmlLocator.role('textbox').pipe(Locator.inside(nameForm)), 'my/config')
+			.submit(nameForm)
+			.expectNone()
+			.expect(Locator.text('Name must contain only alphanumeric', { exact: false }))
+			.toExist(),
+	),
+)
+
+it.effect('a text file opens in the editor and an archive does not', () =>
+	folder([item('pack.zip', 'file'), item('options.txt', 'file')], {}, (scene) =>
+		scene
+			.click(Locator.text('pack.zip'))
+			.expectNone()
 			.click(Locator.text('options.txt'))
 			.expectExact(open({ editing: 'options.txt' }))
 			.resolve(Router.Push, 'navigated'),
@@ -111,14 +154,14 @@ it.effect('a failed save keeps the edit, and leaving with it asks first', () =>
 		scene
 			.expectExact(ReadTextFile.make({ ...at, path: 'options.txt' }))
 			.resolve(ReadTextFile, { _tag: 'Read', path: 'options.txt', text: 'fov:70' })
-			.type(HtmlLocator.role('textbox', { name: 'options.txt' }), 'fov:90')
+			.mounted(AceEditorMount, typed('fov:90'))
 			.click(saveFile)
 			.expectExact(save)
-			.resolve(ChangeFiles, { _tag: 'Failed', title: 'failed', reason: 'disk full' })
+			.resolve(ChangeFiles, { _tag: 'Failed', failure: 'Write', reason: 'disk full' })
 			.sent(
 				Notifications,
 				NotificationChange.Added({
-					notification: { title: 'Could not change the files', text: 'disk full', type: 'error' },
+					notification: { title: 'Save failed', text: 'disk full', type: 'error' },
 				}),
 			)
 			.expect(Locator.text('You have unsaved changes.'))
@@ -137,7 +180,7 @@ it.effect("the browser's own Back keeps an unsaved file open and asks", () => {
 	return folder([], place, (scene) =>
 		scene
 			.resolve(ReadTextFile, { _tag: 'Read', path: 'config/a.txt', text: 'a' })
-			.type(HtmlLocator.role('textbox', { name: 'a.txt' }), 'b')
+			.mounted(AceEditorMount, typed('b'))
 			.subscription('effect/ui/Router', {
 				_tag: 'Arrived',
 				path: 'config',
@@ -153,8 +196,8 @@ it.effect("the browser's own Back keeps an unsaved file open and asks", () => {
 				),
 			)
 			.resolve(Router.PatchSearch, 'navigated')
-			.expect(HtmlLocator.role('textbox', { name: 'a.txt' }))
-			.toHaveValue('b')
+			.expect(Locator.text('You have unsaved changes.'))
+			.toExist()
 			.click(HtmlLocator.role('button', { name: 'Discard' }))
 			.expectExact(Router.Retry.make({ attempt: { _tag: 'Go', index: 3 } }))
 			.resolve(Router.Retry, 'navigated'),
@@ -171,9 +214,10 @@ it.effect('extracting over existing files asks first, then overwrites them', () 
 				item: item('pack.zip', 'file'),
 				conflicts: ['config/a.toml'],
 			})
-			.expect(Locator.text('config/a.toml'))
+			.expect(Locator.text('config/a.toml', { exact: false }))
 			.toExist()
 			.click(HtmlLocator.role('button', { name: 'Overwrite' }))
+			.sent(Notifications, extractionStarted)
 			.expectExact(
 				ChangeFiles.make({
 					...at,
@@ -191,7 +235,7 @@ it.effect('selected files zip together into one archive beside them', () => {
 			.childEmit(Checkbox, 'select:a.txt', CheckboxEvents.Toggled({ checked: true }))
 			.childEmit(Checkbox, 'select:b.txt', CheckboxEvents.Toggled({ checked: true }))
 			.click(createZip.pipe(Locator.inside(HtmlLocator.role('toolbar'))))
-			.click(createZip.pipe(Locator.inside(Locator.tag('form'))))
+			.submit(nameForm)
 			.expectExact(
 				ChangeFiles.make({
 					...at,
@@ -206,7 +250,11 @@ it.effect('selected files zip together into one archive beside them', () => {
 					},
 				}),
 			)
-			.resolve(ChangeFiles, { _tag: 'Done', action: 'Zip' }),
+			.resolve(ChangeFiles, { _tag: 'Done', action: 'Zip' })
+			.sent(
+				Notifications,
+				NotificationChange.Added({ notification: { title: 'ZIP created', type: 'success' } }),
+			),
 	)
 })
 
@@ -221,3 +269,17 @@ it.effect('a managed mods folder takes no new files', () =>
 		scene.expect(HtmlLocator.role('button', { name: 'Upload files' })).toBeDisabled(),
 	),
 )
+
+it('a search in a file wraps around its matches, and replacing keeps the replacement', () => {
+	const text = 'fov fov FOV'
+	const step = (kind: 'next' | 'previous' | 'replace') => ({ _tag: 'Step' as const, kind })
+	const after = (...actions: ReadonlyArray<FileSearchAction>) =>
+		actions.reduce((search: FileSearch | null, action) => searchFile(search, action, text), null)
+	const found = [{ _tag: 'Toggle' as const }, { _tag: 'Type' as const, query: 'fov' }]
+	expect(after(...found, step('previous'))?.current).toBe(3)
+	expect(after(...found, step('previous'), step('next'))?.current).toBe(1)
+	expect(
+		after(...found, { _tag: 'TypeReplacement', text: 'x' }, step('replace'))?.step,
+	).toMatchObject({ kind: 'replace', text: 'x' })
+	expect(after(...found, { _tag: 'Toggle' })).toBe(null)
+})
