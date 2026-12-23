@@ -1162,17 +1162,18 @@ fn crash_report_since(folder: &Path, since: i64) -> io::Result<bool> {
         }
         reports => reports?,
     };
-    for entry in reports.entries()? {
-        let entry = entry?;
-        let written = entry.metadata()?.modified()?.into_std();
-        if entry.file_name().to_string_lossy().starts_with("crash-")
-            && chrono::DateTime::<chrono::Utc>::from(written).timestamp()
-                >= since
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    // A file that cannot be read, such as one just removed, must not hide the others.
+    Ok(reports.entries()?.flatten().any(|entry| {
+        entry.file_name().to_string_lossy().starts_with("crash-")
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|written| {
+                    chrono::DateTime::<chrono::Utc>::from(written.into_std())
+                        .timestamp()
+                        >= since
+                })
+    }))
 }
 
 #[cfg(test)]
