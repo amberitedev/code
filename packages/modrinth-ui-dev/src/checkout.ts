@@ -89,5 +89,7 @@ function resolveCommit(ref: string): string {
 
 function run(command: string, cwd: string): void {
 	console.log(`$ ${command}`)
-	NodeChildProcess.execSync(command, { cwd, stdio: 'inherit', windowsHide: true })
+	// Vite+ passes module hooks down through NODE_OPTIONS, and they break Modrinth's own scripts.
+	const env = { ...process.env, NODE_OPTIONS: '' }
+	NodeChildProcess.execSync(command, { cwd, env, stdio: 'inherit', windowsHide: true })
 }
