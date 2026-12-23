@@ -1,0 +1,244 @@
+//! Every kind of server we support, for real. `MCRUN_SERVERS` names a folder with one folder per
+//! server below, each with a `launch.txt`: the path to Java, then one argument per line.
+//! `cargo test --test servers -- --ignored --test-threads=2`
+
+use std::{
+    fs,
+    net::{Ipv4Addr, TcpListener},
+    path::PathBuf,
+    sync::Mutex,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use mcrun::{Error, Server, Start, State};
+
+const LIMIT: Duration = Duration::from_mins(4);
+
+macro_rules! servers {
+    ($($module:ident $folder:literal)*) => {$(
+        mod $module {
+            // The tests of one server share its folder.
+            static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+            #[test]
+            #[ignore = "needs MCRUN_SERVERS"]
+            fn takes_commands_and_stops() {
+                super::takes_commands_and_stops($folder, &ONE_AT_A_TIME);
+            }
+
+            #[test]
+            #[ignore = "needs MCRUN_SERVERS"]
+            fn stops_while_starting() {
+                super::stops_while_starting($folder, &ONE_AT_A_TIME);
+            }
+
+            #[test]
+            #[ignore = "needs MCRUN_SERVERS"]
+            fn stops_when_nobody_is_connected() {
+                super::stops_when_nobody_is_connected($folder, &ONE_AT_A_TIME);
+            }
+        }
+    )*};
+}
+
+servers! {
+    vanilla_1_8_9 "vanilla-1.8.9"
+    vanilla_1_12_2 "vanilla-1.12.2"
+    vanilla_1_16_5 "vanilla-1.16.5"
+    vanilla_1_20_1 "vanilla-1.20.1"
+    vanilla_1_21_1 "vanilla-1.21.1"
+    vanilla_1_21_11 "vanilla-1.21.11"
+    vanilla_26_4_1 "vanilla-26.4.1"
+    paper_1_12_2 "paper-1.12.2"
+    paper_1_16_5 "paper-1.16.5"
+    paper_1_20_1 "paper-1.20.1"
+    paper_1_21_1 "paper-1.21.1"
+    paper_1_21_11 "paper-1.21.11"
+    paper_26_4_1 "paper-26.4.1"
+    fabric_1_16_5 "fabric-1.16.5"
+    fabric_1_21_1 "fabric-1.21.1"
+    fabric_26_4_1 "fabric-26.4.1"
+    forge_1_12_2 "forge-1.12.2"
+    forge_1_20_1 "forge-1.20.1"
+    forge_1_21_1 "forge-1.21.1"
+    neoforge_21_1 "neoforge-21.1"
+    neoforge_26_4_1 "neoforge-26.4.1"
+}
+
+fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
+    let _guard = one_at_a_time
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let test = Test::new(name);
+    let mut server = test.start(Duration::ZERO);
+    assert!(matches!(
+        test.launch(Duration::ZERO).start(),
+        Err(Error::AlreadyRunning)
+    ));
+    test.wait(&mut server, "take a connection", |server| {
+        server.state().is_ok()
+    });
+    assert!(
+        matches!(server.run("list"), Err(Error::Refused(_))),
+        "{name} was ready at once"
+    );
+    test.wait_until_ready(&mut server);
+
+    // `help` takes several packets, so `list` would get its leftovers if we split answers wrong.
+    assert!(!server.run("help").unwrap().is_empty());
+    let players = server.run("list").unwrap();
+    assert!(
+        players.contains("There are 0"),
+        "{name} answered {players:?}"
+    );
+
+    // As another program would find it.
+    let mut found = Server::find(&test.run_folder())
+        .unwrap()
+        .expect("found again");
+    assert_eq!(found.pid(), server.pid());
+    assert_eq!(found.run("list").unwrap(), players);
+    found.stop().unwrap();
+    test.wait(&mut server, "stop", |server| !server.is_running());
+    assert_eq!(server.exit_code(), Some(0));
+    assert!(Server::find(&test.run_folder()).unwrap().is_none());
+    assert!(test.folder.join("world/level.dat").is_file());
+}
+
+fn stops_while_starting(name: &str, one_at_a_time: &Mutex<()>) {
+    let _guard = one_at_a_time
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let test = Test::new(name);
+    let mut server = test.start(Duration::ZERO);
+    // Halfway: Minecraft runs, and would lose the world if it were cut off.
+    test.wait(&mut server, "load its world", |server| {
+        fs::read_to_string(server.output())
+            .unwrap()
+            .contains("Preparing level")
+    });
+    assert_eq!(server.state().unwrap(), State::Starting);
+    server.stop().unwrap();
+    test.wait(&mut server, "stop", |server| !server.is_running());
+    let output = fs::read_to_string(server.output()).unwrap();
+    assert!(
+        output.contains("Saving worlds") || output.contains("Saving chunks"),
+        "{output}"
+    );
+}
+
+fn stops_when_nobody_is_connected(name: &str, one_at_a_time: &Mutex<()>) {
+    let _guard = one_at_a_time
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let test = Test::new(name);
+    let idle = Duration::from_secs(3);
+    let mut server = test.start(idle);
+    // Connected all through the start, which takes longer than the idle stop.
+    test.wait(&mut server, "take a connection", |server| {
+        server.state().is_ok()
+    });
+    test.wait_until_ready(&mut server);
+    sleep(idle * 2);
+    assert!(
+        server.is_running(),
+        "{name} stopped with somebody connected"
+    );
+    drop(server);
+
+    let mut server = Server::find(&test.run_folder())
+        .unwrap()
+        .expect("still running");
+    test.wait(&mut server, "stop by itself", |server| !server.is_running());
+    let output = fs::read_to_string(server.output()).unwrap();
+    assert!(output.contains("Nobody has been connected"), "{output}");
+    assert!(!output.contains("did not stop"), "{output}");
+}
+
+struct Test {
+    name: String,
+    folder: PathBuf,
+}
+
+impl Test {
+    fn new(name: &str) -> Self {
+        let servers = std::env::var_os("MCRUN_SERVERS").expect("MCRUN_SERVERS is set");
+        let folder = PathBuf::from(servers).join(name);
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        fs::write(folder.join("eula.txt"), "eula=true\n").unwrap();
+        fs::write(
+            folder.join("server.properties"),
+            format!(
+                "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nlevel-type=flat\n\
+                 view-distance=3\nsimulation-distance=3\nspawn-protection=0\n"
+            ),
+        )
+        .unwrap();
+        Self {
+            name: name.to_owned(),
+            folder,
+        }
+    }
+
+    fn run_folder(&self) -> PathBuf {
+        self.folder.join("run")
+    }
+
+    fn launch(&self, idle_stop: Duration) -> Start {
+        let launch = fs::read_to_string(self.folder.join("launch.txt")).unwrap();
+        let mut lines = launch.lines();
+        Start::new(lines.next().unwrap(), &self.folder, self.run_folder())
+            .args(lines)
+            .idle_stop(idle_stop)
+    }
+
+    fn start(&self, idle_stop: Duration) -> Server {
+        self.launch(idle_stop).start().unwrap()
+    }
+
+    fn wait_until_ready(&self, server: &mut Server) {
+        self.wait(server, "be ready", |server| match server.state() {
+            Ok(State::Ready) => true,
+            Ok(State::Starting) => false,
+            other => panic!("{}: {other:?}", self.name),
+        });
+    }
+
+    fn wait(&self, server: &mut Server, what: &str, mut done: impl FnMut(&mut Server) -> bool) {
+        let started = Instant::now();
+        while !done(server) {
+            // Without the add-on no wait ever ends.
+            let output = fs::read_to_string(server.output()).unwrap_or_default();
+            assert!(
+                !output.contains("[mcrun] Not connected"),
+                "{}: {output}",
+                self.name
+            );
+            if started.elapsed() > LIMIT || !(what.starts_with("stop") || server.is_running()) {
+                let output = fs::read_to_string(server.output()).unwrap_or_default();
+                let lines: Vec<_> = output.lines().collect();
+                let end = lines[lines.len().saturating_sub(25)..].join("\n");
+                panic!(
+                    "{} did not {what} (exit {:?})\n{end}",
+                    self.name,
+                    server.exit_code()
+                );
+            }
+            sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Test {
+    /// A failed test leaves no server behind.
+    fn drop(&mut self) {
+        if let Ok(Some(server)) = Server::find(&self.run_folder()) {
+            let _ = server.kill();
+        }
+    }
+}
