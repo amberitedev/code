@@ -129,7 +129,22 @@ pub async fn apply_on_stop(state: Arc<CoreState>) {
 
 /// Apply the version waiting for server `id`, when one waits and the server is stopped. Another
 /// change to its content is waited for, so it never costs the version.
-async fn apply_pending(state: Arc<CoreState>, id: String) {
+pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
+    // Read before the hold, which would cancel the restart of a server that crashed.
+    let waits = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM follows WHERE server_id = ? AND pending)",
+    )
+    .bind(&id)
+    .fetch_one(&state.db)
+    .await;
+    match waits {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => {
+            tracing::warn!(server = %id, %error, "could not read whether a version waits for the server");
+            return;
+        }
+    }
     let hold = loop {
         match state.servers.hold(&id) {
             Ok(hold) => break hold,

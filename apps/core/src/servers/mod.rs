@@ -23,8 +23,10 @@ mod watch;
 
 use std::{
     collections::{HashMap, HashSet},
+    io,
     net::IpAddr,
     ops::{Deref, DerefMut},
+    path::Path,
     process::Child,
     sync::{Arc, Mutex, MutexGuard, Weak},
     time::{Duration, Instant},
@@ -32,7 +34,7 @@ use std::{
 
 use color_eyre::eyre::Result;
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
-use engine::Engine;
+use engine::{Engine, sandbox::Folder};
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch as notify};
 use tracing::{info, warn};
@@ -485,6 +487,21 @@ impl Servers {
         }
     }
 
+    /// Whether Minecraft wrote a crash report since run `run_id` of a server started.
+    async fn crash_reported(&self, id: &str, run_id: &str) -> bool {
+        let reported = async {
+            let since = server_rows::started_at(&self.db, run_id).await?;
+            Ok::<_, color_eyre::Report>(crash_report_since(
+                &self.paths.server(id),
+                since,
+            )?)
+        };
+        reported.await.unwrap_or_else(|error| {
+            warn!(server = %id, %error, "could not look for a crash report");
+            false
+        })
+    }
+
     /// Record the end of every open run of a server whose shim is gone, among those started
     /// before `started_before`, or only run `only`.
     async fn finish(&self, id: &str, started_before: i64, only: Option<&str>) {
@@ -504,7 +521,10 @@ impl Servers {
         {
             let status =
                 status.as_ref().filter(|status| status.run_id == run_id);
-            let (outcome, exit_code) = server_rows::outcome(status);
+            let (outcome, exit_code) = server_rows::outcome(
+                status,
+                self.crash_reported(id, &run_id).await,
+            );
             let last_lines = (outcome == Outcome::Crashed).then(|| {
                 let mut lines: Vec<String> =
                     console::tail(&self.paths.console_log(id), CRASH_LINES)
@@ -1132,6 +1152,29 @@ impl Drop for Hold {
     }
 }
 
+/// Whether the server in `folder` has a crash report written at `since` or later, in Unix seconds.
+fn crash_report_since(folder: &Path, since: i64) -> io::Result<bool> {
+    let reports = Folder::open(folder)
+        .and_then(|folder| folder.open_dir(Some("crash-reports")));
+    let reports = match reports {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(false);
+        }
+        reports => reports?,
+    };
+    for entry in reports.entries()? {
+        let entry = entry?;
+        let written = entry.metadata()?.modified()?.into_std();
+        if entry.file_name().to_string_lossy().starts_with("crash-")
+            && chrono::DateTime::<chrono::Utc>::from(written).timestamp()
+                >= since
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1475,5 +1518,48 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_clean_exit_after_a_crash_report_is_a_crash() {
+        let (_dir, servers) = servers().await;
+        let id = servers.create("A").await.unwrap().id;
+        let reports = servers.paths().server(&id).join("crash-reports");
+        std::fs::create_dir_all(&reports).unwrap();
+        std::fs::File::create(reports.join("crash-server.txt"))
+            .unwrap()
+            .set_modified(
+                std::time::UNIX_EPOCH + Duration::from_secs(1_000_000),
+            )
+            .unwrap();
+        std::fs::create_dir_all(servers.paths().run(&id)).unwrap();
+
+        for (run, started_at, outcome) in [
+            ("crashed", 999_990, Outcome::Crashed),
+            // The report is an earlier run's.
+            ("stopped in game", 1_000_010, Outcome::Stopped),
+        ] {
+            server_rows::start_run(&servers.db, &id, run, started_at)
+                .await
+                .unwrap();
+            shim::write_json(
+                &servers.paths().run_status(&id),
+                &ExitStatus {
+                    v: shim::PROTOCOL,
+                    run_id: run.into(),
+                    exit_code: Some(0),
+                    ended_at: 1_000_020,
+                    ended_by: shim::EndedBy::Exit,
+                    error: None,
+                },
+            )
+            .unwrap();
+            servers.finish(&id, i64::MAX, None).await;
+            assert_eq!(
+                server_rows::run_outcome(&servers.db, run).await.unwrap(),
+                Some(outcome),
+                "{run}"
+            );
+        }
     }
 }
