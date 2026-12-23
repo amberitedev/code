@@ -42,6 +42,7 @@ export const ServerIcon = Html.component({
 		coreName: Schema.String,
 		serverId: Schema.String,
 		icon: Server.fields.icon,
+		size: Schema.optional(Schema.Literals(['20px', '64px'])),
 	}),
 	model: Schema.Null,
 	message: UiSchema.TaggedEnum({}),
@@ -60,7 +61,8 @@ export const ServerIcon = Html.component({
 			const { image } = h.queries
 			return h.div
 				.class(
-					'relative flex size-16 shrink-0 overflow-hidden rounded-2xl border-[1px] border-solid border-button-border bg-button-bg shadow-sm',
+					'relative flex shrink-0 overflow-hidden border-[1px] border-solid border-button-border bg-button-bg',
+					h.props.size === '20px' ? 'size-5 rounded-md' : 'size-16 rounded-2xl shadow-sm',
 				)
 				.children(
 					drawnIcon(h, h.props.icon?.config ?? null, 'Server Icon') ??

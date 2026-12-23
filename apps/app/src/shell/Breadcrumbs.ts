@@ -1,6 +1,8 @@
 import type { Where } from '@amberite/client-runtime/instances'
 import { InstanceInfo } from '@amberite/client-runtime/queries/content/InstanceContent'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { GetProject, GetVersion } from '@amberite/client-runtime/queries/modrinth'
+import { CoreServers } from '@amberite/client-runtime/servers'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
@@ -22,6 +24,7 @@ import { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../components/InstanceIcon.ts'
 import { AppRoute } from '../routes.ts'
+import { ServerIcon } from '../servers/components/ServerIcon.ts'
 
 const messages = defineMessages({
 	home: { id: 'app.navigation.home', defaultMessage: 'Home' },
@@ -47,6 +50,7 @@ type Crumb = {
 					readonly iconPath: string | null
 				}
 		  }
+		| { readonly server: Parameters<typeof ServerIcon>[1]['props'] }
 }
 
 /** The instance a route is in, or installs to with `?i=`. */
@@ -79,6 +83,23 @@ const instanceOf = (
 	}
 }
 
+/** The server a route manages. */
+const serverOf = (route: typeof AppRoute.Type): string | undefined => {
+	switch (route._tag) {
+		case 'ServerManageOverview':
+		case 'ServerManagePlay':
+		case 'ServerManageContent':
+		case 'ServerManageContentFilter':
+		case 'ServerManageFiles':
+		case 'ServerManageBackups':
+		case 'ServerManageAccess':
+		case 'ServerManageHistory':
+			return route.params.id
+		default:
+			return undefined
+	}
+}
+
 const projectOf = (route: typeof AppRoute.Type) =>
 	route._tag === 'Description' ||
 	route._tag === 'Versions' ||
@@ -104,6 +125,15 @@ export const BreadcrumbsNoDeps = Html.component({
 				const instance = instanceOf(props.route)
 				return instance === undefined ? [] : [instance]
 			},
+		},
+		cores: {
+			query: AccountCores,
+			args: ({ props }) => (serverOf(props.route) === undefined ? undefined : {}),
+		},
+		servers: {
+			queryMany: CoreServers,
+			args: ({ queries: { cores } }) =>
+				AsyncResult.isSuccess(cores) ? (cores.value ?? []).map(({ id }) => ({ coreId: id })) : [],
 		},
 		project: {
 			queryMany: GetProject,
@@ -152,6 +182,26 @@ export const BreadcrumbsNoDeps = Html.component({
 							},
 						},
 					]
+		const serverId = serverOf(route)
+		const cores = loaded(h.queries.cores) ?? []
+		const serverCrumbs: ReadonlyArray<Crumb> = h.queries.servers.flatMap(({ args, result }) =>
+			(loaded(result) ?? [])
+				.filter((server) => server.serverId === serverId)
+				.map(({ serverId: id, name, icon }) => ({
+					key: `server:${id}`,
+					label: name,
+					href: AppRoute.ServerManageOverview.href({ params: { id } }),
+					visual: {
+						server: {
+							coreId: args.coreId,
+							coreName: cores.find((core) => core.id === args.coreId)?.name ?? '',
+							serverId: id,
+							icon,
+							size: '20px',
+						},
+					},
+				})),
+		)
 		const inProject = projectOf(route)
 		const project = loaded(h.queries.project[0]?.result)
 		const projectCrumbs: ReadonlyArray<Crumb> =
@@ -209,7 +259,10 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'ServerManageBackups':
 				case 'ServerManageAccess':
 				case 'ServerManageHistory':
-					return [root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon)]
+					return [
+						root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon),
+						...serverCrumbs,
+					]
 				case 'Browse': {
 					const { projectType } = route.params
 					return [
@@ -289,16 +342,18 @@ export const BreadcrumbsNoDeps = Html.component({
 										key: `icon:${crumb.key}`,
 										props: { ...crumb.visual.instance, size: '20px', noShadow: true },
 									})
-								: Avatar(h, {
-										key: `avatar:${crumb.key}`,
-										props: {
-											src: crumb.visual.image,
-											size: '20px',
-											noShadow: true,
-											raised: true,
-											tintBy: crumb.key,
-										},
-									})
+								: 'server' in crumb.visual
+									? ServerIcon(h, { key: `icon:${crumb.key}`, props: crumb.visual.server })
+									: Avatar(h, {
+											key: `avatar:${crumb.key}`,
+											props: {
+												src: crumb.visual.image,
+												size: '20px',
+												noShadow: true,
+												raised: true,
+												tintBy: crumb.key,
+											},
+										})
 					const body = [visual, h.span.class('truncate').children(crumb.label)]
 					const item =
 						last || crumb.href === null
@@ -332,5 +387,13 @@ export const BreadcrumbsNoDeps = Html.component({
 })
 
 export const Breadcrumbs = BreadcrumbsNoDeps.pipe(
-	Component.provide(Layer.mergeAll(InstanceInfo.layer, GetProject.layer, GetVersion.layer)),
+	Component.provide(
+		Layer.mergeAll(
+			InstanceInfo.layer,
+			AccountCores.layer,
+			CoreServers.layer,
+			GetProject.layer,
+			GetVersion.layer,
+		),
+	),
 )
