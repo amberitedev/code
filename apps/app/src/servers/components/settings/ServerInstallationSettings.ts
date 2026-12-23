@@ -42,9 +42,9 @@ const messages = defineMessages({
 	},
 	resetTitle: { id: 'hosting.loader.reset-server', defaultMessage: 'Reset server' },
 	resetDescription: {
-		id: 'hosting.loader.reset-server-description',
+		id: 'server.settings.reset-description',
 		defaultMessage:
-			'Removes all data on your server, including your worlds, mods, and configuration files. Backups will remain and can be restored. Invited players will keep their access.',
+			'Sets your server up again with the loader, version or modpack you pick. Your worlds and files stay on the server, and invited players keep their access.',
 	},
 	packLocked: {
 		id: 'content.managed-card.update-on-core',
