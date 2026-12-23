@@ -1,8 +1,11 @@
+import { serversOnCores } from '@amberite/client-runtime/instanceList'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Crashes } from '@amberite/client-runtime/queries/playing/Crashes'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
+import { CoreServers } from '@amberite/client-runtime/servers'
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
@@ -41,6 +44,7 @@ import { FileUrls } from '@rsfx/platform-tauri'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
@@ -48,6 +52,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
+import { instanceHistory, playShareId } from '../../sharing/history.ts'
 import { isInstalling, isListed, isPlaying } from '../instance.ts'
 import {
 	type ActionFailed,
@@ -184,6 +189,10 @@ export class GoHome extends Command.Service<GoHome>()('playing/GoHome', {}) {
 	)
 }
 
+/** The user's Cores, none while signed out or not known yet. */
+const coresOf = (cores: AsyncResult.AsyncResult<typeof AccountCores.success.Type, unknown>) =>
+	Option.getOrNull(AsyncResult.value(cores)) ?? []
+
 /**
  * The instance page around its tabs: the header with the play button and the instance's
  * actions, the tab bar, and the tab the route shows in the `default` slot. Keyed by the
@@ -233,6 +242,22 @@ export const InstanceFrameNoDeps = Html.component({
 		settings: { query: WatchClientSettings, args: () => ({}) },
 		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
 		crashes: { query: Crashes, args: () => ({}) },
+		// Only a Play instance needs them, to find its server for the History tab.
+		cores: {
+			query: AccountCores,
+			args: ({ props, queries }) =>
+				playShareId(
+					AsyncResult.isSuccess(queries.instances)
+						? queries.instances.value.find((each) => each.id === props.instanceId)
+						: null,
+				) === null
+					? undefined
+					: {},
+		},
+		servers: {
+			queryMany: CoreServers,
+			args: ({ queries }) => coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
+		},
 	},
 }).make({
 	init: () => ({
@@ -452,8 +477,10 @@ export const InstanceFrameNoDeps = Html.component({
 				label: intl.formatMessage(messages.historyTab),
 				href: AppRoute.InstanceHistory.href({ params: { id } }),
 				icon: HistoryIcon,
-				// PORT: Servers also shows it on the Play instance of a server the user owns.
-				shown: !instance.quarantined && instance.sharedInstance?.role === 'owner',
+				shown:
+					!instance.quarantined &&
+					instanceHistory(instance, serversOnCores(coresOf(h.queries.cores), h.queries.servers)) !==
+						null,
 			},
 		]
 		// The logs' console needs a bounded height, so only that tab's body scrolls.
@@ -753,6 +780,8 @@ export const InstanceFrame = InstanceFrameNoDeps.pipe(
 			SaveEditedIcon.layer,
 			ChangeInstanceIcon.layer,
 			Crashes.layer,
+			AccountCores.layer,
+			CoreServers.layer,
 			DismissCrash.layer,
 			CreateShortcut.layer,
 			RemoveInstance.layer,

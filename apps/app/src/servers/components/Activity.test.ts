@@ -1,4 +1,6 @@
-import type { ActionEntry, ActivityPage } from '@amberite/contracts/core'
+import type { ActionEntry, ActivityPage, BackupsQueue } from '@amberite/contracts/core'
+import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
+import { TimeFramePicker } from '@amberite/ui/components/base/TimeFramePicker'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { assert, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
@@ -7,7 +9,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { Activity } from './Activity.ts'
+import { Activity, NearEnd } from './Activity.ts'
 
 const entry = (id: number, userId: string, action: ActionEntry['action']): ActionEntry => ({
 	id,
@@ -30,54 +32,97 @@ const page = (entries: ReadonlyArray<ActionEntry>, nextOffset: number | null): A
 const started = entry(2, 'alice', { _tag: 'ServerStarted' })
 const backedUp = entry(1, 'bob', { _tag: 'BackupCreated', id: 'b1' })
 
+const queue: BackupsQueue = {
+	activeOperations: [],
+	options: { splitAutomatic: 0, splitManual: 5, limit: 5, interval: 24 },
+	nextAutoBackupAt: null,
+	manualCount: 1,
+	autoCount: 0,
+	backups: [
+		{
+			id: 'b1',
+			name: 'Before update',
+			createdAt: DateTime.makeUnsafe(0),
+			status: 'done',
+			size: null,
+			automated: false,
+			rotatesAt: null,
+			history: [],
+		},
+	],
+}
+
 const scene = (steps: (scene: HtmlScene.Steps<typeof Activity>) => void) =>
 	Effect.map(HtmlScene.make(Activity, { coreId: 'core', serverId: 'survival' }), (scene) =>
-		steps(scene.shared(I18n, englishIntl)),
+		steps(scene.shared(I18n, englishIntl).loaded('backups', queue)),
 	)
 
 const args = (scene: HtmlScene.Steps<typeof Activity>) =>
 	scene.queryInfo.find((query) => query.name === 'activity')?.args
 
-it.effect('names who did what, and loads the next page on Load more', () =>
+const rows = HtmlLocator.role('row')
+
+it.effect('names who did what, and loads the next page as the end comes near', () =>
 	scene((s) => {
 		s.loaded('activity', [page([started, backedUp], 50)])
-			.expect(HtmlLocator.role('listitem'))
-			.toHaveCount(2)
-			.expect(HtmlLocator.role('list'))
-			.toHaveText(/alice server started.*bob backup created/)
-			.click(HtmlLocator.role('button', { name: 'Load more' }))
+			.expect(rows)
+			// The heading is a row too.
+			.toHaveCount(3)
+			.expect(HtmlLocator.role('table'))
+			.toHaveText(/alice.*Started server.*bob.*Created backup.*Before update/)
+			.mounted(NearEnd)
 		assert.deepStrictEqual(s.loadingMore, ['activity'])
 		s.loadedMore('activity', page([entry(0, 'alice', { _tag: 'ServerStopped' })], null))
-			.expect(HtmlLocator.role('listitem'))
-			.toHaveCount(3)
-			.expect(HtmlLocator.role('button', { name: 'Load more' }))
-			.toBeAbsent()
+			.expect(rows)
+			.toHaveCount(4)
 	}),
 )
 
-it.effect('asks the Core for only the kinds and people picked', () =>
+it.effect('asks the Core for only what the time frame, filters and order pick', () =>
 	scene((s) => {
-		s.loaded('activity', [page([started, backedUp], null)])
-			.click(HtmlLocator.role('button', { name: 'Backups' }))
-			.loaded('activity', [page([backedUp], null)])
-			.click(HtmlLocator.role('button', { name: 'bob' }))
+		const found = [page([started, backedUp], null)]
+		s.loaded('activity', found)
+		assert.notPropertyVal(args(s), 'from', null)
+		assert.propertyVal(args(s), 'to', null)
+		s.childEmit(TimeFramePicker, 'timeframe', {
+			_tag: 'Changed',
+			value: { _tag: 'Preset', preset: 'all_time' },
+		})
+			.loaded('activity', found)
+			.childEmit(DropdownFilterBar, 'filters', {
+				_tag: 'Changed',
+				key: 'actions',
+				values: ['BackupCreated'],
+			})
+			.loaded('activity', found)
+			.childEmit(DropdownFilterBar, 'filters', { _tag: 'Changed', key: 'users', values: ['bob'] })
+			.loaded('activity', found)
+			.click(HtmlLocator.role('columnheader', { name: 'Time' }))
 		assert.deepStrictEqual(args(s), {
 			coreId: 'core',
 			serverId: 'survival',
-			actions: [
-				'BackupCreated',
-				'BackupRestored',
-				'BackupDeleted',
-				'BackupRenamed',
-				'BackupDownloaded',
-				'BackupFailed',
-			],
+			actions: ['BackupCreated'],
 			users: ['bob'],
+			from: null,
+			to: null,
+			order: 'asc',
 		})
-		s.loaded('activity', [{ entries: [], nextOffset: null, users: {} }])
-			.expect(Locator.text('Nothing matches'))
+		s.loaded('activity', found)
+	}),
+)
+
+it.effect('says an empty log is empty only when nothing narrows it', () =>
+	scene((s) => {
+		const none = [{ entries: [], nextOffset: null, users: {} }]
+		s.loaded('activity', none)
+			.expect(Locator.text('No activity matches your filters.'))
 			.toExist()
-			.expect(HtmlLocator.role('button', { name: 'bob' }))
+			.childEmit(TimeFramePicker, 'timeframe', {
+				_tag: 'Changed',
+				value: { _tag: 'Preset', preset: 'all_time' },
+			})
+			.loaded('activity', none)
+			.expect(Locator.text('Perform an action on your server and you will see it here!'))
 			.toExist()
 	}),
 )
