@@ -233,15 +233,19 @@ function serveSockets(
 			if (!id) return
 			if (![undefined, app.origin].includes(request.headers.origin)) return void stream.destroy()
 			sockets.handleUpgrade(request, stream, head, (socket) => {
-				// Thrown from here, an error would end the whole server.
+				// Left alone, an error here would end the whole server.
+				const fail = (error: unknown) => {
+					report(`The socket of server ${id} failed: ${String(error)}`)
+					socket.close()
+				}
 				const attempt = (run: () => void) => {
 					try {
 						run()
 					} catch (error) {
-						report(`The socket of server ${id} failed: ${String(error)}`)
-						socket.close()
+						fail(error)
 					}
 				}
+				socket.on('error', fail)
 				attempt(() => {
 					const { receive, close } = hosting.openSocket(id, (event) =>
 						socket.send(JSON.stringify(backend.push(contract.socket, event))),

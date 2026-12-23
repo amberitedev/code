@@ -197,17 +197,22 @@ it('follows a server over its socket and its stream of changes', async () => {
 	const { url, token } = await ask('archon/modrinth/v0/servers/running/ws')
 	const socket = new WebSocket(url)
 	const power = (action: string) => post('archon/modrinth/v0/servers/running/power', { action })
-	const stopped = new Promise<void>((resolve, reject) => {
+	let stopped = false
+	const restarted = new Promise<void>((resolve, reject) => {
 		socket.on('message', (data) => {
 			const event = JSON.parse(String(data))
 			if (event.event === 'auth-ok') power('Stop').catch(reject)
-			if (event.event === 'state' && event.power_variant === 'idle') resolve()
+			if (event.event !== 'state') return
+			if (event.power_variant === 'idle') {
+				stopped = true
+				power('Start').catch(reject)
+			}
+			if (event.power_variant === 'running' && stopped) resolve()
 		})
 	})
 	socket.on('open', () => socket.send(JSON.stringify({ event: 'auth', jwt: token })))
-	await stopped
+	await restarted
 	socket.close()
-	await power('Start')
 
 	expect((await reader?.read())?.value).toContain('protocol.reset')
 	await reader?.cancel()
@@ -245,7 +250,8 @@ it('opens every page with its content, no error and nothing missing', async () =
 	page.on('pageerror', (error) => problems.push(`${current}: ${error.message}`))
 	page.on('response', (response) => {
 		// Vite answers 504 for a library it has just prepared again, then reloads the page.
-		if (response.status() >= 500 && response.status() !== 504) {
+		const outdated = response.status() === 504 && !response.url().includes('/__dev/')
+		if (response.status() >= 500 && !outdated) {
 			problems.push(`${current}: ${response.status()} ${response.url()}`)
 		}
 	})

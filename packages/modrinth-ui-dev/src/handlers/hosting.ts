@@ -35,7 +35,7 @@ const GIB = 1024 ** 3
 /** Every permission bit from SERVER_ADMIN up, as Modrinth's API sends an owner's. */
 const OWNER_PERMISSIONS = Number(2n ** 64n - 2n ** 15n)
 
-/** The page reads what was printed before it opened from here. */
+/** Everything the server printed, which its console starts with. */
 const LOG = 'logs/latest.log'
 const BOOT_LOG = [
 	'[12:00:00] [ServerMain/INFO]: Starting minecraft server version 1.21.1',
@@ -150,7 +150,9 @@ export async function hostingHandlers(app: App) {
 		for (const send of server.sockets) send(event)
 	}
 	const print = (server: Server, message: string) => {
-		NodeFS.appendFileSync(inside(root(server.id), LOG), `${message}\n`)
+		const file = inside(root(server.id), LOG)
+		NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+		NodeFS.appendFileSync(file, `${message}\n`)
 		broadcast(server, { event: 'log', stream: 'stdout', message })
 	}
 	const setPower = (server: Server, power: Power) => {
@@ -170,6 +172,7 @@ export async function hostingHandlers(app: App) {
 	const stop = (server: Server, then?: () => void) => {
 		setPower(server, 'stopping')
 		setTimeout(() => {
+			if (server.power !== 'stopping') return
 			print(server, '[12:10:00] [Server thread/INFO]: Stopping server')
 			setPower(server, 'idle')
 			then?.()
@@ -421,13 +424,15 @@ export async function hostingHandlers(app: App) {
 					send({ event: 'install-progress', items: [] })
 					send(stateEvent(server))
 					send(stats(server))
-					if (server.power === 'running') {
-						const log = NodeFS.readFileSync(inside(root(id), LOG), 'utf8').trimEnd()
+					const file = inside(root(id), LOG)
+					if (server.power === 'running' && NodeFS.existsSync(file)) {
+						const log = NodeFS.readFileSync(file, 'utf8').trimEnd()
 						for (const line of log.split('\n')) {
 							send({ event: 'log', stream: 'stdout', message: line })
 						}
 					}
 					server.sockets.add(send)
+					clearInterval(timer)
 					timer = setInterval(() => send(stats(server)), 2000)
 				}
 				if (message.event === 'command') print(server, `> ${message.cmd}`)
