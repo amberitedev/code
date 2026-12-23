@@ -151,9 +151,30 @@ export const environmentOf = ({ project }: ContentEntry): Environment | undefine
 	return client && server ? 'client_and_server' : client ? 'client' : server ? 'server' : undefined
 }
 
+/** Only players have a use for it, so a server never runs it. */
+export const isPlayerOnly = ({ type }: ContentEntry) => type === 'resourcepack' || type === 'shader'
+
+/** Which sides a server's file is on for. A file that isn't a server's has none. */
+export const enabledSides = (entry: ContentEntry) =>
+	entry.row.server && {
+		server: !isPlayerOnly(entry) && !entry.row.server.disabled_server,
+		player: !entry.row.server.disabled_player,
+	}
+
+/** The sides a server's content can be filtered by, in the menu's order. */
+const ENABLED_FOR = ['server_only', 'player_only', 'server_and_player'] as const
+export type EnabledForFilter = (typeof ENABLED_FOR)[number]
+
+const enabledForOf = (entry: ContentEntry): ReadonlyArray<EnabledForFilter> => {
+	const sides = enabledSides(entry)
+	if (sides?.server) return [sides.player ? 'server_and_player' : 'server_only']
+	return sides?.player ? ['player_only'] : []
+}
+
 /** The filters under the search, by the key they are kept under. */
 export type FilterKey =
 	| 'environment'
+	| 'enabled_for'
 	| 'category'
 	| 'state'
 	| 'updates'
@@ -203,6 +224,7 @@ const filterValues: Record<FilterKey, (entry: ContentEntry) => ReadonlyArray<str
 		const environment = environmentOf(entry)
 		return environment === undefined ? [] : [environment]
 	},
+	enabled_for: enabledForOf,
 	category: ({ project }) =>
 		project === undefined
 			? []
@@ -232,14 +254,20 @@ export const QUICK_FILTERS = [
 
 /**
  * The options each filter offers. A value every entry shares filters nothing, so it is left out,
- * and so is a filter with no values left. Environment always offers all of its own.
+ * and so is a filter with no values left. Environment always offers all of its own, as does
+ * Enabled for, which takes its place when `sides` can be set.
  */
-export const filterOptions = (entries: ReadonlyArray<ContentEntry>, member: boolean) =>
+export const filterOptions = (
+	entries: ReadonlyArray<ContentEntry>,
+	{ member, sides }: { readonly member: boolean; readonly sides: boolean },
+) =>
 	Object.keys(filterValues)
 		.filter(isFilterKey)
 		.filter((key) => key !== 'shared_content' || member)
+		.filter((key) => key !== (sides ? 'environment' : 'enabled_for'))
 		.map((key): { readonly key: FilterKey; readonly values: ReadonlyArray<string> } => {
 			if (key === 'environment') return { key, values: Environment.literals }
+			if (key === 'enabled_for') return { key, values: ENABLED_FOR }
 			const counts = new Map<string, number>()
 			for (const value of entries.flatMap(filterValues[key]))
 				counts.set(value, (counts.get(value) ?? 0) + 1)

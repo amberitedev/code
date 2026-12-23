@@ -38,6 +38,7 @@ import {
 	ChangeContentGroups,
 	CopyLink,
 	RefreshUpdates,
+	SetSides,
 	ShowTab,
 	UploadContent,
 } from '../commands.ts'
@@ -61,12 +62,14 @@ import {
 	versionIds,
 } from '../content.ts'
 import { KeptContentView, SaveContentView } from '../kept-view.ts'
-import { ContentMessage } from '../message.ts'
+import { ContentMessage, SideQuestion } from '../message.ts'
 import { messages } from '../messages.ts'
+import { sidesToRestore, sideWarning } from '../sides.ts'
 import { ConfirmDelete } from './ConfirmDelete.ts'
 import { BulkChange, ContentSelectionBar } from './ContentSelectionBar.ts'
 import { ContentTable, type RowLinks } from './ContentTable.ts'
 import { ContentToolbar } from './ContentToolbar.ts'
+import { ConfirmSide } from './EnabledFor.ts'
 import { LoadFailed } from './LoadFailed.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
 import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
@@ -118,6 +121,12 @@ const removed = (paths: ReadonlyArray<string>, type: ContentType) => ({
 		paths.length > 1 ? { change: 'remove' as const, paths, type } : bulk,
 })
 
+/** Starts a change that keeps the file listed whatever is filtered. */
+const changed = (path: string) => ({
+	busy: (busy: ReadonlyArray<string>) => [...busy, path],
+	retained: (retained: ReadonlyArray<string>) => [...retained, path],
+})
+
 /** A change on `paths` ended, whether it worked or not. */
 const ended = (paths: ReadonlyArray<string>) => ({
 	busy: (busy: ReadonlyArray<string>) => without(busy, paths),
@@ -147,6 +156,8 @@ const ContentListModel = Schema.Struct({
 	busy: Schema.Array(Schema.String),
 	/** The change running on what was selected, which the selection bar tells about. */
 	bulk: Schema.NullOr(BulkChange),
+	/** The side asked about, still named while its question closes. */
+	changingSide: Schema.Struct({ open: Schema.Boolean, question: SideQuestion }),
 	updatingAll: Schema.Boolean,
 	/** What Update all lists, kept as it opened so a running update doesn't empty it. */
 	updateItems: Schema.Array(UpdateItem),
@@ -170,6 +181,7 @@ interface Shown {
 		readonly where: Where
 		readonly instanceId: string
 		readonly projectType?: string | undefined
+		readonly sides?: boolean | undefined
 	}
 	readonly model: typeof ContentListModel.Type
 	readonly queries: Parameters<typeof namesOf>[0] & {
@@ -197,6 +209,7 @@ const shownOf = ({ props, model, queries }: Shown) => {
 		groups: valueOf(queries.groups, []),
 		retained: model.retained,
 		createdGroups: model.createdGroups,
+		sides: props.sides === true,
 	})
 	return {
 		instance,
@@ -265,6 +278,8 @@ export const ContentListNoDeps = Html.component({
 		provided: Schema.optional(Schema.Boolean),
 		/** Whether the page opens the installation settings on `OpenedInstallation`. */
 		installationSettings: Schema.optional(Schema.Boolean),
+		/** Whether each file can be turned on or off for the server and for its players. */
+		sides: Schema.optional(Schema.Boolean),
 		/** Why nothing can change now, for a reason the page already shows. */
 		busy: Schema.optional(Schema.String),
 	}),
@@ -329,6 +344,7 @@ export const ContentListNoDeps = Html.component({
 		updatingAll: false,
 		switching: null,
 		removing: { ...model.removing, open: false },
+		changingSide: { ...model.changingSide, open: false },
 		deletingGroup: { ...model.deletingGroup, open: false },
 	}),
 	// Bound so a run they start outlives a re-render that moves them, such as the lock appearing.
@@ -381,6 +397,10 @@ export const ContentListNoDeps = Html.component({
 		removing: { open: false, paths: [] },
 		busy: [],
 		bulk: null,
+		changingSide: {
+			open: false,
+			question: { path: '', side: 'server', enabled: true, warning: 'incompatible', title: '' },
+		},
 		updatingAll: false,
 		updateItems: [],
 		switching: null,
@@ -453,6 +473,47 @@ export const ContentListNoDeps = Html.component({
 				retained: (retained) =>
 					change === 'enable' || change === 'disable' ? [...retained, ...paths] : retained,
 			}).run(ChangeContent.make({ ...at($.props), paths, change })),
+		ClickedSide: ($, { path, side, enabled }) => {
+			const entry = shownOf($).entries.find(({ row }) => row.path === path)
+			const warning = entry === undefined ? null : sideWarning(entry, side, enabled)
+			return entry !== undefined && warning !== null
+				? $.evolve({
+						changingSide: {
+							open: true,
+							question: { path, side, enabled, warning, title: entry.title },
+						},
+					})
+				: $.evolve(changed(path)).run(
+						SetSides.make({ ...at($.props), path, sides: [{ side, enabled }] }),
+					)
+		},
+		ClosedSide: ($) => $.evolve({ changingSide: (changing) => ({ ...changing, open: false }) }),
+		ConfirmedSide: ($) => {
+			const { path, side, enabled } = $.model.changingSide.question
+			return $.evolve({
+				...changed(path),
+				changingSide: (changing) => ({ ...changing, open: false }),
+			}).run(SetSides.make({ ...at($.props), path, sides: [{ side, enabled }] }))
+		},
+		RestoredSides: ($, { path }) => {
+			const entry = shownOf($).entries.find(({ row }) => row.path === path)
+			return entry === undefined
+				? $.model
+				: $.evolve(changed(path)).run(
+						SetSides.make({
+							...at($.props),
+							path,
+							sides: sidesToRestore(entry).map((side) => ({ side, enabled: true })),
+						}),
+					)
+		},
+		FailedSides: ($, { path, reason }) => {
+			const name = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
+			return $.evolve(ended([path])).send(
+				Notifications,
+				failed($.reads.intl.formatMessage(messages.sidesFailed, { name }), reason),
+			)
+		},
 		ClickedBulkChange: ($, { paths, change }) =>
 			$.evolve({
 				busy: (busy) => [...busy, ...paths],
@@ -801,6 +862,13 @@ export const ContentListNoDeps = Html.component({
 			}),
 			h.children.updateAll(),
 			h.children.switchVersion(),
+			ConfirmSide(h, {
+				intl,
+				...model.changingSide,
+				disabled: locked,
+				onConfirm: ContentMessage.ConfirmedSide(),
+				onClose: ContentMessage.ClosedSide(),
+			}),
 			ConfirmDelete(h, {
 				key: 'remove',
 				intl,
@@ -848,6 +916,7 @@ export const ContentList = ContentListNoDeps.pipe(
 			ChangeContentGroups.layer,
 			RefreshUpdates.layer,
 			SaveContentView.layer,
+			SetSides.layer,
 			ShowTab.layer,
 			UploadContent.layer,
 		),

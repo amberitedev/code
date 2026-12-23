@@ -1,4 +1,4 @@
-import { ContentGroup } from '@amberite/contracts/engine'
+import { ContentGroup, ContentSide } from '@amberite/contracts/engine'
 import { UiSchema } from 'effect/ui'
 import * as Schema from 'effect/Schema'
 
@@ -18,6 +18,16 @@ export const ContentChange = Schema.Literals([
 	'unfreeze',
 ])
 
+/** A side about to change that is asked about first, and what may go wrong. */
+export const SideQuestion = Schema.Struct({
+	path: Schema.String,
+	side: ContentSide,
+	enabled: Schema.Boolean,
+	warning: Schema.Literals(['performance', 'incompatible', 'required']),
+	title: Schema.String,
+})
+export type SideQuestion = typeof SideQuestion.Type
+
 const Paths = Schema.Array(Schema.String)
 
 export const ContentMessage = UiSchema.TaggedEnum({
@@ -30,6 +40,13 @@ export const ContentMessage = UiSchema.TaggedEnum({
 	StuckHeader: { stuck: Schema.Boolean },
 
 	ClickedChange: { paths: Paths, change: ContentChange },
+	/** Turns a server's file on or off for the server or for its players. */
+	ClickedSide: { path: Schema.String, side: ContentSide, enabled: Schema.Boolean },
+	ConfirmedSide: {},
+	ClosedSide: {},
+	/** Turns on a file that no side has, wherever it fits. */
+	RestoredSides: { path: Schema.String },
+	FailedSides: { path: Schema.String, reason: Schema.String },
 	/** Turns every selected file on or off. */
 	ClickedBulkChange: { paths: Paths, change: ContentChange.pick(['enable', 'disable']) },
 	/** `immediately` deletes without asking. */

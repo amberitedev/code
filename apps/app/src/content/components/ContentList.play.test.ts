@@ -33,6 +33,7 @@ import { englishIntl } from '../../i18n.ts'
 import {
 	ChangeContent,
 	ChangeContentGroups,
+	SetSides,
 	GroupChangeFailed,
 	RefreshUpdates,
 	ShowTab,
@@ -94,6 +95,7 @@ const makeHost = (
 				GetTeamMembers.toLayer(() => Effect.never),
 				ShowTab.toLayer(() => Effect.void),
 				ChangeContent.layer,
+				SetSides.toLayer(() => Effect.never),
 				ChangeContentGroups.toLayer(() => answer),
 				RefreshUpdates.layer,
 				UploadContent.layer,

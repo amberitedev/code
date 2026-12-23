@@ -1,5 +1,5 @@
 import { ContentGroups } from '@amberite/client-runtime/queries/content/ContentGroups'
-import { ContentGroup } from '@amberite/contracts/engine'
+import { ContentGroup, ContentSide } from '@amberite/contracts/engine'
 import { Where } from '@amberite/client-runtime/instances'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -58,6 +58,38 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 						Effect.catchCause((cause) =>
 							Effect.succeed(ContentMessage.FailedChange({ paths, reason: causeMessage(cause) })),
 						),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** Turns a server's file on or off for the server or for its players. */
+export class SetSides extends Command.Service<SetSides>()('content/SetSides', {
+	args: {
+		...At,
+		path: Schema.String,
+		sides: Schema.Array(Schema.Struct({ side: ContentSide, enabled: Schema.Boolean })),
+	},
+	success: ContentMessage,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, path, sides }) =>
+					onEngine(where, (engine) =>
+						Effect.forEach(
+							sides,
+							(change) => engine.SetSide({ instanceId, projectPath: path, ...change }),
+							{ discard: true },
+						),
+					).pipe(
+						Effect.matchCause({
+							onSuccess: () => ContentMessage.FinishedChange({ paths: [path] }),
+							onFailure: (cause) =>
+								ContentMessage.FailedSides({ path, reason: causeMessage(cause) }),
+						}),
 						Effect.provideContext(context),
 					),
 		),
