@@ -10,9 +10,6 @@ import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import PackageIcon from '@modrinth/assets/icons/package.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import * as Effect from 'effect/Effect'
-import * as Schema from 'effect/Schema'
-import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import {
@@ -46,54 +43,25 @@ const messages = defineMessages({
 	required: { id: 'search.filter.dependency_type.required', defaultMessage: 'Required' },
 	optional: { id: 'search.filter.dependency_type.optional', defaultMessage: 'Optional' },
 	embedded: { id: 'search.filter.dependency_type.embedded', defaultMessage: 'Embedded' },
-	any: { id: 'search.filter.dependency_type.any', defaultMessage: 'Any dependency type' },
-	requiredOrOptional: {
-		id: 'search.filter.dependency_type.required_or_optional',
-		defaultMessage: 'Required or optional',
-	},
-	requiredOrEmbedded: {
-		id: 'search.filter.dependency_type.required_or_embedded',
-		defaultMessage: 'Required or embedded',
-	},
-	optionalOrEmbedded: {
-		id: 'search.filter.dependency_type.optional_or_embedded',
-		defaultMessage: 'Optional or embedded',
-	},
+	typeCount: { id: 'search.filter.dependency_type.count', defaultMessage: '{count} types' },
 	loading: { id: 'project-combobox.loading', defaultMessage: 'Loading...' },
 	noResults: { id: 'project-combobox.no-results', defaultMessage: 'No projects found' },
 })
-
-/** Waits for typing to pause; a newer keystroke cancels the wait. */
-export class DependsOnDebounce extends Command.Service<DependsOnDebounce>()(
-	'browse/DependsOnDebounce',
-	{
-		args: { text: Schema.String },
-		mode: 'switch',
-	},
-) {
-	static readonly layer = this.toLayer(Effect.succeed(() => Effect.sleep('250 millis')))
-}
 
 export interface DependencyProject {
 	readonly title: string
 	readonly iconUrl: string | null | undefined
 }
 
-/** What a set of dependency kinds reads as: "Required", "Required or optional", "Any dependency type". */
-const typesLabel = (intl: VIntl, types: ReadonlyArray<DependencyType>) => {
-	const has = (type: DependencyType) => types.includes(type)
-	if (types.length === DEPENDENCY_TYPES.length) return intl.formatMessage(messages.any)
-	if (has('required') && has('optional')) return intl.formatMessage(messages.requiredOrOptional)
-	if (has('required') && has('embedded')) return intl.formatMessage(messages.requiredOrEmbedded)
-	if (has('optional') && has('embedded')) return intl.formatMessage(messages.optionalOrEmbedded)
-	return intl.formatMessage(
-		messages[has('required') ? 'required' : has('optional') ? 'optional' : 'embedded'],
-	)
-}
+/** What a set of dependency kinds reads as: "Required", or "2 types". */
+const typesLabel = (intl: VIntl, types: ReadonlyArray<DependencyType>) =>
+	types.length > 1
+		? intl.formatMessage(messages.typeCount, { count: types.length })
+		: intl.formatMessage(messages[types[0] ?? 'required'])
 
 /**
  * The body of the "Depends on" section: a modpack's "Included content" is a list of projects it
- * includes or leaves out; any other type picks one project and the kinds of dependency to match.
+ * includes or leaves out; any other type picks projects, each with the kinds of dependency to match.
  */
 export const DependsOn = <M>(
 	h: Html.H<M>,
@@ -125,13 +93,14 @@ export const DependsOn = <M>(
 		readonly results: ReadonlyArray<ProjectComboboxItem> | undefined
 		/** The kinds ticked in the open menu. */
 		readonly draft: ReadonlyArray<DependencyType>
-		readonly typesOpen: boolean
+		/** The project whose menu of kinds is open. */
+		readonly typesOpen: string | null
 		readonly onOpenChange: (open: boolean) => M
 		readonly onInput: (text: string) => M
 		readonly onPick: (id: string) => M
 		readonly onRemove: (id: string) => M
 		readonly onToggleExcluded: (id: string) => M
-		readonly onTypesOpenChange: (open: boolean) => M
+		readonly onTypesOpenChange: (id: string, open: boolean) => M
 		readonly onToggleType: (type: DependencyType) => M
 	},
 ) => {
@@ -150,6 +119,8 @@ export const DependsOn = <M>(
 			onOpenChange,
 			onInput,
 			onPick,
+			side: 'top',
+			size: 'small',
 		})
 	if (modpack)
 		return h.div.class('flex flex-col gap-3').children(
@@ -213,55 +184,61 @@ export const DependsOn = <M>(
 						}),
 					),
 		)
-	const current = picked[0]
-	const project = current === undefined ? undefined : projects.get(current.projectId)
 	return h.div.class('flex flex-col gap-3').children(
-		current === undefined || project === undefined
-			? combobox(intl.formatMessage(messages.searchProject))
-			: h.div
-					.key('selected')
-					.class('flex items-center gap-2 rounded-2xl bg-surface-2 p-2.5')
-					.children(
-						project.iconUrl
-							? h.img
-									.attr('src', project.iconUrl)
-									.attr('alt', project.title)
-									.class('size-12 shrink-0 rounded-xl object-cover')
-							: PackageIcon(h).class('size-14 shrink-0 text-secondary'),
-						h.div.class('min-w-0 flex-1').children(
-							h.div.class('truncate text-base font-bold text-contrast').children(project.title),
-							h.div.class('relative right-2.5').children(
-								MultiSelect(h, {
-									key: 'depends-types',
-									open: typesOpen,
-									minWidth: 220,
-									options: DEPENDENCY_TYPES.map((value) => ({
-										value,
-										label: intl.formatMessage(messages[value]),
-									})),
-									selected: typesOpen ? draft : current.types,
-									onOpenChange: onTypesOpenChange,
-									onToggle: onToggleType,
-									trigger: h.span
-										.class('ml-2.5 flex select-none items-center gap-0.5 text-sm text-secondary')
-										.children(
-											typesLabel(intl, typesOpen ? draft : current.types),
-											DropdownIcon(h).class(
-												'size-4 transition-transform',
-												typesOpen && 'rotate-180',
-											),
-										),
-								}),
-							),
+		combobox(intl.formatMessage(messages.searchProject)),
+		picked.map(({ projectId, types }) => {
+			const project = projects.get(projectId)
+			if (project === undefined) return undefined
+			const open = typesOpen === projectId
+			return h.div
+				.key(projectId)
+				.class(
+					'flex items-center gap-2 rounded-2xl border border-solid border-surface-5 bg-transparent p-2.5',
+				)
+				.children(
+					project.iconUrl
+						? h.img
+								.attr('src', project.iconUrl)
+								.attr('alt', project.title)
+								.class('size-12 shrink-0 rounded-xl object-cover')
+						: PackageIcon(h).class('size-14 shrink-0 text-secondary'),
+					h.div.class('min-w-0 flex-1').children(
+						h.div.class('truncate text-base font-bold text-contrast').children(project.title),
+						h.div.class('relative right-2.5').children(
+							MultiSelect(h, {
+								key: `depends-types:${projectId}`,
+								open,
+								minWidth: 220,
+								side: 'top',
+								options: DEPENDENCY_TYPES.map((value) => ({
+									value,
+									label: intl.formatMessage(messages[value]),
+								})),
+								selected: open ? draft : types,
+								onOpenChange: (isOpen) => onTypesOpenChange(projectId, isOpen),
+								onToggle: onToggleType,
+								trigger: h.span
+									.class('ml-2.5 flex select-none items-center gap-0.5 text-sm text-secondary')
+									.children(
+										typesLabel(intl, open ? draft : types),
+										DropdownIcon(h).class('size-4 transition-transform', open && 'rotate-180'),
+									),
+							}),
 						),
-						IconButton(h, {
+					),
+					Tooltip(h, {
+						key: `clear:${projectId}`,
+						text: intl.formatMessage(messages.clear),
+						trigger: IconButton(h, {
 							label: intl.formatMessage(messages.clear),
 							type: 'quiet',
 							size: 'sm',
 						})
 							.class('ml-auto')
-							.on('click', onRemove(current.projectId))
+							.on('click', onRemove(projectId))
 							.children(XIcon(h).attr('aria-hidden', 'true')),
-					),
+					}),
+				)
+		}),
 	)
 }

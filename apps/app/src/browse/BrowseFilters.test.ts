@@ -4,9 +4,11 @@ import {
 	clausesOf,
 	DEPENDS_ON,
 	formatDependencyOption,
+	inForce,
 	linkedDependency,
 	LINKED,
 	parseDependencyOption,
+	providedBy,
 	serverClausesOf,
 	settle,
 } from './BrowseFilters.ts'
@@ -21,6 +23,7 @@ it('picked options become Modrinth v3 clauses: alternatives within a section, al
 			{ type: 'category:categories', option: 'food' },
 			{ type: 'environment', option: 'client' },
 			{ type: 'license', option: 'open_source' },
+			{ type: 'license', option: 'sources-jar' },
 		]),
 	).toEqual([
 		'game_versions IN [`1.21.1`, `1.21`]',
@@ -29,6 +32,7 @@ it('picked options become Modrinth v3 clauses: alternatives within a section, al
 		'categories = `food`',
 		'environment IN [`client_only`, `client_only_server_optional`, `client_or_server_prefers_both`, `client_or_server`]',
 		'open_source = true',
+		'file_types = `sources-jar`',
 	])
 })
 
@@ -39,11 +43,15 @@ it('server filters name their own fields, and Online means the last ping answere
 			{ type: 'server_content_type', option: 'modpack' },
 			{ type: 'server_category_minecraft_server_features', option: 'bosses' },
 			{ type: 'server_category_minecraft_server_features', option: 'pokemon' },
+			{ type: 'server_region', option: 'us', negative: true },
+			{ type: 'advanced', option: 'archived', negative: true },
 		]),
 	).toEqual([
 		'minecraft_java_server.ping.data EXISTS',
 		'minecraft_java_server.content.kind = `modpack`',
 		'categories IN [`bosses`, `pokemon`]',
+		'minecraft_server.region NOT IN [`us`]',
+		'disclosure_types NOT IN [`archived`]',
 	])
 })
 
@@ -105,4 +113,35 @@ it("a link's dep value picks a project the way the old App read it", () => {
 		option: 'required,optional:abc',
 	})
 	expect(linkedDependency('abc!=')).toEqual({ type: DEPENDS_ON, option: 'abc:', negative: true })
+})
+
+it('picking additional files as a whole stands for each kind the project type has', () => {
+	expect(clausesOf([{ type: 'license', option: 'additional_files' }], 'datapack')).toEqual([
+		'file_types IN [`required-resource-pack`, `optional-resource-pack`, `signature`]',
+	])
+})
+
+it('an instance fixes what fits it: the version for all but shaders, and what its server needs', () => {
+	const fabric = { gameVersion: '1.21.1', loader: 'fabric' }
+	const version = { type: 'game_version', option: '1.21.1' }
+	const loader = { type: 'loader', option: 'fabric' }
+	expect(providedBy('mod', fabric)).toEqual([version, loader])
+	expect(providedBy('mod', { ...fabric, playsServer: true })).toEqual([
+		version,
+		loader,
+		{ type: 'environment', option: 'client' },
+	])
+	expect(providedBy('resourcepack', fabric)).toEqual([version])
+	expect(providedBy('shader', fabric)).toEqual([])
+	expect(providedBy('shader', { gameVersion: '1.21.1', loader: 'vanilla' })).toEqual([
+		{ type: 'loader', option: 'vanilla' },
+	])
+	expect(providedBy('mod', undefined)).toEqual([])
+})
+
+it('a locked section searches by the instance, and an unlocked one by its picks', () => {
+	const provided = providedBy('mod', { gameVersion: '1.21.1', loader: 'fabric' })
+	const picks = [{ type: 'loader', option: 'forge' }]
+	expect(inForce(picks, provided, [])).toEqual(provided)
+	expect(inForce(picks, provided, ['loader'])).toEqual([provided[0], ...picks])
 })

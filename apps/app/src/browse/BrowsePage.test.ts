@@ -1,5 +1,6 @@
 import type { Project, SearchHit } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
+import { AnimateHeight, AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -12,11 +13,14 @@ import {
 	ModpackAlreadyInstalledModal,
 	ModpackAlreadyInstalledModalEvents,
 } from '../content/components/ModpackAlreadyInstalledModal.ts'
-import { InstallModpack } from '../content/install.ts'
+import { InstallModpack, InstallProject } from '../content/install.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
-import { BrowsePage, providedBy } from './BrowsePage.ts'
+import { BrowsePage, conflictOf } from './BrowsePage.ts'
+import { ChooseVersionModal, ChooseVersionModalEvents } from './ChooseVersionModal.ts'
+import { instance } from '../playing/testInstance.ts'
+import { RevealOpened } from './BrowseSidebar.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
 
 const pack: SearchHit = {
@@ -39,19 +43,15 @@ const install = HtmlLocator.role('button', { name: 'Install' })
 const args = { projectId: 'pack', versionId: 'v1', title: 'Pack', iconUrl: null }
 const found = { instanceId: 'local:survival', name: 'Survival' }
 
-it.effect('a modpack this machine has asks before it becomes a second instance', () =>
-	Effect.map(HtmlScene.make(BrowsePage, { projectType: 'modpack' }), (scene) =>
+/** The page with its tags, instances and one result there. */
+const openPage = (props: { projectType: string; dependencies?: ReadonlyArray<string> }) =>
+	Effect.map(HtmlScene.make(BrowsePage, props), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
 			.expectMount(IntoSidebar())
 			.expectMount(FocusInputOnClick({}))
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
-			// The sidebar's game version search and project search, in sections that are shut.
-			.expectMount(
-				Locator.inside(Locator.className('my-1'), Locator.className('self-stretch')),
-				FocusInputOnClick({}),
-			)
 			.expectMount(
 				Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
 				FocusInputOnClick({}),
@@ -60,6 +60,15 @@ it.effect('a modpack this machine has asks before it becomes a second instance',
 			.loaded('pings', {})
 			.loaded('settings', clientSettings)
 			.loaded('results', { hits: [pack], hitsPerPage: 20, totalHits: 1 })
+			.expectMount(HtmlLocator.role('button', { name: 'Results per page: 20' }), AnimateWidth({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Sort: Relevance' }), AnimateWidth({}))
+			.expectMount(AnimateHeight({}))
+			.expectMount(RevealOpened({})),
+	)
+
+it.effect('a modpack this machine has asks before it becomes a second instance', () =>
+	Effect.map(openPage({ projectType: 'modpack' }), (scene) =>
+		scene
 			.click(install)
 			.expectExact(InstallModpack.make({ ...args, duplicate: false }))
 			.resolve(InstallModpack, { _tag: 'AlreadyInstalled', ...args, ...found })
@@ -87,78 +96,32 @@ const matches = {
 it.effect(
 	'the included content search opens on focus, lists matches, and a pick closes it and adds the project',
 	() =>
-		Effect.map(HtmlScene.make(BrowsePage, { projectType: 'modpack' }), (scene) =>
+		Effect.map(openPage({ projectType: 'modpack' }), (scene) =>
 			scene
-				.shared(I18n, englishIntl)
-				.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
-				.expectMount(IntoSidebar())
-				.expectMount(FocusInputOnClick({}))
-				.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
-				// The sidebar's game version search and project search, in sections that are shut.
-				.expectMount(
-					Locator.inside(Locator.className('my-1'), Locator.className('self-stretch')),
-					FocusInputOnClick({}),
-				)
-				.expectMount(
-					Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
-					FocusInputOnClick({}),
-				)
-				.loaded('instances', [])
-				.loaded('pings', {})
-				.loaded('settings', clientSettings)
-				.loaded('results', { hits: [pack], hitsPerPage: 20, totalHits: 1 })
 				.childEmit(Combobox, 'depends-search', { _tag: 'RequestedOpen', reason: 'input-press' })
 				// Open, the search runs: it waits for matches only now.
-				.loaded(
-					'dependsMatches',
-					{
-						query: '',
-						index: 'relevance',
-						offset: 0,
-						limit: 10,
-						filters: ['project_types IN [`mod`, `resourcepack`, `shader`, `datapack`, `plugin`]'],
-					},
-					matches,
-				)
+				.loaded('dependsMatches', matches)
 				.childEmit(Combobox, 'depends-search', {
 					_tag: 'Picked',
 					value: 'create',
 					reason: 'item-press',
 				})
 				// The pick closed the list, narrowed the results, and looked the project up.
-				.keepPending('dependents')
+				.loaded('dependents', { id: 'create' }, create)
 				.loaded('results', { hits: [pack], hitsPerPage: 20, totalHits: 1 })
-				.expect(Locator.text('Includes: create'))
+				.expect(HtmlLocator.role('button', { name: 'Remove Create' }))
 				.toExist()
 				.childEmit(Combobox, 'depends-search', { _tag: 'RequestedClose', reason: 'escape-key' }),
 		),
 )
 
 it.effect('closing the included content search without a pick leaves nothing added', () =>
-	Effect.map(HtmlScene.make(BrowsePage, { projectType: 'modpack' }), (scene) =>
+	Effect.map(openPage({ projectType: 'modpack' }), (scene) =>
 		scene
-			.shared(I18n, englishIntl)
-			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
-			.expectMount(IntoSidebar())
-			.expectMount(FocusInputOnClick({}))
-			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
-			// The sidebar's game version search and project search, in sections that are shut.
-			.expectMount(
-				Locator.inside(Locator.className('my-1'), Locator.className('self-stretch')),
-				FocusInputOnClick({}),
-			)
-			.expectMount(
-				Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
-				FocusInputOnClick({}),
-			)
-			.loaded('instances', [])
-			.loaded('pings', {})
-			.loaded('settings', clientSettings)
-			.loaded('results', { hits: [pack], hitsPerPage: 20, totalHits: 1 })
 			.childEmit(Combobox, 'depends-search', { _tag: 'RequestedOpen', reason: 'input-press' })
 			.keepPending('dependsMatches')
 			.childEmit(Combobox, 'depends-search', { _tag: 'RequestedClose', reason: 'escape-key' })
-			.expect(Locator.text('Includes: create'))
+			.expect(HtmlLocator.role('button', { name: 'Remove Create' }))
 			.toBeAbsent(),
 	),
 )
@@ -186,60 +149,107 @@ const create: Project = {
 	updated: DateTime.makeUnsafe(0),
 }
 
-it.effect('the dependency kinds apply when the menu closes', () =>
-	Effect.map(
-		HtmlScene.make(BrowsePage, { projectType: 'mod', dependencies: ['create'] }),
-		(scene) =>
-			scene
-				.shared(I18n, englishIntl)
-				.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
-				.expectMount(IntoSidebar())
-				.expectMount(FocusInputOnClick({}))
-				.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
-				// The sidebar's game version search and project search, in sections that are shut.
-				.expectMount(
-					Locator.inside(Locator.className('my-1'), Locator.className('self-stretch')),
-					FocusInputOnClick({}),
-				)
-				.expectMount(
-					Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
-					FocusInputOnClick({}),
-				)
-				.loaded('instances', [])
-				.loaded('pings', {})
-				.loaded('settings', clientSettings)
-				.loaded('results', { hits: [pack], hitsPerPage: 20, totalHits: 1 })
-				.loaded('dependents', { id: 'create' }, create)
-				.expect(Locator.text('Required'))
-				.toExist()
-				.childEmit(Popover, 'depends-types', {
-					_tag: 'RequestedOpen',
-					triggerId: null,
-					reason: 'trigger-press',
-				})
-				.click(HtmlLocator.role('option', { name: 'Optional' }))
-				.expect(Locator.text('Required or optional'))
-				.toExist()
-				.childEmit(Popover, 'depends-types', {
-					_tag: 'RequestedClose',
-					reason: 'outside-press',
-				})
-				.loaded('results', { hits: [], hitsPerPage: 20, totalHits: 0 })
-				.expect(Locator.text('Required or optional'))
-				.toExist(),
+it.effect('each project content depends on has its own kinds, applied when its menu closes', () =>
+	Effect.map(openPage({ projectType: 'mod', dependencies: ['create', 'sodium'] }), (scene) =>
+		scene
+			.loaded('dependents', { id: 'create' }, create)
+			.loaded('dependents', { id: 'sodium' }, { ...create, id: 'sodium', title: 'Sodium' })
+			.childEmit(Popover, 'depends-types:sodium', {
+				_tag: 'RequestedOpen',
+				triggerId: null,
+				reason: 'trigger-press',
+			})
+			.click(HtmlLocator.role('option', { name: 'Optional' }))
+			.childEmit(Popover, 'depends-types:sodium', {
+				_tag: 'RequestedClose',
+				reason: 'outside-press',
+			})
+			.loaded('results', { hits: [], hitsPerPage: 20, totalHits: 0 })
+			.expect(Locator.text('2 types'))
+			.toExist()
+			.expect(Locator.text('Required'))
+			.toExist(),
 	),
 )
 
-it('an instance fixes what fits it: no version for resource packs, the vanilla loader for its shaders', () => {
+it('filters unlocked to what an instance cannot run ask for a version of their own', () => {
 	const fabric = { gameVersion: '1.21.1', loader: 'fabric' }
-	expect(providedBy('mod', fabric)).toEqual([
-		{ id: 'game_version', option: '1.21.1' },
-		{ id: 'loader', option: 'fabric' },
-	])
-	expect(providedBy('datapack', fabric)).toEqual([{ id: 'game_version', option: '1.21.1' }])
-	expect(providedBy('resourcepack', fabric)).toEqual([])
-	expect(providedBy('shader', { gameVersion: '1.21.1', loader: 'vanilla' })).toEqual([
-		{ id: 'loader', option: 'vanilla' },
-	])
-	expect(providedBy('mod', undefined)).toEqual([])
+	const forge = [{ type: 'loader', option: 'forge' }]
+	expect(conflictOf('mod', fabric, forge, ['loader'])).toEqual({
+		gameVersions: ['1.21.1'],
+		loaders: ['forge'],
+	})
+	expect(conflictOf('mod', fabric, forge, [])).toBeUndefined()
+	expect(
+		conflictOf('mod', fabric, [...forge, { type: 'loader', option: 'fabric' }], ['loader']),
+	).toBeUndefined()
+	expect(conflictOf('shader', fabric, [{ type: 'game_version', option: '1.20.1' }], [])).toEqual({
+		gameVersions: ['1.20.1'],
+		loaders: [],
+	})
 })
+
+it.effect(
+	'with an instance open, a locked filter unlocks on its value and a chosen version goes in',
+	() => {
+		const at = { where: { _tag: 'Local' as const }, instanceId: 'survival' }
+		const mod = { ...pack, projectId: 'sodium', projectTypes: ['mod'], title: 'Sodium' }
+		const loaderSection = Locator.make('the Loader section', (root) =>
+			Locator.elements(root).filter(
+				(node) => node.tag === 'section' && Locator.textOf(node).startsWith('Loader'),
+			),
+		)
+		const fabric = { name: 'fabric', icon: '', supportedProjectTypes: ['mod'] }
+		return Effect.map(
+			HtmlScene.make(BrowsePage, { projectType: 'mod', instanceId: 'survival' }),
+			(scene) =>
+				scene
+					.shared(I18n, englishIntl)
+					.expectMount(
+						OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }),
+					)
+					.expectMount(IntoSidebar())
+					.expectMount(FocusInputOnClick({}))
+					.loaded('instance', instance('survival'))
+					.loaded('tags', { categories: [], loaders: [fabric], gameVersions: [] })
+					.expectMount(
+						Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
+						FocusInputOnClick({}),
+					)
+					.loaded('content', at, [])
+					.loaded('instances', [])
+					.loaded('pings', {})
+					.loaded('settings', clientSettings)
+					.loaded('results', { hits: [mod], hitsPerPage: 20, totalHits: 1 })
+					.expectMount(
+						HtmlLocator.role('button', { name: 'Results per page: 20' }),
+						AnimateWidth({}),
+					)
+					.expectMount(HtmlLocator.role('button', { name: 'Sort: Relevance' }), AnimateWidth({}))
+					.expectMount(AnimateHeight({}))
+					.expectMount(RevealOpened({}))
+					.click(Locator.inside(loaderSection, HtmlLocator.role('button', { name: 'Unlock' })))
+					.expectMount(
+						Locator.inside(loaderSection, Locator.className('overflow-y-clip')),
+						AnimateHeight({}),
+					)
+					.expect(Locator.text('Results may not run in survival'))
+					.toBeAbsent()
+					.click(HtmlLocator.role('button', { name: 'Choose version' }))
+					.childEmit(
+						ChooseVersionModal,
+						'choose-version',
+						ChooseVersionModalEvents.Chose({ versionId: 'v1', compatible: true }),
+					)
+					.expectExact(
+						InstallProject.make({
+							...at,
+							projectId: 'sodium',
+							versionId: 'v1',
+							projectType: 'mod',
+						}),
+					)
+					.resolve(InstallProject, { _tag: 'Installed', projectId: 'sodium' }),
+		)
+	},
+)

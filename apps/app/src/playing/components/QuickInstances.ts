@@ -190,7 +190,11 @@ const Model = Schema.Struct({
  */
 export const QuickInstancesNoDeps = Html.component({
 	name: 'QuickInstances',
-	props: Schema.Struct({ activeInstanceId: Schema.NullOr(Schema.String) }),
+	props: Schema.Struct({
+		activeInstanceId: Schema.NullOr(Schema.String),
+		/** The instance that content is being added to, lit as the page above. */
+		browsedInstanceId: Schema.optional(Schema.NullOr(Schema.String)),
+	}),
 	model: Model,
 	message: Message,
 	reads: { intl: I18n },
@@ -364,6 +368,7 @@ export const QuickInstancesNoDeps = Html.component({
 												label: instance.name,
 												href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
 												primary: h.props.activeInstanceId === instance.id,
+												subpage: h.props.browsedInstanceId === instance.id,
 											},
 											InstanceIcon(h, {
 												key: `icon:${instance.id}`,

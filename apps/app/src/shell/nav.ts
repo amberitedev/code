@@ -42,8 +42,8 @@ const SERVER_PAGES: ReadonlySet<Route['_tag']> = new Set([
 ])
 
 /**
- * What Browse or a project page installs to, which the rail lights as the page above it: an
- * instance's under Home, a server's under Servers. Null for plain browsing and other pages.
+ * What Browse or a project page installs to, which the rail lights as the page above it: the
+ * instance's own button, or Servers for a server. Null for plain browsing and other pages.
  */
 const browsingFor = (route: Route) => {
 	switch (route._tag) {
@@ -91,7 +91,6 @@ export const NavRail = <M, R>(
 					label: intl.formatMessage(messages.home),
 					href: AppRoute.Home.href(),
 					primary: route._tag === 'Home',
-					subpage: target === 'instance',
 				},
 				PlayIcon(h).class('ml-0.5'),
 			),
@@ -137,7 +136,11 @@ export const NavRail = <M, R>(
 			h.div.class('flex min-h-0 flex-1 flex-col gap-1').children(
 				QuickInstances(h, {
 					key: 'quick-instances',
-					props: { activeInstanceId: 'id' in route.params ? route.params.id : null },
+					props: {
+						activeInstanceId: 'id' in route.params ? route.params.id : null,
+						browsedInstanceId:
+							target === 'instance' && 'i' in route.search ? (route.search.i ?? null) : null,
+					},
 				}),
 				h.div.class('flex shrink-0 flex-col items-center').children(
 					NavButton(

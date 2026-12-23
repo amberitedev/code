@@ -268,6 +268,7 @@ const ShellView = Html.component({
 							filters: [...(route.search.f ?? []), ...(route.search.g ?? [])],
 							dependencies: route.search.dep ?? [],
 							hideInstalled: route.search.ai === 'true',
+							fromTarget: 'id' in model.shown.params && model.shown.params.id === route.search.i,
 						},
 					}),
 				Skins: () => SkinsPage(h, {}),
