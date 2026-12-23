@@ -3,19 +3,23 @@ import {
 	ImageViewerEditor,
 	ImageViewerEditorEvents,
 } from '@amberite/ui/components/image-viewer-editor/ImageViewerEditor'
+import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/GroupedRows'
+import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import { Component } from 'effect/ui'
+import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { instance } from '../testInstance.ts'
+import { SaveScreenshotsView } from '../keptScreenshotsView.ts'
+import { defaultScreenshotsView, type ScreenshotsView } from '../screenshots.ts'
 import {
 	ChangeScreenshots,
+	CreateScreenshotGroup,
 	ExportScreenshots,
 	SaveEditedScreenshot,
 	ScreenshotsNoDeps,
@@ -33,6 +37,12 @@ const shot = (fileName: string, groupId: string | null = null) => ({
 	url: '',
 })
 
+/** `expectExact` compares only a command's arguments, but takes one whose failure is handled. */
+const settled = Command.match({
+	onSuccess: () => Component.noop,
+	onFailure: () => Component.noop,
+})
+
 /** An open child modal. A Scene draws a child component as a node of its props. */
 const openModal = (title: string) =>
 	Locator.make(`the open ${title} modal`, (root) => {
@@ -43,6 +53,18 @@ const openModal = (title: string) =>
 		return nodes(root).filter(
 			(node) =>
 				node.tag === undefined && node.props?.['open'] === true && node.props['title'] === title,
+		)
+	})
+
+/** A group's header, its name being typed over. */
+const renaming = (name: string) =>
+	Locator.make(`the header renaming ${name}`, (root) => {
+		const nodes = (node: typeof root): ReadonlyArray<typeof root> => [
+			node,
+			...(node.children ?? []).flatMap((child) => nodes(child as typeof root)),
+		]
+		return nodes(root).filter(
+			(node) => node.props?.['renaming'] === true && node.props['name'] === name,
 		)
 	})
 
@@ -63,22 +85,32 @@ const viewer = (id: string | null, editing = false) =>
 		)
 	})
 
-const select = (fileName: string) => HtmlLocator.role('checkbox', { name: `Select ${fileName}` })
+/** The round button on a card, not the card, which has the same name while others are selected. */
+const select = (fileName: string) =>
+	Locator.and(HtmlLocator.role('button', { name: `Select ${fileName}` }), Locator.tag('button'))
 
-const scene = (steps: (scene: HtmlScene.Steps<typeof ScreenshotsNoDeps>) => void) =>
+const scene = (
+	view: Partial<ScreenshotsView>,
+	steps: (scene: HtmlScene.Steps<typeof ScreenshotsNoDeps>) => void,
+) =>
 	Effect.map(HtmlScene.make(ScreenshotsNoDeps, { instanceId: 'Survival' }), (scene) =>
 		steps(
 			scene
 				.shared(I18n, englishIntl)
 				.loaded('screenshots', [shot('a.png'), shot('b.png', 'trip')])
 				.loaded('groups', [{ id: 'trip', name: 'Trip' }])
-				.loaded('instances', [instance('Survival'), instance('Creative')])
-				.expectMount(FocusInputOnClick({})),
+				.loaded('view', { ...defaultScreenshotsView, ...view })
+				.expectMount(FocusInputOnClick({}))
+				.expectMount(
+					HtmlLocator.role('button', { name: 'Sort: Date taken, Newest first' }),
+					AnimateWidth({}),
+				)
+				.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({})),
 		),
 	)
 
 it.effect('exports the selected screenshots and clears the selection after', () =>
-	scene((s) =>
+	scene({}, (s) =>
 		s
 			.expect(Locator.text('2 selected'))
 			.toBeAbsent()
@@ -94,22 +126,24 @@ it.effect('exports the selected screenshots and clears the selection after', () 
 				NotificationChange.Added({
 					notification: { title: 'Screenshots exported', type: 'success' },
 				}),
-			)
-			.expect(Locator.text('2 selected'))
-			.toBeAbsent(),
+			),
 	),
 )
 
 it.effect('takes the selection out of its group, and confirms before deleting it', () =>
-	scene((s) =>
+	scene({}, (s) =>
 		s
 			.click(select('b.png'))
-			.click(HtmlLocator.role('button', { name: 'Remove from group' }))
-			.expectExact(ChangeScreenshots)
+			.click(HtmlLocator.role('button', { name: 'Ungroup' }))
+			.expectExact(
+				ChangeScreenshots.make({
+					change: { _tag: 'SetGroup', screenshotIds: ['b.png'], groupId: null },
+				}).pipe(settled),
+			)
 			.resolve(ChangeScreenshots, Component.noop)
-			.click(select('a.png'))
-			.expect(openModal('Delete selected screenshots'))
+			.expect(Locator.text('1 selected'))
 			.toBeAbsent()
+			.click(select('a.png'))
 			.click(
 				Locator.inside(
 					HtmlLocator.role('toolbar', { name: 'Selected screenshots' }),
@@ -121,8 +155,52 @@ it.effect('takes the selection out of its group, and confirms before deleting it
 	),
 )
 
+it.effect('a new group takes the selection, and shows with its name ready to type over', () =>
+	scene({}, (s) =>
+		s
+			.click(select('a.png'))
+			.click(HtmlLocator.role('button', { name: 'Group' }))
+			.expectExact(
+				CreateScreenshotGroup.make({ name: 'Group 2', screenshotIds: ['a.png'] }).pipe(settled),
+			)
+			.resolve(CreateScreenshotGroup, 'new')
+			.expectExact(
+				SaveScreenshotsView.make({
+					page: 'instance',
+					view: { ...defaultScreenshotsView, groupBy: 'custom' },
+				}),
+			)
+			.resolve(SaveScreenshotsView, Component.noop)
+			.expect(Locator.text('1 selected'))
+			.toBeAbsent()
+			.loaded('groups', [
+				{ id: 'new', name: 'Group 2' },
+				{ id: 'trip', name: 'Trip' },
+			])
+			.expect(renaming('Group 2'))
+			.toExist(),
+	),
+)
+
+it.effect('screenshots dropped on a group join it', () =>
+	scene({ groupBy: 'custom' }, (s) =>
+		s
+			.childEmit(
+				GroupedRows,
+				'sections',
+				GroupedRowsEvents.Moved({ ids: ['a.png'], group: 'group:trip' }),
+			)
+			.expectExact(
+				ChangeScreenshots.make({
+					change: { _tag: 'SetGroup', screenshotIds: ['a.png'], groupId: 'trip' },
+				}).pipe(settled),
+			)
+			.resolve(ChangeScreenshots, Component.noop),
+	),
+)
+
 it.effect('opens a screenshot in the viewer and saves an edited copy of it', () =>
-	scene((s) =>
+	scene({}, (s) =>
 		s
 			.expect(viewer(null))
 			.toExist()

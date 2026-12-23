@@ -57,6 +57,7 @@ export const GroupHeader = Html.component({
 		/** Starts renaming when it turns true, such as for a group just made. */
 		renaming: Schema.optional(Schema.Boolean),
 		maxNameLength: Schema.optional(Schema.Number),
+		/** Groups with no order of their own leave both out, which takes the move buttons away. */
 		canMoveUp: Schema.optional(Schema.Boolean),
 		canMoveDown: Schema.optional(Schema.Boolean),
 		disabled: Schema.optional(Schema.Boolean),
@@ -87,22 +88,25 @@ export const GroupHeader = Html.component({
 	view: (h, model) => {
 		const { name, count, collapsed, editable = false, disabled = false } = h.props
 		const { formatMessage } = h.reads.intl
-		const action = (label: string, icon: Icon, off: boolean) => {
+		const action = (label: string, icon: Icon, off: boolean, shown = true) => {
 			const button = IconButton(h, { label, type: 'quiet', size: 'sm', disabled: disabled || off })
 			return {
 				button: button.children(icon(h).attr('aria-hidden', 'true')),
-				draw: (trigger: typeof button) => Tooltip(h, { key: label, text: label, trigger }),
+				draw: (trigger: typeof button) => shown && Tooltip(h, { key: label, text: label, trigger }),
 			}
 		}
+		const movable = h.props.canMoveUp !== undefined || h.props.canMoveDown !== undefined
 		const up = action(
 			formatMessage(groupingMessages.moveGroupUp),
 			ArrowUpIcon,
 			h.props.canMoveUp !== true,
+			movable,
 		)
 		const down = action(
 			formatMessage(groupingMessages.moveGroupDown),
 			ArrowDownIcon,
 			h.props.canMoveDown !== true,
+			movable,
 		)
 		const rename = action(formatMessage(messages.rename), EditIcon, false)
 		const remove = action(formatMessage(groupingMessages.deleteGroup), TrashIcon, false)

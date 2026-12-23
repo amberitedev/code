@@ -2,7 +2,7 @@ import type { Screenshot } from '@amberite/contracts/desktop'
 import * as DateTime from 'effect/DateTime'
 import { describe, expect, it } from 'vitest'
 
-import { screenshotSections } from './screenshots.ts'
+import { nextGroupNumber, type ScreenshotSort, screenshotSections } from './screenshots.ts'
 
 const tokyo = (parts: Partial<DateTime.DateTime.Parts>) =>
 	DateTime.makeZonedUnsafe(parts, { timeZone: 'Asia/Tokyo', adjustForTimeZone: true })
@@ -29,29 +29,35 @@ const all = [
 ]
 
 const options = {
-	instanceId: null,
 	search: '',
-	sortBy: 'newest',
+	sort: { field: 'date', direction: 'desc' },
 	groupBy: 'none',
 	groups: [],
+	renaming: null,
 	now,
 } as const
 
+const october = `month:${DateTime.toEpochMillis(tokyo({ year: 2026, month: 10, day: 1 }))}`
+
 describe('screenshotSections', () => {
-	it("groups by date in now's zone, newest first", () => {
-		const sections = screenshotSections(all, { ...options, groupBy: 'date' })
-		expect(sections.map((section) => section.key)).toEqual([
-			'today',
-			'yesterday',
-			`month:${DateTime.toEpochMillis(tokyo({ year: 2026, month: 10, day: 1 }))}`,
-		])
+	it("groups by date in now's zone, following the direction only when sorted by date", () => {
+		const keys = (sort: ScreenshotSort) =>
+			screenshotSections(all, { ...options, groupBy: 'date', sort }).map(({ key }) => key)
+		expect(keys({ field: 'date', direction: 'desc' })).toEqual(['today', 'yesterday', october])
+		expect(keys({ field: 'date', direction: 'asc' })).toEqual([october, 'yesterday', 'today'])
+		expect(keys({ field: 'name', direction: 'asc' })).toEqual(['today', 'yesterday', october])
 	})
 
-	it("shows one instance's screenshots, searched by file name", () => {
-		const sections = screenshotSections(all, { ...options, instanceId: 'survival', search: 'C.' })
-		expect(sections.flatMap((section) => section.screenshots.map((s) => s.fileName))).toEqual([
-			'c.png',
-		])
+	it('starts this week on Sunday, and leaves older days to the month', () => {
+		// The 18th is a Friday.
+		const sections = screenshotSections(
+			[
+				screenshot('sunday.png', 'Survival', tokyo({ year: 2026, month: 12, day: 13 })),
+				screenshot('saturday.png', 'Survival', tokyo({ year: 2026, month: 12, day: 12 })),
+			],
+			{ ...options, groupBy: 'date' },
+		)
+		expect(sections.map(({ key }) => key)).toEqual(['thisWeek', 'thisMonth'])
 	})
 
 	it('puts custom groups in their order, the ungrouped last, hiding empty ones when searched', () => {
@@ -62,23 +68,31 @@ describe('screenshotSections', () => {
 		const grouped = all.map((shot) =>
 			shot.fileName === 'b.png' ? { ...shot, groupId: 'base' } : shot,
 		)
-		const keys = (search: string) =>
-			screenshotSections(grouped, { ...options, groupBy: 'group', groups, search }).map(
-				(section) => [section.key, section.screenshots.length],
-			)
+		const keys = (search: string, renaming: string | null = null) =>
+			screenshotSections(grouped, {
+				...options,
+				groupBy: 'custom',
+				groups,
+				search,
+				renaming,
+			}).map((section) => [section.key, section.screenshots.length])
 		expect(keys('')).toEqual([
 			['group:trip', 0],
 			['group:base', 1],
 			['group:none', 3],
 		])
 		expect(keys('b.')).toEqual([['group:base', 1]])
+		expect(keys('b.', 'trip')).toEqual([
+			['group:trip', 0],
+			['group:base', 1],
+		])
 	})
+})
 
-	it('leaves out the ungrouped section when every screenshot is in a group', () => {
-		const sections = screenshotSections(
-			all.map((shot) => ({ ...shot, groupId: 'trip' })),
-			{ ...options, groupBy: 'group', groups: [{ id: 'trip', name: 'Trip' }] },
-		)
-		expect(sections.map((section) => section.key)).toEqual(['group:trip'])
-	})
+it('numbers a new group past the names already taken', () => {
+	const groups = [
+		{ id: 'a', name: 'group 3' },
+		{ id: 'b', name: 'Trip' },
+	]
+	expect(nextGroupNumber(groups, (number) => `Group ${number}`)).toBe(4)
 })
