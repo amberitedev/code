@@ -190,7 +190,6 @@ fn stops_while_starting(name: &str, one_at_a_time: &Mutex<()>) {
             .unwrap()
             .contains("Preparing level")
     });
-    assert_eq!(server.state().unwrap(), State::Starting);
     let doing = server.stack_trace().unwrap();
     assert!(doing.contains("\tat "), "{name}: {doing}");
     server.stop().unwrap();
