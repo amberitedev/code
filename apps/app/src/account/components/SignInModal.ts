@@ -1,5 +1,5 @@
 import { WatchMinecraftAccounts } from '@amberite/client-runtime/queries/desktop'
-import { MinecraftSignInFailed, SignInFailed } from '@amberite/contracts/accounts'
+import { MinecraftSignIn, MinecraftSignInFailed, SignInFailed } from '@amberite/contracts/accounts'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
@@ -46,7 +46,7 @@ const messages = defineMessages({
 
 const Message = UiSchema.TaggedEnum({
 	Picked: { minecraftId: Schema.NullOr(Schema.String) },
-	SignedIn: { minecraftId: Schema.String, created: Schema.Boolean },
+	SignedIn: MinecraftSignIn.fields,
 	Canceled: {},
 	Failed: { failure: Schema.Union([SignInFailed, MinecraftSignInFailed]) },
 	HidFailure: {},
@@ -57,7 +57,10 @@ const Message = UiSchema.TaggedEnum({
 export const SignInModalEvents = UiSchema.TaggedEnum({
 	/** Closed without signing in. The parent sets `open` false. */
 	Hide: {},
-	/** The user signed in. The parent sets `open` false and goes on with what needed the account. */
+	/**
+	 * The user signed in, maybe in Microsoft's window after closing this one. The parent sets `open`
+	 * false and goes on with what needed the account.
+	 */
 	SignedIn: {},
 })
 
@@ -90,12 +93,9 @@ export const SignInModalNoDeps = Html.component({
 					}),
 				),
 			),
-		SignedIn: ($, { minecraftId, created }) => {
-			const asked = created ? $.send(AccountWindows, AskedAlsoYours({ minecraftId })) : $
-			// Closed meanwhile, so nothing waits on it.
-			return $.model.waiting === null
-				? asked
-				: asked.evolve({ waiting: () => null }).emit(SignInModalEvents.SignedIn())
+		SignedIn: ($, { minecraftId, askAboutOthers }) => {
+			const ended = $.evolve({ waiting: () => null }).emit(SignInModalEvents.SignedIn())
+			return askAboutOthers ? ended.send(AccountWindows, AskedAlsoYours({ minecraftId })) : ended
 		},
 		Canceled: ($) => $.evolve({ waiting: () => null }),
 		Failed: ($, { failure }) => {

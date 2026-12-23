@@ -2,12 +2,15 @@
 // commands on the checkout's socket (protocol.ts). What it needs from the machine, such as
 // building and spawning a program, comes from `Launcher`, so tests run it on fakes.
 
+import * as NodePath from 'node:path'
+
 import { NodeSocketServer } from '@effect/platform-node'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as Data from 'effect/Data'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as FiberMap from 'effect/FiberMap'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -54,10 +57,11 @@ type Core = Status['cores'][number]
 export class Launcher extends Context.Service<
 	Launcher,
 	{
-		/** Builds the App and Core for this checkout's Rust before anything starts. False when it failed. */
-		readonly prepare: Effect.Effect<boolean>
-		/** The Rust program `spec` runs, built first when its inputs changed. None when it did not build. */
-		readonly build: (spec: ProcessSpec) => Effect.Effect<Option.Option<string>>
+		/**
+		 * The folder with the App and Core for this checkout's current Rust, built first when there is
+		 * none. None when they did not build. `label` is who asked, for the log.
+		 */
+		readonly build: (label: string) => Effect.Effect<Option.Option<string>>
 		/** Runs a program until the scope closes, which stops it and everything it started. */
 		readonly spawn: (
 			spec: ProcessSpec,
@@ -96,6 +100,14 @@ export class Launcher extends Context.Service<
 		readonly save: (status: Status, stopped: boolean) => Effect.Effect<void>
 	}
 >()('amberite/dev/Launcher') {}
+
+/** What a stack's programs share when they start together. */
+interface Start {
+	/** The Rust programs, looked up once: asking takes a while, and each would get the same answer. */
+	readonly built: ReturnType<Launcher['Service']['build']>
+	/** Awaited after the build and before the first run. */
+	readonly gate: Effect.Effect<void>
+}
 
 export interface RunnerOptions {
 	/** `app` leaves the Cores stopped, `core` the Apps and the frontend. */
@@ -205,23 +217,23 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 	/** One run of a program, to its exit code. None when it did not build. */
 	const attempt = Effect.fn('DevRunner.attempt')(function* (
 		spec: ProcessSpec,
-		gate: Effect.Effect<void> | undefined,
+		start: Start | undefined,
 	) {
 		const label = spec.label
 		yield* setProgram(label, 'starting')
 		let program: string | undefined
 		if (spec.program) {
 			yield* update((status) => ({ ...status, buildFailed: undefined }))
-			const built = yield* launcher.build(spec)
+			const built = yield* start?.built ?? launcher.build(label)
 			if (Option.isNone(built)) {
 				yield* update((status) => ({ ...status, buildFailed: label }))
 				yield* setProgram(label, 'failed')
 				yield* Effect.logError(`${label} did not build. Use rs ${label} after fixing it.`)
 				return Option.none()
 			}
-			program = built.value
+			program = NodePath.join(built.value, spec.program)
 		}
-		if (gate) yield* gate
+		if (start) yield* start.gate
 		if (label.startsWith('app:')) {
 			// The App loads its page once, so the frontend has to be serving before it starts.
 			const frontend = specs.get('app-frontend')
@@ -254,16 +266,15 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 	})
 
 	/**
-	 * Runs a program and starts it again when it exits on its own. `gate`, when given, is awaited
-	 * after the build and before the first run. One program that cannot start never takes the
-	 * others down.
+	 * Runs a program and starts it again when it exits on its own. `start` is for its first run
+	 * alone. One program that cannot start never takes the others down.
 	 */
 	const supervise = Effect.fn('DevRunner.supervise')(
-		function* (spec: ProcessSpec, gate?: Effect.Effect<void>) {
+		function* (spec: ProcessSpec, start?: Start) {
 			const label = spec.label
 			let exits: ReadonlyArray<number> = []
 			for (let first = true; ; first = false) {
-				const code = yield* attempt(spec, first ? gate : undefined)
+				const code = yield* attempt(spec, first ? start : undefined)
 				if (Option.isNone(code)) return
 				// A person closing an App's window asked for it to stop.
 				if (label.startsWith('app:') && code.value === 0) {
@@ -296,8 +307,8 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 		),
 	)
 
-	const startProgram = (spec: ProcessSpec, gate?: Effect.Effect<void>): Effect.Effect<void> =>
-		FiberMap.run(fibers, spec.label, supervise(spec, gate)).pipe(Effect.asVoid)
+	const startProgram = (spec: ProcessSpec, start?: Start): Effect.Effect<void> =>
+		FiberMap.run(fibers, spec.label, supervise(spec, start)).pipe(Effect.asVoid)
 
 	/** Stops a program on purpose: it stays down until `rs`. Returns once it has exited. */
 	const stopProgram = Effect.fn('DevRunner.stopProgram')(function* (label: string) {
@@ -346,11 +357,12 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 
 	/**
 	 * Starts the Apps and Cores `shape` names, replacing the ones that ran before. With `leave`,
-	 * what the mode leaves out stays stopped.
+	 * what the mode leaves out stays stopped. `prebuilt` is the programs' folder, when just built.
 	 */
 	const startStack = Effect.fn('DevRunner.startStack')(function* (
 		shape: StackShape,
 		leave = false,
+		prebuilt?: Option.Option<string>,
 	) {
 		yield* halt
 		for (const label of [...specs.keys()].filter(isStackLabel)) {
@@ -385,8 +397,13 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 		// the backend has to answer before either runs; their build goes on meanwhile.
 		const gate = backend
 			? whenStatus((status) => status.programs.backend === 'running').pipe(Effect.asVoid)
-			: undefined
-		for (const spec of starting) yield* startProgram(spec, gate)
+			: Effect.void
+		// In a fiber of its own, so stopping one program never takes the build from the others.
+		const built =
+			prebuilt || !starting.some((spec) => spec.program)
+				? Effect.succeed(prebuilt ?? Option.none())
+				: Fiber.join(yield* launcher.build('stack').pipe(Effect.forkDetach))
+		for (const spec of starting) yield* startProgram(spec, { built, gate })
 	})
 
 	/** Reads the stack file a fixture just wrote and starts it. */
@@ -580,11 +597,12 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 			}
 		}
 		// A fixture waits nine minutes for a program, which a cold build outlasts, so build first.
-		if (!(yield* launcher.prepare)) {
+		const built = yield* launcher.build('build')
+		if (Option.isNone(built)) {
 			return yield* fail('The App and Core did not build. Fix the error above and start dev again.')
 		}
 		if (started) {
-			yield* commands.withPermit(startStack(started, true))
+			yield* commands.withPermit(startStack(started, true, built))
 			yield* update((status) => ({ ...status, starting: false }))
 			const status = yield* whenStatus(
 				(status) =>

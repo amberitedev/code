@@ -72,9 +72,7 @@ export function programsBuild(paths: Checkout, env: NodeJS.ProcessEnv): ProgramB
 				JSON.parse(NodeFS.readFileSync(NodePath.join(appDir, 'tauri-local.conf.json'), 'utf8')),
 			),
 		},
-		inputs: [
-			...new Set([...programInputs(paths, 'amberite-app'), ...programInputs(paths, 'copal')]),
-		],
+		inputs: programInputs(paths, ['amberite-app', 'copal']),
 		programs: [programFile('amberite-app'), programFile('copal')],
 		...workspaceBuildDirs(paths),
 	}
@@ -98,40 +96,43 @@ function engineBuildEnv(paths: Checkout, env: NodeJS.ProcessEnv): Record<string,
 	)
 }
 
-/** What the App's or Core's build reads. Its tests count the same files toward its own crate. */
+/** What building these crates reads, the App's and Core's among them, and with `tests` their tests. */
 function programInputs(
 	paths: Checkout,
-	packageName: 'copal' | 'amberite-app',
+	packageNames: ReadonlyArray<string>,
+	options?: { readonly tests: boolean },
 ): ReadonlyArray<string> {
-	const inputs = workspaceInputs(paths, packageName)
+	const inputs = workspaceInputs(paths, packageNames, options)
 	// The App's version comes from the frontend.
-	return packageName === 'amberite-app' ? [...inputs, 'apps/app/package.json'] : inputs
+	return packageNames.includes('amberite-app') ? [...inputs, 'apps/app/package.json'] : inputs
 }
 
 /**
- * What a program in the root Cargo workspace (the App and Core) may read: the workspace settings
- * and the folders of `packageName` and every local crate it builds with. Crates it does not use,
- * such as labrinth, change without rebuilding it. When unsure whether a build reads something,
- * list it: a stale program is the worst outcome. Its tests also build its development-only crates.
+ * What programs in the root Cargo workspace (the App and Core) may read: the workspace settings
+ * and the folders of `packageNames` and every local crate they build with. Crates they do not use,
+ * such as labrinth, change without rebuilding them. When unsure whether a build reads something,
+ * list it: a stale program is the worst outcome. Tests also build development-only crates.
  */
 function workspaceInputs(
 	paths: Checkout,
-	packageName: string,
+	packageNames: ReadonlyArray<string>,
 	options?: { readonly tests: boolean },
 ): ReadonlyArray<string> {
 	const settings = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo']
 	const crates = localCrates(paths.worktree)
-	const root = [...crates.values()].find((crate) => crate.name === packageName)
+	const roots = [...crates.values()].filter((crate) => packageNames.includes(crate.name))
 	// The manifests do not read. Cargo prints why when it builds; until then, assume anything.
-	if (!root) return [...settings, 'apps', 'packages']
+	if (roots.length < packageNames.length) return [...settings, 'apps', 'packages']
 	const folders = new Set<string>()
 	const visit = (folder: string) => {
 		if (folders.has(folder)) return
 		folders.add(folder)
 		for (const dependency of crates.get(folder)?.dependencies ?? []) visit(dependency)
 	}
-	visit(root.folder)
-	if (options?.tests) for (const dependency of root.devDependencies) visit(dependency)
+	for (const root of roots) {
+		visit(root.folder)
+		if (options?.tests) for (const dependency of root.devDependencies) visit(dependency)
+	}
 	const checkout = NodeFS.realpathSync.native(paths.worktree)
 	const nested = submodules(paths.worktree)
 	// A crate inside a submodule (rsfx) counts its whole submodule, which `inputContents` hashes.
@@ -273,6 +274,45 @@ export function ensureProgram(
 	return built
 }
 
+/**
+ * Puts the programs for this checkout's current inputs in the cache when CI built them, so a later
+ * start finds them. It never compiles. False when there are none.
+ */
+export async function fetchPrograms(paths: Checkout, env: NodeJS.ProcessEnv): Promise<boolean> {
+	const build = programsBuild(paths, env)
+	const key = programKey(paths.worktree, build)
+	if (programsReady(build, key)) return true
+	const started = performance.now()
+	if (!(await downloadPrograms(paths.worktree, build, key, new Set(), () => false))) return false
+	recordDownload(paths.primary, paths.worktree, build, key, performance.now() - started)
+	return true
+}
+
+/** Whether the cache has every program of this build. */
+function programsReady(build: Pick<ProgramBuild, 'cacheDir' | 'programs'>, key: string): boolean {
+	return build.programs.every((program) =>
+		NodeFS.existsSync(NodePath.join(build.cacheDir, key, program)),
+	)
+}
+
+function recordDownload(
+	primary: string,
+	worktree: string,
+	build: Pick<ProgramBuild, 'programs'>,
+	key: string,
+	ms: number,
+): void {
+	const download = Math.round(ms)
+	recordTiming(primary, {
+		kind: 'build',
+		worktree,
+		program: build.programs.join(' '),
+		key,
+		result: 'ok',
+		ms: { download, total: download },
+	})
+}
+
 async function buildProgram(
 	worktree: string,
 	spec: RunSpec,
@@ -283,8 +323,7 @@ async function buildProgram(
 ): Promise<string | undefined> {
 	const cache = build.cacheDir
 	const cached = (key: string) => NodePath.join(cache, key)
-	const complete = (key: string) =>
-		build.programs.every((program) => NodeFS.existsSync(NodePath.join(cached(key), program)))
+	const complete = (key: string) => programsReady(build, key)
 	let key = initialKey
 	// The shared program folder is <primary>/target/dev-bin.
 	const primary = NodePath.resolve(cache, '..', '..')
@@ -293,15 +332,7 @@ async function buildProgram(
 		log('info', `${spec.label} using ${cached(key)}`)
 	} else if (await downloadPrograms(worktree, build, key, builds, stopped)) {
 		log('info', `${spec.label} downloaded ${cached(key)}, built by CI`)
-		const download = Math.round(performance.now() - asked)
-		recordTiming(primary, {
-			kind: 'build',
-			worktree,
-			program: build.programs.join(' '),
-			key,
-			result: 'ok',
-			ms: { download, total: download },
-		})
+		recordDownload(primary, worktree, build, key, performance.now() - asked)
 	} else {
 		const started = performance.now()
 		// Looking for a download that was not there, before compiling.
@@ -341,13 +372,6 @@ async function buildProgram(
 	} catch {
 		// Pruned by another checkout this instant: starting fails, and the next start builds it again.
 	}
-	// Every new checkout starts from `main`'s programs, however many edits were built since.
-	const kept = new Set([key])
-	try {
-		kept.add(programKey(worktree, build, `origin/${PROGRAMS_BRANCH}`))
-	} catch {
-		// No `main` fetched here, or not the submodule commit it names.
-	}
 	// Other checkouts prune this folder too.
 	const keys = NodeFS.readdirSync(cache)
 		.flatMap((entry) => {
@@ -358,6 +382,14 @@ async function buildProgram(
 			}
 		})
 		.sort((left, right) => right.at - left.at)
+	if (keys.length <= CACHED_PROGRAMS) return cached(key)
+	// Every new checkout starts from `main`'s programs, however many edits were built since.
+	const kept = new Set([key])
+	try {
+		kept.add(programKey(worktree, build, `origin/${PROGRAMS_BRANCH}`))
+	} catch {
+		// No `main` fetched here, or not the submodule commit it names.
+	}
 	for (const { entry } of keys.slice(CACHED_PROGRAMS).filter(({ entry }) => !kept.has(entry))) {
 		try {
 			NodeFS.rmSync(NodePath.join(cache, entry), { recursive: true })
@@ -423,11 +455,6 @@ async function downloadPrograms(
 		})
 	const api = (path: string, timeout = 30_000, stdout?: number) =>
 		run('gh', ['api', `repos/{owner}/{repo}/actions/${path}`], timeout, stdout)
-	const complete = () =>
-		build.programs.every((program) =>
-			NodeFS.existsSync(NodePath.join(build.cacheDir, key, program)),
-		)
-
 	// Fetched beside the cache and renamed into it, so a half-fetched folder is never taken for
 	// programs, and no other checkout meets it while it tidies the cache.
 	const staging = `${build.cacheDir}-fetch`
@@ -443,6 +470,26 @@ async function downloadPrograms(
 				// Still held, or another checkout is removing it: a later fetch tries again.
 			}
 		}
+		// This checkout's setup, or another checkout, may be fetching the same programs right now.
+		const fetching = () =>
+			NodeFS.existsSync(staging) &&
+			NodeFS.readdirSync(staging).some((entry) => {
+				const [theirs, pid, archive] = entry.split('.')
+				return (
+					!archive && theirs === key && Number(pid) !== process.pid && processIsRunning(Number(pid))
+				)
+			})
+		// Not for longer than a download may take: Windows can give a killed runner's PID to another.
+		const giveUp = Date.now() + 6 * 60_000
+		if (!programsReady(build, key) && fetching())
+			log('info', 'waiting for the App and Core another process is downloading')
+		while (!programsReady(build, key) && fetching() && Date.now() < giveUp) {
+			if (stopped()) return false
+			await new Promise((resolve) => setTimeout(resolve, 250))
+		}
+		if (programsReady(build, key)) return true
+		// Says so to the others, until it is renamed into the cache or removed below.
+		NodeFS.mkdirSync(partial, { recursive: true })
 		const listed = await api(`artifacts?name=${programsArtifact(key)}&per_page=100`)
 		if (listed === undefined) return false
 		const { artifacts } = JSON.parse(listed) as {
@@ -486,7 +533,6 @@ async function downloadPrograms(
 			}
 		}
 		if (trusted === undefined) return false
-		NodeFS.mkdirSync(partial, { recursive: true })
 		const file = NodeFS.openSync(archive, 'w')
 		let fetched: string | undefined
 		try {
@@ -507,7 +553,7 @@ async function downloadPrograms(
 		return true
 	} catch {
 		// Not answered as expected, or another checkout put the programs there first.
-		return complete()
+		return programsReady(build, key)
 	} finally {
 		// Windows may still hold what was just written, and a failed tidy must not fail the build.
 		for (const left of [archive, partial]) {
@@ -600,13 +646,6 @@ export function testBuild(
 			...(targets.includes('--lib') ? ['--lib'] : []),
 			...targets.filter((target) => target !== '--lib'),
 		],
-		inputs: [
-			...new Set([
-				...crates.flatMap((crate) => workspaceInputs(paths, crate, { tests: true })),
-				...crates.flatMap((crate) =>
-					crate === 'copal' || crate === 'amberite-app' ? programInputs(paths, crate) : [],
-				),
-			]),
-		],
+		inputs: programInputs(paths, crates, { tests: true }),
 	}
 }

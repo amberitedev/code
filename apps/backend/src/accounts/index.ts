@@ -14,21 +14,16 @@ import {
 	type SessionRow,
 } from '../common/auth'
 import { digest } from '../common/crypto'
-import { all, Bindings, first, run } from '../common/services'
+import { all, first, run } from '../common/services'
 import { nowIso } from '../common/time'
 import type { Handlers } from '../served'
-import { minecraftHandlers } from './minecraft'
+import { minecraftHandlers, revalidateSessions } from './minecraft'
 
 const invalid = (message: string) => new InvalidInput({ message })
 
 /** `value` as `schema` takes it, or `InvalidInput` with the first check's message. */
 export const valid = <T>(schema: Schema.Codec<T>, value: unknown) =>
 	Effect.mapError(Schema.decodeUnknownEffect(schema)(value), (error) => invalid(error.message))
-
-const revalidateSessions = (userId: string) =>
-	Effect.flatMap(Bindings, (env) =>
-		Effect.promise(() => env.FRIENDS.getByName(userId).revalidateSessions()),
-	)
 
 /** The account the caller, an admin, acts on, which may be staff only when `staff`. */
 const adminTarget = Effect.fn('accounts.adminTarget')(function* (id: string, staff = false) {

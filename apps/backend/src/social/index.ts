@@ -8,6 +8,7 @@ import {
 	Forbidden,
 	type FriendsServerMessage,
 	InvalidInput,
+	MAX_MINECRAFT_ACCOUNTS,
 	NotFound,
 	SearchUser,
 	type UserFriend,
@@ -246,7 +247,10 @@ const changeNotifications = Effect.fn('social.changeNotifications')(function* (
 		: run`DELETE FROM notifications WHERE user_id = ${user.id} AND id IN (SELECT value FROM json_each(${list}))`
 })
 
-/** Up to 20 accounts with a linked Minecraft account whose name starts with `prefix`. */
+/**
+ * Up to 20 accounts with a linked Minecraft account whose name starts with `prefix`. It reads no
+ * more names than 20 people can have, however many match.
+ */
 const usersNamed = SqlSchema.findAll({
 	Request: Schema.String,
 	Result: SearchUser,
@@ -254,7 +258,7 @@ const usersNamed = SqlSchema.findAll({
 		Effect.flatMap(
 			D1Client,
 			(sql) =>
-				sql`SELECT u.id, MIN(a.name) AS username, u.display_name AS displayName, u.avatar_url AS avatarUrl FROM minecraft_accounts a JOIN users u ON u.id = a.user_id WHERE a.name LIKE ${prefix.replace(/[\\%_]/g, '\\$&') + '%'} ESCAPE '\\' GROUP BY u.id ORDER BY MIN(a.name) LIMIT 20`,
+				sql`SELECT u.id, MIN(a.name) AS username, u.display_name AS displayName, u.avatar_url AS avatarUrl FROM (SELECT user_id, name FROM minecraft_accounts WHERE name LIKE ${prefix.replace(/[\\%_]/g, '\\$&') + '%'} ESCAPE '\\' ORDER BY name LIMIT ${20 * MAX_MINECRAFT_ACCOUNTS}) a JOIN users u ON u.id = a.user_id GROUP BY u.id ORDER BY MIN(a.name) LIMIT 20`,
 		),
 })
 

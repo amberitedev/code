@@ -13,6 +13,7 @@ pub mod insight;
 pub mod launch;
 pub mod memory;
 pub mod platform;
+pub mod players;
 pub mod process;
 pub mod properties;
 pub mod restarts;
@@ -186,6 +187,8 @@ pub struct Servers {
     usage: Mutex<usage::Usage>,
     /// What servers do by themselves, for the activity log.
     recorder: Recorder,
+    /// Held while a whitelist or ban list changes. See `players`.
+    lists: tokio::sync::Mutex<()>,
 }
 
 /// A change in which servers run.
@@ -252,6 +255,7 @@ impl Servers {
             changed: notify::channel(()).0,
             usage: Mutex::default(),
             recorder,
+            lists: tokio::sync::Mutex::default(),
         });
         servers.remove_orphans().await?;
         servers.scan().await?;
@@ -1028,6 +1032,8 @@ impl Servers {
             crate::daemon::folders::create_server_folder(
                 &self.paths.server(&id),
             )?;
+            // Bots find an open server within hours, so only the invited get in by default.
+            players::set_whitelist(&self.paths.server(&id), true)?;
             server_rows::create(&self.db, &id, |port| {
                 server_rows::port_free(port, self.local_only)
             })

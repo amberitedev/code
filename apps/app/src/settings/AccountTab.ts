@@ -160,7 +160,7 @@ class RetryLinked extends Command.Service<RetryLinked>()('settings/RetryLinked',
 }
 
 /** Deletes the Amberite account, then forgets it on this computer, which signs out. */
-export class DeleteAccount extends Command.Service<DeleteAccount>()('settings/DeleteAccount', {
+class DeleteAccount extends Command.Service<DeleteAccount>()('settings/DeleteAccount', {
 	args: { userId: Schema.String },
 	success: Message,
 }) {
@@ -228,7 +228,7 @@ export const AccountTabNoDeps = Html.component({
 			$.evolve({ failure: null }).run(
 				SignInToMinecraft.make().pipe(
 					Command.match({
-						onSuccess: (id) => Message.Added({ id }),
+						onSuccess: (signedIn) => Message.Added({ id: signedIn?.minecraftId ?? null }),
 						onFailure: (failure) => Message.FailedSignIn({ failure }),
 					}),
 				),
@@ -260,6 +260,7 @@ export const AccountTabNoDeps = Html.component({
 		const t = h.reads.intl.formatMessage
 		const { linked, launcher } = h.queries
 		const mine = AsyncResult.isSuccess(linked) ? linked.value : []
+		const main = mine.find((account) => account.main)
 		const others =
 			AsyncResult.isSuccess(launcher) && AsyncResult.isSuccess(linked)
 				? launcher.value.filter(({ id }) => !mine.some((account) => account.id === id))
@@ -348,23 +349,21 @@ export const AccountTabNoDeps = Html.component({
 					.children(PlusIcon(h), t(messages.linkAnother)),
 			),
 			h.hr.class('m-0 h-px w-full border-none bg-divider').attr('aria-hidden', 'true'),
-			h.section
-				.class('flex flex-col gap-2.5')
-				.children(
-					heading(t(messages.deleteTitle)),
-					h.p.class('m-0 text-secondary').children(t(messages.deleteDescription)),
-					Button(h, { type: 'colored', color: 'red', disabled: busy })
-						.class('self-start')
-						.on('click', Message.ClickedDelete())
-						.children(TrashIcon(h), t(messages.deleteTitle)),
-				),
+			h.section.class('flex flex-col gap-2.5').children(
+				heading(t(messages.deleteTitle)),
+				h.p.class('m-0 text-secondary').children(t(messages.deleteDescription)),
+				Button(h, { type: 'colored', color: 'red', disabled: busy || main === undefined })
+					.class('self-start')
+					.on('click', Message.ClickedDelete())
+					.children(TrashIcon(h), t(messages.deleteTitle)),
+			),
 			ConfirmModal(h, {
 				props: {
 					open: model.deleting,
 					title: t(messages.deleteConfirm),
 					description: t(messages.deleteDescription),
 					hasToType: true,
-					confirmationText: mine.find(({ main }) => main)?.name ?? '',
+					confirmationText: main?.name ?? '',
 					proceedLabel: t(messages.deleteTitle),
 				},
 				onEmit: {

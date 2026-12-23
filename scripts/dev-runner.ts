@@ -22,19 +22,19 @@ import * as Stream from 'effect/Stream'
 import {
 	checkCrates,
 	clippyCrates,
-	engineEnvFile,
 	ensureProgram,
-	type ProgramBuild,
+	processIsRunning,
 	programFile,
 	programKey,
 	programsArtifact,
 	programsBuild,
+	readSharedEnv,
 	recordTiming,
 	testCrates,
 } from '@amberite/prewarm'
 import { handoffFile } from '@rsfx/platform-tauri/vite'
 
-import { writeLocalWranglerConfig } from './wrangler-config.ts'
+import { SCHEMA_STAMP, schemaStamp, writeLocalWranglerConfig } from './wrangler-config.ts'
 import {
 	type ConnectedRunner,
 	connectRunner,
@@ -127,8 +127,8 @@ type RunnerInput = {
 }
 export type ProcessSpec = {
 	readonly args: ReadonlyArray<string>
-	/** Set when the process is a Rust program: the build and its file. Otherwise the arguments go to `vp`. */
-	readonly program?: { readonly build: ProgramBuild; readonly file: string }
+	/** The file of a Rust program, from the App and Core's build. Without one the arguments go to `vp`. */
+	readonly program?: string
 	readonly cwd: string
 	readonly env: NodeJS.ProcessEnv
 	readonly label: string
@@ -346,7 +346,7 @@ async function main(): Promise<void> {
 /** `dev`: runs the stack in this process until it ends. See runner.ts. */
 async function dev(paths: WorktreePaths, input: RunnerInput): Promise<void> {
 	const live = await Effect.runPromise(Effect.option(withRunner(paths.data, current)))
-	const pid = Option.getOrUndefined(live)?.pid ?? readRunner(paths)?.pid
+	const pid = Option.getOrUndefined(live)?.pid ?? (await readRunner(paths))?.pid
 	if (pid) {
 		throw new DevRunnerError(
 			`Already running as PID ${pid}. Apply a fixture to it with vp run fixture <name>, or stop it with vp run down.`,
@@ -485,25 +485,16 @@ function launcherLayer(setup: {
 			/** Runs another runner command beside this one, its output in this log. Not waited for. */
 			const alongside = (args: ReadonlyArray<string>) => void runSelf(paths, args, children)
 			return Launcher.of({
-				prepare: Effect.promise(() =>
-					ensureProgram(
-						paths.worktree,
-						{ env, label: 'build' },
-						programsBuild(paths, env),
-						builds,
-						() => stopping,
-					),
-				).pipe(Effect.map(Boolean)),
-				build: (spec) =>
-					Effect.promise(async () => {
-						const program = spec.program
-						const built =
-							program &&
-							(await ensureProgram(paths.worktree, spec, program.build, builds, () => stopping))
-						return built && program
-							? Option.some(NodePath.join(built, program.file))
-							: Option.none()
-					}),
+				build: (label) =>
+					Effect.promise(() =>
+						ensureProgram(
+							paths.worktree,
+							{ env, label },
+							programsBuild(paths, env),
+							builds,
+							() => stopping,
+						),
+					).pipe(Effect.map(Option.fromUndefinedOr)),
 				spawn: (spec, program) =>
 					Effect.acquireRelease(
 						Effect.sync(() => spawnProcess(paths.worktree, spec, program)),
@@ -653,9 +644,11 @@ function launcherLayer(setup: {
 						return true
 					}),
 				save: (status, stopped) =>
-					Effect.sync(() =>
-						writeRuntimeFile(paths, stopped ? stoppedRuntime(status) : { ...status, started }),
-					),
+					stopped
+						? Effect.sync(() => writeRuntimeFile(paths, stoppedRuntime(status)))
+						: Effect.promise(() => started).pipe(
+								Effect.map((started) => writeRuntimeFile(paths, { ...status, started })),
+							),
 			})
 		}),
 	)
@@ -932,19 +925,6 @@ export function resolveWorktreePaths(): WorktreePaths {
 	}
 }
 
-/** Settings from the env files, overridden by the environment. */
-function readSharedEnv(paths: WorktreePaths): NodeJS.ProcessEnv {
-	return {
-		...readEnv(NodePath.join(paths.worktree, 'packages', 'engine', engineEnvFile())),
-		...readEnv(NodePath.join(paths.primary, '.env.local')),
-		...readEnv(NodePath.join(paths.primary, 'apps', 'core', '.env.local')),
-		...readEnv(NodePath.join(paths.worktree, '.env.local')),
-		// Cores read server profiles from this checkout, so a change to them needs no push.
-		AMBERITE_SERVER_META_URL: NodePath.join(paths.worktree, 'meta') + NodePath.sep,
-		...process.env,
-	}
-}
-
 /**
  * `build`: compiles the App and Core for this checkout's current Rust without starting anything, so
  * a later `dev` finds them ready. `dev` runs it before it starts the Cores and Apps. `--artifact`
@@ -954,22 +934,14 @@ async function buildPrograms(paths: WorktreePaths, args: ReadonlyArray<string>):
 	if (args.some((arg) => arg !== '--artifact')) {
 		throw new DevRunnerError('build takes only `--artifact`.')
 	}
-	const ports = portsForOffset(0)
-	const specs = createStackSpecs({
-		branch: currentBranch(paths.worktree),
-		corePorts: [ports.core],
-		env: createRuntimeEnvironment({ baseEnv: readSharedEnv(paths), ports }),
-		hidden: () => true,
-		paths,
-		ports,
-		shape: { apps: [{ name: 'alice' }], cores: 1, id: 'build' },
-	})
-	const spec = specs.find((candidate) => candidate.program)!
+	const env = createRuntimeEnvironment({ baseEnv: readSharedEnv(paths), ports: portsForOffset(0) })
+	const build = programsBuild(paths, env)
 	if (args.includes('--artifact')) {
-		console.log(programsArtifact(programKey(paths.worktree, spec.program!.build)))
+		console.log(programsArtifact(programKey(paths.worktree, build)))
 		return
 	}
-	if (!(await ensureProgram(paths.worktree, spec, spec.program!.build, new Set(), () => false))) {
+	const spec = { env, label: 'build' }
+	if (!(await ensureProgram(paths.worktree, spec, build, new Set(), () => false))) {
 		process.exitCode = 1
 	}
 }
@@ -1033,15 +1005,10 @@ export function createStackSpecs(input: {
 	readonly ports: DevPorts
 	readonly shape: StackShape
 }): ReadonlyArray<ProcessSpec> {
-	let programs: ProgramBuild | undefined
-	const program = (name: 'copal' | 'amberite-app') => ({
-		build: (programs ??= programsBuild(input.paths, input.env)),
-		file: programFile(name),
-	})
 	const coreDir = NodePath.join(input.paths.worktree, 'apps', 'core')
 	const cores = input.corePorts.slice(0, input.shape.cores).map((port, index) => ({
 		args: ['run'],
-		program: program('copal'),
+		program: programFile('copal'),
 		cwd: coreDir,
 		env: {
 			...input.env,
@@ -1073,7 +1040,7 @@ export function createStackSpecs(input: {
 				const config = { ...appDevConfig, hideWindow: input.hidden(label) }
 				return ['--amberite-dev-config', JSON.stringify(config)]
 			},
-			program: program('amberite-app'),
+			program: programFile('amberite-app'),
 			cwd: NodePath.join(input.paths.worktree, 'apps', 'desktop'),
 			env: {
 				...input.env,
@@ -1259,11 +1226,6 @@ function git(args: ReadonlyArray<string>, cwd: string, input?: string): string {
 	return result.stdout.trim()
 }
 
-function readEnv(path: string): NodeJS.ProcessEnv {
-	if (!NodeFS.existsSync(path)) return {}
-	return NodeUtil.parseEnv(NodeFS.readFileSync(path, 'utf8'))
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -1285,16 +1247,8 @@ function migrateLocalBackend(paths: WorktreePaths, env: NodeJS.ProcessEnv): void
 	// Asking wrangler takes about 4 seconds even with nothing to apply. The stamp sits in the
 	// storage folder, so it goes wherever that folder's data goes.
 	const backend = NodePath.join(paths.worktree, 'apps', 'backend')
-	const migrations = NodePath.join(backend, 'migrations')
-	const stampPath = NodePath.join(paths.data, 'backend', 'v3', 'migrations.stamp')
-	const stamp = NodeCrypto.createHash('sha256')
-	for (const file of NodeFS.readdirSync(migrations).sort()) {
-		stamp
-			.update(file)
-			.update('\0')
-			.update(NodeFS.readFileSync(NodePath.join(migrations, file)))
-	}
-	const applied = stamp.digest('hex')
+	const stampPath = NodePath.join(paths.data, 'backend', 'v3', SCHEMA_STAMP)
+	const applied = schemaStamp(backend)
 	if (NodeFS.existsSync(stampPath) && NodeFS.readFileSync(stampPath, 'utf8') === applied) return
 	const result = NodeChildProcess.spawnSync(
 		process.execPath,
@@ -1387,38 +1341,37 @@ function readLiveRuntime(paths: WorktreePaths): RuntimeFile | undefined {
  * outright leaves its PID behind, and Windows hands PIDs out again, to other runners too. The
  * check is slow, so ask it once.
  */
-function readRunner(paths: WorktreePaths): RuntimeFile | undefined {
+async function readRunner(paths: WorktreePaths): Promise<RuntimeFile | undefined> {
 	const runtime = readLiveRuntime(paths)
-	return runtime?.pid && runtime.started && processStarted(runtime.pid) === runtime.started
+	return runtime?.pid && runtime.started && (await processStarted(runtime.pid)) === runtime.started
 		? runtime
 		: undefined
 }
 
-function processIsRunning(pid: number): boolean {
-	try {
-		process.kill(pid, 0)
-		return true
-	} catch (error) {
-		// Running, as another user or elevated.
-		return isRecord(error) && error.code === 'EPERM'
-	}
-}
-
-/** When the process with `pid` was created, as the OS reports it, or `undefined` when none runs. */
-function processStarted(pid: number): string | undefined {
-	const result =
+/**
+ * When the process with `pid` was created, as the OS reports it, or `undefined` when none runs.
+ * Not synchronous: PowerShell can take seconds to start.
+ */
+function processStarted(pid: number): Promise<string | undefined> {
+	const [command, args] =
 		process.platform === 'win32'
-			? NodeChildProcess.spawnSync(
+			? ([
 					'powershell.exe',
 					[
 						'-NoProfile',
 						'-Command',
 						`(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CreationDate.ToFileTimeUtc()`,
 					],
-					{ encoding: 'utf8', windowsHide: true },
-				)
-			: NodeChildProcess.spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
-	return (result.status === 0 && result.stdout.trim()) || undefined
+				] as const)
+			: (['ps', ['-o', 'lstart=', '-p', String(pid)]] as const)
+	return new Promise((resolve) =>
+		NodeChildProcess.execFile(
+			command,
+			args,
+			{ encoding: 'utf8', windowsHide: true },
+			(error, stdout) => resolve((!error && stdout.trim()) || undefined),
+		),
+	)
 }
 
 /** Whether a program answers: its port is open, or an App's rsfx dev server is. */
@@ -1538,10 +1491,14 @@ function printStatus(paths: WorktreePaths, status: Status): boolean {
 }
 
 /** `status --wait`: waits until the stack that is starting is ready, or says why it is not. */
-const waitUntilReady = (data: string) =>
-	withRunner(data, current).pipe(
-		// A `dev` started a moment ago has not opened its socket yet.
-		Effect.retry({ schedule: Schedule.spaced('500 millis'), times: 60 }),
+const waitUntilReady = (data: string) => {
+	let tries = 0
+	return withRunner(data, current).pipe(
+		// A `dev` started a moment ago has not opened its socket yet, or waits for setup first.
+		Effect.retry({
+			schedule: Schedule.spaced('500 millis'),
+			while: () => setupIsRunning(data) || tries++ < 60,
+		}),
 		Effect.andThen(
 			withRunner(
 				data,
@@ -1556,6 +1513,23 @@ const waitUntilReady = (data: string) =>
 			),
 		),
 	)
+}
+
+/** Whether setup-worktree.ts is installing in the checkout with this data folder. */
+function setupIsRunning(data: string): boolean {
+	try {
+		const setup: unknown = JSON.parse(
+			NodeFS.readFileSync(NodePath.join(data, 'setup.json'), 'utf8'),
+		)
+		if (!isRecord(setup) || setup.status !== 'running' || typeof setup.pid !== 'number')
+			return false
+		// As long as setup-worktree.ts itself believes a PID.
+		const recent = Date.now() - Date.parse(String(setup.startedAt)) < 30 * 60_000
+		return recent && processIsRunning(setup.pid)
+	} catch {
+		return false
+	}
+}
 
 /**
  * The running stack, or one started for this command that stops once `release` disconnects from
@@ -1776,7 +1750,7 @@ async function down(paths: WorktreePaths): Promise<void> {
 	}
 	// A runner that does not answer: one stuck, or killed with its PID now another process's.
 	const runtime = readLiveRuntime(paths)
-	if (!runtime?.pid || !readRunner(paths)) {
+	if (!runtime?.pid || !(await readRunner(paths))) {
 		if (runtime) writeRuntimeFile(paths, stoppedRuntime(runtime))
 		runnerLog('info', 'not running')
 		return

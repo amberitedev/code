@@ -15,6 +15,7 @@ pub mod insight;
 pub mod logs;
 pub mod pairing;
 mod performance;
+mod players;
 mod properties;
 mod servers;
 mod sessions;
@@ -391,6 +392,7 @@ pub fn rpcs(state: &Arc<CoreState>) -> Result<RpcServer> {
     let builder = follow::register(builder, &core);
     let builder = startup::register(builder, &core);
     let builder = properties::register(builder, &core);
+    let builder = players::register(builder, &core);
     let builder = performance::register(builder, &core);
     let builder = console::register(builder, &core);
     backups::register(builder, &core)

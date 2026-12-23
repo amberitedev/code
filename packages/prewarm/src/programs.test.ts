@@ -5,7 +5,7 @@ import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { importedPackages } from './crates.ts'
-import { ensureProgram, programKey, testBuild } from './programs.ts'
+import { ensureProgram, programKey, programsBuild, testBuild } from './programs.ts'
 
 describe('test builds', () => {
 	const paths = { primary: process.cwd(), worktree: process.cwd() }
@@ -23,6 +23,26 @@ describe('test builds', () => {
 			args.flatMap((arg, index) => (args[index - 1] === '--features' ? [arg] : []))
 		const { cargoArgs } = testBuild(paths, {}, ['engine', 'copal'])
 		expect(features(cargoArgs)).toEqual([])
+	})
+})
+
+describe('the build of the App and Core', () => {
+	const paths = { primary: process.cwd(), worktree: process.cwd() }
+
+	it('reads every crate they compile, and the settings the engine compiles in', () => {
+		const { env, inputs } = programsBuild(paths, { MODRINTH_API_URL: 'https://api.example/v2/' })
+		expect(inputs).toEqual(
+			expect.arrayContaining([
+				'apps/desktop',
+				'apps/core',
+				'apps/app/package.json',
+				'Cargo.lock',
+				'packages/engine',
+				// Core compiles this crate from outside its own folder.
+				'packages/minecraft-meta-manifest',
+			]),
+		)
+		expect(env).toMatchObject({ MODRINTH_API_URL: 'https://api.example/v2/' })
 	})
 })
 

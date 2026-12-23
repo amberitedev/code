@@ -211,16 +211,17 @@ const newSession = Effect.fn('common.auth.newSession')(function* (
 	return { row, token }
 })
 
-/** A new session for `userId`, and the statement that saves it. */
+/** A new session for `userId`, signed in with `minecraftId`, and the statement that saves it. */
 export const newSessionFor = Effect.fn('common.auth.newSessionFor')(function* (
 	headers: Headers.Headers,
 	userId: string,
+	minecraftId: string | null,
 ) {
 	const { row, token } = yield* newSession(headers, userId)
 	const sql = yield* D1Client
 	return {
 		session: { ...sessionDetails(row), session: token } satisfies AuthSession,
-		insert: sql`INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip) VALUES (${row.id},${row.token_hash},${row.user_id},${row.created},${row.last_login},${row.expires},${row.refresh_expires},${row.user_agent},${row.ip})`,
+		insert: sql`INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip,minecraft_id) VALUES (${row.id},${row.token_hash},${row.user_id},${row.created},${row.last_login},${row.expires},${row.refresh_expires},${row.user_agent},${row.ip},${minecraftId})`,
 	}
 })
 

@@ -34,6 +34,7 @@ use super::{
 };
 use crate::{
     network::{connect::Connect, forward::Network, public_ip},
+    servers::Servers,
     storage::Storage,
 };
 
@@ -56,6 +57,8 @@ pub struct Sync {
     pub bind: IpAddr,
     pub access: Arc<CoreAccess>,
     pub storage: Arc<Storage>,
+    /// Their whitelists follow who the backend says may play.
+    pub servers: Arc<Servers>,
     /// Told the join IP whenever the addresses are looked up.
     pub network: Arc<Network>,
     /// Where introduced devices connect.
@@ -170,11 +173,12 @@ pub async fn run(sync: Arc<Sync>) {
             continue;
         };
         // The link runs beside owed calls and retries on its own, so a call the backend keeps
-        // failing does not keep the owner's devices from being introduced. Either one ending
+        // failing does not keep the owner's devices from being introduced. Any one ending
         // means the backend removed this Core.
         tokio::select! {
             () = sync.serve(&key, &addresses) => {}
             () = link::hold(&sync, &key) => {}
+            () = sync.follow_players(&key) => {}
         }
         sync.unpair().await;
     }
@@ -228,6 +232,31 @@ impl Sync {
         };
         // Ends only once the backend says this Core was removed.
         let _ = rsfx::repeat(session, Schedule::forever()).await;
+    }
+
+    /// Ask who may play whenever that may have changed, and have the whitelists follow, until the
+    /// backend says this Core was removed.
+    async fn follow_players(&self, key: &str) {
+        loop {
+            self.access.players.notified().await;
+            let ask = || async {
+                self.call(key, backend_rpcs::ListPlayerAccounts).await
+            };
+            let answer = rsfx::retry(
+                ask,
+                Options::new().schedule(backoff()).r#while(|failure| {
+                    matches!(failure, Failure::Lost(Lost::Unreachable(_)))
+                }),
+            )
+            .await;
+            match answer {
+                Ok(accounts) => self.servers.share_players(accounts).await,
+                Err(Failure::Lost(Lost::Removed)) => return,
+                Err(failure) => {
+                    warn!(?failure, "could not ask who may play");
+                }
+            }
+        }
     }
 
     /// The backend key, which the engine is given too.
@@ -579,6 +608,11 @@ mod tests {
         .unwrap();
         let keys = crate::access::keys::load(db.clone(), None).await.unwrap();
         let dir = tempfile::tempdir().unwrap();
+        let servers = Servers::open_for_test(
+            crate::daemon::paths::Paths::new(dir.path()),
+            db.clone(),
+        )
+        .await;
         let access = Arc::new(CoreAccess::new(db.clone(), keys));
         let network = Arc::new(Network::off(db.clone()));
         Sync {
@@ -591,6 +625,7 @@ mod tests {
                 .unwrap(),
             ),
             network,
+            servers,
             storage: Arc::new(Storage::new(
                 db.clone(),
                 crate::daemon::paths::Paths::new(dir.path()),

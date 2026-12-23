@@ -14,7 +14,7 @@ import type { Headers } from 'effect/http'
 
 import { accountLocked, newSessionFor } from '../common/auth'
 import { randomId } from '../common/crypto'
-import { all, first } from '../common/services'
+import { all, Bindings, first } from '../common/services'
 import { nowIso } from '../common/time'
 import { accountsChanged } from '../cores/link'
 import type { Handlers } from '../served'
@@ -32,6 +32,12 @@ export const newUser = Effect.fn('accounts.minecraft.newUser')(function* (
 		sql`INSERT INTO minecraft_accounts (id,user_id,name,named) VALUES (${proven.id},${id},${proven.name},${proven.named})`,
 	]
 })
+
+/** Drops the live connections of sessions that ended. */
+export const revalidateSessions = (userId: string) =>
+	Effect.flatMap(Bindings, (env) =>
+		Effect.promise(() => env.FRIENDS.getByName(userId).revalidateSessions()),
+	)
 
 /** Copies the main account's name to `username`. Runs after anything that writes a name. */
 const copyUsername = (userId: string) =>
@@ -51,7 +57,7 @@ const signIn = Effect.fn('accounts.minecraft.signIn')(function* (
 	}>`SELECT user_id AS userId, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = a.user_id) AS locked FROM minecraft_accounts a WHERE id = ${proven.id}`
 	if (linked?.locked) return yield* accountLocked()
 	const userId = linked?.userId ?? (yield* randomId())
-	const { session, insert } = yield* newSessionFor(headers, userId)
+	const { session, insert } = yield* newSessionFor(headers, userId, proven.id)
 	const sql = yield* D1Client
 	yield* sql.batch([
 		// An expired session may still be refreshable, so it stays until its refresh expires.
@@ -116,9 +122,19 @@ export const minecraftHandlers = {
 	}),
 	UnlinkMinecraftAccount: Effect.fn('accounts.UnlinkMinecraftAccount')(function* ({ id }) {
 		const user = yield* CurrentAccount
-		const unlinked =
-			yield* first`DELETE FROM minecraft_accounts WHERE id = ${id} AND user_id = ${user.id} AND id != (SELECT main_minecraft FROM users WHERE id = ${user.id}) RETURNING 1`
-		if (unlinked) return yield* accountsChanged(user.id)
+		const sql = yield* D1Client
+		// Whoever signed in with it loses their session, except the one unlinking it.
+		const [, unlinked] = yield* Effect.orDie(
+			sql.batch([
+				sql`UPDATE sessions SET minecraft_id = ${user.main_minecraft} WHERE id = ${user.session_id} AND minecraft_id = ${id}`,
+				sql`DELETE FROM minecraft_accounts WHERE id = ${id} AND user_id = ${user.id} AND id != (SELECT main_minecraft FROM users WHERE id = ${user.id}) RETURNING 1`,
+			]),
+		)
+		if (unlinked.length) {
+			yield* revalidateSessions(user.id)
+			yield* accountsChanged(user.id)
+			return
+		}
 		const isMain =
 			yield* first`SELECT 1 FROM users WHERE id = ${user.id} AND main_minecraft = ${id}`
 		return yield* isMain ? Conflict.of('mainMinecraftAccount') : NotFound.of('minecraftAccount')

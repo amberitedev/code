@@ -18,7 +18,7 @@
 			"ignoreDependencies": ["@amberite/app"],
 		},
 		"apps/backend": {
-			// `accounts.mjs` is run by hand against a running backend; `alchemy deploy` runs `alchemy.run.ts`.
+			// `alchemy deploy` runs `alchemy.run.ts`.
 			"entry": ["tests/*.{mjs,d.mts}", "alchemy.run.ts"],
 		},
 		"packages/assets": {
