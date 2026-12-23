@@ -7,11 +7,12 @@ import { Query } from 'effect/ui'
 
 import { Cores } from '../core.ts'
 import { Engine } from '../engine.ts'
-import { engineAt, Where } from '../instances.ts'
+import { engineAt, feedKeys, Where } from '../instances.ts'
 
 /** The installs at `where` that have not finished, whole, again after each change. */
 export class Workflows extends Query.StreamService<Workflows>()('workflows/Workflows', {
 	args: { where: Where },
+	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Schema.Array(WorkflowRun),
 	error: Schema.Union([SessionEnded, Forbidden, RpcClientError.RpcClientError]),
 }) {
