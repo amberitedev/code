@@ -76,86 +76,91 @@ export const BrowseHeader = Html.component({
 		addingServer: Schema.Boolean,
 		/** It was opened from that page, so it glides in from its header. */
 		glides: Schema.Boolean,
+		backLabel: Schema.optional(Schema.String),
+		class: Schema.optional(Schema.String),
 	}),
 	model: Schema.Struct({ stuck: Schema.Boolean }),
 	message: Message,
 	events: BrowseHeaderEvents,
 	reads: { intl: I18n },
 	queries: { settings: { query: WatchClientSettings, args: () => ({}) } },
-}).make({
-	init: () => ({ stuck: false }),
-	update: {
-		Stuck: ($, { stuck }) => $.evolve({ stuck }),
-		ClickedBack: ($) => $.emit(BrowseHeaderEvents.Back()),
-	},
-	view: (h, { stuck }) => {
-		const intl = h.reads.intl
-		const { instance, server, addingServer, glides } = h.props
-		const showPlayTime =
-			AsyncResult.isSuccess(h.queries.settings) && h.queries.settings.value.showPlayTime
-		const back = intl.formatMessage(commonMessages.backButton)
-		const header = PageHeader(h, {
-			title: instance.name,
-			divider: false,
-			bottomPadding: false,
-			rowClass: 'md:items-center',
-			leading: [
-				h.div
-					.key('back')
-					.class('relative size-12 shrink-0')
-					.attr('data-glide', 'back')
-					.children(
-						Tooltip(h, {
-							key: 'back',
-							text: back,
-							trigger: IconButton(h, { label: back, size: 'xl' })
-								.on('click', Message.ClickedBack())
-								.children(LeftArrowIcon(h).attr('aria-hidden', 'true')),
-						}),
-					),
-				!server &&
-					InstanceIcon(h, {
-						key: 'icon',
-						props: {
-							instanceId: instance.id,
-							name: instance.name,
-							iconPath: instance.iconPath,
-							size: '64px',
-						},
-					}),
-			],
-			badges: server ? [] : [instanceBadge(h, intl, instance)],
-			metadata: [
-				PageHeaderMetadata(h).children(
-					loaderItem(h, intl, instance),
-					!server && playedItems(h, intl, instance, { showPlayTime }),
-					PageHeaderMetadataItem(h, {
-						key: 'heading',
-						children: [
-							intl.formatMessage(
-								addingServer ? messages.addingServer : commonMessages.installingContentLabel,
-							),
-						],
-					}).attr('data-glide', 'heading'),
-				),
-			],
-		})
-		return h.div
-			.class(
-				'sticky top-0 z-20 -mx-6 -mt-6 mb-2 rounded-tl-[--radius-xl] border-0 border-solid border-surface-5 bg-surface-1 px-6 pt-6',
-				stuck && 'border-t',
-			)
-			.onMount(
-				StickyObserverMount({ label: 'BrowseHeader' }).pipe(
-					Mount.map((stuck) => Message.Stuck({ stuck })),
-				),
-			)
-			.children(
-				glides ? h.div.key('glide').onMount(GlideIn({})).children(header) : header,
-				h.div.class(
-					'mt-4 h-px bg-surface-4 transition-[margin] duration-200 ease-out motion-reduce:transition-none',
-					stuck && '-mx-6',
-				),
-			)
-	},
 })
+	.make({
+		init: () => ({ stuck: false }),
+		update: {
+			Stuck: ($, { stuck }) => $.evolve({ stuck }),
+			ClickedBack: ($) => $.emit(BrowseHeaderEvents.Back()),
+		},
+		view: (h, { stuck }) => {
+			const intl = h.reads.intl
+			const { instance, server, addingServer, glides } = h.props
+			const showPlayTime =
+				AsyncResult.isSuccess(h.queries.settings) && h.queries.settings.value.showPlayTime
+			const back = h.props.backLabel ?? intl.formatMessage(commonMessages.backButton)
+			const header = PageHeader(h, {
+				title: instance.name,
+				divider: false,
+				bottomPadding: false,
+				rowClass: 'md:items-center',
+				leading: [
+					h.div
+						.key('back')
+						.class('relative size-12 shrink-0')
+						.attr('data-glide', 'back')
+						.children(
+							Tooltip(h, {
+								key: 'back',
+								text: back,
+								trigger: IconButton(h, { label: back, size: 'xl' })
+									.on('click', Message.ClickedBack())
+									.children(LeftArrowIcon(h).attr('aria-hidden', 'true')),
+							}),
+						),
+					!server &&
+						InstanceIcon(h, {
+							key: 'icon',
+							props: {
+								instanceId: instance.id,
+								name: instance.name,
+								iconPath: instance.iconPath,
+								size: '64px',
+							},
+						}),
+				],
+				badges: server ? [] : [instanceBadge(h, intl, instance)],
+				metadata: [
+					PageHeaderMetadata(h).children(
+						loaderItem(h, intl, instance),
+						!server && playedItems(h, intl, instance, { showPlayTime }),
+						PageHeaderMetadataItem(h, {
+							key: 'heading',
+							children: [
+								intl.formatMessage(
+									addingServer ? messages.addingServer : commonMessages.installingContentLabel,
+								),
+							],
+						}).attr('data-glide', 'heading'),
+					),
+				],
+			})
+			return h.div
+				.class(
+					'sticky top-0 z-20 -mx-6 -mt-6 rounded-tl-[--radius-xl] border-0 border-solid border-surface-5 bg-surface-1 px-6 pt-6',
+					stuck && 'border-t',
+					h.props.class,
+				)
+				.onMount(
+					StickyObserverMount({ label: 'BrowseHeader' }).pipe(
+						Mount.map((stuck) => Message.Stuck({ stuck })),
+					),
+				)
+				.children(
+					glides ? h.div.key('glide').onMount(GlideIn({})).children(header) : header,
+					h.div.class(
+						'mt-4 h-px bg-surface-4 transition-[margin] duration-200 ease-out motion-reduce:transition-none',
+						stuck && '-mx-6',
+					),
+				)
+		},
+	})
+	.pipe(Component.provide(WatchClientSettings.layer))

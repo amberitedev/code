@@ -1114,6 +1114,7 @@ export const BrowsePage = Html.component({
 								server: coreId !== undefined,
 								addingServer: projectType === 'server',
 								glides: model.glides,
+								class: 'mb-2',
 							},
 							onEmit: { Back: () => Message.ClickedBack() },
 						}),
@@ -1194,6 +1195,8 @@ export const BrowsePage = Html.component({
 									Admonition(h, {
 										type: 'info',
 										header: intl.formatMessage(messages.linkOverrides),
+										inlineActions: true,
+										centerContent: true,
 										actions: [
 											Button(h, { type: 'colored', color: 'blue' })
 												.on('click', Message.AppliedSaved())

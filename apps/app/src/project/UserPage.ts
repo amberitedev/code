@@ -23,6 +23,7 @@ import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/met
 import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
 import { SmartClickable } from '@amberite/ui/components/base/SmartClickable'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { NormalPage } from '@amberite/ui/components/page/NormalPage'
 import { ProjectCard } from '@amberite/ui/components/project/card/ProjectCard'
@@ -309,7 +310,7 @@ const collectionCard = (
 			h.div
 				.key(collection.id)
 				.class(
-					'smart-clickable:outline-on-focus smart-clickable:highlight-on-hover flex h-full w-full flex-col gap-4 overflow-hidden rounded-2xl border-[1px] border-solid border-surface-4 bg-surface-3 p-4 text-left transition-all',
+					'card-shadow smart-clickable:outline-on-focus smart-clickable:highlight-on-hover flex h-full w-full flex-col gap-4 overflow-hidden rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 text-left transition-all',
 				)
 				.children(
 					h.div.class('grid grid-cols-[auto_1fr] gap-4').children(
@@ -547,7 +548,7 @@ export const UserPage = Html.component({
 																		target: '_blank',
 																		rel: 'noopener noreferrer',
 																	})
-																	.class('text-link')
+																	.class('text-link hover:underline')
 																	.children('https://support.modrinth.com'),
 															email: () =>
 																h.a
@@ -556,7 +557,7 @@ export const UserPage = Html.component({
 																		target: '_blank',
 																		rel: 'noopener noreferrer',
 																	})
-																	.class('text-link')
+																	.class('text-link hover:underline')
 																	.children('support@modrinth.com'),
 														},
 													}),
@@ -763,30 +764,35 @@ export const UserPage = Html.component({
 								sidebarContent: [
 									h.div.class('flex flex-col').children(
 										organizations.length > 0 &&
-											h.div.class(sidebarSection).children(
+											h.div.class(sidebarSection, 'flex flex-col gap-3').children(
 												h.h2
-													.class('m-0 mb-2 text-lg font-semibold text-contrast')
+													.class('m-0 text-lg font-semibold leading-none text-contrast')
 													.children(intl.formatMessage(messages.organizations)),
 												h.div.class('flex flex-wrap gap-2').children(
 													organizations
 														.toSorted((a, b) => compare(a.name, b.name))
 														.map((organization) =>
-															AutoLink(h, {
-																to: `${SITE}/organization/${encodeURIComponent(organization.slug)}`,
-																linkClass: 'inline-flex!',
-															})
-																.attr('title', organization.name)
-																.key(organization.id)
-																.children(
-																	Avatar(h, {
-																		key: `org:${organization.id}`,
-																		props: {
-																			src: organization.iconUrl ?? null,
-																			alt: `Icon for ${organization.name}`,
-																			size: '3rem',
-																		},
-																	}),
-																),
+															Tooltip(h, {
+																key: organization.id,
+																text: organization.name,
+																trigger: h.a
+																	.attrs({
+																		href: `${SITE}/organization/${encodeURIComponent(organization.slug)}`,
+																		target: '_blank',
+																		rel: 'noopener noreferrer',
+																	})
+																	.class('inline-flex')
+																	.children(
+																		Avatar(h, {
+																			key: `org:${organization.id}`,
+																			props: {
+																				src: organization.iconUrl ?? null,
+																				alt: `Icon for ${organization.name}`,
+																				size: '3rem',
+																			},
+																		}),
+																	),
+															}),
 														),
 												),
 											),

@@ -25,12 +25,6 @@ import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
-import { PageHeader } from '@amberite/ui/components/base/page-header/index'
-import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/metadata/index'
-import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
-import { getCategoryIcon, getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
-import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
-import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import { BackToParentLink } from '@amberite/ui/components/base/BackToParentLink'
 import { VersionPage } from '@amberite/ui/components/version/VersionPage'
 import { Card } from '@amberite/ui/components/base/Card'
@@ -44,7 +38,6 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { ProjectPageHeader } from '@amberite/ui/components/project/ProjectPageHeader'
 import {
 	ProjectSidebarCompatibility,
-	ProjectSidebarCreators,
 	ProjectSidebarDetails,
 	licenseHasText,
 	ProjectSidebarLinks,
@@ -96,6 +89,7 @@ import {
 	serverInstallOf,
 } from '../content/install.ts'
 import { JoinServerProject, playsServerProject, StopInstance } from '../playing/commands.ts'
+import { BrowseHeader } from '../browse/BrowseHeader.ts'
 import { AddServerToInstanceModal, ServerToAdd } from '../browse/AddServerToInstance.ts'
 import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
@@ -103,6 +97,7 @@ import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToI
 import { CopyText } from '../CopyText.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
+import { ProjectCreators } from './ProjectCreators.ts'
 import {
 	type FilterType,
 	type Filters,
@@ -1008,7 +1003,18 @@ export const ProjectPage = Html.component({
 						// The old page's root div, so the page's own box sits as deep in the tree as it did.
 						main: h.div.children(
 							h.div.class('flex flex-col gap-4 p-6').children(
-								instance !== undefined && installHeader(h, intl, instance),
+								instance !== undefined &&
+									BrowseHeader(h, {
+										key: 'install-header',
+										props: {
+											instance,
+											server: h.props.coreId !== undefined,
+											addingServer: false,
+											glides: false,
+											backLabel: intl.formatMessage(messages.backToInstance),
+										},
+										onEmit: { Back: () => Message.ClickedBack() },
+									}),
 								ActionMenu(h, {
 									key: 'context',
 									label: intl.formatMessage(messages.projectActions),
@@ -1325,12 +1331,11 @@ export const ProjectPage = Html.component({
 							ProjectSidebarLinks(h, { intl, project, projectV3 }),
 							ProjectSidebarTags(h, { intl, project }),
 							team !== undefined &&
-								ProjectSidebarCreators(h, {
-									intl,
-									members: team,
-									organization: valueOf(h.queries.organization[0]?.result) ?? null,
-									orgLink: (slug) => `https://modrinth.com/organization/${slug}`,
-									userLink: (username) => AppRoute.User.href({ params: { user: username } }),
+								ProjectCreators(h, {
+									props: {
+										members: team,
+										organization: valueOf(h.queries.organization[0]?.result) ?? null,
+									},
 								}),
 							ProjectSidebarDetails(h, {
 								intl,
@@ -1405,58 +1410,6 @@ const licenseBody = (
 		: result !== undefined && (AsyncResult.isFailure(result) || AsyncResult.isSuccess(result))
 			? ProjectPageDescription(h, { html: renderString(intl.formatMessage(messages.licenseError)) })
 			: h.div.children(intl.formatMessage(messages.licenseLoading))
-
-/** The bar above a project opened for an instance: which instance it installs into, and the way back. */
-const installHeader = (
-	h: H,
-	intl: VIntl,
-	instance: { readonly name: string; readonly loader: string; readonly gameVersion: string },
-) =>
-	h.div
-		.key('install-header')
-		.class(
-			'sticky top-0 z-20 -mx-6 -mt-6 rounded-tl-[--radius-xl] border-0 border-b border-solid border-surface-5 bg-surface-1 px-6 py-4',
-		)
-		.children(
-			PageHeader(h, {
-				title: instance.name,
-				divider: false,
-				bottomPadding: false,
-				mainClass: 'items-center',
-				titleClass: 'leading-8',
-				truncateTitle: true,
-				leading: [
-					Tooltip(h, {
-						key: 'back',
-						text: intl.formatMessage(messages.backToInstance),
-						trigger: IconButton(h, {
-							label: intl.formatMessage(messages.backToInstance),
-							size: 'xl',
-						})
-							.on('click', Message.ClickedBack())
-							.children(LeftArrowIcon(h)),
-					}),
-				],
-				metadata: [
-					PageHeaderMetadata(h).children(
-						PageHeaderMetadataItem(h, {
-							key: 'heading',
-							children: [intl.formatMessage(commonMessages.installingContentLabel)],
-						}).class('!text-primary'),
-						PageHeaderMetadataItem(h, {
-							key: 'game-version',
-							icon: getCategoryIcon('gamepad-2'),
-							children: [`Minecraft ${instance.gameVersion}`],
-						}).class('!text-primary'),
-						PageHeaderMetadataItem(h, {
-							key: 'loader',
-							icon: getLoaderIcon(instance.loader),
-							children: [formatLoaderLabel(instance.loader)],
-						}).class('!text-primary'),
-					),
-				],
-			}),
-		)
 
 /** The version a version page names, by id or number. */
 const versionOf = (id: string | undefined, versions: ReadonlyArray<Version> | undefined) =>

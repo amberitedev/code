@@ -182,13 +182,14 @@ const messages = defineMessages({
 /** The old `.project-sidebar-section`: one block of the right column, divided from the next. */
 const section = <M>(h: Html.H<M>) =>
 	h.div.class(
-		'flex flex-col gap-2 border-0 border-b border-solid border-(--brand-gradient-border) p-4',
+		'flex flex-col gap-3 border-0 border-b border-solid border-(--brand-gradient-border) p-4',
 	)
 
-const heading = <M>(h: Html.H<M>, text: string) => h.h2.class('m-0 text-lg').children(text)
+const heading = <M>(h: Html.H<M>, text: string) =>
+	h.h2.class('m-0 text-lg font-semibold leading-none text-contrast').children(text)
 
 const subheading = <M>(h: Html.H<M>, text: string) =>
-	h.h3.class('m-0 text-base font-normal text-primary').children(text)
+	h.h3.class('m-0 text-base font-normal leading-none text-primary').children(text)
 
 /** The environment tags a project or version with these environments shows. */
 export const environmentTagsOf = (environments: string | ReadonlyArray<string>) => {
@@ -290,7 +291,7 @@ export const ProjectSidebarCompatibility = <M>(
 	return section(h).children(
 		heading(h, intl.formatMessage(messages.compatibility)),
 		h.section
-			.class('flex flex-col gap-2')
+			.class('flex flex-col gap-3')
 			.children(
 				subheading(h, intl.formatMessage(messages.minecraftJava)),
 				h.div
@@ -300,7 +301,7 @@ export const ProjectSidebarCompatibility = <M>(
 					),
 			),
 		project.projectType !== 'resourcepack' &&
-			h.section.class('flex flex-col gap-2').children(
+			h.section.class('flex flex-col gap-3').children(
 				subheading(h, intl.formatMessage(messages.platforms)),
 				h.div.class('flex flex-wrap gap-1').children(
 					noModpackLoader
@@ -316,7 +317,7 @@ export const ProjectSidebarCompatibility = <M>(
 			),
 		showEnvironments &&
 			h.section
-				.class('flex flex-col gap-2')
+				.class('flex flex-col gap-3')
 				.children(
 					subheading(h, intl.formatMessage(messages.environments)),
 					h.div
@@ -456,11 +457,13 @@ export const ProjectSidebarCreators = <M>(
 		organization,
 		userLink,
 		orgLink,
+		carded,
 	}: {
 		readonly intl: VIntl
 		readonly members: ReadonlyArray<Member>
 		readonly organization?:
 			| {
+					readonly id: string
 					readonly slug: string
 					readonly name: string
 					readonly iconUrl?: string | null | undefined
@@ -470,6 +473,8 @@ export const ProjectSidebarCreators = <M>(
 			| undefined
 		readonly userLink: (username: string) => string
 		readonly orgLink: (slug: string) => string
+		/** Lets a creator's link open their card, by the id of the user or the organization. */
+		readonly carded: <B extends View.PartTarget<'a'>>(link: B, id: string) => ReturnType<B['attr']>
 	},
 ) => {
 	const accepted = members.filter((member) => member.accepted !== false)
@@ -489,12 +494,11 @@ export const ProjectSidebarCreators = <M>(
 		)
 	const sorted = owner === undefined ? rest : [owner, ...rest]
 	return section(h).children(
-		h.h2.class('m-0 text-lg font-semibold').children(intl.formatMessage(messages.creators)),
+		heading(h, intl.formatMessage(messages.creators)),
 		h.div.class('flex flex-col gap-3 font-semibold').children(
 			organization
 				? [
-						h.a
-							.key('organization')
+						carded(h.a.key('organization'), organization.id)
 							.attrs({ href: orgLink(organization.slug), target: '_blank', rel: 'noopener' })
 							.class('group/creator flex w-fit items-center gap-2 leading-[1.2] text-primary')
 							.children(
@@ -522,8 +526,7 @@ export const ProjectSidebarCreators = <M>(
 					]
 				: false,
 			sorted.map((member) =>
-				h.a
-					.key(member.user.id)
+				carded(h.a.key(member.user.id), member.user.id)
 					.attr('href', userLink(member.user.username))
 					.class('group/creator flex w-fit items-center gap-2 leading-[1.2] text-primary')
 					.children(
@@ -808,7 +811,7 @@ export const ProjectSidebarDetails = <M>(
 						item(
 							'derivative',
 							GitForkIcon,
-							h.div.class('flex flex-col gap-2').children(
+							h.div.class('flex flex-col gap-3').children(
 								h.span.children(titled(messages.derivativeWork)),
 								shownSources.map((source, index) =>
 									h.div
@@ -952,7 +955,8 @@ export const ProjectSidebarServerInfo = <M>(
 		readonly onContentVersion: M | undefined
 	},
 ) => {
-	const title = (text: string) => h.h3.class('m-0 text-base text-primary').children(text)
+	const title = (text: string) =>
+		h.h3.class('m-0 text-base font-semibold leading-none text-primary').children(text)
 	const line = (className: string, tooltip: string, text: string, message: M | undefined) =>
 		message === undefined
 			? h.div.class(className).attr('title', tooltip).children(text)
@@ -995,11 +999,13 @@ export const ProjectSidebarServerInfo = <M>(
 		requiredContent !== null &&
 			h.section
 				.key('required')
-				.class('flex flex-col gap-2')
+				.class('flex flex-col gap-3')
 				.children(
 					title(intl.formatMessage(messages.requiredContent)),
 					h.div
-						.class('flex items-center justify-between gap-1.5 rounded-2xl bg-bg px-3 py-1.5 pr-1.5')
+						.class(
+							'card-shadow flex items-center justify-between gap-1.5 rounded-2xl bg-bg px-3 py-1.5 pr-1.5',
+						)
 						.children(
 							h.div.class('grid grid-cols-[auto_1fr] items-center gap-1.5').children(
 								Avatar(h, {
@@ -1052,7 +1058,7 @@ export const ProjectSidebarServerInfo = <M>(
 		hasVersions &&
 			h.section
 				.key('versions')
-				.class('flex flex-col gap-2')
+				.class('flex flex-col gap-3')
 				.children(
 					title(intl.formatMessage(messages.minecraftJava)),
 					h.div.class('flex flex-wrap gap-1.5').children(
@@ -1079,7 +1085,7 @@ export const ProjectSidebarServerInfo = <M>(
 		(ping !== undefined || statusOnline || region) &&
 			h.section
 				.key('region')
-				.class('flex flex-col gap-2')
+				.class('flex flex-col gap-3')
 				.children(
 					title(intl.formatMessage(messages.region)),
 					h.div
@@ -1093,7 +1099,7 @@ export const ProjectSidebarServerInfo = <M>(
 		languages.length > 0 &&
 			h.section
 				.key('languages')
-				.class('flex flex-col gap-2')
+				.class('flex flex-col gap-3')
 				.children(
 					title(intl.formatMessage(messages.languages)),
 					h.div.class('flex flex-wrap gap-1.5').children(

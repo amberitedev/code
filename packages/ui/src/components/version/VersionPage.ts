@@ -198,7 +198,8 @@ export const VersionPage = <M, R = never>(
 	const supplementary = version.files
 		.filter((file) => file.primary === false && file !== primaryFile)
 		.map((file) => ({ file }))
-	const card = 'md:bg-surface-3 md:border md:border-solid md:border-surface-4 md:p-4 md:rounded-2xl'
+	const card =
+		'md:bg-surface-3 md:border md:border-solid md:border-surface-4 md:p-4 md:rounded-2xl md:shadow-[var(--shadow-card)]'
 	const sectionTitle = (text: string) =>
 		h.h3.class('mb-2 mt-0 text-lg font-semibold').children(text)
 	const keyOf = (context: DependencyContext) =>
@@ -213,7 +214,7 @@ export const VersionPage = <M, R = never>(
 		return h.div
 			.key(`${kind}-dep-${keyOf(context)}`)
 			.class(
-				'flex items-center gap-3 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4',
+				'card-shadow flex items-center gap-3 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4',
 			)
 			.children(
 				AutoLink(h, { to: link })
@@ -376,7 +377,7 @@ export const VersionPage = <M, R = never>(
 			sectionTitle(intl.formatMessage(messages.compatibility)),
 			h.div
 				.class(
-					'grid gap-3 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 md:gap-4 md:border-0 md:bg-transparent md:p-0',
+					'card-shadow grid gap-3 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 md:gap-4 md:border-0 md:bg-transparent md:p-0 md:!shadow-none',
 					'md:grid-cols-2',
 				)
 				.children(
@@ -418,7 +419,7 @@ export const VersionPage = <M, R = never>(
 			.children(
 				sectionTitle(intl.formatMessage(messages.changes)),
 				h.div
-					.class('rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4')
+					.class('card-shadow rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4')
 					.children(
 						changelogHtml ??
 							h.div.class('text-secondary').children(intl.formatMessage(messages.noChanges)),
