@@ -162,6 +162,55 @@ NodeTest.test(
 	},
 )
 
+const ALT = '00000000-0000-4000-8000-000000000001'
+
+NodeTest.test('a Core is told when who may play on its servers changed', async () => {
+	await withCore('core-players', async ({ backend, call }) => {
+		const { db } = backend
+		await db.batch([
+			db.prepare(
+				"INSERT INTO shared_instances (id,owner_id,name,created) VALUES ('share','owner','Share','x')",
+			),
+			db.prepare(
+				"INSERT INTO hosted_servers (core_id,server_id,instance_id,name,port) VALUES ('core','srv','share','Server',25565)",
+			),
+			db.prepare(
+				"INSERT INTO hosted_server_players (core_id,server_id,user_id,join_type) VALUES ('core','srv','friend','invite')",
+			),
+			db
+				.prepare(
+					"INSERT INTO minecraft_accounts (id,user_id,name,named) VALUES (?,'friend','Alt','x')",
+				)
+				.bind(ALT),
+		])
+		const link = await backend.fetch('http://localhost/core/link', {
+			headers: { upgrade: 'websocket', authorization: 'Bearer amc_test' },
+		})
+		link.webSocket.accept()
+		const told = () =>
+			new Promise((resolve) =>
+				link.webSocket.addEventListener('message', (event) => resolve(JSON.parse(event.data)), {
+					once: true,
+				}),
+			)
+		const players = async () => (await call('ListPlayerAccounts')).players
+
+		const unlinked = told()
+		await call('UnlinkMinecraftAccount', { id: ALT }, 'mra_friend')
+		NodeAssert.deepEqual(await unlinked, { _tag: 'PlayersChanged' })
+		NodeAssert.equal((await players())[0].accounts.length, 1)
+
+		const removed = told()
+		await call(
+			'RemovePlayers',
+			{ coreId: 'core', serverId: 'srv', userIds: ['friend'] },
+			'mra_owner',
+		)
+		NodeAssert.deepEqual(await removed, { _tag: 'PlayersChanged' })
+		NodeAssert.deepEqual(await players(), [])
+	})
+})
+
 NodeTest.test('tickets carry the user and the Core, for the owner only', async () => {
 	await withCore('core-tickets', async ({ call, writes }) => {
 		const before = await writes()

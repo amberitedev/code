@@ -210,10 +210,10 @@ export type PlayerLists = typeof PlayerLists.Type
 
 /** No Minecraft account has this name. */
 export class PlayerNotFound extends Schema.TaggedError<PlayerNotFound>()('PlayerNotFound', {
-	name: Schema.String,
+	player: Schema.String,
 }) {
 	override get message(): string {
-		return `Nobody in Minecraft is called ${this.name}.`
+		return `Nobody in Minecraft is called ${this.player}.`
 	}
 }
 

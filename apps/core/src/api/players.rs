@@ -46,7 +46,11 @@ where
     players::look_up(name)
         .await
         .map_err(|_| fail(NameLookupFailed {}))?
-        .ok_or_else(|| fail(PlayerNotFound { name: name.into() }))
+        .ok_or_else(|| {
+            fail(PlayerNotFound {
+                player: name.into(),
+            })
+        })
 }
 
 impl Core {

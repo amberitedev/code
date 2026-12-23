@@ -46,6 +46,7 @@ import { answer, isUp, joinAddress, powerLabel, powerTone, runs } from '../serve
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
 import { Console } from './Console.ts'
+import { PlayerAccess } from './PlayerAccess.ts'
 import { ServerIcon } from './ServerIcon.ts'
 import { Uptime } from './Uptime.ts'
 
@@ -721,10 +722,16 @@ export const ServerManage = Html.component({
 						props: { coreId, serverId: server.serverId, running: up },
 					}),
 				tab === 'access' &&
-					Activity(h, {
-						key: `activity-${server.serverId}`,
-						props: { coreId, serverId: server.serverId },
-					}),
+					h.div.class('flex flex-col gap-8').children(
+						PlayerAccess(h, {
+							key: `players-${server.serverId}`,
+							props: { coreId, serverId: server.serverId },
+						}),
+						Activity(h, {
+							key: `activity-${server.serverId}`,
+							props: { coreId, serverId: server.serverId },
+						}),
+					),
 				tab === 'history' &&
 					ShareHistory(h, {
 						key: `history-${server.serverId}`,
