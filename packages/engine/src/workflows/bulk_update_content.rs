@@ -95,7 +95,7 @@ async fn plan(
         .into());
     }
     // A test's step stands in for planning, which asks Modrinth.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     if let Some(step) = super::stub::next(id) {
         step.run().await?;
         return Ok((metadata, BulkUpdatePlan::default()));
@@ -139,7 +139,7 @@ async fn update(
         .run(async {
             let id = &metadata.instance.id;
             backup::start_change(engine, owner, metadata).await?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             if let Some(step) = super::stub::next(id) {
                 return step.run().await;
             }

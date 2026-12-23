@@ -90,7 +90,7 @@ async fn remove(
     instance_id: &str,
     folder: &str,
 ) -> crate::Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     super::stub::removal(instance_id)?;
     crate::api::instance::remove(engine, instance_id).await?;
     let full = engine.directories.instances_dir().join(folder);

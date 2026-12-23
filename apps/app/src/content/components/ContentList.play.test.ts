@@ -19,6 +19,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { HttpClient } from 'effect/http'
 import { Persistence } from 'effect/persistence'
+import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { TestClock } from 'effect/testing'
@@ -156,7 +157,7 @@ it.effect('content dropped on a group moves at once, and goes back if the engine
 		yield* Deferred.fail(answer, new GroupChangeFailed({ reason: 'No room.' }))
 		yield* play.expect(lithium.pipe(Locator.inside(section('Ungrouped')))).toExist()
 		yield* play.expect(Locator.text('No room.')).toExist()
-	}).pipe(Effect.provide(TestHost.layer())),
+	}).pipe(Effect.provide([TestHost.layer(), Reactivity.layer])),
 )
 
 it.effect('a tab keeps its filter to itself, and has it again on the way back', () =>
@@ -177,5 +178,5 @@ it.effect('a tab keeps its filter to itself, and has it again on the way back', 
 		yield* play.expect(row('sodium.jar')).toBeAbsent()
 		yield* play.click(HtmlLocator.role('button', { name: 'Disabled' }))
 		yield* play.expect(row('sodium.jar')).toExist()
-	}).pipe(Effect.provide(TestHost.layer())),
+	}).pipe(Effect.provide([TestHost.layer(), Reactivity.layer])),
 )

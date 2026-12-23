@@ -228,16 +228,23 @@ export class Cores extends Context.Service<
 			// Taken here: `RcMap.get` runs the lookup with its caller's services, not this layer's.
 			const socket = yield* CoreSocket
 			const reactivity = yield* Reactivity.Reactivity
+			// Kept across clients: a feed can outlast the client it failed on, and nothing reopens it
+			// until some screen reaches the Core again.
+			const dropped = new Set<string>()
 			const clients = yield* RcMap.make({
 				lookup: Effect.fnUntraced(function* (coreId: string) {
 					const reach = yield* SubscriptionRef.make<Reach>('online')
 					// Every try that ends, failed to open or dropped, runs `onDisconnect`.
 					const hooks = Layer.succeed(RpcClient.ConnectionHooks)({
-						onConnect: Effect.flatMap(SubscriptionRef.getAndSet(reach, 'online'), (was) =>
-							was === 'online' ? Effect.void : reactivity.invalidate(coreKeys(coreId)),
+						onConnect: Effect.andThen(
+							SubscriptionRef.set(reach, 'online'),
+							Effect.suspend(() =>
+								dropped.delete(coreId) ? reactivity.invalidate(coreKeys(coreId)) : Effect.void,
+							),
 						),
-						onDisconnect: SubscriptionRef.update(reach, (now) =>
-							now === 'notOnAccount' ? now : 'offline',
+						onDisconnect: Effect.andThen(
+							Effect.sync(() => dropped.add(coreId)),
+							SubscriptionRef.update(reach, (now) => (now === 'notOnAccount' ? now : 'offline')),
 						),
 					})
 					const open = Effect.map(socket.open(coreId), (opened) =>

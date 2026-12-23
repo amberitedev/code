@@ -564,7 +564,9 @@ pub(crate) async fn shared_update_backup_scope(
             .filter(|file| {
                 file.file_type == crate::api::instance::CONFIG_FILE_TYPE
             })
-            .filter_map(|file| file.file_name.split('/').next())
+            .map(|file| &file.file_name)
+            .chain(data.removed_config_files.iter().map(|file| &file.file_name))
+            .filter_map(|name| name.split('/').next())
             .map(str::to_string),
     );
     paths.sort_unstable();
@@ -743,5 +745,40 @@ pub(crate) fn modpack_details(
             version_id: None,
             title: None,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::{add_instance, engine};
+
+    #[tokio::test]
+    async fn a_share_updates_backup_holds_the_configs_that_left_the_share() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        add_instance(&engine, "local:left", "left").await;
+        let metadata = instance_metadata("local:left", &engine).await.unwrap();
+        let data = serde_json::from_value(serde_json::json!({
+            "shared_instance_id": "share",
+            "manager_id": null,
+            "name": "Friends",
+            "version": 2,
+            "modrinth_ids": [],
+            "removed_config_files": [
+                { "file_name": "kubejs/a.js", "file_size": 1, "sha1": "" },
+            ],
+            "modpack": null,
+            "game_version": "1.21.1",
+            "loader": "fabric",
+            "loader_version": null,
+        }))
+        .unwrap();
+        let progress = engine.workflows.runs.progress("run");
+        let scope =
+            shared_update_backup_scope(&progress, &engine, &metadata, &data)
+                .await
+                .unwrap();
+        assert!(scope.contains(&"kubejs".to_owned()), "{scope:?}");
     }
 }

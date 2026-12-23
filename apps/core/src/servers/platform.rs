@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use engine::{
     Engine,
+    install::Unfinished,
     state::{AppliedContentSetPatch, EditInstance, InstanceLink, ModLoader},
 };
 
@@ -68,9 +69,15 @@ pub async fn install(
         let execution_id =
             engine::install::install_existing_instance(engine, id, false)
                 .await?;
-        engine::install::settled(engine, &execution_id)
-            .await
-            .map_err(|error| engine::ErrorKind::LauncherError(error).into())
+        let settled = engine::install::settled(engine, &execution_id).await;
+        // Left waiting, it would refuse the server's start and its next install, and a retry
+        // would install what the server no longer runs.
+        if let Err(Unfinished::Failed(_)) = settled {
+            engine::install::cancel(engine, &execution_id).await;
+        }
+        settled.map_err(|error| {
+            engine::ErrorKind::LauncherError(error.to_string()).into()
+        })
     }
     .await;
     if installed.is_err() {
