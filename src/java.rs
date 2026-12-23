@@ -22,8 +22,13 @@ use crate::{Error, Result};
 
 const PROGRAM: &str = if cfg!(windows) { "java.exe" } else { "java" };
 
-/// In the folder of a Java that is still being unpacked, or was when the computer went off.
-const INCOMPLETE: &str = "incomplete";
+/// Next to the folder of a Java that is still being unpacked or removed, or was when the computer
+/// went off.
+fn incomplete(home: &Path) -> PathBuf {
+    let mut marker = home.as_os_str().to_owned();
+    marker.push(".incomplete");
+    marker.into()
+}
 
 /// Down to `Contents/Home` in a Java for macOS.
 const JAVA_DEPTH: u32 = 2;
@@ -104,7 +109,7 @@ impl Java {
     /// [`Java::install`]; those come first.
     pub fn find(installed: &Path) -> Vec<Self> {
         let mut programs: Vec<PathBuf> = folders_in(installed)
-            .filter(|folder| !folder.join(INCOMPLETE).exists())
+            .filter(|folder| !incomplete(folder).exists())
             .filter_map(|folder| program_in(&folder, INSTALLED_DEPTH))
             .collect();
         let homes = env::var_os("JAVA_HOME").map(PathBuf::from).into_iter();
@@ -150,7 +155,7 @@ impl Java {
         let package = Package::newest(&web, major)?;
         let version: Vec<_> = package.java_version.iter().map(u32::to_string).collect();
         let home = folder.join(format!("java-{}", version.join(".")));
-        let incomplete = home.join(INCOMPLETE);
+        let incomplete = incomplete(&home);
 
         fs::create_dir_all(folder)?;
         // A second install at the same time waits here, then returns what the first installed.
@@ -162,21 +167,21 @@ impl Java {
             return Ok(java);
         }
         let archive = package.download(&web, &mut progress)?;
+        File::create(&incomplete)?;
         if home.exists() {
             fs::remove_dir_all(&home)?;
         }
-        fs::create_dir(&home)?;
-        let installed = File::create(&incomplete)
-            .and_then(|_| unpack(&archive, &home))
+        let installed = fs::create_dir(&home)
+            .and_then(|()| unpack(&archive, &home))
             .map_err(Error::from)
             .and_then(|()| Self::check_within(&home, INSTALLED_DEPTH))
             .and_then(|java| {
                 fs::remove_file(&incomplete)?;
                 Ok(java)
             });
-        if installed.is_err() {
-            // What stays behind is marked incomplete.
-            let _ = fs::remove_dir_all(&home);
+        // Whatever stays behind keeps its mark.
+        if installed.is_err() && fs::remove_dir_all(&home).is_ok() {
+            let _ = fs::remove_file(&incomplete);
         }
         installed
     }

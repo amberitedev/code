@@ -14,6 +14,9 @@ pub const JAVA_CRASH: &str = "java-crash.log";
 /// Everything one run may leave behind.
 pub const LEFTOVERS: [&str; 5] = ["port", "process", "end", JAVA_CRASH, EARLIER];
 
+/// How much of the output counts as its end.
+const LAST_BYTES: u64 = 1024 * 1024;
+
 /// How a server ended. Its exit code does not tell: Minecraft also ends with 0 after a crash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
@@ -37,17 +40,20 @@ pub enum End {
 
 impl End {
     pub fn read(run_folder: &Path) -> io::Result<Self> {
-        let outputs = [OUTPUT, EARLIER].map(|name| run_folder.join(name));
         let Some(end) = Self::from_note(run_folder)? else {
             return Ok(Self::Stopped);
         };
-        for output in outputs {
-            if end == Self::Stopped {
-                if stopped_by_watchdog(&output)? {
-                    return Ok(Self::Crashed { report: output });
-                }
-            } else if ran_out_of_memory(&output)? {
-                return Ok(Self::OutOfMemory);
+        if end != Self::Stopped {
+            let out_of_memory = ran_out_of_memory(run_folder)?;
+            return Ok(if out_of_memory {
+                Self::OutOfMemory
+            } else {
+                end
+            });
+        }
+        for output in [OUTPUT, EARLIER].map(|name| run_folder.join(name)) {
+            if stopped_by_watchdog(&output)? {
+                return Ok(Self::Crashed { report: output });
             }
         }
         Ok(end)
@@ -105,14 +111,39 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
 }
 
 /// Java prints this when it runs out. Only the last part counts, as a server can also recover.
-fn ran_out_of_memory(output: &Path) -> io::Result<bool> {
-    const LAST: u64 = 1024 * 1024;
-    let Some(mut output) = open(output)? else {
-        return Ok(false);
-    };
-    let length = output.metadata()?.len();
-    output.seek(SeekFrom::Start(length.saturating_sub(LAST)))?;
-    let mut end = Vec::new();
-    output.take(LAST).read_to_end(&mut end)?;
-    Ok(String::from_utf8_lossy(&end).contains("java.lang.OutOfMemoryError"))
+fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
+    let mut last = LAST_BYTES;
+    for name in [OUTPUT, EARLIER] {
+        let Some(mut output) = open(&run_folder.join(name))? else {
+            continue;
+        };
+        let length = output.metadata()?.len().min(last);
+        output.seek(SeekFrom::End(-(length as i64)))?;
+        let mut end = Vec::new();
+        output.take(length).read_to_end(&mut end)?;
+        if String::from_utf8_lossy(&end).contains("java.lang.OutOfMemoryError") {
+            return Ok(true);
+        }
+        last -= length;
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_that_recovered_did_not_run_out_of_memory() {
+        let folder = std::env::temp_dir().join(format!("mcrun-end-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("end"), "crashed\nreport.txt").unwrap();
+        fs::write(folder.join(EARLIER), "java.lang.OutOfMemoryError").unwrap();
+        fs::write(folder.join(OUTPUT), "went on for a bit").unwrap();
+        assert_eq!(End::read(&folder).unwrap(), End::OutOfMemory);
+        fs::write(folder.join(OUTPUT), vec![b' '; LAST_BYTES as usize]).unwrap();
+        let report = "report.txt".into();
+        assert_eq!(End::read(&folder).unwrap(), End::Crashed { report });
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

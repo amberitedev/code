@@ -49,7 +49,8 @@ final class MainThread {
     }
 
     long frozenNanos() {
-        return waiting ? System.nanoTime() - asked : 0;
+        // It may have answered and be asked again in the middle of this.
+        return waiting ? Math.max(0, System.nanoTime() - asked) : 0;
     }
 
     /** What it is doing right now, also while the server starts and we do not know the thread yet. */

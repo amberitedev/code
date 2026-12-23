@@ -22,6 +22,8 @@ const MARK_BYTES: usize = 256;
 pub struct Output {
     current: PathBuf,
     earlier: PathBuf,
+    /// Whether `offset` is a place in the earlier part.
+    in_earlier: bool,
     offset: u64,
     /// The bytes before `offset`. When others are there now, the file has started over.
     mark: Vec<u8>,
@@ -34,6 +36,7 @@ impl Output {
         let mut output = Self {
             current: run_folder.join(OUTPUT),
             earlier: run_folder.join(EARLIER),
+            in_earlier: false,
             offset: 0,
             mark: Vec::new(),
             unfinished: Vec::new(),
@@ -43,18 +46,12 @@ impl Output {
         };
         let mut wanted = lines;
         let mut offset = start_of_last(&mut file, &mut wanted)?;
-        // `read` finds its way from the earlier part to this one.
         if offset == 0
             && wanted > 0
             && let Some(mut earlier) = open(&output.earlier)?
         {
             offset = start_of_last(&mut earlier, &mut wanted)?;
-            if offset == 0 {
-                // Without a line before it, there would be no mark to tell the two apart.
-                let start = read_at(&mut earlier, 0, LINE_BYTES as u64)?;
-                let end = start.iter().position(|byte| *byte == b'\n');
-                offset = end.map_or(0, |end| end as u64 + 1);
-            }
+            output.in_earlier = true;
             file = earlier;
         }
         output.move_to(&mut file, offset)?;
@@ -65,22 +62,30 @@ impl Output {
     /// wait: none means that nothing is new right now.
     pub fn read(&mut self) -> Result<Vec<String>> {
         let mut lines = Vec::new();
-        let Some(mut file) = open(&self.current)? else {
-            return Ok(lines);
-        };
-        if !self.is_here(&mut file)? {
-            // Whatever we had not read yet is in the earlier part, unless this is another run.
-            if let Some(mut earlier) = open(&self.earlier)?
-                && self.is_here(&mut earlier)?
-            {
-                while self.read_part(&mut earlier, &mut lines)? {}
-            } else {
-                self.unfinished.clear();
+        while lines.is_empty() {
+            if self.in_earlier {
+                // Gone when this is another run.
+                if let Some(mut earlier) = open(&self.earlier)?
+                    && self.is_here(&mut earlier)?
+                {
+                    while self.read_part(&mut earlier, &mut lines)? {}
+                } else {
+                    self.unfinished.clear();
+                }
+                self.in_earlier = false;
+                self.offset = 0;
+                self.mark.clear();
+                continue;
             }
-            self.offset = 0;
-            self.mark.clear();
+            let Some(mut file) = open(&self.current)? else {
+                break;
+            };
+            if !self.is_here(&mut file)? {
+                self.in_earlier = true;
+            } else if !self.read_part(&mut file, &mut lines)? {
+                break;
+            }
         }
-        while lines.is_empty() && self.read_part(&mut file, &mut lines)? {}
         Ok(lines)
     }
 
@@ -105,8 +110,9 @@ impl Output {
     }
 
     fn is_here(&self, file: &mut File) -> io::Result<bool> {
-        let length = self.mark.len() as u64;
-        Ok(read_at(file, self.offset - length, length)? == self.mark)
+        let length = self.offset.min(MARK_BYTES as u64);
+        Ok(self.mark.len() as u64 == length
+            && read_at(file, self.offset - length, length)? == self.mark)
     }
 
     fn move_to(&mut self, file: &mut File, offset: u64) -> io::Result<()> {
@@ -185,6 +191,9 @@ mod tests {
         fs::write(folder.join(OUTPUT), "a new file, longer than the old one\n").unwrap();
         let mut last = Output::last(&folder, 3).unwrap();
         assert_eq!(last.read().unwrap(), ["half", "unread"]);
+        let mut all = Output::last(&folder, usize::MAX).unwrap();
+        let earlier = ["one", "two", "three", "half", "unread"];
+        assert_eq!(all.read().unwrap(), earlier);
         assert_eq!(
             last.read().unwrap(),
             ["a new file, longer than the old one"]
@@ -203,6 +212,11 @@ mod tests {
         let mut all = Output::last(&folder, usize::MAX).unwrap();
         assert_eq!(all.read().unwrap(), ["another run"]);
         assert!(Output::last(&folder, 0).unwrap().read().unwrap().is_empty());
+
+        // The file started over while we looked for our place in it.
+        all.offset = 1000;
+        all.mark.clear();
+        assert_eq!(all.read().unwrap(), ["another run"]);
         fs::remove_dir_all(&folder).unwrap();
     }
 }

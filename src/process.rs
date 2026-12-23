@@ -9,8 +9,12 @@ pub struct Process {
 }
 
 impl Process {
-    /// The process running as `pid` now.
+    /// The process running as `pid` now. Never 0 or 1: those are no Java, and ending their group
+    /// would on Unix end us, or everything we may end.
     pub fn running(pid: u32) -> Option<Self> {
+        if pid <= 1 || i32::try_from(pid).is_err() {
+            return None;
+        }
         Some(Self {
             pid,
             started: platform::started(pid)?,
@@ -23,10 +27,13 @@ impl Process {
 
     /// Ends it and everything it started.
     pub fn kill(&self) -> io::Result<()> {
-        if self.is_running() {
-            platform::kill_tree(self.pid)
-        } else {
-            Ok(())
+        if !self.is_running() {
+            return Ok(());
+        }
+        match platform::kill_tree(self.pid) {
+            // It just ended by itself.
+            Err(_) if !self.is_running() => Ok(()),
+            result => result,
         }
     }
 
@@ -109,15 +116,18 @@ mod unix {
 mod platform {
     use std::{
         io,
-        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        os::windows::{
+            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+            process::CommandExt,
+        },
         process::{Command, Stdio},
     };
 
     use windows_sys::Win32::{
         Foundation::{FILETIME, WAIT_TIMEOUT},
         System::Threading::{
-            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            WaitForSingleObject,
+            CREATE_NO_WINDOW, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, WaitForSingleObject,
         },
     };
 
@@ -156,6 +166,7 @@ mod platform {
             .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .status()?;
         if status.success() {
             Ok(())
@@ -179,5 +190,6 @@ mod tests {
             ..this
         };
         assert!(!earlier.is_running());
+        assert_eq!(Process::running(1), None);
     }
 }

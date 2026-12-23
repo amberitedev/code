@@ -1,6 +1,7 @@
 package dev.amberite.mcrun.agent;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -117,10 +118,25 @@ final class Stats {
                 .append(java.totalMemory() - java.freeMemory()).append(' ')
                 .append(java.maxMemory()).append(' ')
                 .append(main.frozenNanos());
-        for (String name : (String[]) playerNames.invoke(server)) {
-            // Old servers that do not check accounts let any name in.
-            text.append('\n').append(name.replace('\n', ' '));
+        for (String name : playerNames()) {
+            if (name != null) {
+                // Old servers that do not check accounts let any name in.
+                text.append('\n').append(name.replace('\n', ' '));
+            }
         }
         return text.toString();
+    }
+
+    /** Minecraft does not expect other threads here, so somebody who joins or leaves can trip it. */
+    private String[] playerNames() throws ReflectiveOperationException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return (String[]) playerNames.invoke(server);
+            } catch (InvocationTargetException error) {
+                if (attempt == 5) {
+                    throw error;
+                }
+            }
+        }
     }
 }

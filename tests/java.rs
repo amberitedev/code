@@ -39,7 +39,8 @@ fn installs_each_java_minecraft_needs() {
         .ancestors()
         .find(|path| path.parent() == Some(&folder));
     // As when the computer goes off while unpacking.
-    fs::write(home.unwrap().join("incomplete"), "").unwrap();
+    let name = home.unwrap().file_name().unwrap().to_str().unwrap();
+    fs::write(folder.join(format!("{name}.incomplete")), "").unwrap();
     assert_eq!(ours(Java::find(&folder)), [17, 21, 25]);
     let mut downloaded = false;
     let repaired = Java::install(8, &folder, |_, _| downloaded = true).unwrap();

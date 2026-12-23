@@ -63,7 +63,8 @@ impl Start {
 
     /// A game instead of a server. It takes no commands and has no stats, but the rest of [`Server`]
     /// works: `stop` closes it and saves the open world. It never stops by itself, unless you set
-    /// [`idle_stop`](Self::idle_stop).
+    /// [`idle_stop`](Self::idle_stop). One that closes while it starts, without a crash report,
+    /// counts as stopped.
     pub fn game(
         java: impl Into<PathBuf>,
         folder: impl Into<PathBuf>,
@@ -129,7 +130,8 @@ impl Start {
 
     /// Like [`start`](Self::start), but you start Java yourself: in a sandbox or as another user.
     /// Return the process id of Java, not that of a program around it. Java needs to read and write
-    /// the run folder, and on Unix a process group of its own for [`Server::kill`]. You need to be
+    /// the run folder and what is in it by then, such as `agent.properties`, which only you may read
+    /// at first. On Unix it also needs a process group of its own for [`Server::kill`]. You need to be
     /// allowed to see and end it, which on Windows takes more than a normal user when it runs as
     /// another one.
     /// `exit_code` stays `None`, as only you can know.
@@ -366,10 +368,15 @@ impl Drop for Server {
     }
 }
 
+/// Java takes everything after the first `=` for what it should tell the agent.
+fn java_can_read(path: &Path) -> bool {
+    !path.as_os_str().as_encoded_bytes().contains(&b'=') && windows_language_has(path)
+}
+
 /// Java cannot load the agent from a path with letters that the language of Windows does not have,
 /// such as Hebrew ones on an English Windows. Elsewhere every path is fine.
 #[cfg(windows)]
-fn java_can_read(path: &Path) -> bool {
+fn windows_language_has(path: &Path) -> bool {
     use std::{os::windows::ffi::OsStrExt, ptr};
 
     use windows_sys::Win32::Globalization::{
@@ -402,7 +409,7 @@ fn java_can_read(path: &Path) -> bool {
 }
 
 #[cfg(not(windows))]
-fn java_can_read(_path: &Path) -> bool {
+fn windows_language_has(_path: &Path) -> bool {
     true
 }
 
@@ -487,8 +494,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_windows_language_has_both_hebrew_and_chinese() {
+    fn java_cannot_read_every_path() {
         assert!(java_can_read(Path::new(r"C:\Users\Steve\server")));
+        assert!(!java_can_read(Path::new(r"C:\Users\name=Steve")));
+        // No language of Windows has both of these.
         assert!(!java_can_read(Path::new(r"C:\Users\שרת 测试")));
     }
 }
