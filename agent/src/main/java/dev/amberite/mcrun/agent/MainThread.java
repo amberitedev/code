@@ -37,10 +37,15 @@ final class MainThread {
         }
         asked = System.nanoTime();
         waiting = true;
-        tasks.execute(() -> {
-            thread = Thread.currentThread();
+        try {
+            tasks.execute(() -> {
+                thread = Thread.currentThread();
+                waiting = false;
+            });
+        } catch (RuntimeException error) {
             waiting = false;
-        });
+            throw error;
+        }
     }
 
     long frozenNanos() {

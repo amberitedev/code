@@ -26,6 +26,7 @@ public final class Agent {
                 Minecraft.isGame();
             } else {
                 instrumentation.addTransformer(new ServerTransformer());
+                Remote.thread("mcrun restart script", Minecraft::forgetRestartScript);
             }
             Output.keepSmall(folder, Long.parseLong(settings.getProperty("output-limit")));
             Remote.start(folder, settings);

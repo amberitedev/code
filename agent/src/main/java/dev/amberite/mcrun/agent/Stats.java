@@ -61,8 +61,9 @@ final class Stats {
 
     /** Every tick changes one time, and no two ticks take the same time to the nanosecond. */
     private void countTicks() {
-        try {
-            while (true) {
+        boolean failed = false;
+        while (true) {
+            try {
                 Thread.sleep(1000);
                 main.ask();
                 long[] now = tickTimes();
@@ -78,9 +79,12 @@ final class Stats {
                         samples.remove(0);
                     }
                 }
+            } catch (Throwable error) {
+                if (!failed) {
+                    System.err.println("[mcrun] The stats are off for now: " + error);
+                }
+                failed = true;
             }
-        } catch (InterruptedException | IllegalAccessException impossible) {
-            System.err.println("[mcrun] No longer counting ticks: " + impossible);
         }
     }
 

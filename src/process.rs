@@ -66,7 +66,6 @@ mod platform {
     }
 }
 
-/// Written against `proc_pidinfo` as documented; not yet run on a Mac.
 #[cfg(target_os = "macos")]
 mod platform {
     pub use super::unix::kill_tree;

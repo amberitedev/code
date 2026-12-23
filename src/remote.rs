@@ -98,7 +98,7 @@ impl Remote {
     }
 
     pub fn pause_saving(&mut self, at_most: Duration) -> Result<()> {
-        self.ask(PAUSE_SAVING, &at_most.as_millis().to_string(), None)?;
+        self.ask(PAUSE_SAVING, &most(at_most.as_millis()).to_string(), None)?;
         Ok(())
     }
 
@@ -180,6 +180,11 @@ impl Remote {
         body.truncate(length - 2);
         Ok((number(4), number(8), body))
     }
+}
+
+/// The most that Java can count to, for when somebody means "no limit".
+pub fn most(number: u128) -> i64 {
+    number.try_into().unwrap_or(i64::MAX)
 }
 
 fn text(bytes: &[u8]) -> String {

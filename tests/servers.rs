@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::Mutex,
     thread::sleep,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use mcrun::{End, Error, Output, Server, Start, State};
@@ -140,6 +140,23 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
     server.run("save-off").unwrap();
     server.resume_saving().unwrap();
     assert!(already_on(&mut server), "{name}");
+
+    // A chunk is written when everybody leaves it, unless saving is paused.
+    let player = player::join(test.port, "Steve");
+    test.wait(&mut server, "show who is online", |server| {
+        server.stats().unwrap().players == ["Steve"]
+    });
+    server.run("tp Steve 3000 100 3000").unwrap();
+    sleep(Duration::from_secs(2));
+    server.pause_saving(Duration::from_mins(1)).unwrap();
+    let before = test.regions();
+    let answer = server.run("setblock 3000 90 3000 minecraft:stone").unwrap();
+    assert!(!answer.contains("not loaded"), "{name}: {answer}");
+    drop(player);
+    sleep(Duration::from_secs(5));
+    assert_eq!(test.regions(), before, "{name}");
+    server.resume_saving().unwrap();
+
     server.pause_saving(Duration::from_secs(1)).unwrap();
     sleep(Duration::from_secs(2));
     assert!(already_on(&mut server), "{name}");
@@ -303,6 +320,40 @@ impl Test {
             folder,
             port,
         }
+    }
+
+    /// The files with the world in them, with their size and when they were last written.
+    fn regions(&self) -> Vec<(PathBuf, u64, SystemTime)> {
+        let mut found = Vec::new();
+        let mut folders: Vec<_> = fs::read_dir(&self.folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.is_dir()
+                    && path
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("world")
+            })
+            .collect();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path
+                    .extension()
+                    .is_some_and(|end| end == "mca" || end == "mcc")
+                {
+                    let file = fs::metadata(&path).unwrap();
+                    found.push((path, file.len(), file.modified().unwrap()));
+                }
+            }
+        }
+        assert!(!found.is_empty());
+        found.sort();
+        found
     }
 
     fn run_folder(&self) -> PathBuf {

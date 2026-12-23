@@ -41,30 +41,21 @@ impl Output {
         let Some(mut file) = open(&output.current)? else {
             return Ok(output);
         };
-        // Backwards, until enough lines end after `offset`.
-        let mut offset = file.metadata()?.len();
         let mut wanted = lines;
-        while offset > 0 {
-            let length = offset.min(PART_BYTES);
-            let part = read_at(&mut file, offset - length, length)?;
-            let ends = part
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|(_, byte)| **byte == b'\n');
-            let mut before = None;
-            for (index, _) in ends {
-                if wanted == 0 {
-                    before = Some(index as u64 + 1);
-                    break;
-                }
-                wanted -= 1;
+        let mut offset = start_of_last(&mut file, &mut wanted)?;
+        // `read` finds its way from the earlier part to this one.
+        if offset == 0
+            && wanted > 0
+            && let Some(mut earlier) = open(&output.earlier)?
+        {
+            offset = start_of_last(&mut earlier, &mut wanted)?;
+            if offset == 0 {
+                // Without a line before it, there would be no mark to tell the two apart.
+                let start = read_at(&mut earlier, 0, LINE_BYTES as u64)?;
+                let end = start.iter().position(|byte| *byte == b'\n');
+                offset = end.map_or(0, |end| end as u64 + 1);
             }
-            offset -= length;
-            if let Some(before) = before {
-                offset += before;
-                break;
-            }
+            file = earlier;
         }
         output.move_to(&mut file, offset)?;
         Ok(output)
@@ -126,7 +117,27 @@ impl Output {
     }
 }
 
-fn open(path: &Path) -> io::Result<Option<File>> {
+/// Where the last `wanted` lines start, and in `wanted` how many more there should have been.
+fn start_of_last(file: &mut File, wanted: &mut usize) -> io::Result<u64> {
+    let mut offset = file.metadata()?.len();
+    while offset > 0 {
+        let length = offset.min(PART_BYTES);
+        let part = read_at(file, offset - length, length)?;
+        for (index, byte) in part.iter().enumerate().rev() {
+            if *byte != b'\n' {
+                continue;
+            }
+            if *wanted == 0 {
+                return Ok(offset - length + index as u64 + 1);
+            }
+            *wanted -= 1;
+        }
+        offset -= length;
+    }
+    Ok(0)
+}
+
+pub fn open(path: &Path) -> io::Result<Option<File>> {
     match File::open(path) {
         Ok(file) => Ok(Some(file)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -172,6 +183,12 @@ mod tests {
         fs::copy(folder.join(OUTPUT), folder.join(EARLIER)).unwrap();
         // Longer than the place we stopped at, so its length does not give it away.
         fs::write(folder.join(OUTPUT), "a new file, longer than the old one\n").unwrap();
+        let mut last = Output::last(&folder, 3).unwrap();
+        assert_eq!(last.read().unwrap(), ["half", "unread"]);
+        assert_eq!(
+            last.read().unwrap(),
+            ["a new file, longer than the old one"]
+        );
         assert_eq!(output.read().unwrap(), ["half", "unread"]);
         assert_eq!(
             output.read().unwrap(),

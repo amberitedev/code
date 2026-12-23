@@ -36,7 +36,10 @@ final class End {
             return "asked";
         }
         String report = "";
-        for (String name : reports()) {
+        // Their names have the time in them, so this ends with the latest.
+        String[] all = reports();
+        Arrays.sort(all);
+        for (String name : all) {
             if (!earlier.contains(name)) {
                 report = new File("crash-reports", name).getAbsolutePath();
             }

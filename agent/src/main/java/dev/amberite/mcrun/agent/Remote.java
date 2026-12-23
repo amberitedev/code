@@ -117,8 +117,10 @@ final class Remote {
                 answerWhenReady(request, out, Minecraft::stats);
                 break;
             case PAUSE_SAVING:
-                long most = Long.parseLong(new String(request.body, StandardCharsets.UTF_8));
-                answerWhenReady(request, out, () -> Saving.pause(most));
+                answerWhenReady(
+                        request,
+                        out,
+                        () -> Saving.pause(Long.parseLong(new String(request.body, StandardCharsets.UTF_8))));
                 break;
             case RESUME_SAVING:
                 answerWhenReady(request, out, Saving::resume);

@@ -13,7 +13,7 @@ use crate::{
     end::{JAVA_CRASH, LEFTOVERS},
     output::OUTPUT,
     process::Process,
-    remote::Remote,
+    remote::{Remote, most},
 };
 
 static AGENT: &[u8] = include_bytes!("../agent/mcrun-agent.jar");
@@ -219,7 +219,9 @@ pub struct Launch {
 }
 
 /// A running server, started by this program or an earlier one. Dropping it leaves the server
-/// running, but only an open connection holds off the idle stop, so keep it while you need it.
+/// running. The first call that asks the server something, such as `state` or `stats`, opens the
+/// connection that holds off the idle stop. It stays open until you drop this or a call fails, so
+/// ask now and then while you need the server.
 pub struct Server {
     run_folder: PathBuf,
     process: Process,
@@ -362,11 +364,6 @@ impl Drop for Server {
             std::thread::spawn(move || child.wait());
         }
     }
-}
-
-/// The most that Java can count to, for when somebody means "no limit".
-fn most(number: u128) -> i64 {
-    number.try_into().unwrap_or(i64::MAX)
 }
 
 /// Java cannot load the agent from a path with letters that the language of Windows does not have,

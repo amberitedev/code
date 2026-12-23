@@ -6,12 +6,18 @@ final class Saving {
 
     private Saving() {}
 
-    /** Returns once everything is on disk. Saving goes on by itself after this many milliseconds. */
+    /** Returns once everything is on disk. Saving goes on by itself this many milliseconds later. */
     static synchronized String pause(long millis) throws Throwable {
         if (resuming != null) {
             throw new IllegalStateException("Saving is paused already");
         }
         Minecraft.run("save-off");
+        try {
+            Minecraft.run("save-all flush");
+        } catch (Throwable error) {
+            Minecraft.run("save-on");
+            throw error;
+        }
         resuming = Remote.thread("mcrun saving", () -> {
             try {
                 Thread.sleep(millis);
@@ -23,12 +29,7 @@ final class Saving {
                 System.err.println("[mcrun] Could not turn saving back on: " + error);
             }
         });
-        try {
-            return Minecraft.run("save-all flush");
-        } catch (Throwable error) {
-            resume(resuming);
-            throw error;
-        }
+        return "";
     }
 
     static synchronized String resume() throws Throwable {

@@ -119,6 +119,8 @@ impl Java {
         // Last, as these may be links to one of the others.
         let path = env::var_os("PATH").unwrap_or_default();
         programs.extend(env::split_paths(&path).map(|folder| folder.join(PROGRAM)));
+        // This one only asks the user to install Java when there is none.
+        programs.retain(|program| !cfg!(target_os = "macos") || program != "/usr/bin/java");
 
         let mut seen = HashSet::new();
         programs.retain(|program| fs::canonicalize(program).is_ok_and(|real| seen.insert(real)));
@@ -142,7 +144,7 @@ impl Java {
 
     /// Installs the newest update of Java `major` in a folder of its own inside `folder`, or
     /// returns the one already there. Asks [Azul](https://www.azul.com) either way, so look with
-    /// [`Java::find`] first. `progress` gets the bytes downloaded so far and in total.
+    /// [`Java::find`] first. Earlier updates stay. `progress` gets the bytes downloaded so far and in total.
     pub fn install(major: u32, folder: &Path, mut progress: impl FnMut(u64, u64)) -> Result<Self> {
         let web = web();
         let package = Package::newest(&web, major)?;
