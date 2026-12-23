@@ -1,43 +1,48 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import {
 	Screenshot,
 	ScreenshotActionFailed,
 	ScreenshotGroup,
 	ScreenshotKey,
 } from '@amberite/contracts/desktop'
-import { Combobox } from '@amberite/ui/components/base/Combobox'
+import { Collapsible } from '@amberite/ui/components/base/Collapsible'
+import { DragPreviewStack } from '@amberite/ui/components/base/DragPreviewStack'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import {
+	FloatingActionBar,
+	FloatingActionBarButton,
+	FloatingActionBarDivider,
+} from '@amberite/ui/components/base/FloatingActionBar'
+import { GroupedRows } from '@amberite/ui/components/base/GroupedRows'
+import { GroupHeader } from '@amberite/ui/components/base/GroupHeader'
+import { GroupMenu } from '@amberite/ui/components/base/GroupMenu'
+import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
+import { ReadyTransition } from '@amberite/ui/components/base/ReadyTransition'
+import { SortMenu } from '@amberite/ui/components/base/SortMenu'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import {
 	ImageViewerEditor,
 	type ImageViewerItem,
 } from '@amberite/ui/components/image-viewer-editor/ImageViewerEditor'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
-import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { formatDateTime } from '@amberite/ui/composables/format-date-time'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import { commonMessages } from '@amberite/ui/utils/common-messages'
-import ArrowUpDownIcon from '@modrinth/assets/icons/arrow-up-down.svg?view'
+import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import FileArchiveIcon from '@modrinth/assets/icons/file-archive.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
-import LayoutGridIcon from '@modrinth/assets/icons/layout-grid.svg?view'
 import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
-import MoveIcon from '@modrinth/assets/icons/move.svg?view'
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import MoreHorizontalIcon from '@modrinth/assets/icons/more-horizontal.svg?view'
 import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import XIcon from '@modrinth/assets/icons/x.svg?view'
 import { Dialog, FileUrls, Opener } from '@rsfx/platform-tauri'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -47,15 +52,20 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Query, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, Query, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
+import { KeptScreenshotsView, SaveScreenshotsView } from '../keptScreenshotsView.ts'
 import {
+	defaultScreenshotsView,
+	MAX_GROUP_NAME_LENGTH,
+	nextGroupNumber,
 	ScreenshotGroupBy,
 	type ScreenshotSection,
 	screenshotSections,
 	ScreenshotSort,
+	ScreenshotsView,
 	type SectionTitle,
 } from '../screenshots.ts'
 
@@ -74,66 +84,61 @@ const messages = defineMessages({
 		id: 'app.screenshots.no-results-description',
 		defaultMessage: 'Try a different search or filter.',
 	},
-	search: { id: 'app.screenshots.search', defaultMessage: 'Search screenshots' },
-	sortBy: { id: 'app.screenshots.sort-by', defaultMessage: 'Sort by' },
-	groupBy: { id: 'app.screenshots.group-by', defaultMessage: 'Group by' },
-	newest: { id: 'app.screenshots.sort.newest', defaultMessage: 'Newest' },
-	oldest: { id: 'app.screenshots.sort.oldest', defaultMessage: 'Oldest' },
-	name: { id: 'app.screenshots.sort.name', defaultMessage: 'Name' },
+	searchLabel: { id: 'app.screenshots.search.label', defaultMessage: 'Search screenshots' },
+	searchPlaceholder: {
+		id: 'app.screenshots.search.placeholder',
+		defaultMessage: 'Search {count, plural, one {# screenshot} other {# screenshots}}...',
+	},
+	sortDate: { id: 'app.screenshots.sort.date', defaultMessage: 'Date taken' },
+	sortName: { id: 'app.screenshots.sort.name', defaultMessage: 'Name' },
+	custom: { id: 'app.screenshots.group.custom', defaultMessage: 'Custom group' },
 	instance: { id: 'app.screenshots.group.instance', defaultMessage: 'Instance' },
 	date: { id: 'app.screenshots.group.date', defaultMessage: 'Date' },
-	none: { id: 'app.screenshots.group.none', defaultMessage: 'No grouping' },
 	today: { id: 'app.screenshots.group.today', defaultMessage: 'Today' },
 	yesterday: { id: 'app.screenshots.group.yesterday', defaultMessage: 'Yesterday' },
 	thisWeek: { id: 'app.screenshots.group.this-week', defaultMessage: 'This week' },
 	thisMonth: { id: 'app.screenshots.group.this-month', defaultMessage: 'This month' },
-	all: { id: 'app.screenshots.group.all', defaultMessage: 'All screenshots' },
-	showInFolder: { id: 'app.screenshots.show-in-folder', defaultMessage: 'Show in folder' },
+	all: { id: 'app.screenshots.group.all-screenshots', defaultMessage: 'All screenshots' },
+	emptyGroup: {
+		id: 'app.screenshots.group.empty',
+		defaultMessage: 'Drag and drop to add screenshots.',
+	},
+	deleteGroupDescription: {
+		id: 'app.screenshots.group.delete-description',
+		defaultMessage: 'Screenshots in this group will become ungrouped.',
+	},
+	open: { id: 'app.screenshots.open', defaultMessage: 'Open {name}' },
+	select: { id: 'app.screenshots.select', defaultMessage: 'Select {name}' },
+	deselect: { id: 'app.screenshots.deselect', defaultMessage: 'Deselect {name}' },
+	edit: { id: 'app.screenshots.edit', defaultMessage: 'Edit screenshot' },
 	copy: { id: 'app.screenshots.copy', defaultMessage: 'Copy image' },
 	copied: { id: 'app.screenshots.copied', defaultMessage: 'Copied' },
+	moreActions: { id: 'app.screenshots.more-actions', defaultMessage: 'More actions' },
+	showInFolder: { id: 'app.screenshots.show-in-folder', defaultMessage: 'Show in folder' },
+	goToInstance: { id: 'app.screenshots.go-to-instance', defaultMessage: 'Go to instance' },
 	instanceAndDate: {
 		id: 'app.screenshots.preview.instance-and-date',
 		defaultMessage: '{instance} · {date}',
 	},
-	goToInstance: { id: 'app.screenshots.go-to-instance', defaultMessage: 'Go to instance' },
 	deleteTitle: { id: 'app.screenshots.delete-title', defaultMessage: 'Delete screenshot' },
 	deleteDescription: {
 		id: 'app.screenshots.delete-description',
 		defaultMessage: 'Permanently delete {name}? This action cannot be undone.',
 	},
-	open: { id: 'app.screenshots.open', defaultMessage: 'Open {name}' },
-	custom: { id: 'app.screenshots.group.custom', defaultMessage: 'Custom group' },
-	ungrouped: { id: 'app.screenshots.group.ungrouped', defaultMessage: 'Ungrouped' },
-	newGroup: { id: 'app.screenshots.group.new', defaultMessage: 'New group' },
-	renameGroup: { id: 'app.screenshots.group.edit', defaultMessage: 'Edit group name' },
-	groupName: { id: 'app.screenshots.group.name', defaultMessage: 'Group name' },
-	save: { id: 'app.screenshots.group.save', defaultMessage: 'Save' },
-	deleteGroup: { id: 'app.screenshots.group.delete', defaultMessage: 'Delete group' },
-	deleteGroupDescription: {
-		id: 'app.screenshots.group.delete-description',
-		defaultMessage: 'Screenshots in this group will become ungrouped.',
-	},
-	select: { id: 'app.screenshots.select', defaultMessage: 'Select {name}' },
+	deleteSuccess: { id: 'app.screenshots.delete-success', defaultMessage: 'Screenshot deleted' },
 	selectionAriaLabel: {
 		id: 'app.screenshots.selection.aria-label',
 		defaultMessage: 'Selected screenshots',
 	},
-	selectedCount: {
-		id: 'app.screenshots.selection.selected-count',
-		defaultMessage: '{count} selected',
-	},
-	clear: { id: 'app.screenshots.selection.clear', defaultMessage: 'Clear' },
-	addToGroup: { id: 'app.screenshots.selection.add-to-group', defaultMessage: 'Add to group' },
-	removeFromGroup: {
-		id: 'app.screenshots.selection.remove-from-group',
-		defaultMessage: 'Remove from group',
-	},
-	moveTo: { id: 'app.screenshots.selection.move-to', defaultMessage: 'Move to' },
 	exportZip: { id: 'app.screenshots.selection.export-zip', defaultMessage: 'Export ZIP' },
 	zipArchive: { id: 'app.screenshots.selection.zip-archive', defaultMessage: 'ZIP archive' },
-	exportFilename: {
-		id: 'app.screenshots.selection.export-filename',
-		defaultMessage: '{name} screenshots.zip',
+	globalExportFilename: {
+		id: 'app.screenshots.selection.global-export-filename',
+		defaultMessage: 'Amberite screenshots.zip',
+	},
+	instanceExportFilename: {
+		id: 'app.screenshots.selection.instance-export-filename',
+		defaultMessage: '{instance} screenshots.zip',
 	},
 	exported: { id: 'app.screenshots.selection.exported', defaultMessage: 'Screenshots exported' },
 	bulkDeleteTitle: {
@@ -145,14 +150,17 @@ const messages = defineMessages({
 		defaultMessage:
 			'Delete {count, plural, one {# screenshot} other {# screenshots}}? This action cannot be undone.',
 	},
+	bulkDeleteSuccess: {
+		id: 'app.screenshots.selection.delete-success',
+		defaultMessage: '{count, plural, one {# screenshot deleted} other {# screenshots deleted}}',
+	},
 })
 
-const sortLabels = { newest: messages.newest, oldest: messages.oldest, name: messages.name }
 const groupByLabels = {
-	group: messages.custom,
+	none: groupingMessages.noGrouping,
+	custom: messages.custom,
 	instance: messages.instance,
 	date: messages.date,
-	none: messages.none,
 }
 
 /** Every instance's screenshots, each with the URL that shows its file, after each change. */
@@ -271,7 +279,6 @@ export class SaveEditedScreenshot extends Command.Service<SaveEditedScreenshot>(
 const ScreenshotChange = Schema.TaggedUnion({
 	Delete: { keys: Schema.Array(ScreenshotKey) },
 	Move: { keys: Schema.Array(ScreenshotKey), targetInstanceId: Schema.String },
-	CreateGroup: { name: Schema.String, screenshotIds: Schema.Array(Schema.String) },
 	RenameGroup: { id: Schema.String, name: Schema.String },
 	DeleteGroup: { id: Schema.String },
 	SetGroup: { screenshotIds: Schema.Array(Schema.String), groupId: Schema.NullOr(Schema.String) },
@@ -293,8 +300,6 @@ export class ChangeScreenshots extends Command.Service<ChangeScreenshots>()(
 						return desktop.DeleteScreenshots(change)
 					case 'Move':
 						return desktop.MoveScreenshots(change)
-					case 'CreateGroup':
-						return desktop.CreateScreenshotGroup(change)
 					case 'RenameGroup':
 						return desktop.RenameScreenshotGroup(change)
 					case 'DeleteGroup':
@@ -305,6 +310,27 @@ export class ChangeScreenshots extends Command.Service<ChangeScreenshots>()(
 			})()
 			return call.pipe(Effect.asVoid, Effect.mapError(failed))
 		}),
+	)
+}
+
+/** Makes a group holding the screenshots given, and gives its id. */
+export class CreateScreenshotGroup extends Command.Service<CreateScreenshotGroup>()(
+	'playing/CreateScreenshotGroup',
+	{
+		args: { name: Schema.String, screenshotIds: Schema.Array(Schema.String) },
+		success: Schema.String,
+		error: ScreenshotActionFailed,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => (args) =>
+				desktop.CreateScreenshotGroup(args).pipe(
+					Effect.map((group) => group.id),
+					Effect.mapError(failed),
+				),
+		),
 	)
 }
 
@@ -335,21 +361,18 @@ export class ExportScreenshots extends Command.Service<ExportScreenshots>()(
 	)
 }
 
-const Selected = Schema.Struct({
-	id: Schema.String,
-	instanceId: Schema.String,
-	fileName: Schema.String,
-	groupId: Schema.NullOr(Schema.String),
-})
-type Selected = typeof Selected.Type
+/** Opens a folded group once screenshots were held over it for a while. */
+const RestedOnGroup = Mount.make('ScreenshotsRestedOnGroup', {}, () => Effect.sleep('750 millis'))
 
 const Message = UiSchema.TaggedEnum({
 	ChangedSearch: { search: Schema.String },
-	PickedSort: { sortBy: ScreenshotSort },
+	PickedSort: { sort: ScreenshotSort },
 	PickedGroupBy: { groupBy: ScreenshotGroupBy },
-	ClickedOpen: { id: Schema.String },
+	ToggledSection: { key: Schema.String },
+	ClickedCard: { id: Schema.String, shift: Schema.Boolean },
+	ShowedInViewer: { id: Schema.String },
 	ClosedViewer: {},
-	ClickedEdit: {},
+	ClickedEdit: { id: Schema.String },
 	FinishedEditing: {},
 	SavedEdit: { id: Schema.String, png: Schema.Uint8Array, replace: Schema.Boolean },
 	SavedScreenshot: { id: Schema.String },
@@ -357,57 +380,79 @@ const Message = UiSchema.TaggedEnum({
 	Copied: { id: Schema.String },
 	ForgotCopied: { id: Schema.String },
 	ClickedReveal: { path: Schema.String },
-	ClickedDelete: { key: ScreenshotKey },
+	ToggledMenu: { id: Schema.String, open: Schema.Boolean },
+	ClickedDelete: { ids: Schema.Array(Schema.String) },
 	ConfirmedDelete: {},
 	CancelledDelete: {},
-	ToggledSelected: { screenshot: Selected },
+	Deleted: { ids: Schema.Array(Schema.String) },
+	ToggledSelected: { id: Schema.String },
 	ClearedSelection: {},
-	ClickedDeleteSelected: {},
-	ClickedExport: { fileName: Schema.String, filterName: Schema.String },
+	ClickedExport: {},
 	Exported: { picked: Schema.Boolean },
-	PickedMoveTarget: { instanceId: Schema.String },
-	PickedGroup: { groupId: Schema.NullOr(Schema.String) },
+	/** Screenshots were dropped on another section: a custom group, or an instance. */
+	Dropped: { ids: Schema.Array(Schema.String), section: Schema.String },
+	ClickedUngroup: {},
+	Regrouped: {},
 	ClickedNewGroup: {},
-	ClickedRenameGroup: { group: ScreenshotGroup },
-	ChangedGroupName: { name: Schema.String },
-	ConfirmedGroupName: {},
-	CancelledGroupName: {},
-	ClickedDeleteGroup: { group: ScreenshotGroup },
+	CreatedGroup: { id: Schema.String },
+	ChangedRenaming: { id: Schema.String, renaming: Schema.Boolean },
+	RenamedGroup: { id: Schema.String, name: Schema.String },
+	ClickedDeleteGroup: { id: Schema.String },
 	ConfirmedDeleteGroup: {},
 	CancelledDeleteGroup: {},
 	FailedAction: { reason: Schema.String },
 	FinishedAction: {},
 })
 type Message = typeof Message.Type
+type H = Html.H<Message>
 
-const finished = Command.match({
-	onSuccess: () => Message.FinishedAction(),
-	onFailure: (error: ScreenshotActionFailed) => Message.FailedAction({ reason: error.reason }),
-})
+const failedAction = (error: ScreenshotActionFailed) =>
+	Message.FailedAction({ reason: error.reason })
 
-const change = (screenshotChange: ScreenshotChange) =>
-	ChangeScreenshots.make({ change: screenshotChange }).pipe(finished)
+const change = (screenshotChange: ScreenshotChange, done: Message = Message.FinishedAction()) =>
+	ChangeScreenshots.make({ change: screenshotChange }).pipe(
+		Command.match({ onSuccess: () => done, onFailure: failedAction }),
+	)
 
 const keyOf = ({ instanceId, fileName }: ScreenshotKey) => ({ instanceId, fileName })
+
+const valueOf = <A, E>(result: AsyncResult.AsyncResult<ReadonlyArray<A>, E>): ReadonlyArray<A> =>
+	AsyncResult.isSuccess(result) ? result.value : []
+
+const pageOf = (props: { readonly instanceId: string | null }): 'global' | 'instance' =>
+	props.instanceId === null ? 'global' : 'instance'
+
+/** The page's own screenshots: one instance's, or every one's. */
+const ownShots = (
+	{ instanceId }: { readonly instanceId: string | null },
+	result: AsyncResult.AsyncResult<ReadonlyArray<ShownScreenshot>>,
+) => valueOf(result).filter((shot) => instanceId === null || shot.instanceId === instanceId)
+
+const viewOf = (
+	view: ScreenshotsView | null,
+	kept: AsyncResult.AsyncResult<ScreenshotsView>,
+): ScreenshotsView => view ?? (AsyncResult.isSuccess(kept) ? kept.value : defaultScreenshotsView)
 
 /**
  * The screenshots of one instance (its Screenshots tab) or of every instance (the Screenshots
  * page), searched, sorted and grouped. A screenshot opens in the viewer, which edits it; selected
- * ones are exported, moved, grouped or deleted together.
+ * ones are exported, grouped or deleted together, and dragged between groups or instances.
  */
 export const ScreenshotsNoDeps = Html.component({
 	name: 'Screenshots',
 	props: Schema.Struct({ instanceId: Schema.NullOr(Schema.String) }),
 	model: Schema.Struct({
 		search: Schema.String,
-		sortBy: ScreenshotSort,
-		groupBy: ScreenshotGroupBy,
-		selected: Schema.Array(Selected),
+		/** The layout once changed here. Until then it is the kept one. */
+		view: Schema.NullOr(ScreenshotsView),
+		selected: Schema.Array(Schema.String),
 		/** The screenshots the delete confirmation is for. */
-		deleting: Schema.NullOr(Schema.Array(ScreenshotKey)),
-		/** The group being named: a new one for the selection when `id` is null. */
-		naming: Schema.NullOr(Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })),
-		deletingGroup: Schema.NullOr(ScreenshotGroup),
+		deleting: Schema.NullOr(Schema.Array(Schema.String)),
+		/** The group whose name is being typed over, such as one just made. */
+		renaming: Schema.NullOr(Schema.String),
+		deletingGroup: Schema.NullOr(Schema.String),
+		/** The one open menu: a card's right-click menu, or its "more" menu. */
+		menu: Schema.NullOr(Schema.String),
 		/** The screenshot the viewer shows, and whether it is being edited. */
 		viewing: Schema.NullOr(Schema.String),
 		editing: Schema.Boolean,
@@ -419,40 +464,58 @@ export const ScreenshotsNoDeps = Html.component({
 	queries: {
 		screenshots: { query: ShownScreenshots, args: () => ({}) },
 		groups: { query: ScreenshotGroups, args: () => ({}) },
-		instances: { query: LocalInstances, args: () => ({}) },
+		view: { query: KeptScreenshotsView, args: ({ props }) => ({ page: pageOf(props) }) },
 	},
 }).make({
-	init: ({ props }) => ({
+	init: () => ({
 		search: '',
-		sortBy: 'newest',
-		groupBy: props.instanceId === null ? 'instance' : 'date',
+		view: null,
 		selected: [],
 		deleting: null,
-		naming: null,
+		renaming: null,
 		deletingGroup: null,
+		menu: null,
 		viewing: null,
 		editing: false,
 		copied: null,
 	}),
 	update: {
 		ChangedSearch: ($, { search }) => $.evolve({ search }),
-		PickedSort: ($, { sortBy }) => $.evolve({ sortBy }),
-		PickedGroupBy: ($, { groupBy }) => $.evolve({ groupBy }),
-		ClickedOpen: ($, { id }) => $.evolve({ viewing: id, editing: false }),
+		PickedSort: ($, { sort }) => {
+			const view = { ...viewOf($.model.view, $.queries.view), sort }
+			return $.evolve({ view }).run(SaveScreenshotsView.make({ page: pageOf($.props), view }))
+		},
+		PickedGroupBy: ($, { groupBy }) => {
+			const view = { ...viewOf($.model.view, $.queries.view), groupBy }
+			return $.evolve({ view }).run(SaveScreenshotsView.make({ page: pageOf($.props), view }))
+		},
+		ToggledSection: ($, { key }) => {
+			const before = viewOf($.model.view, $.queries.view)
+			const view = {
+				...before,
+				collapsed: before.collapsed.includes(key)
+					? before.collapsed.filter((each) => each !== key)
+					: [...before.collapsed, key],
+			}
+			return $.evolve({ view }).run(SaveScreenshotsView.make({ page: pageOf($.props), view }))
+		},
+		ClickedCard: ($, { id, shift }) =>
+			shift || $.model.selected.length > 0
+				? $.evolve({ selected: toggled($.model.selected, id) })
+				: $.evolve({ viewing: id, editing: false, menu: null }),
+		ShowedInViewer: ($, { id }) => $.evolve({ viewing: id, editing: false }),
 		ClosedViewer: ($) => $.evolve({ viewing: null, editing: false }),
-		ClickedEdit: ($) => $.evolve({ editing: true }),
+		ClickedEdit: ($, { id }) => $.evolve({ viewing: id, editing: true, menu: null }),
 		FinishedEditing: ($) => $.evolve({ editing: false }),
 		SavedEdit: ($, { id, png, replace }) => {
-			const shot = AsyncResult.isSuccess($.queries.screenshots)
-				? $.queries.screenshots.value.find((each) => each.id === id)
-				: undefined
+			const shot = valueOf($.queries.screenshots).find((each) => each.id === id)
 			return shot === undefined
 				? $.model
 				: $.run(
 						SaveEditedScreenshot.make({ key: keyOf(shot), image: png, replace }).pipe(
 							Command.match({
 								onSuccess: (savedId) => Message.SavedScreenshot({ id: savedId }),
-								onFailure: (error) => Message.FailedAction({ reason: error.reason }),
+								onFailure: failedAction,
 							}),
 						),
 					)
@@ -461,19 +524,14 @@ export const ScreenshotsNoDeps = Html.component({
 		SavedScreenshot: ($, { id }) =>
 			$.evolve({
 				editing: false,
-				viewing:
-					AsyncResult.isSuccess($.queries.screenshots) &&
-					$.queries.screenshots.value.some((shot) => shot.id === id)
-						? id
-						: $.model.viewing,
+				viewing: valueOf($.queries.screenshots).some((shot) => shot.id === id)
+					? id
+					: $.model.viewing,
 			}),
 		ClickedCopy: ($, { id, path }) =>
 			$.run(
 				CopyScreenshot.make({ path }).pipe(
-					Command.match({
-						onSuccess: () => Message.Copied({ id }),
-						onFailure: (error) => Message.FailedAction({ reason: error.reason }),
-					}),
+					Command.match({ onSuccess: () => Message.Copied({ id }), onFailure: failedAction }),
 				),
 			),
 		Copied: ($, { id }) =>
@@ -483,39 +541,76 @@ export const ScreenshotsNoDeps = Html.component({
 				),
 			),
 		ForgotCopied: ($, { id }) => ($.model.copied === id ? $.evolve({ copied: null }) : $.model),
-		ClickedReveal: ($, { path }) => $.run(RevealScreenshot.make({ path }).pipe(finished)),
-		ClickedDelete: ($, { key }) => $.evolve({ deleting: [key] }),
+		ClickedReveal: ($, { path }) =>
+			$.run(
+				RevealScreenshot.make({ path }).pipe(
+					Command.match({ onSuccess: () => Message.FinishedAction(), onFailure: failedAction }),
+				),
+			),
+		ToggledMenu: ($, { id, open }) =>
+			open ? $.evolve({ menu: id }) : $.model.menu === id ? $.evolve({ menu: null }) : $.model,
+		ClickedDelete: ($, { ids }) => $.evolve({ deleting: ids }),
 		CancelledDelete: ($) => $.evolve({ deleting: null }),
 		ConfirmedDelete: ($) => {
-			const keys = $.model.deleting
-			// The viewer covers the page, so a delete while it is open is of the screenshot it shows.
-			const closed = $.evolve({ deleting: null, selected: [], viewing: null, editing: false })
-			return keys === null ? closed : closed.run(change({ _tag: 'Delete', keys }))
+			const ids = $.model.deleting ?? []
+			const keys = valueOf($.queries.screenshots)
+				.filter((shot) => ids.includes(shot.id))
+				.map(keyOf)
+			const closed = $.evolve({ deleting: null })
+			return keys.length === 0
+				? closed
+				: closed.run(change({ _tag: 'Delete', keys }, Message.Deleted({ ids })))
 		},
-		ToggledSelected: ($, { screenshot }) =>
-			$.evolve({
-				selected: $.model.selected.some((shot) => shot.id === screenshot.id)
-					? $.model.selected.filter((shot) => shot.id !== screenshot.id)
-					: [...$.model.selected, screenshot],
-			}),
+		Deleted: ($, { ids }) => {
+			const { viewing } = $.model
+			const viewed = viewing !== null && ids.includes(viewing)
+			return $.evolve({
+				selected: $.model.selected.filter((id) => !ids.includes(id)),
+				...(viewed ? { viewing: null, editing: false } : {}),
+			}).send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title:
+							ids.length === 1
+								? $.reads.intl.formatMessage(messages.deleteSuccess)
+								: $.reads.intl.formatMessage(messages.bulkDeleteSuccess, { count: ids.length }),
+						type: 'success',
+					},
+				}),
+			)
+		},
+		ToggledSelected: ($, { id }) => $.evolve({ selected: toggled($.model.selected, id) }),
 		ClearedSelection: ($) => $.evolve({ selected: [] }),
-		ClickedDeleteSelected: ($) => $.evolve({ deleting: $.model.selected.map(keyOf) }),
-		ClickedExport: ($, { fileName, filterName }) =>
-			$.run(
+		ClickedExport: ($) => {
+			const { selected } = $.model
+			const { formatMessage } = $.reads.intl
+			const shots = ownShots($.props, $.queries.screenshots).filter((shot) =>
+				selected.includes(shot.id),
+			)
+			const [first] = shots
+			if (first === undefined) return $.model
+			return $.run(
 				ExportScreenshots.make({
-					keys: $.model.selected.map(keyOf),
-					fileName,
-					filterName,
+					keys: shots.map(keyOf),
+					fileName:
+						$.props.instanceId === null
+							? formatMessage(messages.globalExportFilename)
+							: formatMessage(messages.instanceExportFilename, {
+									instance: first.instanceName.replace(/[\\/:*?"<>|]/g, '-'),
+								}),
+					filterName: formatMessage(messages.zipArchive),
 				}).pipe(
 					Command.match({
 						onSuccess: (picked) => Message.Exported({ picked }),
-						onFailure: (error) => Message.FailedAction({ reason: error.reason }),
+						onFailure: failedAction,
 					}),
 				),
-			),
+			)
+		},
 		Exported: ($, { picked }) =>
 			picked
-				? $.evolve({ selected: [] }).send(
+				? $.send(
 						Notifications,
 						NotificationChange.Added({
 							notification: {
@@ -525,48 +620,83 @@ export const ScreenshotsNoDeps = Html.component({
 						}),
 					)
 				: $.model,
-		PickedMoveTarget: ($, { instanceId }) =>
-			$.evolve({ selected: [] }).run(
-				change({
-					_tag: 'Move',
-					keys: $.model.selected.filter((shot) => shot.instanceId !== instanceId).map(keyOf),
-					targetInstanceId: instanceId,
-				}),
-			),
-		PickedGroup: ($, { groupId }) =>
-			$.evolve({ selected: [] }).run(
-				change({
-					_tag: 'SetGroup',
-					screenshotIds: $.model.selected.map((shot) => shot.id),
-					groupId,
-				}),
-			),
-		ClickedNewGroup: ($) => $.evolve({ naming: { id: null, name: '' } }),
-		ClickedRenameGroup: ($, { group }) => $.evolve({ naming: group }),
-		ChangedGroupName: ($, { name }) =>
-			$.model.naming === null ? $.model : $.evolve({ naming: { ...$.model.naming, name } }),
-		ConfirmedGroupName: ($) => {
-			const naming = $.model.naming
-			if (naming === null || naming.name.trim() === '') return $.model
-			if (naming.id !== null)
-				return $.evolve({ naming: null }).run(
-					change({ _tag: 'RenameGroup', id: naming.id, name: naming.name }),
+		Dropped: ($, { ids, section }) => {
+			const target = screenshotSections(valueOf($.queries.screenshots), {
+				...viewOf($.model.view, $.queries.view),
+				search: '',
+				groups: valueOf($.queries.groups),
+				renaming: null,
+				now: now(),
+			}).find((each) => each.key === section)?.title
+			if (target?._tag === 'Group')
+				return $.run(
+					change(
+						{ _tag: 'SetGroup', screenshotIds: ids, groupId: target.group?.id ?? null },
+						Message.Regrouped(),
+					),
 				)
-			return $.evolve({ naming: null, selected: [], groupBy: 'group' }).run(
-				change({
-					_tag: 'CreateGroup',
-					name: naming.name,
-					screenshotIds: $.model.selected.map((shot) => shot.id),
-				}),
+			if (target?._tag !== 'Instance') return $.model
+			const keys = valueOf($.queries.screenshots)
+				.filter((shot) => ids.includes(shot.id))
+				.map(keyOf)
+			return $.run(
+				change({ _tag: 'Move', keys, targetInstanceId: target.instanceId }, Message.Regrouped()),
 			)
 		},
-		CancelledGroupName: ($) => $.evolve({ naming: null }),
-		ClickedDeleteGroup: ($, { group }) => $.evolve({ deletingGroup: group }),
+		ClickedUngroup: ($) =>
+			$.run(
+				change(
+					{
+						_tag: 'SetGroup',
+						screenshotIds: ownShots($.props, $.queries.screenshots)
+							.filter((shot) => shot.groupId !== null && $.model.selected.includes(shot.id))
+							.map((shot) => shot.id),
+						groupId: null,
+					},
+					Message.Regrouped(),
+				),
+			),
+		Regrouped: ($) => $.evolve({ selected: [] }),
+		ClickedNewGroup: ($) => {
+			const nameOf = (number: number) =>
+				$.reads.intl.formatMessage(groupingMessages.defaultName, { number })
+			return $.run(
+				CreateScreenshotGroup.make({
+					name: nameOf(nextGroupNumber(valueOf($.queries.groups), nameOf)),
+					screenshotIds: ownShots($.props, $.queries.screenshots)
+						.filter((shot) => $.model.selected.includes(shot.id))
+						.map((shot) => shot.id),
+				}).pipe(
+					Command.match({
+						onSuccess: (id) => Message.CreatedGroup({ id }),
+						onFailure: failedAction,
+					}),
+				),
+			)
+		},
+		CreatedGroup: ($, { id }) => {
+			const view = { ...viewOf($.model.view, $.queries.view), groupBy: 'custom' as const }
+			return $.evolve({ view, renaming: id, selected: [] }).run(
+				SaveScreenshotsView.make({ page: pageOf($.props), view }),
+			)
+		},
+		ChangedRenaming: ($, { id, renaming }) =>
+			renaming
+				? $.evolve({ renaming: id })
+				: $.model.renaming === id
+					? $.evolve({ renaming: null })
+					: $.model,
+		RenamedGroup: ($, { id, name }) => $.run(change({ _tag: 'RenameGroup', id, name })),
+		// A group can hold another instance's screenshots, which its own tab doesn't show.
+		ClickedDeleteGroup: ($, { id }) =>
+			valueOf($.queries.screenshots).some((shot) => shot.groupId === id)
+				? $.evolve({ deletingGroup: id })
+				: $.run(change({ _tag: 'DeleteGroup', id })),
 		CancelledDeleteGroup: ($) => $.evolve({ deletingGroup: null }),
 		ConfirmedDeleteGroup: ($) => {
-			const group = $.model.deletingGroup
+			const id = $.model.deletingGroup
 			const closed = $.evolve({ deletingGroup: null })
-			return group === null ? closed : closed.run(change({ _tag: 'DeleteGroup', id: group.id }))
+			return id === null ? closed : closed.run(change({ _tag: 'DeleteGroup', id }))
 		},
 		FailedAction: ($, { reason }) =>
 			$.send(
@@ -582,76 +712,61 @@ export const ScreenshotsNoDeps = Html.component({
 		FinishedAction: ($) => $.model,
 	},
 	view: (h, model) => {
-		const intl = h.reads.intl
+		const { intl } = h.reads
+		const t = intl.formatMessage
+		const { screenshots, groups, view: kept } = h.queries
 		const everyInstance = h.props.instanceId === null
-		const all = AsyncResult.isSuccess(h.queries.screenshots) ? h.queries.screenshots.value : null
-		const groups = AsyncResult.isSuccess(h.queries.groups) ? h.queries.groups.value : []
-		const instances = AsyncResult.isSuccess(h.queries.instances) ? h.queries.instances.value : []
-		const sections =
-			all === null
-				? []
-				: screenshotSections(all, {
-						instanceId: h.props.instanceId,
-						search: model.search,
-						sortBy: model.sortBy,
-						groupBy: model.groupBy,
-						groups,
-						now: DateTime.makeZonedUnsafe(DateTime.nowUnsafe(), {
-							timeZone: DateTime.zoneMakeLocal(),
-						}),
-					})
-		const anyAtAll =
-			all !== null && all.some((shot) => everyInstance || shot.instanceId === h.props.instanceId)
-		const selectedIds = new Set(model.selected.map((shot) => shot.id))
+		const all = ownShots(h.props, screenshots)
+		const view = viewOf(model.view, kept)
+		const { groupBy } = view
+		const loading =
+			!AsyncResult.isSuccess(screenshots) ||
+			AsyncResult.isInitial(kept) ||
+			(groupBy === 'custom' && !AsyncResult.isSuccess(groups))
+		const sections = screenshotSections(all, {
+			...view,
+			search: model.search,
+			groups: valueOf(groups),
+			renaming: model.renaming,
+			now: now(),
+		})
 		const shown = sections.flatMap((section) => section.screenshots)
 		const viewed = shown.find((shot) => shot.id === model.viewing)
-		const exportName =
-			(everyInstance
-				? undefined
-				: instances.find((instance) => instance.id === h.props.instanceId)?.name
-			)?.replace(/[\\/:*?"<>|]/g, '-') ?? intl.formatMessage(messages.heading)
+		const selected = all.filter((shot) => model.selected.includes(shot.id))
+		const busy =
+			h.isRunning(ChangeScreenshots) ||
+			h.isRunning(CreateScreenshotGroup) ||
+			h.isRunning(ExportScreenshots)
+		const deleting = model.deleting ?? []
 		return h.div
 			.class(
-				'flex h-full w-full flex-col gap-3',
-				all !== null && !anyAtAll && 'justify-center',
-				model.selected.length > 0 && 'pb-20',
+				'flex h-full w-full flex-col gap-4',
+				!loading && all.length === 0 && 'justify-center pb-[20vh]',
+				selected.length > 0 && 'pb-20',
 			)
 			.children(
-				everyInstance &&
-					anyAtAll &&
-					h.h1
-						.class('m-0 text-2xl font-bold text-contrast')
-						.children(intl.formatMessage(messages.heading)),
-				anyAtAll && toolbar(h, intl, model),
-				all !== null &&
-					!anyAtAll &&
-					empty(
-						h,
-						intl.formatMessage(messages.emptyHeading),
-						intl.formatMessage(messages.emptyDescription),
-					),
-				anyAtAll &&
-					sections.length === 0 &&
-					empty(
-						h,
-						intl.formatMessage(messages.noResultsHeading),
-						intl.formatMessage(messages.noResultsDescription),
-					),
-				anyAtAll &&
-					sections.map((section) =>
-						sectionView(h, intl, section, {
-							showTitle: model.groupBy !== 'none',
-							showInstance: everyInstance && model.groupBy !== 'instance',
-							selectedIds,
-						}),
-					),
-				model.selected.length > 0 &&
-					selectionBar(h, intl, {
-						selected: model.selected,
-						groups,
-						instances,
-						exportName: intl.formatMessage(messages.exportFilename, { name: exportName }),
-					}),
+				!loading &&
+					all.length > 0 &&
+					toolbar(h, intl, { ...model, view, everyInstance, count: all.length }),
+				ReadyTransition(h, {
+					key: 'ready',
+					pending: loading,
+					content:
+						all.length === 0
+							? empty(h, t(messages.emptyHeading), t(messages.emptyDescription))
+							: shown.length === 0 && !sections.some(isRenamed(model.renaming))
+								? empty(h, t(messages.noResultsHeading), t(messages.noResultsDescription))
+								: sectionList(h, intl, sections, {
+										view,
+										everyInstance,
+										searching: model.search.trim() !== '',
+										selected,
+										renaming: model.renaming,
+										menu: model.menu,
+										copied: model.copied,
+									}),
+				}),
+				selected.length > 0 && selectionBar(h, intl, selected, busy),
 				ImageViewerEditor(h, {
 					key: 'viewer',
 					props: {
@@ -661,9 +776,10 @@ export const ScreenshotsNoDeps = Html.component({
 						saving: h.isRunning(SaveEditedScreenshot),
 					},
 					onEmit: {
-						Show: ({ id }) => Message.ClickedOpen({ id }),
+						Show: ({ id }) => Message.ShowedInViewer({ id }),
 						Hide: () => Message.ClosedViewer(),
-						RequestedEdit: () => Message.ClickedEdit(),
+						RequestedEdit: () =>
+							model.viewing === null ? undefined : Message.ClickedEdit({ id: model.viewing }),
 						FinishedEditing: () => Message.FinishedEditing(),
 						Save: ({ id, png, mode }) =>
 							Message.SavedEdit({ id, png, replace: mode === 'replace_edit' }),
@@ -677,18 +793,14 @@ export const ScreenshotsNoDeps = Html.component({
 					key: 'delete',
 					props: {
 						open: model.deleting !== null,
-						title: intl.formatMessage(
-							(model.deleting?.length ?? 0) > 1 ? messages.bulkDeleteTitle : messages.deleteTitle,
-						),
+						title: t(deleting.length > 1 ? messages.bulkDeleteTitle : messages.deleteTitle),
 						description:
-							(model.deleting?.length ?? 0) > 1
-								? intl.formatMessage(messages.bulkDeleteDescription, {
-										count: model.deleting?.length ?? 0,
-									})
-								: intl.formatMessage(messages.deleteDescription, {
-										name: model.deleting?.[0]?.fileName ?? '',
+							deleting.length > 1
+								? t(messages.bulkDeleteDescription, { count: deleting.length })
+								: t(messages.deleteDescription, {
+										name: all.find((shot) => shot.id === deleting[0])?.fileName ?? '',
 									}),
-						proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
+						proceedLabel: t(commonMessages.deleteLabel),
 						danger: true,
 					},
 					onEmit: {
@@ -697,50 +809,13 @@ export const ScreenshotsNoDeps = Html.component({
 						AfterHide: () => undefined,
 					},
 				}),
-				NewModal(h, {
-					key: 'group-name',
-					props: {
-						open: model.naming !== null,
-						header: intl.formatMessage(
-							model.naming?.id === null ? messages.newGroup : messages.renameGroup,
-						),
-						width: '420px',
-						hasActions: true,
-					},
-					onEmit: { Hide: () => Message.CancelledGroupName(), AfterHide: () => undefined },
-					slots: {
-						body: h.form
-							.on('submit', Message.ConfirmedGroupName(), { preventDefault: true })
-							.children(
-								model.naming !== null &&
-									Input(h, {
-										key: 'group-name-input',
-										value: model.naming.name,
-										placeholder: intl.formatMessage(messages.groupName),
-										onInput: (value) => Message.ChangedGroupName({ name: String(value ?? '') }),
-									}),
-							),
-						actions: h.div.class('flex justify-end gap-2').children(
-							Button(h, {})
-								.on('click', Message.CancelledGroupName())
-								.children(intl.formatMessage(commonMessages.cancelButton)),
-							Button(h, {
-								type: 'colored',
-								color: 'brand',
-								disabled: (model.naming?.name.trim() ?? '') === '',
-							})
-								.on('click', Message.ConfirmedGroupName())
-								.children(intl.formatMessage(messages.save)),
-						),
-					},
-				}),
 				ConfirmModal(h, {
 					key: 'delete-group',
 					props: {
 						open: model.deletingGroup !== null,
-						title: intl.formatMessage(messages.deleteGroup),
-						description: intl.formatMessage(messages.deleteGroupDescription),
-						proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
+						title: t(groupingMessages.deleteGroup),
+						description: t(messages.deleteGroupDescription),
+						proceedLabel: t(commonMessages.deleteLabel),
 						danger: true,
 					},
 					onEmit: {
@@ -752,6 +827,18 @@ export const ScreenshotsNoDeps = Html.component({
 			)
 	},
 })
+
+/** Now, in this computer's time zone. */
+const now = () =>
+	DateTime.makeZonedUnsafe(DateTime.nowUnsafe(), { timeZone: DateTime.zoneMakeLocal() })
+
+const toggled = (ids: ReadonlyArray<string>, id: string) =>
+	ids.includes(id) ? ids.filter((each) => each !== id) : [...ids, id]
+
+const isRenamed =
+	(renaming: string | null) =>
+	({ title }: ScreenshotSection) =>
+		renaming !== null && title._tag === 'Group' && title.group?.id === renaming
 
 const viewerItem = (
 	intl: VIntl,
@@ -792,7 +879,7 @@ const viewerActions = (
 						'hover:!bg-red focus-visible:!bg-red hover:!text-[var(--color-accent-contrast)] focus-visible:!text-[var(--color-accent-contrast)]',
 				)
 				.on('click', message)
-				.children(icon(h).class(isCopied && key === 'copy' && 'text-brand')),
+				.children(icon(h).class(isCopied && key === 'copy' && 'text-green')),
 		})
 	return [
 		action(
@@ -811,7 +898,7 @@ const viewerActions = (
 			'delete',
 			intl.formatMessage(commonMessages.deleteLabel),
 			TrashIcon,
-			Message.ClickedDelete({ key: keyOf(shot) }),
+			Message.ClickedDelete({ ids: [shot.id] }),
 		),
 	]
 }
@@ -823,60 +910,70 @@ const empty = (h: Html.H<Message>, heading: string, description: string) =>
 		.children(EmptyState(h, { type: 'no-images', heading, description }))
 
 const toolbar = (
-	h: Html.H<Message>,
+	h: H,
 	intl: VIntl,
-	model: {
+	{
+		search,
+		view,
+		everyInstance,
+		count,
+	}: {
 		readonly search: string
-		readonly sortBy: ScreenshotSort
-		readonly groupBy: ScreenshotGroupBy
+		readonly view: ScreenshotsView
+		readonly everyInstance: boolean
+		readonly count: number
 	},
-) =>
-	h.div.class('flex flex-wrap items-center gap-2').children(
-		Input(h, {
-			key: 'search',
-			value: model.search,
-			icon: SearchIcon,
-			type: 'text',
-			placeholder: intl.formatMessage(messages.search),
-			clearable: true,
-			wrapperClass: 'min-w-[16rem] flex-1',
-			onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
-			onClear: Message.ChangedSearch({ search: '' }),
-		}),
-		Combobox(h, {
-			key: 'sort',
-			prefix: ArrowUpDownIcon(h).class('size-5 text-primary'),
-			label: intl.formatMessage(messages.sortBy),
-			class: 'w-max',
-			menuClass: 'min-w-40',
-			value: model.sortBy,
-			options: ScreenshotSort.literals.map((sort) => ({
-				value: sort,
-				label: intl.formatMessage(sortLabels[sort]),
-			})),
-			onSelect: (sortBy) => Message.PickedSort({ sortBy }),
-		}),
-		Combobox(h, {
-			key: 'group-by',
-			prefix: LayoutGridIcon(h).class('size-5 text-primary'),
-			label: intl.formatMessage(messages.groupBy),
-			class: 'w-max',
-			menuClass: 'min-w-40',
-			value: model.groupBy,
-			options: ScreenshotGroupBy.literals.map((groupBy) => ({
-				value: groupBy,
-				label: intl.formatMessage(groupByLabels[groupBy]),
-			})),
-			onSelect: (groupBy) => Message.PickedGroupBy({ groupBy }),
+) => {
+	const t = intl.formatMessage
+	return h.div.class('flex flex-col gap-4').children(
+		h.div.class('flex flex-wrap items-center justify-between gap-2').children(
+			everyInstance &&
+				h.h1.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.heading)),
+			Button(h, { type: 'outlined', size: 'lg' })
+				.class('ml-auto', everyInstance && '-my-1')
+				.on('click', Message.ClickedNewGroup())
+				.children(SquarePlusIcon(h).attr('aria-hidden', 'true'), t(groupingMessages.newGroup)),
+		),
+		ListToolbar(h, {
+			key: 'toolbar',
+			intl,
+			search: {
+				value: search,
+				onInput: (search) => Message.ChangedSearch({ search }),
+				label: t(messages.searchLabel),
+				placeholder: t(messages.searchPlaceholder, { count }),
+			},
+			controls: [
+				SortMenu(h, {
+					intl,
+					key: 'sort',
+					fields: [
+						{ value: 'date', label: t(messages.sortDate), kind: 'date' },
+						{ value: 'name', label: t(messages.sortName), kind: 'alphabetical' },
+					],
+					value: view.sort,
+					onSort: (sort) => Message.PickedSort({ sort }),
+				}),
+				GroupMenu(h, {
+					intl,
+					key: 'group-by',
+					value: view.groupBy,
+					options: ScreenshotGroupBy.literals
+						.filter((groupBy) => groupBy !== 'instance' || everyInstance)
+						.map((groupBy) => ({ value: groupBy, label: t(groupByLabels[groupBy]) })),
+					onSelect: (groupBy) => Message.PickedGroupBy({ groupBy }),
+				}),
+			],
 		}),
 	)
+}
 
 const sectionName = (intl: VIntl, title: SectionTitle) => {
 	switch (title._tag) {
 		case 'All':
 			return intl.formatMessage(messages.all)
 		case 'Group':
-			return title.group?.name ?? intl.formatMessage(messages.ungrouped)
+			return title.group?.name ?? intl.formatMessage(groupingMessages.ungrouped)
 		case 'Instance':
 			return title.name
 		case 'Recent':
@@ -889,312 +986,361 @@ const sectionName = (intl: VIntl, title: SectionTitle) => {
 	}
 }
 
-const sectionView = (
-	h: Html.H<Message>,
+/** What the sections and their cards draw from, the same for all of them. */
+interface ListState {
+	readonly view: ScreenshotsView
+	readonly everyInstance: boolean
+	readonly searching: boolean
+	readonly selected: ReadonlyArray<ShownScreenshot>
+	readonly renaming: string | null
+	readonly menu: string | null
+	readonly copied: string | null
+}
+
+/** The sections. Custom groups and instances take screenshots dragged from another. */
+const sectionList = (
+	h: H,
 	intl: VIntl,
-	section: ScreenshotSection<ShownScreenshot>,
-	options: {
-		readonly showTitle: boolean
-		readonly showInstance: boolean
-		readonly selectedIds: ReadonlySet<string>
-	},
+	sections: ReadonlyArray<ScreenshotSection<ShownScreenshot>>,
+	state: ListState,
 ) => {
-	const group = section.title._tag === 'Group' ? section.title.group : null
-	const groupAction = (key: string, label: string, icon: typeof TrashIcon, message: Message) =>
-		Tooltip(h, {
-			key: `${key}:${section.key}`,
-			text: label,
-			trigger: IconButton(h, { label, type: 'quiet', size: 'sm' })
-				.on('click', message)
-				.children(icon(h)),
-		})
-	return h.section
-		.key(section.key)
-		.class('flex flex-col gap-2.5')
-		.children(
-			options.showTitle &&
-				h.div
-					.class('flex items-center gap-2')
-					.children(
-						h.h2
-							.class('m-0 flex items-center gap-2 text-base font-semibold text-primary')
-							.children(
-								sectionName(intl, section.title),
-								h.span
-									.class(
-										'rounded-full border border-solid border-surface-3 bg-surface-2 px-2 text-sm font-medium',
-									)
-									.children(String(section.screenshots.length)),
-							),
-						group !== null &&
-							h.div
-								.class('ml-auto flex gap-1')
-								.children(
-									groupAction(
-										'rename',
-										intl.formatMessage(messages.renameGroup),
-										EditIcon,
-										Message.ClickedRenameGroup({ group }),
-									),
-									groupAction(
-										'delete',
-										intl.formatMessage(messages.deleteGroup),
-										TrashIcon,
-										Message.ClickedDeleteGroup({ group }),
-									),
-								),
-					),
-			h.div.class('grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-3').children(
-				section.screenshots.map((shot) =>
-					card(h, intl, shot, {
-						showInstance: options.showInstance,
-						selected: options.selectedIds.has(shot.id),
-						selecting: options.selectedIds.size > 0,
+	const { groupBy } = state.view
+	const [first] = state.selected
+	return GroupedRows(h, {
+		key: 'sections',
+		props: {
+			groups: sections.map(({ key, screenshots }) => ({
+				id: key,
+				rows: screenshots.map((shot) => shot.id),
+			})),
+			selected: state.selected.map((shot) => shot.id),
+			disabled: groupBy !== 'custom' && groupBy !== 'instance',
+		},
+		onEmit: { Moved: ({ ids, group }) => Message.Dropped({ ids, section: group }) },
+		view: (rows) =>
+			h.div.class('w-full').children(
+				sections.map((section) =>
+					sectionView(h, intl, section, state, {
+						takes: rows.over === section.key,
+						target: (area) => rows.group(area, section.key),
+						card: (shot) =>
+							card(h, intl, shot, state, {
+								dragged: rows.dragging.includes(shot.id),
+								draggable: (element) => rows.row(element, shot.id),
+							}),
 					}),
 				),
+				first !== undefined &&
+					state.selected.length > 1 &&
+					rows.preview(h.div.key('preview')).children(
+						h.div.class('w-64').children(
+							DragPreviewStack(h, {
+								count: state.selected.length,
+								content: h.div
+									.class(
+										'card-surface relative aspect-video w-full overflow-hidden rounded-xl border-surface-5 bg-surface-2 opacity-90 shadow-lg',
+									)
+									.children(
+										h.img.attrs({ src: first.url, alt: '' }).class('h-full w-full object-cover'),
+									),
+							}),
+						),
+					),
 			),
+	})
+}
+
+const sectionView = (
+	h: H,
+	intl: VIntl,
+	{ key, title, screenshots }: ScreenshotSection<ShownScreenshot>,
+	{ view, searching, renaming }: ListState,
+	{
+		takes,
+		target,
+		card,
+	}: {
+		/** The screenshots held over the section would move to it. */
+		readonly takes: boolean
+		/** Lets screenshots be dropped on `area`. */
+		readonly target: (area: ReturnType<H['div']['key']>) => ReturnType<H['div']['key']>
+		readonly card: (shot: ShownScreenshot) => View.Content<Message, never>
+	},
+) => {
+	const headed = title._tag !== 'All'
+	const collapsed = headed && !searching && view.collapsed.includes(key)
+	const group = title._tag === 'Group' ? title.group : null
+	return target(h.div.key(key))
+		.class('relative select-none pb-3')
+		.children(
+			takes &&
+				(collapsed
+					? h.div
+							.key('takes-folded')
+							.onMount(RestedOnGroup({}).pipe(Mount.map(() => Message.ToggledSection({ key }))))
+					: h.div.key('takes')
+				).class(
+					'pointer-events-none absolute -inset-2 inset-y-0 z-20 rounded-xl border-2 border-dashed border-contrast opacity-40',
+				),
+			headed &&
+				h.div
+					.class('flex h-10 items-center border-0 border-b border-solid border-surface-5')
+					.children(
+						GroupHeader(h, {
+							key: `header:${key}`,
+							props: {
+								name: sectionName(intl, title),
+								count: screenshots.length,
+								collapsed,
+								...(group === null
+									? {}
+									: {
+											editable: true,
+											renaming: renaming === group.id,
+											maxNameLength: MAX_GROUP_NAME_LENGTH,
+										}),
+							},
+							onEmit: {
+								Toggled: () => Message.ToggledSection({ key }),
+								Renamed: ({ name }) =>
+									group === null ? undefined : Message.RenamedGroup({ id: group.id, name }),
+								Renaming: ({ renaming }) =>
+									group === null ? undefined : Message.ChangedRenaming({ id: group.id, renaming }),
+								MovedUp: () => undefined,
+								MovedDown: () => undefined,
+								RequestedDelete: () =>
+									group === null ? undefined : Message.ClickedDeleteGroup({ id: group.id }),
+							},
+						}),
+					),
+			Collapsible(h, {
+				key: `cards:${key}`,
+				props: { collapsed, overflowVisible: true, unmountFolded: true },
+				slots: {
+					body: h.div
+						.class(
+							'grid min-h-[45px] w-full grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-4',
+							headed && 'mt-2.5',
+						)
+						.children(
+							screenshots.length === 0
+								? h.p
+										.class('col-span-full m-0 pl-0.5 pt-1 text-base text-secondary opacity-80')
+										.children(intl.formatMessage(messages.emptyGroup))
+								: screenshots.map(card),
+						),
+				},
+			}),
 		)
 }
 
 /**
- * A screenshot's card. The image opens it, or toggles it while some are selected; the buttons over
- * it act on it.
+ * A screenshot's card. A click opens it, or selects it with Shift or while others are. What can be
+ * done to it shows over it while hovered, and all of it in its right-click menu.
  */
 const card = (
-	h: Html.H<Message>,
+	h: H,
 	intl: VIntl,
 	shot: ShownScreenshot,
+	{ view, everyInstance, selected: selection, menu, copied }: ListState,
 	{
-		showInstance,
-		selected,
-		selecting,
-	}: { readonly showInstance: boolean; readonly selected: boolean; readonly selecting: boolean },
-) => {
-	const toggle = Message.ToggledSelected({
-		screenshot: {
-			id: shot.id,
-			instanceId: shot.instanceId,
-			fileName: shot.fileName,
-			groupId: shot.groupId,
-		},
-	})
-	const action = (
-		key: string,
-		label: string,
-		icon: typeof TrashIcon,
-		message: Message,
-		color?: 'red',
-	) =>
-		Tooltip(h, {
-			key: `${key}:${shot.id}`,
-			text: label,
-			trigger: IconButton(h, { label, type: 'quiet', ...(color === undefined ? {} : { color }) })
-				.class('bg-surface-2 text-contrast hover:bg-surface-3')
-				.on('click', message)
-				.children(icon(h)),
-		})
-	return h.article
-		.key(shot.id)
-		.class(
-			'group/card card-shadow relative aspect-video overflow-hidden rounded-xl border border-solid bg-button-bg',
-			selected ? 'border-brand outline outline-2 outline-brand' : 'border-divider',
-		)
-		.children(
-			h.button
-				.attrs({
-					type: 'button',
-					'aria-label': intl.formatMessage(messages.open, { name: shot.fileName }),
-				})
-				.class('absolute inset-0 cursor-pointer border-0 bg-transparent p-0')
-				.on('click', selecting ? toggle : Message.ClickedOpen({ id: shot.id }))
-				.children(
-					h.img
-						.attrs({
-							src: shot.url,
-							alt: shot.fileName,
-							loading: 'lazy',
-							decoding: 'async',
-							draggable: 'false',
-						})
-						.class('h-full w-full object-cover'),
-				),
-			h.button
-				.attrs({
-					type: 'button',
-					role: 'checkbox',
-					'aria-checked': selected ? 'true' : 'false',
-					'aria-label': intl.formatMessage(messages.select, { name: shot.fileName }),
-				})
-				.class(
-					'absolute left-2 top-2 flex size-7 cursor-pointer items-center justify-center rounded-lg border-2 border-solid p-0 transition-opacity',
-					selected
-						? 'border-brand bg-brand text-brand-inverted'
-						: 'border-contrast bg-surface-1/60 text-transparent',
-					selected || selecting
-						? 'opacity-100'
-						: 'opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100',
-				)
-				.on('click', toggle)
-				.children(CheckIcon(h).class('size-4')),
-			h.div
-				.class(
-					'pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-surface-1 to-transparent p-3 pt-16 text-contrast opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100',
-				)
-				.children(
-					h.div.class('min-w-0').children(
-						h.div.class('truncate text-sm font-semibold').children(shot.fileName),
-						h.div.class('truncate text-xs text-secondary').children(
-							showInstance
-								? shot.instanceName
-								: formatDateTime(intl, DateTime.toEpochMillis(shot.createdAt), {
-										dateStyle: 'medium',
-										timeStyle: 'short',
-									}),
-						),
-					),
-					h.div.class('pointer-events-auto flex shrink-0 gap-1').children(
-						showInstance &&
-							h.a
-								.key(`go:${shot.id}`)
-								.attrs({
-									href: AppRoute.InstanceScreenshots.href({ params: { id: shot.instanceId } }),
-									'aria-label': intl.formatMessage(messages.goToInstance),
-									title: intl.formatMessage(messages.goToInstance),
-								})
-								.class(
-									'flex size-9 items-center justify-center rounded-xl bg-surface-2 text-contrast hover:bg-surface-3',
-								)
-								.children(ExternalIcon(h)),
-						action(
-							'reveal',
-							intl.formatMessage(messages.showInFolder),
-							FolderOpenIcon,
-							Message.ClickedReveal({ path: shot.path }),
-						),
-						action(
-							'delete',
-							intl.formatMessage(commonMessages.deleteLabel),
-							TrashIcon,
-							Message.ClickedDelete({
-								key: { instanceId: shot.instanceId, fileName: shot.fileName },
-							}),
-							'red',
-						),
-					),
-				),
-		)
-}
-
-/** What can be done to the selected screenshots, floating at the bottom of the window. */
-const selectionBar = (
-	h: Html.H<Message>,
-	intl: VIntl,
-	{
-		selected,
-		groups,
-		instances,
-		exportName,
+		dragged,
+		draggable,
 	}: {
-		readonly selected: ReadonlyArray<Selected>
-		readonly groups: ReadonlyArray<ScreenshotGroup>
-		readonly instances: ReadonlyArray<{ readonly id: string; readonly name: string }>
-		readonly exportName: string
+		readonly dragged: boolean
+		readonly draggable: <B extends View.PartTarget<'div'>>(element: B) => ReturnType<B['attr']>
 	},
 ) => {
-	const action = (label: string, icon: typeof TrashIcon) => [
-		icon(h).class('size-5'),
-		h.span.class('hidden sm:inline').children(label),
+	const t = intl.formatMessage
+	const selected = selection.includes(shot)
+	const selecting = selection.length > 0
+	const showInstance = everyInstance && view.groupBy !== 'instance'
+	const isCopied = copied === shot.id
+	const contextMenu = `card:${shot.id}`
+	const moreMenu = `more:${shot.id}`
+	const edit = Message.ClickedEdit({ id: shot.id })
+	const copy = Message.ClickedCopy({ id: shot.id, path: shot.path })
+	const more = [
+		{
+			id: 'open',
+			label: t(messages.showInFolder),
+			icon: FolderOpenIcon,
+			onPick: Message.ClickedReveal({ path: shot.path }),
+		},
+		{
+			id: 'go-to-instance',
+			label: t(messages.goToInstance),
+			icon: ExternalIcon,
+			href: AppRoute.InstanceContent.href({ params: { id: shot.instanceId } }),
+		},
+		{
+			id: 'delete',
+			label: t(commonMessages.deleteLabel),
+			icon: TrashIcon,
+			danger: true,
+			divided: true,
+			onPick: Message.ClickedDelete({ ids: [shot.id] }),
+		},
 	]
-	const menu = (
-		key: string,
-		label: string,
-		icon: typeof TrashIcon,
-		items: ReadonlyArray<readonly [string, string, Message]>,
-	) =>
-		FloatingMenu(h, {
-			key,
-			props: {
-				label,
-				side: 'top',
-				align: 'center',
-				closeOnClick: true,
-				disabled: items.length === 0,
-				class:
-					'btn-wrapper flex h-10 cursor-pointer items-center gap-2 rounded-xl border-none bg-transparent px-3 text-base font-medium text-primary hover:bg-button-bg hover:text-contrast disabled:cursor-not-allowed disabled:opacity-50',
-			},
-			slots: {
-				default: action(label, icon),
-				popper: h.div
-					.attr('role', 'menu')
-					.class('flex max-h-80 min-w-48 flex-col overflow-y-auto p-1')
-					.children(
-						items.map(([itemKey, itemLabel, message]) =>
-							h.button
-								.key(itemKey)
-								.attrs({ type: 'button', role: 'menuitem' })
-								.class(
-									'w-full cursor-pointer truncate rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary hover:bg-button-bg hover:text-contrast',
-								)
-								.on('click', message)
-								.children(itemLabel),
-						),
-					),
-			},
+	const overlayButton = (label: string) =>
+		IconButton(h, { label, type: 'quiet' }).class('bg-surface-2 text-contrast hover:bg-surface-3')
+	const selectLabel = t(selected ? messages.deselect : messages.select, { name: shot.fileName })
+	const activate = (shift: boolean) => Message.ClickedCard({ id: shot.id, shift })
+	const face = h.div
+		.attrs({
+			role: 'button',
+			tabindex: '0',
+			'aria-label': selecting ? selectLabel : t(messages.open, { name: shot.fileName }),
+			...(selecting ? { 'aria-pressed': selected ? 'true' : 'false' } : {}),
 		})
-	const movable = instances.filter((instance) =>
-		selected.some((shot) => shot.instanceId !== instance.id),
-	)
-	return h.div
-		.key('selection')
-		.attrs({ role: 'toolbar', 'aria-label': intl.formatMessage(messages.selectionAriaLabel) })
 		.class(
-			'card-shadow fixed bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-2xl border border-solid border-surface-5 bg-surface-3 p-1.5',
+			'card-surface group relative isolate aspect-video min-w-0 cursor-pointer overflow-hidden rounded-xl border-surface-5 bg-surface-2 p-0 text-left shadow-sm transition-[filter] hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand',
+			selected && '!border-contrast brightness-110',
+			dragged && 'opacity-50',
 		)
-		.children(
-			h.span
-				.class('px-3 text-base font-semibold tabular-nums text-contrast')
-				.children(intl.formatMessage(messages.selectedCount, { count: selected.length })),
-			Button(h, { type: 'quiet' })
-				.on('click', Message.ClearedSelection())
-				.children(action(intl.formatMessage(messages.clear), XIcon)),
-			h.div.class('mx-1 h-6 w-px bg-surface-5'),
-			Button(h, { type: 'quiet' })
-				.on('click', Message.ClickedNewGroup())
-				.children(action(intl.formatMessage(messages.newGroup), SquarePlusIcon)),
-			menu(
-				'add-to-group',
-				intl.formatMessage(messages.addToGroup),
-				LayoutGridIcon,
-				groups.map((group) => [group.id, group.name, Message.PickedGroup({ groupId: group.id })]),
+		.on('click', ({ shift }) => activate(shift))
+		.on('keydown', ({ key, shift }) => (key === 'Enter' ? activate(shift) : undefined))
+	return ActionMenu(h, {
+		key: contextMenu,
+		label: t(commonMessages.actionsLabel),
+		open: menu === contextMenu,
+		onOpenChange: (open) => Message.ToggledMenu({ id: contextMenu, open }),
+		align: 'start',
+		options: [
+			{ id: 'edit', label: t(messages.edit), icon: EditIcon, onPick: edit },
+			{ id: 'copy', label: t(messages.copy), icon: ClipboardCopyIcon, onPick: copy },
+			...more,
+		],
+		view: ({ context }) =>
+			draggable(context(face)).children(
+				h.button
+					.attrs({
+						type: 'button',
+						'aria-pressed': selected ? 'true' : 'false',
+						'aria-label': selectLabel,
+					})
+					.class(
+						'group/selection absolute right-0.5 top-0 z-[3] flex size-[50px] cursor-pointer items-start justify-center border-0 bg-transparent p-0 pt-4',
+					)
+					.on('click', Message.ToggledSelected({ id: shot.id }))
+					.children(
+						h.span
+							.class(
+								'relative flex size-6 items-center justify-center rounded-full transition-opacity duration-200 ease-out group-hover:opacity-100 group-focus-within:opacity-100 group-hover/selection:brightness-125',
+								selected
+									? 'bg-contrast opacity-100'
+									: 'border-2 border-solid border-primary bg-transparent opacity-0',
+							)
+							.children(selected && CheckIcon(h).class('size-4 invert [stroke-width:3]')),
+					),
+				h.img
+					.attrs({
+						src: shot.url,
+						alt: shot.fileName,
+						loading: 'lazy',
+						decoding: 'async',
+						draggable: 'false',
+					})
+					.class('absolute inset-0 z-[1] h-full w-full object-cover'),
+				h.div
+					.class(
+						'absolute inset-x-0 bottom-0 z-[2] flex items-end justify-between gap-2 bg-gradient-to-t from-surface-1 to-transparent p-3 pt-[120px] text-contrast opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100',
+						(menu === contextMenu || menu === moreMenu) && 'opacity-100',
+					)
+					.children(
+						h.div.class('min-w-0').children(
+							h.div
+								.attr('title', shot.fileName)
+								.class('truncate text-sm font-semibold')
+								.children(shot.fileName),
+							h.div.class('truncate text-xs text-secondary').children(
+								showInstance
+									? shot.instanceName
+									: formatDateTime(intl, DateTime.toEpochMillis(shot.createdAt), {
+											dateStyle: 'medium',
+											timeStyle: 'short',
+										}),
+							),
+						),
+						// The host gives a click only to the innermost handler, so one here never opens the card.
+						!selecting &&
+							h.div
+								.class('flex shrink-0 gap-1')
+								.on('click', () => undefined)
+								.on('keydown', () => undefined)
+								.children(
+									Tooltip(h, {
+										key: `edit:${shot.id}`,
+										text: t(messages.edit),
+										trigger: overlayButton(t(messages.edit))
+											.on('click', edit)
+											.children(EditIcon(h)),
+									}),
+									Tooltip(h, {
+										key: `copy:${shot.id}`,
+										text: t(isCopied ? messages.copied : messages.copy),
+										trigger: overlayButton(t(isCopied ? messages.copied : messages.copy))
+											.on('click', copy)
+											.children(isCopied ? CheckIcon(h).class('text-green') : ClipboardCopyIcon(h)),
+									}),
+									ActionMenu(h, {
+										key: moreMenu,
+										label: t(commonMessages.actionsLabel),
+										open: menu === moreMenu,
+										onOpenChange: (open) => Message.ToggledMenu({ id: moreMenu, open }),
+										options: more,
+										view: ({ button }) =>
+											button(overlayButton(t(messages.moreActions))).children(
+												MoreHorizontalIcon(h),
+											),
+									}),
+								),
+					),
 			),
+	})
+}
+
+/** What can be done to the selected screenshots. */
+const selectionBar = (
+	h: H,
+	intl: VIntl,
+	selected: ReadonlyArray<ShownScreenshot>,
+	disabled: boolean,
+) => {
+	const t = intl.formatMessage
+	return FloatingActionBar(h, {
+		intl,
+		label: t(messages.selectionAriaLabel),
+		count: selected.length,
+		onClear: Message.ClearedSelection(),
+		clearDisabled: disabled,
+		actions: [
+			FloatingActionBarButton(h, {
+				label: t(groupingMessages.group),
+				icon: SquarePlusIcon,
+				disabled,
+			}).on('click', Message.ClickedNewGroup()),
 			selected.some((shot) => shot.groupId !== null) &&
-				Button(h, { type: 'quiet' })
-					.on('click', Message.PickedGroup({ groupId: null }))
-					.children(action(intl.formatMessage(messages.removeFromGroup), MinusIcon)),
-			menu(
-				'move-to',
-				intl.formatMessage(messages.moveTo),
-				MoveIcon,
-				movable.map((instance) => [
-					instance.id,
-					instance.name,
-					Message.PickedMoveTarget({ instanceId: instance.id }),
-				]),
-			),
-			Button(h, { type: 'quiet' })
-				.on(
-					'click',
-					Message.ClickedExport({
-						fileName: exportName,
-						filterName: intl.formatMessage(messages.zipArchive),
-					}),
-				)
-				.children(action(intl.formatMessage(messages.exportZip), FileArchiveIcon)),
-			h.div.class('mx-1 h-6 w-px bg-surface-5'),
-			Button(h, { type: 'quiet', color: 'red' })
-				.on('click', Message.ClickedDeleteSelected())
-				.children(action(intl.formatMessage(commonMessages.deleteLabel), TrashIcon)),
-		)
+				FloatingActionBarButton(h, {
+					label: t(groupingMessages.ungroup),
+					icon: MinusIcon,
+					disabled,
+				}).on('click', Message.ClickedUngroup()),
+			FloatingActionBarButton(h, {
+				label: t(messages.exportZip),
+				icon: FileArchiveIcon,
+				disabled,
+			}).on('click', Message.ClickedExport()),
+			FloatingActionBarDivider(h),
+			FloatingActionBarButton(h, {
+				label: t(commonMessages.deleteLabel),
+				icon: TrashIcon,
+				color: 'red',
+				interaction: 'filled',
+				disabled,
+			}).on('click', Message.ClickedDelete({ ids: selected.map((shot) => shot.id) })),
+		],
+	})
 }
 
 export const Screenshots = ScreenshotsNoDeps.pipe(
@@ -1202,11 +1348,13 @@ export const Screenshots = ScreenshotsNoDeps.pipe(
 		Layer.mergeAll(
 			ShownScreenshots.layer,
 			ScreenshotGroups.layer,
-			LocalInstances.layer,
+			KeptScreenshotsView.layer,
+			SaveScreenshotsView.layer,
 			RevealScreenshot.layer,
 			CopyScreenshot.layer,
 			ForgetCopied.layer,
 			SaveEditedScreenshot.layer,
+			CreateScreenshotGroup.layer,
 			ChangeScreenshots.layer,
 			ExportScreenshots.layer,
 		),

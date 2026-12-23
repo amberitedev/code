@@ -56,6 +56,7 @@ const scene = (tab: ServerTab, steps: (scene: HtmlScene.Steps<typeof ServerManag
 			cores: [{ id: 'core', name: 'Home' }],
 			serverId: 'survival',
 			tab,
+			files: {},
 		}),
 		(scene) =>
 			steps(

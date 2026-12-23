@@ -661,8 +661,9 @@ export const ContentListNoDeps = Html.component({
 									description: t(messages.emptyHint),
 									actions: [
 										...addButtons(t(messages.browseContent)),
-										// A pack's own update is found by Refresh too, even with nothing added on top.
-										linked !== null &&
+										// Refresh finds a pack's own update, and data packs copied into a server's world,
+										// which the Core does not watch.
+										(linked !== null || where._tag === 'Core') &&
 											Button(h, { type: 'outlined', size: 'lg', disabled: refreshing })
 												.on('click', ContentMessage.ClickedRefresh())
 												.children(
