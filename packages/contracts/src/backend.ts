@@ -486,6 +486,10 @@ export type FriendPrivacy = typeof FriendPrivacy.Type
 export const InvitePrivacy = Schema.Literals(['none', 'friends', 'everyone'])
 export type InvitePrivacy = typeof InvitePrivacy.Type
 
+/** Who sees when the account is online and what it plays. */
+export const ActivityPrivacy = Schema.Literals(['none', 'friends'])
+export type ActivityPrivacy = typeof ActivityPrivacy.Type
+
 export const AppearancePreferences = Schema.Struct({
 	auto: Schema.Boolean,
 	theme: Theme,
@@ -537,6 +541,7 @@ export type SidebarPreferences = typeof SidebarPreferences.Type
 export const SocialPreferences = Schema.Struct({
 	friendPrivacy: FriendPrivacy,
 	sharedInstancesPrivacy: InvitePrivacy,
+	activityPrivacy: ActivityPrivacy,
 })
 export type SocialPreferences = typeof SocialPreferences.Type
 

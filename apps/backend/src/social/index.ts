@@ -334,6 +334,12 @@ export const socialHandlers = {
 		const chosen = patchPreferences(target, update)
 		const next = withDefaults(chosen)
 		yield* run`UPDATE users SET preferences = ${preferencesJson(chosen)}, allow_friend_requests = ${next.social.friendPrivacy === 'none' ? 0 : 1} WHERE id = ${target.id}`
+		// Also when it did not change, so saving again after a failure here still reaches the socket.
+		if (update.social?.activityPrivacy !== undefined) {
+			const hidden = next.social.activityPrivacy === 'none'
+			const env = yield* Bindings
+			yield* Effect.promise(() => env.FRIENDS.getByName(target.id).hideActivity(target.id, hidden))
+		}
 		return next
 	}),
 	ChangeAvatar: Effect.fn('social.ChangeAvatar')(function* ({ id, ext, image }) {

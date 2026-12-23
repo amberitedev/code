@@ -39,6 +39,7 @@ const defaultPreferences: UserPreferences = {
 	social: {
 		friendPrivacy: 'everyone',
 		sharedInstancesPrivacy: 'friends',
+		activityPrivacy: 'friends',
 	},
 }
 
@@ -64,6 +65,9 @@ export const withDefaults = (chosen: PreferencesUpdate): UserPreferences =>
 	merged(defaultPreferences, chosen)
 
 export const preferences = (user: UserRow) => withDefaults(chosenPreferences(user))
+
+/** Whether the account hides from its friends that it is online and what it plays. */
+export const activityHidden = (user: UserRow) => preferences(user).social.activityPrivacy === 'none'
 
 /** `update` over what `user` chose, section by section, still without defaults. */
 export function patchPreferences(user: UserRow, update: PreferencesUpdate): PreferencesUpdate {

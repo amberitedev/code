@@ -2,6 +2,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Tabs } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../i18n.ts'
@@ -11,7 +12,11 @@ import { SetSocialPreferences, SocialTabNoDeps } from './SocialTab.ts'
 const scene = Effect.map(HtmlScene.make(SocialTabNoDeps, { userId: 'me' }), (scene) =>
 	scene
 		.shared(I18n, englishIntl)
-		.loaded('preferences', { friendPrivacy: 'everyone', sharedInstancesPrivacy: 'friends' })
+		.loaded('preferences', {
+			friendPrivacy: 'everyone',
+			sharedInstancesPrivacy: 'friends',
+			activityPrivacy: 'friends',
+		})
 		.loaded('friends', {
 			userId: 'me',
 			friends: [],
@@ -20,16 +25,22 @@ const scene = Effect.map(HtmlScene.make(SocialTabNoDeps, { userId: 'me' }), (sce
 		}),
 )
 
-it.effect('saves who may send friend requests', () =>
+const hidden = Locator.inside(
+	HtmlLocator.role('tablist', { name: 'Activity status' }),
+	HtmlLocator.role('tab', { name: 'No one' }),
+)
+
+it.effect('saves who sees the activity, and shows it at once', () =>
 	Effect.map(scene, (scene) =>
 		scene
-			.click(
-				Locator.inside(
-					HtmlLocator.role('radiogroup', { name: 'Friend requests' }),
-					HtmlLocator.role('radio', { name: 'No one' }),
-				),
-			)
+			.childEmit(Tabs, 'Activity status', {
+				_tag: 'Selected',
+				value: 'none',
+				activationDirection: 'right',
+			})
 			.expectExact(SetSocialPreferences)
+			.expect(hidden)
+			.toHaveAttribute('aria-selected', 'true')
 			.resolve(SetSocialPreferences, undefined),
 	),
 )
