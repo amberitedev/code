@@ -27,6 +27,7 @@ final class Remote {
     private static final int STATE = 100;
     private static final int STOP = 101;
     private static final int FAILED = 102;
+    private static final int STATS = 103;
 
     /** What RCON clients expect at most in one answer packet. */
     private static final int ANSWER_BYTES = 4096;
@@ -64,7 +65,7 @@ final class Remote {
     }
 
     /** Daemon threads, so they never keep Java alive after Minecraft has ended. */
-    private static void thread(String name, Runnable body) {
+    static void thread(String name, Runnable body) {
         Thread thread = new Thread(body, name);
         thread.setDaemon(true);
         thread.start();
@@ -111,7 +112,10 @@ final class Remote {
     private static void answer(Packet request, OutputStream out) throws IOException {
         switch (request.type) {
             case COMMAND:
-                runCommand(request, out);
+                answer(request, out, () -> Minecraft.run(new String(request.body, StandardCharsets.UTF_8)));
+                break;
+            case STATS:
+                answer(request, out, Minecraft::stats);
                 break;
             case STATE:
                 new Packet(request.id, STATE, Minecraft.state()).write(out);
@@ -128,15 +132,19 @@ final class Remote {
         }
     }
 
-    private static void runCommand(Packet request, OutputStream out) throws IOException {
+    private interface Question {
+        String ask() throws Throwable;
+    }
+
+    /** Asks a server that is ready, and splits its answer over as many packets as it needs. */
+    private static void answer(Packet request, OutputStream out, Question question) throws IOException {
         if (!Minecraft.ready()) {
-            new Packet(request.id, FAILED, "The server cannot run commands: " + Minecraft.state()).write(out);
+            new Packet(request.id, FAILED, "The server is not ready: " + Minecraft.state()).write(out);
             return;
         }
         byte[] answer;
         try {
-            answer = Minecraft.run(new String(request.body, StandardCharsets.UTF_8))
-                    .getBytes(StandardCharsets.UTF_8);
+            answer = question.ask().getBytes(StandardCharsets.UTF_8);
         } catch (Throwable error) {
             new Packet(request.id, FAILED, error.toString()).write(out);
             return;

@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{Error, Result, State, process::Process, remote::Remote};
+use crate::{Error, Result, State, Stats, process::Process, remote::Remote};
 
 static AGENT: &[u8] = include_bytes!("../agent/mcrun-agent.jar");
 
@@ -170,6 +170,12 @@ impl Server {
 
     pub fn state(&mut self) -> Result<State> {
         self.with_remote(Remote::state)
+    }
+
+    /// Who is online and how well the server keeps up. Also answers while the server is frozen, and
+    /// asking costs it next to nothing, so ask as often as you like.
+    pub fn stats(&mut self) -> Result<Stats> {
+        self.with_remote(Remote::stats)
     }
 
     /// Asks the server to save and stop, and returns before it has. A server that is loading its

@@ -2,6 +2,8 @@
 //! server below, each with a `launch.txt`: the path to Java, then one argument per line.
 //! `cargo test --test servers -- --ignored --test-threads=2`
 
+mod player;
+
 use std::{
     fs,
     net::{Ipv4Addr, TcpListener},
@@ -83,6 +85,7 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
         matches!(server.run("list"), Err(Error::Refused(_))),
         "{name} was ready at once"
     );
+    assert!(matches!(server.stats(), Err(Error::Refused(_))));
     test.wait_until_ready(&mut server);
 
     // `help` takes several packets, so `list` would get its leftovers if we split answers wrong.
@@ -92,6 +95,24 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
         players.contains("There are 0"),
         "{name} answered {players:?}"
     );
+
+    // Faster for a moment, while it catches up on a slow start.
+    test.wait(&mut server, "run at 20 ticks a second", |server| {
+        (15.0..25.0).contains(&server.stats().unwrap().ticks_per_second)
+    });
+    let stats = server.stats().unwrap();
+    assert!(stats.players.is_empty(), "{name}: {stats:?}");
+    assert!(!stats.tick_time.is_zero(), "{name}: {stats:?}");
+    assert!(stats.tick_time <= stats.longest_tick, "{name}: {stats:?}");
+    assert!(stats.memory_used > 0 && stats.memory_used <= stats.memory_limit);
+    let player = player::join(test.port, "Steve");
+    test.wait(&mut server, "show who is online", |server| {
+        server.stats().unwrap().players == ["Steve"]
+    });
+    drop(player);
+    test.wait(&mut server, "show who left", |server| {
+        server.stats().unwrap().players.is_empty()
+    });
 
     // As another program would find it.
     let mut found = Server::find(&test.run_folder())
@@ -159,6 +180,7 @@ fn stops_when_nobody_is_connected(name: &str, one_at_a_time: &Mutex<()>) {
 struct Test {
     name: String,
     folder: PathBuf,
+    port: u16,
 }
 
 impl Test {
@@ -175,13 +197,14 @@ impl Test {
             folder.join("server.properties"),
             format!(
                 "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nlevel-type=flat\n\
-                 view-distance=3\nsimulation-distance=3\nspawn-protection=0\n"
+                 view-distance=3\nsimulation-distance=3\nspawn-protection=0\nwhite-list=false\n"
             ),
         )
         .unwrap();
         Self {
             name: name.to_owned(),
             folder,
+            port,
         }
     }
 

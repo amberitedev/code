@@ -14,6 +14,7 @@ const LOGIN: i32 = 3;
 const STATE: i32 = 100;
 const STOP: i32 = 101;
 const FAILED: i32 = 102;
+const STATS: i32 = 103;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -21,6 +22,41 @@ pub enum State {
     Ready,
     /// This Minecraft version cannot take commands from us. The server itself runs normally.
     Misfit(String),
+}
+
+/// How a server is doing right now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stats {
+    /// The names of everyone online.
+    pub players: Vec<String>,
+    /// Over the last 5 seconds. 20 when the server keeps up. 0 when it is frozen, when it has only
+    /// just started, and when it pauses because nobody is online.
+    pub ticks_per_second: f64,
+    /// How long the last 100 ticks took on average. More than 50 ms is too slow for 20 a second.
+    pub tick_time: Duration,
+    /// The longest of the last 100 ticks.
+    pub longest_tick: Duration,
+    /// Bytes Java uses for the game, including what it will clean up.
+    pub memory_used: u64,
+    /// Bytes Java may use for the game, as set with `-Xmx`.
+    pub memory_limit: u64,
+}
+
+impl Stats {
+    fn from_text(text: &str) -> Option<Self> {
+        let mut lines = text.split('\n');
+        let mut numbers = lines.next()?.split(' ');
+        let ticks_per_second = numbers.next()?.parse().ok()?;
+        let mut number = || numbers.next()?.parse().ok();
+        Some(Self {
+            ticks_per_second,
+            tick_time: Duration::from_nanos(number()?),
+            longest_tick: Duration::from_nanos(number()?),
+            memory_used: number()?,
+            memory_limit: number()?,
+            players: lines.map(str::to_owned).collect(),
+        })
+    }
 }
 
 pub struct Remote {
@@ -50,8 +86,18 @@ impl Remote {
     /// Runs `command` as the console and returns what Minecraft answers. Waits as long as the
     /// server takes, unless `timeout` is given.
     pub fn run(&mut self, command: &str, timeout: Option<Duration>) -> Result<String> {
+        self.ask(COMMAND, command, timeout)
+    }
+
+    pub fn stats(&mut self) -> Result<Stats> {
+        let text = self.ask(STATS, "", Some(Duration::from_secs(5)))?;
+        Stats::from_text(&text)
+            .ok_or_else(|| io::Error::other(format!("not the stats of a server: {text}")).into())
+    }
+
+    fn ask(&mut self, kind: i32, body: &str, timeout: Option<Duration>) -> Result<String> {
         self.stream.set_read_timeout(timeout)?;
-        self.send(2, COMMAND, command)?;
+        self.send(2, kind, body)?;
         // Answered after the command, so it marks the end of an answer in several packets.
         self.send(3, ANSWER, "")?;
         let mut answer = Vec::new();

@@ -5,7 +5,7 @@ mod process;
 mod remote;
 mod server;
 
-pub use remote::State;
+pub use remote::{State, Stats};
 pub use server::{Server, Start};
 
 #[derive(Debug, thiserror::Error)]
