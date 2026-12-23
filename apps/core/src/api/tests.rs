@@ -1320,6 +1320,16 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
 }
 
 #[tokio::test]
+async fn a_server_that_stops_with_no_version_waiting_is_not_held() {
+    let core = core().await;
+    // A hold is an owner action, which would cancel the server's crash restart.
+    let changes = core.state.servers.changes();
+    super::follow::apply_pending(Arc::clone(&core.state), core.server.clone())
+        .await;
+    assert!(!changes.has_changed().unwrap());
+}
+
+#[tokio::test]
 async fn the_doctor_and_disk_usage_are_the_owners() {
     rsfx::import!({ CheckState } from "@amberite/contracts/core");
 

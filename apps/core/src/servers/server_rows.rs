@@ -340,6 +340,14 @@ pub async fn run_outcome(
     .flatten())
 }
 
+/// When run `run_id` started.
+pub async fn started_at(db: &SqlitePool, run_id: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT started_at FROM runs WHERE id = ?")
+        .bind(run_id)
+        .fetch_one(db)
+        .await
+}
+
 /// How a run ended, from the status file the shim wrote for it. Without one the shim died
 /// with Java, or the machine went down: a crash.
 pub fn outcome(status: Option<&ExitStatus>) -> (Outcome, Option<i32>) {
