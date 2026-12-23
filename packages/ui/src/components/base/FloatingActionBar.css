@@ -1,0 +1,12 @@
+@media (prefers-reduced-motion: no-preference) {
+	.floating-action-bar {
+		animation: floating-action-bar-enter 0.25s cubic-bezier(0.15, 1.4, 0.64, 0.96);
+	}
+}
+
+@keyframes floating-action-bar-enter {
+	from {
+		transform: scale(0.5) translateY(10rem);
+		opacity: 0;
+	}
+}
