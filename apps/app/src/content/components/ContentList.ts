@@ -22,6 +22,7 @@ import {
 	formatContentTypeSentence,
 	groupingMessages,
 } from '@amberite/ui/utils/common-messages'
+import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
@@ -255,6 +256,10 @@ export const ContentListNoDeps = Html.component({
 	props: Schema.Struct({
 		...At,
 		projectType: Schema.optional(Schema.String),
+		/** The page says above the list what provides part of the content. */
+		provided: Schema.optional(Schema.Boolean),
+		/** Why nothing can change now, for a reason the page already shows. */
+		busy: Schema.optional(Schema.String),
 	}),
 	model: ContentListModel,
 	message: ContentMessage,
@@ -312,6 +317,7 @@ export const ContentListNoDeps = Html.component({
 		const { where, instanceId } = $.props
 		const linked = AsyncResult.isSuccess($.queries.linked) ? $.queries.linked.value : null
 		const readOnly =
+			$.props.busy !== undefined ||
 			lockOf(
 				AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value : null,
 				AsyncResult.isSuccess($.queries.runs) ? $.queries.runs.value : [],
@@ -621,13 +627,13 @@ export const ContentListNoDeps = Html.component({
 			queries: h.queries,
 		})
 		const lock = lockOf(instance, valueOf(h.queries.runs, []), instanceId)
-		const locked = lock !== null
-		const lockText = lock === null ? undefined : t(lock)
+		const lockText = lock === null ? h.props.busy : t(lock)
+		const locked = lockText !== undefined
 		const removing = {
 			count: model.removing.paths.length,
 			itemType: formatContentTypeSentence(t, list.type, model.removing.paths.length),
 		}
-		const linked = valueOf(h.queries.linked, null)
+		const provided = h.props.provided === true || valueOf(h.queries.linked, null) !== null
 		const instanceSearch =
 			where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
 		const linksOf = ({ row, title, project, version, type }: ContentEntry): RowLinks => ({
@@ -676,7 +682,9 @@ export const ContentListNoDeps = Html.component({
 		]
 
 		return h.div.class('flex flex-col gap-4 pb-6').children(
-			lock !== null && Admonition(h, { type: 'info', header: t(messages.readOnly), body: t(lock) }),
+			lock !== null &&
+				h.props.busy === undefined &&
+				Admonition(h, { type: 'info', header: t(messages.readOnly), body: t(lock) }),
 			h.children.linkedCard(),
 			ReadyTransition(h, {
 				key: 'ready',
@@ -690,18 +698,16 @@ export const ContentListNoDeps = Html.component({
 					onSuccess: () =>
 						entries.length === 0
 							? EmptyState(h, {
-									type: 'empty-inbox',
+									icon: BoxIcon,
 									heading: t(
-										linked !== null
-											? messages.noExtraContentInstalled
-											: messages.noContentInstalled,
+										provided ? messages.noExtraContentInstalled : messages.noContentInstalled,
 									),
 									description: t(messages.emptyHint),
 									actions: [
 										...addButtons(t(messages.browseContent)),
 										// Refresh finds a pack's own update, and data packs copied into a server's world,
 										// which the Core does not watch.
-										(linked !== null || where._tag === 'Core') &&
+										(provided || where._tag === 'Core') &&
 											Button(h, { type: 'outlined', size: 'lg', disabled: refreshing })
 												.on('click', ContentMessage.ClickedRefresh())
 												.children(
@@ -711,7 +717,7 @@ export const ContentListNoDeps = Html.component({
 									],
 								})
 							: h.div.class('flex flex-col gap-4').children(
-									linked !== null &&
+									provided &&
 										h.span
 											.class('text-2xl font-semibold leading-8 text-contrast')
 											.children(t(messages.additionalContent)),

@@ -38,6 +38,7 @@ import { Backups } from './Backups.ts'
 import { ConfigPushPrompt } from './ConfigPushPrompt.ts'
 import { ServerBanners } from './ServerBanners.ts'
 import { ServerHeader } from './ServerHeader.ts'
+import { hasPackCard, ServerPackCard } from './ServerPackCard.ts'
 import { ServerPlay } from './ServerPlay.ts'
 import { ServerSettingsModal } from './ServerSettingsModal.ts'
 import { ServerStats } from './ServerStats.ts'
@@ -484,6 +485,17 @@ export const ServerManage = Html.component({
 								},
 							}),
 						tab === 'content' &&
+							hasPackCard(server) &&
+							ServerPackCard(h, {
+								key: `pack-${server.serverId}`,
+								props: {
+									coreId,
+									server,
+									isOwner,
+									...(unchangeable === null ? {} : { busy: unchangeable }),
+								},
+							}),
+						tab === 'content' &&
 							ContentList(h, {
 								key: `content-${server.serverId}`,
 								props: {
@@ -492,6 +504,8 @@ export const ServerManage = Html.component({
 									...(h.props.projectType === undefined
 										? {}
 										: { projectType: h.props.projectType }),
+									provided: hasPackCard(server),
+									...(unchangeable === null ? {} : { busy: unchangeable }),
 								},
 							}),
 						tab === 'files' && [

@@ -1,11 +1,11 @@
 import { LinkedModpackInfo } from '@amberite/contracts/engine'
-import { LinkedModpackTag } from '@amberite/client-runtime/queries/content/InstanceContent'
+import {
+	LinkedModpackContent,
+	LinkedModpackTag,
+} from '@amberite/client-runtime/queries/content/InstanceContent'
 import { Where } from '@amberite/client-runtime/instances'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
-import { Avatar } from '@amberite/ui/components/base/Avatar'
-import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -13,9 +13,6 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
-import LockIcon from '@modrinth/assets/icons/lock.svg?view'
-import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as DateTime from 'effect/DateTime'
@@ -29,14 +26,11 @@ import { Html } from 'effect/ui/html'
 import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import { engines, onEngine } from '../engineCall.ts'
-import { MenuItem } from './ContentRow.ts'
+import { ManagedCard } from './ManagedCard.ts'
 import { ManagedContentModal } from './ManagedContentModal.ts'
 
 const messages = defineMessages({
 	modpackContent: { id: 'content.managed-card.modpack-content', defaultMessage: 'Modpack content' },
-	viewContent: { id: 'content.managed-card.view-content', defaultMessage: 'View content' },
-	moreActions: { id: 'content.managed-card.more-actions', defaultMessage: 'More actions' },
-	providedBy: { id: 'content.managed-card.provided-by', defaultMessage: 'Provided by' },
 	updateAvailable: {
 		id: 'content.managed-card.update-available',
 		defaultMessage: 'Update available',
@@ -93,7 +87,7 @@ const Message = UiSchema.TaggedEnum({
 const At = { where: Where, instanceId: Schema.String }
 
 /** Stops following the modpack; its files stay as the instance's own. */
-class UnlinkModpack extends Command.Service<UnlinkModpack>()('content/UnlinkModpack', {
+export class UnlinkModpack extends Command.Service<UnlinkModpack>()('content/UnlinkModpack', {
 	args: At,
 	success: Message,
 	invalidates: () => [LinkedModpackTag],
@@ -149,8 +143,8 @@ class UpdateModpack extends Command.Service<UpdateModpack>()('content/UpdateModp
 }
 
 /**
- * The modpack an instance follows, above its own content: who provides it, its version, its
- * update, the files it brings, and unlinking it.
+ * The modpack an instance follows, above its own content: what it brings, its version, its update,
+ * and unlinking it.
  */
 export const LinkedModpackCard = Html.component({
 	name: 'LinkedModpackCard',
@@ -162,6 +156,12 @@ export const LinkedModpackCard = Html.component({
 	}),
 	message: Message,
 	reads: { intl: I18n },
+	queries: {
+		content: {
+			query: LinkedModpackContent,
+			args: ({ props: { where, instanceId } }) => ({ where, instanceId }),
+		},
+	},
 })
 	.make({
 		init: () => ({ viewing: false, unlinking: false, confirming: false }),
@@ -208,7 +208,7 @@ export const LinkedModpackCard = Html.component({
 		view: (h, model) => {
 			const intl = h.reads.intl
 			const { linked, readOnly, instanceId, where } = h.props
-			const { project, version, owner } = linked
+			const { project, version } = linked
 			const search =
 				where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
 			const projectHref = AppRoute.Description.href({ params: { id: project.id }, search })
@@ -221,196 +221,111 @@ export const LinkedModpackCard = Html.component({
 					? 'downgrade'
 					: 'update'
 			const onCore = where._tag === 'Core'
-			return h.section
-				.class(
-					'@container overflow-hidden rounded-[20px] border border-solid border-surface-4 shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
-				)
-				.attr('aria-busy', busy ? 'true' : undefined)
-				.children(
-					h.div
-						.class(
-							'flex min-h-[94px] flex-wrap items-center justify-between gap-4 bg-surface-3 px-[18px] py-4',
-						)
-						.children(
-							h.div
-								.class('flex min-w-[min(22rem,100%)] flex-[999_1_0%] items-center gap-4 pl-0.5')
-								.children(
-									h.a
-										.attr('href', projectHref)
-										.class('shrink-0')
-										.children(
-											Avatar(h, {
-												key: 'icon',
-												props: {
-													src: project.iconUrl ?? null,
-													alt: project.title,
-													size: '4rem',
-													tintBy: project.title,
-													noShadow: true,
-												},
-											}),
-										),
-									h.div
-										.class('flex min-w-0 flex-1 flex-col gap-1.5')
-										.children(
-											h.h2
-												.class('m-0 text-2xl font-semibold leading-8 text-contrast')
-												.children(intl.formatMessage(messages.modpackContent)),
-											h.a
-												.attr('href', projectHref)
-												.class('truncate text-secondary hover:underline')
-												.children(project.title),
-										),
-								),
-							h.div.class('flex grow items-center gap-2').children(
-								Button(h, { type: 'base', size: 'lg', disabled: busy })
-									.class('grow')
-									.on('click', Message.ClickedView())
-									.children(EyeIcon(h), intl.formatMessage(messages.viewContent)),
-								!readOnly &&
-									FloatingMenu(h, {
-										key: 'more',
-										props: {
-											label: intl.formatMessage(messages.moreActions),
-											align: 'end',
-											closeOnClick: true,
-											disabled: busy,
-											class:
-												'inline-flex size-12 items-center justify-center rounded-xl border-2 border-solid border-surface-5 bg-transparent text-primary hover:bg-button-bg',
-										},
-										slots: {
-											default: MoreVerticalIcon(h).class('size-5'),
-											popper: h.div
-												.class('flex flex-col gap-1 p-1')
-												.children(
-													MenuItem(h)
-														.on('click', Message.ClickedUnlink())
-														.children(
-															UnlinkIcon(h).class('size-5'),
-															intl.formatMessage(messages.unlinkHeader),
-														),
-												),
-										},
+			return h.div.class('contents').children(
+				ManagedCard(h, {
+					intl,
+					title: intl.formatMessage(messages.modpackContent),
+					manager: { name: project.title, iconUrl: project.iconUrl ?? null, href: projectHref },
+					content: h.queries.content,
+					...(version === null
+						? {}
+						: {
+								version: {
+									number: version.versionNumber,
+									href: AppRoute.Version.href({
+										params: { id: project.id, version: version.id },
+										search,
 									}),
+								},
+								updatedAt: version.datePublished,
+							}),
+					disabled: busy,
+					onView: Message.ClickedView(),
+					...(linked.has_update && !readOnly
+						? {
+								action: {
+									label: intl.formatMessage(messages.updateAvailable),
+									icon: DownloadIcon,
+									onClick: Message.ClickedUpdate(),
+									running: h.isRunning(UpdateModpack),
+									refused: onCore ? intl.formatMessage(messages.onCore) : undefined,
+								},
+							}
+						: {}),
+					menu: readOnly
+						? []
+						: [
+								{
+									label: intl.formatMessage(messages.unlinkHeader),
+									icon: UnlinkIcon,
+									onClick: Message.ClickedUnlink(),
+								},
+							],
+				}),
+				NewModal(h, {
+					key: 'update',
+					props: {
+						open: model.confirming,
+						header: intl.formatMessage(messages.confirmHeader, { action }),
+						fade: 'warning',
+						maxWidth: '500px',
+					},
+					onEmit: { Hide: () => Message.ClosedUpdate(), AfterHide: () => undefined },
+					slots: {
+						body: h.div.class('flex flex-col gap-6').children(
+							Admonition(h, {
+								type: 'warning',
+								header: intl.formatMessage(messages.confirmWarningHeader, { action }),
+								body: intl.formatMessage(messages.confirmWarning, { action }),
+							}).class('shadow-none'),
+							h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.backupTip)),
+							h.div.class('flex justify-end gap-2').children(
+								Button(h, { type: 'outlined' })
+									.on('click', Message.ClosedUpdate())
+									.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+								Button(h, { type: 'colored', color: 'orange', disabled: busy || readOnly })
+									.on('click', Message.ConfirmedUpdate())
+									.children(
+										DownloadIcon(h),
+										intl.formatMessage(messages.confirmButton, { action }),
+									),
 							),
 						),
-					h.div.class('h-px bg-surface-4'),
-					h.div
-						.class(
-							'flex min-h-14 flex-col items-stretch justify-between gap-x-4 gap-y-3 bg-surface-2 px-[18px] py-4 !font-semibold text-secondary @[480px]:flex-row @[480px]:items-center',
-						)
-						.children(
-							h.div.class('flex min-w-0 flex-wrap items-center gap-2').children(
-								h.div.class('flex min-w-0 items-center gap-1.5').children(
-									LockIcon(h).class('size-5 shrink-0'),
-									h.span
-										.class('whitespace-nowrap')
-										.children(intl.formatMessage(messages.providedBy)),
-									owner !== null &&
-										h.a
-											.attr(
-												'href',
-												owner.type === 'user'
-													? AppRoute.User.href({ params: { user: owner.name } })
-													: `https://modrinth.com/organization/${owner.id}`,
-											)
-											.class('flex min-w-0 items-center gap-1.5 text-secondary hover:underline')
-											.children(
-												Avatar(h, {
-													key: 'owner',
-													props: {
-														src: owner.avatar_url,
-														alt: owner.name,
-														size: '1.5rem',
-														circle: owner.type === 'user',
-														tintBy: owner.name,
-														noShadow: true,
-													},
-												}),
-												h.span.class('truncate').attr('title', owner.name).children(owner.name),
-											),
-								),
-								version !== null && owner !== null && BulletDivider(h).class('!mx-0'),
-								version !== null &&
-									h.a
-										.attr(
-											'href',
-											AppRoute.Version.href({
-												params: { id: project.id, version: version.id },
-												search,
-											}),
-										)
-										.class('whitespace-nowrap text-secondary hover:underline')
-										.children(version.versionNumber),
-							),
-							linked.has_update &&
-								!readOnly &&
-								Button(h, { type: 'colored', color: 'brand', disabled: busy || onCore })
-									.class('w-full @[480px]:w-auto')
-									.attr('title', onCore ? intl.formatMessage(messages.onCore) : undefined)
-									.on('click', Message.ClickedUpdate())
-									.children(DownloadIcon(h), intl.formatMessage(messages.updateAvailable)),
-						),
-					NewModal(h, {
-						key: 'update',
-						props: {
-							open: model.confirming,
-							header: intl.formatMessage(messages.confirmHeader, { action }),
-							fade: 'warning',
-							maxWidth: '500px',
-						},
-						onEmit: { Hide: () => Message.ClosedUpdate(), AfterHide: () => undefined },
-						slots: {
-							body: h.div.class('flex flex-col gap-6').children(
-								Admonition(h, {
-									type: 'warning',
-									header: intl.formatMessage(messages.confirmWarningHeader, { action }),
-									body: intl.formatMessage(messages.confirmWarning, { action }),
-								}).class('shadow-none'),
-								h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.backupTip)),
-								h.div.class('flex justify-end gap-2').children(
-									Button(h, { type: 'outlined' })
-										.on('click', Message.ClosedUpdate())
-										.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-									Button(h, { type: 'colored', color: 'orange', disabled: busy || readOnly })
-										.on('click', Message.ConfirmedUpdate())
-										.children(
-											DownloadIcon(h),
-											intl.formatMessage(messages.confirmButton, { action }),
-										),
-								),
-							),
-						},
-					}),
-					ConfirmModal(h, {
-						key: 'unlink',
-						props: {
-							open: model.unlinking,
-							title: intl.formatMessage(messages.unlinkHeader),
-							description: intl.formatMessage(messages.unlinkBody),
-							proceedLabel: intl.formatMessage(messages.unlinkButton),
-							proceedIcon: UnlinkIcon,
-							markdown: false,
-						},
-						onEmit: {
-							Proceed: () => Message.ConfirmedUnlink(),
-							Hide: () => Message.ClosedUnlink(),
-							AfterHide: () => undefined,
-						},
-					}),
-					ManagedContentModal(h, {
-						key: 'view',
-						props: {
-							open: model.viewing,
-							where,
-							instanceId,
-							title: intl.formatMessage(messages.modpackContent),
-							sourceName: project.title,
-							sourceIconUrl: project.iconUrl ?? null,
-						},
-						onEmit: { Closed: () => Message.ClosedView() },
-					}),
-				)
+					},
+				}),
+				ConfirmModal(h, {
+					key: 'unlink',
+					props: {
+						open: model.unlinking,
+						title: intl.formatMessage(messages.unlinkHeader),
+						description: intl.formatMessage(messages.unlinkBody),
+						proceedLabel: intl.formatMessage(messages.unlinkButton),
+						proceedIcon: UnlinkIcon,
+						markdown: false,
+					},
+					onEmit: {
+						Proceed: () => Message.ConfirmedUnlink(),
+						Hide: () => Message.ClosedUnlink(),
+						AfterHide: () => undefined,
+					},
+				}),
+				ManagedContentModal(h, {
+					key: 'view',
+					props: {
+						open: model.viewing,
+						where,
+						instanceId,
+						title: intl.formatMessage(messages.modpackContent),
+						sourceName: project.title,
+						sourceIconUrl: project.iconUrl ?? null,
+					},
+					onEmit: { Closed: () => Message.ClosedView() },
+				}),
+			)
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(UnlinkModpack.layer, UpdateModpack.layer)))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(LinkedModpackContent.layer, UnlinkModpack.layer, UpdateModpack.layer),
+		),
+	)
