@@ -365,7 +365,7 @@ export const togglePick = (
 	const removing = isPicked(selection, pick)
 	return {
 		picks: removing ? others : [...others, ...turned],
-		anchor: ranged || removing ? null : pick,
+		anchor: ranged ? null : pick,
 	}
 }
 

@@ -448,9 +448,11 @@ export const LibraryNoDeps = Html.component({
 		},
 		AddedToGroup: ($, { instanceIds, to }) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
-			return $.run(
-				...place(setMembers(memberships, instanceIds, instanceIds, to), Message.PlacedCards),
+			const placing = place(
+				setMembers(memberships, instanceIds, instanceIds, to),
+				Message.PlacedCards,
 			)
+			return placing.length === 0 ? $.evolve({ selection: noSelection }) : $.run(...placing)
 		},
 		PlacedCards: ($) => $.evolve({ selection: noSelection }),
 		ClickedDelete: ($, { instances }) =>

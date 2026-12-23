@@ -111,7 +111,13 @@ export const LibraryGroupEditor = (
 				? [
 						h.form
 							.key('name')
-							.on('submit', LibraryMessage.SavedGroupEditor(), { preventDefault: true })
+							.on(
+								'submit',
+								saving ? LibraryMessage.FinishedAction() : LibraryMessage.SavedGroupEditor(),
+								{
+									preventDefault: true,
+								},
+							)
 							.class('flex flex-col gap-2.5 p-6')
 							.children(
 								h.label

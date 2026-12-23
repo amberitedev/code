@@ -226,8 +226,9 @@ describe('togglePick', () => {
 	it('picks and unpicks the range from the last pick to a shift-click', () => {
 		const ranged = pick(pick(noSelection, 'D'), 'B', true)
 		expect(ids(ranged)).toEqual(['B', 'C', 'D'])
-		const fromC = pick(pick(ranged, 'C'), 'C')
+		const fromC = pick(ranged, 'C')
 		expect(ids(pick(fromC, 'D', true))).toEqual(['B'])
+		expect(ids(pick(fromC, 'A', true))).toEqual(['D', 'A', 'B', 'C'])
 	})
 
 	it('picks an instance once for each of its groups', () => {
