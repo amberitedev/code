@@ -10,7 +10,9 @@ use engine::access::{Access, BoxFuture, Caller};
 use futures::{Stream, StreamExt as _, stream};
 use rsfx::Never;
 use rsfx::rpc::{Failure, RpcServerBuilder};
-use rsfx::rpc::{RpcContext, RpcSerialization, RpcServer, serve_socket};
+use rsfx::rpc::{
+    RpcContext, RpcSerialization, RpcServer, RpcServerOptions, serve_socket,
+};
 use rsfx::socket::Socket;
 use tauri::{Runtime, plugin::Plugin};
 use tokio::sync::OnceCell;
@@ -77,6 +79,11 @@ pub fn plugin<R: Runtime>(
 ) -> impl Plugin<R> {
     let startup = rpc.engine.clone();
     let app_server = RpcServer::builder::<DesktopRpcs>()
+        // As the engine's: a defect fails only its own call, not every stream the window follows.
+        .options(RpcServerOptions {
+            disable_fatal_defects: true,
+            ..RpcServerOptions::default()
+        })
         .handle_stream({
             let startup = startup.clone();
             move |_: WatchStartup, _| startup.watch().map(Ok)

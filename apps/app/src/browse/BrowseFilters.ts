@@ -10,6 +10,7 @@ import {
 import type { Icon } from '@amberite/ui/icons/Icon'
 import {
 	DEFAULT_MOD_LOADERS,
+	DEFAULT_PLUGIN_LOADERS,
 	DEFAULT_SHADER_LOADERS,
 	formatCategory,
 	getCategoryHeaderMessage,
@@ -271,12 +272,16 @@ const additionalFileTypes = (projectType: string | undefined) =>
 			projectTypes.some((type) => type === projectType),
 	).map(({ id }) => id)
 
+/** These run plugins on a proxy, which none of our servers is. */
+const PROXIES = ['bungeecord', 'velocity', 'waterfall', 'geyser']
+
 /** The loaders a project type can be filtered by. A mod's leave out those that also run plugins or data packs. */
 const loadersFor = (loaders: ReadonlyArray<Loader>, projectType: string) =>
-	['mod', 'modpack', 'shader'].includes(projectType)
+	['mod', 'plugin', 'modpack', 'shader'].includes(projectType)
 		? loaders.filter(
-				({ supportedProjectTypes: types }) =>
+				({ name, supportedProjectTypes: types }) =>
 					types.includes(projectType) &&
+					!PROXIES.includes(name) &&
 					(projectType !== 'mod' || !(types.includes('plugin') || types.includes('datapack'))),
 			)
 		: []
@@ -335,9 +340,11 @@ export const filterGroups = (
 						modes: 'both' as const,
 						...(projectType === 'mod'
 							? { defaults: DEFAULT_MOD_LOADERS }
-							: projectType === 'shader'
-								? { defaults: DEFAULT_SHADER_LOADERS }
-								: {}),
+							: projectType === 'plugin'
+								? { defaults: DEFAULT_PLUGIN_LOADERS }
+								: projectType === 'shader'
+									? { defaults: DEFAULT_SHADER_LOADERS }
+									: {}),
 						options: loaders.map((loader) => {
 							const message = getLoaderMessage(loader.name)
 							return {
@@ -770,11 +777,12 @@ export const providedBy = (
 	if (target === undefined || projectType === 'server') return []
 	if (projectType === 'shader')
 		return target.loader === 'vanilla' ? [{ type: 'loader', option: 'vanilla' }] : []
+	const fixesLoader =
+		(projectType === 'mod' && ['fabric', 'forge', 'quilt', 'neoforge'].includes(target.loader)) ||
+		(projectType === 'plugin' && ['paper', 'purpur'].includes(target.loader))
 	return [
 		{ type: 'game_version', option: target.gameVersion },
-		...(projectType === 'mod' && ['fabric', 'forge', 'quilt', 'neoforge'].includes(target.loader)
-			? [{ type: 'loader', option: target.loader }]
-			: []),
+		...(fixesLoader ? [{ type: 'loader', option: target.loader }] : []),
 		...(projectType === 'mod' && target.playsServer === true
 			? [{ type: 'environment', option: 'client' }]
 			: []),

@@ -86,9 +86,11 @@ pub async fn install_project_with_dependencies(
     let instance_id = instance_id.to_owned();
     let install_plan = plan.clone();
     let state = Arc::clone(state);
+    // Its own task, so a caller that goes away does not stop it halfway.
     tokio::spawn(async move {
-        let _ = install_content_plan(&state, &instance_id, &install_plan).await;
-    });
+        install_content_plan(&state, &instance_id, &install_plan).await
+    })
+    .await??;
 
     Ok(plan)
 }

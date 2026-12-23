@@ -135,6 +135,10 @@ it('an instance fixes what fits it: the version for all but shaders, and what it
 		loader,
 		{ type: 'environment', option: 'client' },
 	])
+	expect(providedBy('plugin', { ...fabric, loader: 'paper' })).toEqual([
+		version,
+		{ type: 'loader', option: 'paper' },
+	])
 	expect(providedBy('resourcepack', fabric)).toEqual([version])
 	expect(providedBy('shader', fabric)).toEqual([])
 	expect(providedBy('shader', { gameVersion: '1.21.1', loader: 'vanilla' })).toEqual([

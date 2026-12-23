@@ -21,8 +21,8 @@ pub use domain::{
     validate_relative,
 };
 pub(crate) use domain::{
-    is_managed_content_path, normalize, object_relative_path, relative_link,
-    validate_digest,
+    is_content_path, is_managed_content_path, normalize, object_relative_path,
+    relative_link, validate_digest,
 };
 pub use model::StoreUsage;
 pub(crate) use model::{FileChangeRequest, InstanceFileStatus};

@@ -37,8 +37,7 @@ impl ContentStore {
             legacy_path,
             previous_content,
         } = request;
-        if !crate::state::content_store::is_managed_content_path(relative_path)
-        {
+        if !crate::state::content_store::is_content_path(relative_path) {
             bail!(ErrorKind::ContentStoreError(
                 "unsupported managed content path".into()
             ));
@@ -187,7 +186,7 @@ impl ContentStore {
         enabled: bool,
     ) -> crate::Result<PendingFileChange> {
         if binding.file_id != file.id
-            || !crate::state::content_store::is_managed_content_path(
+            || !crate::state::content_store::is_content_path(
                 &file.relative_path,
             )
         {

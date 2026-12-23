@@ -282,6 +282,39 @@ async fn a_project_with_no_version_for_the_instance_has_no_compatible_one() {
 }
 
 #[tokio::test]
+async fn an_install_that_fails_after_it_is_planned_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, page) = modrinth_host(dir.path(), Side::Client).await;
+    // It fits `mine`, but has no file to download.
+    let version = json!({
+        "id": "v", "project_id": "p", "author_id": "a", "name": "Empty",
+        "version_number": "1.0.0", "version_type": "release", "status": "listed",
+        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [], "files": [],
+    });
+    for (key, value) in [
+        ("GetProjectVersions:p", json!([version])),
+        ("GetVersion:v", version.clone()),
+    ] {
+        page.make("modrinth").set(
+            key,
+            json!({"_tag": "Success", "value": value}),
+            None,
+        );
+    }
+
+    let install = InstallProjectWithDependencies {
+        instance_id: "mine".into(),
+        project_id: "p".into(),
+        version_id: None,
+        content_type: modrinth(&modrinth_content_management::ContentType::Mod),
+        selected: None,
+    };
+    let error = client.call(install).await.unwrap_err();
+    assert!(format!("{error:?}").contains("no files"), "{error:?}");
+}
+
+#[tokio::test]
 async fn a_linked_modpack_modrinth_no_longer_has_is_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client, page) = modrinth_host(dir.path(), Side::Client).await;
@@ -389,6 +422,31 @@ async fn the_content_list_follows_each_change() {
         list_until(&mut rows, |rows| row(rows, "mods/a.jar").is_none()).await;
     let paths: Vec<_> = last.iter().map(|row| row.path.as_str()).collect();
     assert_eq!(paths, ["mods/b.jar"]);
+}
+
+#[tokio::test]
+async fn a_servers_data_pack_is_switched_off_and_on_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client, _) = modrinth_host(dir.path(), Side::Server).await;
+    let packs = mine(dir.path()).join("world/datapacks");
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.join("a.zip"), b"not a pack").unwrap();
+    client
+        .call(SyncContentFiles {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap();
+    let on_disk =
+        || ["a.zip", "a.zip.disabled"].map(|name| packs.join(name).exists());
+
+    let path = "world/datapacks/a.zip";
+    client.call(toggle(path)).await.unwrap();
+    assert_eq!(on_disk(), [false, true]);
+    client.call(toggle(path)).await.unwrap();
+    assert_eq!(on_disk(), [true, false]);
+    client.call(remove(path)).await.unwrap();
+    assert_eq!(on_disk(), [false, false]);
 }
 
 #[tokio::test]
