@@ -423,20 +423,21 @@ pub(super) async fn collect_publish_snapshot(
     };
     let mut items = items;
     let modpack_id = shared_modpack_id(&metadata.link);
-    let modpack_files = if let Some(modpack_id) = modpack_id.as_deref() {
-        let (managed, files) = tokio::try_join!(
-            crate::state::list_linked_modpack_content(
-                &metadata.instance.id,
-                None,
-                None,
-                state,
-            ),
-            shared_modpack_files(modpack_id, state),
-        )?;
-        items.extend(managed);
-        files
-    } else {
-        Vec::new()
+    // `list_content` leaves out what a modpack or an install of the share placed.
+    if modpack_id.is_some()
+        || matches!(metadata.link, InstanceLink::SharedInstance { .. })
+    {
+        let managed = crate::state::list_linked_modpack_content(
+            &metadata.instance.id,
+            None,
+            None,
+            state,
+        );
+        items.extend(managed.await?);
+    }
+    let modpack_files = match modpack_id.as_deref() {
+        Some(modpack_id) => shared_modpack_files(modpack_id, state).await?,
+        None => Vec::new(),
     };
     let mut seen_paths = HashSet::new();
     items.retain(|item| seen_paths.insert(item.file_path.clone()));
