@@ -1,8 +1,6 @@
 use crate::ErrorKind;
 use crate::api::pack::sandboxed_install::kept_pack;
-use crate::state::content_store::{
-    ContentStore, file_path_on_disk, is_content_path,
-};
+use crate::state::content_store::{file_path_on_disk, is_content_path};
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::ContentEntryRow;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
@@ -308,19 +306,255 @@ pub(crate) async fn instance_update_backup_is_complete(
 /// goes first, so a backup whose deletion stops part-way no longer counts as whole.
 pub(crate) async fn discard_instance_update_backup(
     staging_dir: &Path,
-    content_store: &ContentStore,
+    instance_id: &str,
+    state: &Engine,
 ) -> crate::Result<()> {
-    remove_path(&staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE)).await?;
-    if let Err(error) = crate::util::io::remove_dir_all(staging_dir).await
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(error.into());
-    }
+    // Not while an upload is put in it.
+    let deleted = state.instance_locks.content(instance_id, async {
+        remove_path(&staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE)).await?;
+        match crate::util::io::remove_dir_all(staging_dir).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(crate::Error::from(error))
+            }
+            _ => Ok(()),
+        }
+    });
+    deleted.await?;
     if let Some(owner) = staging_dir.file_name().and_then(|name| name.to_str())
     {
-        content_store.release("rollback", owner).await?;
+        state.content_store.release("rollback", owner).await?;
     }
     Ok(())
+}
+
+/// A file or folder a user put in an instance.
+pub(crate) struct Placed {
+    pub(crate) path: String,
+    /// Where in the instance it was before, if it was moved.
+    pub(crate) moved_from: Option<String>,
+}
+
+impl From<String> for Placed {
+    fn from(path: String) -> Self {
+        Self {
+            path,
+            moved_from: None,
+        }
+    }
+}
+
+/// Puts what a user just `placed` in the backups of the instance's unfinished installs, so undoing
+/// one keeps it. For a caller that holds the instance's content lock.
+pub(crate) async fn keep_in_backups(
+    state: &Engine,
+    instance_id: &str,
+    instance_path: &Path,
+    placed: &[Placed],
+) -> crate::Result<()> {
+    if placed.is_empty() {
+        return Ok(());
+    }
+    for run in state.workflows.runs.for_instance(instance_id) {
+        let staging = instance_update_backup_dir(&run, &state.directories);
+        if instance_update_backup_is_complete(&staging).await? {
+            keep_in_backup(&staging, instance_path, placed, state).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The backup can be restored after every step, as a full disk or a crash can end this at any.
+async fn keep_in_backup(
+    staging_dir: &Path,
+    instance_path: &Path,
+    placed: &[Placed],
+    state: &Engine,
+) -> crate::Result<()> {
+    let rollback_file = staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE);
+    let mut snapshot = serde_json::from_slice::<SharedInstanceUpdateRollback>(
+        &crate::util::io::read(&rollback_file).await?,
+    )?;
+    let backup_path = staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
+    // Each file with where to copy it from, and the names files were moved from.
+    let mut kept = std::collections::BTreeMap::new();
+    let mut left = Vec::new();
+    for Placed { path, moved_from } in placed {
+        for restored in snapshot.restored_at(instance_path, path).await? {
+            for file in files_at(instance_path, &restored).await? {
+                let mut source = instance_path.join(&file);
+                if let Some(from) = moved_from
+                    && let Some(rest) = file.strip_prefix(path.as_str())
+                {
+                    let from = format!("{from}{rest}");
+                    // The install may have changed the one in the instance.
+                    let held = backup_path.join(&from);
+                    if symlink_metadata(&held).await?.is_some() {
+                        source = held;
+                    }
+                    if name_on_disk(&from) != name_on_disk(&file) {
+                        left.push(from);
+                    }
+                }
+                kept.insert(file, source);
+            }
+        }
+    }
+
+    let incoming = staging_dir.join("incoming");
+    remove_path(&incoming).await?;
+    for (file, source) in &kept {
+        copy_path(
+            source,
+            &incoming.join(file),
+            &std::collections::HashSet::new(),
+            &state.io_semaphore,
+        )
+        .await?;
+    }
+
+    let recorded_at = |names: Vec<String>| {
+        let names = names
+            .iter()
+            .map(|name| name_on_disk(name))
+            .collect::<std::collections::HashSet<_>>();
+        snapshot
+            .files
+            .iter()
+            .map(|file| {
+                let path = crate::state::content_store::content_file_path(file);
+                (file.id.clone(), path)
+            })
+            .filter(|(_, path)| names.contains(&name_on_disk(path)))
+            .collect::<Vec<_>>()
+    };
+    let recorded = recorded_at(kept.keys().cloned().collect());
+    let gone = recorded_at(left.clone());
+    // Until its new hash is written, a restore takes one for missing instead of refusing it.
+    if !recorded.is_empty() || !gone.is_empty() {
+        for (id, _) in recorded.iter().chain(&gone) {
+            snapshot.copied_files.remove(id);
+            snapshot.missing_file_ids.insert(id.clone());
+        }
+        crate::util::io::write(&rollback_file, serde_json::to_vec(&snapshot)?)
+            .await?;
+    }
+    for file in kept.keys() {
+        let target = backup_path.join(file);
+        if symlink_metadata(&target)
+            .await?
+            .is_some_and(|old| is_folder(&old))
+        {
+            remove_path(&target).await?;
+        }
+        for (end, _) in file.match_indices('/') {
+            let folder = backup_path.join(&file[..end]);
+            if symlink_metadata(&folder).await?.is_none() {
+                create_directory_like(
+                    &instance_path.join(&file[..end]),
+                    &folder,
+                )
+                .await?;
+            }
+        }
+        tokio::fs::rename(incoming.join(file), &target).await?;
+    }
+    for file in &left {
+        remove_path(&backup_path.join(file)).await?;
+    }
+    if !recorded.is_empty() {
+        for (id, path) in recorded {
+            let hashes = crate::state::content_store::hash_file(
+                &backup_path.join(&path),
+            )
+            .await?;
+            snapshot.missing_file_ids.remove(&id);
+            snapshot.copied_files.insert(id, hashes.sha512);
+        }
+        crate::util::io::write(&rollback_file, serde_json::to_vec(&snapshot)?)
+            .await?;
+    }
+    remove_path(&incoming).await
+}
+
+/// The files at `path` in the instance: itself, or those in it when it is a folder.
+async fn files_at(
+    instance_path: &Path,
+    path: &str,
+) -> crate::Result<Vec<String>> {
+    let root = instance_path.join(path);
+    match symlink_metadata(&root).await? {
+        None => return Ok(Vec::new()),
+        Some(metadata) if !metadata.is_dir() => {
+            return Ok(vec![path.to_owned()]);
+        }
+        Some(_) => {}
+    }
+    let mut files = Vec::new();
+    let mut walker = WalkDir::new(&root);
+    while let Some(entry) = walker.next().await {
+        let entry = entry.map_err(std::io::Error::other)?;
+        if entry.file_type().await?.is_dir() {
+            continue;
+        }
+        let inner = entry
+            .path()
+            .strip_prefix(&root)?
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        files.push(format!("{path}/{inner}"));
+    }
+    Ok(files)
+}
+
+impl SharedInstanceUpdateRollback {
+    /// The paths at, in or under `placed` that a restore would replace or remove.
+    async fn restored_at(
+        &self,
+        instance_path: &Path,
+        placed: &str,
+    ) -> crate::Result<Vec<String>> {
+        let Some(scoped) = &self.scoped_paths else {
+            return Ok(vec![placed.to_owned()]);
+        };
+        if scoped.iter().any(|scoped| is_at_or_in(placed, scoped)) {
+            return Ok(vec![placed.to_owned()]);
+        }
+        let mut paths = scoped
+            .iter()
+            .filter(|scoped| is_at_or_in(scoped, placed))
+            .cloned()
+            .collect::<Vec<_>>();
+        for folder in &self.addon_folders {
+            if is_at_or_in(placed, folder) || is_at_or_in(folder, placed) {
+                let addons = addon_files(instance_path, folder).await?;
+                paths.extend(
+                    addons
+                        .into_iter()
+                        .flatten()
+                        .filter(|addon| is_at_or_in(addon, placed)),
+                );
+            }
+        }
+        Ok(paths)
+    }
+}
+
+/// Whether `path` is `folder` or inside it.
+fn is_at_or_in(path: &str, folder: &str) -> bool {
+    name_on_disk(path)
+        .strip_prefix(&name_on_disk(folder))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// `path` as this system's disks compare it, which on Windows and macOS is without case.
+fn name_on_disk(path: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        crate::util::sandbox::fold_case(path)
+    } else {
+        path.to_owned()
+    }
 }
 
 /// Puts the instance back as `metadata` and the backup in `staging_dir` hold it.
@@ -881,9 +1115,38 @@ mod tests {
             restore_instance_update(&backup, &metadata, &engine)
                 .await
                 .unwrap();
-            let restored = std::fs::read_to_string(mods.join(name)).unwrap();
-            assert_eq!(restored, "mine", "{name}");
-            std::fs::remove_file(mods.join(name)).unwrap();
+            let read = || std::fs::read_to_string(mods.join(name)).unwrap();
+            assert_eq!(read(), "mine", "{name}");
+
+            std::fs::write(mods.join(name), "uploaded since").unwrap();
+            let instance = engine.directories.instances_dir().join("changed");
+            let uploaded = [format!("mods/{name}").into()];
+            keep_in_backup(&backup, &instance, &uploaded, &engine)
+                .await
+                .unwrap();
+            std::fs::write(mods.join(name), "half an update").unwrap();
+            restore_instance_update(&backup, &metadata, &engine)
+                .await
+                .unwrap();
+            assert_eq!(read(), "uploaded since", "{name}");
+
+            let renamed = mods.join("renamed.jar");
+            std::fs::rename(mods.join(name), &renamed).unwrap();
+            let moved = [Placed {
+                path: "mods/renamed.jar".into(),
+                moved_from: Some(format!("mods/{name}")),
+            }];
+            keep_in_backup(&backup, &instance, &moved, &engine)
+                .await
+                .unwrap();
+            std::fs::write(&renamed, "half an update").unwrap();
+            restore_instance_update(&backup, &metadata, &engine)
+                .await
+                .unwrap();
+            assert!(!mods.join(name).exists(), "{name}");
+            let read = std::fs::read_to_string(&renamed).unwrap();
+            assert_eq!(read, "uploaded since", "{name}");
+            std::fs::remove_file(renamed).unwrap();
         }
     }
 
@@ -904,7 +1167,7 @@ mod tests {
 
         let held = hold(&jar);
         let discard =
-            || discard_instance_update_backup(&staging, &engine.content_store);
+            || discard_instance_update_backup(&staging, "half", &engine);
         assert!(discard().await.is_err());
         assert!(!instance_update_backup_is_complete(&staging).await.unwrap());
 

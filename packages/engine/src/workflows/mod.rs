@@ -32,8 +32,9 @@ use rsfx::workflow::{
 use tokio::sync::watch;
 
 pub use self::host::{
-    Unfinished, apply_followed_share, applying_share, cancel, idle,
-    install_existing_instance, install_pack_file, installing, resumed, settled,
+    Unfinished, apply_followed_share, applying_share, between, cancel, idle,
+    install_existing_instance, install_pack_file, installing,
+    installing_minecraft, resumed, settled,
 };
 pub(crate) use self::runs::{RunProgress, Runs};
 use crate::Engine;

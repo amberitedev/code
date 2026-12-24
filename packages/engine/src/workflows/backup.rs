@@ -122,14 +122,14 @@ pub(super) async fn start_change(
 pub(super) async fn discard<K: Kind>(
     engine: &Engine,
     workflow: &WorkflowInstance<K>,
+    instance_id: &str,
     steps: &Steps,
 ) -> Result<(), InstallFailed> {
     let staging = instance_update_backup_dir(
         workflow.execution_id(),
         &engine.directories,
     );
-    let discard =
-        discard_instance_update_backup(&staging, &engine.content_store);
+    let discard = discard_instance_update_backup(&staging, instance_id, engine);
     workflow
         .activity("discard backup", steps.step(discard))
         .await
@@ -170,7 +170,7 @@ async fn put_back(
             .await?;
         }
     }
-    discard_instance_update_backup(&staging, &engine.content_store).await?;
+    discard_instance_update_backup(&staging, id, engine).await?;
     if exists {
         crate::changes::instance(engine, id);
     }

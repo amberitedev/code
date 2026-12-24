@@ -64,7 +64,7 @@ impl Kind for BulkUpdateContent {
         let update =
             update(&engine, &owner, &metadata, &self, plan, steps.progress());
         workflow.activity("update", steps.step(update)).await?;
-        backup::discard(&engine, &workflow, &steps).await
+        backup::discard(&engine, &workflow, &metadata.instance.id, &steps).await
     }
 }
 

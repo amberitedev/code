@@ -273,7 +273,7 @@ impl Core {
                 state.backups.pre_update(&id).await.map_err(die)?;
             }
             let installed =
-                platform::install(&state.engine, hold.id(), &platform).await;
+                platform::install(&state.servers, hold.id(), &platform).await;
             drop(hold);
             installed.map_err(|error| fail(engine::rpc::failure(&error)))?;
             activity::log(

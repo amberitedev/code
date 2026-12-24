@@ -205,6 +205,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         engine.pool().reactivity().clone(),
     ));
     tokio::spawn(Arc::clone(&network).run(Arc::clone(&servers)));
+    tokio::spawn(crate::servers::platform::take_up(Arc::clone(&servers)));
     let state = Arc::new(api::CoreState {
         db: db.clone(),
         engine,

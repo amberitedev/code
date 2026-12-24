@@ -18,8 +18,9 @@ pub(crate) mod shared_instance;
 #[cfg(any(test, feature = "testing"))]
 pub use crate::workflows::stub;
 pub use crate::workflows::{
-    Unfinished, apply_followed_share, applying_share, cancel, idle,
-    install_existing_instance, install_pack_file, installing, resumed, settled,
+    Unfinished, apply_followed_share, applying_share, between, cancel, idle,
+    install_existing_instance, install_pack_file, installing,
+    installing_minecraft, resumed, settled,
 };
 pub use events::InstallProgressReporter;
 pub use model::{

@@ -2,6 +2,8 @@
 
 use std::io::{Read, Write};
 
+use engine::install::stub::{self, Install};
+
 use super::*;
 use crate::{daemon::folders, db, servers::server_rows};
 
@@ -423,6 +425,89 @@ async fn backed_up(setup: &Setup) -> String {
         .unwrap();
     setup.backups.wait(operation).await.unwrap();
     id
+}
+
+/// Starts an install of the server's instance that ends as `step`.
+async fn install(setup: &Setup, step: Install) -> String {
+    stub::installs(&setup.server, [step]);
+    let engine = setup.backups.servers.engine();
+    engine::install::install_existing_instance(engine, &setup.server, false)
+        .await
+        .unwrap()
+}
+
+/// Cancelling the install would put files from before it over the restored world.
+#[tokio::test]
+async fn a_restore_an_install_failed_before_restores_nothing() {
+    let setup = setup().await;
+    let (backups, server) = (&setup.backups, &setup.server);
+    let level = setup.paths.server(server).join("world/level.dat");
+    let id = backed_up(&setup).await;
+    std::fs::write(&level, "changed").unwrap();
+
+    let mut finished = backups.finished.subscribe();
+    let restore = backups.restore(server, &id, None).await.unwrap();
+    // The backup before the restore is done, so the restore is next to copy.
+    finished.recv().await.unwrap();
+    let copying = backups.copying.try_lock().unwrap();
+    let held = |servers: &Servers| servers.phase(server).is_some();
+    backups.servers.until(held).await;
+    let execution_id = install(&setup, Install::Fail).await;
+    let engine = backups.servers.engine();
+    let failed = engine::install::settled(engine, &execution_id).await;
+    assert!(failed.is_err());
+    drop(copying);
+
+    assert!(backups.wait(restore).await.is_err());
+    assert_eq!(std::fs::read_to_string(&level).unwrap(), "changed");
+}
+
+/// It would hold files the install had half written.
+#[tokio::test]
+async fn a_backup_waits_for_an_install_to_end() {
+    let setup = setup().await;
+    let (backups, server) = (&setup.backups, &setup.server);
+    let level = setup.paths.server(server).join("world/level.dat");
+    let execution_id = install(&setup, Install::Hang).await;
+    std::fs::write(&level, "half").unwrap();
+
+    let zip = setup.paths.root().join("during.zip");
+    let end_install = async {
+        assert_eq!(backups.servers.phase(server), None, "it copies already");
+        std::fs::write(&level, "whole").unwrap();
+        let engine = backups.servers.engine();
+        engine::install::cancel(engine, &execution_id).await;
+    };
+    let (size, ()) =
+        tokio::join!(backups.snapshot(server, &zip, |_| {}), end_install);
+    size.unwrap();
+    let mut archive =
+        zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
+    let mut copied = String::new();
+    let mut entry = archive.by_name("world/level.dat").unwrap();
+    entry.read_to_string(&mut copied).unwrap();
+    assert_eq!(copied, "whole");
+}
+
+/// An install lets go of its server once it is done, which can be before the copy is: a start
+/// waits for a server that is taken.
+#[tokio::test]
+async fn a_backup_of_a_server_an_install_holds_takes_it_too() {
+    let setup = setup().await;
+    let (servers, server) = (&setup.backups.servers, &setup.server);
+    let _hold = servers.hold(server).unwrap();
+    let zip = setup.paths.root().join("held.zip");
+    let copying = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = {
+        let (copying, servers) = (Arc::clone(&copying), Arc::clone(servers));
+        let server = server.clone();
+        move |_| {
+            let taken = servers.is_copying(&server);
+            copying.store(taken, std::sync::atomic::Ordering::SeqCst);
+        }
+    };
+    setup.backups.snapshot(server, &zip, seen).await.unwrap();
+    assert!(copying.load(std::sync::atomic::Ordering::SeqCst));
 }
 
 /// Whether a restore left its folder behind, or anything of it in the server folder.
