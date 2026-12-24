@@ -1,4 +1,6 @@
+import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
+import { Where } from '@amberite/client-runtime/instances'
 import { AccountShareStorage, PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import type { SharedInstancePublishPreview } from '@amberite/contracts/engine'
 import { MAX_SHARE_BYTES } from '@amberite/contracts/limits'
@@ -67,6 +69,16 @@ const messages = defineMessages({
 		id: 'instance.shared-instance.publish-review.push-only-button',
 		defaultMessage: 'Push update only',
 	},
+	pushAndPlay: { id: 'servers.play.push-and-play', defaultMessage: 'Push update and play' },
+	pushRestartAndPlay: {
+		id: 'servers.play.push-restart-and-play',
+		defaultMessage: 'Push, restart and play',
+	},
+	playDescription: {
+		id: 'servers.play.share-changes-play-body',
+		defaultMessage:
+			'Starting the server will push these changes to all invited players. They will be asked to update their instance the next time they play.',
+	},
 	restartWarning: {
 		id: 'instance.shared-instance.publish-review.restart-warning',
 		defaultMessage: 'These changes require a server restart to take effect.',
@@ -130,6 +142,7 @@ const Message = UiSchema.TaggedEnum({
 	SelectedTab: { tab: Tab },
 	SelectedFiles: { selected: Schema.Array(Schema.String) },
 	ToggledMenu: { open: Schema.Boolean },
+	ChangedPreview: {},
 	ClickedRetry: {},
 	ClickedPush: { restart: Schema.Boolean },
 	/** Whether to restart with players on; null goes back to the review. */
@@ -139,6 +152,7 @@ const Message = UiSchema.TaggedEnum({
 	FailedPush: { failed: ShareFailed },
 	ClickedSettings: {},
 })
+type Message = typeof Message.Type
 
 /**
  * `pushed` is the share's id once a push went through, and `restart` whether the servers that
@@ -158,7 +172,10 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 	},
 	success: Schema.String,
 	error: ShareFailed,
-	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId }), AccountShareStorage],
+	invalidates: ({ instanceId }) => [
+		PublishPreview.entry({ where: { _tag: 'Local' }, instanceId }),
+		AccountShareStorage,
+	],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -173,9 +190,37 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 	)
 }
 
+/** Pushes a new version of a server's own share, which its Core holds, and answers the share's id. */
+export class PublishServer extends Command.Service<PublishServer>()('sharing/PublishServer', {
+	args: {
+		coreId: Schema.String,
+		serverId: Schema.String,
+		filePaths: Schema.Array(Schema.String),
+		removedPaths: Schema.Array(Schema.String),
+		restart: Schema.Boolean,
+	},
+	success: Schema.String,
+	error: ShareFailed,
+	invalidates: () => [PublishPreview, AccountShareStorage],
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, ...push }) =>
+					Effect.scoped(
+						Effect.flatMap(cores.client(coreId), (core) => core.ShareServer(push)),
+					).pipe(
+						Effect.map((share) => share.sharedInstanceId),
+						Effect.mapError(shareFailed),
+					),
+		),
+	)
+}
+
 class RetryPreview extends Command.Service<RetryPreview>()('sharing/RetryPreview', {
-	args: { instanceId: Schema.String },
-	invalidates: ({ instanceId }) => [PublishPreview.entry({ instanceId })],
+	args: { where: Where, instanceId: Schema.String },
+	invalidates: (preview) => [PublishPreview.entry(preview)],
 }) {
 	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
 }
@@ -202,10 +247,13 @@ const picked = (preview: SharedInstancePublishPreview, selected: ReadonlyArray<s
 	}
 }
 
+const whereOf = (server: { readonly coreId: string } | undefined): Where =>
+	server === undefined ? { _tag: 'Local' } : { _tag: 'Core', coreId: server.coreId, name: '' }
+
 /**
- * The review every push of an instance goes through: what changed for the share's members, and
- * which of the instance's own files go with it. It closes at the push, which runs on while this
- * stays mounted; the parent drops it on `Closed`.
+ * The review every push goes through: what changed for the share's members, and which of the
+ * instance's own files go with it. It closes at an instance's push, which runs on while this stays
+ * mounted, and once a server's is done. The parent drops it on `Closed`.
  */
 export const PublishModalNoDeps = Html.component({
 	name: 'PublishModal',
@@ -215,6 +263,16 @@ export const PublishModalNoDeps = Html.component({
 		serverCoreId: Schema.NullOr(Schema.String),
 		/** The servers to have apply the push. With any, it asks about restarting them. */
 		servers: Schema.optional(Schema.Array(LinkedServer)),
+		/** Pushes this server's own share, with `instanceId` the server's. */
+		server: Schema.optional(
+			Schema.Struct({
+				coreId: Schema.String,
+				/** It runs, so what changed needs a restart to take effect. */
+				running: Schema.Boolean,
+				/** The server is played once the push went through. */
+				thenPlay: Schema.Boolean,
+			}),
+		),
 		/** A member's share: nothing is published, and only their servers apply its latest version. */
 		memberOf: Schema.optional(Schema.String),
 	}),
@@ -232,7 +290,10 @@ export const PublishModalNoDeps = Html.component({
 		preview: {
 			query: PublishPreview,
 			args: ({ props }) =>
-				props.memberOf === undefined ? { instanceId: props.instanceId } : undefined,
+				props.memberOf === undefined
+					? { where: whereOf(props.server), instanceId: props.instanceId }
+					: undefined,
+			onChange: () => Message.ChangedPreview(),
 		},
 		storage: {
 			query: AccountShareStorage,
@@ -254,6 +315,22 @@ export const PublishModalNoDeps = Html.component({
 			if (!AsyncResult.isSuccess(preview) || preview.value === null) return $.model
 			const { diffs, sharedInstanceId } = preview.value
 			const { added, removed } = picked(preview.value, model.selected)
+			const outcome = Command.match({
+				onSuccess: (sharedInstanceId: string) => Message.Pushed({ sharedInstanceId, restart }),
+				onFailure: (failed: ShareFailed) => Message.FailedPush({ failed }),
+			})
+			// A server's share takes a push with nothing changed, as its players' first version.
+			if (props.server !== undefined) {
+				return $.evolve({ menuOpen: false }).run(
+					PublishServer.make({
+						coreId: props.server.coreId,
+						serverId: props.instanceId,
+						filePaths: added,
+						removedPaths: removed,
+						restart,
+					}).pipe(outcome),
+				)
+			}
 			// Nothing new for the share, so only the servers behind it have something to do.
 			if (diffs.length === 0 && added.length === 0 && removed.length === 0) {
 				return $.evolve({ phase: 'closed' }).emit(
@@ -268,20 +345,32 @@ export const PublishModalNoDeps = Html.component({
 						serverCoreId: props.serverCoreId,
 						filePaths: added,
 						removedPaths: removed,
-					}).pipe(
-						Command.match({
-							onSuccess: (sharedInstanceId) => Message.Pushed({ sharedInstanceId, restart }),
-							onFailure: (failed) => Message.FailedPush({ failed }),
-						}),
-					),
+					}).pipe(outcome),
 				)
 		}
 		return Message.match(message, {
 			SelectedTab: ({ tab }) => $.evolve({ tab }),
 			SelectedFiles: ({ selected }) => $.evolve({ selected }),
 			ToggledMenu: ({ open }) => $.evolve({ menuOpen: open }),
+			// The share is gone, so there is nothing left to push to.
+			ChangedPreview: () => {
+				const { preview } = $.queries
+				return model.phase !== 'closed' && AsyncResult.isSuccess(preview) && preview.value === null
+					? $.evolve({ phase: 'closed' })
+							.send(
+								Notifications,
+								shareFailedNotification($.reads.intl, { kind: 'deleted', reason: '' }, true),
+							)
+							.emit(PublishModalEvents.Closed({ pushed: null }))
+					: $.model
+			},
 			ClickedRetry: () =>
-				$.run(RetryPreview.make({ instanceId: props.instanceId }).pipe(Command.asNoop)),
+				$.run(
+					RetryPreview.make({
+						where: whereOf(props.server),
+						instanceId: props.instanceId,
+					}).pipe(Command.asNoop),
+				),
 			ClickedPush: ({ restart }) =>
 				restart && servers.some((server) => server.players > 0)
 					? $.evolve({ phase: 'players' })
@@ -290,11 +379,16 @@ export const PublishModalNoDeps = Html.component({
 				restart === null ? $.evolve({ phase: 'review' }) : push(restart),
 			Hid: () => $.evolve({ phase: 'closed' }).emit(PublishModalEvents.Closed({ pushed: null })),
 			Pushed: ({ sharedInstanceId, restart }) =>
-				$.emit(PublishModalEvents.Closed({ pushed: sharedInstanceId, restart })),
-			FailedPush: ({ failed }) =>
-				$.send(Notifications, shareFailedNotification($.reads.intl, failed, true)).emit(
-					PublishModalEvents.Closed({ pushed: null }),
+				$.evolve({ phase: 'closed' }).emit(
+					PublishModalEvents.Closed({ pushed: sharedInstanceId, restart }),
 				),
+			// A server's review is still open, with the files picked.
+			FailedPush: ({ failed }) => {
+				const next = $.send(Notifications, shareFailedNotification($.reads.intl, failed, true))
+				return props.server === undefined
+					? next.emit(PublishModalEvents.Closed({ pushed: null }))
+					: next
+			},
 			// Settings take the review's place, so two modals never stack.
 			ClickedSettings: () =>
 				$.evolve({ phase: 'closed' })
@@ -305,7 +399,8 @@ export const PublishModalNoDeps = Html.component({
 	view: (h, model) => {
 		const { intl } = h.reads
 		const t = intl.formatMessage
-		const { servers = [], memberOf } = h.props
+		const { servers = [], memberOf, server } = h.props
+		const pushing = h.isRunning(PublishServer)
 		const { preview: loaded, storage } = h.queries
 		const failed = memberOf === undefined && AsyncResult.isFailure(loaded)
 		const preview =
@@ -318,15 +413,23 @@ export const PublishModalNoDeps = Html.component({
 			preview === null
 				? { chosen: [], added: [], removed: [], bytes: 0 }
 				: picked(preview, model.selected)
-		const restarts = servers.length > 0
+		const restarts =
+			server === undefined
+				? servers.length > 0
+				: server.running && preview !== null && preview.diffs.length > 0
 		// A member's server can always be told to apply the latest version.
 		const behind =
 			memberOf !== undefined ||
 			(preview !== null && servers.some((server) => isBehind(server, preview)))
 		const disabled =
 			preview === null ||
+			pushing ||
 			bytes > MAX_SHARE_BYTES ||
-			(!behind && preview.diffs.length === 0 && added.length === 0 && removed.length === 0)
+			(server === undefined &&
+				!behind &&
+				preview.diffs.length === 0 &&
+				added.length === 0 &&
+				removed.length === 0)
 		const account =
 			preview !== null && AsyncResult.isSuccess(storage)
 				? accountStorage(preview, chosen, storage.value)
@@ -347,7 +450,15 @@ export const PublishModalNoDeps = Html.component({
 				}),
 				h.p
 					.class('m-0 text-base text-primary')
-					.children(t(changes ? messages.changesDescription : messages.filesDescription)),
+					.children(
+						t(
+							!changes
+								? messages.filesDescription
+								: server?.thenPlay
+									? messages.playDescription
+									: messages.changesDescription,
+						),
+					),
 				failed &&
 					(loaded.waiting
 						? h.p.class('m-0').children(t(messages.refreshingChanges))
@@ -424,11 +535,11 @@ export const PublishModalNoDeps = Html.component({
 							type: 'colored',
 							color: 'orange',
 							disabled,
-							primary: Button(h, { type: 'colored', color: 'orange', disabled })
+							primary: Button(h, { type: 'colored', color: 'orange', disabled, loading: pushing })
 								.on('click', Message.ClickedPush({ restart: true }))
 								.children(
 									RotateCounterClockwiseIcon(h).attr('aria-hidden', 'true'),
-									t(messages.pushAndRestartButton),
+									t(server?.thenPlay ? messages.pushRestartAndPlay : messages.pushAndRestartButton),
 								),
 							menuLabel: t(messages.moreOptions),
 							options: [
@@ -442,9 +553,12 @@ export const PublishModalNoDeps = Html.component({
 							open: model.menuOpen,
 							onOpenChange: (open) => Message.ToggledMenu({ open }),
 						})
-					: Button(h, { type: 'colored', color: 'brand', disabled })
+					: Button(h, { type: 'colored', color: 'brand', disabled, loading: pushing })
 							.on('click', Message.ClickedPush({ restart: false }))
-							.children(UploadIcon(h).attr('aria-hidden', 'true'), t(messages.publishButton)),
+							.children(
+								UploadIcon(h).attr('aria-hidden', 'true'),
+								t(server?.thenPlay ? messages.pushAndPlay : messages.publishButton),
+							),
 			),
 		)
 
@@ -505,6 +619,7 @@ export const PublishModal = PublishModalNoDeps.pipe(
 			PublishPreview.layer,
 			AccountShareStorage.layer,
 			PublishShare.layer,
+			PublishServer.layer,
 			RetryPreview.layer,
 		),
 	),

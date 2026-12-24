@@ -77,7 +77,7 @@ const messages = defineMessages({
 		defaultMessage: 'Unpublishing...',
 	},
 	unpublishDescription: {
-		id: 'server.settings.sharing.unpublish-description',
+		id: 'server.settings.sharing.unpublish-share-description',
 		defaultMessage:
 			'Remove the shared instance for this server and stop sending content updates to players. Your server and its content will not be affected.',
 	},
@@ -229,6 +229,18 @@ export const SharingSettings = Html.component({
 				Button(h, { type: 'outlined' })
 					.on('click', message)
 					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton))
+			// Written inside the windows' slots, the requirements of these would infer as `any`.
+			const revokeBody = IntlFormatted(h, {
+				intl,
+				messageId: messages.revokeBody,
+				values: { code: `/${model.revoke.inviteId}` },
+				tags: { monospace: (chunks) => h.code.class('font-mono').children(chunks) },
+			})
+			const unpublishWarning = Admonition(h, {
+				type: 'warning',
+				header: t(messages.unpublishWarning),
+				body: t(messages.unpublishConfirmation),
+			})
 			return h.div.class('flex flex-col gap-8').children(
 				h.section.class('flex flex-col gap-4').children(
 					heading(t(messages.activeInvites)),
@@ -320,14 +332,7 @@ export const SharingSettings = Html.component({
 						body: Admonition(h, {
 							type: 'critical',
 							header: t(messages.revokeWarning),
-							children: [
-								IntlFormatted(h, {
-									intl,
-									messageId: messages.revokeBody,
-									values: { code: `/${model.revoke.inviteId}` },
-									tags: { monospace: (chunks) => h.code.class('font-mono').children(chunks) },
-								}),
-							],
+							children: [revokeBody],
 						}),
 						actions: h.div
 							.class('flex justify-end gap-2')
@@ -353,11 +358,7 @@ export const SharingSettings = Html.component({
 						AfterHide: () => undefined,
 					},
 					slots: {
-						body: Admonition(h, {
-							type: 'warning',
-							header: t(messages.unpublishWarning),
-							body: t(messages.unpublishConfirmation),
-						}),
+						body: unpublishWarning,
 						actions: h.div.class('flex justify-end gap-2').children(
 							cancel(Message.ToggledUnpublish({ open: false })),
 							Button(h, { type: 'colored', color: 'orange', disabled: busy })

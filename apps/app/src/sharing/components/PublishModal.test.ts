@@ -1,6 +1,7 @@
 import { ALLOWANCE_BYTES } from '@amberite/contracts/limits'
 import { FileTreeSelect } from '@amberite/ui/components/base/FileTreeSelect'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -8,7 +9,8 @@ import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { Pushes, StartedPush } from '../pushes.ts'
-import { PublishModalNoDeps, PublishShare } from './PublishModal.ts'
+import { shareFailedNotification } from '../share-errors.ts'
+import { PublishModalNoDeps, PublishServer, PublishShare } from './PublishModal.ts'
 
 const file = (path: string, shared: boolean, blocked = false) => ({
 	path,
@@ -110,4 +112,81 @@ it.effect('warns before a push goes over the account storage', () =>
 				.toExist()
 		},
 	),
+)
+
+it.effect("a server's own share is pushed with nothing changed, and stays open until it is", () =>
+	Effect.map(
+		HtmlScene.make(PublishModalNoDeps, {
+			instanceId: 'smp',
+			serverCoreId: null,
+			server: { coreId: 'home', running: true, thenPlay: true },
+		}),
+		(scene) => {
+			const push = HtmlLocator.role('button', { name: 'Push update and play' })
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('storage', { used: 0, allowance: ALLOWANCE_BYTES, shares: [] })
+				.loaded('preview', preview)
+				.click(push)
+				.expectExact(
+					PublishServer.make({
+						coreId: 'home',
+						serverId: 'smp',
+						filePaths: [],
+						removedPaths: [],
+						restart: false,
+					}),
+				)
+				.expect(push)
+				.toBeDisabled()
+				.resolve(PublishServer, 'share')
+				.emitted({ _tag: 'Closed', pushed: 'share', restart: false })
+		},
+	),
+)
+
+it.effect('restarts a running server for changed content, and closes when the share is gone', () =>
+	Effect.gen(function* () {
+		const server = { coreId: 'home', running: true, thenPlay: false }
+		const props = { instanceId: 'smp', serverCoreId: null, server }
+		const changed = yield* HtmlScene.make(PublishModalNoDeps, props)
+		changed
+			.shared(I18n, englishIntl)
+			.loaded('storage', { used: 0, allowance: ALLOWANCE_BYTES, shares: [] })
+			.loaded('preview', {
+				...preview,
+				diffs: [
+					{
+						type: 'added',
+						projectId: 'sodium',
+						projectName: 'Sodium',
+						fileName: null,
+						currentVersionName: null,
+						newVersionName: null,
+					},
+				],
+			})
+			.click(HtmlLocator.role('button', { name: 'Push and restart' }))
+			.expectExact(
+				PublishServer.make({
+					coreId: 'home',
+					serverId: 'smp',
+					filePaths: [],
+					removedPaths: [],
+					restart: true,
+				}),
+			)
+			.resolve(PublishServer, 'share')
+			.emitted({ _tag: 'Closed', pushed: 'share', restart: true })
+		const gone = yield* HtmlScene.make(PublishModalNoDeps, props)
+		gone
+			.shared(I18n, englishIntl)
+			.loaded('storage', { used: 0, allowance: ALLOWANCE_BYTES, shares: [] })
+			.loaded('preview', null)
+			.sent(
+				Notifications,
+				shareFailedNotification(englishIntl, { kind: 'deleted', reason: '' }, true),
+			)
+			.emitted({ _tag: 'Closed', pushed: null })
+	}),
 )

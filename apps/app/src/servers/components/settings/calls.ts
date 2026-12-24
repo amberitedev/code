@@ -40,7 +40,7 @@ export const savedToast = () =>
 	toast('success', 'Server settings updated', 'Your server settings were successfully changed.')
 
 /** A setting could not be read. */
-export class SettingUnread extends Schema.TaggedError<SettingUnread>()('SettingUnread', {
+class SettingUnread extends Schema.TaggedError<SettingUnread>()('SettingUnread', {
 	message: Schema.String,
 }) {}
 

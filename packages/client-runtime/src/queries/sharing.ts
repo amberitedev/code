@@ -29,7 +29,7 @@ import { Query } from 'effect/ui'
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
 import { Engine } from '../engine.ts'
-import { feedKeys, Where } from '../instances.ts'
+import { engineAt, feedKeys, Where } from '../instances.ts'
 import { Modrinth } from '../modrinth.ts'
 import { Session } from '../session.ts'
 import { ManagedContentItem } from './content/InstanceContent.ts'
@@ -434,19 +434,42 @@ export class ShareInviteLinks extends Query.StreamService<ShareInviteLinks>()(
 
 /** What publishing the instance now would change for its members. `null` when it has no share. */
 export class PublishPreview extends Query.Service<PublishPreview>()('sharing/PublishPreview', {
-	args: { instanceId: Schema.String },
+	args: { where: Where, instanceId: Schema.String },
+	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Schema.NullOr(SharedInstancePublishPreview),
 	error: ShareError,
 	staleTime: '0 millis',
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Engine,
-			(engine) =>
-				({ instanceId }) =>
-					engine
-						.GetSharedInstancePublishPreview({ instanceId })
-						.pipe(Effect.catchTags({ RpcClientError: Effect.die })),
+			Effect.context<Engine | Cores>(),
+			(context) =>
+				({ where, instanceId }) =>
+					Effect.scoped(
+						Effect.flatMap(engineAt(where), (engine) =>
+							engine.GetSharedInstancePublishPreview({ instanceId }),
+						),
+					).pipe(Effect.catchTags({ RpcClientError: Effect.die }), Effect.provideContext(context)),
+		),
+	)
+}
+
+/** Whether someone other than its owner installed a share once. */
+export class ShareInstalledOnce extends Query.Service<ShareInstalledOnce>()(
+	'sharing/ShareInstalledOnce',
+	{ args: { sharedInstanceId: Schema.String }, success: Schema.Boolean, staleTime: '1 minute' },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Backend,
+			(backend) =>
+				({ sharedInstanceId }) =>
+					backend.GetSharedInstance({ id: sharedInstanceId }).pipe(
+						Effect.map((share) => share.installedOnce),
+						Effect.catch((error) =>
+							Effect.as(Effect.logWarning('Could not read the share', error), false),
+						),
+					),
 		),
 	)
 }

@@ -43,6 +43,7 @@ const PushButtonNoDeps = Html.component({
 		disabled: Schema.optional(Schema.Boolean),
 		/** Filled, for a banner that asks for the push. */
 		primary: Schema.optional(Schema.Boolean),
+		size: Schema.optional(Schema.Literals(['lg', 'xl'])),
 	}),
 	model: Schema.Struct({}),
 	message: Message,
@@ -64,7 +65,7 @@ const PushButtonNoDeps = Html.component({
 			),
 	},
 	view: (h) => {
-		const { instanceId, owner, disabled = false, primary = false } = h.props
+		const { instanceId, owner, disabled = false, primary = false, size = 'lg' } = h.props
 		const push = h.reads.pushes.find((each) => each.instanceId === instanceId)
 		const shown = owner || linkedServers(instanceId, h.queries.cores, h.queries.servers).length > 0
 		return h.div.class('contents').children(
@@ -72,7 +73,7 @@ const PushButtonNoDeps = Html.component({
 				Button(h, {
 					type: primary ? 'colored' : 'outlined',
 					color: primary ? 'blue' : undefined,
-					size: 'lg',
+					size,
 					disabled: disabled || push !== undefined,
 				})
 					.class('shrink-0', !primary && '!border')

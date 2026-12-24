@@ -19,6 +19,7 @@ import { formatRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { TransitionGroup } from '@amberite/ui/transition'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import minecraftServerIcon from '@modrinth/assets/external/illustrations/minecraft_server_icon.png?url'
 import BlocksIcon from '@modrinth/assets/icons/blocks.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
@@ -639,7 +640,10 @@ const worldCard = (
 			Avatar(h, {
 				key: `icon:${key}`,
 				props: {
-					src: server?.status?.favicon ?? iconUrl,
+					src:
+						server?.status?.favicon ??
+						iconUrl ??
+						(kind._tag === 'Server' ? minecraftServerIcon : null),
 					alt: '',
 					size: '56px',
 					noShadow: true,

@@ -26,6 +26,7 @@ import type { layOut } from '../content-view.ts'
 import { type FilterKey, QUICK_FILTERS } from '../content.ts'
 import { ContentMessage } from '../message.ts'
 import {
+	enabledForLabels,
 	environmentLabels,
 	filterLabels,
 	groupByLabels,
@@ -42,6 +43,8 @@ const optionLabel = ({ formatMessage }: VIntl, key: FilterKey, value: string) =>
 	if (key === 'category') return formatCategory(formatMessage, value)
 	if (key === 'environment' && labelled(environmentLabels, value))
 		return formatMessage(environmentLabels[value])
+	if (key === 'enabled_for' && labelled(enabledForLabels, value))
+		return formatMessage(enabledForLabels[value])
 	if (key === 'state' && labelled(stateLabels, value)) return formatMessage(stateLabels[value])
 	return formatMessage(filterLabels[key])
 }
@@ -194,7 +197,7 @@ export const ContentToolbar = (
 						direct: DIRECT.includes(key),
 						searchable: key === 'category',
 						options:
-							key === 'environment'
+							key === 'environment' || key === 'enabled_for'
 								? options
 								: options.sort((a, b) =>
 										a.label.localeCompare(b.label, undefined, { numeric: true }),

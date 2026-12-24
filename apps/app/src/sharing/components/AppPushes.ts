@@ -1,4 +1,3 @@
-import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { CoreServers } from '@amberite/client-runtime/servers'
@@ -13,7 +12,8 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { coresOf, linkedServers, LinkedServer } from '../linked-servers.ts'
+import { FollowServers, followProblemText } from '../follow-servers.ts'
+import { coresOf, linkedServers } from '../linked-servers.ts'
 import { FinishedPush, Pushes } from '../pushes.ts'
 import { ShareFailed, shareFailed, shareFailedNotification } from '../share-errors.ts'
 import { PublishModal } from './PublishModal.ts'
@@ -35,18 +35,6 @@ const messages = defineMessages({
 	pushFailedText: {
 		id: 'instance.linked-servers.push-failed.text',
 		defaultMessage: 'Could not update {servers}.',
-	},
-	coreOffline: {
-		id: 'instance.linked-servers.push-failed.offline',
-		defaultMessage: 'Check that your Core is running, then try again.',
-	},
-	coreSignedOut: {
-		id: 'instance.linked-servers.push-failed.signed-out',
-		defaultMessage: 'Your Core is not signed in to this account. Add it again from Core settings.',
-	},
-	coreProblem: {
-		id: 'instance.linked-servers.push-failed.problem',
-		defaultMessage: 'Your Core ran into a problem. Try again in a moment.',
 	},
 })
 
@@ -71,51 +59,6 @@ export class FindShare extends Command.Service<FindShare>()('sharing/FindShare',
 								?.sharedInstance ?? (yield* engine.EnsureSharedInstance({ instanceId }))
 						return { sharedInstanceId: share.id, owner: share.role === 'owner' }
 					}).pipe(Effect.mapError(shareFailed)),
-		),
-	)
-}
-
-const FollowProblem = Schema.Literals(['coreOffline', 'coreSignedOut', 'coreProblem'])
-
-const followProblem = (tag: string): typeof FollowProblem.Type =>
-	tag === 'RpcClientError'
-		? 'coreOffline'
-		: tag === 'SessionEnded' || tag === 'Forbidden'
-			? 'coreSignedOut'
-			: 'coreProblem'
-
-/** Has each server apply the share's latest version. Answers the ones that would not. */
-export class FollowServers extends Command.Service<FollowServers>()('sharing/FollowServers', {
-	args: {
-		servers: Schema.Array(LinkedServer),
-		instanceId: Schema.String,
-		instanceName: Schema.String,
-		sharedInstanceId: Schema.String,
-		restart: Schema.Boolean,
-	},
-	success: Schema.Struct({
-		failed: Schema.Array(Schema.Struct({ name: Schema.String, problem: FollowProblem })),
-	}),
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ servers, ...push }) =>
-					Effect.forEach(servers, ({ coreId, serverId, name }) =>
-						Effect.scoped(
-							Effect.flatMap(cores.client(coreId), (core) =>
-								core.FollowInstance({ serverId, ...push }),
-							),
-						).pipe(
-							Effect.as([]),
-							Effect.catch((error) =>
-								Effect.as(Effect.logWarning(`Could not push to server ${serverId}`, error), [
-									{ name, problem: followProblem(error._tag) },
-								]),
-							),
-						),
-					).pipe(Effect.map((failed) => ({ failed: failed.flat() }))),
 		),
 	)
 }
@@ -170,7 +113,7 @@ export const InstancePushNoDeps = Html.component({
 					? $.send(Pushes, finished)
 					: $.run(
 							FollowServers.make({
-								servers,
+								servers: servers.map(({ coreId, serverId, name }) => ({ coreId, serverId, name })),
 								instanceId,
 								instanceName,
 								sharedInstanceId: pushed,
@@ -196,7 +139,7 @@ export const InstancePushNoDeps = Html.component({
 										title: t(messages.pushFailedTitle),
 										text: `${t(messages.pushFailedText, {
 											servers: failed.map(({ name }) => name).join(', '),
-										})} ${t(messages[problem])}`,
+										})} ${followProblemText($.reads.intl, problem)}`,
 									},
 					}),
 				).send(Pushes, finished)
