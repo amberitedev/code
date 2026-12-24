@@ -67,7 +67,7 @@ impl Core {
         &self,
         SetWhitelist { server_id: id, on }: SetWhitelist,
         call: RpcContext,
-    ) -> Result<PlayerLists, Failure<SetWhitelistError>> {
+    ) -> Result<(), Failure<SetWhitelistError>> {
         let caller = self.on_server(&call, &id).await?;
         self.servers
             .set_whitelist(&id, on)
@@ -79,7 +79,7 @@ impl Core {
             Action::WhitelistTurnedOff {}
         };
         activity::log(&self.db, &caller, Some(&id), action).await;
-        self.servers.player_lists(&id).await.map_err(die)
+        Ok(())
     }
 
     async fn allow_player(
@@ -89,7 +89,7 @@ impl Core {
             name,
         }: AllowPlayer,
         call: RpcContext,
-    ) -> Result<PlayerLists, Failure<AllowPlayerError>> {
+    ) -> Result<(), Failure<AllowPlayerError>> {
         let caller = self.on_server(&call, &id).await?;
         let account = named(&name).await?;
         self.servers
@@ -98,7 +98,7 @@ impl Core {
             .map_err(|error| busy(&id, error))?;
         let action = Action::PlayerAllowed { name: account.name };
         activity::log(&self.db, &caller, Some(&id), action).await;
-        self.servers.player_lists(&id).await.map_err(die)
+        Ok(())
     }
 
     async fn disallow_player(
@@ -108,7 +108,7 @@ impl Core {
             id: player,
         }: DisallowPlayer,
         call: RpcContext,
-    ) -> Result<PlayerLists, Failure<DisallowPlayerError>> {
+    ) -> Result<(), Failure<DisallowPlayerError>> {
         let caller = self.on_server(&call, &id).await?;
         let name = self
             .servers
@@ -119,7 +119,7 @@ impl Core {
             let action = Action::PlayerDisallowed { name };
             activity::log(&self.db, &caller, Some(&id), action).await;
         }
-        self.servers.player_lists(&id).await.map_err(die)
+        Ok(())
     }
 
     async fn ban_player(
@@ -130,7 +130,7 @@ impl Core {
             reason,
         }: BanPlayer,
         call: RpcContext,
-    ) -> Result<PlayerLists, Failure<BanPlayerError>> {
+    ) -> Result<(), Failure<BanPlayerError>> {
         let caller = self.on_server(&call, &id).await?;
         let account = named(&name).await?;
         self.servers
@@ -139,7 +139,7 @@ impl Core {
             .map_err(|error| busy(&id, error))?;
         let action = Action::PlayerBanned { name: account.name };
         activity::log(&self.db, &caller, Some(&id), action).await;
-        self.servers.player_lists(&id).await.map_err(die)
+        Ok(())
     }
 
     async fn unban_player(
@@ -149,7 +149,7 @@ impl Core {
             id: player,
         }: UnbanPlayer,
         call: RpcContext,
-    ) -> Result<PlayerLists, Failure<UnbanPlayerError>> {
+    ) -> Result<(), Failure<UnbanPlayerError>> {
         let caller = self.on_server(&call, &id).await?;
         let name = self
             .servers
@@ -159,7 +159,9 @@ impl Core {
         if let Some(name) = name {
             let action = Action::PlayerUnbanned { name };
             activity::log(&self.db, &caller, Some(&id), action).await;
+            // Sharing the server with them kept them off it while they were banned.
+            self.access.players.notify_one();
         }
-        self.servers.player_lists(&id).await.map_err(die)
+        Ok(())
     }
 }

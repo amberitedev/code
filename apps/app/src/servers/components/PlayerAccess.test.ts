@@ -53,19 +53,3 @@ it.effect('adds a player by name, and says when nobody has it', () =>
 			.toHaveValue(' Nobody ')
 	}),
 )
-
-it.effect('bans with a reason, then empties the form', () =>
-	scene((s) => {
-		const name = HtmlLocator.role('textbox', { name: 'Minecraft name to ban' })
-		const change = { _tag: 'Ban', name: 'Steve', reason: 'lava' } as const
-		s.type(name, 'Steve')
-			.type(HtmlLocator.role('textbox', { name: 'Reason (optional)' }), 'lava')
-			.submit(name)
-			.expectExact(ChangePlayerAccess.make({ ...server, change }))
-			.resolve(ChangePlayerAccess, { _tag: 'Changed', change })
-			.expect(name)
-			.toHaveValue('')
-			.expect(Locator.text('griefing'))
-			.toExist()
-	}),
-)

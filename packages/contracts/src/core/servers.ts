@@ -443,29 +443,27 @@ export const CoreServerRpcs = RpcGroup.make(
 	/** At once on a running server, which then sends away players who are not on it. */
 	Rpc.make('SetWhitelist', {
 		payload: { ...server, on: Schema.Boolean },
-		success: PlayerLists,
 		error: Schema.Union([...onServer, ServerBusy]),
 	}),
 	Rpc.make('AllowPlayer', {
 		payload: { ...server, name: Schema.String },
-		success: PlayerLists,
 		error: Schema.Union([...onServer, ServerBusy, PlayerNotFound, NameLookupFailed]),
 	}),
-	/** Someone the server is shared with stays off it until it is shared with them again. */
+	/**
+	 * Someone the server is shared with stays off it, with any account, until they are allowed or it
+	 * is shared with them again.
+	 */
 	Rpc.make('DisallowPlayer', {
 		payload: { ...server, id: Schema.String },
-		success: PlayerLists,
 		error: Schema.Union([...onServer, ServerBusy]),
 	}),
 	/** In game only: the server stays shared with them. */
 	Rpc.make('BanPlayer', {
 		payload: { ...server, name: Schema.String, reason: Schema.NullOr(Schema.String) },
-		success: PlayerLists,
 		error: Schema.Union([...onServer, ServerBusy, PlayerNotFound, NameLookupFailed]),
 	}),
 	Rpc.make('UnbanPlayer', {
 		payload: { ...server, id: Schema.String },
-		success: PlayerLists,
 		error: Schema.Union([...onServer, ServerBusy]),
 	}),
 	Rpc.make('GetPerformance', {

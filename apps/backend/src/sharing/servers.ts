@@ -75,12 +75,12 @@ export const forgetServer = Effect.fn('sharing.servers.forgetServer')(function* 
 	yield* playersChanged([coreId])
 })
 
-/** The Cores with a server that follows the share, for `playersChanged` once it is gone. */
-export const coresFollowing = (instanceId: string) =>
+/** The Cores with a server that follows one of the shares, for `playersChanged` once it is gone. */
+export const coresFollowing = (instanceIds: readonly string[]) =>
 	Effect.map(
 		all<{
 			core_id: string
-		}>`SELECT DISTINCT core_id FROM hosted_servers WHERE instance_id = ${instanceId}`,
+		}>`SELECT DISTINCT core_id FROM hosted_servers WHERE instance_id IN (SELECT value FROM json_each(${idList(instanceIds)}))`,
 		(rows) => rows.map(({ core_id }) => core_id),
 	)
 

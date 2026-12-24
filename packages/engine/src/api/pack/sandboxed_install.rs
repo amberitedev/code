@@ -2,7 +2,8 @@
 //! (`server_split`) and places them through the folder sandbox, after staging every download
 //! through its pack client, so a download that fails leaves the server as it was. The pack is kept,
 //! so repair and a client-only file turned on can read it again. An update overwrites the files the
-//! pack placed, edited or not, and never a file the server owns (`sandbox::is_server_owned`).
+//! pack placed, edited or not, and never a file the server owns (`sandbox::is_server_owned`). It
+//! only adds to `server.properties` what the server has not set.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, ErrorKind, Read, Seek};
@@ -36,6 +37,10 @@ const SERVER_DOWNLOAD_CONCURRENCY: usize = 6;
 
 /// The index is small; a pack claiming a larger one is refused.
 const MAX_INDEX: u64 = 32 * 1024 * 1024;
+
+const PROPERTIES: &str = "server.properties";
+/// The most of a pack's `server.properties` that is read.
+const MAX_PROPERTIES: u64 = 1024 * 1024;
 
 /// The largest jar of `overrides/` whose metadata is read. A jar is read into memory whole to
 /// inspect it; one past this is not inspected, and is taken unless Modrinth knows it.
@@ -367,6 +372,8 @@ enum Step {
         row: Option<TrackedFile>,
         disabled: bool,
     },
+    /// Add to the server's `server.properties` what only the one at `entry` of the pack sets.
+    FillProperties { entry: usize },
     /// The file is right as it is; record `row`.
     Record(TrackedFile),
     /// The pack dropped a file it placed: delete it, unless the owner edited it, which makes it
@@ -437,6 +444,10 @@ fn plan(
                     row: None,
                     disabled: false,
                 });
+            } else if path == PROPERTIES
+                && let Source::Override(entry) = want.source
+            {
+                steps.push(Step::FillProperties { entry });
             }
             if row.is_some() {
                 steps.push(Step::Forget(path.clone()));
@@ -488,6 +499,7 @@ fn plan(
 fn step_path(step: &Step) -> &str {
     match step {
         Step::Place { path, .. } | Step::Forget(path) => path,
+        Step::FillProperties { .. } => PROPERTIES,
         Step::Drop(row) | Step::Record(row) => &row.relative_path,
     }
 }
@@ -886,6 +898,9 @@ async fn apply_steps(
                         .await?;
                 }
             }
+            Step::FillProperties { entry } => {
+                fill_properties(folder, &archive_path, entry).await?
+            }
             Step::Record(row) => {
                 content_rows::upsert_tracked_file(pool, id, set_id, &row)
                     .await?
@@ -968,6 +983,51 @@ async fn on_disk_now(
         Ok(Some((sha1, folder.metadata(&path)?.len())))
     })
     .await??)
+}
+
+/// Adds to the server's `server.properties` the lines of the pack's whose key it does not have.
+/// The files are bytes: an old one can be in Latin-1.
+async fn fill_properties(
+    folder: &Arc<Folder>,
+    archive_path: &Path,
+    entry: usize,
+) -> crate::Result<()> {
+    let folder = Arc::clone(folder);
+    let archive_path = archive_path.to_owned();
+    tokio::task::spawn_blocking(move || -> crate::Result<()> {
+        let mut theirs = Vec::new();
+        zip::ZipArchive::new(std::fs::File::open(archive_path)?)?
+            .by_index(entry)?
+            .take(MAX_PROPERTIES)
+            .read_to_end(&mut theirs)?;
+        let mut ours = Vec::new();
+        if let Some(mut file) = folder.open_file(PROPERTIES)? {
+            file.read_to_end(&mut ours)?;
+        }
+        let key = |line: &[u8]| {
+            sandbox::property_key(&String::from_utf8_lossy(line))
+                .map(str::to_owned)
+        };
+        let set: HashSet<String> =
+            ours.split(|byte| *byte == b'\n').filter_map(key).collect();
+        let missing: Vec<&[u8]> = theirs
+            .split(|byte| *byte == b'\n')
+            .filter(|line| key(line).is_some_and(|key| !set.contains(&key)))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if !ours.is_empty() && !ours.ends_with(b"\n") {
+            ours.push(b'\n');
+        }
+        for line in missing {
+            ours.extend_from_slice(line);
+            ours.push(b'\n');
+        }
+        folder.write(PROPERTIES, &mut ours.as_slice())?;
+        Ok(())
+    })
+    .await?
 }
 
 /// Write one file the pack wants at `path`: a staged download, or an entry of the pack's own
@@ -1226,7 +1286,10 @@ mod server_pack_tests {
             .install(
                 "",
                 &[
-                    ("overrides/server.properties", b"motd=pack"),
+                    (
+                        "overrides/server.properties",
+                        b"motd=pack\nlevel-type=flat",
+                    ),
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
                 ],
@@ -1235,7 +1298,8 @@ mod server_pack_tests {
 
         assert_eq!(
             server.read("server.properties").as_deref(),
-            Some("motd=mine")
+            Some("motd=mine\nlevel-type=flat\n"),
+            "the pack adds only what the server has not set"
         );
         assert_eq!(server.read("world/level.dat").as_deref(), Some("mine"));
         assert_eq!(server.read("ops.json").as_deref(), Some("[]"));

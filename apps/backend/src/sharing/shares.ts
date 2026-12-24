@@ -57,7 +57,7 @@ export const deleteShare = Effect.fn('sharing.shares.deleteShare')(function* (id
 		user_id: string
 	}>`SELECT DISTINCT p.user_id FROM ${Statement.literal(PLAYERS)} WHERE s.instance_id = ${id} AND p.joined_at IS NOT NULL`
 	const told = new Set([...(yield* joinedMembers(id)), ...players.map((p) => p.user_id)])
-	const cores = yield* coresFollowing(id)
+	const cores = yield* coresFollowing([id])
 	yield* run`DELETE FROM shared_instances WHERE id = ${id}`
 	yield* playersChanged(cores)
 	yield* notifyUsers([...told], id, 'users')

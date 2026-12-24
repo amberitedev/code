@@ -34,8 +34,9 @@ milestones: the **alpha** is the first build other people install, and it goes t
   host. A server shared with you lives inside its pack, and a pack is installed once however many
   of its servers you were given.
 - **Whitelist.** New servers have it on. Sharing a server adds the friend's Minecraft accounts,
-  and unsharing removes them. The owner adds others by name. Someone the owner takes off stays off,
-  and bans are in the game only: neither takes the server's mods away.
+  and unsharing removes them. The owner adds others by name. Someone the owner takes off or bans
+  does not get back in by linking another account. Bans are in the game only: neither takes the
+  server's mods away. Restoring a backup changes neither list.
 - **Cores.** A Core runs on a machine you own, a home server first. One command installs it
   there. On your own PC the App sets it up with no terminal. A Core signs in with a code approved
   in the App.

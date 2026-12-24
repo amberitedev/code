@@ -8,7 +8,7 @@ import { versionHandlers } from './versions'
 
 // Sharing metadata, as Modrinth's App expects it. The files themselves live on Cores; see pool.ts.
 
-export { forgetServer } from './servers'
+export { coresFollowing, forgetServer } from './servers'
 export { sweepFiles } from './shares'
 export { versionReady } from './versions'
 

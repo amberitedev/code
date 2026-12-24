@@ -60,12 +60,11 @@ export class ChangePlayerAccess extends Command.Service<ChangePlayerAccess>()(
 					Effect.scoped(
 						Effect.flatMap(cores.client(coreId), (core) =>
 							Change.match(change, {
-								SetWhitelist: ({ on }) => Effect.asVoid(core.SetWhitelist({ serverId, on })),
-								Allow: ({ name }) => Effect.asVoid(core.AllowPlayer({ serverId, name })),
-								Disallow: ({ id }) => Effect.asVoid(core.DisallowPlayer({ serverId, id })),
-								Ban: ({ name, reason }) =>
-									Effect.asVoid(core.BanPlayer({ serverId, name, reason })),
-								Unban: ({ id }) => Effect.asVoid(core.UnbanPlayer({ serverId, id })),
+								SetWhitelist: ({ on }) => core.SetWhitelist({ serverId, on }),
+								Allow: ({ name }) => core.AllowPlayer({ serverId, name }),
+								Disallow: ({ id }) => core.DisallowPlayer({ serverId, id }),
+								Ban: ({ name, reason }) => core.BanPlayer({ serverId, name, reason }),
+								Unban: ({ id }) => core.UnbanPlayer({ serverId, id }),
 							}),
 						),
 					).pipe(

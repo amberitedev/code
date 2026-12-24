@@ -208,6 +208,19 @@ NodeTest.test('a Core is told when who may play on its servers changed', async (
 		)
 		NodeAssert.deepEqual(await removed, { _tag: 'PlayersChanged' })
 		NodeAssert.deepEqual(await players(), [])
+
+		// A server that follows someone else's share goes with their account.
+		await db.batch([
+			db.prepare(
+				"INSERT INTO shared_instances (id,owner_id,name,created) VALUES ('theirs','friend','Theirs','x')",
+			),
+			db.prepare(
+				"INSERT INTO hosted_servers (core_id,server_id,instance_id,name,port) VALUES ('core','other','theirs','Other',25566)",
+			),
+		])
+		const deleted = told()
+		await call('DeleteUser', { id: 'friend' }, 'mra_friend')
+		NodeAssert.deepEqual(await deleted, { _tag: 'PlayersChanged' })
 	})
 })
 

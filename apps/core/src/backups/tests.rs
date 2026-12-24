@@ -118,7 +118,11 @@ async fn a_backup_holds_the_world_and_settings_and_restores_them() {
     let dir = setup.paths.server(&setup.server);
     std::fs::write(dir.join("world").join("level.dat"), "changed").unwrap();
     std::fs::write(dir.join("world").join("new.dat"), "added since").unwrap();
-    std::fs::write(dir.join("server.properties"), "motd=Changed\n").unwrap();
+    std::fs::write(
+        dir.join("server.properties"),
+        "motd=Changed\nwhite-list=true\n",
+    )
+    .unwrap();
     let restore = backups.restore(&setup.server, &id, None).await.unwrap();
     backups.wait(restore).await.unwrap();
     assert_eq!(
@@ -128,7 +132,8 @@ async fn a_backup_holds_the_world_and_settings_and_restores_them() {
     assert!(!dir.join("world").join("new.dat").exists());
     assert_eq!(
         std::fs::read_to_string(dir.join("server.properties")).unwrap(),
-        "motd=Hi\n"
+        "motd=Hi\nwhite-list=true\n",
+        "who may join stays as it is now"
     );
     assert_eq!(
         std::fs::read_to_string(dir.join("mods").join("a.jar")).unwrap(),

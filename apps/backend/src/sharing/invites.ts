@@ -286,7 +286,7 @@ export const memberHandlers = {
 		if (ids.some((other) => other !== user.id)) yield* owner(item, user.id)
 		if (ids.includes(item.owner_id)) return yield* Forbidden.of('ownerCannotLeave')
 		if (!ids.length) return
-		const cores = yield* coresFollowing(item.id)
+		const cores = yield* coresFollowing([item.id])
 		yield* Effect.orDie(
 			sql.batch([
 				sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`,

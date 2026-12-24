@@ -3,10 +3,11 @@
 //! The files are the truth. Minecraft reads them at its start and writes them after a console
 //! command, so Core changes the file first and then tells a running server. The whitelist follows
 //! who the server is shared with ([`Servers::share_players`]): `shared_players` holds them as Core
-//! last heard, so each goes on the list once and one taken off by hand stays off.
+//! last heard, so each goes on the list once and one taken off by hand stays off. Someone with an
+//! account taken off or banned gets no other account on it by linking one.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     io,
     path::Path,
 };
@@ -25,6 +26,11 @@ rsfx::import!({ PlayerAccounts } from "@amberite/contracts/backend");
 
 const WHITELIST: &str = "whitelist.json";
 const BANS: &str = "banned-players.json";
+const WHITELIST_ON: &str = "white-list";
+/// Has Minecraft send away those online who are not on the whitelist.
+const ENFORCE: &str = "enforce-whitelist";
+/// The owner's `user_id` in `shared_players`: the backend names only the others.
+const OWNER: &str = "owner";
 /// What Minecraft writes as the reason of a ban without one.
 const NO_REASON: &str = "Banned by an operator.";
 
@@ -33,6 +39,22 @@ const NO_REASON: &str = "Banned by an operator.";
 pub struct Account {
     pub id: String,
     pub name: String,
+}
+
+/// Someone who may play on a server, with one of their accounts.
+#[derive(Debug, Clone)]
+struct Player {
+    user_id: String,
+    account: Account,
+}
+
+impl Player {
+    fn new(user_id: &str, id: String, name: String) -> Self {
+        Self {
+            user_id: user_id.to_owned(),
+            account: Account { id, name },
+        }
+    }
 }
 
 /// An entry of either file. `rest` keeps what only Minecraft uses.
@@ -66,16 +88,32 @@ fn write(dir: &Path, file: &str, entries: &[Entry]) -> io::Result<()> {
     )
 }
 
-/// Turns the whitelist in `server.properties` on or off. `enforce-whitelist` has a reload send
-/// away players who are no longer on it.
+/// Turns the whitelist in `server.properties` on or off. Minecraft reads `enforce-whitelist` only
+/// at its start, so it stays on for a whitelist turned on later.
 pub fn set_whitelist(dir: &Path, on: bool) -> io::Result<()> {
     properties::patch(
         dir,
-        &BTreeMap::from(
-            ["white-list", "enforce-whitelist"]
-                .map(|key| (key.to_owned(), Some(on.to_string()))),
-        ),
+        &BTreeMap::from([
+            (WHITELIST_ON.to_owned(), Some(on.to_string())),
+            (ENFORCE.to_owned(), Some(true.to_string())),
+        ]),
     )
+}
+
+fn whitelist_on(dir: &Path) -> io::Result<bool> {
+    Ok(properties::read(dir)?
+        .get(WHITELIST_ON)
+        .is_some_and(|value| value.eq_ignore_ascii_case("true")))
+}
+
+/// The whitelist's keys in `server.properties` as they are, for `properties::patch` to put back.
+pub fn whitelist_settings(
+    dir: &Path,
+) -> io::Result<BTreeMap<String, Option<String>>> {
+    let mut now = properties::read(dir)?;
+    Ok([WHITELIST_ON, ENFORCE]
+        .map(|key| (key.to_owned(), now.remove(key)))
+        .into())
 }
 
 impl Servers {
@@ -93,9 +131,7 @@ impl Servers {
         .into_iter()
         .collect();
         Ok(PlayerLists {
-            whitelist_on: properties::read(&dir)?
-                .get("white-list")
-                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+            whitelist_on: whitelist_on(&dir)?,
             allowed: read(&dir, WHITELIST)?
                 .into_iter()
                 .map(|entry| AllowedPlayer {
@@ -127,8 +163,21 @@ impl Servers {
     ) -> Result<(), ServerError> {
         let _lists = self.lists.lock().await;
         set_whitelist(&self.paths.server(id), on)?;
-        self.tell_running(id, if on { "whitelist on" } else { "whitelist off" })
-            .await
+        if !on {
+            return self.tell_running(id, "whitelist off").await;
+        }
+        // While it was off, the server was not told who was put on it.
+        self.tell_running(id, "whitelist reload").await?;
+        self.tell_running(id, "whitelist on").await
+    }
+
+    /// Has a running server read its whitelist again. Not while it is off: Minecraft 1.21 then
+    /// still sends away everyone who is not on it.
+    async fn reload_whitelist(&self, id: &str) -> Result<(), ServerError> {
+        if !whitelist_on(&self.paths.server(id))? {
+            return Ok(());
+        }
+        self.tell_running(id, "whitelist reload").await
     }
 
     /// Puts `account` on the whitelist by hand, so no longer sharing the server keeps it there.
@@ -146,7 +195,7 @@ impl Servers {
         .bind(&account.id)
         .execute(&self.db)
         .await?;
-        self.tell_running(id, "whitelist reload").await
+        self.reload_whitelist(id).await
     }
 
     /// Takes `account` off the whitelist. While the server is shared with them, they stay off.
@@ -162,7 +211,7 @@ impl Servers {
             .find(|entry| entry.is(account))
             .map(|entry| entry.name);
         self.change_whitelist(id, &[], &[account.to_owned()])?;
-        self.tell_running(id, "whitelist reload").await?;
+        self.reload_whitelist(id).await?;
         Ok(name)
     }
 
@@ -236,20 +285,16 @@ impl Servers {
     /// Has every server's whitelist follow who may play on it: the owner everywhere, and those a
     /// server is shared with there.
     pub async fn share_players(&self, accounts: PlayerAccounts) {
-        let owner: Vec<Account> = accounts
+        let owner: Vec<Player> = accounts
             .owner
             .into_iter()
-            .map(|account| Account {
-                id: account.id,
-                name: account.name,
-            })
+            .map(|account| Player::new(OWNER, account.id, account.name))
             .collect();
-        let mut servers: BTreeMap<String, Vec<Account>> = BTreeMap::new();
+        let mut servers: BTreeMap<String, Vec<Player>> = BTreeMap::new();
         for player in accounts.players {
             servers.entry(player.server_id).or_default().extend(
-                player.accounts.into_iter().map(|account| Account {
-                    id: account.id,
-                    name: account.name,
+                player.accounts.into_iter().map(|account| {
+                    Player::new(&player.user_id, account.id, account.name)
                 }),
             );
         }
@@ -274,54 +319,77 @@ impl Servers {
     async fn share_with(
         &self,
         id: &str,
-        playing: &[Account],
+        playing: &[Player],
     ) -> Result<(), ServerError> {
         let _lists = self.lists.lock().await;
-        let known: HashMap<String, bool> = sqlx::query_as(
-            "SELECT minecraft_id, added FROM shared_players WHERE server_id = ?",
+        let known: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT minecraft_id, user_id, added FROM shared_players WHERE server_id = ?",
         )
         .bind(id)
         .fetch_all(&self.db)
-        .await?
-        .into_iter()
-        .collect();
-        let new: Vec<&Account> = playing
+        .await?;
+        let dir = self.paths.server(id);
+        let on_it = read(&dir, WHITELIST)?;
+        let bans = read(&dir, BANS)?;
+        let is_on_it = |id: &str| on_it.iter().any(|entry| entry.is(id));
+        let is_banned = |id: &str| bans.iter().any(|entry| entry.is(id));
+        let kept_off = |id: &str| !is_on_it(id) || is_banned(id);
+        let users_kept_off: HashSet<&str> = known
             .iter()
-            .filter(|account| !known.contains_key(&account.id))
+            .filter(|(id, _, _)| kept_off(id))
+            .map(|(_, user_id, _)| user_id.as_str())
+            .chain(
+                playing
+                    .iter()
+                    .filter(|player| is_banned(&player.account.id))
+                    .map(|player| player.user_id.as_str()),
+            )
             .collect();
-        let gone: Vec<(&String, bool)> = known
+        let new: Vec<&Player> = playing
             .iter()
-            .filter(|(id, _)| !playing.iter().any(|account| account.id == **id))
-            .map(|(id, added)| (id, *added))
+            .filter(|player| {
+                !known.iter().any(|(id, _, _)| *id == player.account.id)
+                    && !users_kept_off.contains(player.user_id.as_str())
+            })
+            .collect();
+        // An account kept off stays known while its user plays, so linking it again changes nothing.
+        let gone: Vec<&(String, String, bool)> = known
+            .iter()
+            .filter(|(id, user_id, _)| {
+                !playing.iter().any(|player| player.account.id == *id)
+                    && !(kept_off(id)
+                        && playing
+                            .iter()
+                            .any(|player| player.user_id == *user_id))
+            })
             .collect();
         if new.is_empty() && gone.is_empty() {
             return Ok(());
         }
         // One already on it was put there by hand, and stays when the sharing ends.
-        let on_it = read(&self.paths.server(id), WHITELIST)?;
         let added: Vec<Account> = new
             .iter()
-            .filter(|account| !on_it.iter().any(|entry| entry.is(&account.id)))
-            .map(|account| (*account).clone())
+            .filter(|player| !is_on_it(&player.account.id))
+            .map(|player| player.account.clone())
             .collect();
         let removed: Vec<String> = gone
             .iter()
-            .filter(|(_, added)| *added)
-            .map(|(id, _)| (*id).clone())
+            .filter(|(_, _, added)| *added)
+            .map(|(id, _, _)| id.clone())
             .collect();
-        self.change_whitelist(id, &added, &removed)?;
         let mut tx = crate::db::write(&self.db).await?;
-        for account in new {
+        for player in new {
             sqlx::query(
-                "INSERT OR IGNORE INTO shared_players VALUES (?, ?, ?)",
+                "INSERT OR IGNORE INTO shared_players VALUES (?, ?, ?, ?)",
             )
             .bind(id)
-            .bind(&account.id)
-            .bind(added.contains(account))
+            .bind(&player.account.id)
+            .bind(&player.user_id)
+            .bind(added.contains(&player.account))
             .execute(&mut *tx)
             .await?;
         }
-        for (account, _) in gone {
+        for (account, _, _) in gone {
             sqlx::query(
                 "DELETE FROM shared_players WHERE server_id = ? AND minecraft_id = ?",
             )
@@ -330,8 +398,9 @@ impl Servers {
             .execute(&mut *tx)
             .await?;
         }
+        self.change_whitelist(id, &added, &removed)?;
         tx.commit().await?;
-        self.tell_running(id, "whitelist reload").await
+        self.reload_whitelist(id).await
     }
 
     /// Writes the whitelist with `added` on it and `removed` off it.
@@ -437,6 +506,14 @@ mod tests {
         }
     }
 
+    /// Someone with one account, named as it is.
+    fn player(name: &str) -> Player {
+        Player {
+            user_id: name.into(),
+            account: account(name),
+        }
+    }
+
     async fn server() -> (tempfile::TempDir, std::sync::Arc<Servers>, String) {
         let dir = tempfile::tempdir().unwrap();
         let servers =
@@ -465,11 +542,10 @@ mod tests {
     async fn the_whitelist_follows_who_the_server_is_shared_with() {
         let (_dir, servers, id) = server().await;
         assert!(servers.player_lists(&id).await.unwrap().whitelist_on);
-        let [owner, friend, manual] =
-            ["Owner", "Friend", "Manual"].map(account);
+        let [owner, friend, manual] = ["Owner", "Friend", "Manual"].map(player);
 
-        servers.allow(&id, &manual).await.unwrap();
-        let everyone = [owner.clone(), friend.clone(), manual.clone()];
+        servers.allow(&id, &manual.account).await.unwrap();
+        let everyone = [owner, friend.clone(), manual];
         servers.share_with(&id, &everyone).await.unwrap();
         assert_eq!(
             allowed(&servers, &id).await,
@@ -477,7 +553,7 @@ mod tests {
         );
 
         // Taken off by hand, they stay off while it is shared with them.
-        servers.disallow(&id, &friend.id).await.unwrap();
+        servers.disallow(&id, &friend.account.id).await.unwrap();
         servers.share_with(&id, &everyone).await.unwrap();
         assert_eq!(
             allowed(&servers, &id).await,
@@ -492,6 +568,46 @@ mod tests {
             allowed(&servers, &id).await,
             [on("Manual", false), on("Friend", true)]
         );
+    }
+
+    #[tokio::test]
+    async fn linking_another_account_lets_nobody_kept_off_back_in() {
+        let (_dir, servers, id) = server().await;
+        let friend = player("Friend");
+        let alt = Player {
+            user_id: friend.user_id.clone(),
+            account: account("FriendAlt"),
+        };
+        let both = [friend.clone(), alt.clone()];
+        servers
+            .share_with(&id, std::slice::from_ref(&friend))
+            .await
+            .unwrap();
+
+        servers.disallow(&id, &friend.account.id).await.unwrap();
+        servers.share_with(&id, &both).await.unwrap();
+        assert!(allowed(&servers, &id).await.is_empty());
+        // Unlinked and linked again, it is still the account that was taken off.
+        servers
+            .share_with(&id, std::slice::from_ref(&alt))
+            .await
+            .unwrap();
+        servers.share_with(&id, &both).await.unwrap();
+        assert!(allowed(&servers, &id).await.is_empty());
+
+        // Back on by hand, the rest of theirs follow again.
+        servers.allow(&id, &friend.account).await.unwrap();
+        servers.share_with(&id, &both).await.unwrap();
+        assert_eq!(
+            allowed(&servers, &id).await,
+            [on("Friend", false), on("FriendAlt", true)]
+        );
+
+        // Banned, sharing it with them again lets no account of theirs in.
+        servers.ban(&id, &friend.account, None).await.unwrap();
+        servers.share_with(&id, &[]).await.unwrap();
+        servers.share_with(&id, &both).await.unwrap();
+        assert_eq!(allowed(&servers, &id).await, [on("Friend", false)]);
     }
 
     #[tokio::test]

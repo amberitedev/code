@@ -52,20 +52,15 @@ use engine::{
 use crate::{
     access::{activity, now},
     daemon::paths::Paths,
-    servers::{Phase, ServerError, Servers, console},
+    servers::{Phase, ServerError, Servers, console, players, properties},
     util::if_present,
 };
 use records::{Kind, OpKind, OpState, Operation};
 pub use space::enough_space;
 
-/// Settings files a backup keeps beside the worlds.
-const SETTINGS: [&str; 5] = [
-    "server.properties",
-    "ops.json",
-    "whitelist.json",
-    "banned-players.json",
-    "banned-ips.json",
-];
+/// Settings files a backup keeps beside the worlds. Not who may join: an older world does not
+/// bring back someone banned or no longer allowed since.
+const SETTINGS: [&str; 2] = ["server.properties", "ops.json"];
 /// How long autosave may stay off for one hot backup.
 const SAVE_HOLD_S: u64 = crate::servers::shim::MAX_SAVE_HOLD_S;
 /// How long Core waits for `save-all flush` to finish before copying anyway.
@@ -1250,6 +1245,7 @@ fn restore(
     std::fs::create_dir_all(stage)?;
     let aside = Folder::open(stage)?;
     let roots: Vec<String> = manifest.roots().cloned().collect();
+    let whitelist = players::whitelist_settings(root)?;
     let journal = |step| -> io::Result<()> {
         crate::servers::shim::write_json(
             &stage.join(JOURNAL),
@@ -1277,6 +1273,13 @@ fn restore(
             } else {
                 folder.write(path, &mut archive.by_index(index)?)?;
             }
+        }
+        if manifest
+            .settings
+            .iter()
+            .any(|name| name == "server.properties")
+        {
+            properties::patch(root, &whitelist)?;
         }
         journal(Step::Done)?;
         Ok(())

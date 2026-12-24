@@ -69,10 +69,12 @@ CREATE TABLE follows (
 );
 
 -- The Minecraft accounts of the owner and of those a server is shared with, as the backend last
--- said. Each goes on the whitelist once, so one taken off by hand stays off.
+-- said. Each goes on the whitelist once, so one taken off by hand stays off. `user_id` is whose it
+-- is on Amberite, so someone taken off is not back on with another account.
 CREATE TABLE shared_players (
     server_id TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     minecraft_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
     -- Sharing put it on the whitelist, and takes it off again. 0 when someone did by hand.
     added INTEGER NOT NULL,
     PRIMARY KEY (server_id, minecraft_id)

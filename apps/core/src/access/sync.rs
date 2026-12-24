@@ -237,8 +237,8 @@ impl Sync {
     /// Ask who may play whenever that may have changed, and have the whitelists follow, until the
     /// backend says this Core was removed.
     async fn follow_players(&self, key: &str) {
+        self.access.players.notified().await;
         loop {
-            self.access.players.notified().await;
             let ask = || async {
                 self.call(key, backend_rpcs::ListPlayerAccounts).await
             };
@@ -247,8 +247,12 @@ impl Sync {
                 Options::new().schedule(backoff()).r#while(|failure| {
                     matches!(failure, Failure::Lost(Lost::Unreachable(_)))
                 }),
-            )
-            .await;
+            );
+            // A change meanwhile, or the link coming back, asks at once: a retry can be an hour off.
+            let answer = tokio::select! {
+                answer = answer => answer,
+                () = self.access.players.notified() => continue,
+            };
             match answer {
                 Ok(accounts) => self.servers.share_players(accounts).await,
                 Err(Failure::Lost(Lost::Removed)) => return,
@@ -256,6 +260,7 @@ impl Sync {
                     warn!(?failure, "could not ask who may play");
                 }
             }
+            self.access.players.notified().await;
         }
     }
 
