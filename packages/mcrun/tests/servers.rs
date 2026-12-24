@@ -183,6 +183,10 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
     for number in 0..200 {
         server.run(&format!("say שלום é {number}.")).unwrap();
         printed.extend(output.read().unwrap());
+        // The size is looked at once a second.
+        if number % 25 == 0 {
+            let_run(Duration::from_millis(500));
+        }
     }
     test.wait(&mut server, "print everything", |_| {
         printed.extend(output.read().unwrap());

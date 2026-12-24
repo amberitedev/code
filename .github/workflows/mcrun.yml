@@ -11,6 +11,7 @@ on:
       - packages/mcrun/**
       - Cargo.toml
       - Cargo.lock
+      - clippy.toml
       - rust-toolchain.toml
       - .github/workflows/mcrun.yml
   pull_request:
@@ -45,13 +46,20 @@ jobs:
           persist-credentials: false
           # The first parent is what this changes.
           fetch-depth: 2
-      # Most changes to Cargo.lock are to crates that mcrun is not built from.
+      # Most changes to Cargo.lock are to crates that mcrun is not built from. `shell: bash` fails the
+      # step when Cargo fails, instead of comparing nothing with nothing.
       - id: compare
         if: github.event_name == 'push' || github.event_name == 'pull_request'
+        shell: bash
         run: |
-          crates() { cargo tree --locked -p mcrun --target all -e normal,build,dev --prefix none -f '{p} {f}' | sort -u; }
+          crates() {
+            # The edition and lints that mcrun takes from the workspace.
+            awk '/^\[/ { ours = /^\[workspace\.(package|lints)/ } ours' Cargo.toml
+            # Last, so that its failure is the function's.
+            cargo tree --locked -p mcrun --target all -e normal,build,dev --prefix none -f '{p} {f}' | sort -u
+          }
           changed=true
-          if git diff --quiet HEAD^1 HEAD -- packages/mcrun rust-toolchain.toml .github/workflows/mcrun.yml; then
+          if git diff --quiet HEAD^1 HEAD -- packages/mcrun clippy.toml rust-toolchain.toml .github/workflows/mcrun.yml; then
             after=$(crates)
             git checkout --quiet HEAD^1
             git submodule --quiet update --init
