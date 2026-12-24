@@ -3,10 +3,10 @@ import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
 import { Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
+import { enableSandbox } from '../playing/sandbox.ts'
 
 /** What an install link offers: a modpack to make an instance of, or a project to pick one for. */
 export const OpenedInstall = Schema.TaggedUnion({
@@ -69,30 +69,16 @@ export class InstallModpackFile extends Command.Service<InstallModpackFile>()(
 	{ args: { path: Schema.String, sandbox: Schema.Boolean }, error: Schema.String },
 ) {
 	static readonly layer = this.toLayer(
-		Effect.map(Engine, (engine) => {
-			const enableSandbox = (instanceId: string) =>
-				engine.WatchInstances().pipe(
-					Stream.flatMap((all) => Stream.fromIterable(all.filter(({ id }) => id === instanceId))),
-					Stream.take(1),
-					Stream.runForEach((instance) =>
-						engine.EditInstance({
-							id: instanceId,
-							update: { sandbox: { ...instance.sandbox, mode: 'unrecognized' } },
-						}),
-					),
-					Effect.timeout('1 minute'),
-				)
-			return ({ path, sandbox }) => {
-				const instanceId = `local:${uuidV4Unsafe()}`
-				const started = engine.CreateModpackInstanceDiscard({
-					instanceId,
-					location: { _tag: 'FromFile', path },
-					link: null,
-				})
-				return (sandbox ? Effect.andThen(started, enableSandbox(instanceId)) : started).pipe(
-					Effect.mapError((error) => error.message),
-				)
-			}
+		Effect.map(Engine, (engine) => ({ path, sandbox }) => {
+			const instanceId = `local:${uuidV4Unsafe()}`
+			const started = engine.CreateModpackInstanceDiscard({
+				instanceId,
+				location: { _tag: 'FromFile', path },
+				link: null,
+			})
+			return (sandbox ? Effect.andThen(started, enableSandbox(engine, instanceId)) : started).pipe(
+				Effect.mapError((error) => error.message),
+			)
 		}),
 	)
 }

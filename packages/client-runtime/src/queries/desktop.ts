@@ -1,5 +1,6 @@
 import { Accounts, MinecraftAccount } from '@amberite/contracts/accounts'
 import { User } from '@amberite/contracts/backend'
+import { AccountState } from '@amberite/contracts/desktop'
 import { AppDirectory, AppInfo, AppUpdate, Onboarding } from '@amberite/contracts/host'
 import { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
 import * as Effect from 'effect/Effect'
@@ -21,6 +22,20 @@ export class WatchAccounts extends Query.StreamService<WatchAccounts>()('account
 	)
 }
 
+/**
+ * The signed-in account as the backend keeps it: its profile, linked Minecraft
+ * accounts, preferences, Cores and shares.
+ */
+export class WatchAccount extends Query.StreamService<WatchAccount>()('accounts/WatchAccount', {
+	args: {},
+	success: AccountState,
+	error: Schema.instanceOf(RpcClientError.RpcClientError),
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(Desktop, (desktop) => () => desktop.WatchAccount()),
+	)
+}
+
 /** The Minecraft accounts the App plays as, the active one marked. */
 export class WatchMinecraftAccounts extends Query.StreamService<WatchMinecraftAccounts>()(
 	'accounts/WatchMinecraftAccounts',
@@ -35,15 +50,11 @@ export class WatchMinecraftAccounts extends Query.StreamService<WatchMinecraftAc
 	)
 }
 
-/** Every profile read; a change to the signed-in account's own profile invalidates it. */
-export const UsersTag = Query.Tag('accounts/users')
-
 /** The profiles of these accounts, in any order; one the backend no longer has is left out. */
 export class GetUsers extends Query.Service<GetUsers>()('accounts/GetUsers', {
 	args: { ids: Schema.Array(Schema.String) },
 	success: Schema.Array(User),
 	error: Schema.instanceOf(RpcClientError.RpcClientError),
-	tags: [UsersTag],
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(

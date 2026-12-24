@@ -943,6 +943,13 @@ async fn content_projects_for_scope_inner(
     Ok(output)
 }
 
+/// Whether `source` placed the entry. A share made from a modpack brings that pack's files too.
+fn provides(source: ContentSourceKind, entry: &ContentEntry) -> bool {
+    entry.source_kind == source
+        || (source == ContentSourceKind::SharedInstance
+            && entry.source_kind == ContentSourceKind::ModrinthModpack)
+}
+
 fn excluded_before_lookup(
     filter: ContentFilter<'_>,
     hash: &str,
@@ -959,14 +966,14 @@ fn excluded_before_lookup(
             source_kind,
             exclude_untracked,
         } => {
-            entry.is_some_and(|entry| entry.source_kind == source_kind)
+            entry.is_some_and(|entry| provides(source_kind, entry))
                 || (exclude_untracked && entry.is_none())
         }
         ContentFilter::OnlySourceKind {
             source_kind,
             include_untracked,
         } => {
-            !(entry.is_some_and(|entry| entry.source_kind == source_kind)
+            !(entry.is_some_and(|entry| provides(source_kind, entry))
                 || include_untracked && entry.is_none())
         }
     }

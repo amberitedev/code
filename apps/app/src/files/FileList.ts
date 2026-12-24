@@ -18,19 +18,26 @@ import {
 	FloatingActionBarDivider,
 } from '@amberite/ui/components/base/FloatingActionBar'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
+import { AceEditorEvent } from '@amberite/ui/composables/ace-editor'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
-import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { defineMessages, type MessageDescriptor, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { getFileExtensionIcon } from '@amberite/ui/utils/auto-icons'
-import { getFileExtension, isEditableFile } from '@amberite/ui/utils/file-extensions'
+import {
+	canOpenInFileEditor,
+	getFileExtension,
+	isImageFile,
+} from '@amberite/ui/utils/file-extensions'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
 import BracesIcon from '@modrinth/assets/icons/braces.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import FolderCogIcon from '@modrinth/assets/icons/folder-cog.svg?view'
 import GlassesIcon from '@modrinth/assets/icons/glasses.svg?view'
@@ -48,6 +55,7 @@ import HomeIcon from '@modrinth/assets/icons/home.svg?view'
 import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
 import MoreHorizontalIcon from '@modrinth/assets/icons/more-horizontal.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
@@ -57,16 +65,21 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Mount, Query, Router, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Command, Component, Mount, Query, Router, Subscription, UiSchema } from 'effect/ui'
+import { HttpClient } from 'effect/http'
+import { Html, HtmlSubscription } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
 import { Opener } from '@rsfx/platform-tauri'
 
 import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
 import { LoadFailed } from '../content/components/LoadFailed.ts'
+import { tryEach } from '../content/tryEach.ts'
 import { upload } from '../content/upload.ts'
 import { AppRoute } from '../routes.ts'
+import { createPaste } from '../troubleshooting/paste.ts'
+import { FileEditor, FileSearch, FileSearchAction, searchFile } from './FileEditor.ts'
+import { FileImage } from './FileImage.ts'
 import { FileToolbar } from './FileToolbar.ts'
 import {
 	FileSortField,
@@ -94,7 +107,29 @@ const messages = defineMessages({
 	},
 	renameHeader: { id: 'files.rename-modal.header', defaultMessage: 'Rename {name}' },
 	moveHeader: { id: 'files.move-modal.header', defaultMessage: 'Move {type}' },
-	moveLabel: { id: 'files.move-modal.destination', defaultMessage: 'Folder to move it to' },
+	currentLocation: {
+		id: 'files.move-modal.current-location',
+		defaultMessage: 'Current location',
+	},
+	destinationPath: { id: 'files.move-modal.destination-path', defaultMessage: 'Destination path' },
+	destinationPlaceholder: {
+		id: 'files.move-modal.destination-placeholder',
+		defaultMessage: 'e.g. /my-folder',
+	},
+	newName: { id: 'files.rename-modal.new-name-label', defaultMessage: 'New name' },
+	nameLabel: { id: 'files.validation.name-label', defaultMessage: 'Name' },
+	nameRequired: { id: 'files.validation.name-required', defaultMessage: 'Name is required.' },
+	nameInvalidFile: {
+		id: 'files.validation.name-invalid-file',
+		defaultMessage:
+			'Name must contain only alphanumeric characters, dashes, underscores, dots, or spaces.',
+	},
+	nameInvalidDirectory: {
+		id: 'files.validation.name-invalid-directory',
+		defaultMessage:
+			'Name must contain only alphanumeric characters, dashes, underscores, or spaces.',
+	},
+	deleteFileHeader: { id: 'files.delete-modal.header', defaultMessage: 'Delete file' },
 	deleteHeader: { id: 'files.delete-modal.deleting-name', defaultMessage: 'Deleting "{name}"' },
 	deleteFile: {
 		id: 'files.delete-modal.warning.file',
@@ -103,7 +138,7 @@ const messages = defineMessages({
 	deleteFolder: {
 		id: 'files.delete-modal.warning.folder',
 		defaultMessage:
-			'This folder and everything in it will be permanently deleted. This action cannot be undone.',
+			'This folder and all its contents will be permanently deleted. This action cannot be undone.',
 	},
 	emptyTitle: { id: 'files.layout.empty-folder-title', defaultMessage: 'This folder is empty' },
 	emptyDescription: {
@@ -126,16 +161,69 @@ const messages = defineMessages({
 	},
 	discard: { id: 'files.unsaved-changes-modal.discard', defaultMessage: 'Discard' },
 	saved: { id: 'files.editor.file-saved-title', defaultMessage: 'File saved' },
+	savedText: {
+		id: 'files.editor.file-saved-text',
+		defaultMessage: 'Your file has been saved.',
+	},
+	saveFailed: { id: 'files.editor.save-failed-title', defaultMessage: 'Save failed' },
 	openFailed: { id: 'files.editor.failed-to-open-title', defaultMessage: 'Failed to open file' },
-	failed: { id: 'files.layout.action-failed', defaultMessage: 'Could not change the files' },
+	copyFailed: { id: 'files.row.copy-failed', defaultMessage: 'Copy failed' },
+	logShared: { id: 'files.editor.log-url-copied-title', defaultMessage: 'Log URL copied' },
+	logSharedText: {
+		id: 'files.editor.log-url-copied-text',
+		defaultMessage: 'Your log file URL has been copied to your clipboard.',
+	},
+	shareFailed: {
+		id: 'files.editor.failed-to-share-title',
+		defaultMessage: 'Failed to share file',
+	},
+	shareFailedText: {
+		id: 'files.editor.failed-to-share-text',
+		defaultMessage: 'Could not upload to mclo.gs.',
+	},
+	undone: {
+		id: 'files.undo.undone',
+		defaultMessage: '{kind, select, move {Move} other {Rename}} undone',
+	},
+	undoneText: {
+		id: 'files.undo.undone-text',
+		defaultMessage:
+			'{name} has been restored to its original {kind, select, move {location} other {name}}',
+	},
+	redone: {
+		id: 'files.undo.redone',
+		defaultMessage: '{kind, select, move {Move} other {Rename}} redone',
+	},
+	redoneText: {
+		id: 'files.undo.redone-text',
+		defaultMessage: '{name} has been {kind, select, move {moved} other {renamed}} again',
+	},
+	zipCreated: { id: 'servers.files.zip-created', defaultMessage: 'ZIP created' },
+	extractionStarted: {
+		id: 'files.layout.extraction-started-title',
+		defaultMessage: 'Extraction started',
+	},
+	notUtf8: {
+		id: 'files.editor.not-utf8',
+		defaultMessage: "This file isn't UTF-8 text, so it can be read here but not changed.",
+	},
 	unsaved: { id: 'files.layout.unsaved-changes', defaultMessage: 'You have unsaved changes.' },
 	file: { id: 'files.type.file', defaultMessage: 'file' },
 	folder: { id: 'files.type.folder', defaultMessage: 'folder' },
 	selectItem: { id: 'files.row.select', defaultMessage: 'Select {name}' },
+	saveAs: { id: 'instance.files.save-as', defaultMessage: 'Save as...' },
 	createZip: { id: 'files.layout.create-zip', defaultMessage: 'Create ZIP' },
 	zipName: { id: 'files.create-zip-modal.name-label', defaultMessage: 'Archive name' },
+	zipNameRequired: {
+		id: 'files.create-zip-modal.required',
+		defaultMessage: 'Enter an archive name.',
+	},
+	zipNameTaken: {
+		id: 'files.create-zip-modal.already-exists',
+		defaultMessage: 'A file with this name already exists.',
+	},
 	zipNameInvalid: {
-		id: 'files.create-zip-modal.invalid-name',
+		id: 'files.create-zip-modal.invalid',
 		defaultMessage: 'The archive name must be a single file name.',
 	},
 	deleteManyHeader: {
@@ -163,10 +251,32 @@ const messages = defineMessages({
 		defaultMessage:
 			'The following {count} files already exist on your server, and will be overwritten if you proceed with extraction.',
 	},
+	uploadConflictHeader: {
+		id: 'files.conflict-modal.upload-header',
+		defaultMessage: 'Upload summary',
+	},
+	uploadConflictWarning: {
+		id: 'files.conflict-modal.upload-overwrite-warning',
+		defaultMessage:
+			'{count, plural, one {This file already exists} other {These {count} files already exist}}, and will be overwritten if you proceed with the upload.',
+	},
+	conflictWarningMany: {
+		id: 'files.conflict-modal.overwrite-many-warning',
+		defaultMessage:
+			'Over 100 files will be overwritten if you proceed with extraction; here are some of them.',
+	},
+	overwriteFile: {
+		id: 'files.overwrite-file',
+		defaultMessage: 'Will overwrite {path}',
+	},
 	overwrite: { id: 'files.conflict-modal.overwrite-button', defaultMessage: 'Overwrite' },
-	readOnlyFile: {
-		id: 'files.editor.read-only',
-		defaultMessage: 'This file is managed by Amberite and cannot be edited here.',
+	overwrittenCount: {
+		id: 'files.conflict-modal.overwritten-count',
+		defaultMessage: '{count} overwritten',
+	},
+	checkingConflicts: {
+		id: 'files.conflict-modal.checking-conflicts',
+		defaultMessage: 'Checking for conflicting files…',
 	},
 })
 
@@ -174,8 +284,12 @@ const messages = defineMessages({
 const FileAction = Schema.TaggedUnion({
 	CreateFile: { path: Schema.String },
 	CreateFolder: { path: Schema.String },
-	Move: { source: Schema.String, destination: Schema.String },
-	Delete: { items: Schema.Array(InstanceFileItem) },
+	Move: {
+		source: Schema.String,
+		destination: Schema.String,
+		/** The move takes back the last one, or makes it again. */
+		by: Schema.optional(Schema.Literals(['undo', 'redo'])),
+	},
 	Extract: { path: Schema.String, name: Schema.String },
 	Zip: { request: InstanceZipRequest },
 	Write: { path: Schema.String, text: Schema.String },
@@ -184,6 +298,35 @@ const FileAction = Schema.TaggedUnion({
 	Refresh: {},
 })
 type FileAction = typeof FileAction.Type
+
+/** A move as it was made, for taking it back. A rename moves a file within its folder. */
+const Moved = Schema.Struct({ source: Schema.String, destination: Schema.String })
+type Moved = typeof Moved.Type
+
+const failureTitles = {
+	CreateFile: commonMessages.createFailedLabel,
+	CreateFolder: commonMessages.createFailedLabel,
+	Rename: commonMessages.renameFailedLabel,
+	Move: commonMessages.moveFailedLabel,
+	Delete: commonMessages.deleteFailedLabel,
+	Extract: commonMessages.extractFailedLabel,
+	Zip: commonMessages.zipFailedLabel,
+	Write: messages.saveFailed,
+	Upload: commonMessages.uploadFailedLabel,
+	Refresh: messages.errorTitle,
+	Download: commonMessages.downloadFailedLabel,
+	Read: messages.openFailed,
+	Reveal: messages.openFailed,
+	Copy: messages.copyFailed,
+	Share: messages.shareFailed,
+}
+type Failure = keyof typeof failureTitles
+
+/** Files picked or dropped, on their way to `folder`. */
+const Uploading = Schema.Struct({
+	folder: Schema.String,
+	uploads: Schema.Array(Schema.instanceOf(File)),
+})
 
 const Dialog = Schema.TaggedUnion({
 	None: {},
@@ -194,6 +337,8 @@ const Dialog = Schema.TaggedUnion({
 	Zip: {},
 	/** A zip whose extraction would replace `files`, waiting for the user to agree. */
 	Conflicts: { item: InstanceFileItem, files: Schema.Array(Schema.String) },
+	/** The same for files to upload. */
+	UploadConflicts: { ...Uploading.fields, files: Schema.Array(Schema.String) },
 })
 type Dialog = typeof Dialog.Type
 
@@ -203,6 +348,8 @@ const Editing = Schema.Struct({
 	text: Schema.String,
 	/** What the file held when it was last read or saved. */
 	original: Schema.String,
+	/** The file isn't UTF-8, so saving this text would change more than was typed. */
+	lossy: Schema.Boolean,
 })
 
 /** A move away from a file with unsaved changes, held until the user says what happens to them. */
@@ -248,6 +395,9 @@ const Message = UiSchema.TaggedEnum({
 	ClosedDialog: {},
 	TypedName: { name: Schema.String },
 	Submitted: {},
+	PressedUndo: {},
+	PressedRedo: {},
+	Moved: { ...Moved.fields, by: Schema.optional(Schema.Literals(['undo', 'redo'])) },
 	ConfirmedDelete: {},
 	ConfirmedOverwrite: {},
 	ClickedItem: { item: InstanceFileItem },
@@ -258,25 +408,43 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDownload: { item: InstanceFileItem },
 	ClickedExtract: { item: InstanceFileItem },
 	CheckedExtract: { item: InstanceFileItem, conflicts: Schema.Array(Schema.String) },
+	/** Looking for conflicts takes long enough to say so. */
+	CheckingTookLong: {},
+	CheckExtractFailed: { path: Schema.String, reason: Schema.String },
 	ClickedZip: { item: InstanceFileItem },
 	SelectedRow: { path: Schema.String, selected: Schema.Boolean },
 	SelectedAll: { paths: Schema.Array(Schema.String) },
 	ClearedSelection: {},
-	Read: { path: Schema.String, text: Schema.String },
+	Read: { path: Schema.String, text: Schema.String, lossy: Schema.Boolean },
+	ReadImage: { path: Schema.String, image: Schema.instanceOf(Blob) },
+	Searching: { action: FileSearchAction },
+	ClickedShare: {},
+	SharedLog: {},
 	Saved: { path: Schema.String, text: Schema.String },
 	Extracted: { name: Schema.String },
 	Edited: { text: Schema.String },
 	ClickedSave: {},
 	ClickedReset: {},
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+	CheckedUpload: { ...Uploading.fields, conflicts: Schema.Array(Schema.String) },
+	/** `left` is what a bulk delete could not take, picked again for another try. */
+	FailedDelete: { left: Schema.Array(Schema.String), reason: Schema.String },
 	Done: { action: Schema.String },
 	Copied: { title: Schema.String },
 	SettledRefresh: {},
-	Failed: { title: Schema.String, reason: Schema.String },
+	Failed: {
+		failure: Schema.Literals(Object.keys(failureTitles) as ReadonlyArray<Failure>),
+		reason: Schema.String,
+	},
 	ClickedRefresh: {},
 	ClickedOpenFolder: { path: Schema.String },
 	ClickedCopy: { path: Schema.String, use: Schema.Literals(['name', 'path']) },
 	Ignored: {},
+})
+
+const FileListEvents = UiSchema.TaggedEnum({
+	/** The user saved a file here. */
+	Wrote: { path: Schema.String },
 })
 
 const At = { where: Where, instanceId: Schema.String }
@@ -293,6 +461,10 @@ const join = (folder: string, name: string) =>
 	[folder, name.replace(/^[\\/]+/, '')].filter((part) => part !== '').join('/')
 
 const nameOf = (path: string) => path.split('/').at(-1) ?? path
+
+/** The files of the open folder its search leaves. */
+const searched = (items: ReadonlyArray<InstanceFileItem>, search: string) =>
+	items.filter((item) => item.name.toLowerCase().includes(search.toLowerCase()))
 
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/')
 
@@ -331,8 +503,30 @@ const stay = (...to: Parameters<typeof routeTo>) => {
 const isContentFolder = (where: Where, path: string) =>
 	where._tag === 'Local' && path.split('/')[0]?.toLowerCase() === 'mods'
 
-/** A name an archive can take in the open folder: one file name, no path. */
-const zipName = (name: string) => name.trim() !== '' && !/[\\/]/.test(name) && name !== '..'
+const zipFile = (name: string) => (name.toLowerCase().endsWith('.zip') ? name : `${name}.zip`)
+
+/** What is wrong with the name typed in `dialog`, beside the open folder's `items`. */
+const nameProblem = (dialog: Dialog, name: string, items: ReadonlyArray<InstanceFileItem>) => {
+	if (dialog._tag === 'Zip')
+		return name === ''
+			? messages.zipNameRequired
+			: name === '.' || name === '..' || /[\\/]/.test(name)
+				? messages.zipNameInvalid
+				: items.some((item) => item.name === zipFile(name))
+					? messages.zipNameTaken
+					: undefined
+	if (dialog._tag !== 'Create' && dialog._tag !== 'Rename') return undefined
+	if (name === '') return messages.nameRequired
+	const folder = (dialog._tag === 'Create' ? dialog.kind : dialog.item.type) === 'directory'
+	return (folder ? /^[a-zA-Z0-9-_\s]+$/ : /^[a-zA-Z0-9-_.\s]+$/).test(name)
+		? undefined
+		: folder
+			? messages.nameInvalidDirectory
+			: messages.nameInvalidFile
+}
+
+/** A file mclo.gs reads, so its text can be shared there. */
+const isLog = (path: string) => /^(logs|crash-reports)/.test(path) || path.endsWith('.log')
 
 const readAll = (engine: EngineClient, instanceId: string, path: string) =>
 	engine.ReadInstanceFile({ instanceId, path }).pipe(
@@ -356,18 +550,11 @@ const run = Effect.fn('files.run')(function* (
 		case 'CreateFolder':
 			return yield* engine.CreateInstanceDirectory({ instanceId, path: action.path })
 		case 'Move':
-			return yield* engine.MoveInstanceFile({ instanceId, ...action })
-		case 'Delete':
-			return yield* Effect.forEach(
-				action.items,
-				(item) =>
-					engine.DeleteInstanceFile({
-						instanceId,
-						path: item.path,
-						recursive: item.type === 'directory',
-					}),
-				{ discard: true },
-			)
+			return yield* engine.MoveInstanceFile({
+				instanceId,
+				source: action.source,
+				destination: action.destination,
+			})
 		case 'Extract':
 			// The dry run before it showed the user what this replaces.
 			yield* engine.ExtractInstanceZip({
@@ -398,6 +585,8 @@ const run = Effect.fn('files.run')(function* (
 			return
 	}
 })
+
+const isRename = ({ source, destination }: Moved) => parentOf(source) === parentOf(destination)
 
 /** Waits out the Refresh button's spinner. */
 class SettleRefresh extends Command.Service<SettleRefresh>()('files/SettleRefresh', {
@@ -446,7 +635,12 @@ class UseFilePath extends Command.Service<UseFilePath>()('files/UseFilePath', {
 					return Message.Copied({ title: copied })
 				}).pipe(
 					Effect.catch((error: { readonly message: string }) =>
-						Effect.succeed(Message.Failed({ title: 'failed', reason: error.message })),
+						Effect.succeed(
+							Message.Failed({
+								failure: use === 'open' ? 'Reveal' : 'Copy',
+								reason: error.message,
+							}),
+						),
 					),
 				)
 		}),
@@ -471,8 +665,83 @@ export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFil
 									? Message.Saved({ path: action.path, text: action.text })
 									: action._tag === 'Extract'
 										? Message.Extracted({ name: action.name })
-										: Message.Done({ action: action._tag }),
-							onFailure: (error) => Message.Failed({ title: 'failed', reason: error.message }),
+										: action._tag === 'Move'
+											? Message.Moved({
+													source: action.source,
+													destination: action.destination,
+													by: action.by,
+												})
+											: Message.Done({ action: action._tag }),
+							onFailure: (error) =>
+								Message.Failed({
+									failure: action._tag === 'Move' && isRename(action) ? 'Rename' : action._tag,
+									reason: error.message,
+								}),
+						}),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** Deletes files and folders, all it can, then lists the folders again. One already gone counts. */
+export class DeleteFiles extends Command.Service<DeleteFiles>()('files/DeleteFiles', {
+	args: { ...At, items: Schema.Array(InstanceFileItem) },
+	success: Message,
+	invalidates: () => [InstanceFilesTag],
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, items }) =>
+					onEngine(where, (engine) =>
+						tryEach(items, ({ path, type }) =>
+							engine
+								.DeleteInstanceFile({ instanceId, path, recursive: type === 'directory' })
+								.pipe(Effect.catchTags({ FileNotFound: () => Effect.void })),
+						),
+					).pipe(
+						Effect.map(([first, ...others]) =>
+							first === undefined
+								? Message.Done({ action: 'Delete' })
+								: Message.FailedDelete({
+										left: items.length > 1 ? [first, ...others].map(({ item }) => item.path) : [],
+										reason: causeMessage(first.cause),
+									}),
+						),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** Which files an upload would replace, read anew since nothing watches a folder. */
+export class CheckUpload extends Command.Service<CheckUpload>()('files/CheckUpload', {
+	args: { ...At, ...Uploading.fields },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, folder, uploads }) =>
+					onEngine(where, (engine) => engine.ListInstanceFiles({ instanceId, path: folder })).pipe(
+						Effect.match({
+							onSuccess: (items) => {
+								// Windows tells no upper from lower case in a name.
+								const names = new Set(uploads.map(({ name }) => name.toLowerCase()))
+								return Message.CheckedUpload({
+									folder,
+									uploads,
+									conflicts: items
+										.filter(
+											({ name, type }) => type !== 'directory' && names.has(name.toLowerCase()),
+										)
+										.map(({ path }) => path),
+								})
+							},
+							onFailure: (error) => Message.Failed({ failure: 'Upload', reason: error.message }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -487,6 +756,16 @@ const write = (
 	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
 	{ path, text }: typeof Editing.Type,
 ) => ChangeFiles.make({ where, instanceId, action: { _tag: 'Write', path, text } })
+
+const uploadTo = (
+	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
+	{ folder, uploads }: typeof Uploading.Type,
+) => ChangeFiles.make({ where, instanceId, action: { _tag: 'Upload', folder, files: uploads } })
+
+const extractionStarted = (intl: VIntl) =>
+	NotificationChange.Added({
+		notification: { title: intl.formatMessage(messages.extractionStarted), type: 'success' },
+	})
 
 const extract = (
 	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
@@ -520,7 +799,8 @@ export class CheckExtract extends Command.Service<CheckExtract>()('files/CheckEx
 						Effect.match({
 							onSuccess: (dry) =>
 								Message.CheckedExtract({ item, conflicts: dry?.conflicting_files ?? [] }),
-							onFailure: (error) => Message.Failed({ title: 'failed', reason: error.message }),
+							onFailure: (error) =>
+								Message.CheckExtractFailed({ path: item.path, reason: error.message }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -528,10 +808,38 @@ export class CheckExtract extends Command.Service<CheckExtract>()('files/CheckEx
 	)
 }
 
-/** A file the editor opens: no extension, or a text or code one. Anything else downloads. */
-const opensAsText = (name: string) => !name.includes('.') || isEditableFile(getFileExtension(name))
+/** Puts a log's text on mclo.gs and copies the link. */
+class ShareFile extends Command.Service<ShareFile>()('files/ShareFile', {
+	args: { text: Schema.String },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			HttpClient.HttpClient,
+			(http) =>
+				({ text }) =>
+					createPaste(text).pipe(
+						Effect.flatMap((url) =>
+							Effect.tryPromise({
+								try: () => navigator.clipboard.writeText(url),
+								catch: () => 'The clipboard refused it.',
+							}),
+						),
+						Effect.match({
+							onSuccess: () => Message.SharedLog(),
+							onFailure: (error) =>
+								Message.Failed({
+									failure: 'Share',
+									reason: typeof error === 'string' ? error : error.message,
+								}),
+						}),
+						Effect.provideService(HttpClient.HttpClient, http),
+					),
+		),
+	)
+}
 
-/** Reads a file as text, for the editor. */
+/** Reads a file for the editor: an image as it is, anything else as text. */
 export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTextFile', {
 	args: { ...At, path: Schema.String },
 	success: Message,
@@ -542,11 +850,22 @@ export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTex
 			(context) =>
 				({ where, instanceId, path }) =>
 					onEngine(where, (engine) => readAll(engine, instanceId, path)).pipe(
-						Effect.flatMap((blob) => Effect.promise(() => blob.text())),
-						Effect.match({
-							onSuccess: (text) => Message.Read({ path, text }),
-							onFailure: (error) => Message.Failed({ title: 'open', reason: error.message }),
-						}),
+						Effect.flatMap((blob) =>
+							Effect.promise(async (): Promise<typeof Message.Type> => {
+								if (isImageFile(getFileExtension(path)))
+									return Message.ReadImage({ path, image: blob })
+								const bytes = await blob.arrayBuffer()
+								try {
+									const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+									return Message.Read({ path, text, lossy: false })
+								} catch {
+									return Message.Read({ path, text: new TextDecoder().decode(bytes), lossy: true })
+								}
+							}),
+						),
+						Effect.catch((error) =>
+							Effect.succeed(Message.Failed({ failure: 'Read', reason: error.message })),
+						),
 						Effect.provideContext(context),
 					),
 		),
@@ -554,7 +873,7 @@ export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTex
 }
 
 /** Saves a file of the instance through the page's own download. */
-export class DownloadFile extends Command.Service<DownloadFile>()('files/DownloadFile', {
+class DownloadFile extends Command.Service<DownloadFile>()('files/DownloadFile', {
 	args: { ...At, path: Schema.String, name: Schema.String },
 	success: Message,
 }) {
@@ -575,7 +894,7 @@ export class DownloadFile extends Command.Service<DownloadFile>()('files/Downloa
 						}),
 						Effect.match({
 							onSuccess: () => Message.Ignored(),
-							onFailure: (error) => Message.Failed({ title: 'failed', reason: error.message }),
+							onFailure: (error) => Message.Failed({ failure: 'Download', reason: error.message }),
 						}),
 						Effect.provideContext(context),
 					),
@@ -633,16 +952,27 @@ export const FileList = Html.component({
 		...At,
 		...FilesPlace.fields,
 		showRefreshButton: Schema.optional(Schema.Boolean),
+		/** Why nothing can be changed now, such as a backup being restored. */
+		busy: Schema.optional(Schema.String),
 	}),
 	model: Schema.Struct({
 		path: Schema.String,
 		search: Schema.String,
 		sort: FileSortState,
 		dialog: Dialog,
+		/** The zip being checked for files its extraction would replace, until the user gives up. */
+		checking: Schema.NullOr(Schema.Struct({ path: Schema.String, slow: Schema.Boolean })),
 		name: Schema.String,
-		/** The path of the open file, and what it holds once read. */
+		/** The user tried to go on with that name, so what is wrong with it shows. */
+		submitted: Schema.Boolean,
+		/** The path of the open file, and what it holds once read: a text, or an image. */
 		opened: Schema.NullOr(Schema.String),
 		editing: Schema.NullOr(Editing),
+		image: Schema.NullOr(Schema.instanceOf(Blob)),
+		find: Schema.NullOr(FileSearch),
+		/** The moves made here, and those taken back, both latest last. */
+		moves: Schema.Array(Moved),
+		undone: Schema.Array(Moved),
 		leaving: Schema.NullOr(Leaving),
 		/** The one open menu: a row's by its path, or the upload button's. */
 		menu: Schema.NullOr(Schema.String),
@@ -656,6 +986,7 @@ export const FileList = Html.component({
 		dragged: Schema.Boolean,
 	}),
 	message: Message,
+	events: FileListEvents,
 	reads: { intl: I18n },
 	queries: {
 		files: {
@@ -682,9 +1013,15 @@ export const FileList = Html.component({
 				search: '',
 				sort: initialFileSortState,
 				dialog: { _tag: 'None' },
+				checking: null,
 				name: '',
+				submitted: false,
 				opened: editing ?? null,
 				editing: null,
+				image: null,
+				find: null,
+				moves: [],
+				undone: [],
 				leaving: null,
 				menu: null,
 				stuck: false,
@@ -715,6 +1052,8 @@ export const FileList = Html.component({
 					path,
 					opened: editing,
 					editing: null,
+					image: null,
+					find: null,
 					leaving: null,
 					menu: null,
 					...(elsewhere ? { search: '', sort: initialFileSortState, selected: [] } : {}),
@@ -737,7 +1076,7 @@ export const FileList = Html.component({
 			},
 			SavedBeforeLeaving: ($) => {
 				const { leaving, editing } = $.model
-				if (leaving === null || editing === null) return $.model
+				if (leaving === null || editing === null || $.props.busy !== undefined) return $.model
 				return $.evolve({ leaving: { ...leaving, saving: true } }).run(write($.props, editing))
 			},
 			Searched: ($, { search }) => $.evolve({ search }),
@@ -745,33 +1084,34 @@ export const FileList = Html.component({
 			OpenedDialog: ($, { dialog }) =>
 				$.evolve({
 					dialog,
+					submitted: false,
 					name:
 						dialog._tag === 'Rename'
 							? dialog.item.name
-							: dialog._tag === 'Move'
-								? parentOf(dialog.item.path)
-								: dialog._tag === 'Zip'
-									? 'archive.zip'
-									: '',
+							: dialog._tag === 'Zip'
+								? 'archive.zip'
+								: '',
 				}),
-			ClosedDialog: ($) => $.evolve({ dialog: { _tag: 'None' } }),
+			ClosedDialog: ($) => $.evolve({ dialog: { _tag: 'None' }, checking: null }),
 			TypedName: ($, { name }) => $.evolve({ name }),
 			Submitted: ($) => {
-				const { dialog, name, path, selected } = $.model
-				const archive = name.toLowerCase().endsWith('.zip') ? name : `${name}.zip`
+				const { dialog, name, path, search, selected } = $.model
+				const items = AsyncResult.isSuccess($.queries.files) ? $.queries.files.value : []
+				if (nameProblem(dialog, name, items) !== undefined) return $.evolve({ submitted: true })
+				const picked = searched(items, search).filter((item) => selected.includes(item.path))
+				if (dialog._tag === 'Zip' && picked.length === 0)
+					return $.evolve({ dialog: { _tag: 'None' } })
 				const action: FileAction | undefined =
 					dialog._tag === 'Zip'
-						? zipName(name)
-							? {
-									_tag: 'Zip',
-									request: {
-										target_type: 'ManyPaths',
-										parent: path,
-										include: selected.map((item) => item.split('/').at(-1) ?? item),
-										target: join(path, archive),
-									},
-								}
-							: undefined
+						? {
+								_tag: 'Zip',
+								request: {
+									target_type: 'ManyPaths',
+									parent: path,
+									include: picked.map((item) => item.name),
+									target: join(path, zipFile(name)),
+								},
+							}
 						: dialog._tag === 'Create'
 							? dialog.kind === 'file'
 								? { _tag: 'CreateFile', path: join(path, name) }
@@ -786,10 +1126,16 @@ export const FileList = Html.component({
 									? {
 											_tag: 'Move',
 											source: dialog.item.path,
-											destination: join(name, dialog.item.name),
+											destination: join(
+												name
+													.split(/[\\/]+/)
+													.filter(Boolean)
+													.join('/'),
+												dialog.item.name,
+											),
 										}
 									: undefined
-				if (action === undefined || name.trim() === '') return $.model
+				if (action === undefined) return $.model
 				return $.evolve({
 					dialog: { _tag: 'None' },
 					selected: dialog._tag === 'Zip' ? [] : selected,
@@ -803,17 +1149,76 @@ export const FileList = Html.component({
 					dialog: { _tag: 'None' },
 					selected: (selected) => selected.filter((path) => !gone.includes(path)),
 				}).run(
-					ChangeFiles.make({
+					DeleteFiles.make({
 						where: $.props.where,
 						instanceId: $.props.instanceId,
-						action: { _tag: 'Delete', items: dialog.items },
+						items: dialog.items,
 					}),
 				)
 			},
 			ConfirmedOverwrite: ($) => {
 				const { dialog } = $.model
+				if (dialog._tag === 'UploadConflicts')
+					return $.evolve({ dialog: { _tag: 'None' } }).run(uploadTo($.props, dialog))
 				if (dialog._tag !== 'Conflicts') return $.model
-				return $.evolve({ dialog: { _tag: 'None' } }).run(extract($.props, dialog.item))
+				return $.evolve({ dialog: { _tag: 'None' } })
+					.run(extract($.props, dialog.item))
+					.send(Notifications, extractionStarted($.reads.intl))
+			},
+			PressedUndo: ($) => {
+				const last = $.model.moves.at(-1)
+				return last === undefined || $.props.busy !== undefined
+					? $.model
+					: $.evolve({ moves: $.model.moves.slice(0, -1) }).run(
+							ChangeFiles.make({
+								where: $.props.where,
+								instanceId: $.props.instanceId,
+								action: {
+									_tag: 'Move',
+									source: last.destination,
+									destination: last.source,
+									by: 'undo',
+								},
+							}),
+						)
+			},
+			PressedRedo: ($) => {
+				const last = $.model.undone.at(-1)
+				return last === undefined || $.props.busy !== undefined
+					? $.model
+					: $.evolve({ undone: $.model.undone.slice(0, -1) }).run(
+							ChangeFiles.make({
+								where: $.props.where,
+								instanceId: $.props.instanceId,
+								action: { _tag: 'Move', ...last, by: 'redo' },
+							}),
+						)
+			},
+			Moved: ($, { source, destination, by }) => {
+				if (by === undefined)
+					return $.evolve({
+						moves: [...$.model.moves, { source, destination }],
+						undone: [],
+					})
+				const move =
+					by === 'undo' ? { source: destination, destination: source } : { source, destination }
+				const kind = isRename(move) ? 'rename' : 'move'
+				const name = nameOf(move.source)
+				const t = $.reads.intl.formatMessage
+				return $.evolve(
+					by === 'undo'
+						? { undone: [...$.model.undone, move] }
+						: { moves: [...$.model.moves, move] },
+				).send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: t(by === 'undo' ? messages.undone : messages.redone, { kind }),
+							text: t(by === 'undo' ? messages.undoneText : messages.redoneText, { kind, name }),
+							type: 'success',
+						},
+					}),
+				)
 			},
 			PressedRow: ($, { item, x, y }) =>
 				$.evolve({
@@ -855,16 +1260,9 @@ export const FileList = Html.component({
 					? $.evolve({ dragged: false })
 					: item.type === 'directory'
 						? $.run(open($.props, item.path))
-						: opensAsText(item.name)
+						: canOpenInFileEditor(item.name)
 							? $.run(open($.props, $.model.path, item.path))
-							: $.run(
-									DownloadFile.make({
-										where: $.props.where,
-										instanceId: $.props.instanceId,
-										path: item.path,
-										name: item.name,
-									}),
-								),
+							: $.model,
 			ClickedDownload: ($, { item }) =>
 				$.run(
 					DownloadFile.make({
@@ -875,11 +1273,33 @@ export const FileList = Html.component({
 					}),
 				),
 			ClickedExtract: ($, { item }) =>
-				$.run(CheckExtract.make({ where: $.props.where, instanceId: $.props.instanceId, item })),
+				$.evolve({ checking: { path: item.path, slow: false } }).run(
+					CheckExtract.make({ where: $.props.where, instanceId: $.props.instanceId, item }),
+				),
+			CheckingTookLong: ($) =>
+				$.evolve({ checking: $.model.checking && { ...$.model.checking, slow: true } }),
+			CheckExtractFailed: ($, { path, reason }) =>
+				$.evolve({ checking: $.model.checking?.path === path ? null : $.model.checking }).send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(commonMessages.extractFailedLabel),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				),
 			CheckedExtract: ($, { item, conflicts }) =>
-				conflicts.length === 0
-					? $.run(extract($.props, item))
-					: $.evolve({ dialog: { _tag: 'Conflicts', item, files: conflicts } }),
+				$.model.checking?.path !== item.path
+					? $.model
+					: conflicts.length === 0
+						? $.evolve({ checking: null })
+								.run(extract($.props, item))
+								.send(Notifications, extractionStarted($.reads.intl))
+						: $.evolve({
+								checking: null,
+								dialog: { _tag: 'Conflicts', item, files: conflicts },
+							}),
 			ClickedZip: ($, { item }) =>
 				$.run(
 					ChangeFiles.make({
@@ -898,8 +1318,26 @@ export const FileList = Html.component({
 			SelectedAll: ($, { paths }) => $.evolve({ selected: paths }),
 			ClearedSelection: ($) => $.evolve({ selected: [] }),
 			// Another file may have been opened while this one was read.
-			Read: ($, { path, text }) =>
-				$.model.opened === path ? $.evolve({ editing: { path, text, original: text } }) : $.model,
+			Read: ($, { path, text, lossy }) =>
+				$.model.opened === path
+					? $.evolve({ editing: { path, text, original: text, lossy } })
+					: $.model,
+			ReadImage: ($, { path, image }) => ($.model.opened === path ? $.evolve({ image }) : $.model),
+			Searching: ($, { action }) =>
+				$.evolve({ find: searchFile($.model.find, action, $.model.editing?.text ?? '') }),
+			ClickedShare: ($) =>
+				$.model.editing === null ? $.model : $.run(ShareFile.make({ text: $.model.editing.text })),
+			SharedLog: ($) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.logShared),
+							text: $.reads.intl.formatMessage(messages.logSharedText),
+							type: 'success',
+						},
+					}),
+				),
 			Edited: ($, { text }) =>
 				$.evolve({ editing: (editing) => (editing === null ? null : { ...editing, text }) }),
 			ClickedReset: ($) =>
@@ -907,18 +1345,26 @@ export const FileList = Html.component({
 					editing: (editing) => (editing === null ? null : { ...editing, text: editing.original }),
 				}),
 			ClickedSave: ($) =>
-				$.model.editing === null ? $.model : $.run(write($.props, $.model.editing)),
+				$.model.editing === null || !isUnsaved($.model.editing) || $.props.busy !== undefined
+					? $.model
+					: $.run(write($.props, $.model.editing)),
 			Saved: ($, { path, text }) => {
 				const { leaving, editing } = $.model
 				const saved = $.evolve({
 					leaving: leaving?.saving === true ? null : leaving,
 					editing: editing?.path === path ? { ...editing, original: text } : editing,
-				}).send(
-					Notifications,
-					NotificationChange.Added({
-						notification: { title: $.reads.intl.formatMessage(messages.saved), type: 'success' },
-					}),
-				)
+				})
+					.send(
+						Notifications,
+						NotificationChange.Added({
+							notification: {
+								title: $.reads.intl.formatMessage(messages.saved),
+								text: $.reads.intl.formatMessage(messages.savedText),
+								type: 'success',
+							},
+						}),
+					)
+					.emit(FileListEvents.Wrote({ path }))
 				return leaving?.saving === true
 					? saved.run(Router.Retry.make({ attempt: leaving.attempt }).pipe(Command.asNoop))
 					: saved
@@ -937,28 +1383,55 @@ export const FileList = Html.component({
 				files.length === 0
 					? $.model
 					: $.run(
-							ChangeFiles.make({
+							CheckUpload.make({
 								where: $.props.where,
 								instanceId: $.props.instanceId,
-								action: { _tag: 'Upload', folder: $.model.path, files },
+								folder: $.model.path,
+								uploads: files,
 							}),
 						),
-			Done: ($) => $.model,
-			Failed: ($, { title, reason }) => {
+			CheckedUpload: ($, { folder, uploads, conflicts }) =>
+				conflicts.length === 0
+					? $.run(uploadTo($.props, { folder, uploads }))
+					: $.evolve({
+							dialog: { _tag: 'UploadConflicts', folder, uploads, files: conflicts },
+						}),
+			FailedDelete: ($, { left, reason }) =>
+				$.evolve({ selected: (selected) => [...new Set([...selected, ...left])] }).send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(failureTitles.Delete),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				),
+			Done: ($, { action }) =>
+				action === 'Zip'
+					? $.send(
+							Notifications,
+							NotificationChange.Added({
+								notification: {
+									title: $.reads.intl.formatMessage(messages.zipCreated),
+									type: 'success',
+								},
+							}),
+						)
+					: $.model,
+			Failed: ($, { failure, reason }) => {
 				const told = $.evolve({ leaving: null }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(
-								title === 'open' ? messages.openFailed : messages.failed,
-							),
+							title: $.reads.intl.formatMessage(failureTitles[failure]),
 							text: reason,
 							type: 'error',
 						},
 					}),
 				)
 				// A file that can't be read leaves nothing to show but its folder.
-				return title === 'open' && $.model.editing === null
+				return failure === 'Read' && $.model.editing === null
 					? told.run(Router.replace(AppRoute, routeTo($.props, $.model.path)).pipe(Command.asNoop))
 					: told
 			},
@@ -1018,28 +1491,38 @@ export const FileList = Html.component({
 			),
 			isUnsaved(model.editing) &&
 				Router.blocked('files', (attempt) => Message.TriedToLeave({ attempt })),
+			model.opened === null &&
+				HtmlSubscription.onDocument('keydown', ({ key, ctrl, meta, shift, editable }) =>
+					(ctrl || meta) && !editable && key.toLowerCase() === 'z'
+						? shift
+							? Message.PressedRedo()
+							: Message.PressedUndo()
+						: undefined,
+				),
+			model.checking !== null &&
+				Subscription.make('checking', model.checking.path, () =>
+					Stream.fromEffect(Effect.sleep('1 second')).pipe(
+						Stream.map(() => Message.CheckingTookLong()),
+					),
+				),
 		],
 		view: (h, model) => {
 			const intl = h.reads.intl
 			const items = AsyncResult.isSuccess(h.queries.files) ? h.queries.files.value : []
-			const shown = sortFileItems(
-				items.filter((item) => item.name.toLowerCase().includes(model.search.toLowerCase())),
-				model.sort,
-			)
+			const shown = sortFileItems(searched(items, model.search), model.sort)
 			const refused = isContentFolder(h.props.where, model.path)
 				? intl.formatMessage(messages.managedContent)
-				: undefined
+				: h.props.busy
 			const { opened } = model
 			// The listing says whether the file can change, so nothing is typed before it is there.
 			const openedReadOnly =
 				refused !== undefined ||
 				!AsyncResult.isSuccess(h.queries.files) ||
+				model.editing?.lossy === true ||
 				items.some((item) => item.path === opened && item.readOnly)
 			const selected = shown.filter((item) => model.selected.includes(item.path))
 			const allSelected = shown.length > 0 && selected.length === shown.length
 			const { dialog } = model
-			const deleting = dialog._tag === 'Delete' ? dialog.items : []
-			const [onlyDeleting] = deleting
 			return h.div.class('flex flex-col gap-4 pb-6').children(
 				// The old App fades the whole tab in, its bar too, not only the rows.
 				ReadyTransition(h, {
@@ -1059,6 +1542,15 @@ export const FileList = Html.component({
 								h.props.showRefreshButton === true
 									? { running: model.refreshing, onClick: Message.ClickedRefresh() }
 									: undefined,
+							file:
+								model.editing === null
+									? undefined
+									: {
+											finding: model.find !== null,
+											onFind: Message.Searching({ action: { _tag: 'Toggle' } }),
+											onShare:
+												opened !== null && isLog(opened) ? Message.ClickedShare() : undefined,
+										},
 							add: {
 								refused,
 								menuOpen: model.menu === ADD_MENU,
@@ -1068,8 +1560,25 @@ export const FileList = Html.component({
 							},
 							onOpen: (path) => Message.Opened({ path }),
 						}),
+						model.editing?.lossy === true &&
+							Admonition(h, { type: 'info', body: intl.formatMessage(messages.notUtf8) }),
 						opened !== null
-							? Editor(h, intl, opened, model.editing, openedReadOnly)
+							? model.image !== null
+								? FileImage(h, { key: `image:${opened}`, props: { blob: model.image } })
+								: FileEditor(h, {
+										intl,
+										name: nameOf(opened),
+										text: model.editing?.text ?? null,
+										readOnly: openedReadOnly,
+										search: model.find,
+										onEditor: AceEditorEvent.match({
+											Changed: ({ value }) => Message.Edited({ text: value }),
+											Save: () => Message.ClickedSave(),
+											Find: () => Message.Searching({ action: { _tag: 'Toggle' } }),
+											Replace: () => Message.Searching({ action: { _tag: 'OpenReplace' } }),
+										}),
+										onSearch: (action) => Message.Searching({ action }),
+									})
 							: FileDrop(h, {
 									key: 'drop',
 									props: { multiple: true, disabled: refused !== undefined },
@@ -1148,7 +1657,7 @@ export const FileList = Html.component({
 														items.length === 0
 															? h.div.class(BODY).children(
 																	EmptyState(h, {
-																		type: 'empty-inbox',
+																		icon: FolderIcon,
 																		heading: intl.formatMessage(messages.emptyTitle),
 																		description: intl.formatMessage(messages.emptyDescription),
 																		hidePattern: true,
@@ -1161,7 +1670,7 @@ export const FileList = Html.component({
 																			index,
 																			last: index === shown.length - 1,
 																			local: h.props.where._tag === 'Local',
-																			folderReadOnly: refused !== undefined,
+																			refused,
 																			drag: model.drag,
 																			menuOpen: model.menu === item.path,
 																		}),
@@ -1174,7 +1683,7 @@ export const FileList = Html.component({
 				}),
 				opened === null && selected.length > 0 && SelectionBar(h, intl, selected, refused),
 				isUnsaved(model.editing) && UnsavedBar(h, intl, openedReadOnly),
-				UnsavedModal(h, intl, model.leaving?.saving === false),
+				UnsavedModal(h, intl, model.leaving?.saving === false, h.props.busy),
 				model.drag !== null &&
 					model.drag.started &&
 					h.div
@@ -1188,32 +1697,24 @@ export const FileList = Html.component({
 							transform: 'translate(-50%, -100%)',
 						})
 						.children(model.drag.item.name),
-				CreateOrRename(h, intl, dialog, model.name),
-				ConfirmModal(h, {
-					key: 'delete',
-					props: {
-						open: dialog._tag === 'Delete',
-						title:
-							deleting.length === 1 && onlyDeleting !== undefined
-								? intl.formatMessage(messages.deleteHeader, { name: onlyDeleting.name })
-								: intl.formatMessage(messages.deleteManyHeader, { count: deleting.length }),
-						description: intl.formatMessage(
-							deleting.length > 1
-								? messages.deleteMany
-								: onlyDeleting?.type === 'directory'
-									? messages.deleteFolder
-									: messages.deleteFile,
-						),
-						proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
-						markdown: false,
-					},
-					onEmit: {
-						Proceed: () => Message.ConfirmedDelete(),
-						Hide: () => Message.ClosedDialog(),
-						AfterHide: () => undefined,
-					},
+				NameModal(h, intl, dialog, model.name, {
+					folder: model.path,
+					problem:
+						model.submitted || dialog._tag === 'Zip'
+							? nameProblem(dialog, model.name, items)
+							: undefined,
 				}),
-				Conflicts(h, intl, h.props.where, dialog._tag === 'Conflicts' ? dialog.files : null),
+				DeleteModal(h, intl, dialog._tag === 'Delete' ? dialog.items : []),
+				Conflicts(
+					h,
+					intl,
+					h.props.where,
+					dialog._tag === 'Conflicts' || dialog._tag === 'UploadConflicts' ? dialog.files : null,
+					{
+						checking: model.checking?.slow === true,
+						uploading: dialog._tag === 'UploadConflicts',
+					},
+				),
 			)
 		},
 	})
@@ -1223,9 +1724,12 @@ export const FileList = Html.component({
 				InstanceFiles.layer,
 				RootFolder.layer,
 				ChangeFiles.layer,
+				DeleteFiles.layer,
+				CheckUpload.layer,
 				SettleRefresh.layer,
 				UseFilePath.layer,
 				CheckExtract.layer,
+				ShareFile.layer,
 				ReadTextFile.layer,
 				DownloadFile.layer,
 			),
@@ -1314,7 +1818,7 @@ const Row = (
 		index,
 		last,
 		local,
-		folderReadOnly,
+		refused,
 		drag,
 		menuOpen,
 	}: {
@@ -1322,7 +1826,8 @@ const Row = (
 		readonly index: number
 		readonly last: boolean
 		readonly local: boolean
-		readonly folderReadOnly: boolean
+		/** Why nothing in this folder can change. */
+		readonly refused: string | undefined
 		readonly drag: Drag | null
 		readonly menuOpen: boolean
 	},
@@ -1334,9 +1839,10 @@ const Row = (
 	const formatBytes = useFormatBytes(intl)
 	const zip = item.name.toLowerCase().endsWith('.zip')
 	const folder = item.type === 'directory'
-	const opens = folder || opensAsText(item.name)
-	const readOnly = folderReadOnly || item.readOnly
-	const change = readOnly ? { disabled: true, tooltip: t(messages.managedContent) } : {}
+	const opens = folder || canOpenInFileEditor(item.name)
+	const locked = item.readOnly ? t(messages.managedContent) : refused
+	const readOnly = locked !== undefined
+	const change = readOnly ? { disabled: true, tooltip: locked } : {}
 	const options = [
 		{
 			id: 'copy-filename',
@@ -1389,7 +1895,7 @@ const Row = (
 		},
 		item.type === 'file' && {
 			id: 'download',
-			label: t(commonMessages.downloadButton),
+			label: t(local ? messages.saveAs : commonMessages.downloadButton),
 			icon: DownloadIcon,
 			onPick: Message.ClickedDownload({ item }),
 		},
@@ -1504,102 +2010,160 @@ const Row = (
 	})
 }
 
-/** One modal for naming a new file or folder, renaming, and picking where to move. */
-const CreateOrRename = (h: H, intl: VIntl, dialog: Dialog, name: string) => {
-	const open =
-		dialog._tag === 'Create' ||
-		dialog._tag === 'Rename' ||
-		dialog._tag === 'Move' ||
-		dialog._tag === 'Zip'
-	const kind =
+/** The modal that asks for a name or a folder: to create, rename, move or zip. */
+const NameModal = (
+	h: H,
+	intl: VIntl,
+	dialog: Dialog,
+	name: string,
+	{ folder, problem }: { readonly folder: string; readonly problem: MessageDescriptor | undefined },
+) => {
+	const t = intl.formatMessage
+	const typeOf = (type: InstanceFileItem['type']) =>
+		t(type === 'directory' ? messages.folder : messages.file)
+	const shown =
 		dialog._tag === 'Create'
-			? dialog.kind
-			: dialog._tag === 'Rename' || dialog._tag === 'Move'
-				? dialog.item.type
-				: 'file'
-	const type = intl.formatMessage(kind === 'directory' ? messages.folder : messages.file)
-	const header =
-		dialog._tag === 'Zip'
-			? intl.formatMessage(messages.createZip)
+			? {
+					header: t(messages.createHeader, { type: typeOf(dialog.kind) }),
+					label: t(messages.nameLabel),
+					placeholder: t(
+						dialog.kind === 'file' ? messages.placeholderFile : messages.placeholderFolder,
+					),
+					icon: PlusIcon,
+					submit: t(messages.createButton, { type: typeOf(dialog.kind) }),
+				}
 			: dialog._tag === 'Rename'
-				? intl.formatMessage(messages.renameHeader, { name: dialog.item.name })
+				? {
+						header: t(messages.renameHeader, { name: dialog.item.name }),
+						label: t(messages.newName),
+						placeholder: undefined,
+						icon: EditIcon,
+						submit: t(commonMessages.renameButton),
+					}
 				: dialog._tag === 'Move'
-					? intl.formatMessage(messages.moveHeader, { type })
-					: intl.formatMessage(messages.createHeader, { type })
-	const submit =
-		dialog._tag === 'Zip'
-			? intl.formatMessage(messages.createZip)
-			: dialog._tag === 'Create'
-				? intl.formatMessage(messages.createButton, { type })
-				: dialog._tag === 'Move'
-					? intl.formatMessage(commonMessages.moveButton)
-					: intl.formatMessage(commonMessages.renameButton)
+					? {
+							header: t(messages.moveHeader, { type: typeOf(dialog.item.type) }),
+							label: t(messages.destinationPath),
+							placeholder: t(messages.destinationPlaceholder),
+							icon: RightArrowIcon,
+							submit: t(commonMessages.moveButton),
+						}
+					: dialog._tag === 'Zip'
+						? {
+								header: t(messages.createZip),
+								label: t(messages.zipName),
+								placeholder: 'archive.zip',
+								icon: FolderArchiveIcon,
+								submit: t(messages.createZip),
+							}
+						: undefined
 	return NewModal(h, {
 		key: 'name',
-		props: { open, header, maxWidth: '500px', width: '500px' },
+		props: {
+			open: shown !== undefined,
+			header: shown?.header,
+			maxWidth: '500px',
+			hasActions: true,
+		},
 		onEmit: { Hide: () => Message.ClosedDialog(), AfterHide: () => undefined },
 		slots: {
 			body: h.form
-				.class('flex flex-col gap-4')
+				.attr('id', 'file-name')
+				.class('flex flex-col gap-6 md:min-w-[400px]')
 				.on('submit', Message.Submitted())
 				.children(
-					(dialog._tag === 'Move' || dialog._tag === 'Zip') &&
-						h.label
-							.class('font-semibold text-contrast')
+					dialog._tag === 'Move' &&
+						h.div
+							.class('flex flex-col gap-1')
 							.children(
-								intl.formatMessage(dialog._tag === 'Zip' ? messages.zipName : messages.moveLabel),
+								h.span.class('font-semibold text-contrast').children(t(messages.currentLocation)),
+								h.span.class('text-secondary').children(`/${join(folder, dialog.item.name)}`),
 							),
-					Input(h, {
-						key: 'name-input',
-						value: name,
-						placeholder:
-							dialog._tag === 'Create'
-								? intl.formatMessage(
-										dialog.kind === 'file' ? messages.placeholderFile : messages.placeholderFolder,
-									)
-								: undefined,
-						onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
-					}),
-					h.div.class('flex justify-end gap-2').children(
-						Button(h, { type: 'outlined' })
-							.on('click', Message.ClosedDialog())
-							.children(intl.formatMessage(commonMessages.cancelButton)),
-						Button(h, {
-							type: 'colored',
-							color: 'brand',
-							nativeType: 'submit',
-							disabled: name.trim() === '' || (dialog._tag === 'Zip' && !zipName(name)),
-						}).children(submit),
+					h.label.class('flex flex-col gap-2').children(
+						h.span.class('font-semibold text-contrast').children(shown?.label ?? ''),
+						Input(h, {
+							key: 'name-input',
+							value: name,
+							placeholder: shown?.placeholder,
+							wrapperClass: 'w-full',
+							inputAttrs: { autofocus: '' },
+							onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
+						}),
+						problem !== undefined &&
+							h.div.attr('aria-live', 'polite').class('text-sm text-red').children(t(problem)),
 					),
-					dialog._tag === 'Zip' &&
-						name.trim() !== '' &&
-						!zipName(name) &&
-						h.p.class('m-0 text-red').children(intl.formatMessage(messages.zipNameInvalid)),
 				),
+			actions: h.div.class('flex justify-end gap-2').children(
+				Button(h, { type: 'outlined' })
+					.on('click', Message.ClosedDialog())
+					.children(
+						XIcon(h).class('h-5 w-5').attr('aria-hidden', 'true'),
+						t(commonMessages.cancelButton),
+					),
+				Button(h, {
+					type: 'colored',
+					color: 'brand',
+					nativeType: 'submit',
+					disabled: problem !== undefined,
+				})
+					.attr('form', 'file-name')
+					.children(
+						(shown?.icon ?? PlusIcon)(h).class('h-5 w-5').attr('aria-hidden', 'true'),
+						shown?.submit ?? '',
+					),
+			),
 		},
 	})
 }
 
-/** A text file open for editing in place of the folder. Until it is read, the box stays empty. */
-const Editor = (
-	h: H,
-	intl: VIntl,
-	path: string,
-	editing: typeof Editing.Type | null,
-	readOnly: boolean,
-) =>
-	h.div.class('flex flex-col gap-2').children(
-		readOnly && h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.readOnlyFile)),
-		h.textarea
-			.attr('spellcheck', 'false')
-			.attr('aria-label', nameOf(path))
-			.prop('readOnly', readOnly || editing === null)
-			.class(
-				'h-[60vh] w-full resize-none rounded-[20px] border border-solid border-surface-4 bg-surface-2 p-4 font-mono text-sm text-contrast',
-			)
-			.prop('value', editing?.text ?? '')
-			.on('input', ({ value }) => Message.Edited({ text: value })),
-	)
+/** Asks before `items` go for good. */
+const DeleteModal = (h: H, intl: VIntl, items: ReadonlyArray<InstanceFileItem>) => {
+	const t = intl.formatMessage
+	const [only] = items
+	return NewModal(h, {
+		key: 'delete',
+		props: {
+			open: only !== undefined,
+			fade: 'danger',
+			header: t(messages.deleteFileHeader),
+			maxWidth: '500px',
+			hasActions: true,
+		},
+		onEmit: { Hide: () => Message.ClosedDialog(), AfterHide: () => undefined },
+		slots: {
+			body: Admonition(h, {
+				type: 'critical',
+				header:
+					items.length > 1
+						? t(messages.deleteManyHeader, { count: items.length })
+						: t(messages.deleteHeader, { name: only?.name ?? '' }),
+				body: t(
+					items.length > 1
+						? messages.deleteMany
+						: only?.type === 'directory'
+							? messages.deleteFolder
+							: messages.deleteFile,
+				),
+			}).class('shadow-none md:min-w-[400px]'),
+			actions: h.div
+				.class('flex justify-end gap-2')
+				.children(
+					Button(h, { type: 'outlined' })
+						.on('click', Message.ClosedDialog())
+						.children(
+							XIcon(h).class('h-5 w-5').attr('aria-hidden', 'true'),
+							t(commonMessages.cancelButton),
+						),
+					Button(h, { type: 'colored', color: 'red' })
+						.on('click', Message.ConfirmedDelete())
+						.children(
+							TrashIcon(h).class('h-5 w-5').attr('aria-hidden', 'true'),
+							t(commonMessages.deleteLabel),
+						),
+				),
+		},
+	})
+}
 
 /** The bar over an edited file, in the look of `FloatingActionBar`, which counts a selection. */
 const UnsavedBar = (h: H, intl: VIntl, readOnly: boolean) =>
@@ -1632,7 +2196,7 @@ const UnsavedBar = (h: H, intl: VIntl, readOnly: boolean) =>
 		)
 
 /** Asks what to do with an edited file's changes before leaving it. */
-const UnsavedModal = (h: H, intl: VIntl, open: boolean) =>
+const UnsavedModal = (h: H, intl: VIntl, open: boolean, busy: string | undefined) =>
 	NewModal(h, {
 		key: 'unsaved-modal',
 		props: {
@@ -1645,19 +2209,18 @@ const UnsavedModal = (h: H, intl: VIntl, open: boolean) =>
 		onEmit: { Hide: () => Message.CanceledLeave(), AfterHide: () => undefined },
 		slots: {
 			body: h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.unsavedBody)),
-			actions: h.div
-				.class('flex justify-end gap-2')
-				.children(
-					Button(h, { type: 'outlined' })
-						.on('click', Message.CanceledLeave())
-						.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-					Button(h, { type: 'colored', color: 'red' })
-						.on('click', Message.DiscardedChanges())
-						.children(TrashIcon(h), intl.formatMessage(messages.discard)),
-					Button(h, { type: 'colored', color: 'green' })
-						.on('click', Message.SavedBeforeLeaving())
-						.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
-				),
+			actions: h.div.class('flex justify-end gap-2').children(
+				Button(h, { type: 'outlined' })
+					.on('click', Message.CanceledLeave())
+					.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+				Button(h, { type: 'colored', color: 'red' })
+					.on('click', Message.DiscardedChanges())
+					.children(TrashIcon(h), intl.formatMessage(messages.discard)),
+				Button(h, { type: 'colored', color: 'green', disabled: busy !== undefined })
+					.attr('title', busy)
+					.on('click', Message.SavedBeforeLeaving())
+					.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
+			),
 		},
 	})
 
@@ -1690,44 +2253,98 @@ const SelectionBar = (
 		],
 	})
 
-/** The files extracting a zip would replace, for the user to agree to before it does. */
-const Conflicts = (h: H, intl: VIntl, where: Where, files: ReadonlyArray<string> | null) =>
-	NewModal(h, {
+/** The files extracting a zip or uploading would replace, for the user to agree to before it does. */
+const Conflicts = (
+	h: H,
+	intl: VIntl,
+	where: Where,
+	files: ReadonlyArray<string> | null,
+	{ checking, uploading }: { readonly checking: boolean; readonly uploading: boolean },
+) => {
+	const t = intl.formatMessage
+	const count = files?.length ?? 0
+	return NewModal(h, {
 		key: 'conflicts',
 		props: {
-			open: files !== null,
-			header: intl.formatMessage(messages.conflictHeader),
-			maxWidth: '500px',
-			width: '500px',
+			open: files !== null || checking,
+			header: t(uploading ? messages.uploadConflictHeader : messages.conflictHeader),
+			noPadding: true,
+			hasActions: true,
 		},
 		onEmit: { Hide: () => Message.ClosedDialog(), AfterHide: () => undefined },
 		slots: {
-			body: h.div.class('flex flex-col gap-4').children(
-				Admonition(h, {
-					type: 'warning',
-					header: intl.formatMessage(messages.conflictWarningHeader),
-					body: intl.formatMessage(
-						where._tag === 'Core' ? messages.conflictWarningServer : messages.conflictWarning,
-						{ count: files?.length ?? 0 },
-					),
-				}),
-				h.ul
-					.class('m-0 flex max-h-64 flex-col gap-1 overflow-y-auto p-0')
-					.children(
-						(files ?? []).map((file) =>
-							h.li.key(file).class('list-none truncate text-sm text-contrast').children(file),
+			body: checking
+				? h.div
+						.class('flex w-[500px] max-w-full items-center gap-2 p-4 text-secondary')
+						.children(SpinnerIcon(h).attr('aria-hidden', 'true'), t(messages.checkingConflicts))
+				: h.div.class('max-w-[500px]').children(
+						h.div.class('flex flex-col gap-4 p-4').children(
+							Admonition(h, {
+								type: 'warning',
+								header: t(messages.conflictWarningHeader),
+								body: uploading
+									? t(messages.uploadConflictWarning, { count })
+									: count > 100
+										? t(messages.conflictWarningMany)
+										: t(
+												where._tag === 'Core'
+													? messages.conflictWarningServer
+													: messages.conflictWarning,
+												{ count },
+											),
+							}).class('shadow-none'),
+							count > 0 &&
+								h.div
+									.class('flex items-center gap-1')
+									.children(
+										MinusIcon(h).attr('aria-hidden', 'true'),
+										t(messages.overwrittenCount, { count }),
+									),
 						),
+						count > 0 &&
+							h.ul
+								.class(
+									'm-0 flex max-h-[272px] flex-col overflow-y-auto border-0 border-y border-solid border-surface-5 bg-surface-2 p-4',
+								)
+								.children(
+									(files ?? []).map((file, index) =>
+										h.li
+											.key(file)
+											.class(
+												'grid h-10 min-h-10 list-none grid-cols-[auto_minmax(0,1fr)] items-center gap-2',
+											)
+											.children(
+												h.div
+													.class('flex flex-col items-center justify-between')
+													.attr('aria-hidden', 'true')
+													.children(
+														h.div.class('h-2 w-px'),
+														MinusIcon(h).class('text-red'),
+														h.div.class(
+															'relative top-1 h-2 w-px',
+															index === count - 1 ? 'bg-transparent' : 'bg-surface-5',
+														),
+													),
+												h.span
+													.class(
+														'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium text-contrast',
+													)
+													.attr('title', file)
+													.children(t(messages.overwriteFile, { path: file })),
+											),
+									),
+								),
 					),
-				h.div
-					.class('flex justify-end gap-2')
-					.children(
-						Button(h, { type: 'outlined' })
-							.on('click', Message.ClosedDialog())
-							.children(intl.formatMessage(commonMessages.cancelButton)),
-						Button(h, { type: 'colored', color: 'brand' })
-							.on('click', Message.ConfirmedOverwrite())
-							.children(intl.formatMessage(messages.overwrite)),
-					),
-			),
+			actions: h.div
+				.class('flex justify-end gap-2 pt-4')
+				.children(
+					Button(h, { type: 'outlined' })
+						.on('click', Message.ClosedDialog())
+						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
+					Button(h, { type: 'colored', color: 'brand', disabled: checking })
+						.on('click', Message.ConfirmedOverwrite())
+						.children(CheckIcon(h).attr('aria-hidden', 'true'), t(messages.overwrite)),
+				),
 		},
 	})
+}

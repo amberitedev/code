@@ -10,32 +10,38 @@ import { ProfileTabNoDeps, SaveProfile } from './ProfileTab.ts'
 const me = {
 	id: 'me',
 	username: 'steve',
+	displayName: null,
 	avatarUrl: null,
 	bio: null,
 	created: '2026-01-01T00:00:00Z',
 	role: 'developer',
-	email: null,
-	emailVerified: null,
-	hasPassword: null,
-	hasTotp: null,
 	allowFriendRequests: null,
 } as const
 
+const account = {
+	_tag: 'Known',
+	user: me,
+	minecraftAccounts: [],
+	preferences: {},
+	cores: [],
+	shares: [],
+} as const
+
 const scene = Effect.map(HtmlScene.make(ProfileTabNoDeps, { userId: 'me' }), (scene) =>
-	scene.shared(I18n, englishIntl).loaded('users', [me]).expectMount(FocusInputOnClick({})),
+	scene.shared(I18n, englishIntl).loaded('account', account).expectMount(FocusInputOnClick({})),
 )
 
-it.effect('saves a valid username as it is typed', () =>
+it.effect('saves a display name as it is typed', () =>
 	Effect.map(scene, (scene) =>
 		scene
-			.type(HtmlLocator.role('textbox', { name: 'Username' }), 'alex')
-			.expectExact(SaveProfile.make({ userId: 'me', username: 'alex', bio: null }))
-			.resolve(SaveProfile, { _tag: 'Saved', username: 'alex', bio: null }),
+			.type(HtmlLocator.role('textbox', { name: 'Display name' }), 'Alex the Builder')
+			.expectExact(SaveProfile.make({ userId: 'me', displayName: 'Alex the Builder', bio: null }))
+			.resolve(SaveProfile, { _tag: 'Saved', displayName: 'Alex the Builder', bio: null }),
 	),
 )
 
-it.effect('keeps a username Modrinth would refuse as a draft', () =>
+it.effect('keeps a display name the backend would refuse as a draft', () =>
 	Effect.map(scene, (scene) =>
-		scene.type(HtmlLocator.role('textbox', { name: 'Username' }), 'no spaces').expectNone(),
+		scene.type(HtmlLocator.role('textbox', { name: 'Display name' }), 'a'.repeat(33)).expectNone(),
 	),
 )

@@ -2,13 +2,11 @@ import { Where } from '@amberite/client-runtime/instances'
 import { GetProjectVersions } from '@amberite/client-runtime/queries/modrinth'
 import { ReleaseChannel } from '@amberite/contracts/engine'
 import type { Version } from '@amberite/contracts/modrinth'
-import { renderHighlightedString } from '@amberite/shared/highlight'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { VersionChannelIndicator } from '@amberite/ui/components/base/VersionChannelIndicator'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
-import { ProjectPageDescription } from '@amberite/ui/components/project/ProjectPageDescription'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -22,7 +20,6 @@ import CircleAlertIcon from '@modrinth/assets/icons/circle-alert.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
-import FileTextIcon from '@modrinth/assets/icons/file-text.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -34,6 +31,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
+import { VersionDetails } from '../content/components/VersionDetails.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
 
 const messages = defineMessages({
@@ -41,7 +39,10 @@ const messages = defineMessages({
 		id: 'instances.updater-modal.incompatibility-warning-header',
 		defaultMessage: 'Choose version',
 	},
-	search: { id: 'instances.updater-modal.search-placeholder', defaultMessage: 'Search version...' },
+	search: {
+		id: 'project.versions.search-placeholder',
+		defaultMessage: 'Search {count, number} versions...',
+	},
 	none: { id: 'instances.updater-modal.no-versions', defaultMessage: 'No versions found' },
 	loading: {
 		id: 'instances.updater-modal.loading-versions',
@@ -58,10 +59,6 @@ const messages = defineMessages({
 	incompatible: {
 		id: 'instances.updater-modal.badge.incompatible',
 		defaultMessage: 'Incompatible',
-	},
-	noChangelog: {
-		id: 'instances.updater-modal.no-changelog',
-		defaultMessage: 'No changelog provided for this version.',
 	},
 	selectVersion: {
 		id: 'instances.updater-modal.select-version',
@@ -193,13 +190,6 @@ const matchesFilters = (version: Version, filters: NonNullable<Choosing['filters
 	)
 }
 
-const channelClass = (channel: string) =>
-	channel === 'release'
-		? 'bg-highlight-green border-green text-green'
-		: channel === 'beta'
-			? 'bg-highlight-orange border-brand-orange text-brand-orange'
-			: 'bg-highlight-red border-brand-red text-brand-red'
-
 /**
  * Picks which version of a project goes into an instance or a server, beside each one's changelog.
  * The parent owns `open` and `choosing`, installs on `Chose` and closes it on `Closed`.
@@ -300,9 +290,7 @@ export const ChooseVersionModal = Html.component({
 					})
 					.class(
 						'flex h-10 shrink-0 cursor-pointer items-center rounded-xl border-none px-4 py-2.5 transition-colors',
-						version.id === selected?.id
-							? 'bg-brand-highlight'
-							: 'bg-transparent hover:bg-button-bg',
+						version.id === selected?.id ? 'bg-surface-5' : 'bg-transparent hover:bg-button-bg',
 					)
 					.on('click', Message.Picked({ versionId: version.id }))
 					.children(
@@ -314,7 +302,10 @@ export const ChooseVersionModal = Html.component({
 									size: 'sm',
 								}).class('shrink-0'),
 								h.span
-									.class('truncate font-semibold text-contrast')
+									.class(
+										'truncate font-semibold',
+										version.id === selected?.id ? 'text-brand' : 'text-contrast',
+									)
 									.attr('title', version.versionNumber)
 									.children(version.versionNumber),
 							),
@@ -328,83 +319,6 @@ export const ChooseVersionModal = Html.component({
 						),
 					)
 			}
-
-			const details = (version: Version) =>
-				h.div
-					.key(`details:${version.id}`)
-					.class('relative flex min-h-0 min-w-0 flex-1 flex-col')
-					.children(
-						h.div
-							.class('bg-bg p-4')
-							.children(
-								h.div
-									.class('flex flex-col gap-1.5')
-									.children(
-										h.div
-											.class('flex items-center justify-between')
-											.children(
-												h.div
-													.class('flex items-center gap-2')
-													.children(
-														h.span
-															.class('text-xl font-semibold text-contrast')
-															.children(version.versionNumber),
-														h.span
-															.class(
-																'flex shrink-0 items-center rounded-full border border-solid px-2.5 py-0.5 text-sm font-medium',
-																channelClass(version.versionType),
-															)
-															.children(
-																version.versionType.replace(/^./, (first) => first.toUpperCase()),
-															),
-													),
-												h.span
-													.class('font-medium text-primary')
-													.children(
-														new Intl.DateTimeFormat(intl.locale, { dateStyle: 'long' }).format(
-															version.datePublished.epochMilliseconds,
-														),
-													),
-											),
-										h.div
-											.class('flex items-center gap-2')
-											.children(
-												h.div
-													.class('flex items-center gap-2')
-													.children(
-														FileTextIcon(h).class('h-6 w-6 text-primary'),
-														h.span
-															.class('font-medium text-primary')
-															.children(intl.formatMessage(commonMessages.changelogLabel)),
-													),
-												h.span.class('h-1.5 w-1.5 rounded-full bg-divider'),
-												h.span
-													.class('font-medium text-primary')
-													.children(
-														[
-															version.loaders[0] && formatLoaderLabel(version.loaders[0]),
-															warned ? version.gameVersions.join(', ') : version.gameVersions[0],
-														]
-															.filter(Boolean)
-															.join(' '),
-													),
-											),
-									),
-							),
-						h.div.class('h-px bg-divider'),
-						h.div
-							.class('min-h-0 flex-1 overflow-y-auto bg-bg p-4 pb-14')
-							.children(
-								version.changelog
-									? ProjectPageDescription(h, { html: renderHighlightedString(version.changelog) })
-									: h.div
-											.class('italic text-secondary')
-											.children(intl.formatMessage(messages.noChangelog)),
-							),
-						h.div.class(
-							'pointer-events-none absolute bottom-0 left-0 right-0 h-14 bg-gradient-to-t from-bg to-transparent',
-						),
-					)
 
 			const loading = AsyncResult.isInitial(result)
 			return NewModal(h, {
@@ -447,7 +361,7 @@ export const ChooseVersionModal = Html.component({
 											value: search,
 											icon: SearchIcon,
 											wrapperClass: 'w-full',
-											placeholder: intl.formatMessage(messages.search),
+											placeholder: intl.formatMessage(messages.search, { count: versions.length }),
 											onInput: (value) => Message.Searched({ search: String(value ?? '') }),
 										}),
 									),
@@ -498,7 +412,11 @@ export const ChooseVersionModal = Html.component({
 													.children(
 														intl.formatMessage(loading ? messages.loading : messages.selectVersion),
 													)
-											: details(selected),
+											: VersionDetails(h, {
+													intl,
+													version: selected,
+													gameVersions: warned ? selected.gameVersions.join(', ') : undefined,
+												}),
 									),
 							),
 						h.div.class('flex w-full items-center gap-4 p-4').children(

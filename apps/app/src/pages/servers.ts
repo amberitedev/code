@@ -2,9 +2,9 @@ import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import LinkIcon from '@modrinth/assets/icons/link.svg?view'
+import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
-import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
@@ -15,6 +15,8 @@ import { AppRoute } from '../routes.ts'
 import { AddCore } from '../servers/components/AddCore.ts'
 import { NewServer } from '../servers/components/NewServer.ts'
 import { ServerGrid } from '../servers/components/ServerGrid.ts'
+import { RetryCores } from '../servers/retryCores.ts'
+import { AccountRequired } from '../settings/AccountRequired.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 
 const Open = Schema.Literals(['none', 'addCore', 'newServer'])
@@ -24,7 +26,6 @@ const Message = UiSchema.TaggedEnum({
 	Opened: { open: Open },
 	CreatedServer: { serverId: Schema.String },
 	ClickedRetry: {},
-	Retried: {},
 	ClickedCoreSettings: {},
 })
 
@@ -34,15 +35,6 @@ const ServersEvents = UiSchema.TaggedEnum({
 })
 
 const navigation = Router.navigable(AppRoute)
-
-/** Reads the account's Cores again. */
-class RetryCores extends Command.Service<RetryCores>()('servers/RetryCores', {
-	args: {},
-	success: Message,
-	invalidates: () => [AccountCores.entry({})],
-}) {
-	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Retried())))
-}
 
 /** `/hosting/manage`: every server on the account's Cores, and where Cores and servers are added. */
 export const ServersPage = Html.component({
@@ -62,14 +54,13 @@ export const ServersPage = Html.component({
 				$.evolve({ open: 'none' }).run(
 					navigation.ServerManageOverview.push({ params: { id: serverId } }).pipe(Command.asNoop),
 				),
-			ClickedRetry: ($) => $.run(RetryCores.make({})),
-			Retried: ($) => $.model,
+			ClickedRetry: ($) => $.run(RetryCores.make({}).pipe(Command.asNoop)),
 			ClickedCoreSettings: ($) => $.emit(ServersEvents.CoreSettings()),
 		},
 		head: () => [Head.title('Servers')],
 		view: (h, model) => {
 			const cores = AsyncResult.getOrElse(h.queries.cores, () => null) ?? []
-			const listed = cores.map(({ id, name }) => ({ id, name }))
+			const listed = cores.map(({ id, name, address }) => ({ id, name, address }))
 			const centered = 'flex min-h-[60vh] grow items-center justify-center'
 			return PageLayout(h, {
 				main: h.div.class('relative mx-auto flex h-full w-full flex-col p-6').children(
@@ -94,10 +85,12 @@ export const ServersPage = Html.component({
 						onSuccess: ({ value }) =>
 							value === null
 								? h.div.class(centered).children(
-										EmptyState(h, {
-											type: 'empty',
-											heading: 'Sign in to see your servers',
-											description: 'Your servers live on the Cores paired to your account.',
+										AccountRequired(h, {
+											key: 'signed-out',
+											props: {
+												icon: ServerStackIcon,
+												description: 'Sign in to host servers on a Core you control',
+											},
 										}),
 									)
 								: value.length === 0

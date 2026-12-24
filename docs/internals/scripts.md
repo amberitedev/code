@@ -60,7 +60,7 @@ branch, because setup never puts it on one.
 | `vp run sqlx:prepare`                        | Writes `packages/engine/.sqlx` and `apps/desktop/.sqlx` again from each crate's migrations, after a query or a migration changed. It checks in this checkout's `target`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `vp run modrinth:dev [ref] [--port 1420]`    | Runs Modrinth App's UI at a branch, tag or commit of Modrinth's (`main` by default), without Rust: [modrinth-ui-dev](modrinth-ui-dev.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `vp run check:changed [ref]`                 | CI's fast checks for the files changed since the merge base with `origin/main` (or `ref`): lint, typos, TOML, knip, typecheck and [tests](testing.md#which-tests-run) of what the changes reach, and for Rust `rustfmt`, the test rules and `cargo check`. Clippy, the Rust tests and the program builds are left to CI. Rust edits that change only comments or layout compile nothing. The steps run at once, each one's output printed whole when it finishes. A vp step that passed on exactly these files, installed packages and environment is not run again; `.data/check-passed.json` holds what passed. typos and tombi are skipped when not installed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `node scripts/dev-runner.ts build`           | Compiles the App and Core for this checkout's Rust without starting anything.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `node scripts/dev-runner.ts build`           | Gets the App and Core for this checkout's Rust without starting anything, compiling them when no finished build matches.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `node scripts/dev-runner.ts test <crate>...` | One `cargo test` of the given crates in the checkout's build folder, with the programs' packages and features, so it compiles only the tested crates' own tests. A run whose inputs and environment match one that passed is not run again. Doc tests are left to CI.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `node scripts/dev-runner.ts check`           | `cargo check` of the App, the Core and the crates named after it, their tests included, in the checkout's build folder. It builds no program and runs nothing. `check:changed` runs it when Rust changed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `node scripts/dev-runner.ts clippy`          | Clippy with warnings as errors over the crates named after it and their tests, or the whole workspace, in the checkout's build folder.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -141,7 +141,14 @@ When the key has no program here, the runner looks for one CI built before it co
 [Dev Build](../../.github/workflows/dev-programs.yml) workflow builds every Rust change on `main`,
 and the newest push of every branch, for Windows. It keeps both programs in an artifact named after
 the key, which `gh` downloads: `main`'s for 90 days, a branch's for 14. So a checkout whose Rust is
-`main`'s or its pushed branch's compiles nothing, even on a machine that never built it. A downloaded program's backtraces name functions but not lines, which keeps the download small.
+`main`'s or its pushed branch's compiles nothing, even on a machine that never built it. A
+downloaded program's backtraces name functions but not lines, which keeps the download small.
+Nothing waits for GitHub: when no finished build has the key, the checkout compiles its own.
+
+`main` also keeps its whole build output, the compiler's incremental data included, as an artifact
+each Dev Build run starts from. It is an artifact and not a cache because GitHub's 10 GB of caches
+hold the Rust checks' build, which pushed this one out. `ci-restore-mtimes.ts` gives unchanged files
+the time they had, or Cargo would compile every crate.
 Two traps:
 
 - The key only matches CI's when `AMBERITE_ENV` is unset and no `.env.local` or environment
@@ -168,14 +175,28 @@ test build is keyed by, plus the environment the tests ran in. A run with a key 
 without Cargo.
 
 Each checkout compiles into its own `target/dev`, so builds never wait on each other or replace
-each other's output, and Cargo runs in the checkout itself. They run at below-normal priority, so
-several at once stay behind what the person is doing. A new `target/dev` starts as a copy of the
-build output (`deps`, `build` and `.fingerprint`) of another checkout, with rsfx's cache (`rsfx`),
-the generated Rust the `rsfx` crate compiles in: of those that ran Cargo
-most recently, the one that leaves the fewest crates to compile. One that built both programs
-wins over one that only ran tests, which never compiled what only the programs use, such as
-tauri's build-time crates. So only what differs from it compiles. The compiler's incremental data is not copied: it is tied to the folder it compiled in,
-so the first edit of a crate in a new checkout compiles all of that crate. On a ReFS Dev Drive each
+each other's output, and Cargo runs in the checkout itself. They run at below-normal priority on
+half the cores, so several at once stay behind what the person is doing. A new `target/dev` starts
+as a copy of the build output (`deps`, `build` and `.fingerprint`) of another checkout, with rsfx's
+cache (`rsfx`), the generated Rust the `rsfx` crate compiles in. Of all checkouts it takes the one
+that leaves the fewest crates to compile, however long ago it ran Cargo, so a worktree of a long
+branch starts from that branch's build and not from a newer one near `main`. One that built both
+programs wins over one that only ran tests, which never compiled what only the programs use, such as
+tauri's build-time crates. When the closest one is running Cargo, the copy waits up to three minutes
+for it before taking the next, and longer when there is no other. So only what differs from it
+compiles.
+
+The copy brings the newest incremental data of each crate too, so the first edit of a crate compiles
+only what it changed. rustc ignores that data in another folder unless its options and output paths
+name no folder, which `rustc-wrapper.rs` sees to in local builds, never in CI. It uses an unstable
+flag, so it is tried on an empty crate first; a compiler that refuses it builds without.
+`rustc-wrapper.test.ts` fails when nothing is reused.
+
+One Rust version reuses nothing another compiled. So after `rust-toolchain.toml` changes, a build
+output from the version before is removed and starts again as a copy of one the new version compiled.
+Only the first checkout to use the new version compiles every crate.
+
+On a ReFS Dev Drive each
 copied file is a block clone, which takes no disk space until one side changes. A source that runs Cargo
 during the copy may be half written, so the runner marks each Cargo run in progress
 (`cargo-running.<pid>.*`) and drops the copy when a run started meanwhile. One runner at a time
@@ -215,9 +236,12 @@ arguments. It also makes a local ticket key in `.data/backend/ticket-key.json`, 
 `TICKET_KEY`, and serves its public half from `.data/backend/assets/core/keys.json` in place of the
 production keys. No Cloudflare account, billing, remote D1, or remote R2 is used.
 
-`node apps/backend/tests/accounts.mjs <backend-url>` runs the focused RPC and friends socket
-contract proof against the already-running backend. Its private test credentials stay in
-`.data/backend-proof/accounts.json`; rerunning after a restart verifies the same accounts persist.
+Fixture users have no real Minecraft account, so the runner also serves a stand-in for the Mojang
+endpoints that sign-in reads ([`scripts/dev/mojang.ts`](../../scripts/dev/mojang.ts)). Debug builds
+of the App ask it, and not Mojang, about a launcher account whose token starts with `dev:`. It signs
+with a key in `.data/backend/mojang-key.pem`, which the Worker trusts beside Mojang's through
+`TEST_MOJANG_KEY`. Never set that variable on the production Worker: whoever holds the key can sign in
+as anyone.
 
 ## Dev state
 

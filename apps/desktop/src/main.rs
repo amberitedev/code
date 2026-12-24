@@ -9,6 +9,8 @@ use native_dialog::{DialogBuilder, MessageLevel};
 use std::sync::Arc;
 use tauri::{Listener, Manager};
 
+rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
+
 mod accounts;
 mod cores;
 mod data_dir;
@@ -79,7 +81,7 @@ async fn start_engine(
             concat!("amberite-app@", env!("CARGO_PKG_VERSION")),
         );
         accounts::self_hosted::bind_origin(state.db(), &state.sessions).await?;
-        // Refreshes an expired session, or signs out when it cannot be.
+        // Refreshes an expired session, or signs out when the backend says it ended.
         if let Err(error) =
             accounts::mr_auth::get_credentials(&state, &presence).await
         {
@@ -90,6 +92,15 @@ async fn start_engine(
         reactions::start(&state, Arc::clone(&presence), app.clone(), paths);
         #[cfg(debug_assertions)]
         dev::sign_in(&state, &presence).await;
+        let renamed = state.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = accounts::amberite::update_names(&renamed).await
+            {
+                tracing::warn!(
+                    "Could not update Minecraft names on Amberite: {error}"
+                );
+            }
+        });
         let prewarming = state.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(error) =

@@ -8,7 +8,6 @@ repository = "https://github.com/modrinth/code/apps/app/"
 license = "GPL-3.0-only"
 
 [dependencies]
-aes-gcm = { workspace = true }
 anyhow = { workspace = true }
 async-tungstenite = { workspace = true, features = ["tokio-runtime", "tokio-rustls-webpki-roots"] }
 
@@ -27,7 +26,6 @@ encoding_rs = { workspace = true }
 engine = { workspace = true }
 futures = { workspace = true, features = ["alloc", "async-await"] }
 heck = { workspace = true }
-hkdf = { workspace = true }
 http-body-util = "0.1.3"
 hyper = { workspace = true, features = ["client", "http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
@@ -40,7 +38,7 @@ modrinth-sandbox = { workspace = true, features = ["os-sandbox"] }
 modrinth-skin-rendering = { workspace = true, features = ["serde"] }
 native-dialog = { workspace = true }
 os_info = { version = "3.15.0", default-features = false }
-p256 = { workspace = true, features = ["ecdh", "ecdsa"] }
+p256 = { workspace = true, features = ["ecdsa"] }
 parking_lot = { workspace = true }
 phf = { workspace = true }
 png = { workspace = true }
@@ -48,6 +46,7 @@ quartz_nbt = { workspace = true, features = ["serde"] }
 rand = { workspace = true }
 reqwest = { workspace = true, features = ["json", "multipart", "stream"] }
 rgb = { workspace = true }
+ring = "0.17.14"
 rsfx = { workspace = true, features = ["http", "http-api", "import", "socket", "sql-sqlite"] }
 rsfx-platform-tauri = { workspace = true }
 rustls = { workspace = true }

@@ -1,0 +1,19 @@
+.audit-log-table :is(th, td) {
+	height: 54px;
+	padding: 0 0.5rem;
+	vertical-align: middle;
+}
+
+@container (min-width: 1040px) {
+	.audit-log-table :is(th, td) {
+		padding: 0 0.75rem;
+	}
+}
+
+.audit-log-table :is(th, td):first-child {
+	padding-left: 1rem;
+}
+
+.audit-log-table :is(th, td):last-child {
+	padding-right: 1rem;
+}

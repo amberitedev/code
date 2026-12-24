@@ -71,7 +71,7 @@ const sign = Effect.fn('cores.tickets.sign')(function* <T extends Ticket>(
 	return { ticket: Redacted.value(ticket), expires: iso(exp * 1000) }
 })
 
-// A backend without a ticket key serves no share at all, so outside `IssueTicket` a missing key
+// A backend without a ticket key serves no share at all, so outside `ReachCore` a missing key
 // is a defect, not the caller's error.
 
 export const storeTicket = (coreId: string, root: string, bytes: number) =>

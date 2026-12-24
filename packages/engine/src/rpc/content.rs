@@ -9,7 +9,8 @@ use super::engine_rpcs::{
     CheckProjectInstalledError, CountLinkedModpackContent,
     CountLinkedModpackContentError, CreateContentGroup,
     CreateContentGroupError, DeleteContentGroup, DeleteContentGroupError,
-    GetLinkedModpack, GetLinkedModpackError, InstallProjectWithDependencies,
+    GetContentList, GetContentListError, GetLinkedModpack,
+    GetLinkedModpackError, InstallProjectWithDependencies,
     InstallProjectWithDependenciesError, ListDependencyContentItems,
     ListDependencyContentItemsError, ListInstallCandidates,
     ListInstallCandidatesError, ListInstalledProjectIds,
@@ -69,6 +70,7 @@ pub(super) fn register(
             list_dependency_content_items,
             get_linked_modpack,
             list_linked_modpack_content,
+            get_content_list,
             count_linked_modpack_content,
             add_project_from_version,
             install_project_with_dependencies,
@@ -351,6 +353,20 @@ impl Handlers {
         .await
         .map_err(|error| other(&error))?;
         wire(&without_host_paths(&self.engine, items))
+    }
+
+    async fn get_content_list(
+        &self,
+        GetContentList {
+            instance_id,
+            format,
+        }: GetContentList,
+        call: RpcContext,
+    ) -> Result<String, Failure<GetContentListError>> {
+        self.on_existing_instance(&call, &instance_id).await?;
+        instance::get_content_list(&self.engine, &instance_id, format)
+            .await
+            .map_err(|error| other(&error))
     }
 
     async fn count_linked_modpack_content(

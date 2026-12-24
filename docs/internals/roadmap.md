@@ -12,13 +12,16 @@ milestones: the **alpha** is the first build other people install, and it goes t
 - **Accounts.** Signing in with Minecraft is signing in to Amberite, and the first sign-in creates
   the account. More Minecraft accounts link to it in settings, and the first sign-in offers the
   ones already in the launcher. A Minecraft account belongs to one Amberite account and is never
-  merged into another. There is no password, no email and no recovery.
+  merged into another. The main one unlinks only after another becomes the main, so the last one
+  never does: deleting the Amberite account frees it. There is no password, no email and no
+  recovery.
 - **Names.** One linked account is your main, and you choose which. Your username is its
   Minecraft name. Your display name is yours to set and need not be unique. Search finds you by
   the name of any linked account.
-- **Proof.** The backend learns you own a Minecraft account through Minecraft's own join
-  handshake, so your token never leaves your computer. We sign in to Microsoft with the same
-  client id upstream uses.
+- **Proof.** The App sends the backend two things Mojang signed, the account's player certificate
+  and its profile, and a fresh message signed with that certificate's key. The backend checks them
+  with Mojang's public keys and never calls Mojang, which blocks Cloudflare. Your token never
+  leaves your computer. We sign in to Microsoft with the same client id upstream uses.
 - **Instances and servers.** You build an instance and create servers from it. A server follows
   its instance, and one instance can have many. A server made without an instance is its own
   source.
@@ -50,12 +53,6 @@ milestones: the **alpha** is the first build other people install, and it goes t
 ## To build
 
 Each group is about one chat.
-
-**Accounts**
-
-- Minecraft sign-in on the backend and in the App, replacing email and password.
-- Linking and unlinking Minecraft accounts, the main account, display name, and search.
-- A Core learns its players' Minecraft accounts, for the whitelist.
 
 **Servers and sharing**
 
@@ -114,10 +111,9 @@ Each group is about one chat.
 
 ## Order
 
-- **Now, side by side:** accounts, the two-servers fix, the Core's first release, the App's release
+- **Now, side by side:** the whitelist, the two-servers fix, the Core's first release, the App's release
   pipeline.
 - **After the Core's first release:** setting up a Core from the App.
-- **After accounts:** the whitelist.
 - **After the domain and the card:** deploying the backend, the website.
 - **Last before the alpha:** the freeze, the full pass, friends.
 - **Between the alpha and the release:** playing without port forwarding, identity, translations.

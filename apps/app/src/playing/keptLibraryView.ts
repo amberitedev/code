@@ -10,7 +10,7 @@ const KEY = 'library/view'
 const LibraryViewTag = Query.Tag(KEY)
 
 const VisitView = LibraryView.mapFields(Struct.pick(['tab', 'search']))
-const LayoutView = LibraryView.mapFields(Struct.pick(['filters', 'displays']))
+const LayoutView = LibraryView.mapFields(Struct.pick(['filters', 'displays', 'jumpCount']))
 
 /** The tab and the search last as long as the App's window; the layout outlives it. */
 const stores = Effect.all({
@@ -59,8 +59,8 @@ export class SaveLibraryView extends Command.Service<SaveLibraryView>()('playing
 		Effect.map(
 			stores,
 			({ visit, layout }) =>
-				({ view: { tab, search, filters, displays } }) =>
-					Effect.all([visit.set(KEY, { tab, search }), layout.set(KEY, { filters, displays })], {
+				({ view: { tab, search, ...shown } }) =>
+					Effect.all([visit.set(KEY, { tab, search }), layout.set(KEY, shown)], {
 						discard: true,
 					}).pipe(
 						Effect.tapError((cause) => Effect.logError('Could not keep the library layout', cause)),

@@ -1,0 +1,22 @@
+.download-manager-popper {
+	border-radius: 1rem;
+	box-shadow:
+		0 2px 4px rgba(0, 0, 0, 0.04),
+		0 5px 8px rgba(0, 0, 0, 0.04),
+		0 10px 18px rgba(0, 0, 0, 0.03),
+		0 24px 48px rgba(0, 0, 0, 0.03);
+}
+
+/* The bar keeps its label for a screen reader only: the row already shows the same text. */
+.download-manager-progress [role='progressbar'] > :first-child {
+	display: none;
+}
+
+.download-manager-progress [role='progressbar'] > :last-child {
+	background: var(--surface-2);
+}
+
+.download-manager-progress .progress-bar {
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
+}

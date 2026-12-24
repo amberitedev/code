@@ -7,9 +7,10 @@ export type { PageHeaderProps } from './types.ts'
 
 /**
  * Top header layout for project, user, instance and server pages.
- * `summarySlot` overrides the `summary` string when custom markup is needed.
+ * `titleSlot` and `summarySlot` override the `title` and `summary` strings when custom markup is
+ * needed.
  */
-export const PageHeader = <M, R = never>(
+export const PageHeader = <M, R = never, ActionsR = never>(
 	h: Html.H<M>,
 	{
 		title,
@@ -23,16 +24,18 @@ export const PageHeader = <M, R = never>(
 		bottomPadding = true,
 		disableLineClamp = false,
 		leading,
+		titleSlot,
 		badges,
 		summarySlot,
 		metadata,
 		actions,
 	}: PageHeaderProps & {
 		readonly leading?: View.Children<M, R> | undefined
+		readonly titleSlot?: View.Children<M, R> | undefined
 		readonly badges?: View.Children<M, R> | undefined
 		readonly summarySlot?: View.Children<M, R> | undefined
 		readonly metadata?: View.Children<M, R> | undefined
-		readonly actions?: View.Children<M, R> | undefined
+		readonly actions?: View.Children<M, ActionsR> | undefined
 	},
 ) => {
 	const hasSummary = Boolean(summary) || summarySlot !== undefined
@@ -61,7 +64,7 @@ export const PageHeader = <M, R = never>(
 												truncateTitle && 'truncate',
 												titleClass,
 											)
-											.children(title),
+											.children(titleSlot !== undefined ? titleSlot : title),
 										badges,
 									),
 								hasSummary &&

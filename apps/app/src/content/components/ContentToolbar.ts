@@ -15,6 +15,7 @@ import {
 } from '@amberite/ui/utils/common-messages'
 import { formatCategory } from '@amberite/ui/utils/tag-messages'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
@@ -25,6 +26,7 @@ import type { layOut } from '../content-view.ts'
 import { type FilterKey, QUICK_FILTERS } from '../content.ts'
 import { ContentMessage } from '../message.ts'
 import {
+	enabledForLabels,
 	environmentLabels,
 	filterLabels,
 	groupByLabels,
@@ -41,6 +43,8 @@ const optionLabel = ({ formatMessage }: VIntl, key: FilterKey, value: string) =>
 	if (key === 'category') return formatCategory(formatMessage, value)
 	if (key === 'environment' && labelled(environmentLabels, value))
 		return formatMessage(environmentLabels[value])
+	if (key === 'enabled_for' && labelled(enabledForLabels, value))
+		return formatMessage(enabledForLabels[value])
 	if (key === 'state' && labelled(stateLabels, value)) return formatMessage(stateLabels[value])
 	return formatMessage(filterLabels[key])
 }
@@ -55,7 +59,7 @@ export const ContentToolbar = (
 		intl,
 		list,
 		browseHref,
-		locked,
+		lock,
 		addMenuOpen,
 		updates,
 		refreshing,
@@ -64,7 +68,8 @@ export const ContentToolbar = (
 		readonly intl: VIntl
 		readonly list: ReturnType<typeof layOut>
 		readonly browseHref: string
-		readonly locked: boolean
+		/** Why nothing can be changed now. */
+		readonly lock: string | undefined
 		readonly addMenuOpen: boolean
 		/** Every update there is, whichever tab it is on. */
 		readonly updates: ReadonlyArray<UpdateItem>
@@ -73,6 +78,7 @@ export const ContentToolbar = (
 	},
 ) => {
 	const t = intl.formatMessage
+	const locked = lock !== undefined
 	const newGroup = t(groupingMessages.newGroup)
 	const refresh = t(refreshing ? messages.refreshing : commonMessages.refreshButton)
 	const add = { type: 'colored', color: 'brand', size: 'lg', disabled: locked } as const
@@ -96,15 +102,15 @@ export const ContentToolbar = (
 						disabled: locked,
 					})
 						.key('update-all')
+						.attr('title', lock)
 						.on('click', ContentMessage.ClickedUpdateAll({ items: updates }))
 						.children(DownloadIcon(h).attr('aria-hidden', 'true'), t(messages.updateAll)),
 				SplitButton(h, {
 					key: 'add',
 					...add,
-					primary: ButtonLink(h, { ...add, href: browseHref }).children(
-						PlusIcon(h).attr('aria-hidden', 'true'),
-						t(messages.addContent),
-					),
+					primary: ButtonLink(h, { ...add, href: browseHref })
+						.attr('title', lock)
+						.children(PlusIcon(h).attr('aria-hidden', 'true'), t(messages.addContent)),
 					menuLabel: t(messages.moreAddOptions),
 					open: addMenuOpen,
 					onOpenChange: (open) => ContentMessage.ToggledAddMenu({ open }),
@@ -175,6 +181,7 @@ export const ContentToolbar = (
 						size: 'lg',
 						disabled: refreshing || locked,
 					})
+						.attr('title', lock)
 						.on('click', ContentMessage.ClickedRefresh())
 						.children(RefreshCwIcon(h)),
 				}),
@@ -190,7 +197,7 @@ export const ContentToolbar = (
 						direct: DIRECT.includes(key),
 						searchable: key === 'category',
 						options:
-							key === 'environment'
+							key === 'environment' || key === 'enabled_for'
 								? options
 								: options.sort((a, b) =>
 										a.label.localeCompare(b.label, undefined, { numeric: true }),
@@ -201,6 +208,7 @@ export const ContentToolbar = (
 					key,
 					value,
 					label: t(key === 'updates' ? messages.updates : stateLabels.disabled),
+					icon: key === 'updates' ? DownloadIcon : HistoryIcon,
 				})),
 			},
 		}),

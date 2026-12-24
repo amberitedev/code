@@ -1,5 +1,6 @@
+import type { MinecraftAccount } from '@amberite/contracts/accounts'
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { MinecraftUnreachable } from '@amberite/contracts/accounts'
+import { MinecraftSignIn, MinecraftUnreachable } from '@amberite/contracts/accounts'
 import { Cape, InvalidSkinTexture, Skin } from '@amberite/contracts/skins'
 import {
 	WatchClientSettings,
@@ -44,6 +45,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
 
 import { SignInToMinecraft } from '../account/components/MinecraftAccounts.ts'
+import { AccountWindows, AskedAlsoYours } from '../account/windows.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 import { Editor, EditSkinModal, Upload } from './EditSkinModal.ts'
@@ -148,6 +150,7 @@ const Message = UiSchema.TaggedEnum({
 	HidRemove: {},
 	ToggledSection: { key: Schema.String, open: Schema.Boolean },
 	ClickedSignIn: {},
+	SignedIn: { signedIn: Schema.NullOr(MinecraftSignIn) },
 	Failed: {
 		during: Schema.Literals(['equip', 'file', 'save', 'remove', 'signIn']),
 		reason: FailureReason,
@@ -394,6 +397,10 @@ const GRID =
 	'grid w-full grid-cols-3 gap-3 min-[1300px]:grid-cols-4 min-[1750px]:grid-cols-5 min-[2050px]:grid-cols-6'
 const CARD = 'relative aspect-[31/40] w-full min-w-0 box-border rounded-xl'
 
+const activeAccount = (
+	accounts: AsyncResult.AsyncResult<ReadonlyArray<MinecraftAccount>, unknown>,
+) => (AsyncResult.isSuccess(accounts) ? accounts.value.find(({ active }) => active) : undefined)
+
 /**
  * The skin selector: the skin worn now, previewed beside the account's own skins and Minecraft's
  * defaults. A click previews one, Apply wears it. Kept skins change arms and cape under Edit skin.
@@ -523,12 +530,16 @@ export const SkinsPageNoDeps = Html.component({
 			$.run(
 				SignIn.make().pipe(
 					Command.match({
-						onSuccess: () => Message.Done(),
+						onSuccess: (signedIn) => Message.SignedIn({ signedIn }),
 						onFailure: (failure) =>
 							Message.Failed({ during: 'signIn', reason: 'other', detail: failure.detail }),
 					}),
 				),
 			),
+		SignedIn: ($, { signedIn }) =>
+			signedIn?.askAboutOthers
+				? $.send(AccountWindows, AskedAlsoYours({ minecraftId: signedIn.minecraftId }))
+				: $.model,
 		Failed: ($, { during, reason, detail }) => {
 			const { intl } = $.reads
 			return $.evolve({
@@ -550,9 +561,11 @@ export const SkinsPageNoDeps = Html.component({
 	},
 	subscriptions: ({ queries }) => [
 		HtmlSubscription.onConnectivity((online) => Message.ChangedConnectivity({ online })),
-		// Applying a skin, or switching account, ends the preview once the worn skin is another.
-		Subscription.make('worn', skinKey(wornOf(queries.skins)), () =>
-			Stream.make(Message.ChangedWorn()),
+		// Applying a skin or switching account ends the preview. Two accounts can wear the same skin.
+		Subscription.make(
+			'worn',
+			`${activeAccount(queries.accounts)?.id ?? ''}:${skinKey(wornOf(queries.skins))}`,
+			() => Stream.make(Message.ChangedWorn()),
 		),
 	],
 	head: () => [Head.title('Skins')],
@@ -574,9 +587,7 @@ export const SkinsPageNoDeps = Html.component({
 		const settings = AsyncResult.isSuccess(h.queries.settings)
 			? h.queries.settings.value
 			: undefined
-		const accountName = AsyncResult.isSuccess(h.queries.accounts)
-			? h.queries.accounts.value.find(({ active }) => active)?.name
-			: undefined
+		const accountName = activeAccount(h.queries.accounts)?.name
 		const nametag = settings?.hideNametagSkinsPage === true ? undefined : accountName
 		const pending = model.previewing !== null && !sameSkin(model.previewing, worn)
 		const picture = (skin: Skin) =>
@@ -791,7 +802,8 @@ export const SkinsPageNoDeps = Html.component({
 												icon: SearchIcon,
 												autocomplete: 'off',
 												size: 'medium',
-												wrapperClass: 'w-full md:w-72',
+												appearance: 'transparent',
+												wrapperClass: 'w-full md:w-72 !border-surface-5',
 												inputClass: 'text-sm!',
 												clearable: true,
 												clearLabel: t(commonMessages.clearButton),
@@ -807,7 +819,7 @@ export const SkinsPageNoDeps = Html.component({
 										drop.dragOver &&
 											h.div
 												.class(
-													'pointer-events-none absolute -inset-3 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand bg-surface-1/80',
+													'pointer-events-none absolute -inset-3 z-10 flex items-center justify-center rounded-[20px] border-2 border-dashed border-brand bg-surface-1/80',
 												)
 												.children(
 													h.div
@@ -825,7 +837,7 @@ export const SkinsPageNoDeps = Html.component({
 								h.div.class('sticky bottom-6 z-20 col-span-full').children(
 									h.div
 										.class(
-											'mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4',
+											'card-shadow mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-[20px] border border-solid border-surface-5 bg-surface-3 p-4',
 										)
 										.children(
 											h.div

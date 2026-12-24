@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            has_created_instance,\n            has_logged_into_minecraft,\n            show_checklist\n        FROM onboarding_checklist\n        WHERE id = 0\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "has_created_instance",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "onboarding_checklist",
+            "name": "has_created_instance"
+          }
+        }
+      },
+      {
+        "name": "has_logged_into_minecraft",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "onboarding_checklist",
+            "name": "has_logged_into_minecraft"
+          }
+        }
+      },
+      {
+        "name": "show_checklist",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "onboarding_checklist",
+            "name": "show_checklist"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0f64245f250495fbe9ce0cfa700c77076647a2bbbd5f76d282768baee096e863"
+}

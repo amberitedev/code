@@ -1,23 +1,20 @@
 //! Serves `AccountRpcs`: the Amberite accounts the App keeps sessions for, and the Minecraft
 //! accounts it plays as. Both lists are `sql.reactive` reads on [`super::keys`].
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
+use engine::sharing::backend::BackendCallError;
 use futures::{Stream, StreamExt as _, stream};
 use rsfx::rpc::{Failure, RpcServerBuilder};
 use tauri::{Manager, UserAttentionType, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_opener::OpenerExt;
 use tokio::time::Instant;
 use url::Url;
 
 use crate::{
     accounts::{
+        amberite::{self, LinkError, Unlinked},
         minecraft_auth, mr_auth,
-        oauth_utils::{
-            auth_code_reply::{AuthReplySession, cancel_pending_auth},
-            auth_seal::AuthSeal,
-        },
-        state::ModrinthCredentials,
+        state::{Credentials, ModrinthCredentials},
     },
     desktop::AppSlot,
     engine_handle::EngineHandle,
@@ -30,24 +27,26 @@ rsfx::import!({
     AccountRpcs,
     Accounts,
     MinecraftAccount,
+    MinecraftSignIn,
     MinecraftSignInFailed,
     MinecraftSignInFailure,
     MinecraftUnreachable,
+    NotLinked,
     SignInCanceled,
     SignInFailed,
     SignInFailure,
-    SignInFlow,
     SignedIn,
+    TooManyMinecraftAccounts,
 } from "@amberite/contracts/accounts");
+rsfx::import!({ BackendError } from "@amberite/contracts/backend");
 
 use account_rpcs::{
-    CancelSignIn, CheckMinecraftReachable, RemoveAccount,
-    RemoveMinecraftAccount, SetActiveMinecraftAccount, SignIn, SignInError,
-    SignInToMinecraft, SignInToMinecraftError, SignOut, SwitchAccount,
-    WatchAccounts, WatchMinecraftAccounts,
+    CheckMinecraftReachable, LinkMinecraftAccounts, RemoveAccount,
+    RemoveMinecraftAccount, SetActiveMinecraftAccount, SignIn,
+    SignInToMinecraft, SignOut, SwitchAccount, WatchAccounts,
+    WatchMinecraftAccounts,
 };
 
-const LAUNCHER_AUTH_PROTOCOL: &str = "2";
 /// Where Microsoft sends the sign-in window once the person has signed in.
 const MICROSOFT_REDIRECT: &str = "https://login.live.com/oauth20_desktop.srf";
 const MICROSOFT_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -93,17 +92,55 @@ pub fn handlers(
         })
         .handle({
             let host = host.clone();
-            move |SignIn { flow, add_account }, _| {
+            move |SignIn { minecraft_id }, _| {
                 let host = host.clone();
                 async move {
                     let desktop = host.ready().await.map_err(never)?;
-                    sign_in(&desktop, &host, flow, add_account).await
+                    let account = match minecraft_id {
+                        Some(id) => Credentials::renewed(id, desktop.pool())
+                            .await
+                            .map_err(minecraft_failed)?
+                            .ok_or(AccountNotFound { id: id.to_string() })
+                            .map_err(account_rpcs::SignInError::from)?,
+                        None => microsoft_sign_in(&desktop, &host.app).await?,
+                    };
+                    let created =
+                        amberite::sign_in(&desktop, &host.presence, &account)
+                            .await
+                            .map_err(|error| match error {
+                                LinkError::Minecraft(error) => {
+                                    minecraft_failed(error)
+                                }
+                                error => sign_in_failed(&error),
+                            })?;
+                    focus_main_window(&host.app).await;
+                    Ok(minecraft_sign_in(&desktop, &account, created).await)
                 }
             }
         })
-        .handle(|_: CancelSignIn, _| {
-            cancel_pending_auth();
-            async { Ok(()) }
+        .handle({
+            let host = host.clone();
+            move |LinkMinecraftAccounts { ids }, _| {
+                let host = host.clone();
+                async move {
+                    let desktop = host.ready().await.map_err(never)?;
+                    let unlinked = amberite::link(&desktop, ids)
+                        .await
+                        .map_err(|error| match &error {
+                            LinkError::Backend(BackendCallError::Refused(
+                                BackendError::LimitReached(reached),
+                            )) => Failure::Fail(
+                                account_rpcs::LinkMinecraftAccountsError::from(
+                                    TooManyMinecraftAccounts {
+                                        limit: reached.limit as i64,
+                                    },
+                                ),
+                            ),
+                            _ => sign_in_failed(&error),
+                        })?;
+                    Ok(unlinked.into_iter().map(not_linked).collect())
+                }
+            }
         })
         .handle({
             let host = host.clone();
@@ -169,7 +206,32 @@ pub fn handlers(
                 let host = host.clone();
                 async move {
                     let desktop = host.ready().await.map_err(never)?;
-                    sign_in_to_minecraft(&desktop, &host.app).await
+                    let account =
+                        microsoft_sign_in(&desktop, &host.app).await?;
+                    // Someone who signed out may be adding this one to an account they have, and
+                    // a new account of its own would keep it from being linked.
+                    let first = ModrinthCredentials::get_all(
+                        desktop.db(),
+                        &desktop.sessions,
+                    )
+                    .await
+                    .map_err(die_as)?
+                    .is_empty();
+                    let created = first
+                        && amberite::sign_in(
+                            &desktop,
+                            &host.presence,
+                            &account,
+                        )
+                        .await
+                        // They can already play, so this half may fail alone.
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(
+                                "Could not sign in to Amberite: {error}"
+                            );
+                            false
+                        });
+                    Ok(minecraft_sign_in(&desktop, &account, created).await)
                 }
             }
         })
@@ -270,61 +332,41 @@ fn minecraft_account(
     }
 }
 
-/// The browser hands the session back to a loopback listener, or through a `modrinth://auth` deep
-/// link that `crate::desktop::opening` delivers.
-async fn sign_in(
+/// A finished sign-in with `account`, which `created` an Amberite account.
+async fn minecraft_sign_in(
     desktop: &Desktop,
-    host: &AccountsHost,
-    flow: SignInFlow,
-    add_account: bool,
-) -> Result<(), Failure<SignInError>> {
-    use SignInFailure::{BadReply, Browser, Unknown, Unreachable};
-    let seal = AuthSeal::generate();
-    let mut reply = AuthReplySession::start(seal.nonce().to_string());
-    let socket = reply.socket_addr().await.map_err(failed(Unknown))?;
-    let begin = mr_auth::authenticate_begin_flow(
-        desktop,
-        matches!(flow, SignInFlow::SignUp),
-    )
-    .await
-    .map_err(failed(Unreachable))?;
-    let url = auth_request_url(
-        &begin,
-        &socket,
-        &seal.public_key().map_err(failed(Unknown))?,
-        seal.nonce(),
-        add_account,
-    )
-    .map_err(failed(Unknown))?;
+    account: &Credentials,
+    created: bool,
+) -> MinecraftSignIn {
+    MinecraftSignIn {
+        minecraft_id: account.offline_profile.id,
+        ask_about_others: created
+            && minecraft_auth::users(desktop)
+                .await
+                .is_ok_and(|accounts| accounts.len() > 1),
+    }
+}
 
-    let app = host.app.wait().await;
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|error| failed(Browser)(error.into()))?;
-
-    let Some(sealed) = reply.wait().await.map_err(failed(Unknown))? else {
-        return Err(SignInError::from(SignInCanceled {}).into());
-    };
-    let session = seal.open(&sealed).map_err(failed(BadReply))?;
-    mr_auth::authenticate_finish_flow(desktop, &host.presence, &session)
-        .await
-        .map_err(failed(Unreachable))?;
-
+/// A finished sign-in leaves Microsoft's window, so the App's comes forward.
+async fn focus_main_window(app: &AppSlot) {
     if crate::dev::may_take_focus()
-        && let Some(window) = app.get_window("main")
+        && let Some(window) = app.wait().await.get_window("main")
     {
         window.set_focus().ok();
     }
-    Ok(())
 }
 
-async fn sign_in_to_minecraft(
+/// Opens Microsoft's sign-in window and adds the account it signs in to to the launcher.
+async fn microsoft_sign_in<E>(
     desktop: &Desktop,
     app: &AppSlot,
-) -> Result<MinecraftAccount, Failure<SignInToMinecraftError>> {
+) -> Result<Credentials, Failure<E>>
+where
+    E: From<SignInCanceled> + From<MinecraftSignInFailed>,
+{
     let flow = minecraft_auth::begin_login(desktop)
         .await
-        .map_err(sign_in_failed)?;
+        .map_err(minecraft_failed)?;
     let app = app.wait().await;
     if let Some(window) = app.get_webview_window("signin") {
         window
@@ -334,7 +376,7 @@ async fn sign_in_to_minecraft(
     let url: Url = flow
         .auth_request_uri
         .parse()
-        .map_err(|error: url::ParseError| sign_in_failed(error.into()))?;
+        .map_err(|error: url::ParseError| minecraft_failed(error.into()))?;
     let window =
         WebviewWindowBuilder::new(app, "signin", WebviewUrl::External(url))
             .title("Sign into Minecraft")
@@ -354,12 +396,11 @@ async fn sign_in_to_minecraft(
             .await;
     window.close().ok();
     let Some(code) = code else {
-        return Err(SignInToMinecraftError::from(SignInCanceled {}).into());
+        return Err(Failure::Fail(SignInCanceled {}.into()));
     };
-    let credentials = minecraft_auth::finish_login(desktop, &code, flow)
+    minecraft_auth::finish_login(desktop, &code, flow)
         .await
-        .map_err(sign_in_failed)?;
-    Ok(minecraft_account(credentials.account_summary().await))
+        .map_err(minecraft_failed)
 }
 
 /// Polls the sign-in window, which `address` reads as `None` once it is closed, until Microsoft
@@ -379,19 +420,43 @@ async fn microsoft_code(address: impl Fn() -> Option<Url>) -> Option<String> {
     None
 }
 
-fn window_failed(detail: String) -> Failure<SignInToMinecraftError> {
+fn window_failed<E: From<MinecraftSignInFailed>>(detail: String) -> Failure<E> {
     tracing::warn!("The Minecraft sign-in window failed: {detail}");
-    SignInToMinecraftError::from(MinecraftSignInFailed {
-        reason: MinecraftSignInFailure::WindowFailed,
-        detail,
-    })
-    .into()
+    Failure::Fail(
+        MinecraftSignInFailed {
+            reason: MinecraftSignInFailure::WindowFailed,
+            detail,
+        }
+        .into(),
+    )
+}
+
+fn minecraft_failed<E: From<MinecraftSignInFailed>>(
+    error: engine::Error,
+) -> Failure<E> {
+    tracing::warn!("{error:?}");
+    Failure::Fail(
+        MinecraftSignInFailed {
+            reason: minecraft_reason(&error),
+            detail: format!("{error:#}"),
+        }
+        .into(),
+    )
+}
+
+fn not_linked(unlinked: Unlinked) -> NotLinked {
+    NotLinked {
+        id: unlinked.id,
+        reason: unlinked.error.map(|error| {
+            tracing::warn!("{error:?}");
+            minecraft_reason(&error)
+        }),
+    }
 }
 
 /// A Minecraft sign-in failure, as the UI words it.
-fn sign_in_failed(error: engine::Error) -> Failure<SignInToMinecraftError> {
-    tracing::warn!("{error:?}");
-    let reason = match super::error_code(&error) {
+fn minecraft_reason(error: &engine::Error) -> MinecraftSignInFailure {
+    match super::error_code(error) {
         "minecraft_auth_token_expired" => MinecraftSignInFailure::TokenExpired,
         "minecraft_auth_clock_out_of_sync" => {
             MinecraftSignInFailure::ClockOutOfSync
@@ -427,49 +492,31 @@ fn sign_in_failed(error: engine::Error) -> Failure<SignInToMinecraftError> {
         "minecraft_auth_xsts_rejected" => MinecraftSignInFailure::XstsRejected,
         "no_minecraft_profile" => MinecraftSignInFailure::NoMinecraftProfile,
         _ => MinecraftSignInFailure::Unknown,
-    };
-    SignInToMinecraftError::from(MinecraftSignInFailed {
-        reason,
-        detail: format!("{error:#}"),
-    })
-    .into()
+    }
 }
 
-fn auth_request_url(
-    begin_url: &str,
-    socket: &SocketAddr,
-    public_key: &str,
-    nonce: &str,
-    add_account: bool,
-) -> engine::Result<String> {
-    let mut url = Url::parse(begin_url)?;
-    {
-        let mut query = url.query_pairs_mut();
-        query.append_pair("launcher", "true");
-        query.append_pair("protocol", LAUNCHER_AUTH_PROTOCOL);
-        query.append_pair("key", public_key);
-        query.append_pair("nonce", nonce);
-        query.append_pair("ipver", if socket.is_ipv4() { "4" } else { "6" });
-        query.append_pair("port", &socket.port().to_string());
-        if add_account {
-            query.append_pair("add_account", "true");
+/// The Amberite half of a sign-in failed.
+fn sign_in_failed<E: From<SignInFailed>>(error: &LinkError) -> Failure<E> {
+    tracing::warn!("Amberite sign-in failed: {error}");
+    let reason = match error {
+        LinkError::Backend(BackendCallError::Unreachable(_)) => {
+            SignInFailure::Unreachable
         }
-    }
-    Ok(url.into())
-}
-
-/// A Modrinth sign-in failure of `reason`, keeping the error for a support request.
-fn failed(
-    reason: SignInFailure,
-) -> impl FnOnce(engine::Error) -> Failure<SignInError> {
-    move |error| {
-        tracing::warn!("Modrinth sign-in failed: {error:#}");
-        SignInError::from(SignInFailed {
+        LinkError::Backend(BackendCallError::Refused(
+            BackendError::AccountLocked(_),
+        )) => SignInFailure::Locked,
+        LinkError::Backend(BackendCallError::Refused(_)) => {
+            SignInFailure::Refused
+        }
+        _ => SignInFailure::Unknown,
+    };
+    Failure::Fail(
+        SignInFailed {
             reason,
-            detail: format!("{error:#}"),
-        })
-        .into()
-    }
+            detail: error.to_string(),
+        }
+        .into(),
+    )
 }
 
 /// Reading or writing app.db failed: a bug, not an answer.
@@ -503,17 +550,5 @@ mod tests {
         .unwrap();
         let code = microsoft_code(|| Some(redirect.clone())).await;
         assert_eq!(code.as_deref(), Some("M.code"));
-    }
-
-    #[tokio::test]
-    async fn cancelling_a_sign_in_ends_the_wait_with_nothing() {
-        let seal = AuthSeal::generate();
-        let mut reply = AuthReplySession::start(seal.nonce().to_string());
-        reply.socket_addr().await.unwrap();
-        let waiting = tokio::spawn(async move { reply.wait().await });
-
-        cancel_pending_auth();
-
-        assert!(waiting.await.unwrap().unwrap().is_none());
     }
 }

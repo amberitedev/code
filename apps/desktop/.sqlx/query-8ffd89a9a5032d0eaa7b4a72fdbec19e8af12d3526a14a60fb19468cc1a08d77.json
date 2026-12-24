@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            SELECT uuid, proven_name AS \"proven_name!\"\n            FROM minecraft_users\n            WHERE proven_name IS NOT NULL\n            ",
+  "describe": {
+    "columns": [
+      {
+        "name": "uuid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "minecraft_users",
+            "name": "uuid"
+          }
+        }
+      },
+      {
+        "name": "proven_name!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "minecraft_users",
+            "name": "proven_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "8ffd89a9a5032d0eaa7b4a72fdbec19e8af12d3526a14a60fb19468cc1a08d77"
+}

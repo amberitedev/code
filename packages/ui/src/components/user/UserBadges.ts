@@ -358,9 +358,9 @@ export const UserBadges = <M>(
 	if (earned.length === 0 && downloads === undefined) return null
 	const sum =
 		downloads === undefined ? '' : new Intl.NumberFormat(intl.locale).format(downloads.threshold)
-	return h.div.class('flex flex-col', extra).children(
+	return h.div.class('flex flex-col gap-3', extra).children(
 		h.h2
-			.class('m-0 mb-2 text-lg font-semibold text-contrast')
+			.class('m-0 text-lg font-semibold leading-none text-contrast')
 			.children(intl.formatMessage(messages.title)),
 		h.div.class('grid grid-cols-[repeat(auto-fill,minmax(64px,1fr))] gap-2').children(
 			earned.map((each) => badge(h, intl, each)),

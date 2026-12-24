@@ -4,13 +4,13 @@ use crate::presence::Presence;
 use crate::state::Desktop;
 use async_tungstenite::WebSocketSender;
 use async_tungstenite::tokio::{ConnectStream, connect_async};
-use async_tungstenite::tungstenite::Message;
 use async_tungstenite::tungstenite::client::IntoClientRequest;
+use async_tungstenite::tungstenite::{self, Message};
 use bytes::Bytes;
 use chrono::Utc;
-use engine::Sessions;
-
+use engine::changes::ShareChange;
 use futures::{SinkExt, StreamExt};
+use reqwest::StatusCode;
 use reqwest::header::HeaderValue;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,6 +46,8 @@ impl FriendsSocket {
         }
     }
 
+    /// Opens the socket, unless it is open. The backend sends the whole account on it. On a
+    /// network that lets no socket through, a plain call reads the account instead.
     #[tracing::instrument(skip_all)]
     pub async fn connect(&self, state: &Desktop) -> engine::Result<()> {
         let _connection_guard = self.connection_lock.lock().await;
@@ -54,12 +56,9 @@ impl FriendsSocket {
         }
         let sessions = &state.sessions;
 
-        let credentials = ModrinthCredentials::get_and_refresh(
-            state.pool(),
-            &state.api_semaphore,
-            sessions,
-        )
-        .await?;
+        let credentials =
+            ModrinthCredentials::get_and_refresh(state.pool(), sessions)
+                .await?;
 
         // Friends live only on our backend, so without one there is no socket.
         if let Some(credentials) = credentials
@@ -112,15 +111,7 @@ impl FriendsSocket {
                     let connection_generation_handle =
                         self.connection_generation.clone();
                     let social = self.social.clone();
-                    let sessions = sessions.clone();
                     let engine = std::sync::Arc::clone(state.engine());
-                    tokio::spawn({
-                        let (social, sessions) =
-                            (social.clone(), sessions.clone());
-                        async move {
-                            refresh(&social, &sessions).await;
-                        }
-                    });
 
                     tokio::spawn(async move {
                         let mut read_stream = read;
@@ -179,29 +170,24 @@ impl FriendsSocket {
                                         FriendsServerMessage::FriendStatuses { statuses } => {
                                             social.set_online(statuses);
                                         }
-                                        // A request arrived, or one was accepted, declined or ended,
-                                        // or this account changed its own friends or blocks.
+                                        FriendsServerMessage::AccountChanged { account } => {
+                                            social.changed(account);
+                                        }
+                                        // The changed friends come beside these.
                                         FriendsServerMessage::FriendRequest { .. }
-                                        | FriendsServerMessage::FriendRequestRejected { .. }
-                                        | FriendsServerMessage::FriendsChanged {} => {
-                                            let (social, sessions) = (social.clone(), sessions.clone());
-                                            tokio::spawn(async move {
-                                                if let Err(error) = social.refresh_friends(&sessions).await {
-                                                    tracing::warn!("Could not read the friends again: {error:#}");
-                                                }
-                                            });
-                                        },
+                                        | FriendsServerMessage::FriendRequestRejected { .. } => {}
                                         FriendsServerMessage::Notified { notification } => {
                                             social.notified(notification);
                                         }
 
-                                        FriendsServerMessage::SharedInstanceChanged { shared_instance_id, .. } => {
-                                            let engine = std::sync::Arc::clone(&engine);
-                                            tokio::spawn(async move {
-                                                if let Err(error) = engine::changes::shared(&engine, &shared_instance_id).await {
-                                                    tracing::warn!("Could not tell the share's pages it changed: {error:#}");
-                                                }
-                                            });
+                                        FriendsServerMessage::SharedInstanceChanged { shared_instance_id, list, summary } => {
+                                            if let Some(summary) = &summary {
+                                                social.share_changed(&shared_instance_id, summary.clone());
+                                            }
+                                            let change = ShareChange::of(&list, summary.flatten());
+                                            if let Err(error) = engine::changes::shared(&engine, &shared_instance_id, change).await {
+                                                tracing::warn!("Could not tell the share's pages it changed: {error:#}");
+                                            }
                                         }
                                     }
                                 }
@@ -224,17 +210,34 @@ impl FriendsSocket {
                             {
                                 *write = None;
                                 social.connected(false);
+                                engine::changes::shares_untold(&engine);
                             }
                         }
                     });
                 }
                 Err(e) => {
+                    // The session ended somewhere else, such as by unlinking the Minecraft
+                    // account it signed in with.
+                    let refused = matches!(
+                        &e,
+                        tungstenite::Error::Http(answer)
+                            if answer.status() == StatusCode::UNAUTHORIZED
+                    );
+                    if refused
+                        && credentials
+                            .renew(state.pool(), sessions)
+                            .await?
+                            .is_none()
+                    {
+                        self.social.forget();
+                        return Ok(());
+                    }
                     tracing::error!(
                         "Error connecting to friends socket: {e:?}"
                     );
+                    let read = self.social.refresh(sessions).await;
                     self.social.connected(false);
-
-                    return Err(engine::Error::from(e));
+                    return read;
                 }
             }
         } else {
@@ -252,17 +255,20 @@ impl FriendsSocket {
         tokio::task::spawn(async move {
             let mut last_connection = Utc::now();
             let mut last_ping = Utc::now();
+            let mut failures = 0;
 
             loop {
                 let connected = presence.friends_socket.is_connected().await;
 
                 if !connected
                     && Utc::now().signed_duration_since(last_connection)
-                        > chrono::Duration::seconds(30)
+                        > retry_delay(failures)
                 {
                     last_connection = Utc::now();
                     last_ping = Utc::now();
                     let _ = presence.friends_socket.connect(&state).await;
+                    let open = presence.friends_socket.is_connected().await;
+                    failures = if open { 0 } else { failures + 1 };
                 } else if connected
                     && Utc::now().signed_duration_since(last_ping)
                         > chrono::Duration::seconds(10)
@@ -352,12 +358,8 @@ impl FriendsSocket {
     }
 }
 
-/// Reads the friends and the unread notifications again, as on connecting.
-async fn refresh(social: &Social, sessions: &Sessions) {
-    if let Err(error) = social.refresh_friends(sessions).await {
-        tracing::warn!("Could not read the friends: {error:#}");
-    }
-    if let Err(error) = social.refresh_notifications(sessions).await {
-        tracing::warn!("Could not read the notifications: {error:#}");
-    }
+/// The wait before opening the socket again after `failures` tries in a row: 30 seconds, doubling,
+/// at most 5 minutes, so a backend that is down hears little from each App.
+fn retry_delay(failures: u32) -> chrono::Duration {
+    chrono::Duration::seconds((30 << failures.min(4)).min(300))
 }

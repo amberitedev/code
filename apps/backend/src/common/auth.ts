@@ -20,12 +20,12 @@ import * as Layer from 'effect/Layer'
 import type { Headers } from 'effect/http'
 
 import { digest, randomId } from './crypto'
-import { Bindings, CallerIp, first, Origin, run } from './services'
+import { Bindings, CallerIp, first, Origin } from './services'
 import type { Env, UserRow } from './types'
 import { inIso, nowIso } from '../common/time'
 
 declare module '@amberite/contracts/backend' {
-	interface SignedInAccount extends Account {}
+	interface SignedInAccount extends AccountRow {}
 	interface SignedInCore extends CoreRow {}
 }
 
@@ -48,11 +48,11 @@ export const tokenOf = (headers: Headers.Headers) =>
 export const invalidCredentials = () =>
 	new InvalidCredentials({ message: 'Invalid Authentication Credentials' })
 
-const accountLocked = () =>
+export const accountLocked = () =>
 	new AccountLocked({ message: 'Your account is locked and cannot perform this action' })
 
 /** The signed-in account: its user, its session, and whether sharing is closed to it. */
-export interface Account extends UserRow {
+export interface AccountRow extends UserRow {
 	session_id: string
 	session_created: string
 	expires: string
@@ -71,7 +71,7 @@ export const accountFor = Effect.fn('common.auth.accountFor')(function* (
 ) {
 	if (!token.startsWith('mra_')) return yield* invalidCredentials()
 	const row = yield* first<
-		Account & { locked: number }
+		AccountRow & { locked: number }
 	>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* digest(token)}`
 	if (!row || (refresh ? row.refresh_expires : row.expires) <= (yield* nowIso))
 		return yield* invalidCredentials()
@@ -161,23 +161,17 @@ export const authLayer = Layer.mergeAll(
 export const accountLock = (userId: string) =>
 	first<UserLock>`SELECT locked_by AS lockedBy,reason,created FROM user_locks WHERE user_id = ${userId}`
 
-export const requireUnlocked = (userId: string) =>
-	Effect.flatMap(accountLock(userId), (lock) => (lock ? Effect.fail(accountLocked()) : Effect.void))
-
-/** A profile. The account's own fields only with `full`. */
-export function publicUser(user: UserRow, full = false): User {
+/** A profile, with the account's own settings only when `own`. */
+export function publicUser(user: UserRow, own = false): User {
 	return {
 		id: user.id,
 		username: user.username,
+		displayName: user.display_name,
 		avatarUrl: user.avatar_url,
 		bio: user.bio,
 		created: user.created,
 		role: user.role,
-		email: full ? user.email : null,
-		emailVerified: full ? Boolean(user.email_verified) : null,
-		hasPassword: full ? Boolean(user.password_hash) : null,
-		hasTotp: full ? Boolean(user.totp_secret) : null,
-		allowFriendRequests: full ? Boolean(user.allow_friend_requests) : null,
+		allowFriendRequests: own ? Boolean(user.allow_friend_requests) : null,
 	}
 }
 
@@ -217,21 +211,24 @@ const newSession = Effect.fn('common.auth.newSession')(function* (
 	return { row, token }
 })
 
-/** A new session for `userId`, described by the call's headers. */
-export const issueSession = Effect.fn('common.auth.issueSession')(function* (
+/** A new session for `userId`, signed in with `minecraftId`, and the statement that saves it. */
+export const newSessionFor = Effect.fn('common.auth.newSessionFor')(function* (
 	headers: Headers.Headers,
 	userId: string,
+	minecraftId: string | null,
 ) {
-	yield* requireUnlocked(userId)
 	const { row, token } = yield* newSession(headers, userId)
-	yield* run`INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip) VALUES (${row.id},${row.token_hash},${row.user_id},${row.created},${row.last_login},${row.expires},${row.refresh_expires},${row.user_agent},${row.ip})`
-	return { ...sessionDetails(row), session: token } satisfies AuthSession
+	const sql = yield* D1Client
+	return {
+		session: { ...sessionDetails(row), session: token } satisfies AuthSession,
+		insert: sql`INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip,minecraft_id) VALUES (${row.id},${row.token_hash},${row.user_id},${row.created},${row.last_login},${row.expires},${row.refresh_expires},${row.user_agent},${row.ip},${minecraftId})`,
+	}
 })
 
 /** A session that replaces `account`'s, keeping its refresh expiry. */
 export const rotateSession = Effect.fn('common.auth.rotateSession')(function* (
 	headers: Headers.Headers,
-	account: Account,
+	account: AccountRow,
 ) {
 	const { row, token } = yield* newSession(headers, account.id, account.refresh_expires)
 	// Replacing the old row in one statement makes rotation atomic and rejects replays.
@@ -241,20 +238,8 @@ export const rotateSession = Effect.fn('common.auth.rotateSession')(function* (
 	return { ...sessionDetails(row), session: token } satisfies AuthSession
 })
 
-// Port of labrinth's issue_auth_sessions. The website asks for `appSession` when it signs the App
-// in, so the App keeps a session of its own instead of sharing the browser's.
-export const issueAuthSessions = Effect.fn('common.auth.issueAuthSessions')(function* (
-	headers: Headers.Headers,
-	userId: string,
-	appSession: boolean | undefined,
-) {
-	const session = yield* issueSession(headers, userId)
-	if (!appSession) return session
-	return {
-		...session,
-		appSession: (yield* issueSession(headers, userId)).session,
-	} satisfies AuthSession
-})
-
+// `username` and a Minecraft account's `name` ignore case by their column. Saying so again in a query
+// makes D1 skip their index and read every account.
+/** The user with this id, or else the one whose linked Minecraft account has this name. */
 export const findUser = (id: string) =>
-	first<UserRow>`SELECT * FROM users WHERE id = ${id} OR username = ${id} COLLATE NOCASE`
+	first<UserRow>`SELECT * FROM users WHERE id = ${id} OR id = (SELECT user_id FROM minecraft_accounts WHERE name = ${id} ORDER BY named DESC LIMIT 1) ORDER BY id = ${id} DESC LIMIT 1`

@@ -86,11 +86,7 @@ pub(crate) async fn revoke(
         return Ok(());
     };
     let backend = client(api, &credentials.session)?;
-    let listed = backend.call(backend_rpcs::ListSessions).await?;
-    if let Some(session) = listed.into_iter().find(|session| session.current) {
-        let id = session.id;
-        backend.call(backend_rpcs::DeleteSession { id }).await?;
-    }
+    backend.call(backend_rpcs::LogOut).await?;
     Ok(())
 }
 
@@ -109,38 +105,60 @@ mod tests {
 
     #[tokio::test]
     async fn account_calls_go_to_the_backend_with_the_session() {
-        use backend_rpcs::{ListBlocks, ListFriends};
+        use backend_rpcs::GetAccount;
         use engine::sharing::backend::fake::FakeBackend;
-        rsfx::rpc::rpc_group!(struct Friends { ListFriends, ListBlocks });
+        rsfx::import!({ AccountState } from "@amberite/contracts/desktop");
+        rsfx::rpc::rpc_group!(struct Account { GetAccount });
 
         engine::install_crypto_provider();
         let fake = FakeBackend::default();
-        fake.succeed::<ListFriends>(serde_json::json!([]))
-            .succeed::<ListBlocks>(serde_json::json!([]));
+        fake.succeed::<GetAccount>(serde_json::json!({
+            "user": {
+                "id": "imported-user",
+                "username": "steve",
+                "displayName": null,
+                "avatarUrl": null,
+                "bio": null,
+                "created": "2026-01-01T00:00:00Z",
+                "role": "developer",
+                "allowFriendRequests": null,
+            },
+            "minecraftAccounts": [],
+            "preferences": {},
+            "friends": [],
+            "blocked": [],
+            "notifications": [],
+            "cores": [],
+            "shares": [],
+        }));
         let server = fake
-            .server::<Friends>()
-            .handle(fake.handler::<ListFriends>())
-            .handle(fake.handler::<ListBlocks>())
+            .server::<Account>()
+            .handle(fake.handler::<GetAccount>())
             .build()
             .unwrap();
-        let api = FakeBackend::serve(server).await;
+        let api = fake.serve(server).await;
         let dir = tempfile::tempdir().unwrap();
         let engine = crate::data_dir::tests::open(
             dir.path(),
-            Some(engine::AccountEndpoints::new(&api, None).unwrap()),
+            Some(engine::AccountEndpoints::new(&api).unwrap()),
         )
         .await
         .unwrap();
         set_sessions(&engine.sessions, Some(&credentials()));
 
         let social = crate::friends::state::Social::default();
-        social.refresh_friends(&engine.sessions).await.unwrap();
+        social.connecting("imported-user");
+        assert!(social.account().get().is_none(), "nothing is known yet");
+        social.refresh(&engine.sessions).await.unwrap();
 
         let friends = social.friends().get().unwrap();
         assert!(friends.user_id.is_some() && friends.friends.is_empty());
-        let mut tags = fake.tags();
-        tags.sort();
-        assert_eq!(tags, ["ListBlocks", "ListFriends"]);
+        assert!(matches!(
+            social.account().get(),
+            Some(AccountState::Known { user, .. })
+                if user.username == "steve"
+        ));
+        assert_eq!(fake.tags(), ["GetAccount"]);
         assert!(fake.calls().iter().all(|call| {
             call.authorization.as_deref() == Some("Bearer imported-session")
         }));
@@ -159,11 +177,8 @@ mod tests {
         let engine = crate::data_dir::tests::open(
             dir.path(),
             Some(
-                engine::AccountEndpoints::new(
-                    "https://accounts.example/",
-                    None,
-                )
-                .unwrap(),
+                engine::AccountEndpoints::new("https://accounts.example/")
+                    .unwrap(),
             ),
         )
         .await

@@ -28,15 +28,14 @@ use crate::state::{
 };
 
 rsfx::import!({
-    BackendError, BackendRpcs, Forbidden as BackendForbidden, ForbiddenReason, NotFound as BackendNotFound,
-    NotFoundResource
+    BackendError, BackendRpcs, Conflict, ConflictReason, Forbidden as BackendForbidden, ForbiddenReason, NotFound as BackendNotFound,
+    NotFoundResource, Unavailable, UnavailableReason
 } from "@amberite/contracts/backend");
 use backend_rpcs::{
-    CreateVersion, DeleteSharedInstance, GetInvite, GetLatestVersion,
-    GetSharedInstance, GetVersion, InviteInstanceUsers, ListInstanceUsers,
-    RemoveIcon, RemoveInstanceUsers, UpdateSharedInstance,
+    CreateVersion, DeleteSharedInstance, GetInvite, GetShare,
+    InviteInstanceUsers, RemoveInstanceUsers, UpdateShare,
 };
-rsfx::rpc::rpc_group!(struct Share { ListInstanceUsers, GetSharedInstance, GetInvite });
+rsfx::rpc::rpc_group!(struct Reads { GetShare, GetInvite });
 
 /// The instance `mine`, attached to the share `share` as `role`.
 async fn attach(engine: &Engine, role: SharedInstanceRole) {
@@ -70,8 +69,7 @@ async fn host(
 ) -> (Arc<Engine>, RpcClient<EngineRpcs>) {
     let mut config = config(dir.to_path_buf()).await;
     config.side = Side::Client;
-    config.accounts =
-        backend.map(|url| AccountEndpoints::new(url, None).unwrap());
+    config.accounts = backend.map(|url| AccountEndpoints::new(url).unwrap());
     let engine = Engine::new(config).await.unwrap();
     add_instance(&engine, "mine", "mine").await;
     if let (Some(url), true) = (backend, signed_in) {
@@ -87,18 +85,22 @@ async fn host(
     (engine, client)
 }
 
-/// A backend that refuses `ListInstanceUsers` with `error`.
-async fn refusing(error: BackendError) -> String {
-    let fake = FakeBackend::default();
-    fake.fail::<ListInstanceUsers>(error);
+/// The URL of a backend that answers reads from `fake`.
+async fn reads(fake: &FakeBackend) -> String {
     let server = fake
-        .server::<Share>()
-        .handle(fake.handler::<ListInstanceUsers>())
-        .handle(fake.handler::<GetSharedInstance>())
+        .server::<Reads>()
+        .handle(fake.handler::<GetShare>())
         .handle(fake.handler::<GetInvite>())
         .build()
         .unwrap();
-    FakeBackend::serve(server).await
+    fake.serve(server).await
+}
+
+/// A backend that refuses the share with `error`.
+async fn refusing(error: BackendError) -> String {
+    let fake = FakeBackend::default();
+    fake.fail::<GetShare>(error);
+    reads(&fake).await
 }
 
 fn users() -> WatchSharedInstanceUsers {
@@ -282,35 +284,35 @@ async fn what_the_backend_refuses_is_passed_through() {
     assert_eq!(error["error"]["reason"], "notOwner");
 }
 
+/// Everything the pages show of a share is one read of it, made again only once it changed.
 #[tokio::test]
-async fn members_are_read_again_when_the_share_changes() {
+async fn a_share_is_read_once_until_it_changes() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeBackend::default();
-    let none = serde_json::json!({ "users": [], "tokens": 0 });
-    fake.succeed::<ListInstanceUsers>(none.clone())
-        .succeed::<ListInstanceUsers>(none);
-    let server = fake
-        .server::<Share>()
-        .handle(fake.handler::<ListInstanceUsers>())
-        .handle(fake.handler::<GetSharedInstance>())
-        .handle(fake.handler::<GetInvite>())
-        .build()
-        .unwrap();
-    let url = FakeBackend::serve(server).await;
+    fake.share::<GetShare>(1, "1.20.1", "fabric")
+        .share::<GetShare>(1, "1.20.1", "fabric");
+    let url = reads(&fake).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     attach(&engine, SharedInstanceRole::Owner).await;
-    let reads = || {
-        fake.tags()
-            .into_iter()
-            .filter(|tag| *tag == "ListInstanceUsers")
-            .count()
-    };
+    crate::changes::shares(&engine);
 
     let mut users = client.stream(users());
     users.next().await.unwrap().unwrap();
+    let mut invites = client.stream(WatchSharedInstanceInvites {
+        instance_id: "mine".into(),
+    });
+    invites.next().await.unwrap().unwrap();
     crate::changes::share(&engine, "mine");
     users.next().await.unwrap().unwrap();
-    assert_eq!(reads(), 2);
+    assert_eq!(fake.tags(), ["GetShare"]);
+
+    let joined = crate::changes::ShareChange::Other;
+    crate::changes::shared(&engine, "share", joined)
+        .await
+        .unwrap();
+    users.next().await.unwrap().unwrap();
+    invites.next().await.unwrap().unwrap();
+    assert_eq!(fake.tags(), ["GetShare", "GetShare"]);
 }
 
 #[tokio::test]
@@ -331,22 +333,11 @@ async fn a_pasted_link_is_checked_before_the_backend_is_asked() {
 async fn a_link_that_leads_nowhere_is_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeBackend::default();
-    fake.fail::<GetSharedInstance>(BackendError::NotFound(BackendNotFound {
-        resource: NotFoundResource::Share,
-        message: "gone".into(),
-    }))
-    .fail::<GetInvite>(BackendError::NotFound(BackendNotFound {
+    fake.fail::<GetInvite>(BackendError::NotFound(BackendNotFound {
         resource: NotFoundResource::Invite,
         message: "gone".into(),
     }));
-    let server = fake
-        .server::<Share>()
-        .handle(fake.handler::<ListInstanceUsers>())
-        .handle(fake.handler::<GetSharedInstance>())
-        .handle(fake.handler::<GetInvite>())
-        .build()
-        .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = reads(&fake).await;
     let (_, client) = host(dir.path(), Some(&url), true).await;
 
     let error = failure(
@@ -417,7 +408,7 @@ async fn the_calls_that_only_read_the_engine_answer() {
     client.call(dismiss).await.unwrap();
 }
 
-rsfx::rpc::rpc_group!(struct Latest { GetLatestVersion });
+rsfx::rpc::rpc_group!(struct Latest { GetShare });
 
 /// The bug this guards: a publish's version reaches the backend before the engine records it as
 /// the owner's, and a preview in that gap marked the owner behind their own publish.
@@ -427,33 +418,19 @@ async fn a_preview_during_a_publish_never_finds_the_owner_behind() {
     let (asked, backend_asked) = tokio::sync::oneshot::channel::<()>();
     let asked = std::sync::Mutex::new(Some(asked));
     let fake = FakeBackend::default();
+    fake.share::<GetShare>(2, "1.20.1", "vanilla");
+    let answer = fake.handler::<GetShare>();
     let server = fake
         .server::<Latest>()
-        .handle(move |_: GetLatestVersion, _| {
+        .handle(move |get: GetShare, context| {
             if let Some(asked) = asked.lock().unwrap().take() {
                 asked.send(()).unwrap();
             }
-            std::future::ready(Ok(serde_json::from_value(serde_json::json!({
-                "manifest": {
-                    "content": {
-                        "modrinthIds": [],
-                        "modpackId": null,
-                        "removedFiles": [],
-                        "gameVersion": "1.20.1",
-                        "loader": "vanilla",
-                        "loaderVersion": "",
-                    },
-                    "versionHash": "0".repeat(64),
-                    "externalFiles": [],
-                },
-                "version": 2,
-                "ready": true,
-            }))
-            .unwrap()))
+            answer(get, context)
         })
         .build()
         .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = fake.serve(server).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     std::fs::create_dir_all(super::mine(dir.path())).unwrap();
     attach(&engine, SharedInstanceRole::Owner).await;
@@ -504,7 +481,7 @@ async fn a_preview_during_a_publish_never_finds_the_owner_behind() {
     assert_ne!(attachment.status, ContentSetSyncStatus::UpdateAvailable);
 }
 
-rsfx::rpc::rpc_group!(struct Left { GetSharedInstance, RemoveInstanceUsers });
+rsfx::rpc::rpc_group!(struct Left { GetShare, RemoveInstanceUsers });
 
 /// A share the owner stopped sharing answers `NotFound`, and one the member was removed from
 /// `Forbidden`.
@@ -516,7 +493,7 @@ async fn a_member_plays_and_leaves_a_share_that_is_gone() {
         message: "gone".into(),
     });
     let fake = FakeBackend::default();
-    fake.fail::<GetSharedInstance>(gone.clone())
+    fake.fail::<GetShare>(gone.clone())
         .fail::<RemoveInstanceUsers>(gone)
         .fail::<RemoveInstanceUsers>(BackendError::Forbidden(
             BackendForbidden {
@@ -532,11 +509,11 @@ async fn a_member_plays_and_leaves_a_share_that_is_gone() {
         ));
     let server = fake
         .server::<Left>()
-        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<GetShare>())
         .handle(fake.handler::<RemoveInstanceUsers>())
         .build()
         .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = fake.serve(server).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     attach(&engine, SharedInstanceRole::Member).await;
 
@@ -564,60 +541,33 @@ async fn shared(
         .shared_instance
 }
 
-rsfx::rpc::rpc_group!(struct Publish { GetLatestVersion, UpdateSharedInstance, CreateVersion, GetVersion });
+rsfx::rpc::rpc_group!(struct Publish { GetShare, CreateVersion });
 
-fn share_content(game_version: &str) -> serde_json::Value {
-    serde_json::json!({
-        "modrinthIds": [],
-        "modpackId": null,
-        "removedFiles": [],
-        "gameVersion": game_version,
-        "loader": "fabric",
-        "loaderVersion": "",
-    })
-}
-
-fn share_version(
-    number: i32,
-    game_version: &str,
-    ready: bool,
-) -> serde_json::Value {
-    serde_json::json!({
-        "manifest": {
-            "content": share_content(game_version),
-            "versionHash": "0".repeat(64),
-            "externalFiles": [],
-        },
-        "version": number,
-        "ready": ready,
-    })
-}
-
-rsfx::rpc::rpc_group!(struct Invite { RemoveIcon, GetLatestVersion, CreateVersion, UpdateSharedInstance, InviteInstanceUsers, ListInstanceUsers });
+rsfx::rpc::rpc_group!(struct Invite { GetShare, CreateVersion, UpdateShare, InviteInstanceUsers });
 
 /// A friend invited to it hears nothing, and nobody can install it.
 #[tokio::test]
 async fn inviting_after_a_failed_first_upload_uploads_again() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeBackend::default();
-    for _ in 0..3 {
-        fake.succeed::<GetLatestVersion>(share_version(1, "1.21.1", false));
-    }
-    fake.fail::<CreateVersion>(BackendError::Forbidden(BackendForbidden {
+    fake.share_of::<GetShare>(
+        false,
+        1,
+        super::workflows::modrinth_content(&[]),
+    )
+    .fail::<CreateVersion>(BackendError::Forbidden(BackendForbidden {
         reason: ForbiddenReason::SharingBlocked,
         message: "blocked".into(),
     }));
     let server = fake
         .server::<Invite>()
-        .handle(fake.handler::<RemoveIcon>())
-        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetShare>())
         .handle(fake.handler::<CreateVersion>())
-        .handle(fake.handler::<UpdateSharedInstance>())
+        .handle(fake.handler::<UpdateShare>())
         .handle(fake.handler::<InviteInstanceUsers>())
-        .handle(fake.handler::<ListInstanceUsers>())
         .build()
         .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = fake.serve(server).await;
     let (engine, _) = host(dir.path(), Some(&url), true).await;
     std::fs::create_dir_all(super::mine(dir.path())).unwrap();
     attach(&engine, SharedInstanceRole::Owner).await;
@@ -629,9 +579,54 @@ async fn inviting_after_a_failed_first_upload_uploads_again() {
     )
     .await;
     assert!(invited.is_err(), "the upload was refused");
-    let tags = fake.tags();
-    assert!(tags.contains(&"CreateVersion"), "{tags:?}");
-    assert!(!tags.contains(&"InviteInstanceUsers"), "{tags:?}");
+    assert_eq!(fake.tags(), ["GetShare", "CreateVersion"]);
+}
+
+#[tokio::test]
+async fn inviting_after_a_first_upload_whose_answer_was_lost_records_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.share::<GetShare>(1, "1.21.1", "fabric")
+        .fail::<CreateVersion>(BackendError::Conflict(Conflict {
+            reason: ConflictReason::NewerVersion,
+            message: "newer".into(),
+        }))
+        .share::<GetShare>(1, "1.21.1", "fabric")
+        .succeed::<UpdateShare>(serde_json::Value::Null)
+        .succeed::<InviteInstanceUsers>(serde_json::json!({
+            "failed": [],
+            "users": { "users": [], "tokens": 0, "links": [] },
+        }));
+    let server = fake
+        .server::<Invite>()
+        .handle(fake.handler::<GetShare>())
+        .handle(fake.handler::<CreateVersion>())
+        .handle(fake.handler::<UpdateShare>())
+        .handle(fake.handler::<InviteInstanceUsers>())
+        .build()
+        .unwrap();
+    let url = fake.serve(server).await;
+    let (engine, _) = host(dir.path(), Some(&url), true).await;
+    std::fs::create_dir_all(super::mine(dir.path())).unwrap();
+    attach(&engine, SharedInstanceRole::Owner).await;
+    crate::state::set_shared_instance_sync_status(
+        "mine",
+        ContentSetSyncStatus::Unknown,
+        None,
+        None,
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+
+    crate::api::instance::invite_shared_instance_users(
+        &engine,
+        "mine",
+        vec!["friend".into()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(shared(&engine).await.unwrap().applied_version, Some(1));
 }
 
 rsfx::rpc::rpc_group!(struct Delete { DeleteSharedInstance });
@@ -645,12 +640,12 @@ async fn a_share_deleted_from_the_library_leaves_no_history() {
         .handle(fake.handler::<DeleteSharedInstance>())
         .build()
         .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = fake.serve(server).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     let entry = serde_json::json!({
         "version": 1,
         "created": 0,
-        "content": share_content("1.21.1"),
+        "content": super::workflows::modrinth_content(&[]),
         "files": [],
         "diffs": [],
     });
@@ -681,44 +676,38 @@ async fn a_share_deleted_from_the_library_leaves_no_history() {
 #[tokio::test]
 async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
     let dir = tempfile::tempdir().unwrap();
-    let version = |number: i32, game_version: &str| {
-        share_version(number, game_version, true)
-    };
-    let missing = || {
-        BackendError::NotFound(BackendNotFound {
-            resource: NotFoundResource::ShareVersion,
-            message: "none".into(),
+    let behind = || {
+        BackendError::Conflict(Conflict {
+            reason: ConflictReason::NewerVersion,
+            message: "newer".into(),
         })
     };
     let fake = FakeBackend::default();
     // The first push: over version 1, and its wait for version 2 is refused.
-    fake.succeed::<GetLatestVersion>(version(1, "1.19"))
-        .succeed::<GetLatestVersion>(version(1, "1.19"))
-        .fail::<GetVersion>(missing())
+    fake.share::<GetShare>(1, "1.19", "fabric")
         .succeed::<CreateVersion>(
             serde_json::json!({ "version": 2, "ready": false }),
         )
-        .fail::<GetVersion>(BackendError::Forbidden(BackendForbidden {
+        .fail::<GetShare>(BackendError::Forbidden(BackendForbidden {
             reason: ForbiddenReason::SharingBlocked,
             message: "blocked".into(),
         }));
-    // The owner's other computer resumed version 2 with other content.
-    fake.succeed::<GetLatestVersion>(version(2, "1.19"));
-    // Or this computer's version 2 is confirmed. The second push changes nothing, so it makes no version.
-    fake.succeed::<GetLatestVersion>(version(2, "1.21.1"))
-        .succeed::<GetLatestVersion>(version(2, "1.21.1"))
-        .fail::<GetVersion>(missing());
-    // Last, version 3 comes from the owner's other computer.
-    fake.succeed::<GetLatestVersion>(version(3, "1.21.1"));
+    // The push over version 1 is refused: the owner's other computer resumed version 2 with other
+    // content.
+    fake.fail::<CreateVersion>(behind())
+        .share::<GetShare>(2, "1.19", "fabric");
+    // Or this computer's version 2 is confirmed, and nothing changed since.
+    fake.share::<GetShare>(2, "1.21.1", "fabric");
+    // Last, version 3 comes from the owner's other computer: the push over version 2 is refused.
+    fake.fail::<CreateVersion>(behind())
+        .share::<GetShare>(3, "1.21.1", "fabric");
     let server = fake
         .server::<Publish>()
-        .handle(fake.handler::<GetLatestVersion>())
-        .handle(fake.handler::<UpdateSharedInstance>())
+        .handle(fake.handler::<GetShare>())
         .handle(fake.handler::<CreateVersion>())
-        .handle(fake.handler::<GetVersion>())
         .build()
         .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = fake.serve(server).await;
     let (engine, _) = host(dir.path(), Some(&url), true).await;
     std::fs::create_dir_all(super::mine(dir.path())).unwrap();
     attach(&engine, SharedInstanceRole::Owner).await;
@@ -743,10 +732,69 @@ async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
     let resumed = publish().await;
     assert!(resumed.contains("a newer version"), "{resumed}");
 
+    // The Push dialog reads the share again.
+    engine.shares.forget("share");
+    crate::api::instance::get_shared_instance_publish_preview(&engine, "mine")
+        .await
+        .unwrap();
     let unchanged = publish().await;
     assert!(unchanged.contains("Nothing changed"), "{unchanged}");
     assert_eq!(shared(&engine).await.unwrap().applied_version, Some(2));
 
+    let changed = crate::state::EditInstance {
+        content_set_patch: Some(crate::state::AppliedContentSetPatch {
+            game_version: Some("1.21.4".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    crate::api::instance::edit(&engine, "mine", changed)
+        .await
+        .unwrap();
     let behind = publish().await;
     assert!(behind.contains("a newer version"), "{behind}");
+}
+
+/// The bug this guards: a push whose answer was lost left the owner behind the version it made.
+#[tokio::test]
+async fn a_version_whose_answer_was_lost_is_the_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.share::<GetShare>(1, "1.19", "fabric")
+        .fail::<CreateVersion>(BackendError::Unavailable(Unavailable {
+            reason: UnavailableReason::CoreOffline,
+            message: "lost".into(),
+        }))
+        // The backend made version 2 of it.
+        .fail::<CreateVersion>(BackendError::Conflict(Conflict {
+            reason: ConflictReason::NewerVersion,
+            message: "newer".into(),
+        }))
+        .share::<GetShare>(2, "1.21.1", "fabric");
+    let server = fake
+        .server::<Publish>()
+        .handle(fake.handler::<GetShare>())
+        .handle(fake.handler::<CreateVersion>())
+        .build()
+        .unwrap();
+    let url = fake.serve(server).await;
+    let (engine, _) = host(dir.path(), Some(&url), true).await;
+    std::fs::create_dir_all(super::mine(dir.path())).unwrap();
+    attach(&engine, SharedInstanceRole::Owner).await;
+    let publish = async || {
+        crate::api::instance::publish_shared_instance(
+            &engine,
+            "mine",
+            vec![],
+            vec![],
+            None,
+            &|_, _| {},
+        )
+        .await
+    };
+
+    publish().await.unwrap_err();
+    assert_eq!(shared(&engine).await.unwrap().applied_version, Some(1));
+    publish().await.unwrap();
+    assert_eq!(shared(&engine).await.unwrap().applied_version, Some(2));
 }

@@ -8,6 +8,7 @@ use super::publish::{
 };
 use super::*;
 use crate::modrinth::environment;
+use crate::sharing::shares::Age;
 
 rsfx::import!({ Environment } from "@amberite/contracts/modrinth");
 
@@ -53,7 +54,8 @@ pub async fn ensure_unpublished_shared_instance(
 
 /// What applying the latest version of share `shared_instance_id` to server `instance_id` takes,
 /// read as the Core's owner, who must read the share. `ApplyShare` reads it in its plan, and
-/// fetches the version's pool files for as long as the version's fetch ticket lasts.
+/// fetches the version's pool files for as long as the version's fetch ticket lasts. A caller told
+/// of a new version says so first ([`crate::changes::shared`]).
 #[tracing::instrument(skip(state))]
 pub async fn followed_shared_instance_version(
     state: &Engine,
@@ -63,9 +65,13 @@ pub async fn followed_shared_instance_version(
     let metadata = crate::state::get_instance(instance_id, &state.pool)
         .await?
         .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    let version =
-        super::client::get_latest_remote_version(shared_instance_id, state)
-            .await?;
+    let read = super::client::available_share(
+        shared_instance_id,
+        Age::Download,
+        state,
+    )
+    .await?;
+    let version = super::client::latest_version(&read)?.clone();
     let applied = metadata
         .shared_instance
         .filter(|attachment| attachment.id == shared_instance_id)
@@ -79,6 +85,7 @@ pub async fn followed_shared_instance_version(
     .await?;
     super::install::shared_instance_install_data(
         shared_instance_id,
+        read.share.as_ref(),
         None,
         None,
         None,

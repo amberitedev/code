@@ -26,16 +26,16 @@ import { Query } from 'effect/ui'
 import { Modrinth } from '../modrinth.ts'
 
 /** What any Modrinth call can fail with: the network, or an answer the contract cannot read. */
-const Unreachable = [
+export const Unreachable = Schema.Union([
 	Schema.instanceOf(HttpClientError.HttpClientError),
 	Schema.instanceOf(Schema.SchemaError),
-] as const
+])
 
 /** A Modrinth project by id or slug. */
 export class GetProject extends Query.Service<GetProject>()('modrinth/GetProject', {
 	args: { id: Schema.String },
 	success: Project,
-	error: Schema.Union([ProjectNotFound, ...Unreachable]),
+	error: Schema.Union([ProjectNotFound, ...Unreachable.members]),
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -52,7 +52,7 @@ export class GetProject extends Query.Service<GetProject>()('modrinth/GetProject
 export class GetProjectV3 extends Query.Service<GetProjectV3>()('modrinth/GetProjectV3', {
 	args: { id: Schema.String },
 	success: ProjectV3,
-	error: Schema.Union([ProjectNotFound, ...Unreachable]),
+	error: Schema.Union([ProjectNotFound, ...Unreachable.members]),
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -69,7 +69,7 @@ export class GetProjectV3 extends Query.Service<GetProjectV3>()('modrinth/GetPro
 export class GetDisclosures extends Query.Service<GetDisclosures>()('modrinth/GetDisclosures', {
 	args: { id: Schema.String },
 	success: Schema.Array(Disclosure),
-	error: Schema.Union(Unreachable),
+	error: Unreachable,
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -89,7 +89,7 @@ export class GetDisclosures extends Query.Service<GetDisclosures>()('modrinth/Ge
 export class GetLicenseText extends Query.Service<GetLicenseText>()('modrinth/GetLicenseText', {
 	args: { id: Schema.String },
 	success: LicenseText,
-	error: Schema.Union(Unreachable),
+	error: Unreachable,
 	staleTime: '10 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -106,7 +106,7 @@ export class GetLicenseText extends Query.Service<GetLicenseText>()('modrinth/Ge
 export class GetOrganization extends Query.Service<GetOrganization>()('modrinth/GetOrganization', {
 	args: { id: Schema.String },
 	success: Schema.NullOr(Organization),
-	error: Schema.Union(Unreachable),
+	error: Unreachable,
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -126,7 +126,7 @@ export class GetOrganization extends Query.Service<GetOrganization>()('modrinth/
 export class GetVersion extends Query.Service<GetVersion>()('modrinth/GetVersion', {
 	args: { id: Schema.String },
 	success: Version,
-	error: Schema.Union([VersionNotFound, ...Unreachable]),
+	error: Schema.Union([VersionNotFound, ...Unreachable.members]),
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -143,7 +143,7 @@ export class GetVersion extends Query.Service<GetVersion>()('modrinth/GetVersion
 export class GetVersionsV3 extends Query.Service<GetVersionsV3>()('modrinth/GetVersionsV3', {
 	args: { ids: Schema.Array(Schema.String) },
 	success: Schema.Array(VersionV3),
-	error: Schema.Union(Unreachable),
+	error: Unreachable,
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -168,7 +168,7 @@ export class GetProjectVersions extends Query.Service<GetProjectVersions>()(
 			gameVersions: Schema.optional(Schema.Array(Schema.String)),
 		},
 		success: Schema.Array(Version),
-		error: Schema.Union([ProjectNotFound, ...Unreachable]),
+		error: Schema.Union([ProjectNotFound, ...Unreachable.members]),
 		staleTime: '5 minutes',
 	},
 ) {
@@ -199,7 +199,7 @@ export class SearchProjects extends Query.Service<SearchProjects>()('modrinth/Se
 		limit: Schema.Number,
 	},
 	success: SearchResults,
-	error: Schema.Union(Unreachable),
+	error: Unreachable,
 	staleTime: '1 minute',
 }) {
 	static readonly layer = this.toLayer(
@@ -224,7 +224,7 @@ export class SearchProjects extends Query.Service<SearchProjects>()('modrinth/Se
 export class GetTeamMembers extends Query.Service<GetTeamMembers>()('modrinth/GetTeamMembers', {
 	args: { id: Schema.String },
 	success: Schema.Array(TeamMember),
-	error: Schema.Union(Unreachable),
+	error: Unreachable,
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -241,7 +241,7 @@ export class GetTeamMembers extends Query.Service<GetTeamMembers>()('modrinth/Ge
 export class GetUser extends Query.Service<GetUser>()('modrinth/GetUser', {
 	args: { id: Schema.String },
 	success: User,
-	error: Schema.Union([UserNotFound, ...Unreachable]),
+	error: Schema.Union([UserNotFound, ...Unreachable.members]),
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -258,7 +258,7 @@ export class GetUser extends Query.Service<GetUser>()('modrinth/GetUser', {
 export class GetUserProjects extends Query.Service<GetUserProjects>()('modrinth/GetUserProjects', {
 	args: { id: Schema.String },
 	success: Schema.Array(Project),
-	error: Schema.Union([UserNotFound, ...Unreachable]),
+	error: Schema.Union([UserNotFound, ...Unreachable.members]),
 	staleTime: '5 minutes',
 }) {
 	static readonly layer = this.toLayer(
@@ -277,7 +277,7 @@ export class GetUserOrganizations extends Query.Service<GetUserOrganizations>()(
 	{
 		args: { id: Schema.String },
 		success: Schema.Array(Organization),
-		error: Schema.Union([UserNotFound, ...Unreachable]),
+		error: Schema.Union([UserNotFound, ...Unreachable.members]),
 		staleTime: '5 minutes',
 	},
 ) {
@@ -297,7 +297,7 @@ export class GetUserCollections extends Query.Service<GetUserCollections>()(
 	{
 		args: { id: Schema.String },
 		success: Schema.Array(Collection),
-		error: Schema.Union([UserNotFound, ...Unreachable]),
+		error: Schema.Union([UserNotFound, ...Unreachable.members]),
 		staleTime: '5 minutes',
 	},
 ) {
@@ -321,7 +321,7 @@ export type Tags = typeof Tags.Type
 
 export class GetTags extends Query.Service<GetTags>()('modrinth/GetTags', {
 	success: Tags,
-	error: Schema.Union(Unreachable),
+	error: Unreachable,
 	staleTime: '1 hour',
 	persist: true,
 }) {

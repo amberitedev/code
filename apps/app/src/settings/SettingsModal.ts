@@ -2,7 +2,6 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import {
 	GetAppInfo,
 	WatchAccounts,
-	WatchAppDirectory,
 	WatchAppUpdate,
 	WatchClientSettings,
 	WatchSharedSettings,
@@ -12,9 +11,11 @@ import { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
 import { ProgressBar } from '@amberite/ui/components/base/ProgressBar'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, commonSettingsMessages } from '@amberite/ui/utils/common-messages'
+import CircleUserIcon from '@modrinth/assets/icons/circle-user.svg?view'
 import CodeIcon from '@modrinth/assets/icons/code.svg?view'
 import CoffeeIcon from '@modrinth/assets/icons/coffee.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
@@ -22,6 +23,7 @@ import GaugeIcon from '@modrinth/assets/icons/gauge.svg?view'
 import HeartHandshakeIcon from '@modrinth/assets/icons/heart-handshake.svg?view'
 import LanguagesIcon from '@modrinth/assets/icons/languages.svg?view'
 import LightBulbIcon from '@modrinth/assets/icons/light-bulb.svg?view'
+import MessagesSquareIcon from '@modrinth/assets/icons/messages-square.svg?view'
 import PaintbrushIcon from '@modrinth/assets/icons/paintbrush.svg?view'
 import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import Settings2Icon from '@modrinth/assets/icons/settings-2.svg?view'
@@ -32,22 +34,24 @@ import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
 import AppLogo from '@modrinth/assets/branding/logo.svg?view'
-import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { ChecklistDismissed, SetChecklistDismissed } from '../account/components/Onboarding.ts'
-import { CopyText } from '../CopyText.ts'
 import { SystemMemory } from '../java/java.ts'
 import { SandboxSettingsForm } from '../playing/components/SandboxSettingsForm.ts'
 import { CoresSettings } from '../servers/components/CoresSettings.ts'
-import { RestartApp } from '../shell/app-update.ts'
 import { PickedTheme, Theme } from '../shell/theme.ts'
+import {
+	DebugExports,
+	isExporting,
+	RequestedDebugExport,
+} from '../troubleshooting/debug-exports.ts'
+import { troubleshootingMessages } from '../troubleshooting/messages.ts'
 import {
 	AppearanceTab,
 	BehaviorTab,
@@ -57,6 +61,7 @@ import {
 	LanguageTab,
 } from './display-tabs.ts'
 import { AccountRequired } from './AccountRequired.ts'
+import { AccountTab } from './AccountTab.ts'
 import { SettingsMessage, SettingsTab } from './message.ts'
 import { ProfileTab } from './ProfileTab.ts'
 import { SharingTab } from './SharingTab.ts'
@@ -95,19 +100,22 @@ const messages = defineMessages({
 	window: { id: 'app.settings.tabs.window', defaultMessage: 'Window' },
 	launchHooks: { id: 'app.settings.tabs.launch-hooks', defaultMessage: 'Launch hooks' },
 	resources: { id: 'app.settings.tabs.resources', defaultMessage: 'Resources' },
-	troubleshooting: { id: 'app.settings.tabs.troubleshooting', defaultMessage: 'Troubleshooting' },
-	accountRequired: {
-		id: 'settings.profile.sign-in-required.title',
-		defaultMessage: 'Modrinth account required',
-	},
 	profileSignIn: {
-		id: 'settings.profile.sign-in-required.description',
-		defaultMessage: 'Sign in with a Modrinth account to customize your public profile.',
+		id: 'settings.profile.signed-out',
+		defaultMessage: 'Sign in with your Minecraft account to have a profile friends can see.',
 	},
 	socialSignIn: {
-		id: 'settings.social.sign-in-required.description',
-		defaultMessage:
-			'You can control who can interact with you, and manage blocked users with a Modrinth Account',
+		id: 'settings.social.signed-out',
+		defaultMessage: 'Sign in to choose who can interact with you and to manage blocked people.',
+	},
+	accountTab: { id: 'app.settings.tabs.account', defaultMessage: 'Account' },
+	accountSignIn: {
+		id: 'settings.account.signed-out',
+		defaultMessage: 'Sign in with your Minecraft account to share instances and add friends.',
+	},
+	coresSignIn: {
+		id: 'app.settings.cores.sign-in-required.description',
+		defaultMessage: 'Sign in to add a Core',
 	},
 	sharingSignIn: {
 		id: 'app.settings.sharing.sign-in-required.description',
@@ -119,14 +127,6 @@ const messages = defineMessages({
 	developerModeButton: {
 		id: 'app.settings.developer-mode-button.label',
 		defaultMessage: 'Toggle developer mode',
-	},
-	pathCopied: {
-		id: 'app.settings.resource-management.app-directory.path-copied-title',
-		defaultMessage: 'Path copied',
-	},
-	pathCopiedText: {
-		id: 'app.settings.resource-management.app-directory.path-copied-text',
-		defaultMessage: 'The app directory path has been copied to your clipboard.',
 	},
 	developerModeEnabled: {
 		id: 'app.settings.developer-mode-enabled',
@@ -188,67 +188,6 @@ class OpenAppFolder extends Command.Service<OpenAppFolder>()('settings/OpenAppFo
 	)
 }
 
-/** Asks for a folder and moves the App's data there at the next start. */
-class ChangeDirectory extends Command.Service<ChangeDirectory>()('settings/ChangeDirectory', {
-	args: { reset: Schema.Boolean },
-	success: SettingsMessage,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(Effect.all([Desktop, Dialog.Dialog]), ([desktop, dialog]) =>
-			Effect.fn('ChangeDirectory')(
-				function* ({ reset }) {
-					const customDir = reset ? null : ((yield* dialog.openDirectory()) ?? null)
-					if (!reset && customDir === null) return SettingsMessage.Done()
-					const settings = yield* desktop.GetClientSettings()
-					yield* desktop.SetClientSettings({ settings: { ...settings, customDir } })
-					return SettingsMessage.Done()
-				},
-				Effect.catch((error) =>
-					Effect.succeed(failed('Could not change the app directory')(error)),
-				),
-			),
-		),
-	)
-}
-
-/** Keeps the data folder where it is, dropping the move the next start would make. */
-export class CancelMove extends Command.Service<CancelMove>()('settings/CancelMove', {
-	success: SettingsMessage,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Desktop,
-			(desktop) => () =>
-				desktop.CancelDirectoryChange().pipe(
-					Effect.as(SettingsMessage.Done()),
-					Effect.catch((error) => Effect.succeed(failed('Could not cancel the move')(error))),
-				),
-		),
-	)
-}
-
-/** Asks where to save, then zips the App's logs and database there. */
-class ExportDebugInfo extends Command.Service<ExportDebugInfo>()('settings/ExportDebugInfo', {
-	success: SettingsMessage,
-	mode: 'switch',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(Effect.all([Desktop, Dialog.Dialog]), ([desktop, dialog]) =>
-			Effect.fn('ExportDebugInfo')(
-				function* () {
-					const path = yield* dialog.save({
-						defaultPath: 'amberite-debug-info.zip',
-						filters: [{ name: 'ZIP', extensions: ['zip'] }],
-					})
-					if (path !== undefined) yield* Stream.runDrain(desktop.ExportDebugInfo({ path }))
-					return SettingsMessage.EndedExport()
-				},
-				Effect.catch((error) => Effect.succeed(failed('Could not export debug info')(error))),
-			),
-		),
-	)
-}
-
 const isSettingsTab = Schema.is(SettingsTab)
 
 const Model = Schema.Struct({
@@ -265,7 +204,6 @@ const Model = Schema.Struct({
 	}),
 	flagQuery: Schema.String,
 	languageQuery: Schema.String,
-	exporting: Schema.Boolean,
 })
 
 const SettingsModalEvents = UiSchema.TaggedEnum({
@@ -292,6 +230,7 @@ const TABS: ReadonlyArray<TabDefinition> = [
 		label: commonSettingsMessages.featureFlags,
 		category: 'display',
 	},
+	{ value: 'account', icon: CircleUserIcon, label: messages.accountTab, category: 'account' },
 	{ value: 'profile', icon: UserIcon, label: commonSettingsMessages.profile, category: 'account' },
 	{
 		value: 'social',
@@ -326,7 +265,7 @@ const TABS: ReadonlyArray<TabDefinition> = [
 	{
 		value: 'troubleshooting',
 		icon: WrenchIcon,
-		label: messages.troubleshooting,
+		label: troubleshootingMessages.tabTitle,
 		category: 'system',
 	},
 ]
@@ -351,14 +290,13 @@ export const SettingsModalNoDeps = Html.component({
 	model: Model,
 	message: SettingsMessage,
 	events: SettingsModalEvents,
-	reads: { intl: I18n, theme: Theme },
+	reads: { intl: I18n, theme: Theme, exports: DebugExports },
 	queries: {
 		client: { query: WatchClientSettings, args: () => ({}) },
 		shared: { query: WatchSharedSettings, args: () => ({}) },
 		accounts: { query: WatchAccounts, args: () => ({}) },
 		update: { query: WatchAppUpdate, args: () => ({}) },
 		info: { query: GetAppInfo, args: () => ({}) },
-		directory: { query: WatchAppDirectory, args: () => ({}) },
 		checklistDismissed: { query: ChecklistDismissed, args: () => ({}) },
 		memory: { query: SystemMemory, args: () => ({}) },
 	},
@@ -369,7 +307,6 @@ export const SettingsModalNoDeps = Html.component({
 		sliding: {},
 		flagQuery: '',
 		languageQuery: '',
-		exporting: false,
 	}),
 	update: {
 		Hid: ($) => $.emit(SettingsModalEvents.Hide()),
@@ -433,25 +370,9 @@ export const SettingsModalNoDeps = Html.component({
 		SearchedFlags: ($, { query }) => $.evolve({ flagQuery: () => query }),
 		SearchedLanguages: ($, { query }) => $.evolve({ languageQuery: () => query }),
 		ClickedOpenFolder: ($, { folder }) => $.run(OpenAppFolder.make({ folder })),
-		ClickedCopyDirectory: ($, { path }) =>
-			$.run(CopyText.make({ text: path })).send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.pathCopied),
-						text: $.reads.intl.formatMessage(messages.pathCopiedText),
-						type: 'success',
-					},
-				}),
-			),
-		ClickedChangeDirectory: ($) => $.run(ChangeDirectory.make({ reset: false })),
-		ClickedDefaultDirectory: ($) => $.run(ChangeDirectory.make({ reset: true })),
-		ClickedCancelMove: ($) => $.run(CancelMove.make()),
-		ClickedRestartToMove: ($) => $.run(RestartApp.make().pipe(Command.asNoop)),
-		ClickedExportDebugInfo: ($) => $.evolve({ exporting: () => true }).run(ExportDebugInfo.make()),
-		EndedExport: ($) => $.evolve({ exporting: () => false }),
+		ClickedExportDebugInfo: ($) => $.send(DebugExports, RequestedDebugExport({ instance: null })),
 		Failed: ($, { title, detail }) =>
-			$.evolve({ exporting: () => false }).send(
+			$.send(
 				Notifications,
 				NotificationChange.Added({ notification: { title, text: detail, type: 'error' } }),
 			),
@@ -481,11 +402,11 @@ export const SettingsModalNoDeps = Html.component({
 				developerMode,
 				sliding: model.sliding,
 			}
-			const forAccount = <C>(description: string, tab: (userId: string) => C) =>
+			const forAccount = <C>(icon: Icon, description: string, tab: (userId: string) => C) =>
 				userId === null
 					? AccountRequired(h, {
 							key: `signed-out-${selected}`,
-							props: { heading: intl.formatMessage(messages.accountRequired), description },
+							props: { icon, description },
 						})
 					: tab(userId)
 			const system: SystemContext = {
@@ -495,7 +416,6 @@ export const SettingsModalNoDeps = Html.component({
 				drafts: model.drafts,
 				sliding: model.sliding,
 				systemMemory: AsyncResult.isSuccess(h.queries.memory) ? h.queries.memory.value : undefined,
-				platform: AsyncResult.isSuccess(info) ? info.value.platform : undefined,
 			}
 			switch (selected) {
 				case 'appearance':
@@ -521,15 +441,15 @@ export const SettingsModalNoDeps = Html.component({
 				case 'launchHooks':
 					return LaunchHooksTab(h, system)
 				case 'resources':
-					return ResourcesTab(
-						h,
-						system,
-						AsyncResult.isSuccess(h.queries.directory) ? h.queries.directory.value : undefined,
-					)
+					return ResourcesTab(h, system)
 				case 'troubleshooting':
-					return TroubleshootingTab(h, system, { exporting: model.exporting })
+					return TroubleshootingTab(h, system, {
+						exporting: isExporting(h.reads.exports, null),
+					})
 				case 'cores':
-					return CoresSettings(h, { key: 'cores', props: {} })
+					return forAccount(ServerStackIcon, intl.formatMessage(messages.coresSignIn), () =>
+						CoresSettings(h, { key: 'cores', props: {} }),
+					)
 				case 'sandbox':
 					return SandboxSettingsForm(h, {
 						key: 'sandbox',
@@ -541,16 +461,20 @@ export const SettingsModalNoDeps = Html.component({
 								}),
 						},
 					})
+				case 'account':
+					return forAccount(CircleUserIcon, intl.formatMessage(messages.accountSignIn), (id) =>
+						AccountTab(h, { key: `account-${id}`, props: { userId: id } }),
+					)
 				case 'profile':
-					return forAccount(intl.formatMessage(messages.profileSignIn), (id) =>
+					return forAccount(CircleUserIcon, intl.formatMessage(messages.profileSignIn), (id) =>
 						ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),
 					)
 				case 'social':
-					return forAccount(intl.formatMessage(messages.socialSignIn), (id) =>
+					return forAccount(MessagesSquareIcon, intl.formatMessage(messages.socialSignIn), (id) =>
 						SocialTab(h, { key: `social-${id}`, props: { userId: id } }),
 					)
 				case 'sharing':
-					return forAccount(intl.formatMessage(messages.sharingSignIn), (id) =>
+					return forAccount(ShareIcon, intl.formatMessage(messages.sharingSignIn), (id) =>
 						SharingTab(h, { key: `sharing-${id}` }),
 					)
 			}
@@ -635,18 +559,12 @@ export const SettingsModal = SettingsModalNoDeps.pipe(
 			WatchAccounts.layer,
 			WatchAppUpdate.layer,
 			GetAppInfo.layer,
-			WatchAppDirectory.layer,
 			ChecklistDismissed.layer,
 			SetChecklistDismissed.layer,
 			SystemMemory.layer,
-			CopyText.layer,
 			SaveClientSettings.layer,
 			SaveSharedSettings.layer,
 			OpenAppFolder.layer,
-			ChangeDirectory.layer,
-			CancelMove.layer,
-			RestartApp.layer,
-			ExportDebugInfo.layer,
 		),
 	),
 )

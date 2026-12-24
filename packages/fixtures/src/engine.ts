@@ -160,7 +160,7 @@ async function coreProtocol(core: Core, dangerous: boolean) {
 }
 
 async function ticket(core: Core, account: Account): Promise<string> {
-	return (await rpc(account, 'IssueTicket', { id: core.id })).ticket
+	return (await rpc(account, 'ReachCore', { id: core.id, dialer: null })).ticket
 }
 
 async function coreToken(core: Core, account: Account): Promise<string> {

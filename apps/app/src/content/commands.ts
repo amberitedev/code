@@ -1,7 +1,9 @@
 import { ContentGroups } from '@amberite/client-runtime/queries/content/ContentGroups'
-import { ContentGroup } from '@amberite/contracts/engine'
+import { ContentGroup, ContentSide } from '@amberite/contracts/engine'
 import { Where } from '@amberite/client-runtime/instances'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Command, Router } from 'effect/ui'
 
@@ -9,11 +11,15 @@ import { causeMessage } from '../causeMessage.ts'
 import { applyGroupChange, GroupChange } from './content-groups.ts'
 import { engines, onEngine } from './engineCall.ts'
 import { ContentChange, ContentMessage } from './message.ts'
+import { tryEach } from './tryEach.ts'
 import { upload } from './upload.ts'
 
 const At = { where: Where, instanceId: Schema.String }
 
-/** Changes files of the list, one after another; the list's watch shows each as it lands. */
+/**
+ * Changes files of the list, one after another; the list's watch shows each as it lands. One that
+ * fails leaves the rest to go.
+ */
 export class ChangeContent extends Command.Service<ChangeContent>()('content/ChangeContent', {
 	args: { ...At, paths: Schema.Array(Schema.String), change: ContentChange },
 	success: ContentMessage,
@@ -24,40 +30,84 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 			(context) =>
 				({ where, instanceId, paths, change }) =>
 					onEngine(where, (engine) =>
-						Effect.forEach(
-							paths,
-							(projectPath) =>
-								Effect.gen(function* () {
-									const file = { instanceId, projectPath }
-									switch (change) {
-										case 'enable':
-										case 'disable':
-											return yield* engine.ToggleProject({
-												...file,
-												desiredEnabled: change === 'enable',
-											})
-										case 'remove':
-											return yield* engine.RemoveProject(file)
-										case 'update':
-											return yield* engine.UpdateProject(file)
-										case 'freeze':
-										case 'unfreeze':
-											return yield* engine.SetProjectLocked({
-												...file,
-												locked: change === 'freeze',
-											})
-									}
+						tryEach(paths, (projectPath) =>
+							Effect.gen(function* () {
+								const file = { instanceId, projectPath }
+								switch (change) {
+									case 'enable':
+									case 'disable':
+										return yield* engine.ToggleProject({
+											...file,
+											desiredEnabled: change === 'enable',
+										})
+									case 'remove':
+										return yield* engine.RemoveProject(file)
+									case 'update':
+										return yield* engine.UpdateProject(file)
+									case 'freeze':
+									case 'unfreeze':
+										return yield* engine.SetProjectLocked({
+											...file,
+											locked: change === 'freeze',
+										})
+								}
+							}),
+						),
+					).pipe(
+						Effect.map((failures) => {
+							const [first] = failures
+							if (first === undefined) return ContentMessage.FinishedChange({ paths })
+							const failed = failures.map(({ item }) => item)
+							const error = Option.getOrUndefined(Cause.findErrorOption(first.cause))
+							return error?._tag === 'FileBusy'
+								? ContentMessage.FileInUse({ paths, failed, path: error.path })
+								: ContentMessage.FailedChange({
+										paths,
+										failed,
+										reason: causeMessage(first.cause),
+									})
+						}),
+						Effect.catchCause((cause) =>
+							Effect.succeed(
+								ContentMessage.FailedChange({
+									paths,
+									failed: paths,
+									reason: causeMessage(cause),
 								}),
+							),
+						),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** Turns a server's file on or off for the server or for its players. */
+export class SetSides extends Command.Service<SetSides>()('content/SetSides', {
+	args: {
+		...At,
+		path: Schema.String,
+		sides: Schema.Array(Schema.Struct({ side: ContentSide, enabled: Schema.Boolean })),
+	},
+	success: ContentMessage,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, path, sides }) =>
+					onEngine(where, (engine) =>
+						Effect.forEach(
+							sides,
+							(change) => engine.SetSide({ instanceId, projectPath: path, ...change }),
 							{ discard: true },
 						),
 					).pipe(
-						Effect.as(ContentMessage.FinishedChange({ paths })),
-						Effect.catchTags({
-							FileBusy: ({ path }) => Effect.succeed(ContentMessage.FileInUse({ paths, path })),
+						Effect.matchCause({
+							onSuccess: () => ContentMessage.FinishedChange({ paths: [path] }),
+							onFailure: (cause) =>
+								ContentMessage.FailedSides({ path, reason: causeMessage(cause) }),
 						}),
-						Effect.catchCause((cause) =>
-							Effect.succeed(ContentMessage.FailedChange({ paths, reason: causeMessage(cause) })),
-						),
 						Effect.provideContext(context),
 					),
 		),
@@ -78,7 +128,11 @@ export class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/R
 						Effect.matchCause({
 							onSuccess: () => ContentMessage.FinishedChange({ paths: [] }),
 							onFailure: (cause) =>
-								ContentMessage.FailedChange({ paths: [], reason: causeMessage(cause) }),
+								ContentMessage.FailedChange({
+									paths: [],
+									failed: [],
+									reason: causeMessage(cause),
+								}),
 						}),
 						Effect.provideContext(context),
 					),

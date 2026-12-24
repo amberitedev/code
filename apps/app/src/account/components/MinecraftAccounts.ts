@@ -1,22 +1,22 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { WatchMinecraftAccounts } from '@amberite/client-runtime/queries/desktop'
-import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
-import { Accordion } from '@amberite/ui/components/base/Accordion'
+import { MinecraftSignIn, MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
+import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { InnerHtml } from '@amberite/ui/directives/html'
 import { I18n } from '@amberite/ui/providers/i18n'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
 import LogInIcon from '@modrinth/assets/icons/log-in.svg?view'
 import MessagesSquareIcon from '@modrinth/assets/icons/messages-square.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
-import RadioButtonCheckedIcon from '@modrinth/assets/icons/radio-button-checked.svg?view'
-import RadioButtonIcon from '@modrinth/assets/icons/radio-button.svg?view'
-import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
@@ -25,6 +25,8 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { minecraftAuthErrors } from '../minecraft-sign-in-errors.ts'
+import { AccountWindows, AskedAlsoYours } from '../windows.ts'
+import { minecraftHead } from './MinecraftHead.ts'
 
 const messages = defineMessages({
 	notSignedIn: { id: 'minecraft-account.not-signed-in', defaultMessage: 'Not signed in' },
@@ -35,28 +37,26 @@ const messages = defineMessages({
 	signInToMinecraft: { id: 'minecraft-account.sign-in', defaultMessage: 'Sign in to Minecraft' },
 })
 
-/** A head render of a Minecraft account's skin. */
-const minecraftHead = (id: string) => `https://mc-heads.net/avatar/${id}/128`
-
 const asFailure = (error: { readonly message: string }) =>
 	new MinecraftSignInFailed({ reason: 'unknown', detail: error.message })
 
 /**
  * Signs in to Minecraft in its own window and plays as the new account. Closing the window is no
- * failure. The sidebar's card, the onboarding checklist and the failure modal each offer it.
+ * failure and gives null. Someone signed out of Amberite is signed in to it too, so callers pass
+ * `askAboutOthers` on to `AccountWindows`. The sidebar's card, the onboarding checklist and the failure modal each offer it.
  */
 export class SignInToMinecraft extends Command.Service<SignInToMinecraft>()(
 	'account/SignInToMinecraft',
-	{ error: MinecraftSignInFailed, mode: 'switch' },
+	{ success: Schema.NullOr(MinecraftSignIn), error: MinecraftSignInFailed, mode: 'switch' },
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
 			(desktop) => () =>
 				desktop.SignInToMinecraft().pipe(
-					Effect.flatMap(({ id }) => desktop.SetActiveMinecraftAccount({ id })),
+					Effect.tap(({ minecraftId }) => desktop.SetActiveMinecraftAccount({ id: minecraftId })),
 					Effect.catchTags({
-						SignInCanceled: () => Effect.void,
+						SignInCanceled: () => Effect.succeed(null),
 						AccountNotFound: (error) => Effect.fail(asFailure(error)),
 						RpcClientError: (error) => Effect.fail(asFailure(error)),
 					}),
@@ -142,7 +142,7 @@ export const MinecraftSignInErrorModal = Html.component({
 					Admonition(h, {
 						type: 'warning',
 						body: "We couldn't sign you into your Microsoft account. This may be due to account restrictions or regional limitations.",
-					}),
+					}).class('shadow-none'),
 					h.div.class('flex flex-col gap-3 rounded-2xl bg-surface-2 p-4 px-5').children(
 						known === null
 							? h.div
@@ -231,17 +231,21 @@ export const MinecraftSignInErrorModal = Html.component({
 	},
 })
 
+const ITEM =
+	'flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-3 py-2 text-left text-base leading-5 font-semibold text-contrast hover:bg-surface-4 focus-visible:bg-surface-4 disabled:cursor-not-allowed disabled:opacity-50'
+
 const Message = UiSchema.TaggedEnum({
 	ClickedSignIn: {},
-	EndedSignIn: { failure: Schema.NullOr(MinecraftSignInFailed) },
+	SignedIn: { signedIn: Schema.NullOr(MinecraftSignIn) },
+	FailedSignIn: { failure: MinecraftSignInFailed },
 	ClickedSetActive: { id: Schema.String },
 	ClickedRemove: { id: Schema.String },
 	HidFailure: {},
 })
 
 /**
- * The sidebar's "Playing as" card: the account games launch with, a list to switch or remove
- * accounts, and a way to add one.
+ * The sidebar's "Playing as" card: the account games launch with, and a menu to switch, remove or
+ * add accounts.
  */
 export const MinecraftAccountsCardNoDeps = Html.component({
 	name: 'MinecraftAccountsCard',
@@ -259,12 +263,18 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 			$.evolve({ signingIn: true }).run(
 				SignInToMinecraft.make().pipe(
 					Command.match({
-						onSuccess: () => Message.EndedSignIn({ failure: null }),
-						onFailure: (failure) => Message.EndedSignIn({ failure }),
+						onSuccess: (signedIn) => Message.SignedIn({ signedIn }),
+						onFailure: (failure) => Message.FailedSignIn({ failure }),
 					}),
 				),
 			),
-		EndedSignIn: ($, { failure }) => $.evolve({ signingIn: false, failure }),
+		SignedIn: ($, { signedIn }) => {
+			const ended = $.evolve({ signingIn: false, failure: null })
+			return signedIn?.askAboutOthers
+				? ended.send(AccountWindows, AskedAlsoYours({ minecraftId: signedIn.minecraftId }))
+				: ended
+		},
+		FailedSignIn: ($, { failure }) => $.evolve({ signingIn: false, failure }),
 		ClickedSetActive: ($, { id }) => $.run(SetActiveMinecraftAccount.make({ id })),
 		ClickedRemove: ($, { id }) => $.run(RemoveMinecraftAccount.make({ id })),
 		HidFailure: ($) => $.evolve({ failure: null }),
@@ -285,7 +295,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 		if (accounts.length === 0)
 			return h.div
 				.class(
-					'mt-2 flex flex-col gap-3 rounded-xl border border-solid border-surface-5 bg-button-bg p-3',
+					'flex flex-col gap-3 rounded-xl border border-solid border-surface-5 bg-button-bg p-3',
 				)
 				.children(
 					h.span.children(intl.formatMessage(messages.notSignedIn)),
@@ -295,15 +305,15 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 					errorModal,
 				)
 		return h.div.class('contents').children(
-			Accordion(h, {
+			FloatingMenu(h, {
 				props: {
+					closeOnClick: true,
 					class:
-						'mt-2 w-full overflow-clip rounded-xl border border-solid border-surface-5 bg-button-bg',
-					buttonClass: 'button-base w-full cursor-pointer border-0 bg-transparent px-3 py-2',
-					hasTitle: true,
+						'button-base group/account flex w-full cursor-pointer items-center gap-2 rounded-xl border border-solid border-surface-5 bg-button-bg px-3 py-2 text-left',
+					panelClass: 'flex !w-(--anchor-width) flex-col p-2',
 				},
 				slots: {
-					title: h.div.class('flex w-full min-w-0 gap-2').children(
+					default: [
 						Avatar(h, {
 							key: 'active',
 							props: {
@@ -314,74 +324,81 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 										: minecraftHead(active.id),
 							},
 						}),
-						h.div
+						h.span
 							.class('flex w-full min-w-0 flex-col items-start')
 							.children(
 								h.span
-									.class('w-full truncate text-left')
+									.class('w-full truncate text-contrast')
 									.children(active?.name ?? intl.formatMessage(messages.selectAccount)),
 								h.span
-									.class('text-xs text-secondary')
+									.class('text-xs font-normal text-secondary')
 									.children(intl.formatMessage(messages.minecraftAccount)),
 							),
-					),
-					body: h.div
-						.class('border-0 border-t border-solid border-surface-5 bg-button-bg pt-1 pb-2')
-						.children(
-							accounts.map((account) =>
-								h.div
-									.key(account.id)
-									.class('flex items-center gap-1')
-									.children(
-										h.button
+						ChevronDownIcon(h)
+							.class(
+								'ml-auto size-5 shrink-0 text-secondary transition-transform duration-150 group-aria-expanded/account:rotate-180',
+							)
+							.attr('aria-hidden', 'true'),
+					],
+					popper: h.div.class('contents').children(
+						accounts.map((account) =>
+							h.div
+								.key(account.id)
+								.class('group/row relative flex items-center')
+								.children(
+									h.button
+										.attrs({
+											type: 'button',
+											'aria-pressed': account.active ? 'true' : 'false',
+										})
+										.class(ITEM, 'pr-11')
+										.pipe((row) =>
+											account.active
+												? row
+												: row.on('click', Message.ClickedSetActive({ id: account.id })),
+										)
+										.children(
+											Avatar(h, {
+												key: `head-${account.id}`,
+												props: { src: minecraftHead(account.id), size: '24px' },
+											}),
+											h.span.class('truncate').children(account.name),
+										),
+									// The check gives way to the remove button while the row is hovered or focused.
+									account.active &&
+										CheckIcon(h)
+											.class(
+												'pointer-events-none absolute right-2.5 size-5 text-brand group-focus-within/row:opacity-0 group-hover/row:opacity-0',
+											)
+											.attr('aria-hidden', 'true'),
+									Tooltip(h, {
+										key: `remove-${account.id}`,
+										text: intl.formatMessage(messages.removeAccount),
+										trigger: h.button
 											.attrs({
 												type: 'button',
-												'aria-pressed': account.active ? 'true' : 'false',
+												'aria-label': `${intl.formatMessage(messages.removeAccount)} ${account.name}`,
 											})
 											.class(
-												'button-base flex min-w-0 shrink grow cursor-pointer items-center gap-2 overflow-clip border-0 bg-transparent p-2',
+												'absolute right-1 flex size-8 cursor-pointer items-center justify-center rounded-full border-none bg-transparent p-0 text-secondary opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-button-bg hover:text-red focus-visible:text-red',
 											)
-											.on('click', Message.ClickedSetActive({ id: account.id }))
-											.children(
-												account.active
-													? RadioButtonCheckedIcon(h).class('size-5 shrink-0 text-brand')
-													: RadioButtonIcon(h).class('size-5 shrink-0 text-secondary'),
-												Avatar(h, {
-													key: `head-${account.id}`,
-													props: { src: minecraftHead(account.id), size: '24px' },
-												}),
-												h.p
-													.class(
-														'm-0 min-w-0 truncate',
-														account.active ? 'font-semibold text-contrast' : 'text-primary',
-													)
-													.children(account.name),
-											),
-										Tooltip(h, {
-											key: `remove-${account.id}`,
-											text: intl.formatMessage(messages.removeAccount),
-											trigger: h.button
-												.attrs({
-													type: 'button',
-													'aria-label': `${intl.formatMessage(messages.removeAccount)} ${account.name}`,
-												})
-												.class(
-													'mr-2 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-none bg-button-bg text-primary shadow-(--shadow-key) hover:bg-red hover:text-(--color-accent-contrast)',
-												)
-												.on('click', Message.ClickedRemove({ id: account.id }))
-												.children(TrashIcon(h).class('size-4')),
-										}),
-									),
-							),
-							h.div
-								.class('flex flex-col gap-2 px-2 pt-2')
-								.children(
-									Button(h, { disabled: model.signingIn })
-										.class('w-full !bg-button-bg !text-primary shadow-(--shadow-key)')
-										.on('click', Message.ClickedSignIn())
-										.children(PlusIcon(h), intl.formatMessage(messages.addAccount)),
+											.on('click', Message.ClickedRemove({ id: account.id }))
+											.children(XIcon(h).class('size-5')),
+									}),
 								),
 						),
+						h.div.key('divider').attr('role', 'separator').class('my-1 h-px shrink-0 bg-surface-5'),
+						h.button
+							.key('add-account')
+							.attr('type', 'button')
+							.disabled(model.signingIn)
+							.class(ITEM)
+							.on('click', Message.ClickedSignIn())
+							.children(
+								PlusIcon(h).class('size-5 shrink-0 text-primary'),
+								intl.formatMessage(messages.addAccount),
+							),
+					),
 				},
 			}),
 			errorModal,

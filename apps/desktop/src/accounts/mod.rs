@@ -1,6 +1,6 @@
+pub mod amberite;
 pub mod minecraft_auth;
 pub mod mr_auth;
-pub mod oauth_utils;
 pub mod rpc;
 pub mod self_hosted;
 pub mod state;
@@ -55,18 +55,21 @@ pub async fn saved_secrets(
     .bind(engine::self_hosted::accounts::origin(sessions))
     .fetch_all(pool)
     .await?;
-    let minecraft: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT uuid, username, access_token FROM minecraft_users",
+    let minecraft: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT uuid, username, access_token, refresh_token FROM minecraft_users",
     )
     .fetch_all(pool)
     .await?;
     Ok(engine::SavedSecrets {
         minecraft: minecraft
             .into_iter()
-            .map(|(id, name, access_token)| engine::SavedMinecraftAccount {
-                access_token,
-                name,
-                id: uuid::Uuid::parse_str(&id).unwrap_or_default(),
+            .map(|(id, name, access_token, refresh_token)| {
+                engine::SavedMinecraftAccount {
+                    access_token,
+                    refresh_token,
+                    name,
+                    id: uuid::Uuid::parse_str(&id).unwrap_or_default(),
+                }
             })
             .collect(),
         modrinth_sessions,

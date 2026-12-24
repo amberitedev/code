@@ -280,9 +280,7 @@ mod tests {
         client.discord_rpc = !client.discord_rpc;
         client.game_resolution.width = 1920;
         client.sandbox.allow_documents = true;
-        client
-            .feature_flags
-            .insert("localhost_sign_in".into(), true);
+        client.feature_flags.insert("a_flag".into(), true);
         client.auto_download_updates = Some(false);
         client.custom_dir = Some("D:/Games".into());
         write_client(&sql, &client).await.unwrap();

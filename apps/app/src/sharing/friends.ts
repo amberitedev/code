@@ -1,17 +1,23 @@
 import type { Friend, Friends } from '@amberite/contracts/desktop'
 import type { SearchUser } from '@amberite/contracts/backend'
 
+import { nameOf } from '@amberite/ui/utils/names'
+
 const newestFirst = (a: Friend, b: Friend) => b.created.localeCompare(a.created)
 
 /**
  * The sidebar's sections, in order: requests others sent, playing, online, offline, and requests
- * the user sent. With a `search`, only the friends whose name holds it.
+ * the user sent. With a `search`, only the friends with a name that holds it.
  */
 export const sections = (friends: ReadonlyArray<Friend>, search = '') => {
 	const needle = search.trim().toLowerCase()
 	const byName = friends
-		.filter((friend) => friend.username.toLowerCase().includes(needle))
-		.sort((a, b) => a.username.localeCompare(b.username))
+		.filter(
+			(friend) =>
+				friend.username.toLowerCase().includes(needle) ||
+				nameOf(friend).toLowerCase().includes(needle),
+		)
+		.sort((a, b) => nameOf(a).localeCompare(nameOf(b)))
 	const accepted = byName.filter((friend) => friend.accepted)
 	const waiting = byName.filter((friend) => !friend.accepted).sort(newestFirst)
 	return {

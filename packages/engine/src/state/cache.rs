@@ -1017,11 +1017,43 @@ impl CachedEntry {
     pub(crate) async fn purge_long_expired(
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<u64> {
+        Self::purge_expired_before(
+            &[CacheValueType::File, CacheValueType::FileHash],
+            Utc::now().timestamp() - EXPIRED_CACHE_RETENTION_SECS,
+            exec,
+        )
+        .await
+    }
+
+    /// Deletes what can be downloaded again, however fresh. What a modpack or a file itself said
+    /// never changes, so it stays.
+    pub(crate) async fn purge_downloaded(
+        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    ) -> crate::Result<u64> {
+        Self::purge_expired_before(
+            &[
+                CacheValueType::File,
+                CacheValueType::FileHash,
+                CacheValueType::LoaderManifest,
+                CacheValueType::MinecraftManifest,
+            ],
+            i64::MAX,
+            exec,
+        )
+        .await
+    }
+
+    async fn purge_expired_before(
+        cache_types: &[CacheValueType],
+        cutoff: i64,
+        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    ) -> crate::Result<u64> {
         let cache_types = serde_json::to_string(
-            &[CacheValueType::File, CacheValueType::FileHash]
-                .map(|cache_type| cache_type.as_str()),
+            &cache_types
+                .iter()
+                .map(CacheValueType::as_str)
+                .collect::<Vec<_>>(),
         )?;
-        let cutoff = Utc::now().timestamp() - EXPIRED_CACHE_RETENTION_SECS;
 
         let result = sqlx::query!(
             "

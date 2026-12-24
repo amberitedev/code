@@ -1,6 +1,5 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
-import type { ShareStorage } from '@amberite/contracts/backend'
 import { SharedHistorySettings } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
@@ -22,6 +21,7 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../routes.ts'
+import { countedShares } from '../sharing/storage.ts'
 
 const messages = defineMessages({
 	loadError: {
@@ -56,20 +56,6 @@ const messages = defineMessages({
 
 /** The slider's top, which keeps every version. The engine stores that as null. */
 const MAX_KEPT = 50
-const SHARE_COLORS = ['bg-brand', 'bg-blue', 'bg-purple', 'bg-red', 'bg-gray']
-
-/**
- * The shares that use the allowance, largest first, each with the color it has in the storage
- * bar. The rest are only on the owner's own Cores.
- */
-const countedShares = (storage: ShareStorage) =>
-	storage.shares
-		.filter((share) => share.counted)
-		.toSorted((a, b) => b.used - a.used)
-		.map((share, index) => ({
-			...share,
-			color: SHARE_COLORS[index % SHARE_COLORS.length] ?? 'bg-gray',
-		}))
 
 /** How many versions keeping only the last `kept` of each share's history would delete. */
 const droppedBy = (history: SharedHistorySettings, kept: number) =>
@@ -302,6 +288,7 @@ export const SharingTabNoDeps = Html.component({
 					}),
 				),
 			Table(h, {
+				noShadow: true,
 				columns: [
 					{ key: 'name', label: t(messages.instance) },
 					{ key: 'versions', label: t(messages.versions), width: '7rem' },

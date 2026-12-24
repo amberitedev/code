@@ -9,7 +9,6 @@ import {
 	type ListedCore,
 	NotFound,
 	RateLimited,
-	Unavailable,
 	WrongCode,
 } from '@amberite/contracts/backend'
 import * as Cause from 'effect/Cause'
@@ -19,9 +18,10 @@ import * as Effect from 'effect/Effect'
 import { isPrivateHost } from '../common/address'
 import { invalidCredentials, tokenOf } from '../common/auth'
 import { digest, randomChars, randomId } from '../common/crypto'
-import { all, Bindings, CallerIp, first, run } from '../common/services'
+import { Bindings, CallerIp, first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { forgetServer, sweepFiles } from '../sharing'
+import { deleteKeys, forgetServer, storedKeys } from '../sharing'
+import { accountChanged } from '../social/socket'
 import { reportStorage } from './storage'
 import { sessionTicket } from './tickets'
 import { nowIso, iso } from '../common/time'
@@ -54,7 +54,7 @@ interface PendingRow {
 	expires: string
 }
 
-interface ListedRow {
+export interface ListedRow {
 	id: string
 	owner_id: string
 	name: string
@@ -100,7 +100,8 @@ const loggedOnly = (what: string, call: () => Promise<unknown>) =>
 		Effect.catchCause((cause) => Effect.logWarning(what, Cause.squash(cause))),
 	)
 
-const publicCore = (row: ListedRow): ListedCore => ({
+/** A Core as its account's Apps see it. Nobody else is told where a Core is. */
+export const publicCore = (row: ListedRow): ListedCore => ({
 	id: row.id,
 	name: row.name,
 	address: row.address,
@@ -156,9 +157,6 @@ const pendingCore = Effect.fn('cores.pendingCore')(function* (userId: string, co
 	return row
 })
 
-/** What a state report may change on a Core's row. */
-const STATE_FIELDS = ['address', 'public_address', 'cert_fingerprint', 'version'] as const
-
 /**
  * Deletes a Core's row, and its server-first shares with it: only that Core could write them.
  * False when the account has no such Core.
@@ -169,16 +167,18 @@ const deleteCore = Effect.fn('cores.deleteCore')(function* (
 	keyHash: string | null = null,
 ) {
 	const env = yield* Bindings
-	// With a key: only the pairing that key belongs to, not one made again since under another.
-	const deleted =
-		yield* first`DELETE FROM cores WHERE id = ${id} AND owner_id = ${ownerId} AND (${keyHash} IS NULL OR key_hash = ${keyHash}) RETURNING 1`
-	if (!deleted) return false
-	yield* Effect.gen(function* () {
-		const shares = yield* all<{
-			id: string
-		}>`DELETE FROM shared_instances WHERE core_id = ${id} AND owner_id = ${ownerId} RETURNING id`
-		for (const share of shares) yield* sweepFiles(share.id)
-	}).pipe(
+	const sql = yield* D1Client
+	const keys = yield* storedKeys(sql`i.core_id = ${id} AND i.owner_id = ${ownerId}`)
+	const [deleted] = yield* Effect.orDie(
+		sql.batch([
+			// With a key: only the pairing that key belongs to, not one made again since under another.
+			sql`DELETE FROM cores WHERE id = ${id} AND owner_id = ${ownerId} AND (${keyHash} IS NULL OR key_hash = ${keyHash}) RETURNING 1`,
+			sql`DELETE FROM shared_instances WHERE core_id = ${id} AND owner_id = ${ownerId} AND NOT EXISTS (SELECT 1 FROM cores WHERE id = ${id})`,
+		]),
+	)
+	if (!deleted.length) return false
+	yield* deleteKeys(keys).pipe(
+		Effect.andThen(accountChanged(ownerId, ['cores', 'shares'])),
 		// Without it the Core learns on its next call to the backend.
 		Effect.ensuring(
 			loggedOnly('Could not drop the link of a removed Core', () =>
@@ -187,14 +187,6 @@ const deleteCore = Effect.fn('cores.deleteCore')(function* (
 		),
 	)
 	return true
-})
-
-/** The account's Core `id`, or `NotFound` for anyone else's, as for one that does not exist. */
-const ownCore = Effect.fn('cores.ownCore')(function* (id: string) {
-	const user = yield* CurrentAccount
-	const owned = yield* first`SELECT 1 FROM cores WHERE id = ${id} AND owner_id = ${user.id}`
-	if (!owned) return yield* NotFound.of('core')
-	return user
 })
 
 export const coreHandlers = {
@@ -302,27 +294,30 @@ export const coreHandlers = {
 		yield* loggedOnly('Could not wake the Core', () =>
 			env.CORE_SIGN_IN.getByName(stored.id).approved(),
 		)
+		yield* accountChanged(user.id, ['cores'])
 		return stored
 	}),
 
-	/** App: the account's Cores. Nobody else is told where a Core is. */
-	ListCores: Effect.fn('cores.ListCores')(function* () {
+	/**
+	 * App: everything it takes to connect to one of the account's Cores. The Core is asked to dial
+	 * back a `dialer`; nothing is written.
+	 */
+	ReachCore: Effect.fn('cores.ReachCore')(function* ({ id, dialer }) {
 		const user = yield* CurrentAccount
-		const rows =
-			yield* all<ListedRow>`SELECT * FROM cores WHERE owner_id = ${user.id} ORDER BY created`
-		return rows.map(publicCore)
-	}),
-
-	/** App: a session ticket for one of the account's Cores. */
-	IssueTicket: ({ id }) => Effect.flatMap(ownCore(id), (user) => sessionTicket(user, id)),
-
-	/** App: introduce this device to one of the account's Cores. Nothing is written. */
-	Introduce: Effect.fn('cores.Introduce')(function* ({ id, dialer }) {
-		yield* ownCore(id)
 		const env = yield* Bindings
-		const listener = yield* Effect.promise(() => env.CORE_LINK.getByName(id).introduce(dialer))
-		if (!listener) return yield* Unavailable.of('coreOffline')
-		return listener
+		const row =
+			yield* first<ListedRow>`SELECT * FROM cores WHERE id = ${id} AND owner_id = ${user.id}`
+		if (!row) return yield* NotFound.of('core')
+		const [candidates, { ticket }] = yield* Effect.all(
+			[
+				dialer
+					? Effect.promise(() => env.CORE_LINK.getByName(id).introduce(dialer))
+					: Effect.succeed(null),
+				sessionTicket(user, id),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return { core: publicCore(row), candidates, ticket }
 	}),
 
 	/**
@@ -336,8 +331,8 @@ export const coreHandlers = {
 
 	/**
 	 * Core, signed in: its whole state, sent once on start and again when any of it changes: where
-	 * the App reaches it, the certificate the App pins, and its version. A report that changes
-	 * nothing writes nothing.
+	 * the App reaches it, the certificate the App pins, and its version. Its owner's Apps hear of
+	 * each, so one waiting for a Core that was off knows it started.
 	 */
 	ReportState: Effect.fn('cores.ReportState')(function* (report) {
 		const core = yield* CurrentCore
@@ -348,8 +343,8 @@ export const coreHandlers = {
 			cert_fingerprint: report.certFingerprint,
 			version: report.version,
 		}
-		if (STATE_FIELDS.every((field) => core[field] === next[field])) return
 		yield* run`UPDATE cores SET address = ${next.address}, public_address = ${next.public_address}, cert_fingerprint = ${next.cert_fingerprint}, version = ${next.version}, last_seen = ${yield* nowIso} WHERE id = ${core.id}`
+		yield* accountChanged(core.owner_id, ['cores'])
 	}),
 
 	/** Core, signed in: its storage now. */

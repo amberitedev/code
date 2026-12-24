@@ -22,6 +22,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { nameOf } from '@amberite/ui/utils/names'
 import { ActOnFriend } from '../sharing/components/FriendsList.ts'
 
 const messages = defineMessages({
@@ -30,8 +31,8 @@ const messages = defineMessages({
 		defaultMessage: 'Friend requests',
 	},
 	friendRequestsDescription: {
-		id: 'settings.social.friend-requests.description',
-		defaultMessage: 'Control who can send you friend requests on Modrinth.',
+		id: 'settings.social.friend-requests.amberite-description',
+		defaultMessage: 'Control who can send you friend requests.',
 	},
 	activityTitle: { id: 'settings.social.activity-status.title', defaultMessage: 'Activity status' },
 	activityDescription: {
@@ -71,8 +72,8 @@ const messages = defineMessages({
 	},
 	blockedTitle: { id: 'settings.social.blocked-users.title', defaultMessage: 'Blocked users' },
 	blockedDescription: {
-		id: 'settings.social.blocked-users.description',
-		defaultMessage: 'These are the users you have blocked on Modrinth. They cannot:',
+		id: 'settings.social.blocked-users.amberite-description',
+		defaultMessage: 'These are the users you have blocked. They cannot:',
 	},
 	friendRequestsRestriction: {
 		id: 'settings.social.blocked-users.restriction.friend-requests',
@@ -305,6 +306,7 @@ export const SocialTabNoDeps = Html.component({
 					maxHeight: '20.5rem',
 					size: '0.75rem',
 					content: Table(h, {
+						noShadow: true,
 						columns: [
 							{ key: 'user', label: t(messages.userColumn) },
 							{ key: 'actions', label: t(messages.actionsColumn), align: 'right', width: '8rem' },
@@ -324,13 +326,13 @@ export const SocialTabNoDeps = Html.component({
 										src: row.avatarUrl,
 										size: '2rem',
 									}),
-									h.span.class('truncate font-semibold text-contrast').children(row.username),
+									h.span.class('truncate font-semibold text-contrast').children(nameOf(row)),
 								),
 							],
 							actions: ({ row }) => [
 								h.div.class('flex justify-end').children(
 									Button(h, { type: 'outlined', disabled: h.isRunning(ActOnFriend) })
-										.attr('aria-label', t(messages.unblockUser, { username: row.username }))
+										.attr('aria-label', t(messages.unblockUser, { username: nameOf(row) }))
 										.on('click', Message.ClickedUnblock({ userId: row.userId }))
 										.children(t(messages.unblock)),
 								),

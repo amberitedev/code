@@ -38,7 +38,7 @@ export const NavButton = <M, R = never>(
 				: h.button.attr('type', 'button').disabled(disabled)
 		)
 			.class(
-				'nav-button flex h-12 w-12 cursor-pointer items-center justify-center rounded border-none bg-transparent text-2xl text-secondary transition-colors hover:bg-button-bg hover:text-contrast',
+				'nav-button flex h-12 w-12 cursor-pointer items-center justify-center rounded border-none bg-transparent text-2xl text-secondary transition-all hover:bg-button-bg hover:text-contrast active:scale-95 disabled:active:scale-100',
 				primary && 'nav-button--active',
 				subpage && 'nav-button--subpage',
 				disabled && 'disabled',

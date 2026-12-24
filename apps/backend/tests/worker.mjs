@@ -5,6 +5,7 @@ import * as NodeURL from 'node:url'
 
 import { buckets, databases, durableObjects, worker } from '../src/bindings.ts'
 import { client } from './client.mjs'
+import { minecraftId } from './mojang.mjs'
 
 export { client }
 
@@ -104,14 +105,24 @@ export async function startBackend(name, bindings = {}, outboundService) {
 		 * with its contract error (`{ _tag, message }`) or defect.
 		 */
 		call: client.caller(meteredFetch),
+		/** As `call`, with bytes beside it: takes `attachment` and answers `{ value, attachment }`. */
+		exchange: client.exchanger(meteredFetch),
 		session,
-		async account(user) {
-			await db
-				.prepare('INSERT INTO users (id,username,email,created) VALUES (?,?,?,?)')
-				.bind(user, user, `${user}@local.invalid`, new Date().toISOString())
-				.run()
+		/** Makes an account called `user`, by id and by name, and opens its session. */
+		async account(user, role = 'developer') {
+			const created = new Date().toISOString()
+			await db.batch([
+				db
+					.prepare('INSERT INTO users (id,username,main_minecraft,created,role) VALUES (?,?,?,?,?)')
+					.bind(user, user, minecraftId(user), created, role),
+				db
+					.prepare('INSERT INTO minecraft_accounts (id,user_id,name,named) VALUES (?,?,?,?)')
+					.bind(minecraftId(user), user, user, created),
+			])
 			await session(user)
 		},
+		/** How many rows D1 has read so far, for the Worker and its objects. */
+		rowsRead: async () => (await runtime.dispatchFetch('http://localhost/rows-read')).json(),
 		fetch: meteredFetch,
 		dispose: () => runtime.dispose(),
 	}

@@ -4,7 +4,7 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import MessagesSquareIcon from '@modrinth/assets/icons/messages-square.svg?view'
-import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
+import { MinecraftSignIn, MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -13,6 +13,8 @@ import {
 	MinecraftSignInErrorModal,
 	SignInToMinecraft,
 } from '../../account/components/MinecraftAccounts.ts'
+import { AccountWindows, AskedAlsoYours } from '../../account/windows.ts'
+import MicrosoftLogo from '../assets/microsoft.svg?view'
 import steveImage from '../assets/steve-look-up-left.webp'
 
 const messages = defineMessages({
@@ -40,7 +42,7 @@ const MinecraftRequiredModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 const Message = UiSchema.TaggedEnum({
 	RequestedHide: {},
 	ClickedSignIn: {},
-	SignedIn: {},
+	SignedIn: { signedIn: Schema.NullOr(MinecraftSignIn) },
 	FailedSignIn: { failure: MinecraftSignInFailed },
 	HidFailure: {},
 })
@@ -64,12 +66,17 @@ const MinecraftRequiredModalNoDeps = Html.component({
 			$.run(
 				SignInToMinecraft.make().pipe(
 					Command.match({
-						onSuccess: () => Message.SignedIn(),
+						onSuccess: (signedIn) => Message.SignedIn({ signedIn }),
 						onFailure: (failure) => Message.FailedSignIn({ failure }),
 					}),
 				),
 			),
-		SignedIn: ($) => $.emit(MinecraftRequiredModalEvents.Closed()),
+		SignedIn: ($, { signedIn }) => {
+			const ended = $.emit(MinecraftRequiredModalEvents.Closed())
+			return signedIn?.askAboutOthers
+				? ended.send(AccountWindows, AskedAlsoYours({ minecraftId: signedIn.minecraftId }))
+				: ended
+		},
 		FailedSignIn: ($, { failure }) => $.evolve({ failure }),
 		HidFailure: ($) => $.evolve({ failure: null }),
 	},
@@ -112,17 +119,19 @@ const MinecraftRequiredModalNoDeps = Html.component({
 							),
 						h.div.class('flex flex-col gap-6 px-6 pb-6').children(
 							h.div.class('grid grid-cols-2 gap-2').children(
-								ButtonLink(h, { href: 'https://support.modrinth.com', target: '_blank' }).children(
-									MessagesSquareIcon(h),
-									intl.formatMessage(messages.getSupport),
-								),
+								ButtonLink(h, { href: 'https://support.modrinth.com', target: '_blank' })
+									.on('click', Message.RequestedHide())
+									.children(MessagesSquareIcon(h), intl.formatMessage(messages.getSupport)),
 								Button(h, {
 									type: 'colored',
 									color: 'brand',
 									loading: h.isRunning(SignInToMinecraft),
 								})
 									.on('click', Message.ClickedSignIn())
-									.children(intl.formatMessage(messages.signIn)),
+									.children(
+										MicrosoftLogo(h).attr('aria-hidden', 'true'),
+										intl.formatMessage(messages.signIn),
+									),
 							),
 							h.p.class('m-0 text-center text-sm text-secondary').children(
 								intl.formatMessage(messages.dontHaveAccount),

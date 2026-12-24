@@ -23,7 +23,7 @@
 	+ .smart-clickable__contents
 	.smart-clickable\:underline-on-hover,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents:hover
+	.smart-clickable__contents:hover:not(:has(:any-link:hover, button:hover))
 	.smart-clickable\:underline-on-hover {
 	text-decoration: underline;
 }
@@ -36,7 +36,7 @@
 	+ .smart-clickable__contents
 	.smart-clickable\:highlight-on-hover,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents:hover
+	.smart-clickable__contents:hover:not(:has(:any-link:hover, button:hover))
 	.smart-clickable\:highlight-on-hover {
 	filter: brightness(var(--hover-brightness, 1.25));
 }
@@ -49,7 +49,7 @@
 	+ .smart-clickable__contents
 	.smart-clickable\:surface-4-on-hover,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents:hover
+	.smart-clickable__contents:hover:not(:has(:any-link:hover, button:hover))
 	.smart-clickable\:surface-4-on-hover {
 	background-color: var(--surface-4);
 }
@@ -62,7 +62,7 @@
 	+ .smart-clickable__contents
 	.smart-clickable\:surface-5-on-hover,
 .smart-clickable.smart-clickable--has-clickable
-	.smart-clickable__contents:hover
+	.smart-clickable__contents:hover:not(:has(:any-link:hover, button:hover))
 	.smart-clickable\:surface-5-on-hover {
 	background-color: var(--surface-5);
 }
@@ -74,7 +74,9 @@
 	:first-child:focus-visible
 	+ .smart-clickable__contents
 	.ease-brightness,
-.smart-clickable.smart-clickable--has-clickable .smart-clickable__contents:hover .ease-brightness {
+.smart-clickable.smart-clickable--has-clickable
+	.smart-clickable__contents:hover:not(:has(:any-link:hover, button:hover))
+	.ease-brightness {
 	opacity: 0.85;
 	transition: opacity 0.125s ease-out;
 }

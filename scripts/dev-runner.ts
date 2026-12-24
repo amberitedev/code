@@ -46,6 +46,7 @@ import {
 	untilReady,
 	withRunner,
 } from './dev/client.ts'
+import { startMojang } from './dev/mojang.ts'
 import { socketPath, type Status } from './dev/protocol.ts'
 import { COCKPIT_COMMANDS, Launcher, LaunchError, PageError, run } from './dev/runner.ts'
 
@@ -370,7 +371,9 @@ async function dev(paths: WorktreePaths, input: RunnerInput): Promise<void> {
 	if (!NodeFS.existsSync(secretPath))
 		NodeFS.writeFileSync(secretPath, NodeCrypto.randomBytes(32).toString('hex'), { mode: 0o600 })
 	env.LOCAL_DEV_SECRET = NodeFS.readFileSync(secretPath, 'utf8').trim()
-	prepareLocalBackend(paths, env)
+	const mojang = await startMojang(NodePath.join(paths.data, 'backend', 'mojang-key.pem'))
+	env.DEV_MOJANG_URL = mojang.url
+	prepareLocalBackend(paths, env, mojang.key)
 	// A fixture brings the backend's database with it.
 	const started = input.held || fixture ? undefined : saved
 	if (started) migrateLocalBackend(paths, env)
@@ -923,7 +926,7 @@ export function resolveWorktreePaths(): WorktreePaths {
 }
 
 /**
- * `build`: compiles the App and Core for this checkout's current Rust without starting anything, so
+ * `build`: gets the App and Core for this checkout's current Rust without starting anything, so
  * a later `dev` finds them ready. `dev` runs it before it starts the Cores and Apps. `--artifact`
  * builds nothing and prints the name CI keeps this build's programs under.
  */
@@ -1227,9 +1230,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function prepareLocalBackend(paths: WorktreePaths, env: NodeJS.ProcessEnv): void {
+function prepareLocalBackend(
+	paths: WorktreePaths,
+	env: NodeJS.ProcessEnv,
+	mojangKey: string,
+): void {
 	const ticketKey = localTicketKey(NodePath.join(paths.data, 'backend'))
-	const variables = `LOCAL_DEV=true\nLOCAL_DEV_SECRET=${env.LOCAL_DEV_SECRET}\nTICKET_KEY=${ticketKey}\n`
+	const variables = `LOCAL_DEV=true\nLOCAL_DEV_SECRET=${env.LOCAL_DEV_SECRET}\nTICKET_KEY=${ticketKey}\nTEST_MOJANG_KEY=${mojangKey}\n`
 	NodeFS.writeFileSync(NodePath.join(paths.data, 'backend', '.dev.vars'), variables, {
 		mode: 0o600,
 	})

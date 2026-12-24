@@ -8,17 +8,17 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeModule from 'node:module'
 import * as NodePath from 'node:path'
 import * as NodeTimersPromises from 'node:timers/promises'
-import * as Password from 'effect/crypto/Password'
-
-import { PASSWORD } from '../src/common/crypto'
 import { client } from '../tests/client.mjs'
+import { fakeMojang, minecraftId } from '../tests/mojang.mjs'
 
 const RUNS = Array.from({ length: 10 }, (_, i) => i)
 const BUDGET_US = { p50: 8_000, p90: 10_000 }
 /** Quiet time each side of a window. Its query reaches a second past it: a short range reads nothing. */
 const GAP_MS = 2500
-const WORKER = 'amberite-backend-dev'
-const DATABASE = 'amberite-accounts-dev'
+/** A deployed copy to check as it is instead of dev, its Worker and its D1 both of this name. */
+const copy = process.env.CPU_CHECK_COPY
+const WORKER = copy ?? 'amberite-backend-dev'
+const DATABASE = copy ?? 'amberite-accounts-dev'
 const backend = NodePath.dirname(import.meta.dirname)
 
 // Run by this Node: under `vp run`, `npx wrangler` resolves Wrangler's shim from the wrong folder.
@@ -83,11 +83,12 @@ const url = `https://${WORKER}.${subdomain}.workers.dev/rpc`
 
 /** Requests sent so far. A call the contract refuses before sending makes none. */
 let requests = 0
-const call = client.caller((...request) => {
+const counted: typeof fetch = (...request) => {
 	requests++
 	return fetch(...request)
-}, url)
-type Tag = Parameters<typeof call>[0]
+}
+const exchange = client.exchanger(counted, url)
+type Tag = Parameters<typeof exchange>[0]
 
 const errorTag = (error: unknown) =>
 	typeof error === 'object' && error !== null && '_tag' in error && typeof error._tag === 'string'
@@ -96,20 +97,22 @@ const errorTag = (error: unknown) =>
 /** Calls `tag`, answering its error's tag instead of throwing, so a window counts refusals too. */
 const attempt = <T extends Tag>(
 	tag: T,
-	payload: Parameters<typeof call<T>>[1],
+	payload: Parameters<typeof exchange<T>>[1],
 	credential?: string,
+	attachment?: Uint8Array,
 ) =>
-	call(tag, payload, { token: credential }).then(
-		(value) => ({ ok: true as const, outcome: 'ok', value }),
+	exchange(tag, payload, { token: credential, attachment }).then(
+		({ value }) => ({ ok: true as const, outcome: 'ok', value }),
 		(error: unknown) => ({ ok: false as const, outcome: errorTag(error) }),
 	)
 /** Calls `tag` outside any window, and throws if it fails. */
 async function must<T extends Tag>(
 	tag: T,
-	payload: Parameters<typeof call<T>>[1],
+	payload: Parameters<typeof exchange<T>>[1],
 	credential?: string,
+	attachment?: Uint8Array,
 ) {
-	const result = await attempt(tag, payload, credential)
+	const result = await attempt(tag, payload, credential, attachment)
 	if (!result.ok) throw new Error(`${tag} failed while preparing: ${result.outcome}`)
 	return result.value
 }
@@ -194,6 +197,8 @@ const quote = (value: string | number | null) =>
 const insert = (table: string, row: Record<string, string | number | null>) =>
 	`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.values(row).map(quote).join(',')});`
 const now = new Date().toISOString()
+/** The Mojang this run's proofs are signed by, which dev is told to trust. */
+const mojang = fakeMojang()
 const FRIENDS = 100
 
 /** A session `sessionId` of `userId`'s: its token, and the statement that makes it. */
@@ -220,9 +225,15 @@ function user(name: string, extra: Record<string, string> = {}) {
 		insert('users', {
 			id: named(name),
 			username: named(name),
-			email: `${named(name)}@cpucheck.invalid`,
+			main_minecraft: minecraftId(named(name)),
 			created: now,
 			...extra,
+		}),
+		insert('minecraft_accounts', {
+			id: minecraftId(named(name)),
+			user_id: named(name),
+			name: named(name),
+			named: now,
 		}),
 		statement,
 	)
@@ -261,12 +272,9 @@ function core(name: string, owner: string, storage = false) {
 		)
 	return key
 }
-const password = (i: number) => `Cpu-check-${run}-${i}-correct-horse-battery`
-const hashed = (plain: string) => {
-	const salt = NodeCrypto.randomBytes(16)
-	const hash = NodeCrypto.pbkdf2Sync(plain, salt, PASSWORD.iterations, 32, 'sha256')
-	return Password.encode({ algorithm: PASSWORD, salt, hash })
-}
+/** The App's proof of the Minecraft account `name`. */
+const proofOf = (name: string) =>
+	mojang.prove({ id: minecraftId(named(name)), name: named(name) }, { origin: new URL(url).origin })
 
 const owner = user('owner')
 const admin = user('admin', { role: 'admin' })
@@ -274,16 +282,19 @@ const member = user('member')
 user('pool')
 const poolKey = core('pool', 'pool', true)
 const ownKey = core('own', 'owner')
-const friends = Array.from({ length: FRIENDS }, (_, i) => {
-	const token = user(`f${i}`)
+const befriend = (name: string) =>
 	statements.push(
 		insert('friends', {
 			user_id: named('owner'),
-			friend_id: named(`f${i}`),
+			friend_id: named(name),
 			accepted: 1,
 			created: now,
 		}),
 	)
+befriend('member')
+const friends = Array.from({ length: FRIENDS - 1 }, (_, i) => {
+	const token = user(`f${i}`)
+	befriend(`f${i}`)
 	return token
 })
 const many = (name: string, extra?: Record<string, string>) =>
@@ -291,8 +302,7 @@ const many = (name: string, extra?: Record<string, string>) =>
 const strangers = many('stranger')
 const doomed = many('doomed')
 many('target')
-const twoFactor = many('two-factor')
-const changing = many('password', { password_hash: hashed(password(0)) })
+const linking = many('linking')
 const leaving = RUNS.map((i) => core(`leaving${i}`, 'owner'))
 for (const i of RUNS) core(`removed${i}`, 'owner')
 const notifications = Array.from({ length: 6 * RUNS.length }, (_, i) => {
@@ -300,13 +310,13 @@ const notifications = Array.from({ length: 6 * RUNS.length }, (_, i) => {
 		insert('notifications', {
 			id: named(`n${i}`),
 			user_id: named('owner'),
-			body: JSON.stringify({ type: 'two_factor_removed' }),
+			body: JSON.stringify({ type: 'cpu_check' }),
 			created: now,
 		}),
 	)
 	return named(`n${i}`)
 })
-const sessions = Array.from({ length: 2 * RUNS.length }, (_, i) => {
+const sessions = Array.from({ length: 3 * RUNS.length }, (_, i) => {
 	const { token, statement } = session(named(`extra${i}`), named('owner'))
 	statements.push(statement)
 	return { id: named(`extra${i}`), token }
@@ -332,8 +342,7 @@ async function clean() {
 	}
 	await sql(
 		[
-			`DELETE FROM users WHERE id LIKE 'cpucheck-%' OR email LIKE '%@cpucheck.invalid'`,
-			`DELETE FROM email_outbox WHERE recipient LIKE '%@cpucheck.invalid'`,
+			`DELETE FROM users WHERE id LIKE 'cpucheck-%' OR username LIKE 'cpucheck-%'`,
 			`DELETE FROM core_auth_codes WHERE name LIKE 'cpucheck-%'`,
 			`DELETE FROM core_auth_limits WHERE scope LIKE 'code:cpucheck-%'`,
 		].join('; '),
@@ -347,47 +356,38 @@ const png = Uint8Array.from(
 		'base64',
 	),
 )
-const icon = { background: { type: 'color', value: '#336699' }, symbol: 'cube' } as const
-const content: Parameters<typeof call<'CreateVersion'>>[1]['content'] = {
-	modrinthIds: [],
-	modpackId: null,
-	removedFiles: [],
-	gameVersion: '1.21.1',
-	loader: 'fabric',
-	loaderVersion: '0.16.9',
-}
+const config = { background: { type: 'color', value: '#336699' }, symbol: 'cube' } as const
 const FILES = 4096
 const SIZE = 20_000
-const BATCH = client.PUSH_BATCH_FILES
-/** A version's files, `count` of them, each its own object, sorted as a push sends them. */
+const { MAX_PROOFS } = client
+/** A version's files, `count` of them, each its own object. */
 const files = (count = FILES) =>
-	Array.from({ length: count }, () => {
-		const object = sha256(NodeCrypto.randomBytes(32))
-		return {
-			fileName: `mods/${object.slice(0, 16)}.jar`,
-			fileType: 'mod',
-			fileSize: SIZE,
-			sha1: NodeCrypto.createHash('sha1').update(NodeCrypto.randomBytes(16)).digest('hex'),
-			sha256: sha256(NodeCrypto.randomBytes(16)),
-			object,
-			objectSize: SIZE + 16,
-		}
-	}).sort((a, b) => (a.object < b.object ? -1 : 1))
-type File = ReturnType<typeof files>[number]
-const rootOf = (external: File[]) =>
-	sha256(Buffer.concat(external.map((file) => Buffer.from(file.object, 'hex'))))
-/** A push of `external` to share `share` as the App sends it: its batches, then the version. */
-function pushOf(share: string, external: File[]) {
-	const versionHash = rootOf(external)
-	const batches: File[][] = []
-	for (let i = 0; i < external.length; i += BATCH) batches.push(external.slice(i, i + BATCH))
-	return {
-		versionHash,
-		batches: batches.map((list, batch) => ({ id: share, versionHash, batch, files: list })),
-		version: { id: share, content, versionHash, batches: batches.length },
-	}
-}
+	Array.from({ length: count }, (_, i) => client.file(`mods/some-mod-${i}.jar`, 'mod', SIZE))
+/** A push of `count` files to `share`, changing its version `base`. */
+const pushOf = (share: string, base: number, count = FILES) => ({
+	share,
+	base,
+	...client.versionOf(files(count)),
+})
 type Push = ReturnType<typeof pushOf>
+const NAME = 'cpu check'
+const send =
+	(tag: 'CreateVersion' | 'CreateServerShareVersion', token: string) =>
+	({ share: id, base, payload, attachment }: Push) =>
+		attempt(tag, { id, base, name: NAME, ...payload }, token, attachment)
+/** Opens `token`'s friends socket, which sends the whole account, and closes it. */
+const connect = async (token: string) => {
+	requests++
+	const socket = new WebSocket(
+		`${url.replace(/^http/, 'ws').replace(/\/rpc$/, client.Paths.friends)}?code=${token}`,
+	)
+	const outcome = await new Promise<string>((resolve) => {
+		socket.addEventListener('message', () => resolve('ok'), { once: true })
+		socket.addEventListener('error', () => resolve('no socket'), { once: true })
+	})
+	socket.close()
+	return { outcome }
+}
 const storage = (versions: { root: string; bytes: number }[]) => ({
 	enabled: true,
 	service: true,
@@ -398,20 +398,6 @@ const storage = (versions: { root: string; bytes: number }[]) => ({
 	egressToday: 0,
 	versions,
 })
-/** A TOTP code for a base32 `secret`, as an authenticator shows it now. */
-function totp(secret: string) {
-	const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-	let bits = ''
-	for (const char of secret) bits += alphabet.indexOf(char).toString(2).padStart(5, '0')
-	const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)))
-	const counter = Buffer.alloc(8)
-	counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
-	const hash = NodeCrypto.createHmac('sha1', key).update(counter).digest()
-	const offset = hash[hash.length - 1]! & 15
-	return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0')
-}
-/** Sign-in attempts are throttled per caller; the counters on dev go before each such window. */
-const unthrottle = () => sql(`DELETE FROM auth_attempts WHERE key LIKE 'auth:%'`)
 const coreState = {
 	version: '0.1.0',
 	address: 'https://203.0.113.9:16662',
@@ -424,11 +410,10 @@ async function calls() {
 	const first = [
 		() => attempt('CheckHealth', undefined),
 		() => attempt('GetCurrentUser', undefined, owner),
-		() => attempt('ListFriends', undefined, owner),
-		() => attempt('ListSharedInstances', undefined, owner),
+		() => attempt('GetAccount', undefined, owner),
+		() => connect(owner),
 		() => attempt('GetShareStorage', undefined, owner),
-		() => attempt('ListCores', undefined, owner),
-		() => attempt('ListUserNotifications', { id: named('owner') }, owner),
+		() => attempt('ReachCore', { id: named('own'), dialer: null }, owner),
 		() => attempt('GetUsers', { ids: [named('f0')] }, owner),
 		() => attempt('GetPreferences', { id: named('owner') }, owner),
 		() => attempt('ReportState', coreState, ownKey),
@@ -437,13 +422,16 @@ async function calls() {
 	await measure(COLD, first, (send) => send())
 
 	await measure('CheckHealth', RUNS, () => attempt('CheckHealth', undefined))
+	await measure(`friends socket (${FRIENDS} friends)`, RUNS, () => connect(owner))
+	await measure(`GetAccount (${FRIENDS} friends)`, RUNS, () =>
+		attempt('GetAccount', undefined, owner),
+	)
 	await measure('GetCurrentUser', RUNS, () => attempt('GetCurrentUser', undefined, owner))
 	await measure(`GetUsers (${FRIENDS})`, RUNS, () =>
 		attempt('GetUsers', { ids: friends.map((_, i) => named(`f${i}`)) }, owner),
 	)
 	await measure('GetUser', RUNS, () => attempt('GetUser', { id: named('f0') }, owner))
 	await measure('SearchUsers', RUNS, () => attempt('SearchUsers', { query: prefix }, owner))
-	await measure(`ListFriends (${FRIENDS})`, RUNS, () => attempt('ListFriends', undefined, owner))
 	await measure('AddFriend', RUNS, (i) =>
 		attempt('AddFriend', { id: named(`stranger${i}`) }, owner),
 	)
@@ -453,7 +441,6 @@ async function calls() {
 	await measure('BlockUser', RUNS, (i) =>
 		attempt('BlockUser', { id: named(`stranger${i}`) }, owner),
 	)
-	await measure('ListBlocks', RUNS, () => attempt('ListBlocks', undefined, owner))
 	await measure('UnblockUser', RUNS, (i) =>
 		attempt('UnblockUser', { id: named(`stranger${i}`) }, owner),
 	)
@@ -479,12 +466,6 @@ async function calls() {
 	)
 	await measure('RemoveAvatar', RUNS, () => attempt('RemoveAvatar', { id: named('owner') }, owner))
 
-	await measure('ListUserNotifications', RUNS, () =>
-		attempt('ListUserNotifications', { id: named('owner') }, owner),
-	)
-	await measure('GetNotification', RUNS, (i) =>
-		attempt('GetNotification', { id: notifications[i]! }, owner),
-	)
 	await measure('ReadNotification', RUNS, (i) =>
 		attempt('ReadNotification', { id: notifications[i]! }, owner),
 	)
@@ -492,9 +473,6 @@ async function calls() {
 		attempt('DeleteNotification', { id: notifications[i]! }, owner),
 	)
 	const some = (n: number) => notifications.slice(n * RUNS.length, (n + 1) * RUNS.length)
-	await measure('GetNotifications', RUNS, () =>
-		attempt('GetNotifications', { ids: some(1) }, owner),
-	)
 	await measure('ReadNotifications', RUNS, () =>
 		attempt('ReadNotifications', { ids: some(2) }, owner),
 	)
@@ -506,68 +484,56 @@ async function calls() {
 	await measure('DeleteSession', RUNS, (i) =>
 		attempt('DeleteSession', { id: sessions[i]!.id }, owner),
 	)
+	await measure('LogOut', RUNS, (i) =>
+		attempt('LogOut', undefined, sessions[2 * RUNS.length + i]!.token),
+	)
 	await measure('RefreshSession', RUNS, (i) =>
 		attempt('RefreshSession', undefined, sessions[RUNS.length + i]!.token),
 	)
-	await measure('StartTwoFactorSetup', RUNS, (i) =>
-		attempt('StartTwoFactorSetup', undefined, twoFactor[i]),
+	await measure('SignInWithMinecraft (new account)', RUNS, (i) =>
+		attempt('SignInWithMinecraft', { proof: proofOf(`new${i}`) }),
 	)
-	const starts = []
-	for (const token of twoFactor)
-		starts.push({ token, ...(await must('StartTwoFactorSetup', undefined, token)) })
-	const backups: { token: string; code: string }[] = []
-	await measure('EnableTwoFactor', starts, async ({ token, secret, flow }) => {
-		const result = await attempt('EnableTwoFactor', { code: totp(secret), flow }, token)
-		backups.push({ token, code: (result.ok && result.value.backupCodes[0]) || '000000' })
-		return result
-	})
-	await measure('DisableTwoFactor', backups, ({ token, code }) =>
-		attempt('DisableTwoFactor', { code }, token),
+	await measure('SignInWithMinecraft', RUNS, (i) =>
+		attempt('SignInWithMinecraft', { proof: proofOf(`new${i}`) }),
 	)
-	await measure('ResendVerifyEmail', RUNS, () => attempt('ResendVerifyEmail', undefined, owner))
-	await measure('ChangeEmail', RUNS, (i) =>
-		attempt('ChangeEmail', { email: `${named(`changed${i}`)}@cpucheck.invalid` }, strangers[i]),
-	)
-	await measure('VerifyEmail', RUNS, () =>
-		attempt('VerifyEmail', { flow: 'not-a-flow-0000000000' }),
-	)
-	await unthrottle()
-	await measure('ChangePassword (PBKDF2 twice)', RUNS, (i) =>
+	const alts = (i: number) => Array.from({ length: 9 }, (_, alt) => `alt${i}-${alt}`)
+	await measure(`LinkMinecraftAccounts (${MAX_PROOFS})`, RUNS, (i) =>
 		attempt(
-			'ChangePassword',
-			{ oldPassword: password(0), newPassword: password(i + 1) },
-			changing[i],
+			'LinkMinecraftAccounts',
+			{ proofs: alts(i).slice(0, MAX_PROOFS).map(proofOf) },
+			linking[i],
 		),
 	)
-	await unthrottle()
-	const newAccount = (i: number) => ({
-		username: named(`new${i}`),
-		password: password(i),
-		email: `${named(`new${i}`)}@cpucheck.invalid`,
-		accountConsent: true,
-	})
-	await measure('ValidateNewAccount', RUNS, (i) => attempt('ValidateNewAccount', newAccount(i)))
-	await unthrottle()
-	await measure('CreateAccount', RUNS, (i) => attempt('CreateAccount', newAccount(i)))
-	await unthrottle()
-	await measure('LogIn', RUNS, (i) =>
-		attempt('LogIn', { username: named(`password${i}`), password: password(i + 1) }),
+	for (const i of RUNS)
+		for (let from = MAX_PROOFS; from < 9; from += MAX_PROOFS)
+			await must(
+				'LinkMinecraftAccounts',
+				{
+					proofs: alts(i)
+						.slice(from, from + MAX_PROOFS)
+						.map(proofOf),
+				},
+				linking[i],
+			)
+	await measure('GetAccount (10 Minecraft accounts)', RUNS, (i) =>
+		attempt('GetAccount', undefined, linking[i]),
 	)
-	await unthrottle()
-	await measure('LogInTwoFactor', RUNS, () =>
-		attempt('LogInTwoFactor', { code: '000000', flow: 'not-a-flow-0000000000' }),
+	const second = (i: number) => ({ id: minecraftId(named(alts(i)[0]!)) })
+	await measure('SetMainMinecraftAccount', RUNS, (i) =>
+		attempt('SetMainMinecraftAccount', second(i), linking[i]),
 	)
-	await unthrottle()
-	await measure('RequestPasswordReset', RUNS, (i) =>
-		attempt('RequestPasswordReset', { username: named(`target${i}`) }),
+	await measure('UnlinkMinecraftAccount', RUNS, (i) =>
+		attempt('UnlinkMinecraftAccount', { id: minecraftId(named(`linking${i}`)) }, linking[i]),
 	)
-	await unthrottle()
 
 	// Cores.
-	await measure('ListCores', RUNS, () => attempt('ListCores', undefined, owner))
-	await measure('IssueTicket', RUNS, () => attempt('IssueTicket', { id: named('own') }, owner))
 	const dialer = { id: 'a'.repeat(64), candidates: ['203.0.113.10:4000'] }
-	await measure('Introduce', RUNS, () => attempt('Introduce', { id: named('own'), dialer }, owner))
+	await measure('ReachCore', RUNS, () =>
+		attempt('ReachCore', { id: named('own'), dialer: null }, owner),
+	)
+	await measure('ReachCore (introduced)', RUNS, () =>
+		attempt('ReachCore', { id: named('own'), dialer }, owner),
+	)
 	await measure('ReportState', RUNS, () => attempt('ReportState', coreState, ownKey))
 	const signingIn = (i: number) => ({
 		key: `amc_${NodeCrypto.randomBytes(24).toString('hex')}`,
@@ -593,23 +559,36 @@ async function calls() {
 	)
 	await measure('LeaveAccount', leaving, (key) => attempt('LeaveAccount', undefined, key))
 
-	// Shares, each of the owner's with a 4,096-file version, and a second one pushed in the windows.
-	const shares: string[] = []
-	await measure('CreateSharedInstance', RUNS, async (i) => {
-		const result = await attempt('CreateSharedInstance', { name: `cpu ${i}` }, owner)
-		if (result.ok) shares.push(result.value.id)
-		return result
-	})
+	// Shares, each of the owner's, with 4,096 files and pushed twice.
+	const shares = RUNS.map(() => NodeCrypto.randomUUID())
 	const share = shares[0]!
-	await measure('GetSharedInstance', RUNS, () => attempt('GetSharedInstance', { id: share }, owner))
-	await measure('UpdateSharedInstance', shares, (id) =>
-		attempt('UpdateSharedInstance', { id, name: 'cpu check' }, owner),
+	const push = send('CreateVersion', owner)
+	const held = (pushes: Push[]) =>
+		pushes.map(({ payload }) => ({ root: payload.versionHash, bytes: FILES * (SIZE + 16) }))
+	const firsts = shares.map((id) => pushOf(id, 0))
+	await measure(`CreateVersion (first, ${FILES} files)`, firsts, push)
+	await must('ReportStorage', storage(held(firsts)), poolKey)
+	const seconds = shares.map((id) => pushOf(id, 1))
+	await measure(`CreateVersion (${FILES} files)`, seconds, push)
+	const versions = held([...firsts, ...seconds])
+	await must('ReportStorage', storage(versions), poolKey)
+	await measure(`ReportStorage (${versions.length} versions)`, RUNS, () =>
+		attempt('ReportStorage', storage(versions), poolKey),
 	)
-	await measure('SetIcon', shares, (id) => attempt('SetIcon', { id, image: png }, owner))
-	await measure('SetGeneratedIcon', shares, (id) =>
-		attempt('SetGeneratedIcon', { id, icon }, owner),
+	await measure('ReportStorage (one change)', versions.slice(0, RUNS.length), (version) =>
+		attempt('ReportStorage', { ...storage([version]), gone: [] }, poolKey),
 	)
-	await measure('RemoveIcon', shares, (id) => attempt('RemoveIcon', { id }, owner))
+	await measure(`GetShare (${FILES} files)`, shares, (id) => attempt('GetShare', { id }, owner))
+	await measure('GetShare (nothing new)', shares, (id) =>
+		attempt('GetShare', { id, have: 2 }, owner),
+	)
+	await measure('UpdateShare', shares, (id) =>
+		attempt('UpdateShare', { id, name: 'renamed' }, owner),
+	)
+	for (const id of shares) await must('UpdateShare', { id, name: NAME }, owner)
+	await measure('UpdateShare (image)', shares, (id) =>
+		attempt('UpdateShare', { id, icon: { _tag: 'Image', image: png } }, owner),
+	)
 	await measure('InviteInstanceUsers', RUNS, (i) =>
 		attempt(
 			'InviteInstanceUsers',
@@ -617,58 +596,20 @@ async function calls() {
 			owner,
 		),
 	)
-	await measure('AcceptPendingInvite', shares, (id) =>
+	await measure(`AcceptPendingInvite (${FILES} files)`, shares, (id) =>
 		attempt('AcceptPendingInvite', { id }, member),
 	)
 	await measure('DeclinePendingInvite', RUNS, (i) =>
 		attempt('DeclinePendingInvite', { id: shares[i]! }, friends[i]),
 	)
-	await measure('ListInstanceUsers', RUNS, () => attempt('ListInstanceUsers', { id: share }, owner))
-	await measure('ListSharedInstances', RUNS, () => attempt('ListSharedInstances', undefined, owner))
 	const links: string[] = []
 	await measure('CreateInvite', RUNS, async () => {
 		const result = await attempt('CreateInvite', { id: share, maxUses: 5 }, owner)
 		if (result.ok) links.push(result.value.id)
 		return result
 	})
-	await measure('ListInvites', RUNS, () => attempt('ListInvites', { id: share }, owner))
-
-	const held = (pushes: Push[]) =>
-		pushes.map((push) => ({ root: push.versionHash, bytes: FILES * (SIZE + 16) }))
-	const firsts = shares.map((share) => pushOf(share, files()))
-	for (const push of firsts) {
-		for (const batch of push.batches) await must('AddVersionFiles', batch, owner)
-		await must('CreateVersion', push.version, owner)
-	}
-	await must('ReportStorage', storage(held(firsts)), poolKey)
-	// Each share's second version: its first and last batches in a window, the others outside any.
-	const seconds = shares.map((share) => pushOf(share, files()))
-	await measure(`AddVersionFiles (${BATCH} files)`, seconds, (push) =>
-		attempt('AddVersionFiles', push.batches[0]!, owner),
-	)
-	for (const push of seconds)
-		for (const batch of push.batches.slice(1, -1)) await must('AddVersionFiles', batch, owner)
-	await measure(`AddVersionFiles (last ${BATCH} of ${FILES} files)`, seconds, (push) =>
-		attempt('AddVersionFiles', push.batches.at(-1)!, owner),
-	)
-	await measure(`CreateVersion (${FILES} files)`, seconds, (push) =>
-		attempt('CreateVersion', push.version, owner),
-	)
-	const versions = held([...firsts, ...seconds])
-	await must('ReportStorage', storage(versions), poolKey)
-	await measure(`ReportStorage (${versions.length} versions)`, RUNS, () =>
-		attempt('ReportStorage', storage(versions), poolKey),
-	)
-	await measure(`GetLatestVersion (${FILES} files)`, shares, (id) =>
-		attempt('GetLatestVersion', { id }, owner),
-	)
-	await measure(`GetVersion (${FILES} files, member)`, shares, (id) =>
-		attempt('GetVersion', { id, version: 2 }, member),
-	)
-	await measure(`GetInvite (${FILES} files)`, links, (id) =>
-		attempt('GetInvite', { id, version: true }),
-	)
-	await measure('AcceptInvite', RUNS, (i) =>
+	await measure(`GetInvite (${FILES} files)`, links, (id) => attempt('GetInvite', { id }))
+	await measure(`AcceptInvite (${FILES} files)`, RUNS, (i) =>
 		attempt('AcceptInvite', { id: share, inviteId: links[i % links.length]! }, strangers[i]),
 	)
 	await measure('DeleteInvite', links, (inviteId) =>
@@ -681,12 +622,8 @@ async function calls() {
 			member,
 		),
 	)
-	const smalls = shares.map((share) => pushOf(share, files(BATCH)))
-	for (const push of smalls)
-		for (const batch of push.batches) await must('AddVersionFiles', batch, owner)
-	await measure(`CreateVersion (${BATCH} files)`, smalls, (push) =>
-		attempt('CreateVersion', push.version, owner),
-	)
+	const smalls = shares.map((id) => pushOf(id, 2, 100))
+	await measure('CreateVersion (100 files)', smalls, push)
 	await measure('DeleteVersion', shares, (id) =>
 		attempt('DeleteVersion', { id, version: 1 }, owner),
 	)
@@ -714,8 +651,6 @@ async function calls() {
 	)
 	await measure('UnlockUser', targets, (id) => attempt('UnlockUser', { id }, admin))
 	await measure('RevokeUserSessions', targets, (id) => attempt('RevokeUserSessions', { id }, admin))
-	await measure('ForcePasswordReset', targets, (id) => attempt('ForcePasswordReset', { id }, admin))
-	await measure('ResetUserTwoFactor', targets, (id) => attempt('ResetUserTwoFactor', { id }, admin))
 
 	// A Core's servers and their shares.
 	const servers: string[] = []
@@ -728,33 +663,20 @@ async function calls() {
 		if (result.ok) servers.push(result.value.id)
 		return result
 	})
-	await measure('RenameServerShare', servers, (id) =>
-		attempt('RenameServerShare', { id, name: 'renamed' }, ownKey),
+	await measure('UpdateServerShare', servers, (id) =>
+		attempt(
+			'UpdateServerShare',
+			{ id, name: 'renamed', icon: { _tag: 'Generated', config } },
+			ownKey,
+		),
 	)
-	await measure('SetServerShareIcon', servers, (id) =>
-		attempt('SetServerShareIcon', { id, image: png }, ownKey),
-	)
-	await measure('SetServerShareGeneratedIcon', servers, (id) =>
-		attempt('SetServerShareGeneratedIcon', { id, icon }, ownKey),
-	)
-	await measure('RemoveServerShareIcon', servers, (id) =>
-		attempt('RemoveServerShareIcon', { id }, ownKey),
-	)
-	const serverPushes = servers.map((server) => pushOf(server, files()))
-	await measure(`AddServerShareVersionFiles (${BATCH} files)`, serverPushes, (push) =>
-		attempt('AddServerShareVersionFiles', push.batches[0]!, ownKey),
-	)
-	for (const push of serverPushes)
-		for (const batch of push.batches.slice(1))
-			await must('AddServerShareVersionFiles', batch, ownKey)
-	await measure(`CreateServerShareVersion (${FILES} files)`, serverPushes, (push) =>
-		attempt('CreateServerShareVersion', push.version, ownKey),
+	await measure(
+		`CreateServerShareVersion (${FILES} files)`,
+		servers.map((id) => pushOf(id, 0)),
+		send('CreateServerShareVersion', ownKey),
 	)
 	await measure(`GetLatestShareVersion (${FILES} files)`, servers, (id) =>
 		attempt('GetLatestShareVersion', { id }, ownKey),
-	)
-	await measure(`GetShareVersion (${FILES} files)`, servers, (id) =>
-		attempt('GetShareVersion', { id, version: 1 }, ownKey),
 	)
 	const ref = (i: number) => ({ coreId: named('own'), serverId: `srv${i}` })
 	const followed = (i: number) => ({
@@ -767,6 +689,7 @@ async function calls() {
 		attempt('InvitePlayers', { ...ref(i), ...followed(i), userIds: [named(`f${i}`)] }, owner),
 	)
 	await measure('ListPlayers', RUNS, (i) => attempt('ListPlayers', ref(i), owner))
+	await measure('ListPlayerAccounts', RUNS, () => attempt('ListPlayerAccounts', undefined, ownKey))
 	const playerLinks: string[] = []
 	await measure('CreatePlayerLink', RUNS, async (i) => {
 		const result = await attempt(
@@ -777,7 +700,6 @@ async function calls() {
 		if (result.ok) playerLinks.push(result.value.id)
 		return result
 	})
-	await measure('ListPlayerLinks', RUNS, (i) => attempt('ListPlayerLinks', ref(i), owner))
 	await measure('DeletePlayerLink', RUNS, (i) =>
 		attempt('DeletePlayerLink', { ...ref(i), inviteId: playerLinks[i]! }, owner),
 	)
@@ -798,17 +720,19 @@ async function calls() {
 	)
 }
 
-console.log('Deploying the dev stage')
-// Alchemy takes credentials from the environment before its own profile.
-NodeChildProcess.execFileSync('pnpm', ['run', 'deploy:dev', '--yes'], {
-	cwd: backend,
-	shell: true,
-	stdio: 'inherit',
-	env: { ...process.env, CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account },
-})
+if (!copy) {
+	console.log('Deploying the dev stage')
+	// Alchemy takes credentials from the environment before its own profile.
+	NodeChildProcess.execFileSync('pnpm', ['run', 'deploy:dev', '--yes'], {
+		cwd: backend,
+		shell: true,
+		stdio: 'inherit',
+		env: { ...process.env, CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account },
+	})
+}
 // A deploy with no changes keeps the warm isolates. A new secret is a new version, so the first
 // calls below meet fresh ones. Alchemy leaves secrets it did not set alone.
-wrangler(['secret', 'put', 'CPU_CHECK_RUN', '--name', WORKER], run)
+wrangler(['secret', 'put', 'TEST_MOJANG_KEY', '--name', WORKER], mojang.key)
 const began = Date.now()
 // An interrupted run's storage Core would take some of this run's shares and never confirm them.
 await clean()
@@ -860,5 +784,9 @@ try {
 		process.exitCode = 1
 	}
 } finally {
-	await clean()
+	try {
+		wrangler(['secret', 'delete', 'TEST_MOJANG_KEY', '--name', WORKER], 'y')
+	} finally {
+		await clean()
+	}
 }

@@ -19,9 +19,8 @@ const messages = defineMessages({
 		defaultMessage: "See when your friends are online and what they're playing.",
 	},
 	helper: {
-		id: 'friends.add-friend.helper',
-		defaultMessage:
-			'Search for their Amberite username, which may be different from their Minecraft one.',
+		id: 'friends.add-friend.minecraft-helper',
+		defaultMessage: 'Search for the name of any Minecraft account they linked to Amberite.',
 	},
 })
 

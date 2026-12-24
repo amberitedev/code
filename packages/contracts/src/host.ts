@@ -58,8 +58,7 @@ export class UpdateFailed extends Schema.TaggedError<UpdateFailed>()('UpdateFail
 export const Onboarding = Schema.Struct({
 	createdInstance: Schema.Boolean,
 	signedIntoMinecraft: Schema.Boolean,
-	signedIntoAccount: Schema.Boolean,
-	/** It hides for good once all three are done. */
+	/** It hides for good once both are done. */
 	showChecklist: Schema.Boolean,
 })
 export type Onboarding = typeof Onboarding.Type
@@ -103,6 +102,16 @@ export type AppFolder = typeof AppFolder.Type
 /** How far a long job got: bytes done, of `total` when known. */
 export const Progress = Schema.Struct({ done: Num.u64, total: Schema.NullOr(Num.u64) })
 export type Progress = typeof Progress.Type
+
+export const DebugExportStage = Schema.Literals(['preparing', 'exporting', 'finishing'])
+export type DebugExportStage = typeof DebugExportStage.Type
+
+/** How far a debug export got. It cannot be canceled once it is `finishing`. */
+export const DebugExportProgress = Schema.Struct({
+	...Progress.fields,
+	stage: DebugExportStage,
+})
+export type DebugExportProgress = typeof DebugExportProgress.Type
 
 export const LogLevel = Schema.Literals(['trace', 'debug', 'info', 'warn', 'error'])
 export type LogLevel = typeof LogLevel.Type
@@ -166,13 +175,19 @@ export const HostRpcs = RpcGroup.make(
 	 * before the engine starts.
 	 */
 	Rpc.make('CancelDirectoryChange', {}),
+	/** Forgets what was downloaded about content and game versions, so it is downloaded again. */
+	Rpc.make('ClearCache', {}),
 	/** Why instances cannot run sandboxed on this computer, or null when they can. */
 	Rpc.make('GetSandboxUnavailableReason', { success: Schema.NullOr(Schema.String) }),
 
-	/** Zips the App's logs and database to `path`. Ending the stream early cancels it. */
+	/**
+	 * Zips what helps find a problem to `path`, with accounts, addresses and passwords hidden: one
+	 * instance's logs, configs and content list, or without one the App's logs and database. Ending
+	 * the stream early cancels it and keeps nothing.
+	 */
 	Rpc.make('ExportDebugInfo', {
-		payload: { path: hostPath() },
-		success: Progress,
+		payload: { path: hostPath(), instanceId: Schema.NullOr(Schema.String) },
+		success: DebugExportProgress,
 		error: JobFailed,
 		stream: true,
 	}),

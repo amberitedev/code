@@ -1,8 +1,13 @@
+import type { ListedCore } from '@amberite/contracts/backend'
 import { CoreRpcs } from '@amberite/contracts/core-rpcs'
 import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Equal from 'effect/Equal'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
 import * as RcMap from 'effect/RcMap'
 import * as Reactivity from 'effect/reactivity/Reactivity'
@@ -50,16 +55,19 @@ export class CoreNotOnAccount extends Schema.TaggedError<CoreNotOnAccount>()('Co
 	}
 }
 
+/** How long a Core that did not answer the backend's introduction is only looked for from here. */
+const UNANSWERED_FOR = Duration.toMillis('5 minutes')
+
 const openFailed = (cause: Cause.Cause<unknown>) =>
 	new Socket.SocketError({
 		reason: new Socket.SocketOpenError({ kind: 'Unknown', cause: Cause.squash(cause) }),
 	})
 
 /**
- * The desktop's `CoreSocket`: each time the socket opens, the host's Rust first connects to the
- * Core, and signs in with a ticket from the backend when this device holds no session there. A
- * Core on another network answers only devices the backend introduced, so a Core not reached is
- * introduced and dialed again. A Core that dropped is reached again the same way.
+ * The desktop's `CoreSocket`. Opening it costs no call to the backend for a Core on this network
+ * with a session, and one for any other, which introduces this device and brings a ticket. A Core
+ * that did not answer an introduction gets the next once it is back at the backend, which changes
+ * its `lastSeen`, or after {@link UNANSWERED_FOR}.
  */
 export const connectingCoreSocket = Layer.effect(
 	CoreSocket,
@@ -68,8 +76,15 @@ export const connectingCoreSocket = Layer.effect(
 		const desktop = yield* Desktop
 		const backend = yield* Backend
 		const { signedIn } = yield* Session
+		const unanswered = new Map<string, { readonly core: ListedCore; readonly until: number }>()
 		const connect = Effect.fn('CoreSocket.connect')(function* (coreId: string, account: string) {
-			const core = (yield* backend.ListCores()).find((each) => each.id === coreId)
+			const cores = yield* desktop.WatchAccount().pipe(
+				Stream.map((state) => (state._tag === 'Known' ? state.cores : null)),
+				Stream.runHead,
+			)
+			if (Option.isNone(cores) || cores.value === null)
+				return yield* Effect.die(new Error('Amberite could not be reached.'))
+			const core = cores.value.find((each) => each.id === coreId)
 			if (core === undefined) return yield* new CoreNotOnAccount({ coreId })
 			if (!core.certFingerprint)
 				return yield* Effect.die(new Error('That Core has not reported its certificate yet.'))
@@ -79,16 +94,25 @@ export const connectingCoreSocket = Layer.effect(
 				address: core.address,
 				introduced: null,
 			})
-			if (route.reached === null && route.dialer !== null) {
-				const { candidates } = yield* backend.Introduce({ id: coreId, dialer: route.dialer })
+			const dialer = route.reached === null ? route.dialer : null
+			const signedIn = yield* desktop.CheckCoreSession({ coreId, account })
+			if (dialer === null && signedIn) return
+			const now = yield* Clock.currentTimeMillis
+			const last = unanswered.get(coreId)
+			const waiting = last !== undefined && now < last.until && Equal.equals(last.core, core)
+			if (dialer !== null && waiting) return yield* Effect.die(new Error('That Core is offline.'))
+			const { candidates, ticket } = yield* backend
+				.ReachCore({ id: coreId, dialer })
+				.pipe(Effect.catchTags({ NotFound: () => Effect.fail(new CoreNotOnAccount({ coreId })) }))
+			if (dialer !== null) {
+				if (candidates === null) {
+					unanswered.set(coreId, { core, until: now + UNANSWERED_FOR })
+					return yield* Effect.die(new Error('That Core is offline.'))
+				}
+				unanswered.delete(coreId)
 				yield* desktop.ConnectCore({ ...target, address: core.address, introduced: candidates })
 			}
-			if (!(yield* desktop.CheckCoreSession({ coreId, account }))) {
-				const { ticket } = yield* backend
-					.IssueTicket({ id: coreId })
-					.pipe(Effect.catchTags({ NotFound: () => Effect.fail(new CoreNotOnAccount({ coreId })) }))
-				yield* desktop.SignInToCore({ ...target, ticket })
-			}
+			if (!signedIn) yield* desktop.SignInToCore({ ...target, ticket })
 		})
 		return CoreSocket.of({
 			open: Effect.fn('CoreSocket.open')(function* (coreId: string) {
@@ -136,7 +160,6 @@ export const socketProtocol = <R>(
 		options?.failFast
 			? {
 					retryTransientErrors: false,
-					// Each try asks the backend where the Core is, so tries stay sparse.
 					retryPolicy: Schedule.min([
 						Schedule.exponential(1000, 2),
 						Schedule.spaced('30 seconds'),

@@ -23,13 +23,14 @@ const previous: Manifest = NodeFS.existsSync(manifestPath)
 const blobs = new Map<string, string>()
 const folders = new Map<string, Set<string>>()
 // `git ls-files -s -z`: "<mode> <blob> <stage>\t<path>\0" per file.
-const entries = NodeChildProcess.execFileSync('git', ['ls-files', '-s', '-z'], {
-	encoding: 'utf8',
-	maxBuffer: 64 * 1024 * 1024,
-}).split('\0')
+const entries = NodeChildProcess.execFileSync(
+	'git',
+	['ls-files', '-s', '-z', '--recurse-submodules'],
+	{ encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+).split('\0')
 for (const entry of entries) {
 	const fields = /^(?<mode>\d+) (?<blob>\w+) \d+\t(?<path>.+)$/s.exec(entry)?.groups
-	// Symlinks and submodules have no mtime of their own to keep.
+	// A symlink has no mtime of its own to keep, nor does a submodule that is not checked out.
 	if (!fields?.blob || !fields.path || fields.mode === '120000' || fields.mode === '160000')
 		continue
 	blobs.set(fields.path, fields.blob)

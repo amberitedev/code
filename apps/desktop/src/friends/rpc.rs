@@ -10,16 +10,17 @@ use rsfx::schema::{self, Json};
 
 use crate::engine_handle::EngineHandle;
 use crate::presence::Presence;
+use crate::state::Desktop;
 
 use super::state::account;
 
 rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
-rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
 rsfx::import!({ BackendRefused, NotSignedIn, SharingUnavailable } from "@amberite/contracts/engine");
 
-use desktop_rpcs::{
-    AddFriend, BlockUser, DeclineShareInvite, ReadNotification, RemoveFriend,
-    UnblockUser, WatchFriends, WatchNotifications,
+use crate::DesktopRpcs;
+use crate::desktop_rpcs::{
+    AddFriend, BlockUser, DeclineShareInvite, ReadNotification, RefreshAccount,
+    RemoveFriend, UnblockUser, WatchAccount, WatchFriends, WatchNotifications,
 };
 
 pub fn handlers(
@@ -27,12 +28,31 @@ pub fn handlers(
     startup: EngineHandle,
     presence: Arc<Presence>,
 ) -> RpcServerBuilder<DesktopRpcs> {
-    let sessions = move || startup.clone();
+    let startup = move || startup.clone();
     let social = {
         let presence = Arc::clone(&presence);
         move || presence.friends_socket.social().clone()
     };
     builder
+        .handle_stream({
+            let social = social.clone();
+            move |_: WatchAccount, _| {
+                social()
+                    .account()
+                    .changes()
+                    .filter_map(|account| std::future::ready(account.map(Ok)))
+            }
+        })
+        .handle({
+            let (startup, presence) = (startup.clone(), Arc::clone(&presence));
+            move |_: RefreshAccount, _| {
+                let (startup, presence) = (startup(), Arc::clone(&presence));
+                async move {
+                    let desktop = ready(startup).await?;
+                    changed(&presence, &desktop).await
+                }
+            }
+        })
         .handle_stream({
             let social = social.clone();
             move |_: WatchFriends, _| {
@@ -49,87 +69,90 @@ pub fn handlers(
             }
         })
         .handle({
-            let (sessions, presence) =
-                (sessions.clone(), Arc::clone(&presence));
+            let (startup, presence) = (startup.clone(), Arc::clone(&presence));
             move |AddFriend { user }, _| {
-                let (sessions, presence) = (sessions(), Arc::clone(&presence));
+                let (startup, presence) = (startup(), Arc::clone(&presence));
                 async move {
-                    let sessions = ready(sessions).await?;
-                    call(&sessions, backend_rpcs::AddFriend { id: user })
-                        .await?;
-                    changed(&presence, &sessions).await
-                }
-            }
-        })
-        .handle({
-            let (sessions, presence) =
-                (sessions.clone(), Arc::clone(&presence));
-            move |RemoveFriend { user_id }, _| {
-                let (sessions, presence) = (sessions(), Arc::clone(&presence));
-                async move {
-                    let sessions = ready(sessions).await?;
-                    call(&sessions, backend_rpcs::RemoveFriend { id: user_id })
-                        .await?;
-                    changed(&presence, &sessions).await
-                }
-            }
-        })
-        .handle({
-            let (sessions, presence) =
-                (sessions.clone(), Arc::clone(&presence));
-            move |BlockUser { user_id }, _| {
-                let (sessions, presence) = (sessions(), Arc::clone(&presence));
-                async move {
-                    let sessions = ready(sessions).await?;
-                    call(&sessions, backend_rpcs::BlockUser { id: user_id })
-                        .await?;
-                    changed(&presence, &sessions).await
-                }
-            }
-        })
-        .handle({
-            let (sessions, presence) =
-                (sessions.clone(), Arc::clone(&presence));
-            move |UnblockUser { user_id }, _| {
-                let (sessions, presence) = (sessions(), Arc::clone(&presence));
-                async move {
-                    let sessions = ready(sessions).await?;
-                    call(&sessions, backend_rpcs::UnblockUser { id: user_id })
-                        .await?;
-                    changed(&presence, &sessions).await
-                }
-            }
-        })
-        .handle({
-            let (sessions, social) = (sessions.clone(), social.clone());
-            move |DeclineShareInvite { shared_instance_id }, _| {
-                let (sessions, social) = (sessions(), social());
-                async move {
-                    let sessions = ready(sessions).await?;
+                    let desktop = ready(startup).await?;
                     call(
-                        &sessions,
+                        &desktop.sessions,
+                        backend_rpcs::AddFriend { id: user },
+                    )
+                    .await?;
+                    changed(&presence, &desktop).await
+                }
+            }
+        })
+        .handle({
+            let (startup, presence) = (startup.clone(), Arc::clone(&presence));
+            move |RemoveFriend { user_id }, _| {
+                let (startup, presence) = (startup(), Arc::clone(&presence));
+                async move {
+                    let desktop = ready(startup).await?;
+                    call(
+                        &desktop.sessions,
+                        backend_rpcs::RemoveFriend { id: user_id },
+                    )
+                    .await?;
+                    changed(&presence, &desktop).await
+                }
+            }
+        })
+        .handle({
+            let (startup, presence) = (startup.clone(), Arc::clone(&presence));
+            move |BlockUser { user_id }, _| {
+                let (startup, presence) = (startup(), Arc::clone(&presence));
+                async move {
+                    let desktop = ready(startup).await?;
+                    call(
+                        &desktop.sessions,
+                        backend_rpcs::BlockUser { id: user_id },
+                    )
+                    .await?;
+                    changed(&presence, &desktop).await
+                }
+            }
+        })
+        .handle({
+            let (startup, presence) = (startup.clone(), Arc::clone(&presence));
+            move |UnblockUser { user_id }, _| {
+                let (startup, presence) = (startup(), Arc::clone(&presence));
+                async move {
+                    let desktop = ready(startup).await?;
+                    call(
+                        &desktop.sessions,
+                        backend_rpcs::UnblockUser { id: user_id },
+                    )
+                    .await?;
+                    changed(&presence, &desktop).await
+                }
+            }
+        })
+        .handle({
+            let (startup, social) = (startup.clone(), social.clone());
+            move |DeclineShareInvite { shared_instance_id }, _| {
+                let (startup, social) = (startup(), social());
+                async move {
+                    let desktop = ready(startup).await?;
+                    let answered = shared_instance_id.clone();
+                    call(
+                        &desktop.sessions,
                         backend_rpcs::DeclinePendingInvite {
                             id: shared_instance_id,
                         },
                     )
                     .await?;
-                    if let Err(error) =
-                        social.refresh_notifications(&sessions).await
-                    {
-                        tracing::warn!(
-                            "Could not read the notifications: {error:#}"
-                        );
-                    }
+                    social.answered(&answered);
                     Ok(())
                 }
             }
         })
         .handle(move |ReadNotification { id }, _| {
-            let (sessions, social) = (sessions(), social());
+            let (startup, social) = (startup(), social());
             async move {
-                let sessions = ready(sessions).await?;
+                let desktop = ready(startup).await?;
                 call(
-                    &sessions,
+                    &desktop.sessions,
                     backend_rpcs::ReadNotification { id: id.clone() },
                 )
                 .await?;
@@ -139,12 +162,11 @@ pub fn handlers(
         })
 }
 
-/// The signed-in sessions, once the engine has started.
-async fn ready<E>(startup: EngineHandle) -> Result<Sessions, Failure<E>> {
+/// The App's engine, once it has started.
+async fn ready<E>(startup: EngineHandle) -> Result<Desktop, Failure<E>> {
     startup
         .ready()
         .await
-        .map(|desktop| desktop.sessions.clone())
         .map_err(|error| Failure::die(error.description))
 }
 
@@ -185,17 +207,14 @@ where
         })
 }
 
-/// After a change this App made to its friends: the backend's `FriendsChanged` on the socket
-/// reads them again, so only a closed socket reads them here.
+/// After a change this App made to its account: the backend sends it on the socket, so only a
+/// closed socket has anything to do, which is to open.
 async fn changed<E: SocialError>(
     presence: &Presence,
-    sessions: &Sessions,
+    desktop: &Desktop,
 ) -> Result<(), Failure<E>> {
-    if presence.friends_socket.is_connected().await {
-        return Ok(());
-    }
-    let social = presence.friends_socket.social();
-    social.refresh_friends(sessions).await.map_err(unavailable)
+    let socket = &presence.friends_socket;
+    socket.connect(desktop).await.map_err(unavailable)
 }
 
 fn unavailable<E: SocialError>(error: impl std::fmt::Display) -> Failure<E> {

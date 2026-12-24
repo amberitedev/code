@@ -1,16 +1,15 @@
 use crate::state::Sessions;
 use reqwest::Url;
 
-/// The account service the host routes Modrinth account calls to.
+/// The account service the host routes Amberite account calls to.
 #[derive(Debug)]
 pub struct AccountEndpoints {
     pub(crate) api: Url,
-    web: String,
     socket: String,
 }
 
 impl AccountEndpoints {
-    pub fn new(api: &str, web: Option<&str>) -> crate::Result<Self> {
+    pub fn new(api: &str) -> crate::Result<Self> {
         let api = Url::parse(api)?;
         if !matches!(api.scheme(), "http" | "https") || api.cannot_be_a_base() {
             return Err(crate::ErrorKind::InputError(
@@ -25,11 +24,9 @@ impl AccountEndpoints {
                 crate::ErrorKind::InputError("Invalid socket URL".into())
             })?;
         let api = format!("{}/", api.as_str().trim_end_matches('/'));
-        let web = format!("{}/", web.unwrap_or(&api).trim_end_matches('/'));
         let socket = format!("{}/", socket.as_str().trim_end_matches('/'));
         Ok(Self {
             api: Url::parse(&api)?,
-            web,
             socket,
         })
     }
@@ -42,16 +39,6 @@ pub fn enabled(sessions: &Sessions) -> bool {
 /// The account service's API, when the host routes accounts to one.
 pub fn api(sessions: &Sessions) -> Option<&Url> {
     sessions.accounts.as_ref().map(|config| &config.api)
-}
-
-pub fn login_url(sessions: &Sessions, sign_up: bool) -> Option<String> {
-    sessions.accounts.as_ref().map(|config| {
-        format!(
-            "{}auth/{}",
-            config.web,
-            if sign_up { "sign-up" } else { "sign-in" }
-        )
-    })
 }
 
 /// The account service's sockets, when the host routes accounts to one.
@@ -88,7 +75,7 @@ mod tests {
 
     fn signed_in(accounts: Option<&str>) -> Sessions {
         let sessions = Sessions::new(
-            accounts.map(|api| AccountEndpoints::new(api, None).unwrap()),
+            accounts.map(|api| AccountEndpoints::new(api).unwrap()),
         );
         sessions.set_modrinth_session(Some(ModrinthSession {
             token: "imported-session".into(),
