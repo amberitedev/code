@@ -15,9 +15,9 @@ export const CARGO_RUNNING = 'cargo-running'
 const SEEDED_FOLDERS = ['debug/deps', 'debug/build', 'debug/.fingerprint', 'rsfx']
 // rustc's incremental data, which `rustc-wrapper.rs` keeps independent of the folder.
 const INCREMENTAL = 'debug/incremental'
-// Each crate has data per way it was compiled: checked, built, with its tests, under Clippy. Other
-// features and lockfiles leave more behind, which nothing removes.
-const INCREMENTAL_KINDS = 4
+// Each crate has data per way it was compiled: built, checked, or under Clippy, each with or without
+// its tests. Other features and lockfiles leave more behind, which nothing removes.
+const INCREMENTAL_KINDS = 6
 const SEED_COPIES = 64
 // The checkouts that ran Cargo most recently, of which a new build output takes the closest.
 const SEED_CANDIDATES = 6
@@ -134,7 +134,11 @@ export async function seedBuildOutput(
 			if (NodeFS.existsSync(debug)) return
 			const seeding = NodePath.join(targetDir, `seeding.${process.pid}.${NodeCrypto.randomUUID()}`)
 			const before = idleRun(source)
-			if (!before || !NodeFS.existsSync(NodePath.join(source, 'debug', '.fingerprint'))) continue
+			if (!before) continue
+			if (!NodeFS.existsSync(NodePath.join(source, 'debug', '.fingerprint'))) {
+				log('info', `${label} did not copy ${source}, which has no debug/.fingerprint`)
+				continue
+			}
 			const copied = performance.now()
 			try {
 				await copyBuildOutput(source, seeding)

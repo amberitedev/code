@@ -29,7 +29,7 @@ export async function runCargo(
 	NodeFS.writeFileSync(running, '')
 	try {
 		const env = cargoEnv({ ...spec.env, ...build.env, CARGO_TARGET_DIR: build.targetDir })
-		// Not in CI, which always builds in one folder, nor over a wrapper the person set.
+		// Not in CI, which always builds in one folder, nor over a wrapper the environment names.
 		if (!env.CI && !env.RUSTC_WRAPPER) {
 			env.RUSTC_WRAPPER = rustcWrapper(build.cwd, build.targetDir, env)
 		}

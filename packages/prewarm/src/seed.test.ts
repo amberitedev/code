@@ -77,7 +77,7 @@ describe('seeding a build output', () => {
 				)
 			write(NodePath.join(source, dep), read(gone))
 			// Data of earlier compiles, the last finished one, and one still running.
-			for (const at of [1, 2, 3, 4, 5]) {
+			for (const at of [1, 2, 3, 4, 5, 6, 7]) {
 				const crate = NodePath.join(source, 'incremental', `engine-${at}`)
 				write(NodePath.join(crate, `s-h${at}-aa-old`, 'a.o'))
 				write(NodePath.join(crate, `s-i${at}-aa-new`, 'a.o'))
@@ -118,13 +118,15 @@ describe('seeding a build output', () => {
 			expect(NodeFS.readdirSync(NodePath.join(seeded, '.fingerprint'))).toEqual([
 				'engine-0123456789abcdef',
 			])
-			// The newest finished compile of the crate's four newest folders, with the lock file rustc
+			// The newest finished compile of the crate's six newest folders, with the lock file rustc
 			// needs to keep it.
 			const incremental = NodePath.join(seeded, 'incremental')
-			expect(NodeFS.readdirSync(incremental)).toEqual([2, 3, 4, 5].map((at) => `engine-${at}`))
-			expect(NodeFS.readdirSync(NodePath.join(incremental, 'engine-5')).sort()).toEqual([
-				's-i5-aa-new',
-				's-i5-aa.lock',
+			expect(NodeFS.readdirSync(incremental)).toEqual(
+				[2, 3, 4, 5, 6, 7].map((at) => `engine-${at}`),
+			)
+			expect(NodeFS.readdirSync(NodePath.join(incremental, 'engine-7')).sort()).toEqual([
+				's-i7-aa-new',
+				's-i7-aa.lock',
 			])
 			// What build scripts recorded about the source points here, as old as it was.
 			const moved = NodePath.join(seeded, 'build', 'app-0123456789abcdef', 'output')
