@@ -80,7 +80,7 @@ const messages = defineMessages({
 	removeDescription: {
 		id: 'servers.play.remove-player-description',
 		defaultMessage:
-			'Remove {username} from this server? They stop getting its content updates and come off its whitelist. This does not ban them.',
+			'Remove {username} from this server? They stop getting its content updates and come off its whitelist, unless they were also added by name. This does not ban them.',
 	},
 	playFailed: { id: 'servers.play.failed', defaultMessage: 'Could not play the server' },
 	inviteFailed: { id: 'servers.play.invite-failed', defaultMessage: 'Could not invite players' },

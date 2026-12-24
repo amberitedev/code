@@ -242,6 +242,22 @@ NodeTest.test('a Core is told when who may play on its servers changed', async (
 				"INSERT INTO hosted_servers (core_id,server_id,instance_id,name,port) VALUES ('core','other','theirs','Other',25566)",
 			),
 		])
+		// Someone kicked from a share loses their own server that followed it.
+		await db.batch([
+			db.prepare(
+				"INSERT INTO shared_instances (id,owner_id,name,created) VALUES ('kicked','friend','Kicked','x')",
+			),
+			db.prepare(
+				"INSERT INTO shared_instance_users (instance_id,user_id,joined_at,join_type) VALUES ('kicked','owner','x','invite')",
+			),
+			db.prepare(
+				"INSERT INTO hosted_servers (core_id,server_id,instance_id,name,port) VALUES ('core','third','kicked','Third',25567)",
+			),
+		])
+		const kicked = told()
+		await call('RemoveInstanceUsers', { id: 'kicked', userIds: ['owner'] }, 'mra_friend')
+		NodeAssert.deepEqual(await kicked, { _tag: 'PlayersChanged' })
+
 		const deleted = told()
 		await call('DeleteUser', { id: 'friend' }, 'mra_friend')
 		NodeAssert.deepEqual(await deleted, { _tag: 'PlayersChanged' })
