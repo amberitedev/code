@@ -18,9 +18,7 @@ import {
 
 /** Empty when the instance has no share. */
 export const SharedInstanceUsers = Schema.Struct({
-	user_ids: Schema.Array(Schema.String),
 	users: Schema.Array(InstanceUser),
-	tokens: Num.i32,
 })
 export type SharedInstanceUsers = typeof SharedInstanceUsers.Type
 

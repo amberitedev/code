@@ -607,8 +607,10 @@ mod tests {
         // Pending until it runs, so an update waits for it.
         assert!(servers.unsettled());
 
-        // A stop cancels it, and counts as done.
+        // A stop cancels it, and counts as done, also while an update holds the server.
+        let update = servers.hold_for_core(&server).unwrap();
         servers.stop(&server).await.unwrap();
+        drop(update);
         assert!(!servers.unsettled());
         assert!(servers.retry(&server, &run).await.is_none());
         assert!(matches!(

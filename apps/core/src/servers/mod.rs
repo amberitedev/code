@@ -888,7 +888,11 @@ impl Servers {
             return Err(ServerError::BackingUp);
         }
         match self.tell(id, Message::Stop).await {
-            Err(ServerError::NotRunning) if cancelled => return Ok(()),
+            Err(ServerError::NotRunning | ServerError::Installing)
+                if cancelled =>
+            {
+                return Ok(());
+            }
             sent => sent?,
         }
         self.set_phase(id, Phase::Stopping);
@@ -905,7 +909,11 @@ impl Servers {
             Err(error) => {
                 self.killed.lock().expect("not poisoned").remove(id);
                 match error {
-                    ServerError::NotRunning if cancelled => Ok(()),
+                    ServerError::NotRunning | ServerError::Installing
+                        if cancelled =>
+                    {
+                        Ok(())
+                    }
                     error => Err(error),
                 }
             }

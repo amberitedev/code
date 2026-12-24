@@ -7,20 +7,13 @@ pub use crate::sharing::history::SharedInstanceHistoryEntry;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SharedInstanceUsers {
-    pub user_ids: Vec<String>,
     #[serde(default)]
     pub users: Vec<SharedInstanceUser>,
-    #[serde(default)]
-    pub tokens: i32,
 }
 
 impl SharedInstanceUsers {
     pub(super) fn empty() -> Self {
-        Self {
-            user_ids: Vec::new(),
-            users: Vec::new(),
-            tokens: 0,
-        }
+        Self { users: Vec::new() }
     }
 
     /// Who the backend says a share is shared with. It tells a player nobody.
@@ -29,13 +22,11 @@ impl SharedInstanceUsers {
             return Ok(Self::empty());
         };
         Ok(Self {
-            user_ids: users.users.iter().map(|user| user.id.clone()).collect(),
             users: users
                 .users
                 .iter()
                 .map(SharedInstanceUser::of)
                 .collect::<crate::Result<_>>()?,
-            tokens: users.tokens as i32,
         })
     }
 }
