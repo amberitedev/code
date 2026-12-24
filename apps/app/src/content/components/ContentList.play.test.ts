@@ -1,3 +1,5 @@
+import { Backend } from '@amberite/client-runtime/backend'
+import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Cores } from '@amberite/client-runtime/core'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
@@ -128,6 +130,8 @@ const makeHost = (
 				Layer.mergeAll(
 					Layer.mock(Engine)({}),
 					Layer.mock(Cores)({}),
+					Layer.mock(Backend)({}),
+					Layer.mock(Desktop)({}),
 					Modrinth.layer({ userAgent: 'amberite/tests' }).pipe(
 						Layer.provide(Layer.succeed(HttpClient.HttpClient, offline)),
 						Layer.provide(Persistence.layerMemory),

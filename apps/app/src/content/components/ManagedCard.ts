@@ -27,6 +27,7 @@ const messages = defineMessages({
 	viewContent: { id: 'content.managed-card.view-content', defaultMessage: 'View content' },
 	providedBy: { id: 'content.managed-card.provided-by', defaultMessage: 'Provided by' },
 	updated: { id: 'content.managed-card.updated', defaultMessage: 'Updated {time}' },
+	synced: { id: 'content.managed-card.synced', defaultMessage: 'Synced {time}' },
 	loading: {
 		id: 'content.managed-card.summary.loading',
 		defaultMessage: 'Loading managed content summary',
@@ -111,10 +112,12 @@ export const ManagedCard = <M>(
 		intl,
 		title,
 		manager,
+		titleIcon = true,
 		content,
 		status,
 		version,
 		updatedAt,
+		syncedAt,
 		installing = false,
 		disabled = false,
 		onView,
@@ -127,12 +130,20 @@ export const ManagedCard = <M>(
 			readonly name: string
 			readonly iconUrl: string | null
 			readonly href?: string | undefined
+			/** A word after the name, such as "server". */
+			readonly suffix?: string | undefined
+			/** Their picture is round. */
+			readonly person?: boolean | undefined
 		}
+		/** Whether the provider's picture also stands beside the title. */
+		readonly titleIcon?: boolean | undefined
 		/** The files it provides. */
 		readonly content: AsyncResult.AsyncResult<Provided, unknown>
 		readonly status?: string | undefined
 		readonly version?: { readonly number: string; readonly href?: string | undefined } | undefined
 		readonly updatedAt?: DateTime.DateTime | undefined
+		/** When its source was last asked for an update. */
+		readonly syncedAt?: DateTime.DateTime | undefined
 		readonly installing?: boolean | undefined
 		readonly disabled?: boolean | undefined
 		readonly onView: M
@@ -166,7 +177,8 @@ export const ManagedCard = <M>(
 		},
 	})
 	const divider = () => BulletDivider(h).class('!mx-0')
-	const updated = updatedAt && DateTime.toEpochMillis(updatedAt)
+	const time = updatedAt ?? syncedAt
+	const updated = time && DateTime.toEpochMillis(time)
 	return h.section
 		.class(
 			'card-surface @container overflow-hidden rounded-[20px] !bg-transparent shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
@@ -181,9 +193,10 @@ export const ManagedCard = <M>(
 					h.div
 						.class('flex min-w-[min(22rem,100%)] flex-[999_1_0%] items-center gap-4 pl-0.5')
 						.children(
-							linkOr(manager.href)
-								.class('shrink-0')
-								.children(Avatar(h, icon('icon', '4rem'))),
+							titleIcon &&
+								linkOr(manager.href)
+									.class('shrink-0')
+									.children(Avatar(h, icon('icon', '4rem'))),
 							h.div
 								.class('flex min-w-0 flex-1 flex-col gap-1.5')
 								.children(
@@ -234,11 +247,14 @@ export const ManagedCard = <M>(
 												key: 'provider',
 												props: {
 													...icon('provider', '1.5rem').props,
-													class: '!rounded-[6px]',
+													circle: manager.person === true,
+													class: manager.person === true ? undefined : '!rounded-[6px]',
 												},
 											}),
 											h.span.class('truncate').attr('title', manager.name).children(manager.name),
 										),
+									manager.suffix !== undefined &&
+										h.span.class('whitespace-nowrap').children(manager.suffix),
 								),
 							),
 							status !== undefined && divider().class('@max-[700px]:hidden'),
@@ -264,7 +280,9 @@ export const ManagedCard = <M>(
 												.children(
 													ClockIcon(h).attr('aria-hidden', 'true').class('size-5 shrink-0'),
 													h.span.children(
-														t(messages.updated, { time: useRelativeTime(intl)(updated) }),
+														t(updatedAt === undefined ? messages.synced : messages.updated, {
+															time: useRelativeTime(intl)(updated),
+														}),
 													),
 												),
 										}),

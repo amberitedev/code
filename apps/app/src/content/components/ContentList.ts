@@ -71,6 +71,7 @@ import { ContentTable, type RowLinks } from './ContentTable.ts'
 import { ContentToolbar } from './ContentToolbar.ts'
 import { ConfirmSide } from './EnabledFor.ts'
 import { LoadFailed } from './LoadFailed.ts'
+import { SharedContentCard } from './SharedContentCard.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
 import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
 import { UpdateAllModal, UpdateItem } from './UpdateAllModal.ts'
@@ -191,6 +192,10 @@ interface Shown {
 		readonly view: AsyncResult.AsyncResult<ContentView, unknown>
 	}
 }
+
+/** The share someone else pushes to this instance. */
+const memberShareOf = (instance: Instance | null) =>
+	instance?.sharedInstance?.role === 'member' ? instance.sharedInstance : null
 
 /** What the list shows now, for the view and for what a message acts on. */
 const shownOf = ({ props, model, queries }: Shown) => {
@@ -355,8 +360,23 @@ export const ContentListNoDeps = Html.component({
 			AsyncResult.isSuccess($.queries.runs) ? $.queries.runs.value : [],
 			instanceId,
 		)
+		const share = where._tag === 'Local' ? memberShareOf(instance) : null
 		return {
+			sharedCard:
+				share !== null &&
+				instance !== null &&
+				Component.child(SharedContentCard, {
+					props: {
+						instanceId,
+						name: instance.name,
+						iconPath: instance.iconPath,
+						share,
+						updating: lock === messages.installing,
+					},
+					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
+				}),
 			linkedCard:
+				share === null &&
 				linked !== null &&
 				Component.child(LinkedModpackCard, {
 					props: {
@@ -368,9 +388,7 @@ export const ContentListNoDeps = Html.component({
 						// A friend's or a server project's modpack only changes with theirs.
 						canSwitch:
 							where._tag === 'Core' ||
-							(instance?.link?._tag === 'ModrinthModpack' &&
-								instance.sharedInstance?.role !== 'member' &&
-								!instance.contentLocked),
+							(instance?.link?._tag === 'ModrinthModpack' && !instance.contentLocked),
 					},
 					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
 				}),
@@ -729,7 +747,10 @@ export const ContentListNoDeps = Html.component({
 			count: model.removing.paths.length,
 			itemType: formatContentTypeSentence(t, list.type, model.removing.paths.length),
 		}
-		const provided = h.props.provided === true || valueOf(h.queries.linked, null) !== null
+		const provided =
+			h.props.provided === true ||
+			valueOf(h.queries.linked, null) !== null ||
+			(where._tag === 'Local' && memberShareOf(instance) !== null)
 		const instanceSearch =
 			where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
 		const linksOf = ({ row, title, project, version, type }: ContentEntry): RowLinks => ({
@@ -781,6 +802,7 @@ export const ContentListNoDeps = Html.component({
 			lock !== null &&
 				h.props.busy === undefined &&
 				Admonition(h, { type: 'info', header: t(messages.readOnly), body: t(lock) }),
+			h.children.sharedCard(),
 			h.children.linkedCard(),
 			ReadyTransition(h, {
 				key: 'ready',

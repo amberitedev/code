@@ -1,4 +1,5 @@
 import { Engine } from '@amberite/client-runtime/engine'
+import { LinkedModpackTag } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { ShareUpdatePreview, WatchInstance } from '@amberite/client-runtime/queries/sharing'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -68,6 +69,7 @@ export class ApplyShareVersion extends Command.Service<ApplyShareVersion>()(
 	{
 		args: { instanceId: Schema.String, sandbox: Schema.Boolean },
 		error: ShareFailed,
+		invalidates: () => [LinkedModpackTag],
 	},
 ) {
 	static readonly layer = this.toLayer(
