@@ -39,9 +39,12 @@ const JAVA_DEPTH: u32 = 2;
 /// The same, in the folder its archive holds, for the versions that have one more in between.
 const INSTALLED_DEPTH: u32 = JAVA_DEPTH + 2;
 
-/// How long the website may take to answer, and then to send all of a Java.
+/// How long the website may take to answer, and then between two parts of a Java.
 const ANSWER_LIMIT: Duration = Duration::from_mins(1);
-const DOWNLOAD_LIMIT: Duration = Duration::from_mins(30);
+const PART_LIMIT: Duration = Duration::from_secs(30);
+/// How long a Java may take to say what it is. On Windows a broken one can show an error and wait
+/// for somebody to click it away.
+const CHECK_LIMIT: Duration = Duration::from_mins(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum JavaError {
@@ -85,7 +88,8 @@ pub struct Java {
 }
 
 impl Java {
-    /// Runs the Java at `path`, the program or the folder it is installed in, to see what it is.
+    /// Runs the Java at `path` to see what it is: the program, its `bin`, or the folder it is
+    /// installed in. Never runs a program that is not `java`, `java.exe` or `javaw.exe`, or a link to one.
     pub async fn check(path: &Path) -> Result<Self> {
         Self::check_within(path, JAVA_DEPTH).await
     }
@@ -96,15 +100,33 @@ impl Java {
             reason,
         };
         let given = path.to_owned();
-        let program = blocking(move || {
-            if given.is_dir() {
-                program_in(&given, depth)
+        let (program, real) = blocking(move || {
+            let program = if given.metadata()?.is_dir() {
+                let inside = Some(given.join(PROGRAM));
+                inside
+                    .filter(|program| program.is_file())
+                    .or_else(|| program_in(&given, depth))
+                    .ok_or_else(|| io::Error::other("it has no bin/java"))?
             } else {
-                Some(given)
-            }
+                given
+            };
+            let real = fs::canonicalize(&program);
+            let real = real.unwrap_or_else(|_| program.clone());
+            io::Result::Ok((program, real))
         })
         .await
-        .ok_or_else(|| not_java("it has no bin/java".to_owned()))?;
+        .map_err(|error| not_java(error.to_string()))?;
+        // Somebody may have picked the installer of a Java. A link to one can have any name.
+        let is_java = [&program, &real].into_iter().any(|path| {
+            path.file_name().is_some_and(|name| {
+                ["java", "java.exe", "javaw.exe"]
+                    .iter()
+                    .any(|java| name.eq_ignore_ascii_case(java))
+            })
+        });
+        if !is_java {
+            return Err(not_java("it is another program".to_owned()));
+        }
         let mut command = Command::new(&program);
         command
             .args(["-XshowSettings:properties", "-version"])
@@ -120,9 +142,9 @@ impl Java {
         command.creation_flags(
             windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
         );
-        let output = command
-            .output()
+        let output = clock::timeout(CHECK_LIMIT, command.output())
             .await
+            .map_err(|_| not_java("it did not answer".to_owned()))?
             .map_err(|error| not_java(error.to_string()))?;
         let answer = String::from_utf8_lossy(&output.stderr);
         let property = |name: &str| {
@@ -170,7 +192,8 @@ impl Java {
     }
 
     /// Installs the newest update of Java `major` in a folder of its own inside `folder`, or
-    /// returns the one already there. Asks [Azul](https://www.azul.com) either way, so look with
+    /// returns the one already there. One that no longer works stays, as it may still run a server,
+    /// and gets a new one beside it. Asks [Azul](https://www.azul.com) either way, so look with
     /// [`Java::find`] first. Earlier updates stay. `progress` gets the bytes downloaded so far and in total.
     pub async fn install(
         major: u32,
@@ -181,20 +204,24 @@ impl Java {
         let package = Package::newest(&web, major).await?;
         let version: Vec<_> =
             package.java_version.iter().map(u32::to_string).collect();
-        let home = folder.join(format!("java-{}", version.join(".")));
+        let name = format!("java-{}", version.join("."));
+        let mut home = folder.join(&name);
 
         tokio::fs::create_dir_all(folder).await?;
         // A second install at the same time waits here, then returns what the first installed.
         let lock = lock(&folder.join(format!("java-{major}.lock"))).await?;
-        let there = home.clone();
-        // One that fails now may still run a server, so it is not replaced.
-        if blocking(move || {
-            !incomplete(&there).exists()
-                && program_in(&there, INSTALLED_DEPTH).is_some()
-        })
-        .await
-        {
-            return Self::check_within(&home, INSTALLED_DEPTH).await;
+        for next in 2.. {
+            let there = home.clone();
+            let free = blocking(move || {
+                !there.exists() || incomplete(&there).exists()
+            });
+            if free.await {
+                break;
+            }
+            if let Ok(java) = Self::check_within(&home, INSTALLED_DEPTH).await {
+                return Ok(java);
+            }
+            home = folder.join(format!("{name}-{next}"));
         }
         let archive = package.download(&web, &mut progress).await?;
         let new = home.clone();
@@ -464,16 +491,14 @@ impl Package {
         .await?;
         let total = answer.content_length().unwrap_or(self.size);
         let mut hash = Sha256::new();
-        let archive = within(DOWNLOAD_LIMIT, async {
-            let mut archive = Vec::new();
-            while let Some(part) = answer.chunk().await? {
-                hash.update(&part);
-                archive.extend_from_slice(&part);
-                progress(archive.len() as u64, total);
-            }
-            Ok(archive)
-        })
-        .await?;
+        let mut archive = Vec::new();
+        while let Some(part) =
+            within(PART_LIMIT, async { Ok(answer.chunk().await?) }).await?
+        {
+            hash.update(&part);
+            archive.extend_from_slice(&part);
+            progress(archive.len() as u64, total);
+        }
         let hash: String = hash
             .finalize()
             .iter()

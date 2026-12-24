@@ -51,6 +51,25 @@ async fn installs_each_java_minecraft_needs() {
     assert_eq!(repaired, again);
     assert_eq!(ours(Java::find(&folder).await), [8, 17, 21, 25]);
 
+    // As when a virus scanner took a file. It may still run a server, so it stays where it is.
+    let bin = repaired.path.parent().unwrap();
+    fs::remove_file(bin.with_file_name("lib").join("rt.jar")).unwrap();
+    assert_eq!(ours(Java::find(&folder).await), [17, 21, 25]);
+    let beside = Java::install(8, &folder, |_, _| ()).await.unwrap();
+    assert_ne!(beside.path, repaired.path);
+    assert!(repaired.path.exists());
+    assert_eq!(ours(Java::find(&folder).await), [8, 17, 21, 25]);
+    let again = Java::install(8, &folder, |_, _| panic!("it is there")).await;
+    assert_eq!(again.unwrap(), beside);
+
+    let bin = beside.path.parent().unwrap();
+    assert_eq!(Java::check(bin).await.unwrap(), beside);
+
+    fs::remove_file(&beside.path).unwrap();
+    let third = Java::install(8, &folder, |_, _| ()).await.unwrap();
+    assert_ne!(third.path, beside.path);
+    assert!(bin.exists());
+
     fs::remove_dir_all(&folder).unwrap();
 }
 
@@ -58,14 +77,11 @@ async fn installs_each_java_minecraft_needs() {
 async fn says_what_is_wrong_with_something_else() {
     let error = Java::check(&env::current_exe().unwrap()).await.unwrap_err();
     assert!(
-        error.to_string().contains("is not a working Java"),
+        error.to_string().contains("it is another program"),
         "{error}"
     );
     let error = Java::check(&env::temp_dir().join("nothing-here"))
         .await
         .unwrap_err();
-    assert!(
-        error.to_string().contains("is not a working Java"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("(os error 2)"), "{error}");
 }
