@@ -225,9 +225,9 @@ export const InvitePlayersModal = Html.component({
 		const target =
 			model.picked ?? found.find((user) => user.username.toLowerCase() === typed) ?? null
 
-		const face = (user: Person) =>
+		const face = (user: Person, place: 'found' | 'friend') =>
 			Avatar(h, {
-				key: 'avatar',
+				key: `${place}:${user.username}`,
 				props: {
 					src: user.avatarUrl,
 					alt: t(messages.avatarAlt, { username: user.username }),
@@ -308,7 +308,7 @@ export const InvitePlayersModal = Html.component({
 														'flex min-w-0 cursor-pointer items-center gap-2 bg-surface-4 px-4 py-3 text-left data-[highlighted]:brightness-115',
 													)
 													.children(
-														user !== undefined && face(user),
+														user !== undefined && face(user, 'found'),
 														h.span
 															.class('min-w-0 truncate font-semibold text-primary')
 															.children(item.label),
@@ -341,7 +341,7 @@ export const InvitePlayersModal = Html.component({
 							h.span
 								.class('relative flex shrink-0')
 								.children(
-									face(user),
+									face(user, 'friend'),
 									user.online &&
 										h.span.class(
 											'absolute bottom-[1.5px] right-[-1.5px] size-[9px] rounded-full border-[1.5px] border-solid border-surface-2 bg-green',

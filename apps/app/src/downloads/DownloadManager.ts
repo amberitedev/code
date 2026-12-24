@@ -698,7 +698,7 @@ const Section = (
 					}),
 			),
 			Collapsible(h, {
-				key: 'rows',
+				key: `rows:${id}`,
 				props: { collapsed: folded },
 				slots: {
 					body: h.div
@@ -720,7 +720,7 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 					)
 					.children(task.placeholder(h).class('size-6 text-primary').attr('aria-hidden', 'true'))
 			: InstanceIcon(h, {
-					key: 'icon',
+					key: `icon:${id}`,
 					props: {
 						instanceId: icon.instanceId,
 						name: title,
@@ -778,7 +778,7 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 							.children(about),
 				leave !== null &&
 					Tooltip(h, {
-						key: 'leave',
+						key: `leave:${id}`,
 						text: leave.label,
 						trigger: IconButton(h, {
 							label: leave.label,
@@ -796,7 +796,7 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 				h.div.class('flex flex-col gap-2').children(
 					h.div.class('download-manager-progress').children(
 						ProgressBar(h, {
-							key: 'progress',
+							key: `progress:${id}`,
 							progress: task.progress ?? 0,
 							waiting: task.progress === null,
 							label: `${title}: ${text}`,
@@ -812,7 +812,7 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 								h.span.children(task.progressLabel),
 								task.eta !== '' &&
 									HoverTip(h, {
-										key: 'eta',
+										key: `eta:${id}`,
 										text: intl.formatMessage(messages.eta),
 										labelled: false,
 										trigger: h.span.class('pr-2').children(task.eta),

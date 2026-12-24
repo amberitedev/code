@@ -342,7 +342,7 @@ export const ServerSetup = Html.component({
 												.children(
 													h.div.class('flex min-w-0 items-center gap-2.5 overflow-hidden').children(
 														InstanceIcon(h, {
-															key: 'icon',
+															key: id,
 															props: { instanceId: id, name, iconPath, size: '2rem' },
 														}),
 														h.span.class('truncate font-semibold text-contrast').children(name),

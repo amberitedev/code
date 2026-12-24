@@ -131,6 +131,7 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 										)
 										.on('click', Message.ClickedOpen({ instanceId: instance.id })),
 									InstanceIcon(h, {
+										key: instance.id,
 										props: {
 											instanceId: instance.id,
 											name: instance.name,

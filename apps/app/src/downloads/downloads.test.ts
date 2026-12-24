@@ -99,3 +99,24 @@ it.effect(
 				.toBeEnabled(),
 		),
 )
+
+it.effect('shows two running downloads with pictures side by side', () =>
+	Effect.map(HtmlScene.make(DownloadManagerNoDeps, {}), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.shared(DebugExports, { exports: [], choosing: [] })
+			.loaded('settings', clientSettings)
+			.loaded('cores', [])
+			.loaded('runs', local, [
+				tracked(run({ executionId: 'a', title: 'Survival', icon: 'a.png' })),
+				tracked(run({ executionId: 'b', title: 'Creative', icon: 'b.png' })),
+			])
+			.childEmit(Popover, 'tasks', {
+				_tag: 'RequestedOpen',
+				triggerId: null,
+				reason: 'trigger-press',
+			})
+			.expect(Locator.text('Creative'))
+			.toExist(),
+	),
+)

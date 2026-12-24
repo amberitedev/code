@@ -14,9 +14,11 @@ it.effect('lists only the hidden instances, and shows one in the library again',
 	Effect.map(HtmlScene.make(HiddenInstancesSettingsNoDeps, {}), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
-			.loaded('instances', [instance('Survival'), instance('Hidden')])
-			.loaded('hidden', ['Hidden'])
+			.loaded('instances', [instance('Survival'), instance('Hidden'), instance('Old')])
+			.loaded('hidden', ['Hidden', 'Old'])
 			.expect(HtmlLocator.role('button', { name: 'Open Hidden' }))
+			.toExist()
+			.expect(HtmlLocator.role('button', { name: 'Open Old' }))
 			.toExist()
 			.expect(HtmlLocator.role('button', { name: 'Open Survival' }))
 			.toBeAbsent()

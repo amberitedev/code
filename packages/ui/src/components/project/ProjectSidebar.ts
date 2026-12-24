@@ -546,7 +546,7 @@ export const ProjectSidebarCreators = <M>(
 									h.span.class('min-w-0 overflow-hidden truncate').children(member.user.username),
 									member.isOwner === true &&
 										Tooltip(h, {
-											key: 'owner',
+											key: `owner:${member.user.username}`,
 											text: intl.formatMessage(messages.owner),
 											trigger: h.button
 												.attrs({ type: 'button', 'aria-label': intl.formatMessage(messages.owner) })
