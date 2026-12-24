@@ -1,6 +1,5 @@
 import { Backend } from '@amberite/client-runtime/backend'
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Session } from '@amberite/client-runtime/session'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -22,7 +21,6 @@ const Removal = UiSchema.TaggedEnum(CoreRemoval)
 export class RemoveCore extends Command.Service<RemoveCore>()('servers/RemoveCore', {
 	args: { core: CoreRef },
 	success: Removal,
-	invalidates: () => [AccountCores],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
@@ -35,6 +33,7 @@ export class RemoveCore extends Command.Service<RemoveCore>()('servers/RemoveCor
 					yield* backend
 						.RemoveCore({ id: core.id })
 						.pipe(Effect.catchTags({ NotFound: () => Effect.void }))
+					yield* desktop.RefreshAccount().pipe(Effect.ignore)
 					const account = yield* SubscriptionRef.get(signedIn)
 					if (account !== null)
 						yield* desktop.SignOutOfCore({ coreId: core.id, account: account.userId })

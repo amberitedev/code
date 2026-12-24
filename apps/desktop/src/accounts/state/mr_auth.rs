@@ -209,7 +209,7 @@ mod tests {
             .handle(fake.handler::<RefreshSession>())
             .build()
             .unwrap();
-        let ended = FakeBackend::serve(server).await;
+        let ended = fake.serve(server).await;
 
         let (past, future) = (-Duration::days(1), Duration::days(1));
         for (backend, expires, stays) in [

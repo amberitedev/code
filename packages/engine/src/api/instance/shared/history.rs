@@ -82,20 +82,14 @@ fn history_error(error: HistoryError<crate::Error>) -> crate::Error {
 /// (`crate::sharing::history::record_push`).
 pub(super) async fn record_push(
     share_id: &str,
-    content: &VersionContent,
     pushed: &Pushed,
     state: &Engine,
 ) {
-    let after = InstanceVersion {
-        manifest: VersionManifest {
-            content: content.clone(),
-            version_hash: shared::Hash([0; 32]).into(),
-            external_files: pushed.external_files.clone(),
-        },
+    let after = SharedVersion {
+        manifest: pushed.manifest.clone(),
         version: pushed.version,
         ready: true,
         download: None,
-        upload: None,
         reports: None,
     };
     let diffs = async {
@@ -103,6 +97,7 @@ pub(super) async fn record_push(
             .await
             .map(|(diffs, _)| diffs)
     };
+    let content = &pushed.manifest.content;
     history::record_push(&AppHistory(state), share_id, content, pushed, diffs)
         .await;
 }
@@ -137,8 +132,8 @@ pub async fn get_shared_instance_history(
 
 /// An entry as the share version it recorded, for the code that reads versions. Its files are
 /// read from the history, so it names no pool.
-fn entry_version(entry: &HistoryEntry) -> InstanceVersion {
-    InstanceVersion {
+fn entry_version(entry: &HistoryEntry) -> SharedVersion {
+    SharedVersion {
         manifest: VersionManifest {
             content: entry.content.clone(),
             version_hash: shared::Hash([0; 32]).into(),
@@ -147,7 +142,6 @@ fn entry_version(entry: &HistoryEntry) -> InstanceVersion {
         version: entry.version,
         ready: true,
         download: None,
-        upload: None,
         reports: None,
     }
 }
@@ -171,8 +165,10 @@ pub(crate) async fn restore_data(
         ProjectType::from_name(&file.file_type)
             .map(|project_type| (project_type, file.file_name.clone()))
     });
+    let held = super::client::held_share(&attachment.id, state).await;
     let mut data = shared_instance_install_data(
         &attachment.id,
+        held.as_ref().and_then(|read| read.share.as_ref()),
         attachment.manager_id.clone(),
         attachment.server_manager_name.clone(),
         attachment.server_manager_icon_url.clone(),

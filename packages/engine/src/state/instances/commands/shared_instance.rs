@@ -137,12 +137,12 @@ pub(crate) async fn shared_instance_pushed_version(
 
 pub(crate) async fn set_shared_instance_pushed_version(
     instance_id: &str,
-    version: &str,
+    versions: Option<&str>,
     pool: &SqliteClient,
 ) -> crate::Result<()> {
     instance_rows::set_shared_instance_pushed_version(
         instance_id,
-        version,
+        versions,
         pool,
     )
     .await

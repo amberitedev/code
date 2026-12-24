@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use shared::Hash;
 
 use crate::sharing::crypto;
-use crate::{ExternalFile, InstanceVersion, Sha256, StoreHost};
+use crate::sharing::versions::SharedVersion;
+use crate::{ExternalFile, Sha256, StoreHost};
 
 /// What a reader needs to fetch one version's files: where they are, and the ticket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,7 +42,7 @@ pub struct InvalidPoolEntry(pub String);
 /// Where readers fetch `version`'s files, as the share `share_id`'s. `None` while the backend
 /// names no holders: the version is not ready, or has no files.
 pub fn pool_access(
-    version: &InstanceVersion,
+    version: &SharedVersion,
     share_id: &str,
 ) -> Option<Arc<PoolAccess>> {
     let download = version.download.as_ref()?;

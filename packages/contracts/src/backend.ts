@@ -1,6 +1,7 @@
 /**
- * The backend's contract: accounts, friends, Cores and shares. Every call is an Effect RPC at
- * `POST /rpc`, JSON, one call per request. Only sockets and images stay plain HTTP (`Paths`).
+ * The backend's contract. Every call is an Effect RPC at `POST /rpc`, JSON, one per request; only
+ * sockets and images stay plain HTTP (`Paths`). A version's files travel as an attachment: raw bytes
+ * after the JSON and a newline, as `application/octet-stream`, which the backend never parses.
  */
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
@@ -10,7 +11,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'
 
-import { MAX_PROOFS, MAX_VERSION_FILES, PUSH_BATCH_FILES } from './limits'
+import { MAX_PROOFS, MAX_VERSION_FILES } from './limits'
 import { HeldVersion, Sha256 } from './store'
 import { StoreHost } from './tickets'
 
@@ -74,7 +75,6 @@ export const ForbiddenReason = Schema.Literals([
 	'quarantined',
 	'sharingBlocked',
 	'accessRevoked',
-	'membersOnly',
 	'ownerCannotLeave',
 	'coreOwnerLocked',
 	'coreScope',
@@ -97,7 +97,6 @@ const ForbiddenText: Record<typeof ForbiddenReason.Type, string> = {
 	quarantined: 'Shared instance is quarantined',
 	sharingBlocked: 'This account cannot use sharing',
 	accessRevoked: 'Shared instance access was revoked',
-	membersOnly: 'Only members see who an instance is shared with',
 	ownerCannotLeave: 'The owner cannot leave their own instance',
 	coreOwnerLocked: 'The account of this Core is locked',
 	coreScope: 'A Core reaches only the shares of its own servers',
@@ -129,6 +128,7 @@ export const ConflictReason = Schema.Literals([
 	'blockSelf',
 	'versionCurrent',
 	'versionUploading',
+	'newerVersion',
 ])
 const ConflictText: Record<typeof ConflictReason.Type, string> = {
 	mainMinecraftAccount: 'Your main Minecraft account cannot be unlinked. Pick another one first.',
@@ -138,6 +138,7 @@ const ConflictText: Record<typeof ConflictReason.Type, string> = {
 	blockSelf: 'You cannot block yourself',
 	versionCurrent: 'The current version cannot be deleted.',
 	versionUploading: 'This version is still uploading.',
+	newerVersion: 'This instance has a newer version. Get it first, then push again.',
 }
 export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', {
 	reason: ConflictReason,
@@ -305,7 +306,6 @@ const Text = (max = 256) => Schema.String.check(Schema.isMaxLength(max), Schema.
 const Nullable = <S extends Schema.Top>(schema: S) =>
 	Schema.NullOr(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)))
 
-/** An uploaded image, at most 256 KiB. */
 const IconImage = Schema.Uint8Array.check(Schema.isMaxLength(256 * 1024))
 
 export const Role = Schema.Literals(['developer', 'moderator', 'admin'])
@@ -442,15 +442,6 @@ export const AuthSession = Schema.Struct({
 })
 export type AuthSession = typeof AuthSession.Type
 
-export const UserFriend = Schema.Struct({
-	id: Schema.String,
-	friendId: Schema.String,
-	/** False while the request waits for an answer. */
-	accepted: Schema.Boolean,
-	created: Schema.String,
-})
-export type UserFriend = typeof UserFriend.Type
-
 export const UserUpdate = Schema.Struct({
 	/** Null goes back to the username. */
 	displayName: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -585,6 +576,17 @@ export const UserStatus = Schema.Struct({
 })
 export type UserStatus = typeof UserStatus.Type
 
+/** A friendship or a request for one, with the other account's profile. */
+export const Friendship = Schema.Struct({
+	user: SearchUser,
+	/** False while the request waits for an answer. */
+	accepted: Schema.Boolean,
+	/** This account sent the request. */
+	sent: Schema.Boolean,
+	created: Schema.String,
+})
+export type Friendship = typeof Friendship.Type
+
 const IdList = Schema.Array(Schema.String.check(Schema.isMaxLength(64))).check(
 	Schema.isMaxLength(100),
 )
@@ -649,8 +651,10 @@ export const StorageReport = Schema.Struct({
 	/** What it may serve a day, and has served today (UTC). */
 	egressCap: Count,
 	egressToday: Count,
-	/** Every version the store holds whole. */
+	/** The versions the store holds whole: all of them, or with `gone` those new to it. */
 	versions: Schema.Array(HeldVersion).check(Schema.isMaxLength(10_000)),
+	/** What it held at its last report and no longer does. Absent when `versions` is everything. */
+	gone: Schema.optionalKey(Schema.Array(Sha256).check(Schema.isMaxLength(10_000))),
 })
 export type StorageReport = typeof StorageReport.Type
 
@@ -702,18 +706,28 @@ export const Dialer = Schema.Struct({
 })
 export type Dialer = typeof Dialer.Type
 
-export const Listener = Schema.Struct({
-	candidates: Candidates,
+/** What it takes to connect to one of the account's Cores. */
+export const ReachedCore = Schema.Struct({
+	core: ListedCore,
+	/** Where the Core listens for the `dialer`. Null without one, and while the Core is offline. */
+	candidates: Schema.NullOr(Candidates),
+	/** Traded for a session on the Core. */
+	ticket: Schema.String,
 })
-export type Listener = typeof Listener.Type
+export type ReachedCore = typeof ReachedCore.Type
 
-/** What the backend sends a Core on its link socket: a device to dial back. */
-export const Introduction = Schema.Struct({
-	/** Names the answer. */
-	request: Schema.String,
-	dialer: Dialer,
-})
-export type Introduction = typeof Introduction.Type
+/** What the backend sends a Core on its link socket. */
+export const CoreMessage = Schema.Union([
+	/** A device to dial back. */
+	Schema.TaggedStruct('Introduction', {
+		/** Names the answer. */
+		request: Schema.String,
+		dialer: Dialer,
+	}),
+	/** Versions to copy from another Core, which has them from now. */
+	Schema.TaggedStruct('Pull', { orders: Schema.Array(PullOrder) }),
+])
+export type CoreMessage = typeof CoreMessage.Type
 
 /** What a Core answers on its link socket: where it listens for the device. */
 export const Introduced = Schema.Struct({
@@ -733,37 +747,18 @@ export const LinkedServer = Schema.Struct({
 })
 export type LinkedServer = typeof LinkedServer.Type
 
-export const SharedInstance = Schema.Struct({
-	name: Schema.String,
-	/** The URL of an uploaded image. Null for an icon editor icon, which `iconConfig` holds. */
-	icon: Nullable(Schema.String),
-	iconConfig: Nullable(IconConfig),
-	quarantine: Schema.Boolean,
-	/** Someone other than the owner joined it once. */
-	installedOnce: Schema.Boolean,
-	/** For a player, the server they came through, which the App adds to the instance's list. */
-	linkedServer: Nullable(LinkedServer),
-})
-export type SharedInstance = typeof SharedInstance.Type
-
 export const JoinType = Schema.Literals(['owner', 'invite', 'link'])
 export type JoinType = typeof JoinType.Type
 
+/** Someone a share or a server is shared with. */
 export const InstanceUser = Schema.Struct({
-	id: Schema.String,
+	...SearchUser.fields,
 	/** Null while the invite is pending. */
 	joinedAt: Nullable(Schema.String),
 	joinType: JoinType,
 	lastPlayed: Nullable(Schema.String),
 })
 export type InstanceUser = typeof InstanceUser.Type
-
-export const InstanceUsers = Schema.Struct({
-	users: Schema.Array(InstanceUser),
-	/** Invite links that still work. */
-	tokens: U32,
-})
-export type InstanceUsers = typeof InstanceUsers.Type
 
 export const InviteLink = Schema.Struct({
 	id: Schema.String,
@@ -773,6 +768,24 @@ export const InviteLink = Schema.Struct({
 	uses: U32,
 })
 export type InviteLink = typeof InviteLink.Type
+
+export const InstanceUsers = Schema.Struct({
+	users: Schema.Array(InstanceUser),
+	/** Invite links someone can still use. */
+	tokens: U32,
+	/** For whoever may change them: every link that has not expired, soonest to expire first. */
+	links: Schema.NullOr(Schema.Array(InviteLink)),
+})
+export type InstanceUsers = typeof InstanceUsers.Type
+
+export const ShareIcon = Schema.Union([
+	/** An uploaded image, at most 256 KiB. */
+	Schema.TaggedStruct('Image', { image: IconImage }),
+	/** An icon editor icon: only its settings, which clients draw themselves. */
+	Schema.TaggedStruct('Generated', { config: IconConfig }),
+	Schema.TaggedStruct('None', {}),
+])
+export type ShareIcon = typeof ShareIcon.Type
 
 export const NewInviteLink = Schema.Struct({
 	/** Seconds, a week when absent. 0 is a year. */
@@ -844,10 +857,7 @@ export const ExternalFile = Schema.Struct({
 	/** The SHA-256 of the encrypted object, which names it on the stores. */
 	object: Sha256,
 	objectSize: Count,
-	/**
-	 * The file's own key. Absent for content files, whose key derives from `sha256`, and in an
-	 * invite's preview, which carries no keys.
-	 */
+	/** The file's own key. Absent for content files, whose key derives from `sha256`. */
 	key: Schema.optionalKey(Sha256),
 })
 export type ExternalFile = typeof ExternalFile.Type
@@ -882,7 +892,10 @@ export const SharedInstanceSummary = Schema.Struct({
 })
 export type SharedInstanceSummary = typeof SharedInstanceSummary.Type
 
-/** A version as the backend stores it. */
+/**
+ * A version as its owner pushed it, and as members get it: an attachment. The backend never reads
+ * it, so whoever installs it checks it.
+ */
 export const VersionManifest = Schema.Struct({
 	content: VersionContent,
 	/** The hash of its sorted distinct object hashes, which names it on the stores. */
@@ -890,6 +903,13 @@ export const VersionManifest = Schema.Struct({
 	externalFiles: Schema.Array(ExternalFile),
 })
 export type VersionManifest = typeof VersionManifest.Type
+
+/** What an invite shows of a version before anyone accepts: no keys and no hashes. */
+export const VersionPreview = Schema.Struct({
+	content: VersionContent,
+	files: Schema.Array(Schema.Struct(Struct.pick(ExternalFile.fields, ['fileName', 'fileType']))),
+})
+export type VersionPreview = typeof VersionPreview.Type
 
 /** Where a ready version's files are, and the fetch ticket for them. */
 export const VersionDownload = Schema.Struct({
@@ -912,20 +932,38 @@ export const VersionReports = Schema.Struct({
 })
 export type VersionReports = typeof VersionReports.Type
 
-/** One version of a share. */
+/** One version of a share. Its `VersionManifest` comes beside it. */
 export const InstanceVersion = Schema.Struct({
-	manifest: VersionManifest,
 	version: I32,
 	/** Its files are on the stores, so members can install it. */
 	ready: Schema.Boolean,
-	/** For a member, once it is ready and has files. */
+	/** Once it is ready and has files. */
 	download: Schema.optionalKey(VersionDownload),
-	/** For its owner, while it is not ready. */
-	upload: Schema.optionalKey(VersionUpload),
 	/** For its owner. */
 	reports: Schema.optionalKey(VersionReports),
 })
 export type InstanceVersion = typeof InstanceVersion.Type
+
+/** A share as one of its people sees it. */
+export const Share = Schema.Struct({
+	ownerId: Schema.String,
+	name: Schema.String,
+	/** The URL of an uploaded image. Null for an icon editor icon, which `iconConfig` holds. */
+	icon: Nullable(Schema.String),
+	iconConfig: Nullable(IconConfig),
+	quarantine: Schema.Boolean,
+	/** Someone other than the owner joined it once. */
+	installedOnce: Schema.Boolean,
+	/** False while the caller's invite waits for an answer. */
+	joined: Schema.Boolean,
+	/** For a player, the server they came through, which the App adds to the instance's list. */
+	linkedServer: Nullable(LinkedServer),
+	/** Null for a player and a pending invitee: they get the content, not who it is shared with. */
+	users: Schema.NullOr(InstanceUsers),
+	/** The newest ready version, or the one uploading before any is. Null when quarantined too. */
+	latest: Schema.NullOr(InstanceVersion),
+})
+export type Share = typeof Share.Type
 
 /**
  * A push's answer: the version it made and, while that is not ready, where its files go. Not the
@@ -939,33 +977,27 @@ export const CreatedVersion = Schema.Struct({
 })
 export type CreatedVersion = typeof CreatedVersion.Type
 
-/** The batches of files a push of `MAX_VERSION_FILES` files takes. */
-const MAX_PUSH_BATCHES = Math.ceil(MAX_VERSION_FILES / PUSH_BATCH_FILES)
-
 /**
- * Some of a push's files, sent before the push itself. Files are sorted by `object` across the
- * whole push, and batches are sent in order, numbered from 0. Sending a batch again replaces it.
- */
-export const VersionFiles = Schema.Struct({
-	/** The version the files belong to. */
-	versionHash: Sha256,
-	batch: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_PUSH_BATCHES - 1 })),
-	files: Schema.Array(ExternalFile).check(
-		Schema.isMinLength(1),
-		Schema.isMaxLength(PUSH_BATCH_FILES),
-	),
-})
-export type VersionFiles = typeof VersionFiles.Type
-
-/**
- * A push, of the files its `batches` `VersionFiles` carried. One with the same files as a version
- * still uploading resumes it.
+ * A push, whole. Its attachment is, in this order: each distinct object's hash as 32 raw bytes,
+ * sorted; each one's size as a little-endian u32, in the same order; a `VersionPreview`; and the
+ * `VersionManifest`, both as JSON. A push of the same files as a version still uploading resumes
+ * it.
  */
 export const NewInstanceVersion = Schema.Struct({
-	content: VersionContent,
+	/** The version it changes, which must be the share's latest. 0 for a first version. */
+	base: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2_147_483_647 })),
 	versionHash: Sha256,
-	/** None for a version without files. */
-	batches: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_PUSH_BATCHES })),
+	/** How many objects the attachment lists. */
+	objects: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_VERSION_FILES })),
+	/** The preview's length in bytes. */
+	preview: U32,
+	/** Copies of the manifest's, so listing shares reads no manifest. */
+	gameVersion: Text(),
+	loader: VersionContent.fields.loader,
+	/** What the share is called from now on. */
+	name: Text(),
+	/** Absent keeps the share's icon. */
+	icon: Schema.optionalKey(ShareIcon),
 	/** The owner's Core that runs a server of this share, which then holds its files. */
 	serverCore: Schema.optionalKey(Text(64)),
 })
@@ -976,15 +1008,12 @@ export const Invite = Schema.Struct({
 	instanceName: Schema.String,
 	instanceIcon: Nullable(Schema.String),
 	instanceIconConfig: Nullable(IconConfig),
-	/** Empty while no version is ready. */
-	gameVersion: Schema.String,
-	loaderVersion: Schema.String,
 	inviter: Nullable(Inviter),
 	managers: Schema.Array(InviteManager),
 	/** Empty for a server's link: players never see the share's members. */
 	instanceUsers: Schema.Array(InviteUser),
-	/** With `version`: the latest ready version, without file keys or download. */
-	version: Schema.optionalKey(InstanceVersion),
+	/** The latest ready version, whose `VersionPreview` comes beside it. */
+	version: Schema.NullOr(I32),
 })
 export type Invite = typeof Invite.Type
 
@@ -1055,6 +1084,27 @@ export type FollowedShare = typeof FollowedShare.Type
 
 const ServerRef = { coreId: Schema.String, serverId: Schema.String }
 
+/** Everything an App shows of the account before anyone opens a page. */
+export const Account = Schema.Struct({
+	user: User,
+	/** The main one first. */
+	minecraftAccounts: Schema.Array(LinkedMinecraftAccount),
+	/** Only what the account chose, without the defaults. */
+	preferences: PreferencesUpdate,
+	friends: Schema.Array(Friendship),
+	blocked: Schema.Array(SearchUser),
+	/** The unread ones, newest first, at most 100. */
+	notifications: Schema.Array(Notification),
+	/** Nobody else is told where a Core is. */
+	cores: Schema.Array(ListedCore),
+	/**
+	 * Every share the account can install: its own, those it joined, and those of servers it plays
+	 * on. Not quarantined ones, nor ones without a ready version. None while it may not share.
+	 */
+	shares: Schema.Array(SharedInstanceSummary),
+})
+export type Account = typeof Account.Type
+
 const SqlValue = Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))
 
 export const SqlAnswer = Schema.Struct({
@@ -1101,6 +1151,18 @@ export class DevAuth extends RpcMiddleware.Service<DevAuth>()('amberite/DevAuth'
 }) {}
 
 const ShareId = { id: Schema.String }
+
+const ShareUpdate = { name: Schema.optionalKey(Text()), icon: Schema.optionalKey(ShareIcon) }
+
+const PushRefused = Schema.Union([
+	NotFound,
+	Forbidden,
+	InvalidInput,
+	LimitReached,
+	NoStorage,
+	PushInFlight,
+	Conflict,
+])
 const ShareVersionId = { id: Schema.String, version: I32 }
 
 /** Calls anyone may make. Some read a credential from the `authorization` header themselves. */
@@ -1122,12 +1184,9 @@ export const PublicRpcs = RpcGroup.make(
 		success: SignInCode,
 		error: Schema.Union([InvalidInput, AlreadySignedIn, RateLimited]),
 	}),
+	/** Attaches the `VersionPreview` of `version`. */
 	Rpc.make('GetInvite', {
-		payload: {
-			id: Schema.String,
-			/** Adds the latest ready version. */
-			version: Schema.optionalKey(Schema.Boolean),
-		},
+		payload: { id: Schema.String },
 		success: Invite,
 		error: NotFound,
 	}),
@@ -1153,6 +1212,11 @@ export const PublicRpcs = RpcGroup.make(
 
 /** Calls made with an account's session. */
 export const AccountRpcs = RpcGroup.make(
+	/**
+	 * The whole account at once. The friends socket sends the same on opening, and then only what
+	 * changes, so an App asks only while it has no socket.
+	 */
+	Rpc.make('GetAccount', { success: Account }),
 	/** What the code a Core shows would sign in, before the owner approves it. */
 	Rpc.make('LookUpSignInCode', {
 		payload: { code: Schema.String.check(Schema.isBetweenLength(1, 32)) },
@@ -1164,106 +1228,83 @@ export const AccountRpcs = RpcGroup.make(
 		success: Schema.Struct({ id: Schema.String, name: Schema.String }),
 		error: Schema.Union([WrongCode, CodeExpired, RateLimited, Forbidden]),
 	}),
-	Rpc.make('ListCores', { success: Schema.Array(ListedCore) }),
-	/** A session ticket for the Core, which it trades for a session of its own. */
-	Rpc.make('IssueTicket', {
-		payload: { id: Schema.String },
-		success: Schema.Struct({ ticket: Schema.String }),
-		error: Schema.Union([NotFound, Unavailable]),
-	}),
-	/** Asks the Core to dial `dialer` back, and answers where the Core listens. */
-	Rpc.make('Introduce', {
-		payload: { id: Schema.String, dialer: Dialer },
-		success: Listener,
+	/**
+	 * Everything needed to connect to a Core. With a `dialer` it asks the Core to dial that back,
+	 * and answers where the Core listens.
+	 */
+	Rpc.make('ReachCore', {
+		payload: { id: Schema.String, dialer: Schema.NullOr(Dialer) },
+		success: ReachedCore,
 		error: Schema.Union([NotFound, Unavailable]),
 	}),
 	Rpc.make('RemoveCore', { payload: { id: Schema.String }, error: NotFound }),
 	/**
-	 * Every share the caller can install: their own, those they joined, and those of servers they
-	 * play on. Not quarantined ones, nor ones without a ready version.
+	 * The share, and all of it the caller may see. Pending invitees may read it too, to preview the
+	 * invite. Attaches the latest version's `VersionManifest`, unless that version is `have`.
 	 */
-	Rpc.make('ListSharedInstances', {
-		success: Schema.Array(SharedInstanceSummary),
-		error: Forbidden,
-	}),
-	Rpc.make('CreateSharedInstance', {
-		payload: { name: Text() },
-		success: Schema.Struct({ id: Schema.String }),
-		error: Schema.Union([Forbidden, LimitReached]),
-	}),
-	/** Pending invitees may read it too, to preview the invite. */
-	Rpc.make('GetSharedInstance', {
-		payload: ShareId,
-		success: SharedInstance,
+	Rpc.make('GetShare', {
+		payload: { ...ShareId, have: Schema.optionalKey(I32) },
+		success: Share,
 		error: Schema.Union([NotFound, NotMember, Forbidden]),
 	}),
-	Rpc.make('UpdateSharedInstance', {
-		payload: { ...ShareId, name: Text() },
-		error: Schema.Union([NotFound, Forbidden]),
+	/** Renames the share or changes its icon. What is absent stays. */
+	Rpc.make('UpdateShare', {
+		payload: { ...ShareId, ...ShareUpdate },
+		error: Schema.Union([NotFound, Forbidden, InvalidInput]),
 	}),
 	/** Its files go once no version names them. */
 	Rpc.make('DeleteSharedInstance', {
 		payload: ShareId,
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	/** Joined members only; players get the content, not who it is shared with. */
-	Rpc.make('ListInstanceUsers', {
-		payload: ShareId,
-		success: InstanceUsers,
-		error: Schema.Union([NotFound, NotMember, Forbidden]),
-	}),
-	/** Answers the ids it could not invite. */
 	Rpc.make('InviteInstanceUsers', {
 		payload: { ...ShareId, userIds: IdList },
-		success: Schema.Struct({ failed: Schema.Array(Schema.String) }),
+		/** `failed` are the ids it could not invite. */
+		success: Schema.Struct({ failed: Schema.Array(Schema.String), users: InstanceUsers }),
 		error: Schema.Union([NotFound, Forbidden, LimitReached]),
 	}),
 	/**
 	 * The owner removes anyone; a member may remove only themselves, which also leaves the
-	 * servers they played it through.
+	 * servers they played it through. Answers who is left, to the owner.
 	 */
 	Rpc.make('RemoveInstanceUsers', {
 		payload: { ...ShareId, userIds: IdList },
+		success: Schema.NullOr(InstanceUsers),
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	Rpc.make('ListInvites', {
-		payload: ShareId,
-		success: Schema.Array(InviteLink),
-		error: Schema.Union([NotFound, Forbidden]),
-	}),
+	/** Makes an invite link. `replaces` is one that goes in the same write. */
 	Rpc.make('CreateInvite', {
-		payload: { ...ShareId, ...NewInviteLink.fields },
-		success: Schema.Struct({ id: Schema.String }),
+		payload: {
+			...ShareId,
+			...NewInviteLink.fields,
+			replaces: Schema.optionalKey(Schema.String),
+		},
+		success: Schema.Struct({ id: Schema.String, users: InstanceUsers }),
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	Rpc.make('AcceptPendingInvite', { payload: ShareId, error: Schema.Union([NotFound, Forbidden]) }),
+	/** Joins, and answers as `GetShare` does. Someone who reads the share already just reads it. */
+	Rpc.make('AcceptPendingInvite', {
+		payload: ShareId,
+		success: Share,
+		error: Schema.Union([NotFound, Forbidden]),
+	}),
 	Rpc.make('DeclinePendingInvite', { payload: ShareId, error: NotFound }),
+	/** Joins, and answers as `GetShare` does. Someone in the share already just reads it. */
 	Rpc.make('AcceptInvite', {
 		payload: { ...ShareId, inviteId: Schema.String },
+		success: Share,
 		error: Schema.Union([NotFound, Forbidden, InvalidInput, LimitReached]),
 	}),
 	Rpc.make('DeleteInvite', {
 		payload: { ...ShareId, inviteId: Schema.String },
+		success: InstanceUsers,
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	Rpc.make('GetLatestVersion', {
-		payload: ShareId,
-		success: InstanceVersion,
-		error: Schema.Union([NotFound, NotMember, Forbidden]),
-	}),
-	Rpc.make('AddVersionFiles', {
-		payload: { ...ShareId, ...VersionFiles.fields },
-		error: Schema.Union([NotFound, Forbidden, InvalidInput, PushInFlight]),
-	}),
+	/** Pushes a version, making the share when it is its first. */
 	Rpc.make('CreateVersion', {
 		payload: { ...ShareId, ...NewInstanceVersion.fields },
 		success: CreatedVersion,
-		error: Schema.Union([NotFound, Forbidden, InvalidInput, LimitReached, NoStorage, PushInFlight]),
-	}),
-	Rpc.make('GetVersion', {
-		payload: ShareVersionId,
-		success: InstanceVersion,
-		error: Schema.Union([NotFound, NotMember, Forbidden]),
+		error: PushRefused,
 	}),
 	/** Not the current version, which members install. */
 	Rpc.make('DeleteVersion', {
@@ -1275,15 +1316,6 @@ export const AccountRpcs = RpcGroup.make(
 		payload: { ...ShareVersionId, coreId: Text(64), kind: FaultKind },
 		error: Schema.Union([NotFound, NotMember, Forbidden]),
 	}),
-	Rpc.make('SetIcon', {
-		payload: { ...ShareId, image: IconImage },
-		error: Schema.Union([NotFound, Forbidden, InvalidInput]),
-	}),
-	Rpc.make('SetGeneratedIcon', {
-		payload: { ...ShareId, icon: IconConfig },
-		error: Schema.Union([NotFound, Forbidden]),
-	}),
-	Rpc.make('RemoveIcon', { payload: ShareId, error: Schema.Union([NotFound, Forbidden]) }),
 	Rpc.make('GetShareStorage', { success: ShareStorage }),
 	/** The caller's own, or anyone's for a moderator. */
 	Rpc.make('GetBlacklistStatus', {
@@ -1313,11 +1345,6 @@ export const AccountRpcs = RpcGroup.make(
 		payload: { ...ServerRef, userIds: IdList },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	Rpc.make('ListPlayerLinks', {
-		payload: ServerRef,
-		success: Schema.Array(InviteLink),
-		error: Schema.Union([NotFound, Forbidden]),
-	}),
 	Rpc.make('CreatePlayerLink', {
 		payload: { ...ServerRef, ...FollowedShare.fields, ...NewInviteLink.fields },
 		success: Schema.Struct({ id: Schema.String }),
@@ -1327,7 +1354,6 @@ export const AccountRpcs = RpcGroup.make(
 		payload: { ...ServerRef, inviteId: Schema.String },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	Rpc.make('ListFriends', { success: Schema.Array(UserFriend) }),
 	/** Sends a request to a user, by id or a linked Minecraft account's name, or accepts theirs. */
 	Rpc.make('AddFriend', {
 		payload: { id: Schema.String },
@@ -1335,7 +1361,6 @@ export const AccountRpcs = RpcGroup.make(
 	}),
 	/** Removes a friend, or declines or cancels a request. */
 	Rpc.make('RemoveFriend', { payload: { id: Schema.String }, error: NotFound }),
-	Rpc.make('ListBlocks', { success: Schema.Array(Schema.String) }),
 	Rpc.make('BlockUser', {
 		payload: { id: Schema.String },
 		error: Schema.Union([NotFound, Conflict]),
@@ -1355,12 +1380,6 @@ export const AccountRpcs = RpcGroup.make(
 		success: UserPreferences,
 		error: Forbidden,
 	}),
-	/** Only what the account chose, without the defaults `GetPreferences` fills in. */
-	Rpc.make('GetChosenPreferences', {
-		payload: { id: Schema.String },
-		success: PreferencesUpdate,
-		error: Forbidden,
-	}),
 	Rpc.make('EditPreferences', {
 		payload: { id: Schema.String, ...PreferencesUpdate.fields },
 		success: UserPreferences,
@@ -1376,25 +1395,14 @@ export const AccountRpcs = RpcGroup.make(
 		error: Schema.Union([Forbidden, InvalidInput]),
 	}),
 	Rpc.make('RemoveAvatar', { payload: { id: Schema.String }, error: Forbidden }),
-	Rpc.make('ListUserNotifications', {
-		payload: { id: Schema.String },
-		success: Schema.Array(Notification),
-		error: Forbidden,
-	}),
-	Rpc.make('GetNotification', {
-		payload: { id: Schema.String },
-		success: Notification,
-		error: NotFound,
-	}),
 	Rpc.make('ReadNotification', { payload: { id: Schema.String }, error: NotFound }),
 	Rpc.make('DeleteNotification', { payload: { id: Schema.String }, error: NotFound }),
-	Rpc.make('GetNotifications', { payload: { ids: IdList }, success: Schema.Array(Notification) }),
 	Rpc.make('ReadNotifications', { payload: { ids: IdList } }),
 	Rpc.make('DeleteNotifications', { payload: { ids: IdList } }),
+	/** Ends the session that calls it. */
+	Rpc.make('LogOut'),
 	Rpc.make('ListSessions', { success: Schema.Array(UserSession) }),
 	Rpc.make('DeleteSession', { payload: { id: Schema.String }, error: NotFound }),
-	/** The caller's own, the main one first. */
-	Rpc.make('ListMinecraftAccounts', { success: Schema.Array(LinkedMinecraftAccount) }),
 	/**
 	 * Links Minecraft accounts, or brings the names of linked ones up to date. Answers the ids
 	 * that belong to someone else's Amberite account, which stay there.
@@ -1451,39 +1459,19 @@ const CoreRpcs = RpcGroup.make(
 		success: Schema.Struct({ id: Schema.String }),
 		error: Schema.Union([Forbidden, LimitReached]),
 	}),
-	Rpc.make('RenameServerShare', {
-		payload: { ...ShareId, name: Text() },
-		error: Schema.Union([NotFound, Forbidden]),
-	}),
-	Rpc.make('DeleteServerShare', { payload: ShareId, error: Schema.Union([NotFound, Forbidden]) }),
-	Rpc.make('SetServerShareIcon', {
-		payload: { ...ShareId, image: IconImage },
+	Rpc.make('UpdateServerShare', {
+		payload: { ...ShareId, ...ShareUpdate },
 		error: Schema.Union([NotFound, Forbidden, InvalidInput]),
 	}),
-	Rpc.make('SetServerShareGeneratedIcon', {
-		payload: { ...ShareId, icon: IconConfig },
-		error: Schema.Union([NotFound, Forbidden]),
-	}),
-	Rpc.make('RemoveServerShareIcon', {
-		payload: ShareId,
-		error: Schema.Union([NotFound, Forbidden]),
-	}),
-	Rpc.make('AddServerShareVersionFiles', {
-		payload: { ...ShareId, ...VersionFiles.fields },
-		error: Schema.Union([NotFound, Forbidden, InvalidInput, PushInFlight]),
-	}),
+	Rpc.make('DeleteServerShare', { payload: ShareId, error: Schema.Union([NotFound, Forbidden]) }),
 	Rpc.make('CreateServerShareVersion', {
 		payload: { ...ShareId, ...NewInstanceVersion.fields },
 		success: CreatedVersion,
-		error: Schema.Union([NotFound, Forbidden, InvalidInput, LimitReached, NoStorage, PushInFlight]),
+		error: PushRefused,
 	}),
+	/** The latest version of a share the owner reads. Attaches its `VersionManifest`. */
 	Rpc.make('GetLatestShareVersion', {
 		payload: ShareId,
-		success: InstanceVersion,
-		error: Schema.Union([NotFound, NotMember, Forbidden]),
-	}),
-	Rpc.make('GetShareVersion', {
-		payload: ShareVersionId,
 		success: InstanceVersion,
 		error: Schema.Union([NotFound, NotMember, Forbidden]),
 	}),
@@ -1521,6 +1509,14 @@ export const BackendRpcs = PublicRpcs.merge(AccountRpcs, CoreRpcs, DevRpcs)
 export const UserId = Schema.String
 export type UserId = typeof UserId.Type
 
+/** The parts of an account that changed, as they are now. */
+export const AccountChange = Schema.Struct(Struct.map(Account.fields, Schema.optionalKey))
+export type AccountChange = typeof AccountChange.Type
+
+/** What of a share changed: who is in it and how it looks, or its versions. */
+export const ShareList = Schema.Literals(['users', 'versions'])
+export type ShareList = typeof ShareList.Type
+
 /** What the backend sends the App. */
 export const FriendsServerMessage = Schema.Union([
 	/** A friend's presence changed. */
@@ -1528,15 +1524,17 @@ export const FriendsServerMessage = Schema.Union([
 	Schema.TaggedStruct('UserOffline', { id: UserId }),
 	/** Every online friend's presence, on connecting. */
 	Schema.TaggedStruct('FriendStatuses', { statuses: Schema.Array(UserStatus) }),
+	/** What changed of the account, by any of its installations: all of it on connecting. */
+	Schema.TaggedStruct('AccountChanged', { account: AccountChange }),
 	Schema.TaggedStruct('FriendRequest', { from: UserId }),
 	Schema.TaggedStruct('FriendRequestRejected', { from: UserId }),
-	/** This account's friends or blocks changed, by any of its installations. */
-	Schema.TaggedStruct('FriendsChanged', {}),
 	Schema.TaggedStruct('Notified', { notification: Notification }),
-	/** A list of a share the account is in changed: a page showing it fetches it again. */
+	/** A share the account is in changed. */
 	Schema.TaggedStruct('SharedInstanceChanged', {
 		sharedInstanceId: Schema.String,
-		list: Schema.Literals(['users', 'versions']),
+		list: ShareList,
+		/** How the account's list shows it now: null once it left the list, absent when unchanged. */
+		summary: Schema.optionalKey(Schema.NullOr(SharedInstanceSummary)),
 	}),
 ])
 export type FriendsServerMessage = typeof FriendsServerMessage.Type
@@ -1556,7 +1554,7 @@ export const Paths = {
 	rpc: '/rpc',
 	/** A Core waits here, with its key, until the owner approves its code: a `null` message. */
 	waitForSignIn: '/core/auth/wait',
-	/** A paired Core keeps this socket open: `Introduction`s in, `Introduced`s out. */
+	/** A paired Core keeps this socket open: `CoreMessage`s in, `Introduced`s out. */
 	linkCore: '/core/link',
 	/** The App's friends socket, `?code=<session>`: `FriendsServerMessage`s in, `FriendsClientMessage`s out. */
 	friends: '/_internal/launcher_socket',

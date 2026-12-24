@@ -1,7 +1,6 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import {
-	AccessibleShares,
 	type JoinPreview,
 	JoinSource,
 	ShareJoinPreview,
@@ -128,7 +127,6 @@ export class InstallShare extends Command.Service<InstallShare>()('sharing/Insta
 	args: { source: JoinSource, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	success: Schema.String,
 	error: ActionFailed,
-	invalidates: () => [AccessibleShares],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {

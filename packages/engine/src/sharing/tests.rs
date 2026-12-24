@@ -6,60 +6,53 @@ use std::path::Path;
 use crate::sharing::backend::fake::FakeBackend;
 use crate::sharing::backend::{Backend, BackendCallError};
 use crate::sharing::push::{
-    self, KeptConfigs, LocateConfig, PushError, PushFile,
+    self, KeptConfigs, LocateConfig, PushError, PushFile, Target,
 };
 use crate::sharing::rules::ShareScope;
-use crate::sharing::shares::{
-    Caller, Icon, ShareBackend, Unavailable, delete_share, set_icon,
-};
-use crate::sharing::versions::loader;
-rsfx::import!({ PUSH_BATCH_FILES } from "@amberite/contracts/limits");
+use crate::sharing::shares::{Caller, ShareBackend, Unavailable, delete_share};
+use crate::sharing::versions::{SharedVersion, loader};
 use rsfx::import;
 use rsfx::rpc::{RpcServer, rpc_group};
 use serde_json::json;
 use sharing_storage::client::StoreClient;
 
 import!({
-    BackendError, BackendRpcs, CoreRemoved, Forbidden, ForbiddenReason, NoStorage, NotFound,
-    NotFoundResource, NotMember,
-    VersionContent
+    BackendError, BackendRpcs, Conflict, ConflictReason, CoreRemoved, Forbidden, ForbiddenReason,
+    InstanceVersion, NoStorage, NotFound, NotFoundResource, NotMember, VersionContent,
+    VersionManifest, VersionPreview
 } from "@amberite/contracts/backend");
 
 use backend_rpcs::*;
 
-rpc_group!(struct AccountPush { GetLatestVersion, GetVersion, AddVersionFiles, CreateVersion });
-rpc_group!(struct CorePush {
-    GetLatestShareVersion, GetShareVersion, AddServerShareVersionFiles, CreateServerShareVersion
-});
+rpc_group!(struct AccountPush { GetShare, CreateVersion });
+rpc_group!(struct CorePush { GetLatestShareVersion, CreateServerShareVersion });
 rpc_group!(struct Users { GetUsers });
-rpc_group!(struct AccountShares { DeleteSharedInstance, SetIcon, SetGeneratedIcon, RemoveIcon });
-rpc_group!(struct CoreShares {
-    DeleteServerShare, SetServerShareIcon, SetServerShareGeneratedIcon, RemoveServerShareIcon
-});
+rpc_group!(struct AccountShares { DeleteSharedInstance });
+rpc_group!(struct CoreShares { DeleteServerShare });
 
 /// The share calls of `caller`, against a backend serving them from `fake`.
 async fn serve(caller: Caller, fake: &FakeBackend) -> ShareBackend {
     let server = match caller {
         Caller::Account => fake
             .server::<AccountPush>()
-            .handle(fake.handler::<GetLatestVersion>())
-            .handle(fake.handler::<GetVersion>())
-            .handle(fake.handler::<AddVersionFiles>())
+            .handle(fake.handler::<GetShare>())
             .handle(fake.handler::<CreateVersion>())
             .build(),
         Caller::Core => fake
             .server::<CorePush>()
             .handle(fake.handler::<GetLatestShareVersion>())
-            .handle(fake.handler::<GetShareVersion>())
-            .handle(fake.handler::<AddServerShareVersionFiles>())
             .handle(fake.handler::<CreateServerShareVersion>())
             .build(),
     };
-    share_backend(caller, server.unwrap()).await
+    share_backend(caller, fake, server.unwrap()).await
 }
 
-async fn share_backend(caller: Caller, server: RpcServer) -> ShareBackend {
-    let url = FakeBackend::serve(server).await;
+async fn share_backend(
+    caller: Caller,
+    fake: &FakeBackend,
+    server: RpcServer,
+) -> ShareBackend {
+    let url = fake.serve(server).await;
     ShareBackend {
         backend: Backend::new(&url, Some("token"), "test").unwrap(),
         caller,
@@ -71,11 +64,12 @@ async fn push_against(
     fake: &FakeBackend,
     files: Vec<PushFile>,
 ) -> Result<i32, PushError> {
-    push_to(&serve(caller, fake).await, files).await
+    push_to(&serve(caller, fake).await, None, files).await
 }
 
 async fn push_to(
     backend: &ShareBackend,
+    latest: Option<&SharedVersion>,
     files: Vec<PushFile>,
 ) -> Result<i32, PushError> {
     let locate: &LocateConfig = &|_| Box::pin(async { Ok(None) });
@@ -96,13 +90,18 @@ async fn push_to(
     push::push(
         backend,
         &StoreClient::new("token"),
-        "share",
+        Target {
+            share_id: "share",
+            name: "Friends",
+            icon: None,
+            latest,
+            server_core: None,
+        },
         &content,
-        None,
         files,
         kept,
         scratch.path(),
-        &|_, _| Box::pin(async {}),
+        &|_| Box::pin(async {}),
         &mut |_| {},
     )
     .await
@@ -117,65 +116,22 @@ fn not_found() -> BackendError {
 }
 
 #[tokio::test]
-async fn a_revoked_member_fails_the_push() {
+async fn a_revoked_member_reads_no_share() {
     let not_member = BackendError::NotMember(NotMember {
         message: "x".into(),
     });
     let fake = FakeBackend::default();
-    fake.fail::<GetLatestVersion>(not_member.clone());
-    let result = push_against(Caller::Account, &fake, Vec::new()).await;
-    assert!(
-        matches!(
-            result,
-            Err(PushError::Unavailable(Unavailable::AccessRevoked))
-        ),
-        "{result:?}"
-    );
-    assert_eq!(fake.tags(), ["GetLatestVersion"], "no version is created");
-
-    // A Core learns its owner lost access the same way, so it stops following the share.
-    let fake = FakeBackend::default();
-    fake.fail::<GetLatestShareVersion>(not_member);
-    let result = push_against(Caller::Core, &fake, Vec::new()).await;
-    assert!(
-        matches!(
-            result,
-            Err(PushError::Unavailable(Unavailable::AccessRevoked))
-        ),
-        "{result:?}"
-    );
-    assert_eq!(fake.tags(), ["GetLatestShareVersion"]);
-}
-
-#[tokio::test]
-async fn share_without_versions_gets_its_first() {
-    let created = json!({ "version": 1, "ready": true });
-    let fake = FakeBackend::default();
-    fake.fail::<GetLatestVersion>(not_found())
-        .succeed::<CreateVersion>(created.clone());
-    assert_eq!(
-        push_against(Caller::Account, &fake, Vec::new())
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(fake.tags(), ["GetLatestVersion", "CreateVersion"]);
-    assert_eq!(
-        fake.calls()[0].authorization.as_deref(),
-        Some("Bearer token")
-    );
-
-    let fake = FakeBackend::default();
-    fake.fail::<GetLatestShareVersion>(not_found())
-        .succeed::<CreateServerShareVersion>(created);
-    assert_eq!(
-        push_against(Caller::Core, &fake, Vec::new()).await.unwrap(),
-        1
-    );
-    assert_eq!(
-        fake.tags(),
-        ["GetLatestShareVersion", "CreateServerShareVersion"]
-    );
+    fake.fail::<GetShare>(not_member.clone())
+        // A Core learns its owner lost access the same way, so it stops following the share.
+        .fail::<GetLatestShareVersion>(not_member);
+    for caller in [Caller::Account, Caller::Core] {
+        let backend = serve(caller, &fake).await;
+        let error = backend.read("share", None).await.unwrap_err();
+        assert!(
+            matches!(Unavailable::of(&error), Some(Unavailable::AccessRevoked)),
+            "{error:?}"
+        );
+    }
 }
 
 /// `count` mods in `folder`, each with bytes of its own.
@@ -194,95 +150,130 @@ fn mods(folder: &Path, count: usize) -> Vec<PushFile> {
 }
 
 #[tokio::test]
-async fn a_push_sends_its_files_in_batches_sorted_by_object() {
+async fn a_push_is_one_call_with_everything_beside_it() {
     let folder = tempfile::tempdir().unwrap();
     let created = json!({ "version": 1, "ready": true });
     for caller in [Caller::Account, Caller::Core] {
         let fake = FakeBackend::default();
-        fake.fail::<GetLatestVersion>(not_found())
-            .fail::<GetLatestShareVersion>(not_found())
-            .succeed::<CreateVersion>(created.clone())
+        fake.succeed::<CreateVersion>(created.clone())
             .succeed::<CreateServerShareVersion>(created.clone());
-        let files = mods(folder.path(), PUSH_BATCH_FILES as usize * 2 + 1);
-        push_against(caller, &fake, files).await.unwrap();
+        // Two files of the same bytes that are not secret are one object.
+        let mut files = mods(folder.path(), 300);
+        files.push(PushFile {
+            file_name: "again.jar".into(),
+            file_type: "mod".into(),
+            path: files[0].path.clone(),
+        });
+        let version = push_against(caller, &fake, files).await.unwrap();
+        assert_eq!(version, 1);
 
         let calls = fake.calls();
-        let [_, batches @ .., version] = calls.as_slice() else {
+        let [call] = calls.as_slice() else {
             panic!("{:?}", fake.tags());
         };
-        let files = |call: &crate::sharing::backend::fake::Call| {
-            call.payload["files"].as_array().unwrap().clone()
-        };
-        let sent = batches
+        assert_eq!(call.authorization.as_deref(), Some("Bearer token"));
+        assert_eq!(call.payload["base"], 0);
+        let objects = call.payload["objects"].as_u64().unwrap() as usize;
+        let preview = call.payload["preview"].as_u64().unwrap() as usize;
+        let attachment = call.attachment.as_deref().unwrap();
+        let (hashes, rest) = attachment.split_at(objects * 32);
+        let (sizes, rest) = rest.split_at(objects * 4);
+        let (preview, manifest) = rest.split_at(preview);
+        let preview: VersionPreview = serde_json::from_slice(preview).unwrap();
+        let manifest: VersionManifest =
+            serde_json::from_slice(manifest).unwrap();
+
+        let mut listed = manifest
+            .external_files
             .iter()
-            .map(|call| (call.payload["batch"].as_u64(), files(call).len()))
+            .map(|file| {
+                let object = hex::decode(&file.object.0).unwrap();
+                (object, file.object_size as u32)
+            })
             .collect::<Vec<_>>();
-        let full = PUSH_BATCH_FILES as usize;
-        assert_eq!(sent, [(Some(0), full), (Some(1), full), (Some(2), 1)]);
-        assert_eq!(version.payload["batches"], 3);
-        assert!(batches.iter().all(|batch| batch.payload["versionHash"]
-            == version.payload["versionHash"]));
-        assert!(
-            batches
-                .iter()
-                .flat_map(files)
-                .map(|file| file["object"].as_str().unwrap().to_owned())
-                .is_sorted()
+        listed.sort();
+        listed.dedup();
+        let sent = hashes
+            .chunks(32)
+            .zip(sizes.chunks(4))
+            .map(|(hash, size)| {
+                let size = u32::from_le_bytes(size.try_into().unwrap());
+                (hash.to_vec(), size)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sent, listed);
+        assert_eq!(objects, 300);
+        assert_eq!(preview.files.len(), 301);
+        assert_eq!(
+            call.payload["versionHash"],
+            manifest.version_hash.0.as_str()
         );
     }
 }
 
 #[tokio::test]
-async fn the_pool_refuses_a_version_by_its_error() {
+async fn the_backend_refuses_a_version_by_its_error() {
     let fake = FakeBackend::default();
-    fake.fail::<GetLatestVersion>(not_found())
-        .fail::<CreateVersion>(BackendError::NoStorage(NoStorage {
-            message: "x".into(),
-        }));
-    let result = push_against(Caller::Account, &fake, Vec::new()).await;
+    fake.fail::<CreateVersion>(BackendError::NoStorage(NoStorage {
+        message: "x".into(),
+    }))
+    .fail::<CreateVersion>(BackendError::Conflict(Conflict {
+        reason: ConflictReason::NewerVersion,
+        message: "x".into(),
+    }));
+    let backend = serve(Caller::Account, &fake).await;
+    let result = push_to(&backend, None, Vec::new()).await;
     assert!(matches!(result, Err(PushError::NoStorage)), "{result:?}");
+
+    let manifest = json!({
+        "content": {
+            "modrinthIds": [],
+            "modpackId": null,
+            "removedFiles": [],
+            "gameVersion": "1.20.1",
+            "loader": "fabric",
+            "loaderVersion": "",
+        },
+        "versionHash": shared::Hash::version_root([]).to_string(),
+        "externalFiles": [],
+    });
+    let latest = InstanceVersion {
+        version: 4,
+        ready: true,
+        download: None,
+        reports: None,
+    };
+    let latest =
+        SharedVersion::read(latest, manifest.to_string().as_bytes()).unwrap();
+    let result = push_to(&backend, Some(&latest), Vec::new()).await;
+    assert!(matches!(result, Err(PushError::Behind)), "{result:?}");
+    assert_eq!(fake.calls()[1].payload["base"], 4);
 }
 
 /// The backend restarts while the push waits for its version.
 #[tokio::test]
 async fn a_failed_status_check_does_not_fail_the_push() {
     let fake = FakeBackend::default();
-    fake.fail::<GetLatestVersion>(not_found())
-        .succeed::<CreateVersion>(json!({ "version": 1, "ready": false }));
+    fake.succeed::<CreateVersion>(json!({ "version": 1, "ready": false }))
+        .share::<GetShare>(1, "1.21.1", "fabric");
     let checks = std::sync::atomic::AtomicU32::new(0);
+    let answer = fake.handler::<GetShare>();
     let server = fake
         .server::<AccountPush>()
-        .handle(fake.handler::<GetLatestVersion>())
-        .handle(move |_: GetVersion, _| {
+        .handle(move |get: GetShare, context| {
             let first =
                 checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
-            std::future::ready(if first {
-                Err(rsfx::rpc::Failure::die("the backend is restarting"))
-            } else {
-                Ok(serde_json::from_value(json!({
-                    "manifest": {
-                        "content": {
-                            "modrinthIds": [],
-                            "modpackId": null,
-                            "removedFiles": [],
-                            "gameVersion": "1.21.1",
-                            "loader": "fabric",
-                            "loaderVersion": "",
-                        },
-                        "versionHash": "0".repeat(64),
-                        "externalFiles": [],
-                    },
-                    "version": 1,
-                    "ready": true,
-                }))
-                .unwrap())
-            })
+            if first {
+                return std::future::ready(Err(rsfx::rpc::Failure::die(
+                    "the backend is restarting",
+                )));
+            }
+            answer(get, context)
         })
-        .handle(fake.handler::<AddVersionFiles>())
         .handle(fake.handler::<CreateVersion>())
         .build();
-    let backend = share_backend(Caller::Account, server.unwrap()).await;
-    assert_eq!(push_to(&backend, Vec::new()).await.unwrap(), 1);
+    let backend = share_backend(Caller::Account, &fake, server.unwrap()).await;
+    assert_eq!(push_to(&backend, None, Vec::new()).await.unwrap(), 1);
 }
 
 async fn shares(caller: Caller, fake: &FakeBackend) -> ShareBackend {
@@ -290,19 +281,13 @@ async fn shares(caller: Caller, fake: &FakeBackend) -> ShareBackend {
         Caller::Account => fake
             .server::<AccountShares>()
             .handle(fake.handler::<DeleteSharedInstance>())
-            .handle(fake.handler::<SetIcon>())
-            .handle(fake.handler::<SetGeneratedIcon>())
-            .handle(fake.handler::<RemoveIcon>())
             .build(),
         Caller::Core => fake
             .server::<CoreShares>()
             .handle(fake.handler::<DeleteServerShare>())
-            .handle(fake.handler::<SetServerShareIcon>())
-            .handle(fake.handler::<SetServerShareGeneratedIcon>())
-            .handle(fake.handler::<RemoveServerShareIcon>())
             .build(),
     };
-    share_backend(caller, server.unwrap()).await
+    share_backend(caller, fake, server.unwrap()).await
 }
 
 #[tokio::test]
@@ -335,46 +320,6 @@ async fn deleting_a_gone_share_succeeds() {
 }
 
 #[tokio::test]
-async fn a_cores_key_sets_the_icon_with_its_own_rpcs() {
-    let config: modrinth_content_management::icons::IconConfig = serde_json::from_str(
-        r##"{"background":{"type":"color","value":"#c78aff"},"symbol":"dusk_block"}"##,
-    )
-    .unwrap();
-    for (caller, tags) in [
-        (
-            Caller::Account,
-            ["SetIcon", "SetGeneratedIcon", "RemoveIcon"],
-        ),
-        (
-            Caller::Core,
-            [
-                "SetServerShareIcon",
-                "SetServerShareGeneratedIcon",
-                "RemoveServerShareIcon",
-            ],
-        ),
-    ] {
-        let fake = FakeBackend::default();
-        let backend = shares(caller, &fake).await;
-        for icon in [
-            Icon::Image(b"png".to_vec()),
-            Icon::Generated(config.clone()),
-            Icon::None,
-        ] {
-            set_icon(&backend, "share", icon).await.unwrap();
-        }
-        assert_eq!(fake.tags(), tags);
-        assert_eq!(
-            fake.calls()[1].payload["icon"],
-            json!({
-                "background": { "type": "color", "value": "#c78aff" },
-                "symbol": "dusk_block",
-            })
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_call_that_breaks_the_contract_is_never_sent() {
     let fake = FakeBackend::default();
     let server = fake
@@ -382,7 +327,7 @@ async fn a_call_that_breaks_the_contract_is_never_sent() {
         .handle(fake.handler::<GetUsers>())
         .build()
         .unwrap();
-    let backend = share_backend(Caller::Account, server).await.backend;
+    let backend = share_backend(Caller::Account, &fake, server).await.backend;
     let ids = (0..101).map(|id| id.to_string()).collect();
     let error = backend.call(GetUsers { ids }).await.unwrap_err();
     assert!(matches!(error, BackendCallError::Invalid(_)), "{error:?}");

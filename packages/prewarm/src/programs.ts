@@ -4,6 +4,7 @@ import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
 import { runCargo } from './cargo.ts'
+import { awaitPrograms, BUILD_HERE, compilesHere } from './github.ts'
 import { importedPackages, localCrates, submodules } from './crates.ts'
 import {
 	type CargoTimings,
@@ -333,6 +334,24 @@ async function buildProgram(
 	} else if (await downloadPrograms(worktree, build, key, builds, stopped)) {
 		log('info', `${spec.label} downloaded ${cached(key)}, built by CI`)
 		recordDownload(primary, worktree, build, key, performance.now() - asked)
+	} else if (!compilesHere(spec.local)) {
+		const built = await awaitPrograms(worktree, build, key, stopped)
+		const ready = built && (await downloadPrograms(worktree, build, key, builds, stopped))
+		if (built && !ready && !stopped()) {
+			const why = 'has no programs for these settings, or they did not download'
+			log('error', `GitHub built this Rust, but ${why}. Run this again, or ${BUILD_HERE}.`)
+		}
+		const waited = Math.round(performance.now() - asked)
+		recordTiming(primary, {
+			kind: 'build',
+			worktree,
+			program: build.programs.join(' '),
+			key,
+			result: ready ? 'ok' : stopped() ? 'cancelled' : 'failed',
+			ms: { waited, total: waited },
+		})
+		if (!ready) return undefined
+		log('info', `${spec.label} downloaded ${cached(key)}, built by GitHub`)
 	} else {
 		const started = performance.now()
 		// Looking for a download that was not there, before compiling.

@@ -70,10 +70,12 @@ export async function runCargo(
 }
 
 /**
- * What Cargo runs with. `RUSTC_BOOTSTRAP` changes every crate's fingerprint, so one shell that sets
- * it would compile everything again, and the next shell without it again.
+ * What Cargo runs with: half the cores, so the computer stays usable. `RUSTC_BOOTSTRAP` changes
+ * every crate's fingerprint, so one shell that sets it would compile everything again, and the next
+ * shell without it again.
  */
 function cargoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const { RUSTC_BOOTSTRAP: _, ...rest } = env
-	return rest
+	const jobs = env.CI ? undefined : String(Math.ceil(NodeOS.availableParallelism() / 2))
+	return { CARGO_BUILD_JOBS: jobs, ...rest }
 }

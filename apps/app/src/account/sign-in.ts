@@ -1,5 +1,4 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { LinkedAccountsTag, UsersTag } from '@amberite/client-runtime/queries/desktop'
 import {
 	MinecraftSignIn,
 	MinecraftSignInFailed,
@@ -48,7 +47,6 @@ export class LinkMinecraftAccounts extends Command.Service<LinkMinecraftAccounts
 		args: { ids: Schema.Array(Schema.String) },
 		success: Schema.Array(NotLinked),
 		error: Schema.Union([SignInFailed, TooManyMinecraftAccounts]),
-		invalidates: () => [LinkedAccountsTag, UsersTag],
 	},
 ) {
 	static readonly layer = this.toLayer(
@@ -57,6 +55,7 @@ export class LinkMinecraftAccounts extends Command.Service<LinkMinecraftAccounts
 			(desktop) =>
 				({ ids }) =>
 					desktop.LinkMinecraftAccounts({ ids }).pipe(
+						Effect.tap(() => desktop.RefreshAccount().pipe(Effect.ignore)),
 						Effect.catchTags({
 							RpcClientError: (error) => Effect.fail(unknownFailure(error.message)),
 						}),

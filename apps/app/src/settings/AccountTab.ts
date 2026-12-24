@@ -1,11 +1,6 @@
 import { Backend } from '@amberite/client-runtime/backend'
 import { Desktop } from '@amberite/client-runtime/desktop'
-import {
-	LinkedAccountsTag,
-	LinkedMinecraftAccounts,
-	UsersTag,
-	WatchMinecraftAccounts,
-} from '@amberite/client-runtime/queries/desktop'
+import { WatchAccount, WatchMinecraftAccounts } from '@amberite/client-runtime/queries/desktop'
 import {
 	MinecraftSignInFailed,
 	NotLinked,
@@ -117,17 +112,20 @@ export class UnlinkMinecraftAccount extends Command.Service<UnlinkMinecraftAccou
 	{
 		args: { id: Schema.String },
 		success: Message,
-		invalidates: () => [LinkedAccountsTag, UsersTag],
 	},
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Backend,
-			(backend) =>
+			Effect.all([Backend, Desktop]),
+			([backend, desktop]) =>
 				({ id }) =>
 					backend
 						.UnlinkMinecraftAccount({ id })
-						.pipe(Effect.as(Message.Done()), Effect.catch(failed('changeFailed'))),
+						.pipe(
+							Effect.andThen(desktop.RefreshAccount().pipe(Effect.ignore)),
+							Effect.as(Message.Done()),
+							Effect.catch(failed('changeFailed')),
+						),
 		),
 	)
 }
@@ -137,26 +135,34 @@ export class SetMainMinecraftAccount extends Command.Service<SetMainMinecraftAcc
 	{
 		args: { id: Schema.String },
 		success: Message,
-		invalidates: () => [LinkedAccountsTag, UsersTag],
 	},
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Backend,
-			(backend) =>
+			Effect.all([Backend, Desktop]),
+			([backend, desktop]) =>
 				({ id }) =>
 					backend
 						.SetMainMinecraftAccount({ id })
-						.pipe(Effect.as(Message.Done()), Effect.catch(failed('changeFailed'))),
+						.pipe(
+							Effect.andThen(desktop.RefreshAccount().pipe(Effect.ignore)),
+							Effect.as(Message.Done()),
+							Effect.catch(failed('changeFailed')),
+						),
 		),
 	)
 }
 
-class RetryLinked extends Command.Service<RetryLinked>()('settings/RetryLinked', {
+/** Tries the backend again. The tab shows how that goes. */
+class RetryAccount extends Command.Service<RetryAccount>()('settings/RetryAccount', {
 	success: Message,
-	invalidates: () => [LinkedAccountsTag],
 }) {
-	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Done())))
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => () => desktop.RefreshAccount().pipe(Effect.ignore, Effect.as(Message.Done())),
+		),
+	)
 }
 
 /** Deletes the Amberite account, then forgets it on this computer, which signs out. */
@@ -201,7 +207,7 @@ export const AccountTabNoDeps = Html.component({
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
-		linked: { query: LinkedMinecraftAccounts, args: ({ props }) => ({ userId: props.userId }) },
+		account: { query: WatchAccount, args: () => ({}) },
 		launcher: { query: WatchMinecraftAccounts, args: () => ({}) },
 	},
 }).make({
@@ -238,7 +244,7 @@ export const AccountTabNoDeps = Html.component({
 		HidFailure: ($) => $.evolve({ failure: () => null }),
 		ClickedUnlink: ($, { id }) => $.run(UnlinkMinecraftAccount.make({ id })),
 		ClickedMakeMain: ($, { id }) => $.run(SetMainMinecraftAccount.make({ id })),
-		ClickedRetry: ($) => $.run(RetryLinked.make()),
+		ClickedRetry: ($) => $.run(RetryAccount.make()),
 		ClickedDelete: ($) => $.evolve({ deleting: true }),
 		HidDelete: ($) => $.evolve({ deleting: false }),
 		ConfirmedDelete: ($) =>
@@ -258,11 +264,16 @@ export const AccountTabNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const { linked, launcher } = h.queries
-		const mine = AsyncResult.isSuccess(linked) ? linked.value : []
+		const { launcher } = h.queries
+		const account = AsyncResult.getOrElse(h.queries.account, () => null)
+		const linked =
+			account?._tag === 'Known' && account.user.id === h.props.userId
+				? account.minecraftAccounts
+				: null
+		const mine = linked ?? []
 		const main = mine.find((account) => account.main)
 		const others =
-			AsyncResult.isSuccess(launcher) && AsyncResult.isSuccess(linked)
+			AsyncResult.isSuccess(launcher) && linked !== null
 				? launcher.value.filter(({ id }) => !mine.some((account) => account.id === id))
 				: []
 		const busy =
@@ -309,7 +320,7 @@ export const AccountTabNoDeps = Html.component({
 			h.section.class('flex flex-col gap-2.5').children(
 				heading(t(messages.linked)),
 				h.p.class('m-0 text-secondary').children(t(messages.linkedDescription)),
-				AsyncResult.isFailure(linked)
+				account?._tag === 'Unreachable'
 					? h.div
 							.key('failed')
 							.class('flex items-center gap-3')
@@ -386,10 +397,10 @@ export const AccountTabNoDeps = Html.component({
 export const AccountTab = AccountTabNoDeps.pipe(
 	Component.provide(
 		Layer.mergeAll(
-			LinkedMinecraftAccounts.layer,
+			WatchAccount.layer,
 			WatchMinecraftAccounts.layer,
 			LinkMinecraftAccounts.layer,
-			RetryLinked.layer,
+			RetryAccount.layer,
 			SignInToMinecraft.layer,
 			UnlinkMinecraftAccount.layer,
 			SetMainMinecraftAccount.layer,

@@ -12,7 +12,7 @@ and launching Modrinth mod packs
 // first `import!` sits here, at the root.
 rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
 rsfx::import!({
-    BackendError, BackendRpcs, ExternalFile, FaultKind, InstanceVersion, Paths
+    BackendError, BackendRpcs, ExternalFile, FaultKind, Paths
 } from "@amberite/contracts/backend");
 rsfx::import!({ Sha256 } from "@amberite/contracts/store");
 rsfx::import!({ StoreHost } from "@amberite/contracts/tickets");

@@ -90,7 +90,7 @@ NodeTest.test('the first sign-in makes the account, and any linked account signs
 			taken: [minecraftId('Herobrine')],
 		})
 		const linked = async () =>
-			(await steve.call('ListMinecraftAccounts')).map(({ name, main }) =>
+			(await steve.call('GetAccount')).minecraftAccounts.map(({ name, main }) =>
 				main ? `*${name}` : name,
 			)
 		NodeAssert.deepEqual(await linked(), ['*Steve', 'Alex'])
@@ -107,6 +107,13 @@ NodeTest.test('the first sign-in makes the account, and any linked account signs
 			(await call('SearchUsers', { query: 'al' })).map(({ id, username }) => [id, username]),
 			[[steve.id, 'Alex']],
 		)
+		await link(steve, 'Alexa')
+		NodeAssert.deepEqual(
+			(await call('SearchUsers', { query: 'AL' })).map(({ id, username }) => [id, username]),
+			[[steve.id, 'Alex']],
+			'someone two of whose names match comes once',
+		)
+		await steve.call('UnlinkMinecraftAccount', { id: minecraftId('Alexa') })
 
 		// The main account names it and cannot be unlinked until another is.
 		await refused(steve.call('UnlinkMinecraftAccount', { id: minecraftId('Steve') }), 'Conflict')

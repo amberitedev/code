@@ -21,6 +21,8 @@ export type Checkout = {
 export type RunSpec = {
 	readonly env: NodeJS.ProcessEnv
 	readonly label: string
+	/** Compiles on this computer, where GitHub otherwise does it. */
+	readonly local?: boolean
 }
 
 type LogLevel = 'error' | 'info' | 'warning'

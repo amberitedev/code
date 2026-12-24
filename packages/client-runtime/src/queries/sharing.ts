@@ -21,14 +21,13 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Query } from 'effect/ui'
 
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
+import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
 import { feedKeys, Where } from '../instances.ts'
-import { Session } from '../session.ts'
 
 /** A share the account can install, and whether it owns it. */
 export const AccessibleShare = Schema.Struct({
@@ -38,40 +37,30 @@ export const AccessibleShare = Schema.Struct({
 export type AccessibleShare = typeof AccessibleShare.Type
 
 /**
- * Every share the account can install, on this machine already or not; none while signed out or
- * the backend cannot be reached, when none could be installed. Nothing pushes a change made
- * elsewhere, so a command that changes them invalidates this, and reopening the list asks again.
+ * Every share the account can install, on this machine already or not, live; none while signed out
+ * or the backend was not reached yet, when none could be installed.
  */
 export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
 	'sharing/AccessibleShares',
-	{ success: Schema.Array(AccessibleShare), idleTimeToLive: '30 seconds' },
+	{ success: Schema.Array(AccessibleShare) },
 ) {
 	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const backend = yield* Backend
-			const { signedIn } = yield* Session
-			return () =>
-				SubscriptionRef.changes(signedIn).pipe(
-					Stream.switchMap((account) =>
-						account === null
-							? Stream.succeed([])
-							: Stream.fromEffect(
-									backend.ListSharedInstances().pipe(
-										Effect.map((shares) =>
-											shares.map((share) => ({
-												...share,
-												owned: share.ownerId === account.userId,
-											})),
-										),
-										// Failing would close the stream, which then misses the next sign-in or sign-out.
-										Effect.catch((error) =>
-											Effect.as(Effect.logWarning('Could not list the shares', error), []),
-										),
-									),
-								),
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.WatchAccount().pipe(
+					Stream.map((account) =>
+						account._tag === 'Known'
+							? account.shares.map((share) => ({
+									...share,
+									owned: share.ownerId === account.user.id,
+								}))
+							: [],
 					),
-				)
-		}),
+					Stream.changes,
+					Stream.orDie,
+				),
+		),
 	)
 }
 
@@ -273,7 +262,7 @@ export const ShareMember = Schema.Struct({
 })
 export type ShareMember = typeof ShareMember.Type
 
-/** The people an instance's share reaches, with their names from the backend's public profiles, live. */
+/** The people an instance's share reaches, live. */
 export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/ShareMembers', {
 	args: { instanceId: Schema.String },
 	success: Schema.Array(ShareMember),
@@ -281,32 +270,21 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Engine, Backend]),
-			([engine, backend]) =>
+			Engine,
+			(engine) =>
 				({ instanceId }) =>
 					engine.WatchSharedInstanceUsers({ instanceId }).pipe(
 						Stream.catchTags({ RpcClientError: Stream.die }),
-						Stream.mapEffect(({ users }) =>
-							users.length === 0
-								? Effect.succeed([])
-								: backend.GetUsers({ ids: users.map((user) => user.id) }).pipe(
-										Effect.orElseSucceed(() => []),
-										Effect.map((profiles) =>
-											users.map((user) => {
-												const profile = profiles.find((each) => each.id === user.id)
-												return {
-													id: user.id,
-													username: profile?.username ?? user.id,
-													displayName: profile?.displayName ?? null,
-													avatarUrl: profile?.avatarUrl ?? null,
-													joinedAt: user.joinedAt,
-													lastPlayed: user.lastPlayed,
-													method:
-														user.joinType === 'link' ? ('link' as const) : ('direct' as const),
-												}
-											}),
-										),
-									),
+						Stream.map(({ users }) =>
+							users.map((user) => ({
+								id: user.id,
+								username: user.username,
+								displayName: user.displayName,
+								avatarUrl: user.avatarUrl,
+								joinedAt: user.joinedAt,
+								lastPlayed: user.lastPlayed,
+								method: user.joinType === 'link' ? ('link' as const) : ('direct' as const),
+							})),
 						),
 					),
 		),

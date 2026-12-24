@@ -124,8 +124,9 @@ pub async fn update_names(desktop: &Desktop) -> Result<(), LinkError> {
     }
     // Linking one that was unlinked since would link it again.
     let linked = self_hosted::client(&session.base_url, &session.bearer)?
-        .call(backend_rpcs::ListMinecraftAccounts)
-        .await?;
+        .call(backend_rpcs::GetAccount)
+        .await?
+        .minecraft_accounts;
     renamed.retain(|id| {
         let id = id.to_string();
         linked.iter().any(|account| account.id == id)

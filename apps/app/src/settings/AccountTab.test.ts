@@ -1,3 +1,4 @@
+import { knownAccount } from '@amberite/client-runtime/queries/account.testing'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
@@ -14,10 +15,13 @@ const other = '00000000-0000-4000-8000-000000000003'
 const tab = Effect.map(HtmlScene.make(AccountTabNoDeps, { userId: 'me' }), (scene) =>
 	scene
 		.shared(I18n, englishIntl)
-		.loaded('linked', [
-			{ id: main, name: 'Steve', main: true },
-			{ id: alt, name: 'Alex', main: false },
-		])
+		.loaded('account', {
+			...knownAccount('me'),
+			minecraftAccounts: [
+				{ id: main, name: 'Steve', main: true },
+				{ id: alt, name: 'Alex', main: false },
+			],
+		})
 		.loaded('launcher', [
 			{ id: main, name: 'Steve', active: true },
 			{ id: other, name: 'Notch', active: false },

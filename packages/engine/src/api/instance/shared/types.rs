@@ -1,4 +1,5 @@
 use super::*;
+rsfx::import!({ InstanceUsers, InviteLink } from "@amberite/contracts/backend");
 pub use crate::sharing::diff::{
     SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType,
 };
@@ -22,17 +23,20 @@ impl SharedInstanceUsers {
         }
     }
 
-    pub(super) fn from_users(
-        users: Vec<SharedInstanceUser>,
-        tokens: i32,
-    ) -> Self {
-        let user_ids = users.iter().map(|user| user.id.clone()).collect();
-
-        Self {
-            user_ids,
-            users,
-            tokens,
-        }
+    /// Who the backend says a share is shared with. It tells a player nobody.
+    pub(super) fn of(users: Option<&InstanceUsers>) -> crate::Result<Self> {
+        let Some(users) = users else {
+            return Ok(Self::empty());
+        };
+        Ok(Self {
+            user_ids: users.users.iter().map(|user| user.id.clone()).collect(),
+            users: users
+                .users
+                .iter()
+                .map(SharedInstanceUser::of)
+                .collect::<crate::Result<_>>()?,
+            tokens: users.tokens as i32,
+        })
     }
 }
 
@@ -40,9 +44,35 @@ impl SharedInstanceUsers {
 #[serde(rename_all = "camelCase")]
 pub struct SharedInstanceUser {
     pub id: String,
+    pub username: String,
+    pub avatar_url: Option<String>,
     pub joined_at: Option<DateTime<Utc>>,
     pub join_type: SharedInstanceJoinType,
     pub last_played: Option<DateTime<Utc>>,
+}
+
+impl SharedInstanceUser {
+    fn of(user: &InstanceUser) -> crate::Result<Self> {
+        Ok(Self {
+            id: user.id.clone(),
+            username: user.username.clone(),
+            avatar_url: user.avatar_url.clone(),
+            joined_at: user.joined_at.as_deref().map(date).transpose()?,
+            join_type: match user.join_type {
+                JoinType::Owner => SharedInstanceJoinType::Owner,
+                JoinType::Invite => SharedInstanceJoinType::Invite,
+                JoinType::Link => SharedInstanceJoinType::Link,
+            },
+            last_played: user.last_played.as_deref().map(date).transpose()?,
+        })
+    }
+}
+
+/// A date the backend sent, which it writes as ISO 8601.
+fn date(text: &str) -> crate::Result<DateTime<Utc>> {
+    let date = DateTime::parse_from_rfc3339(text)
+        .with_context(|| format!("the backend sent an invalid date: {text}"))?;
+    Ok(date.with_timezone(&Utc))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -123,6 +153,17 @@ pub struct SharedInstanceInvite {
     pub expiration: DateTime<Utc>,
     pub max_uses: i32,
     pub uses: i32,
+}
+
+impl SharedInstanceInvite {
+    pub(super) fn of(link: &InviteLink) -> crate::Result<Self> {
+        Ok(Self {
+            id: link.id.clone(),
+            expiration: date(&link.expiration)?,
+            max_uses: link.max_uses as i32,
+            uses: link.uses as i32,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

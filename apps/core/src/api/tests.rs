@@ -776,7 +776,7 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
         .handle(fake.handler::<LeaveAccount>())
         .build()
         .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = fake.serve(server).await;
 
     let core = core_with_backend(Some(&url)).await;
     sqlx::query("UPDATE core SET backend_key = 'amc_key'")
@@ -1198,11 +1198,28 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
     use backend_rpcs::GetLatestShareVersion;
     rsfx::rpc::rpc_group!(struct LatestShareVersion { GetLatestShareVersion });
 
+    let manifest = json!({
+        "content": {
+            "modrinthIds": [],
+            "modpackId": null,
+            "removedFiles": [],
+            "gameVersion": "1.21.1",
+            "loader": "fabric",
+            "loaderVersion": "0.16.0",
+        },
+        "versionHash": hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"")),
+        "externalFiles": [],
+    })
+    .to_string();
+    let fake = engine::sharing::backend::fake::FakeBackend::default();
+    let answering = fake.clone();
     let latest = move |request: GetLatestShareVersion,
                        context: rsfx::rpc::RpcContext| {
         let refused = |tag: &str| {
-            serde_json::from_value(json!({ "_tag": tag, "message": "no" }))
-                .unwrap()
+            serde_json::from_value(
+                json!({ "_tag": tag, "reason": "notOwner", "message": "no" }),
+            )
+            .unwrap()
         };
         std::future::ready(
             if context.headers().get("authorization") != Some("Bearer amc_key")
@@ -1212,22 +1229,12 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
                 Err(rsfx::rpc::Failure::Fail(refused("Forbidden")))
             } else {
                 let version = version.load(std::sync::atomic::Ordering::SeqCst);
-                Ok(serde_json::from_value(json!({
-                    "manifest": {
-                        "content": {
-                            "modrinthIds": [],
-                            "modpackId": null,
-                            "removedFiles": [],
-                            "gameVersion": "1.21.1",
-                            "loader": "fabric",
-                            "loaderVersion": "0.16.0",
-                        },
-                        "versionHash": "0".repeat(64),
-                        "externalFiles": [],
-                    },
-                    "version": version,
-                    "ready": true,
-                }))
+                answering.attach::<GetLatestShareVersion>(
+                    manifest.clone().into_bytes(),
+                );
+                Ok(serde_json::from_value(
+                    json!({ "version": version, "ready": true }),
+                )
                 .unwrap())
             },
         )
@@ -1236,7 +1243,7 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
         .handle(latest)
         .build()
         .unwrap();
-    engine::sharing::backend::fake::FakeBackend::serve(server).await
+    fake.serve(server).await
 }
 
 /// The App's call.

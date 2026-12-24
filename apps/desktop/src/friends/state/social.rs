@@ -1,8 +1,9 @@
-//! The friends list and unread notifications, kept whole for the windows to watch: fetched again
-//! from the backend when the friends socket says they changed there, with each friend's presence
-//! from the socket. A read that a newer read or a change of account overtook is dropped.
+//! The signed-in account as the windows watch it: its profile, preferences, Cores, shares, friends
+//! and unread notifications, with each friend's presence. The friends socket sends all of it on
+//! connecting and then each change, so nothing here asks the backend, but [`Social::refresh`]
+//! when the socket does not open.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use engine::Sessions;
@@ -11,16 +12,21 @@ use rsfx::SubscriptionRef;
 
 use crate::accounts::self_hosted::{backend, client};
 
-rsfx::import!({ BackendRpcs, Notification, User, UserFriend, UserStatus } from "@amberite/contracts/backend");
-rsfx::import!({ Friend, FriendPresence, Friends, FriendsConnection, Person } from "@amberite/contracts/desktop");
+rsfx::import!({
+    Account as WholeAccount, AccountChange, BackendRpcs, Friendship, Notification, SearchUser, SharedInstanceSummary, UserStatus
+} from "@amberite/contracts/backend");
+rsfx::import!({
+    AccountState, Friend, FriendPresence, Friends, FriendsConnection, Person
+} from "@amberite/contracts/desktop");
 
-use backend_rpcs::{GetUsers, ListBlocks, ListFriends, ListUserNotifications};
+use backend_rpcs::GetAccount;
 
 /// The friends socket's view of the account, which `FriendsSocket` keeps.
 #[derive(Clone)]
 pub struct Social {
     known: Arc<Mutex<Known>>,
-    /// `None` until the backend has been asked once, so a window waits instead of showing nobody.
+    /// `None` until the backend was asked once, so a window waits instead of showing nobody.
+    account: SubscriptionRef<Option<AccountState>>,
     friends: SubscriptionRef<Option<Friends>>,
     notifications: SubscriptionRef<Vec<Notification>>,
 }
@@ -28,30 +34,10 @@ pub struct Social {
 /// What the backend last said, and who is online now.
 struct Known {
     user_id: Option<String>,
-    friends: Vec<Friend>,
-    blocked: Vec<Person>,
+    account: Option<WholeAccount>,
     /// Each online friend's game, by their id.
     online: HashMap<String, Option<String>>,
     connection: FriendsConnection,
-    /// Counts the reads of the friends and of the notifications begun, and each change of
-    /// account. A read lands only if nothing was counted since it began.
-    friend_reads: u64,
-    notification_reads: u64,
-}
-
-impl Known {
-    /// Nothing known of `user_id` yet. The counts go on, so a read begun before is dropped.
-    fn reset(&mut self, user_id: Option<String>) {
-        *self = Self {
-            user_id,
-            friends: Vec::new(),
-            blocked: Vec::new(),
-            online: HashMap::new(),
-            connection: FriendsConnection::Offline,
-            friend_reads: self.friend_reads + 1,
-            notification_reads: self.notification_reads + 1,
-        };
-    }
 }
 
 impl Default for Social {
@@ -59,13 +45,11 @@ impl Default for Social {
         Self {
             known: Arc::new(Mutex::new(Known {
                 user_id: None,
-                friends: Vec::new(),
-                blocked: Vec::new(),
+                account: None,
                 online: HashMap::new(),
                 connection: FriendsConnection::Connecting,
-                friend_reads: 0,
-                notification_reads: 0,
             })),
+            account: SubscriptionRef::new(None),
             friends: SubscriptionRef::new(None),
             notifications: SubscriptionRef::new(Vec::new()),
         }
@@ -73,6 +57,10 @@ impl Default for Social {
 }
 
 impl Social {
+    pub fn account(&self) -> &SubscriptionRef<Option<AccountState>> {
+        &self.account
+    }
+
     pub fn friends(&self) -> &SubscriptionRef<Option<Friends>> {
         &self.friends
     }
@@ -81,100 +69,93 @@ impl Social {
         &self.notifications
     }
 
-    /// Reads the friends and the blocked accounts again, or empties both while signed out.
-    pub async fn refresh_friends(
-        &self,
-        sessions: &Sessions,
-    ) -> engine::Result<()> {
+    /// Asks the backend for the account, for when the socket does not open.
+    pub async fn refresh(&self, sessions: &Sessions) -> engine::Result<()> {
         let Some(account) = account(sessions)? else {
-            self.forget();
             return Ok(());
         };
-        let read = {
-            let mut known = self.lock();
-            known.friend_reads += 1;
-            known.friend_reads
-        };
-        let (rows, blocked) = tokio::try_join!(
-            account.backend.call(ListFriends),
-            account.backend.call(ListBlocks),
-        )?;
-        let others = rows
-            .iter()
-            .map(|row| other(row, &account.user_id).to_owned())
-            .chain(blocked.iter().cloned())
-            .collect::<HashSet<_>>();
-        let users = if others.is_empty() {
-            HashMap::new()
-        } else {
-            account
-                .backend
-                .call(GetUsers {
-                    ids: others.into_iter().collect(),
-                })
-                .await?
-                .into_iter()
-                .map(|user| (user.id.clone(), user))
-                .collect()
-        };
-        let friends = rows
-            .iter()
-            .filter_map(|row| {
-                let user = users.get(other(row, &account.user_id))?;
-                Some(Friend {
-                    user_id: user.id.clone(),
-                    username: user.username.clone(),
-                    display_name: user.display_name.clone(),
-                    avatar_url: user.avatar_url.clone(),
-                    accepted: row.accepted,
-                    incoming: incoming(row, &account.user_id),
-                    created: row.created.clone(),
-                    presence: None,
-                })
-            })
-            .collect();
-        let blocked = blocked
-            .iter()
-            .filter_map(|id| users.get(id).map(person))
-            .collect();
+        let whole = account.backend.call(GetAccount).await?;
         let mut known = self.lock();
-        if known.friend_reads != read {
-            return Ok(());
+        if known.user_id.as_ref() == Some(&account.user_id) {
+            known.account = Some(whole);
+            self.publish(&known);
         }
-        known.user_id = Some(account.user_id);
-        known.friends = friends;
-        known.blocked = blocked;
-        self.publish(&known);
         Ok(())
     }
 
-    /// Reads the account's unread notifications again.
-    pub async fn refresh_notifications(
-        &self,
-        sessions: &Sessions,
-    ) -> engine::Result<()> {
-        let Some(account) = account(sessions)? else {
-            self.notifications.set(Vec::new());
-            return Ok(());
-        };
-        let read = {
-            let mut known = self.lock();
-            known.notification_reads += 1;
-            known.notification_reads
-        };
-        let all = account
-            .backend
-            .call(ListUserNotifications {
-                id: account.user_id,
-            })
-            .await?;
-        // Held while setting, so a change of account cannot land between the check and the set.
-        let known = self.lock();
-        if known.notification_reads == read {
-            self.notifications
-                .set(all.into_iter().filter(|each| !each.read).collect());
+    /// What changed of the account, all of it on connecting.
+    pub fn changed(&self, changed: AccountChange) {
+        let mut known = self.lock();
+        match &mut known.account {
+            Some(account) => {
+                macro_rules! take {
+                    ($($part:ident),+) => {
+                        $(if let Some(part) = changed.$part {
+                            account.$part = part;
+                        })+
+                    };
+                }
+                take!(
+                    user,
+                    minecraft_accounts,
+                    preferences,
+                    friends,
+                    blocked,
+                    notifications,
+                    cores,
+                    shares
+                );
+            }
+            None => {
+                let AccountChange {
+                    user: Some(user),
+                    minecraft_accounts: Some(minecraft_accounts),
+                    preferences: Some(preferences),
+                    friends: Some(friends),
+                    blocked: Some(blocked),
+                    notifications: Some(notifications),
+                    cores: Some(cores),
+                    shares: Some(shares),
+                } = changed
+                else {
+                    tracing::warn!("A change to an account that is not known");
+                    return;
+                };
+                known.account = Some(WholeAccount {
+                    user,
+                    minecraft_accounts,
+                    preferences,
+                    friends,
+                    blocked,
+                    notifications,
+                    cores,
+                    shares,
+                });
+            }
         }
-        Ok(())
+        self.publish(&known);
+    }
+
+    /// How the account's list of shares shows `share_id` now, `None` once it left the list.
+    pub fn share_changed(
+        &self,
+        share_id: &str,
+        summary: Option<SharedInstanceSummary>,
+    ) {
+        let mut known = self.lock();
+        let Some(account) = &mut known.account else {
+            return;
+        };
+        let at = account.shares.iter().position(|share| share.id == share_id);
+        match (at, summary) {
+            (Some(at), Some(summary)) => account.shares[at] = summary,
+            (Some(at), None) => {
+                account.shares.remove(at);
+            }
+            (None, Some(summary)) => account.shares.push(summary),
+            (None, None) => return,
+        }
+        self.publish(&known);
     }
 
     /// Who is online, whole, as the socket sends it on connecting.
@@ -200,22 +181,44 @@ impl Social {
     }
 
     pub fn notified(&self, notification: Notification) {
-        self.notifications.update(|unread| {
+        self.notifications_with(|unread| {
             unread.retain(|each| each.id != notification.id);
             unread.insert(0, notification);
         });
     }
 
     pub fn read(&self, id: &str) {
-        self.notifications
-            .update(|unread| unread.retain(|each| each.id != id));
+        self.notifications_with(|unread| unread.retain(|each| each.id != id));
+    }
+
+    /// The owner's invite to this share was answered.
+    pub fn answered(&self, shared_instance_id: &str) {
+        self.notifications_with(|unread| {
+            unread.retain(|each| {
+                each.body
+                    .rest
+                    .get("shared_instance_id")
+                    .and_then(|id| id.as_str())
+                    != Some(shared_instance_id)
+            });
+        });
+    }
+
+    fn notifications_with(&self, change: impl FnOnce(&mut Vec<Notification>)) {
+        let mut known = self.lock();
+        if let Some(account) = &mut known.account {
+            change(&mut account.notifications);
+            self.publish(&known);
+        }
     }
 
     /// Signed out: nothing to show.
     pub fn forget(&self) {
         let mut known = self.lock();
-        known.reset(None);
-        self.notifications.set(Vec::new());
+        known.user_id = None;
+        known.account = None;
+        known.online.clear();
+        known.connection = FriendsConnection::Offline;
         self.publish(&known);
     }
 
@@ -223,14 +226,15 @@ impl Social {
     pub fn connecting(&self, user_id: &str) {
         let mut known = self.lock();
         if known.user_id.as_deref() != Some(user_id) {
-            known.reset(Some(user_id.to_owned()));
-            self.notifications.set(Vec::new());
+            known.user_id = Some(user_id.to_owned());
+            known.account = None;
+            known.online.clear();
         }
         known.connection = FriendsConnection::Connecting;
         self.publish(&known);
     }
 
-    /// The socket opened, or closed or failed to open. The account and its lists stay as known.
+    /// The socket opened, or closed or failed to open. The account stays as known.
     pub fn connected(&self, open: bool) {
         let mut known = self.lock();
         known.connection = if open {
@@ -248,24 +252,54 @@ impl Social {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
+    /// Shows the windows what is known. Called with it held, so two changes land in order.
     fn publish(&self, known: &Known) {
-        self.friends.set(Some(Friends {
+        let account = known.account.as_ref();
+        let state = match (&known.user_id, account) {
+            (None, _) => Some(AccountState::SignedOut {}),
+            (Some(_), Some(account)) => Some(AccountState::Known {
+                user: account.user.clone(),
+                minecraft_accounts: account.minecraft_accounts.clone(),
+                preferences: account.preferences.clone(),
+                cores: account.cores.clone(),
+                shares: account.shares.clone(),
+            }),
+            // Still waiting for its first answer.
+            (Some(_), None)
+                if known.connection != FriendsConnection::Offline =>
+            {
+                None
+            }
+            (Some(user_id), None) => Some(AccountState::Unreachable {
+                user_id: user_id.clone(),
+            }),
+        };
+        if self.account.get() != state {
+            self.account.set(state);
+        }
+        let notifications = account
+            .map(|account| account.notifications.clone())
+            .unwrap_or_default();
+        if self.notifications.get() != notifications {
+            self.notifications.set(notifications);
+        }
+        let friends = Some(Friends {
             user_id: known.user_id.clone(),
-            friends: known
-                .friends
-                .iter()
-                .map(|friend| Friend {
-                    presence: known.online.get(&friend.user_id).map(
-                        |playing| FriendPresence {
-                            playing: playing.clone(),
-                        },
-                    ),
-                    ..friend.clone()
-                })
-                .collect(),
-            blocked: known.blocked.clone(),
+            friends: account.map_or_else(Vec::new, |account| {
+                account
+                    .friends
+                    .iter()
+                    .map(|friendship| friend(friendship, &known.online))
+                    .collect()
+            }),
+            blocked: account.map_or_else(Vec::new, |account| {
+                account.blocked.iter().map(person).collect()
+            }),
             connection: known.connection.clone(),
-        }));
+        });
+        if self.friends.get() != friends {
+            self.friends.set(friends);
+        }
     }
 }
 
@@ -289,45 +323,30 @@ pub(crate) fn account(sessions: &Sessions) -> engine::Result<Option<Account>> {
     }))
 }
 
-/// Whether the other account sent the request. The backend gives the recipient as `id`, as
-/// Labrinth does.
-fn incoming(row: &UserFriend, me: &str) -> bool {
-    row.id == me
-}
-
-/// The other account of a friendship.
-fn other<'a>(row: &'a UserFriend, me: &str) -> &'a str {
-    if row.id == me {
-        &row.friend_id
-    } else {
-        &row.id
+fn friend(
+    friendship: &Friendship,
+    online: &HashMap<String, Option<String>>,
+) -> Friend {
+    let user = &friendship.user;
+    Friend {
+        user_id: user.id.clone(),
+        username: user.username.clone(),
+        display_name: user.display_name.clone(),
+        avatar_url: user.avatar_url.clone(),
+        accepted: friendship.accepted,
+        incoming: !friendship.sent,
+        created: friendship.created.clone(),
+        presence: online.get(&user.id).map(|playing| FriendPresence {
+            playing: playing.clone(),
+        }),
     }
 }
 
-fn person(user: &User) -> Person {
+fn person(user: &SearchUser) -> Person {
     Person {
         user_id: user.id.clone(),
         username: user.username.clone(),
         display_name: user.display_name.clone(),
         avatar_url: user.avatar_url.clone(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_request_is_incoming_for_its_recipient_only() {
-        let row = UserFriend {
-            id: "bob".into(),
-            friend_id: "alice".into(),
-            accepted: false,
-            created: String::new(),
-        };
-        assert!(incoming(&row, "bob"));
-        assert_eq!(other(&row, "bob"), "alice");
-        assert!(!incoming(&row, "alice"));
-        assert_eq!(other(&row, "alice"), "bob");
     }
 }
