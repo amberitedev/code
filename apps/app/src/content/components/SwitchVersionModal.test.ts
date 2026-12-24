@@ -69,3 +69,28 @@ it.effect('switching a mod to another version replaces its file, then closes', (
 				.emitted(SwitchVersionModalEvents.Closed()),
 	),
 )
+
+it.effect('a modpack opens on its update, ready to switch to', () =>
+	Effect.map(
+		HtmlScene.make(SwitchVersionModal, {
+			...at,
+			target: {
+				path: null,
+				projectId: 'pack',
+				versionId: 'v1',
+				initialVersionId: 'v2',
+				title: 'Pack',
+				iconUrl: null,
+				gameVersion: '1.21.1',
+				loader: null,
+			},
+		}),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('versions', { id: 'pack' }, [version('v2', '2.0.0'), version('v1', '1.0.0')])
+				.expectMount(FocusInputOnClick({}))
+				.click(HtmlLocator.role('button', { name: 'Switch to 2.0.0' }))
+				.emitted(SwitchVersionModalEvents.PickedPack({ versionId: 'v2', older: false })),
+	),
+)

@@ -10,6 +10,7 @@ import { it } from '@effect/vitest'
 import { englishIntl } from '../../i18n.ts'
 import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
 import { DismissCrash, PlayInstance } from '../commands.ts'
+import { InstanceSettings } from '../openInstanceSettings.ts'
 import { instance } from '../testInstance.ts'
 import { GoHome, InstanceFrameNoDeps } from './InstanceFrame.ts'
 
@@ -26,6 +27,7 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceFrameNoDeps>) => vo
 			steps(
 				scene
 					.shared(I18n, englishIntl)
+					.shared(InstanceSettings, { open: false, section: 'general', run: 0 })
 					.loaded('instances', [instance('Survival')])
 					.loaded('processes', [])
 					.loaded('launching', [])
@@ -68,6 +70,7 @@ it.effect('waits for a new instance to be listed, and goes home once it is delet
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
+				.shared(InstanceSettings, { open: false, section: 'general', run: 0 })
 				.loaded('processes', [])
 				.loaded('launching', [])
 				.keepPending('settings')

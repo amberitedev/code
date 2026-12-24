@@ -4,28 +4,24 @@ import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/I
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
-import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
-import * as DateTime from 'effect/DateTime'
+import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { ConfirmInstallation, InstallationAction } from '../../installation/ConfirmInstallation.ts'
-import { InstallModpackOver, UnlinkModpack } from '../../installation/modpack.ts'
+import { ConfirmInstallation } from '../../installation/ConfirmInstallation.ts'
+import { InstallModpackOver } from '../../installation/modpack.ts'
 import type { ActionFailed } from '../../playing/commands.ts'
 import { AppRoute } from '../../routes.ts'
 import { ManagedCard } from './ManagedCard.ts'
 import { ManagedContentModal } from './ManagedContentModal.ts'
+import { SwitchVersionModal } from './SwitchVersionModal.ts'
 
 const messages = defineMessages({
 	modpackContent: { id: 'content.managed-card.modpack-content', defaultMessage: 'Modpack content' },
-	updateAvailable: {
-		id: 'content.managed-card.update-available',
-		defaultMessage: 'Update available',
-	},
-	unlinkHeader: { id: 'content.confirm-unlink.header', defaultMessage: 'Unlink modpack' },
+	switchVersion: { id: 'content.managed-card.switch-version', defaultMessage: 'Switch version' },
+	updating: { id: 'content.managed-card.updating', defaultMessage: 'Updating...' },
 	failed: { id: 'content.managed-card.failed', defaultMessage: 'Could not change the modpack' },
 	onCore: {
 		id: 'content.managed-card.update-on-core',
@@ -36,9 +32,10 @@ const messages = defineMessages({
 const Message = UiSchema.TaggedEnum({
 	ClickedView: {},
 	ClosedView: {},
-	ClickedUnlink: {},
-	ClickedUpdate: { older: Schema.Boolean },
-	Confirmed: { action: InstallationAction },
+	ClickedSwitch: {},
+	ClosedVersions: {},
+	PickedVersion: { versionId: Schema.String, older: Schema.Boolean },
+	Confirmed: {},
 	Cancelled: {},
 	ClickedSettings: {},
 	Done: {},
@@ -53,8 +50,8 @@ const done = Command.match({
 const LinkedModpackCardEvents = UiSchema.TaggedEnum({ OpenedInstallation: {} })
 
 /**
- * The modpack an instance follows, above its own content: what it brings, its version, its update,
- * and unlinking it.
+ * The modpack an instance follows, above its own content: what it brings, its version, and
+ * switching to another.
  */
 export const LinkedModpackCard = Html.component({
 	name: 'LinkedModpackCard',
@@ -64,13 +61,15 @@ export const LinkedModpackCard = Html.component({
 		/** The instance's name, which its backups are named after. */
 		name: Schema.String,
 		linked: LinkedModpackInfo,
-		readOnly: Schema.Boolean,
-		/** Whether the page can open the installation settings. */
-		settings: Schema.Boolean,
+		/** The instance installs or updates, so nothing here can be used. */
+		updating: Schema.Boolean,
+		canSwitch: Schema.Boolean,
 	}),
 	model: Schema.Struct({
 		viewing: Schema.Boolean,
-		asking: Schema.NullOr(InstallationAction),
+		choosing: Schema.Boolean,
+		/** The version to install, once confirmed. */
+		chosen: Schema.NullOr(Schema.Struct({ versionId: Schema.String, older: Schema.Boolean })),
 	}),
 	message: Message,
 	events: LinkedModpackCardEvents,
@@ -83,20 +82,20 @@ export const LinkedModpackCard = Html.component({
 	},
 })
 	.make({
-		init: () => ({ viewing: false, asking: null }),
+		init: () => ({ viewing: false, choosing: false, chosen: null }),
 		update: {
 			ClickedView: ($) => $.evolve({ viewing: true }),
 			ClosedView: ($) => $.evolve({ viewing: false }),
-			ClickedUnlink: ($) => $.evolve({ asking: 'unlink' }),
-			ClickedUpdate: ($, { older }) => $.evolve({ asking: older ? 'downgrade' : 'update' }),
-			Cancelled: ($) => $.evolve({ asking: null }),
-			Confirmed: ($, { action }) => {
-				const { linked, where, instanceId, readOnly } = $.props
-				const next = $.evolve({ asking: null })
-				if (readOnly) return next
-				if (action === 'unlink')
-					return next.run(UnlinkModpack.make({ where, instanceId }).pipe(done))
-				return linked.update_version_id === null
+			ClickedSwitch: ($) => $.evolve({ choosing: true }),
+			ClosedVersions: ($) => $.evolve({ choosing: false }),
+			PickedVersion: ($, { versionId, older }) =>
+				$.evolve({ choosing: false, chosen: { versionId, older } }),
+			Cancelled: ($) => $.evolve({ chosen: null }),
+			Confirmed: ($) => {
+				const { linked, where, instanceId, updating } = $.props
+				const { chosen } = $.model
+				const next = $.evolve({ chosen: null })
+				return chosen === null || updating
 					? next
 					: next.run(
 							InstallModpackOver.make({
@@ -105,7 +104,7 @@ export const LinkedModpackCard = Html.component({
 								location: {
 									_tag: 'FromVersionId',
 									projectId: linked.project.id,
-									versionId: linked.update_version_id,
+									versionId: chosen.versionId,
 									title: linked.project.title,
 									iconUrl: linked.project.iconUrl ?? null,
 								},
@@ -129,17 +128,12 @@ export const LinkedModpackCard = Html.component({
 		},
 		view: (h, model) => {
 			const intl = h.reads.intl
-			const { linked, readOnly, instanceId, where } = h.props
+			const { linked, updating, canSwitch, instanceId, where } = h.props
 			const { project, version } = linked
 			const search =
 				where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
 			const projectHref = AppRoute.Description.href({ params: { id: project.id }, search })
-			const busy = h.isRunning(UnlinkModpack) || h.isRunning(InstallModpackOver)
-			const next = linked.update_version
-			const older =
-				next !== null &&
-				version !== null &&
-				DateTime.isLessThan(next.datePublished, version.datePublished)
+			const busy = updating || h.isRunning(InstallModpackOver)
 			const onCore = where._tag === 'Core'
 			return h.div.class('contents').children(
 				ManagedCard(h, {
@@ -159,34 +153,52 @@ export const LinkedModpackCard = Html.component({
 								},
 								updatedAt: version.datePublished,
 							}),
+					installing: updating,
 					disabled: busy,
 					onView: Message.ClickedView(),
-					onSettings: h.props.settings ? Message.ClickedSettings() : undefined,
-					...(linked.has_update && !readOnly
+					onSettings: Message.ClickedSettings(),
+					...(canSwitch && version !== null
 						? {
 								action: {
-									label: intl.formatMessage(messages.updateAvailable),
-									icon: DownloadIcon,
-									onClick: Message.ClickedUpdate({ older }),
-									running: h.isRunning(InstallModpackOver),
+									label: intl.formatMessage(busy ? messages.updating : messages.switchVersion),
+									icon: ArrowLeftRightIcon,
+									onClick: Message.ClickedSwitch(),
+									running: busy,
 									refused: onCore ? intl.formatMessage(messages.onCore) : undefined,
 								},
 							}
 						: {}),
-					menu: readOnly
-						? []
-						: [
-								{
-									label: intl.formatMessage(messages.unlinkHeader),
-									icon: UnlinkIcon,
-									onClick: Message.ClickedUnlink(),
-								},
-							],
+				}),
+				SwitchVersionModal(h, {
+					key: 'versions',
+					props: {
+						where,
+						instanceId,
+						target: model.choosing
+							? {
+									path: null,
+									projectId: project.id,
+									versionId: version?.id ?? '',
+									...(linked.update_version_id === null
+										? {}
+										: { initialVersionId: linked.update_version_id }),
+									title: project.title,
+									iconUrl: project.iconUrl ?? null,
+									// Unused for a modpack, whose every version is offered.
+									gameVersion: '',
+									loader: null,
+								}
+							: null,
+					},
+					onEmit: {
+						Closed: () => Message.ClosedVersions(),
+						PickedPack: ({ versionId, older }) => Message.PickedVersion({ versionId, older }),
+					},
 				}),
 				ConfirmInstallation(h, {
 					key: 'confirm',
 					props: {
-						action: model.asking,
+						action: model.chosen === null ? null : model.chosen.older ? 'downgrade' : 'update',
 						of:
 							where._tag === 'Core'
 								? { _tag: 'Server', coreId: where.coreId, serverId: instanceId }
@@ -196,7 +208,7 @@ export const LinkedModpackCard = Html.component({
 						shiftSkips: false,
 					},
 					onEmit: {
-						Confirmed: ({ action }) => Message.Confirmed({ action }),
+						Confirmed: () => Message.Confirmed(),
 						Cancelled: () => Message.Cancelled(),
 					},
 				}),
@@ -214,8 +226,4 @@ export const LinkedModpackCard = Html.component({
 			)
 		},
 	})
-	.pipe(
-		Component.provide(
-			Layer.mergeAll(LinkedModpackContent.layer, UnlinkModpack.layer, InstallModpackOver.layer),
-		),
-	)
+	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, InstallModpackOver.layer)))

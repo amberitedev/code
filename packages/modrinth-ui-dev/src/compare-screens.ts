@@ -73,6 +73,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 			page
 				.locator('.app-viewport')
 				.getByText('Cozy survival')
+				.filter({ visible: true })
 				.last()
 				.click({ button: 'right', force: true }),
 	},
@@ -119,6 +120,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 			await page
 				.locator('.app-viewport')
 				.getByText('Weekend adventure')
+				.filter({ visible: true })
 				.last()
 				.click({ button: 'right', force: true })
 		},

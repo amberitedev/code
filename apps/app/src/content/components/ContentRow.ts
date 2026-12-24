@@ -267,7 +267,7 @@ export const ContentRow = <M>(
 type Modifiers = Pick<Html.PointerPayload, 'shift' | 'ctrl' | 'meta'>
 
 /** A row of a dropdown's menu. */
-export const MenuItem = <M>(h: Html.H<M>) =>
+const MenuItem = <M>(h: Html.H<M>) =>
 	h.button
 		.attr('type', 'button')
 		.class(

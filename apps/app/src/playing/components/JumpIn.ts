@@ -384,8 +384,8 @@ const card = <R>(
 					children: [
 						h.div
 							.class(
-								'smart-clickable:highlight-on-hover grid min-h-20 grid-cols-[auto_minmax(0,3fr)_minmax(0,4fr)_auto] items-center gap-2 rounded-[20px] border border-solid border-surface-4 p-3 transition-[filter] ease-out has-[[data-no-card-click]:hover]:[--hover-brightness:1]',
-								options.fresh === true ? 'border-dashed bg-surface-2' : 'bg-surface-3',
+								'smart-clickable:highlight-on-hover grid min-h-20 grid-cols-[auto_minmax(0,3fr)_minmax(0,4fr)_auto] items-center gap-2 rounded-[20px] border border-surface-4 p-3 transition-[filter] ease-out has-[[data-no-card-click]:hover]:[--hover-brightness:1]',
+								options.fresh === true ? 'border-dashed bg-surface-2' : 'border-solid bg-surface-3',
 							)
 							.children(
 								options.children,

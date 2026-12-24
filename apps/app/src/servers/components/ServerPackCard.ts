@@ -4,7 +4,6 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
-import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -12,8 +11,6 @@ import { Html } from 'effect/ui/html'
 
 import { ManagedCard } from '../../content/components/ManagedCard.ts'
 import { ManagedContentModal } from '../../content/components/ManagedContentModal.ts'
-import { ConfirmInstallation } from '../../installation/ConfirmInstallation.ts'
-import { UnlinkModpack } from '../../installation/modpack.ts'
 import { AppRoute } from '../../routes.ts'
 import { FollowServers, followProblemText } from '../../sharing/follow-servers.ts'
 
@@ -40,23 +37,15 @@ const messages = defineMessages({
 		id: 'hosting.content.instance.update-failed-status',
 		defaultMessage: 'Last update failed',
 	},
-	unlinkHeader: { id: 'content.confirm-unlink.header', defaultMessage: 'Unlink modpack' },
-	unlinkFailed: {
-		id: 'hosting.content.failed-to-unlink',
-		defaultMessage: 'Failed to unlink modpack',
-	},
 })
 
 const Message = UiSchema.TaggedEnum({
 	ClickedView: {},
 	ClosedView: {},
 	ClickedApply: {},
-	ClickedUnlink: {},
-	ClosedUnlink: {},
-	ConfirmedUnlink: {},
 	ClickedSettings: {},
 	Done: {},
-	Failed: { action: Schema.Literals(['apply', 'unlink']), reason: Schema.String },
+	Failed: { reason: Schema.String },
 })
 
 const ServerPackCardEvents = UiSchema.TaggedEnum({ OpenedInstallation: {} })
@@ -78,7 +67,7 @@ export const ServerPackCard = Html.component({
 		/** Why the server can't change now. */
 		busy: Schema.optional(Schema.String),
 	}),
-	model: Schema.Struct({ viewing: Schema.Boolean, unlinking: Schema.Boolean }),
+	model: Schema.Struct({ viewing: Schema.Boolean }),
 	message: Message,
 	events: ServerPackCardEvents,
 	reads: { intl: I18n },
@@ -93,7 +82,7 @@ export const ServerPackCard = Html.component({
 	},
 })
 	.make({
-		init: () => ({ viewing: false, unlinking: false }),
+		init: () => ({ viewing: false }),
 		update: {
 			ClickedView: ($) => $.evolve({ viewing: true }),
 			ClosedView: ($) => $.evolve({ viewing: false }),
@@ -113,37 +102,20 @@ export const ServerPackCard = Html.component({
 							failed === undefined
 								? Message.Done()
 								: Message.Failed({
-										action: 'apply',
 										reason: followProblemText($.reads.intl, failed.problem),
 									}),
 						),
 					),
 				)
 			},
-			ClickedUnlink: ($) => $.evolve({ unlinking: true }),
-			ClosedUnlink: ($) => $.evolve({ unlinking: false }),
-			ConfirmedUnlink: ($) =>
-				$.evolve({ unlinking: false }).run(
-					UnlinkModpack.make({
-						where: { _tag: 'Core', coreId: $.props.coreId, name: '' },
-						instanceId: $.props.server.serverId,
-					}).pipe(
-						Command.match({
-							onSuccess: () => Message.Done(),
-							onFailure: ({ reason }) => Message.Failed({ action: 'unlink', reason }),
-						}),
-					),
-				),
 			ClickedSettings: ($) => $.emit(ServerPackCardEvents.OpenedInstallation()),
 			Done: ($) => $.model,
-			Failed: ($, { action, reason }) =>
+			Failed: ($, { reason }) =>
 				$.send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(
-								action === 'apply' ? messages.applyFailed : messages.unlinkFailed,
-							),
+							title: $.reads.intl.formatMessage(messages.applyFailed),
 							text: reason,
 							type: 'error',
 						},
@@ -156,7 +128,7 @@ export const ServerPackCard = Html.component({
 			const { coreId, server, isOwner, busy } = h.props
 			const { linkedInstance: followed, uploadedModpack: uploaded } = server
 			const applying = h.isRunning(FollowServers)
-			const disabled = busy !== undefined || applying || h.isRunning(UnlinkModpack)
+			const disabled = busy !== undefined || applying
 			const name = followed?.name ?? uploaded?.name ?? server.name
 			const manager = {
 				name,
@@ -199,6 +171,7 @@ export const ServerPackCard = Html.component({
 										action: {
 											label: actionLabel,
 											icon: RefreshCwIcon,
+											color: 'brand',
 											onClick: Message.ClickedApply(),
 											running: applying,
 										},
@@ -212,30 +185,7 @@ export const ServerPackCard = Html.component({
 							...(uploaded?.versionNumber == null
 								? {}
 								: { version: { number: uploaded.versionNumber } }),
-							menu: isOwner
-								? [
-										{
-											label: t(messages.unlinkHeader),
-											icon: UnlinkIcon,
-											onClick: Message.ClickedUnlink(),
-										},
-									]
-								: [],
 						}),
-				ConfirmInstallation(h, {
-					key: 'unlink',
-					props: {
-						action: model.unlinking ? 'unlink' : null,
-						of: { _tag: 'Server', coreId, serverId: server.serverId },
-						packTitle: name,
-						followsInstance: false,
-						shiftSkips: false,
-					},
-					onEmit: {
-						Confirmed: () => Message.ConfirmedUnlink(),
-						Cancelled: () => Message.ClosedUnlink(),
-					},
-				}),
 				ManagedContentModal(h, {
 					key: 'view',
 					props: {
@@ -254,8 +204,4 @@ export const ServerPackCard = Html.component({
 			)
 		},
 	})
-	.pipe(
-		Component.provide(
-			Layer.mergeAll(LinkedModpackContent.layer, FollowServers.layer, UnlinkModpack.layer),
-		),
-	)
+	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, FollowServers.layer)))

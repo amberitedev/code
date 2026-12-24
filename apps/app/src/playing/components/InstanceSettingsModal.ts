@@ -310,7 +310,12 @@ const done = Command.match({
  */
 const InstanceSettingsModalNoDeps = Html.component({
 	name: 'InstanceSettingsModal',
-	props: Schema.Struct({ open: Schema.Boolean, instance: Instance }),
+	props: Schema.Struct({
+		open: Schema.Boolean,
+		instance: Instance,
+		/** The section it starts on, the first unless given. */
+		section: Schema.optional(SettingsSection),
+	}),
 	model: Schema.Struct({
 		tab: SettingsSection,
 		/** Typed text not yet saved, by field. */
@@ -337,8 +342,8 @@ const InstanceSettingsModalNoDeps = Html.component({
 		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
 	},
 }).make({
-	init: () => ({
-		tab: 'general',
+	init: ($) => ({
+		tab: $.props.section ?? 'general',
 		drafts: {},
 		memory: null,
 		customized: [],
