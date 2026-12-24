@@ -166,7 +166,7 @@ pub struct Servers {
     deleted: Mutex<HashSet<String>>,
     /// Servers killed while a restart waited for them to stop. The kill wins: they stay off.
     killed: Mutex<HashSet<String>>,
-    /// Running servers a hot backup is copying (see [`Servers::copying`]).
+    /// Servers a backup copies without holding them stopped (see [`Servers::copying`]).
     copying: Mutex<HashSet<String>>,
     /// Itself, for the tasks a run starts.
     me: Weak<Servers>,
@@ -308,7 +308,7 @@ impl Servers {
     }
 
     /// A receiver woken whenever a server gets or loses a shim, moves on in its run, or a crash
-    /// restart or a hot backup's copy starts or ends.
+    /// restart or a backup's copy starts or ends.
     pub fn changes(&self) -> notify::Receiver<()> {
         self.changed.subscribe()
     }
@@ -596,9 +596,8 @@ impl Servers {
         crashed: Option<&str>,
     ) -> Result<(), ServerError> {
         let server = loop {
-            // A server that exited during a hot backup, such as a crash restart, starts once the
-            // copy is done. A copy ends within the shim's ten-minute hold. A crash restart also
-            // waits for what Core holds the server stopped for.
+            // A server a backup copies starts once the copy is done. A crash restart also waits
+            // for what Core holds the server stopped for.
             self.until(|servers| {
                 !servers.is_copying(id)
                     && (crashed.is_none()
@@ -622,7 +621,8 @@ impl Servers {
             let installing = live
                 .get(id)
                 .is_some_and(|live| live.phase == Phase::Installing);
-            if installing && crashed.is_some() {
+            // Both can begin while the row is read.
+            if self.is_copying(id) || (installing && crashed.is_some()) {
                 continue;
             }
             match crashed {
@@ -881,12 +881,12 @@ impl Servers {
     }
 
     /// Ask the server to stop. It stops when Java exits, however long that takes. A server
-    /// waiting to start again after a crash stays stopped. Refused while a hot backup copies it.
+    /// waiting to start again after a crash stays stopped. Refused while a backup copies it.
     pub async fn stop(&self, id: &str) -> Result<(), ServerError> {
-        if self.is_copying(id) {
+        let cancelled = self.owner_acted(id);
+        if !cancelled && self.is_copying(id) {
             return Err(ServerError::BackingUp);
         }
-        let cancelled = self.owner_acted(id);
         match self.tell(id, Message::Stop).await {
             Err(ServerError::NotRunning) if cancelled => return Ok(()),
             sent => sent?,

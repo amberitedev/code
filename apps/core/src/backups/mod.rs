@@ -552,10 +552,13 @@ impl Backups {
     ) -> Result<u64, Error> {
         let _copying = self.copying.lock().await;
         let folder = Arc::new(Folder::open(&self.paths.server(server_id))?);
+        // Taken before the phase is read, so an install that lets go of the server right after
+        // never lets a start in under the copy.
+        let copying = self.servers.copying(server_id);
         let (hot, hold) = match self.servers.phase(server_id) {
             Some(Phase::Running) => (true, None),
-            // An install holds it stopped; the update waiting for this backup changes nothing
-            // until it is done.
+            // An install holds it stopped. One that waits for this backup changes nothing until
+            // it is done.
             Some(Phase::Installing) => (false, None),
             None => {
                 let hold =
@@ -582,9 +585,8 @@ impl Backups {
                 ));
             }
         };
-        // Held from before the save until saving is on again. An install can let go of the server
-        // before the copy is done, and a start must still wait for it.
-        let _copying = hold.is_none().then(|| self.servers.copying(server_id));
+        // Kept until saving is on again, unless the backup holds the server stopped itself.
+        let _copying = hold.is_none().then_some(copying);
         let save = async {
             let deadline = if hot {
                 Some(self.hold_and_save(server_id).await?)
