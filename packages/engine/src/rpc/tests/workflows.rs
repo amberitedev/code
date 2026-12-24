@@ -13,8 +13,9 @@ use super::super::engine_rpcs::{
     BulkUpdateContentResume, CancelWorkflow, CopyInstanceDiscard,
     CreateInstanceDiscard, CreateInstanceResume, CreateModpackInstanceDiscard,
     CreateSharedInstanceDiscard, ImportInstanceDiscard,
-    InstallExistingInstanceDiscard, InstallPackToExistingInstanceDiscard,
-    InstallPackToExistingInstanceResume, SyncContentFiles, WatchWorkflows,
+    InstallExistingInstanceDiscard, InstallExistingInstanceResume,
+    InstallPackToExistingInstanceDiscard, InstallPackToExistingInstanceResume,
+    SyncContentFiles, WatchWorkflows,
 };
 use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
@@ -24,6 +25,7 @@ use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, engine};
 use crate::state::{
     BackendSession, BackendSessionKind, CacheValue, CachedEntry, CachedFile,
+    ContentSourceKind,
 };
 use crate::workflows::stub::{self, Install};
 
@@ -32,13 +34,17 @@ rsfx::import!({
     EngineFailureKind, ImportInstance, ImportLauncherType,
     InstallExistingInstance, InstallFailed, InstallPackToExistingInstance,
     InstallPhaseId, ModLoader, PackLocation, ServerProjectLink, ShareVersion,
-    WorkflowRun, WorkflowStatus
+    WorkflowName, WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
 rsfx::import!({
-    BackendError, BackendRpcs, NotFound as BackendNotFound, NotFoundResource
+    BackendError, BackendRpcs, Forbidden as BackendForbidden, ForbiddenReason, NotFound as BackendNotFound, NotFoundResource
 } from "@amberite/contracts/backend");
-use backend_rpcs::{GetLatestVersion, GetSharedInstance, ListInstanceUsers};
+use backend_rpcs::{
+    CreateVersion, GetLatestVersion, GetSharedInstance, GetVersion,
+    ListInstanceUsers, UpdateSharedInstance,
+};
 rsfx::rpc::rpc_group!(struct Join { GetLatestVersion, GetSharedInstance, ListInstanceUsers });
+rsfx::rpc::rpc_group!(struct Owned { GetLatestVersion, GetSharedInstance, ListInstanceUsers, UpdateSharedInstance, CreateVersion, GetVersion });
 
 fn create(instance_id: &str, icon_path: Option<&str>) -> CreateInstance {
     CreateInstance {
@@ -155,18 +161,16 @@ fn killed_mid_install() {
     });
 }
 
-#[tokio::test]
-async fn closing_the_app_mid_install_continues_it_on_restart() {
-    crate::install_crypto_provider();
-    let dir = tempfile::tempdir().unwrap();
+/// Runs `test` as an App keeping everything in `dir`, and kills it once it prints `INSTALLING`.
+async fn kill_mid_install(test: &str, dir: &std::path::Path) {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
-            "rpc::tests::workflows::killed_mid_install",
+            &format!("rpc::tests::workflows::{test}"),
             "--exact",
             "--nocapture",
             "--test-threads=1",
         ])
-        .env("AMBERITE_WORKFLOW_RESTART_DIR", dir.path())
+        .env("AMBERITE_WORKFLOW_RESTART_DIR", dir)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -183,6 +187,13 @@ async fn closing_the_app_mid_install_continues_it_on_restart() {
     // Killed, as a closed App is: nothing in it runs after this, its rollback included.
     child.kill().unwrap();
     child.wait().unwrap();
+}
+
+#[tokio::test]
+async fn closing_the_app_mid_install_continues_it_on_restart() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    kill_mid_install("killed_mid_install", dir.path()).await;
 
     stub::installs("local:restart", [Install::Hang]);
     let engine = engine(dir.path().to_path_buf()).await;
@@ -209,6 +220,102 @@ async fn closing_the_app_mid_install_continues_it_on_restart() {
     watch_until(&client, gone(&execution_id)).await;
     assert!(!exists(&engine, "local:restart").await);
     assert!(folders(&engine).is_empty());
+}
+
+fn reinstall(run_id: &str, instance_id: &str) -> InstallExistingInstance {
+    InstallExistingInstance {
+        run_id: run_id.into(),
+        instance_id: instance_id.into(),
+        force: true,
+    }
+}
+
+fn bulk_update(instance_id: &str) -> BulkUpdateContent {
+    BulkUpdateContent {
+        run_id: "bulk".into(),
+        instance_id: instance_id.into(),
+        updates: vec![ContentUpdate {
+            project_path: "mods/old.jar".into(),
+            version_id: "new".into(),
+        }],
+    }
+}
+
+/// The App that `a_queued_install_still_waits_after_a_restart` kills.
+#[test]
+fn killed_mid_update_with_one_queued() {
+    let Ok(dir) = std::env::var("AMBERITE_WORKFLOW_RESTART_DIR") else {
+        return;
+    };
+    crate::install_crypto_provider();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let engine = engine(dir.into()).await;
+        let client = serve(Arc::clone(&engine), Arc::new(Host));
+        let id = "local:queued";
+        add_instance(&engine, id, "queued").await;
+        let mods = engine.directories.instances_dir().join("queued/mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("old.jar"), "old").unwrap();
+        // The plan, then the update.
+        stub::installs(id, [Install::Succeed, Install::Hang]);
+        client
+            .call(BulkUpdateContentDiscard(bulk_update(id)))
+            .await
+            .unwrap();
+        until(&engine, |runs| {
+            runs.values().any(|run| run.activities == ["update"])
+        })
+        .await;
+        client
+            .call(InstallExistingInstanceDiscard(reinstall("second", id)))
+            .await
+            .unwrap();
+        until(&engine, |runs| runs.len() == 2).await;
+        println!("INSTALLING");
+        std::future::pending::<()>().await;
+    });
+}
+
+/// Gone first, it would be undone once the update before it fails and puts its backup back.
+#[tokio::test]
+async fn a_queued_install_still_waits_after_a_restart() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    kill_mid_install("killed_mid_update_with_one_queued", dir.path()).await;
+
+    let id = "local:queued";
+    stub::installs(id, [Install::Fail, Install::Succeed]);
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let rows = watch_until(&client, |rows| {
+        rows.len() == 2 && rows.keys().all(|id| failed_with(rows, id).is_some())
+    })
+    .await;
+    assert_eq!(stub::left(id), 1, "the queued install did not start");
+    let run = |workflow| {
+        let row = rows.values().find(|row| row.workflow == workflow);
+        row.unwrap().execution_id.clone()
+    };
+    let (first, second) = (
+        run(WorkflowName::BulkUpdateContent),
+        run(WorkflowName::InstallExistingInstance),
+    );
+
+    client
+        .call(CancelWorkflow {
+            execution_id: first.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&first)).await;
+    client
+        .call(InstallExistingInstanceResume {
+            execution_id: second.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&second)).await;
+    assert_eq!(stub::left(id), 0);
 }
 
 #[tokio::test]
@@ -780,11 +887,7 @@ async fn each_install_of_an_instance_runs_and_a_cancel_puts_its_stage_back() {
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     add_instance(&engine, "local:repair", "repair").await;
     stub::installs("local:repair", [Install::Succeed, Install::Fail]);
-    let install = |run_id: &str| InstallExistingInstance {
-        run_id: run_id.into(),
-        instance_id: "local:repair".into(),
-        force: true,
-    };
+    let install = |run_id: &str| reinstall(run_id, "local:repair");
 
     let first = client
         .call(InstallExistingInstanceDiscard(install("first")))
@@ -1037,6 +1140,48 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
     );
 }
 
+/// Another install would start over an instance that is half put back.
+#[tokio::test]
+async fn a_cancel_that_could_not_restore_keeps_the_instance_for_another_cancel()
+{
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-stuck").await;
+    stub::installs(over.id, [Install::Fail]);
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(over.install.clone()))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    over.half_install();
+    let backups = engine.directories.install_backups_dir();
+    let mark = backups.join(format!("{execution_id}.begun"));
+    let files = backups.join(&execution_id).join("instance");
+    let away = dir.path().join("away");
+    std::fs::rename(&files, &away).unwrap();
+    let cancel = || CancelWorkflow {
+        execution_id: execution_id.clone(),
+    };
+
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, |rows| {
+        failed_with(rows, &execution_id).is_some_and(|error| {
+            error.cause.0.to_string().contains("from its backup")
+        })
+    })
+    .await;
+    assert!(mark.exists());
+
+    std::fs::rename(&away, &files).unwrap();
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    over.as_it_was();
+    assert!(!mark.exists());
+}
+
 /// Cancelling or retrying the failed run puts its backup back, over whatever another run did.
 #[tokio::test]
 async fn no_install_starts_over_one_that_failed_and_waits() {
@@ -1104,6 +1249,47 @@ async fn an_install_that_waited_for_one_that_failed_changes_nothing() {
     })
     .await;
     assert_eq!(stub::left(over.id), 1);
+}
+
+/// The one that failed keeps no backup, and undoing it puts the install stage back.
+#[tokio::test]
+async fn a_reinstall_that_waited_for_one_that_failed_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:reinstall-queued";
+    add_instance(&engine, id, "queued").await;
+    stub::installs(id, [Install::Fail, Install::Succeed]);
+    let mut runs = Vec::new();
+    engine
+        .instance_locks
+        .install(id, async {
+            for run_id in ["one", "two"] {
+                let install =
+                    InstallExistingInstanceDiscard(reinstall(run_id, id));
+                runs.push(client.call(install).await.unwrap());
+            }
+        })
+        .await;
+    watch_until(&client, |rows| {
+        runs.iter().all(|run| failed_with(rows, run).is_some())
+    })
+    .await;
+    assert_eq!(stub::left(id), 1);
+
+    for execution_id in runs {
+        client
+            .call(CancelWorkflow {
+                execution_id: execution_id.clone(),
+            })
+            .await
+            .unwrap();
+        watch_until(&client, gone(&execution_id)).await;
+    }
+    assert_eq!(
+        stage(&engine, id).await,
+        crate::state::InstanceInstallStage::Installed
+    );
 }
 
 #[tokio::test]
@@ -1248,16 +1434,10 @@ async fn a_cancelled_bulk_update_restores_only_the_content_folders() {
     write("config/a.txt", "mine");
     // The plan, then the update.
     stub::installs(id, [Install::Succeed, Install::Fail]);
-    let update = BulkUpdateContent {
-        run_id: "bulk".into(),
-        instance_id: id.into(),
-        updates: vec![ContentUpdate {
-            project_path: "mods/old.jar".into(),
-            version_id: "new".into(),
-        }],
-    };
-    let execution_id =
-        client.call(BulkUpdateContentDiscard(update)).await.unwrap();
+    let execution_id = client
+        .call(BulkUpdateContentDiscard(bulk_update(id)))
+        .await
+        .unwrap();
     watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
         .await;
     let backup = engine.directories.install_backups_dir().join(&execution_id);
@@ -1280,6 +1460,148 @@ async fn a_cancelled_bulk_update_restores_only_the_content_folders() {
     assert_eq!(read("mods/new.jar"), None);
     assert_eq!(read("config/a.txt").as_deref(), Some("theirs"));
     assert!(!backup.exists());
+}
+
+#[tokio::test]
+async fn a_cancelled_update_of_a_server_restores_its_plugins_and_not_its_world()
+{
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.side = shared::Side::Server;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:plugins";
+    add_instance(&engine, id, "plugins").await;
+    let instance = engine.directories.instances_dir().join("plugins");
+    let write = |path: &str, text: &str| {
+        let path = instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let addons = ["plugins/old.jar", "world/datapacks/old.zip"];
+    let data = ["plugins/Old/data.yml", "world/level.dat"];
+    for path in addons.iter().chain(&data) {
+        write(path, "before");
+    }
+    // The plan, then the update.
+    stub::installs(id, [Install::Succeed, Install::Fail]);
+    let execution_id = client
+        .call(BulkUpdateContentDiscard(bulk_update(id)))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+
+    for path in addons.iter().chain(&data) {
+        write(path, "after");
+    }
+    write("plugins/new.jar", "after");
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    for path in addons {
+        assert_eq!(read(path).as_deref(), Some("before"), "{path}");
+    }
+    assert_eq!(read("plugins/new.jar"), None);
+    for path in data {
+        assert_eq!(read(path).as_deref(), Some("after"), "{path}");
+    }
+}
+
+/// Version `id` of project `p`, whose file holds `body`, as Modrinth's API answers it.
+fn modrinth_version(
+    api: &str,
+    id: &str,
+    body: &str,
+    published: &str,
+) -> serde_json::Value {
+    use sha1::Digest;
+
+    serde_json::json!({
+        "id": id, "project_id": "p", "author_id": "a", "name": id,
+        "version_number": id, "version_type": "release", "status": "listed",
+        "featured": false, "date_published": published, "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+        "files": [{
+            "url": format!("{api}files/{id}.jar"), "filename": format!("a-{id}.jar"),
+            "primary": true, "size": body.len(),
+            "hashes": {
+                "sha1": hex::encode(sha1::Sha1::digest(body)),
+                "sha512": hex::encode(sha2::Sha512::digest(body)),
+            },
+        }],
+    })
+}
+
+/// A server would open its world with the version it never got.
+#[tokio::test]
+async fn a_pack_that_never_downloaded_leaves_the_game_version_alone() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(api.clone());
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:undownloaded";
+    add_instance(&engine, id, "undownloaded").await;
+    std::fs::create_dir_all(
+        engine.directories.instances_dir().join("undownloaded"),
+    )
+    .unwrap();
+    let mut version =
+        modrinth_version(&api, "v2", "pack", "2026-02-01T00:00:00Z");
+    version["game_versions"] = serde_json::json!(["1.21.4"]);
+    modrinth.answer("/v2/versions", 200, serde_json::json!([version]));
+    modrinth.answer("/v2/files/v2.jar", 500, "down");
+    let game_version = async || {
+        let metadata =
+            crate::state::instances::commands::get_instance_metadata(
+                id,
+                &engine.pool,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        metadata.applied_content_set.game_version
+    };
+    assert_eq!(game_version().await, "1.21.1");
+
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(
+            InstallPackToExistingInstance {
+                run_id: "undownloaded".into(),
+                instance_id: id.into(),
+                location: PackLocation::FromVersionId {
+                    project_id: "p".into(),
+                    version_id: "v2".into(),
+                    title: "Pack".into(),
+                    icon_url: None,
+                },
+            },
+        ))
+        .await
+        .unwrap();
+    let rows =
+        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+            .await;
+    let error = failed_with(&rows, &execution_id).unwrap();
+    assert!(error.cause.0.to_string().contains("500"), "{error:?}");
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(game_version().await, "1.21.1");
 }
 
 #[tokio::test]
@@ -1314,28 +1636,12 @@ async fn an_update_whose_download_failed_installs_on_retry() {
         .await
         .unwrap();
 
-    let version = |id: &str, body: &str, published: &str| {
-        serde_json::json!({
-            "id": id, "project_id": "p", "author_id": "a", "name": id,
-            "version_number": id, "version_type": "release", "status": "listed",
-            "featured": false, "date_published": published, "downloads": 0,
-            "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
-            "files": [{
-                "url": format!("{api}files/{id}.jar"), "filename": format!("a-{id}.jar"),
-                "primary": true, "size": body.len(),
-                "hashes": {
-                    "sha1": hex::encode(sha1::Sha1::digest(body)),
-                    "sha512": hex::encode(sha2::Sha512::digest(body)),
-                },
-            }],
-        })
-    };
     modrinth.answer(
         "/v2/versions",
         200,
         serde_json::json!([
-            version("v1", "version 1", "2026-01-01T00:00:00Z"),
-            version("v2", "version 2", "2026-02-01T00:00:00Z"),
+            modrinth_version(&api, "v1", "version 1", "2026-01-01T00:00:00Z"),
+            modrinth_version(&api, "v2", "version 2", "2026-02-01T00:00:00Z"),
         ]),
     );
     modrinth.answer("/v2/version_files/update_many", 200, "{}");
@@ -1376,4 +1682,248 @@ async fn an_update_whose_download_failed_installs_on_retry() {
         std::fs::read_to_string(mods.join("a-v2.jar")).unwrap(),
         "version 2"
     );
+}
+
+/// What a version of the share holds: Modrinth versions `ids`.
+fn modrinth_content(ids: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "modrinthIds": ids,
+        "modpackId": null,
+        "removedFiles": [],
+        "gameVersion": "1.21.1",
+        "loader": "fabric",
+        "loaderVersion": "",
+    })
+}
+
+/// An App signed in as the owner of `share`, whose latest version is `version`, holding `id`.
+/// The backend refuses the version a push makes, once it was sent.
+async fn owners_app(
+    dir: &std::path::Path,
+    version: i32,
+    id: &str,
+) -> (Arc<Engine>, FakeBackend) {
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut versions = ["v1", "v2", "own"].map(|id| {
+        modrinth.answer(&format!("/v2/files/{id}.jar"), 200, id);
+        modrinth_version(&api, id, id, "2026-01-01T00:00:00Z")
+    });
+    versions[2]["project_id"] = "q".into();
+    modrinth.answer("/v2/versions", 200, serde_json::json!(versions));
+
+    let fake = FakeBackend::default();
+    for _ in 0..4 {
+        fake.succeed::<GetLatestVersion>(serde_json::json!({
+            "manifest": {
+                "content": modrinth_content(&[id]),
+                "versionHash": "0".repeat(64),
+                "externalFiles": [],
+            },
+            "version": version,
+            "ready": true,
+        }))
+        .succeed::<GetSharedInstance>(serde_json::json!({
+            "name": "Friends",
+            "icon": null,
+            "iconConfig": null,
+            "quarantine": false,
+            "installedOnce": true,
+            "linkedServer": null,
+        }))
+        .succeed::<ListInstanceUsers>(serde_json::json!({
+            "users": [{
+                "id": "me",
+                "joinedAt": null,
+                "joinType": "owner",
+                "lastPlayed": null,
+            }],
+            "tokens": 0,
+        }))
+        .fail::<GetVersion>(BackendError::NotFound(
+            BackendNotFound {
+                resource: NotFoundResource::ShareVersion,
+                message: "none".into(),
+            },
+        ));
+    }
+    fake.fail::<CreateVersion>(BackendError::Forbidden(BackendForbidden {
+        reason: ForbiddenReason::SharingBlocked,
+        message: "blocked".into(),
+    }));
+    let server = fake
+        .server::<Owned>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .handle(fake.handler::<UpdateSharedInstance>())
+        .handle(fake.handler::<CreateVersion>())
+        .handle(fake.handler::<GetVersion>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let mut config = config(dir.to_path_buf()).await;
+    config.side = shared::Side::Client;
+    config.accounts = Some(AccountEndpoints::new(&url, None).unwrap());
+    config.modrinth_api = Some(api);
+    let engine = Engine::new(config).await.unwrap();
+    engine.sessions.set_backend_session(Some(BackendSession {
+        base_url: url.parse().unwrap(),
+        bearer: "token".into(),
+        kind: BackendSessionKind::User {
+            user_id: "me".into(),
+        },
+    }));
+    (engine, fake)
+}
+
+/// Puts version `id` of `project` in the instance, as `source` placed it.
+async fn place(
+    engine: &Engine,
+    instance_id: &str,
+    project: &str,
+    id: &str,
+    source: ContentSourceKind,
+) {
+    crate::state::instances::commands::add_project_bytes(
+        instance_id,
+        &format!("a-{id}.jar"),
+        id.to_owned().into(),
+        None,
+        Some(crate::state::ProjectType::Mod),
+        source,
+        Some(project),
+        Some(id),
+        engine,
+    )
+    .await
+    .unwrap();
+}
+
+/// The Modrinth versions a push of the instance sends.
+async fn pushed_ids(
+    engine: &Engine,
+    fake: &FakeBackend,
+    instance_id: &str,
+) -> Vec<String> {
+    let pushed = crate::api::instance::publish_shared_instance(
+        engine,
+        instance_id,
+        vec![],
+        vec![],
+        None,
+        &|_, _| {},
+    )
+    .await;
+    let calls = fake.calls();
+    let made = calls
+        .iter()
+        .find(|call| call.tag == "CreateVersion")
+        .unwrap_or_else(|| panic!("nothing was pushed: {pushed:?}"));
+    let ids = &made.payload["content"]["modrinthIds"];
+    let mut ids: Vec<String> = serde_json::from_value(ids.clone())
+        .unwrap_or_else(|error| panic!("{error}: {}", made.payload));
+    ids.sort_unstable();
+    ids
+}
+
+/// The bug these two guard: a push left out what an install of the share had placed, so friends
+/// who updated lost those mods.
+#[tokio::test]
+async fn an_owners_push_after_restoring_a_version_holds_what_it_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, fake) = owners_app(dir.path(), 2, "v2").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:owner";
+    add_instance(&engine, id, "owner").await;
+    std::fs::create_dir_all(engine.directories.instances_dir().join("owner"))
+        .unwrap();
+    // As an earlier restore left it. Its first one installs Minecraft again.
+    engine
+        .pool
+        .with_transaction(async |tx| {
+            instance_rows::upsert_instance_link(
+                id,
+                &crate::state::InstanceLink::SharedInstance {
+                    modpack_project_id: None,
+                    modpack_version_id: None,
+                },
+                tx,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    crate::state::attach_shared_instance(
+        id,
+        crate::state::SharedInstanceAttachmentInput {
+            id: "share".into(),
+            role: crate::state::SharedInstanceRole::Owner,
+            restored_from_remote: false,
+            manager_id: None,
+            server_manager_name: None,
+            server_manager_icon_url: None,
+            linked_user_id: Some("me".into()),
+            status: crate::state::ContentSetSyncStatus::UpToDate,
+            applied_version: Some(2),
+            applied_backtrack_version: None,
+            latest_version: Some(2),
+        },
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+    place(&engine, id, "p", "v2", ContentSourceKind::Local).await;
+    for (version, pushed) in [(1, "v1"), (2, "v2")] {
+        let entry = serde_json::json!({
+            "version": version,
+            "created": 0,
+            "content": modrinth_content(&[pushed]),
+            "files": [],
+            "diffs": [],
+        });
+        sqlx::query(
+            "INSERT INTO share_history (share_id, version, entry)
+             VALUES ('share', ?, ?)",
+        )
+        .bind(version)
+        .bind(entry.to_string())
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    }
+
+    let restore = ApplyShare {
+        run_id: "restore".into(),
+        instance_id: id.into(),
+        share: ShareVersion::Kept { version: 1 },
+    };
+    let execution_id = client.call(ApplyShareDiscard(restore)).await.unwrap();
+    let rows = watch_until(&client, |rows| {
+        !rows.contains_key(&execution_id)
+            || failed_with(rows, &execution_id).is_some()
+    })
+    .await;
+    let failed = failed_with(&rows, &execution_id);
+    assert!(failed.is_none(), "{failed:?}");
+    let mods = engine.directories.instances_dir().join("owner/mods");
+    assert_eq!(file_names(&mods), ["a-v1.jar"]);
+
+    assert_eq!(pushed_ids(&engine, &fake, id).await, ["v1"]);
+}
+
+#[tokio::test]
+async fn an_owners_push_from_a_second_computer_holds_the_whole_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, fake) = owners_app(dir.path(), 1, "v1").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:second";
+    stub::installs(id, [Install::Succeed]);
+    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    watch_until(&client, gone(&joined.unwrap())).await;
+    // The install, which the stub leaves out, and then a mod of the owner's.
+    place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
+    place(&engine, id, "q", "own", ContentSourceKind::Local).await;
+
+    assert_eq!(pushed_ids(&engine, &fake, id).await, ["own", "v1"]);
 }

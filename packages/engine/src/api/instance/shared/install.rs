@@ -499,8 +499,12 @@ pub(super) async fn ensure_ready_remote_version_for_invite(
     match get_latest_remote_version_optional_unavailable(&attachment.id, state)
         .await?
     {
-        SharedInstanceRemoteResponse::Available(_) => Ok(()),
-        SharedInstanceRemoteResponse::Unavailable(
+        SharedInstanceRemoteResponse::Available(version) if version.ready => {
+            Ok(())
+        }
+        // Publishing again resumes the upload of a version that is not ready.
+        SharedInstanceRemoteResponse::Available(_)
+        | SharedInstanceRemoteResponse::Unavailable(
             SharedInstanceUnavailableReason::Deleted,
         ) => {
             tracing::info!(

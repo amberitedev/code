@@ -68,6 +68,8 @@ export class CoreReachable extends Query.StreamService<CoreReachable>()('servers
 	args: { coreId: Schema.String },
 	reactivityKeys: ({ coreId }) => coreKeys(coreId),
 	success: Reach,
+	// Kept, it goes on reconnecting to a Core no page shows. Enough to go from one page to another.
+	idleTimeToLive: '5 seconds',
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
