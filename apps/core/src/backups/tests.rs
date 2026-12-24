@@ -460,12 +460,12 @@ async fn a_restore_an_install_failed_before_restores_nothing() {
     let id = backed_up(&setup).await;
     std::fs::write(&level, "changed").unwrap();
 
-    let mut finished = backups.finished.subscribe();
     let restore = backups.restore(server, &id, None).await.unwrap();
-    // The backup before the restore is done, so the restore is next to copy.
-    finished.recv().await.unwrap();
-    let copying = backups.copying.try_lock().unwrap();
     let held = |servers: &Servers| servers.phase(server).is_some();
+    // The backup before the restore holds the server while it copies. Whoever waits to copy from
+    // then on is before the restore.
+    backups.servers.until(held).await;
+    let copying = backups.copying.lock().await;
     backups.servers.until(held).await;
     let execution_id = install(&setup, Install::Fail).await;
     let engine = backups.servers.engine();
