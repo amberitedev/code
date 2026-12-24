@@ -440,10 +440,11 @@ fn plan(
             steps.push(Step::Forget(row.relative_path.clone()));
         }
         if sandbox::is_server_owned(path, level_name) {
-            if path == PROPERTIES
-                && let Source::Override(entry) = want.source
-            {
-                steps.push(Step::FillProperties { entry });
+            if sandbox::fold_case(path) == sandbox::fold_case(PROPERTIES) {
+                // One it would download is left out: none of its settings were looked at.
+                if let Source::Override(entry) = want.source {
+                    steps.push(Step::FillProperties { entry });
+                }
             } else if !sandbox::is_player_list(path) && sha1(path).is_none() {
                 steps.push(Step::Place {
                     path: path.clone(),
@@ -1342,7 +1343,7 @@ mod server_pack_tests {
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
                     ("overrides/Ops.txt", b"packauthor"),
-                    ("overrides/banned-ips.json", b"[]"),
+                    ("overrides/eula.txt", b"eula"),
                 ],
             )
             .await;
@@ -1355,7 +1356,7 @@ mod server_pack_tests {
             "the pack adds only what the server has not set, and never who is checked"
         );
         assert_eq!(server.read("world/level.dat").as_deref(), Some("mine"));
-        assert_eq!(server.read("banned-ips.json").as_deref(), Some("[]"));
+        assert_eq!(server.read("eula.txt").as_deref(), Some("eula"));
         assert_eq!(server.read("ops.json"), None);
         assert_eq!(server.read("Ops.txt"), None);
         assert_eq!(server.rows().await, rows(&[]), "they are the server's");
@@ -1585,7 +1586,7 @@ mod server_pack_tests {
                 &[
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
-                    ("overrides/banned-ips.json", b"[]"),
+                    ("overrides/eula.txt", b"eula"),
                     ("server-overrides\\kubejs\\a.js", b"a"),
                     ("client-overrides/options.txt", b"fov"),
                 ],
@@ -1596,7 +1597,7 @@ mod server_pack_tests {
         let paths = without_server_files(&server.state, ID, paths)
             .await
             .unwrap();
-        assert_eq!(paths, ["icon.png", "banned-ips.json", "kubejs/a.js"]);
+        assert_eq!(paths, ["icon.png", "eula.txt", "kubejs/a.js"]);
     }
 
     /// The world may hold blocks a dropped script adds, and Repair installs the kept pack.
@@ -1882,7 +1883,7 @@ mod server_plan_tests {
             &[],
             &[
                 ("server.properties", "p1"),
-                ("banned-ips.json", "b1"),
+                ("eula.txt", "b1"),
                 ("ops.json", "o1"),
                 ("world/level.dat", "w1"),
             ],
@@ -1891,7 +1892,7 @@ mod server_plan_tests {
         assert_eq!(
             steps,
             [Step::Place {
-                path: "banned-ips.json".into(),
+                path: "eula.txt".into(),
                 wanted: want("b1"),
                 row: None,
                 disabled: false,

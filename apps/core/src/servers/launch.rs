@@ -203,15 +203,11 @@ pub fn read_server_file(path: &Path) -> io::Result<String> {
         .take(1024 * 1024)
         .read_to_end(&mut bytes)?;
     Ok(String::from_utf8(bytes).unwrap_or_else(|error| {
-        let mut text = String::new();
-        for &byte in error.as_bytes() {
-            if byte.is_ascii() {
-                text.push(char::from(byte));
-            } else {
-                text.push_str(&format!("\\u{byte:04x}"));
-            }
-        }
-        text
+        let char = |&byte: &u8| match byte {
+            0..=0x7f => char::from(byte).to_string(),
+            _ => format!("\\u{byte:04x}"),
+        };
+        error.as_bytes().iter().map(char).collect()
     }))
 }
 

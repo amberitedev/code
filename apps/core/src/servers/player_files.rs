@@ -2,12 +2,14 @@
 //!
 //! From 1.7.6 each is a JSON file that knows accounts by their id. Before, each is a text file of
 //! names, and Core keeps the JSON one beside it for the ids. With `online-mode=false` Minecraft
-//! makes everyone's id from their name, so there each account is on a list with that id too, and
-//! with its own for a proxy that passes it on.
+//! makes everyone's id from their name, and only that id is written there: `deop` and `pardon`
+//! take off one id, and the game would write a second one back.
 
 use std::{
     io,
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, SystemTime},
 };
 
 use md5::{Digest, Md5};
@@ -29,7 +31,7 @@ pub enum List {
 }
 
 impl List {
-    const ALL: [Self; 3] = [Self::Whitelist, Self::Bans, Self::Ops];
+    pub const ALL: [Self; 3] = [Self::Whitelist, Self::Bans, Self::Ops];
 
     pub fn json(self) -> &'static str {
         match self {
@@ -77,12 +79,12 @@ impl Entry {
         self.uuid.eq_ignore_ascii_case(id)
     }
 
-    fn is_called(&self, name: &str) -> bool {
+    pub fn is_called(&self, name: &str) -> bool {
         self.name.eq_ignore_ascii_case(name)
     }
 
-    /// Known by name alone, as someone an operator put on the list in the game.
-    fn by_name(&self) -> bool {
+    /// Known by name alone, which lets nobody in where Minecraft checks who players are.
+    pub fn by_name(&self) -> bool {
         self.has_id(&offline_id(&self.name))
     }
 }
@@ -135,59 +137,84 @@ impl PlayerFiles {
         self.offline
     }
 
+    /// Whether its Minecraft knows accounts by their own id.
+    pub fn by_id(&self) -> bool {
+        !self.names && !self.offline
+    }
+
     /// Whether `entry` lets in or keeps out `account` here.
     pub fn is(&self, entry: &Entry, account: &Account) -> bool {
         entry.has_id(&account.id)
-            || ((self.names || self.offline)
-                && entry.by_name()
-                && entry.is_called(&account.name))
+            || (self.names && entry.is_called(&account.name))
+            // The ids made from names tell capitals apart.
+            || (self.offline && entry.name == account.name)
     }
 
-    /// Everyone on `list`, each once.
+    /// Whom the game last saw join as `name`.
+    pub fn joined_as(&self, name: &str) -> Option<Account> {
+        self.joined()
+            .iter()
+            .find(|joined| joined.name == name)
+            .map(Entry::account)
+    }
+
+    /// What `account` is called now, if it joined since it was renamed.
+    pub fn name_now(&self, account: &Account) -> String {
+        self.joined()
+            .into_iter()
+            .find(|joined| joined.has_id(&account.id))
+            .map_or_else(|| account.name.clone(), |joined| joined.name)
+    }
+
+    fn joined(&self) -> Vec<Entry> {
+        self.json("usercache.json").unwrap_or_default()
+    }
+
+    /// When each file last changed, by Core or the game.
+    pub fn changed(&self) -> Vec<Option<SystemTime>> {
+        List::ALL
+            .iter()
+            .flat_map(|list| [list.json(), list.text()])
+            .chain(["server.properties"])
+            .map(|file| self.dir.join(file).metadata().ok()?.modified().ok())
+            .collect()
+    }
+
+    /// Everyone on `list`. A text file is read whenever there is one: Core leaves none beside a
+    /// newer Minecraft, so that server was an old one until now.
     pub fn read(&self, list: List) -> io::Result<Vec<Entry>> {
-        let known: Vec<Entry> = match self.text(list.json())? {
-            Some(text) if !text.trim().is_empty() => {
-                serde_json::from_str(&text)?
-            }
-            _ => Vec::new(),
-        };
-        if self.names
-            && let Some(text) = self.text(list.text())?
-        {
-            return Ok(text
+        let known = self.json(list.json())?;
+        Ok(match self.text(list.text())? {
+            Some(text) => text
                 .lines()
                 .filter_map(|line| from_line(line, &known))
-                .collect());
-        }
-        Ok(known
-            .iter()
-            .filter(|entry| {
-                !entry.by_name()
-                    || !known.iter().any(|other| {
-                        !other.by_name() && other.is_called(&entry.name)
-                    })
-            })
-            .cloned()
-            .collect())
+                .collect(),
+            None => known,
+        })
     }
 
     pub fn write(&self, list: List, entries: &[Entry]) -> io::Result<()> {
-        let mut all = entries.to_vec();
-        if self.offline && !self.names {
-            all.extend(entries.iter().filter(|entry| !entry.by_name()).map(
-                |entry| Entry {
-                    uuid: offline_id(&entry.name),
-                    ..entry.clone()
-                },
-            ));
+        let mut all: Vec<Entry> = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let mut entry = entry.clone();
+            if self.offline && !self.names {
+                entry.uuid = offline_id(&entry.name);
+            }
+            if !all.iter().any(|other| other.has_id(&entry.uuid)) {
+                all.push(entry);
+            }
         }
         self.replace(list.json(), &serde_json::to_string_pretty(&all)?)?;
         if self.names {
             let lines: String =
                 entries.iter().map(|entry| to_line(list, entry)).collect();
-            self.replace(list.text(), &lines)?;
+            return self.replace(list.text(), &lines);
         }
-        Ok(())
+        // Left there, a newer Minecraft adds everyone in it at its next start.
+        match std::fs::remove_file(self.dir.join(list.text())) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Brings the files in line with the version and the `online-mode` the server starts with.
@@ -196,6 +223,28 @@ impl PlayerFiles {
             self.write(list, &self.read(list)?)?;
         }
         Ok(())
+    }
+
+    /// The entries in `file`, none when there is no file. The game empties a file before it writes
+    /// it, so one that is empty or cut short is read again.
+    fn json(&self, file: &str) -> io::Result<Vec<Entry>> {
+        let mut tries = 0;
+        loop {
+            let Some(text) = self.text(file)? else {
+                return Ok(Vec::new());
+            };
+            tries += 1;
+            match serde_json::from_str(&text) {
+                Ok(entries) => return Ok(entries),
+                Err(_) if tries < 5 => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) if text.trim().is_empty() => return Ok(Vec::new()),
+                Err(error) => {
+                    return Err(io::Error::other(format!("{file}: {error}")));
+                }
+            }
+        }
     }
 
     fn text(&self, file: &str) -> io::Result<Option<String>> {
@@ -294,7 +343,6 @@ mod tests {
         assert_eq!(names(&entries), ["Steve", "alex"]);
         assert!(files.is(&entries[0], &steve));
         assert!(files.is(&entries[1], &account("Alex")));
-        assert!(!files.is(&entries[0], &account("Steve")));
 
         std::fs::write(
             path.join("banned-players.txt"),
@@ -313,45 +361,43 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_checks_nobody_knows_an_account_by_both_ids() {
+    fn an_old_servers_names_move_into_the_new_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let steve = account("Steve");
+        let old = PlayerFiles::open(path.clone(), Some("1.6.4")).unwrap();
+        old.write(
+            List::Ops,
+            &[Entry::new(&steve), Entry::new(&account("Alex"))],
+        )
+        .unwrap();
+        // The game took Alex off.
+        std::fs::write(path.join("ops.txt"), "steve\n").unwrap();
+
+        let new = PlayerFiles::open(path.clone(), Some("1.21.1")).unwrap();
+        new.settle().unwrap();
+        assert_eq!(new.read(List::Ops).unwrap(), [Entry::new(&steve)]);
+        assert!(!path.join("ops.txt").exists());
+    }
+
+    #[test]
+    fn a_server_that_checks_nobody_knows_an_account_by_its_name() {
         // What Minecraft gives "Notch" there.
         assert_eq!(offline_id("Notch"), "b50ad385-829d-3141-a216-7e7d7539ba7f");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_path_buf();
-        let properties = path.join("server.properties");
-        let open = |online: bool| {
-            std::fs::write(&properties, format!("online-mode={online}\n"))
-                .unwrap();
-            PlayerFiles::open(path.clone(), Some("1.21.1")).unwrap()
-        };
-        let on_disk = || -> Vec<Entry> {
-            serde_json::from_slice(
-                &std::fs::read(path.join("whitelist.json")).unwrap(),
-            )
-            .unwrap()
-        };
         let notch = account("Notch");
-        open(true)
-            .write(List::Whitelist, &[Entry::new(&notch)])
+        let files = PlayerFiles::open(path.clone(), Some("1.21.1")).unwrap();
+        files.write(List::Ops, &[Entry::new(&notch)]).unwrap();
+
+        std::fs::write(path.join("server.properties"), "online-mode=false\n")
             .unwrap();
-        assert_eq!(on_disk().len(), 1);
-
-        let offline = open(false);
-        offline.settle().unwrap();
-        assert!(on_disk()[0].has_id(&notch.id));
-        assert!(on_disk()[1].has_id(&offline_id("Notch")));
-        assert_eq!(names(&offline.read(List::Whitelist).unwrap()), ["Notch"]);
-
-        // The game writes a ban with its own id for them only.
-        let ban = Entry {
-            uuid: offline_id("Notch"),
-            ..Entry::new(&notch)
-        };
-        assert!(offline.is(&ban, &notch));
-
-        let online = open(true);
-        assert!(!online.is(&ban, &notch), "it keeps nobody out there");
-        online.settle().unwrap();
-        assert_eq!(on_disk(), [Entry::new(&notch)]);
+        let files = PlayerFiles::open(path, Some("1.21.1")).unwrap();
+        files.settle().unwrap();
+        let ops = files.read(List::Ops).unwrap();
+        assert_eq!(ops.len(), 1, "the game would write a second id back");
+        assert!(ops[0].has_id(&offline_id("Notch")));
+        assert!(files.is(&ops[0], &notch));
+        assert!(!files.is(&ops[0], &account("notch")));
     }
 }

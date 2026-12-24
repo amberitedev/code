@@ -39,7 +39,7 @@ pub fn register(
 
 impl Core {
     /// Whoever joins the server as `name`: the Minecraft account, or on a server that does not
-    /// check who players are, anyone.
+    /// check who players are, anyone who calls themselves exactly that.
     async fn named<E>(
         &self,
         id: &str,
@@ -52,19 +52,17 @@ impl Core {
         let account = players::look_up(name)
             .await
             .map_err(|_| fail(NameLookupFailed {}))?;
-        if let Some(account) = account {
-            return Ok(account);
-        }
         let files = self.servers.player_files(id).await.map_err(die)?;
-        files
-            .offline()
-            .then(|| players::unchecked(name))
-            .flatten()
-            .ok_or_else(|| {
-                fail(PlayerNotFound {
-                    player: name.into(),
-                })
+        let account = if files.offline() {
+            players::unchecked(name, account)
+        } else {
+            account
+        };
+        account.ok_or_else(|| {
+            fail(PlayerNotFound {
+                player: name.into(),
             })
+        })
     }
 
     fn watch_player_lists(
@@ -83,11 +81,16 @@ impl Core {
             },
             move |_| {
                 let sql = core.engine.pool().clone();
+                let follow = {
+                    let (core, id) = (core.clone(), id.clone());
+                    async move { core.servers.follow_player_files(&id).await }
+                };
                 sql.reactive([players::key(&id)], move || {
                     let (core, id) = (core.clone(), id.clone());
                     async move { core.servers.player_lists(&id).await }
                 })
                 .map(|read| read.map_err(die))
+                .take_until(follow)
             },
         )
     }

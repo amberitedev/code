@@ -74,6 +74,8 @@ CREATE TABLE follows (
 CREATE TABLE shared_players (
     server_id TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     minecraft_id TEXT NOT NULL,
+    -- What a list knows it by where Minecraft does not check who players are.
+    name TEXT NOT NULL,
     user_id TEXT NOT NULL,
     -- Sharing put it on the whitelist, and takes it off again. 0 when someone did by hand.
     added INTEGER NOT NULL,

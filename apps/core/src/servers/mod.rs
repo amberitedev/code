@@ -742,7 +742,10 @@ impl Servers {
                 .map_err(|error| {
                     ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
                 })?;
-        self.settle_players(id).await?;
+        // The game starts with a list it cannot read too, and lets nobody in by it.
+        if let Err(error) = self.settle_players(id).await {
+            tracing::warn!(server = %id, %error, "could not bring the lists of players up to date");
+        }
         let launch = launch::prepare(
             &self.paths,
             &self.engine,
