@@ -981,7 +981,7 @@ export const FileList = Html.component({
 			},
 			SavedBeforeLeaving: ($) => {
 				const { leaving, editing } = $.model
-				if (leaving === null || editing === null) return $.model
+				if (leaving === null || editing === null || $.props.busy !== undefined) return $.model
 				return $.evolve({ leaving: { ...leaving, saving: true } }).run(write($.props, editing))
 			},
 			Searched: ($, { search }) => $.evolve({ search }),
@@ -1067,9 +1067,9 @@ export const FileList = Html.component({
 			},
 			PressedUndo: ($) => {
 				const last = $.model.moves.at(-1)
-				return last === undefined
+				return last === undefined || $.props.busy !== undefined
 					? $.model
-					: $.run(
+					: $.evolve({ moves: $.model.moves.slice(0, -1) }).run(
 							ChangeFiles.make({
 								where: $.props.where,
 								instanceId: $.props.instanceId,
@@ -1084,9 +1084,9 @@ export const FileList = Html.component({
 			},
 			PressedRedo: ($) => {
 				const last = $.model.undone.at(-1)
-				return last === undefined
+				return last === undefined || $.props.busy !== undefined
 					? $.model
-					: $.run(
+					: $.evolve({ undone: $.model.undone.slice(0, -1) }).run(
 							ChangeFiles.make({
 								where: $.props.where,
 								instanceId: $.props.instanceId,
@@ -1107,8 +1107,8 @@ export const FileList = Html.component({
 				const t = $.reads.intl.formatMessage
 				return $.evolve(
 					by === 'undo'
-						? { moves: $.model.moves.slice(0, -1), undone: [...$.model.undone, move] }
-						: { moves: [...$.model.moves, move], undone: $.model.undone.slice(0, -1) },
+						? { undone: [...$.model.undone, move] }
+						: { moves: [...$.model.moves, move] },
 				).send(
 					Notifications,
 					NotificationChange.Added({
@@ -1563,7 +1563,7 @@ export const FileList = Html.component({
 				}),
 				opened === null && selected.length > 0 && SelectionBar(h, intl, selected, refused),
 				isUnsaved(model.editing) && UnsavedBar(h, intl, openedReadOnly),
-				UnsavedModal(h, intl, model.leaving?.saving === false),
+				UnsavedModal(h, intl, model.leaving?.saving === false, h.props.busy),
 				model.drag !== null &&
 					model.drag.started &&
 					h.div
@@ -2071,7 +2071,7 @@ const UnsavedBar = (h: H, intl: VIntl, readOnly: boolean) =>
 		)
 
 /** Asks what to do with an edited file's changes before leaving it. */
-const UnsavedModal = (h: H, intl: VIntl, open: boolean) =>
+const UnsavedModal = (h: H, intl: VIntl, open: boolean, busy: string | undefined) =>
 	NewModal(h, {
 		key: 'unsaved-modal',
 		props: {
@@ -2084,19 +2084,18 @@ const UnsavedModal = (h: H, intl: VIntl, open: boolean) =>
 		onEmit: { Hide: () => Message.CanceledLeave(), AfterHide: () => undefined },
 		slots: {
 			body: h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.unsavedBody)),
-			actions: h.div
-				.class('flex justify-end gap-2')
-				.children(
-					Button(h, { type: 'outlined' })
-						.on('click', Message.CanceledLeave())
-						.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-					Button(h, { type: 'colored', color: 'red' })
-						.on('click', Message.DiscardedChanges())
-						.children(TrashIcon(h), intl.formatMessage(messages.discard)),
-					Button(h, { type: 'colored', color: 'green' })
-						.on('click', Message.SavedBeforeLeaving())
-						.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
-				),
+			actions: h.div.class('flex justify-end gap-2').children(
+				Button(h, { type: 'outlined' })
+					.on('click', Message.CanceledLeave())
+					.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+				Button(h, { type: 'colored', color: 'red' })
+					.on('click', Message.DiscardedChanges())
+					.children(TrashIcon(h), intl.formatMessage(messages.discard)),
+				Button(h, { type: 'colored', color: 'green', disabled: busy !== undefined })
+					.attr('title', busy)
+					.on('click', Message.SavedBeforeLeaving())
+					.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
+			),
 		},
 	})
 
