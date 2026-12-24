@@ -3,6 +3,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import { Component } from 'effect/ui'
 import { Popover } from 'effect/ui/kit'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
@@ -91,7 +92,7 @@ it.effect(
 					}),
 				)
 				.click(HtmlLocator.role('button', { name: 'Cancel installation' }))
-				.resolve(CancelRun, undefined)
+				.resolve(CancelRun, Component.noop)
 				// Its cleanup failed, so the engine waits for another cancel.
 				.loaded('runs', local, [tracked(run({ status: { _tag: 'Failed', error } }))])
 				.expect(HtmlLocator.role('button', { name: 'Dismiss' }))
