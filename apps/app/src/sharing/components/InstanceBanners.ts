@@ -207,6 +207,9 @@ export const InstanceBannersNoDeps = Html.component({
 			const failed = shareFailed(error.value)
 			switch (failed.kind) {
 				case 'deleted':
+					// A deleted share never unlinks its members, so without one this person ended it.
+					if (sharedInstance === null) return $.model
+				// falls through
 				case 'accessRevoked':
 				case 'quarantined':
 					// To its owner a share that is gone is one they no longer share, not one they lost.
