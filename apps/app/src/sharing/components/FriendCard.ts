@@ -60,7 +60,7 @@ const FriendCardEvents = UiSchema.TaggedEnum({
 })
 
 /**
- * A friend's profile, shown while the pointer rests on them in the friends list. `batch` holds the
+ * A friend's profile, opened from the friends list by a click or a resting pointer. `batch` holds the
  * accounts whose bio and join date are read together, this one included, so moving down the list
  * asks the backend once and not once per friend.
  */

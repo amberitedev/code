@@ -407,8 +407,13 @@ export const FriendsListNoDeps = Html.component({
 												.attrs({ role: 'button', tabindex: '0' })
 												.class('flex min-w-0 flex-1 cursor-pointer items-center gap-2.5')
 												.on('click', Message.OpenedCard({ userId }))
-												.on('keydown', ({ key }) =>
-													key === 'Enter' ? Message.OpenedCard({ userId }) : undefined,
+												.on(
+													'keydown',
+													({ key }) =>
+														key === 'Enter' || key === ' '
+															? Message.OpenedCard({ userId })
+															: undefined,
+													{ preventDefault: true },
 												)
 												.children(
 													UserAvatar(h, {
