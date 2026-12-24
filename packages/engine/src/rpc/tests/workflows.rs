@@ -1692,7 +1692,7 @@ async fn owners_app(
     let url = fake.serve(server).await;
     let mut config = config(dir.to_path_buf()).await;
     config.side = shared::Side::Client;
-    config.accounts = Some(AccountEndpoints::new(&url, None).unwrap());
+    config.accounts = Some(AccountEndpoints::new(&url).unwrap());
     config.modrinth_api = Some(api);
     let engine = Engine::new(config).await.unwrap();
     engine.sessions.set_backend_session(Some(BackendSession {
