@@ -1176,6 +1176,50 @@ async fn files_uploaded_while_a_failed_install_waits_survive_its_cancel() {
     assert_eq!(over.read("mods/new.jar"), None);
 }
 
+/// The backup has the only copy, and nothing restored the path the file was moved to.
+#[tokio::test]
+async fn a_file_the_install_changed_comes_back_where_it_was_moved_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-moved").await;
+    stub::installs(over.id, [Install::Fail]);
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(over.install.clone()))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    over.half_install();
+
+    client
+        .call(MoveInstanceFile {
+            instance_id: over.id.into(),
+            source: "config/pack.txt".into(),
+            destination: "notes.txt".into(),
+        })
+        .await
+        .unwrap();
+    client
+        .call(WriteInstanceFile {
+            instance_id: over.id.into(),
+            path: "config/pack.txt".into(),
+            create_only: false,
+            bytes: rsfx::schema::Uint8Array(b"uploaded".to_vec()),
+        })
+        .await
+        .unwrap();
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(over.read("notes.txt").as_deref(), Some("mine"));
+    assert_eq!(over.read("config/pack.txt").as_deref(), Some("uploaded"));
+}
+
 /// Another install would start over an instance that is half put back.
 #[tokio::test]
 async fn a_cancel_that_could_not_restore_keeps_the_instance_for_another_cancel()
