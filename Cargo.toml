@@ -18,7 +18,7 @@ exclude = ["packages/effect-rs"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.95.0"
+rust-version = "1.99.1"
 repository = "https://github.com/modrinth/code"
 
 [workspace.dependencies]

@@ -5,6 +5,7 @@ import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 
 import type { ProgramBuild } from './programs.ts'
+import { rustcWrapper } from './rustc-wrapper.ts'
 import { CARGO_RUNNING, CARGO_STARTED, cargoRunning, seedBuildOutput } from './seed.ts'
 import { log, pipeOutput, type RunSpec } from './util.ts'
 
@@ -27,11 +28,16 @@ export async function runCargo(
 	)
 	NodeFS.writeFileSync(running, '')
 	try {
+		const env = cargoEnv({ ...spec.env, ...build.env, CARGO_TARGET_DIR: build.targetDir })
+		// Not in CI, which always builds in one folder, nor over a wrapper the person set.
+		if (!env.CI && !env.RUSTC_WRAPPER) {
+			env.RUSTC_WRAPPER = rustcWrapper(build.cwd, build.targetDir, env)
+		}
 		NodeFS.writeFileSync(NodePath.join(build.targetDir, CARGO_STARTED), NodeCrypto.randomUUID())
 		const child = NodeChildProcess.spawn('cargo', args, {
 			cwd: build.cwd,
 			detached: process.platform !== 'win32',
-			env: cargoEnv({ ...spec.env, ...build.env, CARGO_TARGET_DIR: build.targetDir }),
+			env,
 			stdio: ['ignore', 'pipe', 'pipe'],
 			windowsHide: true,
 		})

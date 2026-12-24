@@ -13,6 +13,11 @@ export const CARGO_RUNNING = 'cargo-running'
 // compiled, and rsfx's cache, which holds the generated Rust the rsfx crate compiles in and the
 // requests file its build script watches.
 const SEEDED_FOLDERS = ['debug/deps', 'debug/build', 'debug/.fingerprint', 'rsfx']
+// rustc's incremental data, which `rustc-wrapper.rs` keeps independent of the folder.
+const INCREMENTAL = 'debug/incremental'
+// Each crate has data per way it was compiled: checked, built, with its tests, under Clippy. Other
+// features and lockfiles leave more behind, which nothing removes.
+const INCREMENTAL_KINDS = 4
 const SEED_COPIES = 64
 // The checkouts that ran Cargo most recently, of which a new build output takes the closest.
 const SEED_CANDIDATES = 6
@@ -309,6 +314,12 @@ async function copyBuildOutput(from: string, to: string): Promise<void> {
 		if (!NodeFS.existsSync(NodePath.join(from, folder))) continue
 		walk(NodePath.join(from, folder), NodePath.join(to, folder))
 	}
+	for (const { folder, session } of newestSessions(NodePath.join(from, INCREMENTAL))) {
+		const target = NodePath.join(to, INCREMENTAL, folder)
+		walk(NodePath.join(from, INCREMENTAL, folder, session), NodePath.join(target, session))
+		// rustc removes a session that has no lock file, named by all but its last part.
+		NodeFS.writeFileSync(NodePath.join(target, `${session.replace(/-[^-]+$/, '')}.lock`), '')
+	}
 	let next = 0
 	let failed = false
 	const copy = async () => {
@@ -332,6 +343,35 @@ async function copyBuildOutput(from: string, to: string): Promise<void> {
 	const copies = await Promise.allSettled(Array.from({ length: SEED_COPIES }, copy))
 	const rejected = copies.find((copy) => copy.status === 'rejected')
 	if (rejected) throw rejected.reason
+}
+
+/**
+ * The last compile rustc finished in each folder of its incremental data (`<crate>-<hash>`), for
+ * the `INCREMENTAL_KINDS` newest folders of each crate.
+ */
+function newestSessions(
+	incremental: string,
+): ReadonlyArray<{ readonly folder: string; readonly session: string }> {
+	if (!NodeFS.existsSync(incremental)) return []
+	const taken = new Map<string, number>()
+	return (
+		NodeFS.readdirSync(incremental)
+			.flatMap((folder) => {
+				const session = NodeFS.readdirSync(NodePath.join(incremental, folder))
+					.filter((name) => /^s-\w+-\w+-(?!working$)\w+$/.test(name))
+					.sort()
+					.at(-1)
+				return session ? [{ folder, session }] : []
+			})
+			// A session's name starts with when it was, in base 36.
+			.sort((left, right) => (left.session < right.session ? 1 : -1))
+			.filter(({ folder }) => {
+				const crate = folder.replace(/-[^-]+$/, '')
+				const count = (taken.get(crate) ?? 0) + 1
+				taken.set(crate, count)
+				return count <= INCREMENTAL_KINDS
+			})
+	)
 }
 
 /**

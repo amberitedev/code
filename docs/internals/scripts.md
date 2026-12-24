@@ -184,8 +184,12 @@ build output (`deps`, `build` and `.fingerprint`) of another checkout, with rsfx
 the generated Rust the `rsfx` crate compiles in: of those that ran Cargo
 most recently, the one that leaves the fewest crates to compile. One that built both programs
 wins over one that only ran tests, which never compiled what only the programs use, such as
-tauri's build-time crates. So only what differs from it compiles. The compiler's incremental data is not copied: it is tied to the folder it compiled in,
-so the first edit of a crate in a new checkout compiles all of that crate. On a ReFS Dev Drive each
+tauri's build-time crates. So only what differs from it compiles. The copy brings the newest
+incremental data of each crate too, so the first edit of a crate compiles only what it changed.
+rustc ignores that data in another folder unless its options and output paths name no folder,
+which `rustc-wrapper.rs` sees to in local builds, never in CI. It uses an unstable flag, so it is tried
+on an empty crate first; a compiler that refuses it builds without. `rustc-wrapper.test.ts` fails when
+nothing is reused. On a ReFS Dev Drive each
 copied file is a block clone, which takes no disk space until one side changes. A source that runs Cargo
 during the copy may be half written, so the runner marks each Cargo run in progress
 (`cargo-running.<pid>.*`) and drops the copy when a run started meanwhile. One runner at a time
