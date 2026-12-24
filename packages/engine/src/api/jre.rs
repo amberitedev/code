@@ -2,6 +2,7 @@
 //! is kept here.
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use dashmap::DashMap;
 use mcrun::{Java, JavaError};
 use sysinfo::{MemoryRefreshKind, RefreshKind};
@@ -134,8 +135,16 @@ async fn auto_install_java_inner(
 
     let folder = state.directories.java_versions_dir();
     let (downloaded, mut progress) = watch::channel((0, 0));
-    let install =
-        async { Ok(install_java(java_version, &folder, downloaded).await?) };
+    let install = async {
+        install_java(java_version, &folder, downloaded)
+            .await
+            .with_context(|| {
+                format!(
+                    "could not install Java {java_version} in {}",
+                    folder.display()
+                )
+            })
+    };
 
     let mut shown = 0.0;
     let report = async {

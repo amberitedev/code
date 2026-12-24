@@ -395,7 +395,12 @@ pub fn error_kinds(error: &Error) -> impl Iterator<Item = &ErrorKind> {
 
 pub fn error_code(error: &Error) -> &'static str {
     let permission_denied = error.chain().any(|cause| {
-        cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
+        // Transparent, so the chain does not have the error inside it.
+        let io = match cause.downcast_ref() {
+            Some(mcrun::JavaError::Io(io)) => Some(io),
+            _ => cause.downcast_ref::<std::io::Error>(),
+        };
+        io.is_some_and(|error| {
             error.kind() == std::io::ErrorKind::PermissionDenied
         })
     });
@@ -535,5 +540,12 @@ mod tests {
                 serde_json::from_value(code.into()).expect("a string");
             assert_ne!(parsed, ErrorCode::Unknown, "{code} ({error:#})");
         }
+    }
+
+    #[test]
+    fn a_java_folder_that_cannot_be_written_is_a_permission_error() {
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let error = Error::new(mcrun::JavaError::Io(denied)).context("Java 21");
+        assert_eq!(error_code(&error), "permission_denied");
     }
 }

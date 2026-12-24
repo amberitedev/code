@@ -141,7 +141,8 @@ mod tests {
     fn an_install_fails_as_the_call_declares() {
         use super::super::engine_rpcs::InstallJavaError as Error;
 
-        let none = crate::Error::from(mcrun::JavaError::NoJava(99));
+        let none = crate::Error::from(mcrun::JavaError::NoJava(99))
+            .context("no package");
         assert!(matches!(
             install_failure::<Error>(99, none),
             Failure::Fail(Error::JavaNotAvailable(JavaNotAvailable {
