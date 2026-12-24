@@ -77,7 +77,6 @@ app-playground-data/*
 libraries/
 versions/*/server-*.jar
 
-.astro
 .claude/
 .letta
 

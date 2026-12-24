@@ -41,6 +41,13 @@ const PACKAGES = [
 		test: true,
 		reachedBy: ['apps/backend', 'packages/contracts', 'packages/shared'],
 	},
+	// Its test builds the site, whose `/install` is the Core's script.
+	{
+		name: '@amberite/website',
+		folder: 'apps/website',
+		test: true,
+		reachedBy: ['apps/website', 'apps/core/scripts'],
+	},
 	{
 		name: '@amberite/shared',
 		folder: 'packages/shared',

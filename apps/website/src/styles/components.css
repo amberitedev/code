@@ -1,0 +1,147 @@
+.download {
+	display: inline-flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 10px;
+}
+
+table.files {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+
+	th,
+	td {
+		text-align: left;
+		padding: 10px 16px 10px 0;
+		border-bottom: 1px solid var(--g4);
+	}
+	th:last-child,
+	td:last-child {
+		text-align: right;
+		padding-right: 0;
+		white-space: nowrap;
+	}
+	td:nth-child(2) {
+		word-break: break-all;
+	}
+}
+p.files {
+	color: var(--muted);
+}
+
+.command {
+	display: flex;
+	align-items: stretch;
+	max-width: 100%;
+	background: var(--g2);
+	border: 1px solid var(--g4);
+	border-radius: 4px;
+
+	code {
+		flex: 1;
+		min-width: 0;
+		padding: 13px 16px;
+		font: 500 14px/1.5 var(--mono);
+		white-space: nowrap;
+		overflow-x: auto;
+	}
+	code span {
+		color: var(--orange);
+		user-select: none;
+	}
+	button {
+		padding: 0 16px;
+		background: var(--g3);
+		border: 0;
+		border-left: 1px solid var(--g4);
+		border-radius: 0 3px 3px 0;
+		color: #fff;
+		cursor: pointer;
+	}
+	button:hover {
+		background: #2c2925;
+	}
+}
+
+footer.site-footer {
+	margin-top: 110px;
+
+	div {
+		display: flex;
+		justify-content: space-between;
+		gap: 20px;
+		flex-wrap: wrap;
+		padding-top: 24px;
+		padding-bottom: 60px;
+		border-top: 1px solid var(--g4);
+	}
+}
+
+header.site-nav {
+	background: var(--g2);
+	border-bottom: 1px solid var(--g4);
+
+	.wrap {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 20px;
+		height: 64px;
+	}
+	.word {
+		font-weight: 700;
+		font-size: 20px;
+		letter-spacing: -0.03em;
+		text-decoration: none;
+	}
+	nav {
+		display: flex;
+		gap: 22px;
+	}
+	nav a {
+		text-decoration: none;
+	}
+	nav a:hover,
+	nav a[aria-current] {
+		color: #fff;
+	}
+}
+
+nav.variants {
+	position: fixed;
+	right: 14px;
+	bottom: 14px;
+	z-index: 99;
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	background: #000;
+	border: 1px solid var(--g4);
+	border-radius: 5px;
+	padding: 7px 8px 7px 10px;
+	font: 600 11px var(--mono);
+
+	span {
+		color: var(--muted);
+		margin-right: 6px;
+	}
+	a {
+		min-width: 26px;
+		height: 26px;
+		display: grid;
+		place-items: center;
+		border-radius: 3px;
+		background: var(--g3);
+		border: 1px solid var(--g4);
+		color: #fff;
+		text-decoration: none;
+	}
+	a:hover {
+		background: #2c2925;
+	}
+	a[aria-current] {
+		background: #fff;
+		color: #000;
+	}
+}

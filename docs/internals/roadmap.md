@@ -76,7 +76,8 @@ Each group is about one chat.
 - Deploy the backend on our domain, check what its cost does as users grow, and build its
   address into release builds.
 - The App's release pipeline: our own update feed and key, Windows and Linux builds.
-- The website.
+- The website: choose the landing page, write terms and privacy, and put it on the domain. Then
+  the Core prints a link to its `/approve` page instead of an `amberite://` one.
 - Licence notices, a link to the source, and "not an official Minecraft product".
 - Sync upstream, then freeze the data: clean schemas, a final app identifier, data folder and link
   scheme, so Amberite and Modrinth's App can be installed side by side. From the alpha on, changes
@@ -112,7 +113,7 @@ Each group is about one chat.
 - **Now, side by side:** the whitelist, the two-servers fix, the Core's first release, the App's release
   pipeline.
 - **After the Core's first release:** setting up a Core from the App.
-- **After the domain and the card:** deploying the backend, the website.
+- **After the domain and the card:** deploying the backend, the website on its domain.
 - **Last before the alpha:** the freeze, the full pass, friends.
 - **Between the alpha and the release:** playing without port forwarding, identity, translations.
 
@@ -121,7 +122,8 @@ Each group is about one chat.
 - Collaboration, designed from scratch and not as Modrinth's access page.
 - One library, where a server and its pack are one card.
 - Account recovery.
-- Signing in on the website, and managing servers from it.
+- Signing in on the website, and managing servers from it. The website works without the App
+  open, so it signs in with a plain Microsoft login of our own, linked once to the Amberite account.
 - Sharing a singleplayer world with friends, over the same tunnel.
 - Free Windows signing for open-source projects, and macOS when someone can test it.
 - Our own Microsoft client id, if upstream's stops working.

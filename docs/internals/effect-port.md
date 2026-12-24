@@ -15,12 +15,13 @@ packages/engine           Rust. What the App and a Core both do to an instance
 packages/connect          Rust leaf. Direct connections to a Core
 packages/sharing-storage  Rust leaf. A Core's storage for shares
 packages/(Modrinth's)     Rust leaves such as modrinth-content-management
-packages/client-runtime   TypeScript. The Effect services the App and the website call
+packages/client-runtime   TypeScript. The Effect services the App and `apps/web` call
 packages/ui               Effect UI components. Looks only
 apps/backend              Effect on Cloudflare Workers
 apps/desktop              Rust and Tauri host
 apps/core                 the Core
 apps/app                  the Effect UI App
+apps/website              Effect UI, built to files. The landing, download and install pages, with no sign-in
 apps/web                  later: website with server control
 ```
 
@@ -31,7 +32,7 @@ almost everything imports `shared`.
 - **TypeScript:** `shared`, then `ui` and `client-runtime`, then `app` and `web`. The `backend`
   imports only `contracts` and `shared`.
 
-- **`client-runtime` exists for the website.** The website will control servers too, so
+- **`client-runtime` exists for `apps/web`.** That website will control servers too, so
   everything both UIs need (the clients for the backend, the desktop host, Cores and Modrinth,
   sign-in, queries and the service methods behind writes) lives here, not in the App.
 - **`ui` never imports `client-runtime`.** Components take values and send messages. Logic sits at
@@ -47,7 +48,7 @@ Use something else where it fits better, for example HTTP for large files.
 
 - **Desktop host:** the Tauri pipe (`@rsfx/platform-tauri`). No hand-written `invoke`.
 - **A Core:** an RPC client over `TauriSocket`. The host's Rust opens the `connect` tunnel and
-  the bytes pass through unchanged. The website will swap in its own transport later.
+  the bytes pass through unchanged. `apps/web` will swap in its own transport later.
 - **Backend:** HTTP.
 - **Modrinth:** our own `HttpApi` of the calls we use (`contracts/src/modrinth.ts`), which the page
   calls straight, not through the host. `vp run test:live` checks it against Modrinth's live spec.
@@ -208,7 +209,7 @@ Before calling an area done:
 
 ## Later
 
-- the website, and reaching a Core from it (WebRTC);
+- `apps/web`, and reaching a Core from it (WebRTC);
 - syncing a Core's data while it is offline;
 - one trace across TypeScript and Rust.
 

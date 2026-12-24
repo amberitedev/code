@@ -53,6 +53,7 @@ export default defineConfig({
 					include: [
 						'scripts/**/*.test.ts',
 						'apps/app/src/**/*.test.ts',
+						'apps/website/src/**/*.test.ts',
 						'packages/contracts/src/**/*.test.ts',
 						'packages/client-runtime/src/**/*.test.ts',
 						'packages/ui/src/**/*.test.ts',
