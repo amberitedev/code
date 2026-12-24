@@ -164,33 +164,47 @@ export const shareUnavailable = (
 	}
 }
 
-/** The notification that says why something on a share failed. */
-export const shareFailedNotification = (
+/** Why something on a share failed, as a heading and a sentence. */
+export const shareFailedText = (
 	intl: VIntl,
 	{ kind, reason }: { readonly kind: ShareFailed['kind']; readonly reason: string },
 	owner = false,
-) => {
+): { readonly title: string; readonly text: string } => {
 	const t = intl.formatMessage
-	const added = (title: string, text: string, type: 'error' | 'warning' = 'error') =>
-		NotificationChange.Added({ notification: { title, text, type } })
 	switch (kind) {
 		case 'deleted':
 		case 'accessRevoked':
-		case 'quarantined': {
-			const { title, text } = shareUnavailable(intl, kind, owner)
-			return added(title, text, 'warning')
-		}
+		case 'quarantined':
+			return shareUnavailable(intl, kind, owner)
 		case 'network':
-			return added(t(messages.networkErrorTitle), t(messages.networkErrorText))
+			return { title: t(messages.networkErrorTitle), text: t(messages.networkErrorText) }
 		case 'ownerBehind':
-			return added(t(messages.ownerBehindTitle), t(messages.ownerBehindText))
+			return { title: t(messages.ownerBehindTitle), text: t(messages.ownerBehindText) }
 		case 'limitReached':
-			return added(t(messages.limitReachedTitle), t(messages.limitReachedText))
+			return { title: t(messages.limitReachedTitle), text: t(messages.limitReachedText) }
 		case 'fileNotAllowed':
-			return added(t(messages.fileNotAllowedTitle), reason)
+			return { title: t(messages.fileNotAllowedTitle), text: reason }
 		case 'tooLarge':
-			return added(t(messages.tooLargeTitle), reason)
+			return { title: t(messages.tooLargeTitle), text: reason }
 		case 'other':
-			return added(t(messages.errorTitle), reason)
+			return { title: t(messages.errorTitle), text: reason }
 	}
 }
+
+/** The notification that says why something on a share failed. */
+export const shareFailedNotification = (
+	intl: VIntl,
+	failed: { readonly kind: ShareFailed['kind']; readonly reason: string },
+	owner = false,
+) =>
+	NotificationChange.Added({
+		notification: {
+			...shareFailedText(intl, failed, owner),
+			type:
+				failed.kind === 'deleted' ||
+				failed.kind === 'accessRevoked' ||
+				failed.kind === 'quarantined'
+					? 'warning'
+					: 'error',
+		},
+	})

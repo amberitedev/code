@@ -14,7 +14,7 @@ import { Html } from 'effect/ui/html'
 
 import { FollowServers, followProblemText } from '../follow-servers.ts'
 import { coresOf, linkedServers } from '../linked-servers.ts'
-import { FinishedPush, Pushes } from '../pushes.ts'
+import { FinishedPush, Pushes, StartedPush } from '../pushes.ts'
 import { ShareFailed, shareFailed, shareFailedNotification } from '../share-errors.ts'
 import { PublishModal } from './PublishModal.ts'
 
@@ -111,7 +111,7 @@ export const InstancePushNoDeps = Html.component({
 				const servers = linkedServers(instanceId, $.queries.cores, $.queries.servers)
 				return pushed === null || servers.length === 0
 					? $.send(Pushes, finished)
-					: $.run(
+					: $.send(Pushes, StartedPush({ instanceId })).run(
 							FollowServers.make({
 								servers: servers.map(({ coreId, serverId, name }) => ({ coreId, serverId, name })),
 								instanceId,

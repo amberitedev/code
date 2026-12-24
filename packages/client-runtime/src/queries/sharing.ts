@@ -127,6 +127,8 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 		success: JoinPreview,
 		error: EngineError,
 		staleTime: '0 millis',
+		// A kept one would miss that the share was installed since.
+		idleTimeToLive: 0,
 	},
 ) {
 	static readonly layer = this.toLayer(
@@ -439,6 +441,8 @@ export class PublishPreview extends Query.Service<PublishPreview>()('sharing/Pub
 	success: Schema.NullOr(SharedInstancePublishPreview),
 	error: ShareError,
 	staleTime: '0 millis',
+	// A kept one would miss what changed since, which a push then leaves out.
+	idleTimeToLive: 0,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(

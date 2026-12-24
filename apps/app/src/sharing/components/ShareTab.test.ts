@@ -1,6 +1,5 @@
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import type { SharedInstanceRole } from '@amberite/contracts/engine'
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { SharedInstanceUnavailable } from '@amberite/contracts/engine'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
@@ -8,6 +7,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { instance } from '../../playing/testInstance.ts'
@@ -17,21 +17,20 @@ import { InviteFriendsModal } from './InviteFriendsModal.ts'
 import { ShareAction } from './ShareAction.ts'
 import { ShareTabNoDeps } from './ShareTab.ts'
 
-const shared = (role: SharedInstanceRole) =>
-	instance('Skyblock', {
-		sharedInstance: {
-			id: 'share',
-			role,
-			managerId: null,
-			serverManagerName: null,
-			serverManagerIconUrl: null,
-			linkedUserId: null,
-			status: 'upToDate',
-			appliedVersion: 1,
-			latestVersion: 1,
-			restoredFromRemote: false,
-		},
-	})
+const shared = instance('Skyblock', {
+	sharedInstance: {
+		id: 'share',
+		role: 'owner',
+		managerId: null,
+		serverManagerName: null,
+		serverManagerIconUrl: null,
+		linkedUserId: null,
+		status: 'upToDate',
+		appliedVersion: 1,
+		latestVersion: 1,
+		restoredFromRemote: false,
+	},
+})
 
 const scene = (steps: (scene: HtmlScene.Steps<typeof ShareTabNoDeps>) => void) =>
 	Effect.map(HtmlScene.make(ShareTabNoDeps, { instanceId: 'Skyblock' }), (scene) =>
@@ -114,8 +113,9 @@ it.effect(
 	() =>
 		scene((s) =>
 			s
-				.loaded('instance', shared('owner'))
+				.loaded('instance', shared)
 				.loaded('members', [ana, bo])
+				.loaded('links', [])
 				.expectMount(FocusInputOnClick({}))
 				.click(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
 				.click(HtmlLocator.role('button', { name: 'Revoke access' }))
@@ -129,22 +129,44 @@ it.effect(
 		),
 )
 
-it.effect('a member leaves once they confirm', () =>
+const lastUser = Locator.text('This is the last user', { exact: false })
+const removeAna = HtmlLocator.role('button', { name: 'Revoke access for ana' })
+
+it.effect('removing the last member ends sharing only while no invite link works', () =>
+	Effect.gen(function* () {
+		const usable = { id: 'abc', expiration: DateTime.makeUnsafe('2999-01-01'), maxUses: 10 }
+		yield* scene((s) =>
+			s
+				.loaded('instance', shared)
+				.loaded('members', [ana])
+				.loaded('links', [{ ...usable, uses: 1 }])
+				.expectMount(FocusInputOnClick({}))
+				.click(removeAna)
+				.expect(lastUser)
+				.toBeAbsent(),
+		)
+		yield* scene((s) =>
+			s
+				.loaded('instance', shared)
+				.loaded('members', [ana])
+				.loaded('links', [{ ...usable, uses: 10 }])
+				.expectMount(FocusInputOnClick({}))
+				.click(removeAna)
+				.expect(lastUser)
+				.toExist(),
+		)
+	}),
+)
+
+it.effect('says why the members did not load', () =>
 	scene((s) =>
 		s
-			.loaded('instance', shared('member'))
-			.loaded('members', [ana])
-			.expectMount(FocusInputOnClick({}))
-			.expect(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
-			.toBeAbsent()
-			.click(HtmlLocator.role('button', { name: 'Leave' }))
-			.childEmit(ConfirmModal, 'leave', { _tag: 'Proceed' })
-			.expectExact(
-				ShareAction.make({
-					instanceId: 'Skyblock',
-					change: { _tag: 'Leave', sharedInstanceId: 'share' },
-				}),
-			)
-			.resolve(ShareAction, Component.noop),
+			.loaded('instance', shared)
+			.loaded('links', [])
+			.loadFailed('members', new SharedInstanceUnavailable({ reason: 'deleted', message: 'gone' }))
+			.expect(Locator.text('Shared instance unavailable'))
+			.toExist()
+			.expect(Locator.text('Unable to connect'))
+			.toBeAbsent(),
 	),
 )

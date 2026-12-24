@@ -1,5 +1,6 @@
 import { ALLOWANCE_BYTES } from '@amberite/contracts/limits'
 import { FileTreeSelect } from '@amberite/ui/components/base/FileTreeSelect'
+import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
@@ -28,6 +29,10 @@ const preview = {
 
 const picks = (...selected: ReadonlyArray<string>) => ({ _tag: 'Changed' as const, selected })
 
+/** The review's own, before the one in the players question. */
+const cancelReview = Locator.make('the first Cancel', (root) =>
+	HtmlLocator.role('button', { name: 'Cancel' }).all(root).slice(0, 1),
+)
 const pushButton = HtmlLocator.role('button', { name: 'Push update' })
 
 it.effect('pushes the files the owner ticked and drops the ones they unticked', () =>
@@ -139,6 +144,10 @@ it.effect("a server's own share is pushed with nothing changed, and stays open u
 				)
 				.expect(push)
 				.toBeDisabled()
+				.expect(cancelReview)
+				.toBeDisabled()
+				.keepPending(PublishServer)
+				.childEmit(NewModal, 'review', { _tag: 'Hide' })
 				.resolve(PublishServer, 'share')
 				.emitted({ _tag: 'Closed', pushed: 'share', restart: false })
 		},

@@ -1,5 +1,6 @@
 import { WatchFriends } from '@amberite/client-runtime/queries/friends'
 import {
+	ShareInviteLinks,
 	type ShareMember,
 	ShareMembers,
 	WatchInstance,
@@ -7,7 +8,6 @@ import {
 import { SharedInstanceInviteLink } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import {
 	initialInvitedPlayersView,
 	InvitedPlayersTable,
@@ -15,19 +15,27 @@ import {
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
-import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
+import * as Cause from 'effect/Cause'
+import * as DateTime from 'effect/DateTime'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
+import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import { CreateInviteLink, newLinkUses, SHARE_MEMBER_LIMIT } from '../invite-links.ts'
-import { ShareFailed, shareFailedNotification } from '../share-errors.ts'
+import {
+	ShareFailed,
+	shareFailed,
+	shareFailedNotification,
+	shareFailedText,
+} from '../share-errors.ts'
 import { InviteFriendsModal } from './InviteFriendsModal.ts'
 import { InviteLinks } from './InviteLinks.ts'
 import { PushButton } from './PushButton.ts'
@@ -63,21 +71,10 @@ const messages = defineMessages({
 		defaultMessage:
 			'The shared instances service is not accessible at the moment, please try again later',
 	},
-	member: {
-		id: 'sharing.tab.member',
-		defaultMessage: 'A friend shares this instance with you. Their updates reach you here.',
-	},
 	inviteFriendsTable: { id: 'app.instance.share.invite-friends', defaultMessage: 'Invite friends' },
-	leave: { id: 'sharing.tab.leave', defaultMessage: 'Leave' },
-	leaveTitle: { id: 'sharing.tab.leave-title', defaultMessage: 'Leave shared instance' },
-	leaveDescription: {
-		id: 'sharing.tab.leave-description',
-		defaultMessage:
-			'You stop getting its updates. The instance and its files stay on this computer.',
-	},
 })
 
-const Modal = Schema.Literals(['invite', 'unlink', 'remove', 'leave', 'signIn'])
+const Modal = Schema.Literals(['invite', 'unlink', 'remove', 'signIn'])
 
 /** What the members table shows: its search, sort and invite-method filter. */
 export const MembersView = Schema.Struct({
@@ -93,13 +90,12 @@ const Removing = Schema.Struct({
 	username: Schema.String,
 	avatarUrl: Schema.NullOr(Schema.String),
 	method: Schema.Literals(['direct', 'link']),
-	/** No one else is invited, so sharing ends with them. */
+	/** No one else is invited and no link works, so sharing ends with them. */
 	last: Schema.Boolean,
 	othersPending: Schema.Boolean,
 })
 
 const Message = UiSchema.TaggedEnum({
-	Opened: { modal: Modal },
 	ClosedModal: {},
 	/** `members` is how many people the share reaches already, null for no share yet. */
 	ClickedInvite: { members: Schema.NullOr(Schema.Number), unlinkFirst: Schema.Boolean },
@@ -108,13 +104,22 @@ const Message = UiSchema.TaggedEnum({
 	MadeLink: { link: SharedInstanceInviteLink },
 	RevokedLink: { inviteId: Schema.String },
 	ChangedMembersView: { view: MembersView },
-	ConfirmedLeave: { sharedInstanceId: Schema.String },
 	ClickedRemove: { member: Removing },
 	ConfirmedRemove: {},
 	ClickedSignIn: {},
 	Acted: {},
 	Failed: { error: ShareFailed },
 })
+
+/** Whether every invite link is known to be used up or expired. */
+const noLinkWorks = (
+	links: AsyncResult.AsyncResult<typeof ShareInviteLinks.success.Type, unknown>,
+) =>
+	AsyncResult.isSuccess(links) &&
+	!links.value.some(
+		({ expiration, maxUses, uses }) =>
+			DateTime.isGreaterThan(expiration, DateTime.nowUnsafe()) && (maxUses === 0 || uses < maxUses),
+	)
 
 const makeLink = (instanceId: string, members: number) =>
 	CreateInviteLink.make({
@@ -143,7 +148,7 @@ const act = (
 
 /**
  * An instance's Share tab: who its share reaches and the owner's invite links, with pushing and
- * inviting for its owner, and leaving for a member.
+ * inviting for its owner. A member unlinks in the Installation settings instead.
  */
 export const ShareTabNoDeps = Html.component({
 	name: 'ShareTab',
@@ -161,11 +166,17 @@ export const ShareTabNoDeps = Html.component({
 		instance: { query: WatchInstance, args: ({ props }) => ({ instanceId: props.instanceId }) },
 		friends: { query: WatchFriends, args: () => ({}) },
 		members: { query: ShareMembers, args: ({ props }) => ({ instanceId: props.instanceId }) },
+		links: {
+			query: ShareInviteLinks,
+			args: ({ props, queries: { instance } }) =>
+				AsyncResult.isSuccess(instance) && instance.value?.sharedInstance?.role === 'owner'
+					? { instanceId: props.instanceId }
+					: undefined,
+		},
 	},
 }).make({
 	init: () => ({ modal: null, removing: null, membersView: initialInvitedPlayersView, link: null }),
 	update: {
-		Opened: ($, { modal }) => $.evolve({ modal }),
 		ClosedModal: ($) => $.evolve({ modal: null }),
 		ClickedInvite: ($, { members, unlinkFirst }) =>
 			unlinkFirst
@@ -182,8 +193,6 @@ export const ShareTabNoDeps = Html.component({
 		RevokedLink: ($, { inviteId }) =>
 			$.model.link?.inviteId === inviteId ? $.evolve({ link: null }) : $.model,
 		ChangedMembersView: ($, { view }) => $.evolve({ membersView: view }),
-		ConfirmedLeave: ($, { sharedInstanceId }) =>
-			$.run(act($.props.instanceId, { _tag: 'Leave', sharedInstanceId })),
 		ClickedRemove: ($, { member }) => $.evolve({ removing: member, modal: 'remove' }),
 		ConfirmedRemove: ($) => {
 			const removing = $.model.removing
@@ -246,23 +255,6 @@ export const ShareTabNoDeps = Html.component({
 					onHide: Message.ClosedModal(),
 					onConfirm: Message.ConfirmedRemove(),
 				}),
-				share !== null &&
-					ConfirmModal(h, {
-						key: 'leave',
-						props: {
-							open: model.modal === 'leave',
-							title: t(messages.leaveTitle),
-							description: t(messages.leaveDescription),
-							proceedIcon: LogOutIcon,
-							proceedLabel: t(messages.leave),
-							markdown: false,
-						},
-						onEmit: {
-							Proceed: () => Message.ConfirmedLeave({ sharedInstanceId: share.id }),
-							Hide: () => Message.ClosedModal(),
-							AfterHide: () => undefined,
-						},
-					}),
 			)
 
 		if (signedOut)
@@ -305,12 +297,20 @@ export const ShareTabNoDeps = Html.component({
 			value.filter((member) => member.id !== me && member.id !== share.managerId)
 		const members = AsyncResult.match(h.queries.members, {
 			onInitial: () => h.div.class('h-64'),
-			onFailure: () =>
-				EmptyState(h, {
-					type: 'no-connection',
-					heading: t(messages.unableToConnect),
-					description: t(messages.unableToConnectDescription),
-				}),
+			onFailure: ({ cause }) => {
+				const failed = Option.match(Cause.findErrorOption(cause), {
+					onNone: () => ({ kind: 'other' as const, reason: causeMessage(cause) }),
+					onSome: shareFailed,
+				})
+				if (failed.kind === 'network')
+					return EmptyState(h, {
+						type: 'no-connection',
+						heading: t(messages.unableToConnect),
+						description: t(messages.unableToConnectDescription),
+					})
+				const { title, text } = shareFailedText(h.reads.intl, failed, owner)
+				return EmptyState(h, { type: 'no-search-result', heading: title, description: text })
+			},
 			onSuccess: ({ value }) => {
 				const reached = others(value)
 				return InvitedPlayersTable(h, {
@@ -330,7 +330,12 @@ export const ShareTabNoDeps = Html.component({
 					inviteDisabled: linking || reached.length >= SHARE_MEMBER_LIMIT,
 					pushUpdate: PushButton(h, {
 						key: 'push',
-						props: { instanceId: instance.id, instanceName: instance.name, owner },
+						props: {
+							instanceId: instance.id,
+							instanceName: instance.name,
+							owner,
+							disabled: instance.installStage !== 'installed',
+						},
 					}),
 					userHref: (row) => AppRoute.User.href({ params: { user: row.username } }),
 					onView: (view) => Message.ChangedMembersView({ view }),
@@ -342,7 +347,7 @@ export const ShareTabNoDeps = Html.component({
 								username: row.username,
 								avatarUrl: row.avatarUrl,
 								method: row.method,
-								last: reached.length === 1,
+								last: reached.length === 1 && noLinkWorks(h.queries.links),
 								othersPending: reached.some(
 									(other) => other.id !== row.id && other.joinedAt === null,
 								),
@@ -353,13 +358,6 @@ export const ShareTabNoDeps = Html.component({
 		})
 
 		return h.div.class('flex flex-col gap-4').children(
-			!owner &&
-				h.div.class('flex flex-wrap items-center gap-2').children(
-					h.span.class('min-w-0 flex-1 text-sm text-secondary').children(t(messages.member)),
-					Button(h, { disabled: busy })
-						.on('click', Message.Opened({ modal: 'leave' }))
-						.children(LogOutIcon(h), t(messages.leave)),
-				),
 			members,
 			owner &&
 				InviteLinks(h, {
@@ -378,6 +376,7 @@ export const ShareTab = ShareTabNoDeps.pipe(
 			WatchInstance.layer,
 			WatchFriends.layer,
 			ShareMembers.layer,
+			ShareInviteLinks.layer,
 			ShareAction.layer,
 			CreateInviteLink.layer,
 		),

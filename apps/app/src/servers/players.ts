@@ -28,6 +28,11 @@ const failed = Effect.catchCause((cause: Cause.Cause<unknown>) =>
 	Effect.fail(new ActionFailed({ reason: causeMessage(cause) })),
 )
 
+/** The server's first push went out, and its Core has not told the App about it yet. */
+const notShared = new ActionFailed({
+	reason: 'This server is not shared yet. Try again in a moment.',
+})
+
 /** What the backend is told about the server with each invite, for the invited to reach it. */
 const followedShare = (coreId: string, server: Server, instanceId: string) => ({
 	coreId,
@@ -83,7 +88,7 @@ export class ChangePlayer extends Command.Service<ChangePlayer>()('servers/Chang
 								serverId: server.serverId,
 								userIds: [user.id],
 							})
-						if (server.sharedInstanceId === null) return
+						if (server.sharedInstanceId === null) return yield* notShared
 						const refused = yield* backend.InvitePlayers({
 							...followedShare(coreId, server, server.sharedInstanceId),
 							userIds: [user.id],
@@ -150,7 +155,7 @@ export class EditPlayerLink extends Command.Service<EditPlayerLink>()('servers/E
 			(backend) =>
 				({ coreId, server, replaces, maxAge, maxUses }) =>
 					Effect.gen(function* () {
-						if (server.sharedInstanceId === null) return
+						if (server.sharedInstanceId === null) return yield* notShared
 						const { serverId } = server
 						const { id } = yield* backend.CreatePlayerLink({
 							...followedShare(coreId, server, server.sharedInstanceId),
