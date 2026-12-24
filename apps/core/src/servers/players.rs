@@ -34,7 +34,7 @@ const KICKED: &str = "You are not on this server's whitelist.";
 /// How often an open Access tab looks for changes the game made itself.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// How long the game may take to save a file.
-const SAVED_WITHIN: Duration = Duration::from_secs(3);
+const SAVED_WITHIN: Duration = Duration::from_secs(10);
 
 /// What `WatchPlayerLists` of a server is read again for.
 pub fn key(server_id: &str) -> String {
@@ -276,6 +276,16 @@ impl Servers {
             self.send_strangers_away(id).await?;
         }
         Ok(())
+    }
+
+    /// Changes `server.properties`, but not while Core puts it back as it was.
+    pub async fn set_properties(
+        &self,
+        id: &str,
+        changes: &BTreeMap<String, Option<String>>,
+    ) -> io::Result<()> {
+        let _lists = self.lists.lock().await;
+        properties::patch(&self.paths.server(id), changes)
     }
 
     /// Runs a command at which the game writes the whole file at `path` as it knows it, and puts

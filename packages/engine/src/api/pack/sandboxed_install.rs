@@ -1032,13 +1032,17 @@ async fn fill_properties(
         let ends_line = |byte: &u8| b"\r\n".contains(byte);
         let set: HashSet<String> =
             ours.split(ends_line).filter_map(key).collect();
+        let mut goes_on = false;
         let missing: Vec<&[u8]> = theirs
             .split(ends_line)
-            // One ending in a lone backslash would take in the next; a pair of them is a backslash.
+            .filter(|line| !line.is_empty())
+            // One ending in a lone backslash takes in the next; a pair of them is a backslash.
             .filter(|line| {
                 let slashes =
                     line.iter().rev().take_while(|byte| **byte == b'\\');
-                slashes.count() % 2 == 0
+                let is_rest = goes_on;
+                goes_on = slashes.count() % 2 == 1;
+                !is_rest && !goes_on
             })
             .filter(|line| {
                 key(line).is_some_and(|key| {
@@ -1338,7 +1342,7 @@ mod server_pack_tests {
                         // The rest are other ways Java reads "motd=pack".
                         b"motd=pack\r\nlevel-type=flat\r\n\
                           mot\\u0064=pack\nmotd pack\nallow-flight=true\rmotd=pack\n\
-                          online-mode=false\nlevel-seed=a\\\\\npvp=false\\",
+                          online-mode=false\nlevel-seed=a\\\\\npvp=false\\\r\nhardcore=true\n",
                     ),
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),

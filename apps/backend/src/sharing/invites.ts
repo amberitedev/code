@@ -356,10 +356,12 @@ export const memberHandlers = {
 					? sql`INSERT INTO hosted_server_players (core_id,server_id,user_id,joined_at,join_type) SELECT l.core_id,l.server_id,${user.id},${now()},'link' FROM shared_instance_invites l JOIN hosted_servers s ON s.core_id = l.core_id AND s.server_id = l.server_id AND s.instance_id = l.instance_id WHERE ${Statement.literal(LIVE_SERVER)} AND l.id = ${inviteId} AND l.expiration > ${now()} AND (l.max_uses = 0 OR l.uses < l.max_uses) ON CONFLICT(core_id,server_id,user_id) DO UPDATE SET joined_at = excluded.joined_at,join_type = excluded.join_type`
 					: sql`INSERT INTO shared_instance_users (instance_id,user_id,joined_at,join_type) SELECT instance_id,${user.id},${now()},'link' FROM shared_instance_invites WHERE id = ${inviteId} AND expiration > ${now()} AND (max_uses = 0 OR uses < max_uses) ON CONFLICT(instance_id,user_id) DO UPDATE SET joined_at = excluded.joined_at,join_type = excluded.join_type`,
 				sql`UPDATE shared_instance_invites SET uses = uses + 1 WHERE id = ${inviteId} AND changes() > 0`,
-			])
+			]).pipe(
+				// Reading the share can still fail once they have joined, and trying again joins nobody.
+				Effect.ensuring(usable.core_id ? playersChanged([usable.core_id]) : Effect.void),
+			)
 			// The link ran out in between.
 			if (!share.joined) return yield* Forbidden.of('accessRevoked')
-			if (usable.core_id) yield* playersChanged([usable.core_id])
 			return share
 		},
 		Effect.catchTags({ NotMember: revokedForbidden }),
