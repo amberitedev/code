@@ -86,7 +86,6 @@ import {
 	AlreadyInstalled,
 	InstallModpack,
 	InstallProject,
-	InstallServerProject,
 	ServerInstall,
 	serverInstallOf,
 } from '../content/install.ts'
@@ -99,7 +98,7 @@ import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToI
 import { CopyText } from '../CopyText.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { AddedPopup, Popups } from '../shell/popups.ts'
+import { InstallServer, NewInstance } from '../shell/new-instance.ts'
 import { ProjectCreators } from './ProjectCreators.ts'
 import {
 	type FilterType,
@@ -185,7 +184,6 @@ const Message = UiSchema.TaggedEnum({
 	ChangedContextMenu: { open: Schema.Boolean },
 	ClickedCopyLink: {},
 	Installed: { projectId: Schema.String },
-	ServerInstalled: { projectId: Schema.String, instanceId: Schema.String, name: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 	AlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
@@ -314,7 +312,7 @@ export const ProjectPage = Html.component({
 		moreMenu: Schema.Boolean,
 	}),
 	message: Message,
-	reads: { intl: I18n },
+	reads: { intl: I18n, newInstance: NewInstance },
 	queries: {
 		project: { query: GetProject, args: ({ props }) => ({ id: props.id }) },
 		projectV3: { query: GetProjectV3, args: ({ props }) => ({ id: props.id }) },
@@ -540,8 +538,7 @@ export const ProjectPage = Html.component({
 					? serverInstallOf($.queries.projectV3.value)
 					: null
 				if (server?.content.kind === 'modpack') return $.evolve({ installToPlay: server })
-				if (server !== null)
-					return $.evolve({ installing: true }).run(InstallServerProject.make(server))
+				if (server !== null) return $.send(NewInstance, InstallServer({ server }))
 				if (projectType === 'modpack') {
 					const versions = $.queries.versions
 					const latest =
@@ -563,7 +560,7 @@ export const ProjectPage = Html.component({
 			ConfirmedInstallToPlay: ($) =>
 				$.model.installToPlay === null
 					? $.model
-					: $.evolve({ installing: true }).run(InstallServerProject.make($.model.installToPlay)),
+					: $.send(NewInstance, InstallServer({ server: $.model.installToPlay })),
 			ClosedInstallToPlay: ($) => $.evolve({ installToPlay: null }),
 			ClosedPicker: ($) => $.evolve({ picking: null }),
 			AlreadyInstalled: ($, found) => $.evolve({ installing: false, duplicating: found }),
@@ -645,8 +642,6 @@ export const ProjectPage = Html.component({
 					}),
 				),
 			Installed: ($) => $.evolve({ installing: false }),
-			ServerInstalled: ($, server) =>
-				$.evolve({ installing: false }).send(Popups, AddedPopup.ServerInstalled(server)),
 			InstallFailed: ($, { reason }) => {
 				const project = $.queries.project
 				return $.evolve({ installing: false }).send(
@@ -709,7 +704,10 @@ export const ProjectPage = Html.component({
 							: undefined
 					// An instance made but still installing plays nothing yet, and needs no second install.
 					const playable = serverInstance?.installStage === 'installed'
-					const installing = model.installing || (serverInstance !== undefined && !playable)
+					const installing =
+						model.installing ||
+						h.reads.newInstance.installingServers.includes(h.props.id) ||
+						(serverInstance !== undefined && !playable)
 					const hrefs = {
 						description: AppRoute.Description.href({ params: { id: project.id }, search }),
 						versions: AppRoute.Versions.href({ params: { id: project.id }, search }),
@@ -1393,7 +1391,6 @@ export const ProjectPage = Html.component({
 				SwitchVersion.layer,
 				RefreshVersions.layer,
 				InstallModpack.layer,
-				InstallServerProject.layer,
 				JoinServerProject.layer,
 				StopInstance.layer,
 				Processes.layer,

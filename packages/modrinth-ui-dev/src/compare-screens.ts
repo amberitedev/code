@@ -286,8 +286,8 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		act: (page) =>
 			page
 				.locator('.app-viewport')
-				.getByRole('button', { name: /settings$/i })
-				.last()
+				.getByRole('button', { name: /server settings/i })
+				.filter({ visible: true })
 				.click(),
 	},
 	{

@@ -1,5 +1,6 @@
 import { type ContentRow, type Instance, InstanceNotFound } from '@amberite/contracts/engine'
 import type { Project } from '@amberite/contracts/modrinth'
+import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
@@ -93,6 +94,7 @@ it.effect(
 				.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({}))
 				.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
 				.click(HtmlLocator.role('checkbox', { name: 'Select a.jar' }))
+				.expectMount(FitActionBar({}))
 				.click(HtmlLocator.role('checkbox', { name: 'Select b.jar' }))
 				.click(deleteSelected)
 				.expectNone()

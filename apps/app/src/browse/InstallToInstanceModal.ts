@@ -136,10 +136,13 @@ const Message = UiSchema.TaggedEnum({
 	Finished: {
 		projectId: Schema.String,
 		instanceId: Schema.String,
+		title: Schema.String,
 		failure: Schema.NullOr(Schema.String),
 	},
 	PickedTab: { tab: Tab },
 	Hid: {},
+	/** A link in it leaves the page, which then never hears that it finished hiding. */
+	FollowedLink: {},
 	/** It finished hiding, and only then forgets what it showed. */
 	AfterHid: {},
 })
@@ -244,13 +247,14 @@ export const InstallToInstanceModalNoDeps = Html.component({
 						Message.Finished({
 							projectId,
 							instanceId,
+							title: picking.title,
 							failure: outcome._tag === 'InstallFailed' ? outcome.reason : null,
 						}),
 					),
 				),
 			)
 		},
-		Finished: ($, { projectId, instanceId, failure }) => {
+		Finished: ($, { projectId, instanceId, title, failure }) => {
 			const install = installOf(projectId, instanceId)
 			const done = $.evolve({ installing: (ids) => ids.filter((id) => id !== install) })
 			return failure === null
@@ -260,7 +264,7 @@ export const InstallToInstanceModalNoDeps = Html.component({
 						NotificationChange.Added({
 							notification: {
 								title: $.reads.intl.formatMessage(messages.failed, {
-									project: $.props.picking?.title ?? '',
+									project: title,
 								}),
 								text: failure,
 								type: 'error',
@@ -288,6 +292,7 @@ export const InstallToInstanceModalNoDeps = Html.component({
 			)
 		},
 		Hid: ($) => $.evolve({ closing: true }),
+		FollowedLink: ($) => $.emit(InstallToInstanceModalEvents.Closed()),
 		AfterHid: ($) =>
 			$.model.closing
 				? $.evolve({ closing: false, search: '', hideUnavailable: false }).emit(
@@ -336,7 +341,7 @@ export const InstallToInstanceModalNoDeps = Html.component({
 						trigger: h.a
 							.attr('href', AppRoute.InstanceContent.href({ params: { id: candidate.id } }))
 							.class('flex min-w-0 items-center gap-2.5 overflow-hidden text-left')
-							.on('click', Message.Hid())
+							.on('click', Message.FollowedLink())
 							.children(
 								InstanceIcon(h, {
 									key: `icon:${candidate.id}`,
@@ -404,7 +409,7 @@ export const InstallToInstanceModalNoDeps = Html.component({
 					h.a
 						.attr('href', href)
 						.class('shrink-0')
-						.on('click', Message.Hid())
+						.on('click', Message.FollowedLink())
 						.children(
 							h.div
 								.class('size-14 shrink-0 overflow-hidden rounded-2xl border border-surface-5')
@@ -420,14 +425,14 @@ export const InstallToInstanceModalNoDeps = Html.component({
 						h.a
 							.attr('href', href)
 							.class('font-semibold text-contrast hover:underline')
-							.on('click', Message.Hid())
+							.on('click', Message.FollowedLink())
 							.children(title),
 						owner !== undefined &&
 							h.div.class('flex items-center gap-2 text-sm text-secondary').children(
 								h.a
 									.attr('href', owner.href)
 									.class('flex items-center gap-1.5 text-inherit no-underline hover:underline')
-									.on('click', Message.Hid())
+									.on('click', Message.FollowedLink())
 									.children(
 										Avatar(h, {
 											key: 'owner-icon',

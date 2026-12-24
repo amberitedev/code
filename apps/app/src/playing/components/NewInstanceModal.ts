@@ -454,7 +454,12 @@ const NewInstanceModalNoDeps = Html.component({
 		// The old stage drew a random icon each time it opened.
 		WentTo: ($, { tab }) =>
 			tab === 'custom-setup'
-				? $.evolve({ tab }).run(
+				? // Without what was picked in the search and backed out of, as in Modrinth.
+					$.evolve(
+						$.model.project === null
+							? { tab }
+							: { tab, project: null, name: '', loader: freshChoice('fabric') },
+					).run(
 						RandomizeIcon.make({ current: $.model.icon?.config ?? null }).pipe(
 							Command.match({
 								onSuccess: (icon) => Message.GotIcon({ icon }),

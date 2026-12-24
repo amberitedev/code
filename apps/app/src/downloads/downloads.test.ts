@@ -1,4 +1,4 @@
-import type { WorkflowRun } from '@amberite/contracts/engine'
+import { InstallFailed, type WorkflowRun } from '@amberite/contracts/engine'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
@@ -49,10 +49,15 @@ const tracked = (value: WorkflowRun): TrackedRun => ({
 	rate: null,
 	eta: null,
 })
+const error = new InstallFailed({
+	phase: 'downloading_minecraft',
+	kind: 'filesystem',
+	cause: new Error('locked'),
+})
 const local = { where: { _tag: 'Local' as const } }
 
 it.effect(
-	'is gone while there are no tasks, and lets a run be cancelled again after a refusal',
+	'is gone while there are no tasks, and lets a run be cancelled again when that did not work',
 	() =>
 		Effect.map(HtmlScene.make(DownloadManagerNoDeps, {}), (scene) =>
 			scene
@@ -85,7 +90,11 @@ it.effect(
 						},
 					}),
 				)
-				.expect(HtmlLocator.role('button', { name: 'Cancel installation' }))
+				.click(HtmlLocator.role('button', { name: 'Cancel installation' }))
+				.resolve(CancelRun, undefined)
+				// Its cleanup failed, so the engine waits for another cancel.
+				.loaded('runs', local, [tracked(run({ status: { _tag: 'Failed', error } }))])
+				.expect(HtmlLocator.role('button', { name: 'Dismiss' }))
 				.toBeEnabled(),
 		),
 )

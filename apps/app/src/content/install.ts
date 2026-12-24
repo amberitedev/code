@@ -18,7 +18,7 @@ const InstallOutcome = UiSchema.TaggedEnum({
 })
 
 /** `ServerInstalled`: the server project's new instance is ready to play. */
-const ServerInstallOutcome = UiSchema.TaggedEnum({
+export const ServerInstallOutcome = UiSchema.TaggedEnum({
 	ServerInstalled: {
 		projectId: Schema.String,
 		instanceId: Schema.String,
@@ -26,6 +26,7 @@ const ServerInstallOutcome = UiSchema.TaggedEnum({
 	},
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 })
+export type ServerInstallOutcome = typeof ServerInstallOutcome.Type
 
 const LOADERS = new Set(['fabric', 'forge', 'neoforge', 'quilt'])
 

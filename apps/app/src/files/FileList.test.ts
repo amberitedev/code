@@ -1,4 +1,5 @@
 import type { InstanceFileItem } from '@amberite/contracts/engine'
+import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -233,6 +234,7 @@ it.effect('selected files zip together into one archive beside them', () => {
 	return folder([item('a.txt', 'file'), item('b.txt', 'file')], {}, (scene) =>
 		scene
 			.childEmit(Checkbox, 'select:a.txt', CheckboxEvents.Toggled({ checked: true }))
+			.expectMount(FitActionBar({}))
 			.childEmit(Checkbox, 'select:b.txt', CheckboxEvents.Toggled({ checked: true }))
 			.click(createZip.pipe(Locator.inside(HtmlLocator.role('toolbar'))))
 			.submit(nameForm)

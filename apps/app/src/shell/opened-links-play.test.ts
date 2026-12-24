@@ -10,8 +10,7 @@ import {
 	InstallToPlayModalEvents,
 } from '../content/components/InstallToPlayModal.ts'
 import { JoinHostedServer, JoinServerProject, PlayInstance } from '../playing/commands.ts'
-import { InstallServerProject } from '../content/install.ts'
-import { AddedPopup, Popups } from './popups.ts'
+import { InstallServer, NewInstance } from './new-instance.ts'
 import { AllowRequest, FindServerProject, OpenedLinksView } from './opened-links.ts'
 
 type Request = Parameters<typeof AllowRequest.make>[0]['request']
@@ -61,7 +60,6 @@ it.effect(
 			address: 'play.example.net',
 			content: { kind: 'vanilla' as const, supportedGameVersions: ['1.21.1'] },
 		}
-		const installed = { projectId: 'smp', instanceId: 'smp-instance', name: 'Friendly SMP' }
 		return Effect.map(allowed({ _tag: 'PlayServerProject', projectId: 'smp' }), (scene) =>
 			scene
 				.expectExact(JoinServerProject)
@@ -71,9 +69,7 @@ it.effect(
 				.resolve(FindServerProject, { _tag: 'FoundServerProject', install })
 				.expectNone()
 				.childEmit(InstallToPlayModal, 'install-server', InstallToPlayModalEvents.Install())
-				.expectExact(InstallServerProject.make(install))
-				.resolve(InstallServerProject, { _tag: 'ServerInstalled', ...installed })
-				.sent(Popups, AddedPopup.ServerInstalled(installed)),
+				.sent(NewInstance, InstallServer({ server: install })),
 		)
 	},
 )
