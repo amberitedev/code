@@ -423,7 +423,7 @@ pub(super) async fn collect_publish_snapshot(
     };
     let mut items = items;
     let modpack_id = shared_modpack_id(&metadata.link);
-    // `list_content` leaves out what a modpack or an update of the share placed.
+    // `list_content` leaves out what a modpack or an install of the share placed.
     if modpack_id.is_some()
         || matches!(metadata.link, InstanceLink::SharedInstance { .. })
     {

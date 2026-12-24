@@ -25,6 +25,7 @@ use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, engine};
 use crate::state::{
     BackendSession, BackendSessionKind, CacheValue, CachedEntry, CachedFile,
+    ContentSourceKind,
 };
 use crate::workflows::stub::{self, Install};
 
@@ -36,10 +37,14 @@ rsfx::import!({
     WorkflowName, WorkflowRun, WorkflowStatus
 } from "@amberite/contracts/engine");
 rsfx::import!({
-    BackendError, BackendRpcs, NotFound as BackendNotFound, NotFoundResource
+    BackendError, BackendRpcs, Forbidden as BackendForbidden, ForbiddenReason, NotFound as BackendNotFound, NotFoundResource
 } from "@amberite/contracts/backend");
-use backend_rpcs::{GetLatestVersion, GetSharedInstance, ListInstanceUsers};
+use backend_rpcs::{
+    CreateVersion, GetLatestVersion, GetSharedInstance, GetVersion,
+    ListInstanceUsers, UpdateSharedInstance,
+};
 rsfx::rpc::rpc_group!(struct Join { GetLatestVersion, GetSharedInstance, ListInstanceUsers });
+rsfx::rpc::rpc_group!(struct Owned { GetLatestVersion, GetSharedInstance, ListInstanceUsers, UpdateSharedInstance, CreateVersion, GetVersion });
 
 fn create(instance_id: &str, icon_path: Option<&str>) -> CreateInstance {
     CreateInstance {
@@ -1689,6 +1694,250 @@ async fn an_update_whose_download_failed_installs_on_retry() {
     );
 }
 
+/// What a version of the share holds: Modrinth versions `ids`.
+fn modrinth_content(ids: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "modrinthIds": ids,
+        "modpackId": null,
+        "removedFiles": [],
+        "gameVersion": "1.21.1",
+        "loader": "fabric",
+        "loaderVersion": "",
+    })
+}
+
+/// An App signed in as the owner of `share`, whose latest version is `version`, holding `id`.
+/// The backend refuses the version a push makes, once it was sent.
+async fn owners_app(
+    dir: &std::path::Path,
+    version: i32,
+    id: &str,
+) -> (Arc<Engine>, FakeBackend) {
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut versions = ["v1", "v2", "own"].map(|id| {
+        modrinth.answer(&format!("/v2/files/{id}.jar"), 200, id);
+        modrinth_version(&api, id, id, "2026-01-01T00:00:00Z")
+    });
+    versions[2]["project_id"] = "q".into();
+    modrinth.answer("/v2/versions", 200, serde_json::json!(versions));
+
+    let fake = FakeBackend::default();
+    for _ in 0..4 {
+        fake.succeed::<GetLatestVersion>(serde_json::json!({
+            "manifest": {
+                "content": modrinth_content(&[id]),
+                "versionHash": "0".repeat(64),
+                "externalFiles": [],
+            },
+            "version": version,
+            "ready": true,
+        }))
+        .succeed::<GetSharedInstance>(serde_json::json!({
+            "name": "Friends",
+            "icon": null,
+            "iconConfig": null,
+            "quarantine": false,
+            "installedOnce": true,
+            "linkedServer": null,
+        }))
+        .succeed::<ListInstanceUsers>(serde_json::json!({
+            "users": [{
+                "id": "me",
+                "joinedAt": null,
+                "joinType": "owner",
+                "lastPlayed": null,
+            }],
+            "tokens": 0,
+        }))
+        .fail::<GetVersion>(BackendError::NotFound(
+            BackendNotFound {
+                resource: NotFoundResource::ShareVersion,
+                message: "none".into(),
+            },
+        ));
+    }
+    fake.fail::<CreateVersion>(BackendError::Forbidden(BackendForbidden {
+        reason: ForbiddenReason::SharingBlocked,
+        message: "blocked".into(),
+    }));
+    let server = fake
+        .server::<Owned>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .handle(fake.handler::<UpdateSharedInstance>())
+        .handle(fake.handler::<CreateVersion>())
+        .handle(fake.handler::<GetVersion>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let mut config = config(dir.to_path_buf()).await;
+    config.side = shared::Side::Client;
+    config.accounts = Some(AccountEndpoints::new(&url, None).unwrap());
+    config.modrinth_api = Some(api);
+    let engine = Engine::new(config).await.unwrap();
+    engine.sessions.set_backend_session(Some(BackendSession {
+        base_url: url.parse().unwrap(),
+        bearer: "token".into(),
+        kind: BackendSessionKind::User {
+            user_id: "me".into(),
+        },
+    }));
+    (engine, fake)
+}
+
+/// Puts version `id` of `project` in the instance, as `source` placed it.
+async fn place(
+    engine: &Engine,
+    instance_id: &str,
+    project: &str,
+    id: &str,
+    source: ContentSourceKind,
+) {
+    crate::state::instances::commands::add_project_bytes(
+        instance_id,
+        &format!("a-{id}.jar"),
+        id.to_owned().into(),
+        None,
+        Some(crate::state::ProjectType::Mod),
+        source,
+        Some(project),
+        Some(id),
+        engine,
+    )
+    .await
+    .unwrap();
+}
+
+/// The Modrinth versions a push of the instance sends.
+async fn pushed_ids(
+    engine: &Engine,
+    fake: &FakeBackend,
+    instance_id: &str,
+) -> Vec<String> {
+    let pushed = crate::api::instance::publish_shared_instance(
+        engine,
+        instance_id,
+        vec![],
+        vec![],
+        None,
+        &|_, _| {},
+    )
+    .await;
+    let calls = fake.calls();
+    let made = calls
+        .iter()
+        .find(|call| call.tag == "CreateVersion")
+        .unwrap_or_else(|| panic!("nothing was pushed: {pushed:?}"));
+    let ids = &made.payload["content"]["modrinthIds"];
+    let mut ids: Vec<String> = serde_json::from_value(ids.clone())
+        .unwrap_or_else(|error| panic!("{error}: {}", made.payload));
+    ids.sort_unstable();
+    ids
+}
+
+/// The bug these two guard: a push left out what an install of the share had placed, so friends
+/// who updated lost those mods.
+#[tokio::test]
+async fn an_owners_push_after_restoring_a_version_holds_what_it_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, fake) = owners_app(dir.path(), 2, "v2").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:owner";
+    add_instance(&engine, id, "owner").await;
+    std::fs::create_dir_all(engine.directories.instances_dir().join("owner"))
+        .unwrap();
+    // As an earlier restore left it. Its first one installs Minecraft again.
+    engine
+        .pool
+        .with_transaction(async |tx| {
+            instance_rows::upsert_instance_link(
+                id,
+                &crate::state::InstanceLink::SharedInstance {
+                    modpack_project_id: None,
+                    modpack_version_id: None,
+                },
+                tx,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    crate::state::attach_shared_instance(
+        id,
+        crate::state::SharedInstanceAttachmentInput {
+            id: "share".into(),
+            role: crate::state::SharedInstanceRole::Owner,
+            restored_from_remote: false,
+            manager_id: None,
+            server_manager_name: None,
+            server_manager_icon_url: None,
+            linked_user_id: Some("me".into()),
+            status: crate::state::ContentSetSyncStatus::UpToDate,
+            applied_version: Some(2),
+            applied_backtrack_version: None,
+            latest_version: Some(2),
+        },
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+    place(&engine, id, "p", "v2", ContentSourceKind::Local).await;
+    for (version, pushed) in [(1, "v1"), (2, "v2")] {
+        let entry = serde_json::json!({
+            "version": version,
+            "created": 0,
+            "content": modrinth_content(&[pushed]),
+            "files": [],
+            "diffs": [],
+        });
+        sqlx::query(
+            "INSERT INTO share_history (share_id, version, entry)
+             VALUES ('share', ?, ?)",
+        )
+        .bind(version)
+        .bind(entry.to_string())
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    }
+
+    let restore = ApplyShare {
+        run_id: "restore".into(),
+        instance_id: id.into(),
+        share: ShareVersion::Kept { version: 1 },
+    };
+    let execution_id = client.call(ApplyShareDiscard(restore)).await.unwrap();
+    let rows = watch_until(&client, |rows| {
+        !rows.contains_key(&execution_id)
+            || failed_with(rows, &execution_id).is_some()
+    })
+    .await;
+    let failed = failed_with(&rows, &execution_id);
+    assert!(failed.is_none(), "{failed:?}");
+    let mods = engine.directories.instances_dir().join("owner/mods");
+    assert_eq!(file_names(&mods), ["a-v1.jar"]);
+
+    assert_eq!(pushed_ids(&engine, &fake, id).await, ["v1"]);
+}
+
+#[tokio::test]
+async fn an_owners_push_from_a_second_computer_holds_the_whole_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, fake) = owners_app(dir.path(), 1, "v1").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:second";
+    stub::installs(id, [Install::Succeed]);
+    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    watch_until(&client, gone(&joined.unwrap())).await;
+    // The install, which the stub leaves out, and then a mod of the owner's.
+    place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
+    place(&engine, id, "q", "own", ContentSourceKind::Local).await;
+
+    assert_eq!(pushed_ids(&engine, &fake, id).await, ["own", "v1"]);
+}
+
 /// The bugs this guards: an owner's update kept their old copy of a mod beside the new one, and
 /// left them behind the version it applied, so every push was refused.
 #[tokio::test]
@@ -1710,19 +1959,9 @@ async fn an_owners_update_replaces_what_they_pushed_and_keeps_what_they_did_not(
     modrinth.answer("/v2/version_files", 200, "{}");
     modrinth.answer("/v2/files/v2.jar", 200, "version 2");
 
-    let content = |id: &str| {
-        serde_json::json!({
-            "modrinthIds": [id],
-            "modpackId": null,
-            "removedFiles": [],
-            "gameVersion": "1.21.1",
-            "loader": "fabric",
-            "loaderVersion": "",
-        })
-    };
     let fake = FakeBackend::default();
     for _ in 0..4 {
-        answer_share_with(&fake, 2, content("v2"));
+        answer_share_with(&fake, 2, modrinth_content(&["v2"]));
     }
     let server = fake
         .server::<Join>()
@@ -1816,7 +2055,7 @@ async fn an_owners_update_replaces_what_they_pushed_and_keeps_what_they_did_not(
     let pushed = serde_json::json!({
         "version": 1,
         "created": 0,
-        "content": content("v1"),
+        "content": modrinth_content(&["v1"]),
         "files": [{
             "fileName": "pushed.jar",
             "fileType": "mod",
