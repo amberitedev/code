@@ -1,12 +1,17 @@
 use super::client::*;
-use super::content::{remote_config_update, remote_shared_content};
+use super::content::{remote_config_update, shared_content};
 use super::diff::*;
 use super::publish::*;
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool::{PoolAccess, PoolFile};
+use crate::sharing::diff::CarriedFile;
 use crate::sharing::install::ConfigUpdate;
+use crate::sharing::shares::{Age, ReadShare};
 use crate::state::BackendSessionKind;
+use std::sync::Arc;
+
+rsfx::import!({ Share } from "@amberite/contracts/backend");
 
 /// What installing the share's latest version needs, as the caller who installs it.
 pub(crate) async fn shared_install_data(
@@ -19,10 +24,19 @@ pub(crate) async fn shared_install_data(
     instance_icon_url: Option<String>,
     instance_icon_config: Option<IconConfig>,
 ) -> crate::Result<SharedInstanceInstallData> {
-    let version = get_latest_remote_version(shared_instance_id, state).await?;
+    let read = match read_joined_share(shared_instance_id, Age::Download, state)
+        .await?
+    {
+        SharedInstanceRemoteResponse::Available(read) => read,
+        SharedInstanceRemoteResponse::Unavailable(reason) => {
+            return Err(shared_instance_unavailable_error(reason));
+        }
+    };
+    let version = latest_version(&read)?.clone();
     let configs = remote_config_update(None, None, &version, state).await?;
     let mut data = shared_instance_install_data(
         shared_instance_id,
+        read.share.as_ref(),
         manager_id,
         server_manager_name,
         server_manager_icon_url,
@@ -38,43 +52,15 @@ pub(crate) async fn shared_install_data(
 
     if data.manager_id.is_none()
         && data.server_manager_name.is_none()
-        && is_remote_shared_instance_owner(
-            shared_instance_id,
-            data.linked_user_id.as_deref(),
-            state,
-        )
-        .await
+        && read.share.as_ref().is_some_and(|share| {
+            Some(&share.owner_id) == data.linked_user_id.as_ref()
+        })
     {
         data.role = SharedInstanceRole::Owner;
         data.restored_from_remote = true;
         data.server_manager_icon_url = None;
     }
     Ok(data)
-}
-
-async fn is_remote_shared_instance_owner(
-    shared_instance_id: &str,
-    linked_user_id: Option<&str>,
-    state: &Engine,
-) -> bool {
-    let Some(linked_user_id) = linked_user_id else {
-        return false;
-    };
-
-    match get_remote_users(shared_instance_id, state).await {
-        Ok(users) => users.users.iter().any(|user| {
-            user.id == linked_user_id
-                && user.join_type == SharedInstanceJoinType::Owner
-        }),
-        Err(error) => {
-            tracing::warn!(
-                shared_instance_id,
-                %error,
-                "Could not check shared instance ownership, installing as a member"
-            );
-            false
-        }
-    }
 }
 
 #[tracing::instrument(skip(state))]
@@ -126,11 +112,18 @@ async fn get_shared_instance_install_preview_inner(
     shared_instance_id: &str,
     name: String,
 ) -> crate::Result<SharedInstanceInstallPreview> {
-    let version = get_latest_remote_version(shared_instance_id, state).await?;
+    let read = available_share(shared_instance_id, Age::Current, state).await?;
+    let version = latest_version(&read)?;
     shared_instance_install_preview_from_version(
         shared_instance_id.to_string(),
         name,
-        version,
+        version.version,
+        &version.manifest.content,
+        version
+            .manifest
+            .external_files
+            .iter()
+            .map(CarriedFile::from),
         state,
     )
     .await
@@ -141,7 +134,8 @@ pub async fn get_shared_instance_invite_install_preview(
     state: &Engine,
     invite_id: &str,
 ) -> crate::Result<SharedInstanceInviteInstallPreview> {
-    let invite = get_shared_instance_invite_info(invite_id, state).await?;
+    let PreviewedInvite { invite, preview } =
+        get_shared_instance_invite_info(invite_id, state).await?;
     let shared_instance_id = invite.instance_id;
     let instance_icon_url = invite.instance_icon;
     let inviter = invite.inviter.map(|inviter| SharedInstanceInviteCreator {
@@ -156,22 +150,23 @@ pub async fn get_shared_instance_invite_install_preview(
         &shared_instance_id,
         invite.instance_name,
     );
-    let version = invite.version.ok_or(crate::ErrorKind::InputError(
-        "invite preview has no ready version".to_string(),
-    ))?;
-    // rsfx names the invite's optional `InstanceVersion` apart, as `InviteVersion`.
-    let version = InstanceVersion {
-        manifest: version.manifest,
-        version: version.version,
-        ready: version.ready,
-        download: version.download,
-        upload: version.upload,
-        reports: version.reports,
+    let (Some(version), Some(version_preview)) = (invite.version, preview)
+    else {
+        bail!(crate::ErrorKind::InputError(
+            "invite preview has no ready version".to_string(),
+        ));
     };
+    let files = version_preview.files.iter().map(|file| CarriedFile {
+        file_type: &file.file_type,
+        file_name: &file.file_name,
+        sha1: None,
+    });
     let mut preview = shared_instance_install_preview_from_version(
         shared_instance_id.clone(),
         name,
         version,
+        &version_preview.content,
+        files,
         state,
     )
     .await?;
@@ -197,18 +192,7 @@ pub async fn accept_shared_instance_invite_for_install(
     shared_instance_id: &str,
     invite_id: &str,
 ) -> crate::Result<()> {
-    match get_remote_instance_access(shared_instance_id, state).await? {
-        SharedInstanceRemoteResponse::Available(_) => Ok(()),
-        SharedInstanceRemoteResponse::Unavailable(
-            SharedInstanceUnavailableReason::AccessRevoked,
-        ) => {
-            accept_shared_instance_invite(shared_instance_id, invite_id, state)
-                .await
-        }
-        SharedInstanceRemoteResponse::Unavailable(reason) => {
-            Err(shared_instance_unavailable_error(reason))
-        }
-    }
+    accept_shared_instance_invite(shared_instance_id, invite_id, state).await
 }
 
 pub(super) fn shared_instance_invite_manager(
@@ -224,23 +208,25 @@ pub(super) fn shared_instance_invite_manager(
 pub(super) async fn shared_instance_install_preview_from_version(
     shared_instance_id: String,
     name: String,
-    version: InstanceVersion,
+    version: i32,
+    content: &VersionContent,
+    files: impl IntoIterator<Item = CarriedFile<'_>>,
     state: &Engine,
 ) -> crate::Result<SharedInstanceInstallPreview> {
-    let (loader, _) = instance_loader(&version);
+    let (loader, _) = instance_loader(content);
     let name = match name.trim() {
         "" => "Shared instance".to_string(),
         name => name.to_string(),
     };
-    let modpack = shared_instance_install_modpack(&version, state).await?;
-    let content = remote_shared_content(&version, state).await?;
-    let content_version_ids = content.version_ids;
+    let modpack = shared_instance_install_modpack(content, state).await?;
+    let shared = shared_content(content, files, state).await?;
+    let content_version_ids = shared.version_ids;
     let modpack_version_id =
         modpack.as_ref().map(|modpack| modpack.version_id.clone());
     let icon_url = modpack
         .as_ref()
         .and_then(|modpack| modpack.icon_url.clone());
-    let external_files = content
+    let external_files = shared
         .external_files
         .into_keys()
         .map(|file| SharedInstanceExternalFilePreview {
@@ -252,17 +238,17 @@ pub(super) async fn shared_instance_install_preview_from_version(
 
     Ok(SharedInstanceInstallPreview {
         shared_instance_id,
-        version: version.version,
+        version,
         name,
         icon_url,
-        game_version: version.manifest.content.game_version,
+        game_version: content.game_version.clone(),
         loader,
         mod_count: content_version_ids.len() + external_file_count,
         external_file_count,
         modpack_version_id,
         content_version_ids,
         external_files,
-        removed_files: version.manifest.content.removed_files,
+        removed_files: content.removed_files.clone(),
     })
 }
 
@@ -288,8 +274,9 @@ async fn get_shared_instance_update_preview_inner(
         return Ok(None);
     };
     if !attachment.role.is_member() && attachment.applied_version.is_none() {
-        if let SharedInstanceRemoteResponse::Unavailable(reason) =
-            get_remote_instance_access(&attachment.id, state).await?
+        if !is_unpublished(&attachment)
+            && let SharedInstanceRemoteResponse::Unavailable(reason) =
+                read_joined_share(&attachment.id, Age::Current, state).await?
         {
             handle_unavailable_shared_instance_if_current_user(
                 instance_id,
@@ -304,9 +291,9 @@ async fn get_shared_instance_update_preview_inner(
         return Ok(None);
     }
 
-    let version =
-        get_latest_attached_remote_version(instance_id, &attachment, state)
-            .await?;
+    let read =
+        attached_share(instance_id, &attachment, Age::Current, state).await?;
+    let version = latest_version(&read)?;
     if !version.ready {
         return Ok(Some(SharedInstanceUpdatePreview {
             shared_instance_id: attachment.id,
@@ -316,7 +303,7 @@ async fn get_shared_instance_update_preview_inner(
             diffs: Vec::new(),
         }));
     }
-    check_removed_files(&version)?;
+    check_removed_files(&version.manifest.content)?;
 
     let newer = attachment
         .applied_version
@@ -325,7 +312,7 @@ async fn get_shared_instance_update_preview_inner(
         let configs = remote_config_update(
             Some(&metadata.instance.id),
             attachment.applied_version,
-            &version,
+            version,
             state,
         )
         .await?;
@@ -334,7 +321,7 @@ async fn get_shared_instance_update_preview_inner(
                 .await?;
         shared_instance_update_diffs(
             &metadata,
-            &version,
+            version,
             &configs.write,
             &removed,
             state,
@@ -367,7 +354,7 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
     };
 
     let availability =
-        match get_remote_instance_access(&attachment.id, state).await {
+        match read_joined_share(&attachment.id, Age::Current, state).await {
             Ok(availability) => availability,
             Err(error) => {
                 tracing::warn!(
@@ -380,8 +367,8 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
             }
         };
 
-    let remote = match availability {
-        SharedInstanceRemoteResponse::Available(remote) => remote,
+    let read = match availability {
+        SharedInstanceRemoteResponse::Available(read) => read,
         SharedInstanceRemoteResponse::Unavailable(reason) => {
             handle_unavailable_shared_instance_if_current_user(
                 instance_id,
@@ -413,13 +400,14 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
         crate::changes::instance(state, instance_id);
     }
 
-    if let Some(server) = remote.linked_server
+    if let Some(share) = &read.share
+        && let Some(server) = &share.linked_server
         && let Err(error) =
             crate::api::worlds::ensure_managed_server_in_instance(
                 state,
                 instance_id,
-                remote.name,
-                server.domain,
+                share.name.clone(),
+                server.domain.clone(),
             )
             .await
     {
@@ -462,9 +450,9 @@ pub(crate) async fn shared_instance_update_data(
         .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
     let attachment = member_attachment(&metadata)?;
 
-    let version =
-        get_latest_attached_remote_version(instance_id, &attachment, state)
-            .await?;
+    let read =
+        attached_share(instance_id, &attachment, Age::Download, state).await?;
+    let version = latest_version(&read)?.clone();
     let configs = remote_config_update(
         Some(&metadata.instance.id),
         attachment.applied_version,
@@ -474,6 +462,7 @@ pub(crate) async fn shared_instance_update_data(
     .await?;
     let mut data = shared_instance_install_data(
         &attachment.id,
+        read.share.as_ref(),
         attachment.manager_id.clone(),
         attachment.server_manager_name.clone(),
         attachment.server_manager_icon_url.clone(),
@@ -491,105 +480,40 @@ pub(crate) async fn shared_instance_update_data(
     Ok(data)
 }
 
-pub(super) async fn ensure_ready_remote_version_for_invite(
+/// The share the instance is attached to, with a version, to update from.
+async fn attached_share(
     instance_id: &str,
     attachment: &SharedInstanceAttachment,
+    age: Age,
     state: &Engine,
-) -> crate::Result<()> {
-    match get_latest_remote_version_optional_unavailable(&attachment.id, state)
-        .await?
-    {
-        SharedInstanceRemoteResponse::Available(version) if version.ready => {
-            Ok(())
+) -> crate::Result<Arc<ReadShare>> {
+    let reason = match read_joined_share(&attachment.id, age, state).await? {
+        SharedInstanceRemoteResponse::Available(read)
+            if read.version.is_some() =>
+        {
+            return Ok(read);
         }
-        // Publishing again resumes the upload of a version that is not ready.
-        SharedInstanceRemoteResponse::Available(_)
-        | SharedInstanceRemoteResponse::Unavailable(
-            SharedInstanceUnavailableReason::Deleted,
-        ) => {
-            tracing::info!(
-                instance_id,
-                shared_instance_id = %attachment.id,
-                "Shared instance has no ready version before invite; publishing current content"
-            );
-            publish_shared_instance_inner(
-                instance_id,
-                &[],
-                &[],
-                None,
-                &|_, _| {},
-                state,
-            )
-            .await
+        SharedInstanceRemoteResponse::Available(_) => {
+            SharedInstanceUnavailableReason::Deleted
         }
-        SharedInstanceRemoteResponse::Unavailable(reason) => {
-            handle_unavailable_shared_instance_if_current_user(
-                instance_id,
-                attachment,
-                reason,
-                state,
-            )
-            .await?;
-            Err(shared_instance_unavailable_error(reason))
-        }
-    }
-}
-
-pub(super) async fn get_latest_attached_remote_version(
-    instance_id: &str,
-    attachment: &SharedInstanceAttachment,
-    state: &Engine,
-) -> crate::Result<InstanceVersion> {
-    if let SharedInstanceRemoteResponse::Unavailable(reason) =
-        get_remote_instance_access(&attachment.id, state).await?
-    {
-        if shared_attachment_matches_current_user(attachment, state).await? {
-            handle_unavailable_shared_instance_if_current_user(
-                instance_id,
-                attachment,
-                reason,
-                state,
-            )
-            .await?;
-            return Err(shared_instance_unavailable_error(reason));
-        }
-
-        bail!(
-            "{} ({})",
-            shared_instance_unavailable_message(reason),
-            attachment.id
-        );
-    }
-
-    let version = match get_latest_remote_version_optional_unavailable(
-        &attachment.id,
-        state,
-    )
-    .await?
-    {
-        SharedInstanceRemoteResponse::Available(version) => version,
-        SharedInstanceRemoteResponse::Unavailable(reason) => {
-            if shared_attachment_matches_current_user(attachment, state).await?
-            {
-                handle_unavailable_shared_instance_if_current_user(
-                    instance_id,
-                    attachment,
-                    reason,
-                    state,
-                )
-                .await?;
-                return Err(shared_instance_unavailable_error(reason));
-            }
-
-            bail!(
-                "{} ({})",
-                shared_instance_unavailable_message(reason),
-                attachment.id
-            );
-        }
+        SharedInstanceRemoteResponse::Unavailable(reason) => reason,
     };
+    if shared_attachment_matches_current_user(attachment, state).await? {
+        handle_unavailable_shared_instance_if_current_user(
+            instance_id,
+            attachment,
+            reason,
+            state,
+        )
+        .await?;
+        return Err(shared_instance_unavailable_error(reason));
+    }
 
-    Ok(version)
+    bail!(
+        "{} ({})",
+        shared_instance_unavailable_message(reason),
+        attachment.id
+    )
 }
 
 pub(super) async fn shared_attachment_matches_current_user(
@@ -718,62 +642,54 @@ fn shared_instance_external_file_data(
     })
 }
 
+/// `share` is what the caller knows of the share besides `version`: nothing for a Core, and maybe
+/// nothing for a restore, which reads only what is on this computer.
 pub(super) async fn shared_instance_install_data(
     shared_instance_id: &str,
+    share: Option<&Share>,
     manager_id: Option<String>,
     server_manager_name: Option<String>,
     server_manager_icon_url: Option<String>,
     instance_icon_url: Option<String>,
     instance_icon_config: Option<IconConfig>,
     name: String,
-    version: InstanceVersion,
+    version: SharedVersion,
     configs: ConfigUpdate,
     history: Option<&[(ExternalFile, std::path::PathBuf)]>,
     state: &Engine,
 ) -> crate::Result<SharedInstanceInstallData> {
-    check_removed_files(&version)?;
+    check_removed_files(&version.manifest.content)?;
     if !version.ready {
         bail!(crate::ErrorKind::InputError(
             "shared instance version is not ready to install".to_string(),
         ));
     }
 
-    // A Core's key reads a share's versions but not its record, which holds nothing for a server.
-    let remote = if state.side == shared::Side::Server {
-        SharedInstance {
-            name: String::new(),
-            icon: None,
-            icon_config: None,
-            quarantine: false,
-            installed_once: false,
-            linked_server: None,
-        }
-    } else {
-        match get_remote_instance_access(shared_instance_id, state).await? {
-            SharedInstanceRemoteResponse::Available(remote) => remote,
-            SharedInstanceRemoteResponse::Unavailable(reason) => {
-                return Err(shared_instance_unavailable_error(reason));
-            }
-        }
-    };
+    let linked_server = share.and_then(|share| share.linked_server.as_ref());
     // A player's server has no icon: the backend keeps none.
-    let (manager_id, server_manager_name, server_manager_icon_url) =
-        if remote.linked_server.is_some() {
-            (None, Some(remote.name), None)
-        } else {
-            (manager_id, server_manager_name, server_manager_icon_url)
-        };
-    let instance_icon_url = if remote.linked_server.is_some() {
-        server_manager_icon_url.clone()
+    let (manager_id, server_manager_name, server_manager_icon_url) = match share
+    {
+        Some(share) if linked_server.is_some() => {
+            (None, Some(share.name.clone()), None)
+        }
+        _ => (manager_id, server_manager_name, server_manager_icon_url),
+    };
+    let share_icon = share
+        .and_then(|share| share.icon.clone())
+        .filter(|icon| !icon.is_empty());
+    let instance_icon_url = if linked_server.is_some() {
+        None
     } else if server_manager_name.is_some() {
-        instance_icon_url.or(remote.icon)
+        instance_icon_url.or(share_icon)
     } else {
-        remote.icon.or(instance_icon_url)
+        share_icon.or(instance_icon_url)
     };
 
     let name = shared_instance_name(name);
     let linked_user_id = linked_amberite_user_id(state).await?;
-    let modpack = shared_instance_install_modpack(&version, state).await?;
+    let modpack =
+        shared_instance_install_modpack(&version.manifest.content, state)
+            .await?;
     let modpack_version_id =
         modpack.as_ref().map(|modpack| modpack.version_id.as_str());
     let inherited = if let Some(modpack_id) = modpack_version_id {
@@ -806,15 +722,15 @@ pub(super) async fn shared_instance_install_data(
             sha1: file.sha1.clone(),
         })
         .collect();
-    let (loader, loader_version) = instance_loader(&version);
+    let (loader, loader_version) = instance_loader(&version.manifest.content);
     let content = version.manifest.content;
     let applied_files = version.manifest.external_files;
 
     Ok(SharedInstanceInstallData {
-        linked_server: remote.linked_server.map(|server| {
+        linked_server: linked_server.map(|server| {
             crate::install::model::SharedInstanceLinkedServer {
-                domain: server.domain,
-                region: server.region,
+                domain: server.domain.clone(),
+                region: server.region.clone(),
             }
         }),
         shared_instance_id: shared_instance_id.to_string(),

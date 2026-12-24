@@ -5,18 +5,23 @@ import { HiddenInstances } from '@amberite/client-runtime/queries/playing/Hidden
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
-import type { Instance } from '@amberite/contracts/engine'
+import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { QUICK_INSTANCES_MAX } from '@amberite/contracts/settings'
-import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
+import { ActionMenu, OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
-import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
+import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
+import EditIcon from '@modrinth/assets/icons/edit.svg?view'
+import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
+import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
+import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
@@ -24,13 +29,28 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
 import { NavButton } from '../../shell/nav-button.ts'
-import { PlayInstance, StopInstance, UseInstanceFolder } from '../commands.ts'
+import { OpenedSettings, Settings } from '../../shell/open-settings.ts'
+import { SettingsTab } from '../../settings/message.ts'
+import {
+	ChangeInstanceIcon,
+	CreateShortcut,
+	PlayInstance,
+	RemoveInstance,
+	StopInstance,
+	UseInstanceFolder,
+} from '../commands.ts'
+import { RecentIcons, SaveEditedIcon } from '../icons.ts'
 import { byRecentlyPlayed, isInstalling, isPlaying } from '../instance.ts'
+import { messages as actionMessages } from '../libraryText.ts'
+import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
+import { GoHome } from './InstanceFrame.ts'
+import { folderOption, iconOptions } from './instanceMenu.ts'
+import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
 const messages = defineMessages({
@@ -40,15 +60,10 @@ const messages = defineMessages({
 		id: 'app.quick-instance-switcher.drag-show-tooltip',
 		defaultMessage: 'Drag to show recent instances',
 	},
-	viewInstance: {
-		id: 'app.quick-instance-switcher.view-instance',
-		defaultMessage: 'View instance',
-	},
 	instanceActions: {
 		id: 'app.quick-instance-switcher.actions.label',
 		defaultMessage: 'Instance actions',
 	},
-	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
 })
 
 /** A rail button is 3rem tall, with 0.25rem between buttons. */
@@ -70,8 +85,10 @@ export const MeasureRoom = Mount.makeStream('MeasureRailRoom', {}, (node: HTMLEl
 					const siblings = Array.from(parent.children)
 						.filter((child): child is HTMLElement => child !== node && child instanceof HTMLElement)
 						.reduce((sum, child) => sum + child.offsetHeight + rem / 4, 0)
-					// The dividers above and below the instances take 1rem and a pixel each, with a gap.
-					const room = parent.clientHeight - siblings - 2 * (rem + 1) - rem / 2
+					// The dividers above and below the instances take 1rem and one or two lines of a pixel, an
+					// eighth of a rem apart, with a gap.
+					const dividers = 2 * rem + 3 + rem / 8
+					const room = parent.clientHeight - siblings - dividers - rem / 2
 					Queue.offerUnsafe(queue, Math.max(0, Math.floor(room / (ITEM_REM * rem))))
 				})
 				observer.observe(parent)
@@ -82,46 +99,49 @@ export const MeasureRoom = Mount.makeStream('MeasureRailRoom', {}, (node: HTMLEl
 	),
 )
 
-/** A drag of the divider, in rail buttons from where it started: null when it ends. */
-export const DragDivider = Mount.makeStream('DragRailDivider', {}, (node: HTMLElement) =>
-	Stream.callback<number | null>((queue) =>
-		Effect.acquireRelease(
-			Effect.sync(() => {
-				let start: { readonly y: number; readonly pointerId: number } | null = null
-				const end = (event: PointerEvent) => {
-					if (start?.pointerId !== event.pointerId) return
-					start = null
-					if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId)
-					document.body.classList.remove('quick-instance-dragging')
-					Queue.offerUnsafe(queue, null)
-				}
-				const down = (event: PointerEvent) => {
-					if (event.button !== 0) return
-					event.preventDefault()
-					start = { y: event.clientY, pointerId: event.pointerId }
-					node.setPointerCapture(event.pointerId)
-					document.body.classList.add('quick-instance-dragging')
-					Queue.offerUnsafe(queue, 0)
-				}
-				const move = (event: PointerEvent) => {
-					if (start?.pointerId !== event.pointerId) return
-					Queue.offerUnsafe(queue, Math.round((event.clientY - start.y) / (ITEM_REM * remPx())))
-				}
-				node.addEventListener('pointerdown', down)
-				node.addEventListener('pointermove', move)
-				node.addEventListener('pointerup', end)
-				node.addEventListener('pointercancel', end)
-				return () => {
-					node.removeEventListener('pointerdown', down)
-					node.removeEventListener('pointermove', move)
-					node.removeEventListener('pointerup', end)
-					node.removeEventListener('pointercancel', end)
-					document.body.classList.remove('quick-instance-dragging')
-				}
-			}),
-			(cleanup) => Effect.sync(cleanup),
-		),
-	).pipe(Stream.changes),
+/** A drag of a divider, in steps of `stepRem` from where it started: null when it ends. */
+export const DragDivider = Mount.makeStream(
+	'DragDivider',
+	{ args: { stepRem: Schema.Number } },
+	(node: HTMLElement, { stepRem }) =>
+		Stream.callback<number | null>((queue) =>
+			Effect.acquireRelease(
+				Effect.sync(() => {
+					let start: { readonly y: number; readonly pointerId: number } | null = null
+					const end = (event: PointerEvent) => {
+						if (start?.pointerId !== event.pointerId) return
+						start = null
+						if (node.hasPointerCapture(event.pointerId)) node.releasePointerCapture(event.pointerId)
+						document.body.classList.remove('quick-instance-dragging')
+						Queue.offerUnsafe(queue, null)
+					}
+					const down = (event: PointerEvent) => {
+						if (event.button !== 0) return
+						event.preventDefault()
+						start = { y: event.clientY, pointerId: event.pointerId }
+						node.setPointerCapture(event.pointerId)
+						document.body.classList.add('quick-instance-dragging')
+						Queue.offerUnsafe(queue, 0)
+					}
+					const move = (event: PointerEvent) => {
+						if (start?.pointerId !== event.pointerId) return
+						Queue.offerUnsafe(queue, Math.round((event.clientY - start.y) / (stepRem * remPx())))
+					}
+					node.addEventListener('pointerdown', down)
+					node.addEventListener('pointermove', move)
+					node.addEventListener('pointerup', end)
+					node.addEventListener('pointercancel', end)
+					return () => {
+						node.removeEventListener('pointerdown', down)
+						node.removeEventListener('pointermove', move)
+						node.removeEventListener('pointerup', end)
+						node.removeEventListener('pointercancel', end)
+						document.body.classList.remove('quick-instance-dragging')
+					}
+				}),
+				(cleanup) => Effect.sync(cleanup),
+			),
+		).pipe(Stream.changes),
 )
 
 const Message = UiSchema.TaggedEnum({
@@ -132,7 +152,24 @@ const Message = UiSchema.TaggedEnum({
 	ToggledMenu: { instanceId: Schema.String, open: Schema.Boolean },
 	ClickedPlay: { instanceId: Schema.String },
 	ClickedStop: { instanceId: Schema.String },
-	ClickedOpenFolder: { instanceId: Schema.String },
+	ClickedFolder: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
+	HeldShift: { held: Schema.Boolean },
+	ToggledIconMenu: { open: Schema.Boolean },
+	ClickedIcon: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
+	ClickedEditIcon: { instanceId: Schema.String },
+	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
+	ClosedIconEditor: {},
+	ClickedDuplicate: { instanceId: Schema.String },
+	ClosedDuplicate: {},
+	ClickedCreateShortcut: { instanceId: Schema.String },
+	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
+	ClickedSettings: { instanceId: Schema.String },
+	ClosedSettings: {},
+	OpenedAppSettings: { tab: SettingsTab },
+	ClickedDelete: { instanceId: Schema.String },
+	CancelledDelete: {},
+	ConfirmedDelete: {},
+	Deleted: { instanceId: Schema.String },
 	NeededMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
 	Failed: { title: Schema.String, reason: Schema.String },
@@ -180,13 +217,25 @@ const Model = Schema.Struct({
 	),
 	overdrag: Schema.Boolean,
 	menu: Schema.NullOr(Schema.String),
+	iconMenu: Schema.Boolean,
+	/** Shift is held while a menu is open. */
+	shift: Schema.Boolean,
+	/** The instance a dialog is about, and which one. It stays while the dialog closes. */
+	dialog: Schema.NullOr(
+		Schema.Struct({
+			kind: Schema.Literals(['settings', 'icon', 'duplicate', 'delete']),
+			instanceId: Schema.String,
+			open: Schema.Boolean,
+			run: Schema.Number,
+		}),
+	),
 	minecraftRequired: Schema.Boolean,
 })
 
 /**
  * The nav rail's recent instances, most recently played first: as many as the user picked by
  * dragging the divider below them, or in Features settings, and as fit above the new instance
- * button. Each opens its instance, and its right click menu plays, stops or opens its folder.
+ * button. Each opens its instance, and its right click menu holds the instance's actions.
  */
 export const QuickInstancesNoDeps = Html.component({
 	name: 'QuickInstances',
@@ -203,23 +252,45 @@ export const QuickInstancesNoDeps = Html.component({
 		hidden: { query: HiddenInstances, args: () => ({}) },
 		processes: { query: Processes, args: () => ({}) },
 		settings: { query: ClientSettings, args: () => ({}) },
+		recentIcons: {
+			query: RecentIcons,
+			args: ({ model }) => (model.dialog?.kind === 'icon' ? {} : undefined),
+		},
 	},
 }).make({
-	init: () => ({ fits: 0, drag: null, overdrag: false, menu: null, minecraftRequired: false }),
+	init: () => ({
+		fits: 0,
+		drag: null,
+		overdrag: false,
+		menu: null,
+		iconMenu: false,
+		shift: false,
+		dialog: null,
+		minecraftRequired: false,
+	}),
 	update: ($, message) => {
 		const recent = recentInstances($.queries)
 		// The most the rail can show, and how many it shows.
 		const room = Math.min($.model.fits, recent.length, QUICK_INSTANCES_MAX)
 		const shown = Math.min(savedCount($.queries), room)
 		const clamp = (target: number) => Math.max(0, Math.min(target, room))
+		const errorTitle = $.reads.intl.formatMessage(commonMessages.errorNotificationTitle)
 		const failed = Command.match({
 			onSuccess: () => Message.Finished(),
 			onFailure: (error: { readonly reason: string }) =>
-				Message.Failed({
-					title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
-					reason: error.reason,
-				}),
+				Message.Failed({ title: errorTitle, reason: error.reason }),
 		})
+		const openDialog = (kind: 'settings' | 'icon' | 'duplicate' | 'delete', instanceId: string) =>
+			$.evolve({
+				menu: null,
+				iconMenu: false,
+				dialog: { kind, instanceId, open: true, run: ($.model.dialog?.run ?? 0) + 1 },
+			})
+		const closeDialog = () =>
+			$.evolve({ dialog: $.model.dialog && { ...$.model.dialog, open: false } })
+		const inform = (title: string, type: 'info' | 'success') =>
+			$.send(Notifications, NotificationChange.Added({ notification: { title, type } }))
+		const nameOf = (instanceId: string) => recent.find(({ id }) => id === instanceId)?.name ?? ''
 		switch (message._tag) {
 			case 'MeasuredRoom':
 				return $.evolve({ fits: message.fits })
@@ -256,6 +327,8 @@ export const QuickInstancesNoDeps = Html.component({
 				return $.evolve({ overdrag: false })
 			case 'ToggledMenu':
 				return $.evolve({
+					iconMenu: false,
+					shift: false,
 					menu: message.open
 						? message.instanceId
 						: $.model.menu === message.instanceId
@@ -271,7 +344,7 @@ export const QuickInstancesNoDeps = Html.component({
 								error._tag === 'MinecraftAccountRequired'
 									? Message.NeededMinecraftAccount()
 									: Message.Failed({
-											title: $.reads.intl.formatMessage(messages.couldNotStart),
+											title: $.reads.intl.formatMessage(actionMessages.couldNotStart),
 											reason: error.reason,
 										}),
 						}),
@@ -281,10 +354,87 @@ export const QuickInstancesNoDeps = Html.component({
 				return $.evolve({ menu: null }).run(
 					StopInstance.make({ instanceId: message.instanceId }).pipe(failed),
 				)
-			case 'ClickedOpenFolder':
+			case 'HeldShift':
+				return $.evolve({ shift: message.held })
+			case 'ClickedFolder':
 				return $.evolve({ menu: null }).run(
-					UseInstanceFolder.make({ instanceId: message.instanceId, use: 'open' }).pipe(failed),
+					UseInstanceFolder.make({ instanceId: message.instanceId, use: message.use }).pipe(failed),
 				)
+			case 'ToggledIconMenu':
+				return $.evolve({ iconMenu: message.open })
+			case 'ClickedIcon':
+				return $.evolve({ menu: null, iconMenu: false }).run(
+					ChangeInstanceIcon.make({ instanceId: message.instanceId, change: message.change }).pipe(
+						failed,
+					),
+				)
+			case 'ClickedEditIcon':
+				return openDialog('icon', message.instanceId)
+			case 'SavedIcon':
+				return $.model.dialog === null
+					? $.model
+					: $.run(
+							SaveEditedIcon.make({
+								instanceId: $.model.dialog.instanceId,
+								config: message.config,
+								symbolAsset: message.symbolAsset,
+							}).pipe(
+								Command.match({
+									onSuccess: () => Message.ClosedIconEditor(),
+									onFailure: ({ reason }) => Message.Failed({ title: errorTitle, reason }),
+								}),
+							),
+						)
+			case 'ClickedDuplicate':
+				return openDialog('duplicate', message.instanceId)
+			case 'ClickedCreateShortcut':
+				return $.evolve({ menu: null }).run(
+					CreateShortcut.make({
+						instanceId: message.instanceId,
+						instanceName: nameOf(message.instanceId),
+					}).pipe(
+						Command.match({
+							onSuccess: (path) => Message.CreatedShortcut({ path }),
+							onFailure: ({ reason }) =>
+								Message.Failed({
+									title: $.reads.intl.formatMessage(actionMessages.shortcutFailed),
+									reason,
+								}),
+						}),
+					),
+				)
+			case 'CreatedShortcut':
+				return message.path === null
+					? $.model
+					: inform($.reads.intl.formatMessage(actionMessages.shortcutCreated), 'success')
+			case 'ClickedSettings':
+				return openDialog('settings', message.instanceId)
+			case 'OpenedAppSettings':
+				return closeDialog().send(Settings, OpenedSettings({ tab: message.tab }))
+			case 'ClickedDelete':
+				return openDialog('delete', message.instanceId)
+			case 'ClosedIconEditor':
+			case 'ClosedSettings':
+			case 'ClosedDuplicate':
+			case 'CancelledDelete':
+				return closeDialog()
+			case 'ConfirmedDelete': {
+				const instanceId = $.model.dialog?.instanceId
+				return instanceId === undefined
+					? $.model
+					: closeDialog().run(
+							RemoveInstance.make({ instanceId }).pipe(
+								Command.match({
+									onSuccess: () => Message.Deleted({ instanceId }),
+									onFailure: ({ reason }) => Message.Failed({ title: errorTitle, reason }),
+								}),
+							),
+						)
+			}
+			case 'Deleted':
+				return $.props.activeInstanceId === message.instanceId
+					? $.run(GoHome.make().pipe(Command.asNoop))
+					: $.model
 			case 'NeededMinecraftAccount':
 				return $.evolve({ minecraftRequired: true })
 			case 'ClosedMinecraftRequired':
@@ -300,6 +450,17 @@ export const QuickInstancesNoDeps = Html.component({
 				return $.model
 		}
 	},
+	subscriptions: ({ model }) =>
+		model.menu === null
+			? []
+			: [
+					...(['keydown', 'keyup'] as const).map((event) =>
+						HtmlSubscription.onDocument(event, ({ key }) =>
+							key === 'Shift' ? Message.HeldShift({ held: event === 'keydown' }) : undefined,
+						),
+					),
+					HtmlSubscription.onWindow('blur', () => Message.HeldShift({ held: false })),
+				],
 	view: (h, model) => {
 		const intl = h.reads.intl
 		const recent = recentInstances(h.queries)
@@ -307,6 +468,8 @@ export const QuickInstancesNoDeps = Html.component({
 		const shown = model.drag?.shown ?? Math.min(savedCount(h.queries), room)
 		const running = AsyncResult.isSuccess(h.queries.processes) ? h.queries.processes.value : []
 		const canDrag = room > 0
+		const { dialog } = model
+		const about = recent.find(({ id }) => id === dialog?.instanceId)
 		return h.div
 			.class('flex min-h-0 shrink-0 flex-col items-center gap-1 overflow-hidden')
 			.onMount(MeasureRoom({}).pipe(Mount.map((fits) => Message.MeasuredRoom({ fits }))))
@@ -319,6 +482,7 @@ export const QuickInstancesNoDeps = Html.component({
 				h.div
 					.key('instances')
 					.class('flex shrink-0 flex-col items-center gap-1')
+					.onMount(OpenMenusOnShiftEnter({}))
 					.attr('aria-label', intl.formatMessage(messages.title))
 					.children(
 						recent.slice(0, shown).map((instance) => {
@@ -327,6 +491,7 @@ export const QuickInstancesNoDeps = Html.component({
 							return ActionMenu(h, {
 								key: instance.id,
 								label: intl.formatMessage(messages.instanceActions),
+								align: 'start',
 								open: model.menu === instance.id,
 								onOpenChange: (open) => Message.ToggledMenu({ instanceId: instance.id, open }),
 								options: [
@@ -338,29 +503,69 @@ export const QuickInstancesNoDeps = Html.component({
 												danger: true,
 												onPick: Message.ClickedStop({ instanceId: instance.id }),
 											}
-										: installed && !instance.launchBlocked
+										: !instance.launchBlocked
 											? {
 													id: 'play',
 													label: intl.formatMessage(commonMessages.playButton),
 													icon: PlayIcon,
+													brand: true,
+													disabled: !installed,
 													onPick: Message.ClickedPlay({ instanceId: instance.id }),
 												}
 											: undefined,
 									{
-										id: 'view',
-										label: intl.formatMessage(messages.viewInstance),
-										icon: EyeIcon,
-										href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
+										...folderOption(intl, model.shift, (use) =>
+											Message.ClickedFolder({ instanceId: instance.id, use }),
+										),
+										divided: playing || !instance.launchBlocked,
 									},
 									{
-										id: 'folder',
-										label: intl.formatMessage(commonMessages.openFolderButton),
-										icon: FolderOpenIcon,
-										onPick: Message.ClickedOpenFolder({ instanceId: instance.id }),
+										id: 'edit-icon',
+										label: intl.formatMessage(actionMessages.editIcon),
+										icon: EditIcon,
+										submenu: {
+											open: model.iconMenu,
+											onOpenChange: (open: boolean) => Message.ToggledIconMenu({ open }),
+											options: iconOptions<typeof Message.Type>(intl, instance, {
+												onChange: (change) =>
+													Message.ClickedIcon({ instanceId: instance.id, change }),
+												onEdit: Message.ClickedEditIcon({ instanceId: instance.id }),
+											}),
+										},
+									},
+									{
+										id: 'duplicate',
+										label: intl.formatMessage(actionMessages.duplicate),
+										icon: CopyIcon,
+										disabled: !installed || instance.quarantined,
+										onPick: Message.ClickedDuplicate({ instanceId: instance.id }),
+									},
+									instance.launchBlocked
+										? undefined
+										: {
+												id: 'create-shortcut',
+												label: intl.formatMessage(actionMessages.createShortcut),
+												icon: ExternalIcon,
+												onPick: Message.ClickedCreateShortcut({ instanceId: instance.id }),
+											},
+									{
+										id: 'settings',
+										label: intl.formatMessage(commonMessages.settingsLabel),
+										icon: SettingsIcon,
+										disabled: isInstalling(instance),
+										onPick: Message.ClickedSettings({ instanceId: instance.id }),
+									},
+									{
+										id: 'delete',
+										label: intl.formatMessage(actionMessages.deleteInstance),
+										icon: TrashIcon,
+										danger: true,
+										divided: true,
+										onPick: Message.ClickedDelete({ instanceId: instance.id }),
 									},
 								].filter((option) => option !== undefined),
 								view: (triggers) =>
-									triggers.context(h.div.class('flex')).children(
+									triggers.context(h.div.class('flex').attr('data-shift-enter-menu', '')).children(
 										NavButton(
 											h,
 											{
@@ -410,7 +615,11 @@ export const QuickInstancesNoDeps = Html.component({
 							'group flex w-full shrink-0 select-none items-center justify-center border-none bg-transparent py-2 outline-none',
 							canDrag && 'cursor-ns-resize touch-none',
 						)
-						.onMount(DragDivider({}).pipe(Mount.map((steps) => Message.Dragged({ steps }))))
+						.onMount(
+							DragDivider({ stepRem: ITEM_REM }).pipe(
+								Mount.map((steps) => Message.Dragged({ steps })),
+							),
+						)
 						.on('keydown', ({ key }) =>
 							key === 'ArrowUp'
 								? Message.Nudged({ by: -1 })
@@ -419,20 +628,80 @@ export const QuickInstancesNoDeps = Html.component({
 									: undefined,
 						)
 						.children(
-							h.div.class(
-								'h-px w-8 transition-colors duration-200',
-								model.overdrag
-									? 'bg-red'
-									: canDrag
-										? 'bg-surface-5 group-hover:bg-secondary group-focus-visible:bg-secondary'
-										: 'bg-surface-5',
-							),
+							// Two lines make a grip, so it shows where to drag.
+							h.div
+								.class('flex flex-col gap-0.5')
+								.children(
+									(canDrag ? ['top', 'bottom'] : ['top']).map((line) =>
+										h.div
+											.key(line)
+											.class(
+												'h-px w-8 transition-colors duration-200',
+												model.overdrag
+													? 'bg-red'
+													: canDrag
+														? 'bg-surface-5 group-hover:bg-secondary group-focus-visible:bg-secondary'
+														: 'bg-surface-5',
+											),
+									),
+								),
 						),
 				}),
 				MinecraftRequiredModal(h, {
 					key: 'minecraft-required',
 					props: { open: model.minecraftRequired },
 					onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
+				}),
+				about !== undefined &&
+					dialog?.kind === 'settings' &&
+					InstanceSettingsModal(h, {
+						key: `settings:${dialog.run}`,
+						props: { open: dialog.open, instance: about },
+						onEmit: {
+							Closed: () => Message.ClosedSettings(),
+							Duplicate: () => Message.ClickedDuplicate({ instanceId: about.id }),
+							Delete: () => Message.ClickedDelete({ instanceId: about.id }),
+							OpenAppSettings: ({ tab }) => Message.OpenedAppSettings({ tab }),
+						},
+					}),
+				about !== undefined &&
+					dialog?.kind === 'icon' &&
+					IconEditorModal(h, {
+						key: `icon-editor:${dialog.run}`,
+						props: {
+							open: dialog.open,
+							config: about.iconConfig,
+							recents: AsyncResult.getOrElse(h.queries.recentIcons, () => []),
+							saving: h.isRunning(SaveEditedIcon),
+						},
+						onEmit: {
+							Save: ({ config, symbolAsset }) => Message.SavedIcon({ config, symbolAsset }),
+							Hide: () => Message.ClosedIconEditor(),
+						},
+					}),
+				about !== undefined &&
+					dialog?.kind === 'duplicate' &&
+					DuplicateInstanceModal(h, {
+						key: `duplicate:${dialog.run}`,
+						props: { open: dialog.open, instance: about },
+						onEmit: { Closed: () => Message.ClosedDuplicate() },
+					}),
+				ConfirmModal(h, {
+					key: 'delete-instance',
+					props: {
+						open: dialog?.kind === 'delete' && dialog.open,
+						title: intl.formatMessage(actionMessages.deleteInstance),
+						description: intl.formatMessage(actionMessages.deleteInstanceDescription, {
+							name: about?.name ?? '',
+						}),
+						proceedLabel: intl.formatMessage(actionMessages.deleteInstance),
+						danger: true,
+					},
+					onEmit: {
+						Proceed: () => Message.ConfirmedDelete(),
+						Hide: () => Message.CancelledDelete(),
+						AfterHide: () => undefined,
+					},
 				}),
 			)
 	},
@@ -472,6 +741,12 @@ export const QuickInstances = QuickInstancesNoDeps.pipe(
 			StopInstance.layer,
 			UseInstanceFolder.layer,
 			SaveQuickInstanceCount.layer,
+			RecentIcons.layer,
+			ChangeInstanceIcon.layer,
+			SaveEditedIcon.layer,
+			CreateShortcut.layer,
+			RemoveInstance.layer,
+			GoHome.layer,
 		),
 	),
 )

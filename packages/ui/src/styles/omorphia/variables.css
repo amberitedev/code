@@ -11,6 +11,7 @@ html {
 	--surface-4: #fbf8f4;
 	--surface-5: #d3c9bd;
 	--color-skin-card-shade: rgba(37, 39, 45, 0.05);
+	--skin-nametag-background-opacity: 0.05;
 	--color-red-50: #fff1f1;
 	--color-red-100: #ffe1e1;
 	--color-red-200: #ffc8c8;
@@ -94,6 +95,8 @@ html {
 	--color-raised-bg: var(--surface-3);
 	--color-super-raised-bg: var(--surface-4);
 	--color-button-bg: rgba(90, 60, 30, 0.08);
+	--color-checkbox-bg: var(--surface-4);
+	--color-avatar-outline: rgb(0 0 0 / 10%);
 	--color-button-bg-hover: rgba(90, 60, 30, 0.13);
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-2-5);
@@ -224,6 +227,7 @@ html {
 	--surface-4: #35322e;
 	--surface-5: #45413c;
 	--color-skin-card-shade: rgba(37, 39, 45, 0.2);
+	--skin-nametag-background-opacity: 0.2;
 	--color-red-50: #fff1f1;
 	--color-red-100: #ffe1e1;
 	--color-red-200: #ffc8c8;
@@ -307,6 +311,8 @@ html {
 	--color-raised-bg: var(--surface-3);
 	--color-super-raised-bg: var(--surface-4);
 	--color-button-bg: var(--surface-4);
+	--color-checkbox-bg: var(--surface-2);
+	--color-avatar-outline: rgb(255 255 255 / 15%);
 	--color-button-bg-hover: var(--surface-5);
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-5);
@@ -398,6 +404,8 @@ html {
 	--surface-3: #151413;
 	--surface-4: #222120;
 	--surface-5: #2e2c29;
+	--color-checkbox-bg: var(--surface-4);
+	--color-avatar-outline: rgb(255 255 255 / 5%);
 	--color-chrome: #000000;
 	--color-input-bg: var(--surface-3);
 	--color-divider: rgba(255, 244, 228, 0.16);

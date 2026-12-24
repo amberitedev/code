@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 // CI's fast checks for this branch's changes, so they fail here instead of after a push: lint,
-// typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `rustfmt`, the test
-// rules and `cargo check`. CI alone builds the Rust programs and runs Clippy and the Rust tests.
+// typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `rustfmt` and the
+// test rules. It compiles no Rust: GitHub does that for every push.
 // `vp run check:changed [ref]` compares against the merge base with origin/main or <ref>.
 
 import * as NodeChildProcess from 'node:child_process'
@@ -16,8 +16,7 @@ import { ChildProcess, CommandLine } from 'effect/process'
 import * as Stream from 'effect/Stream'
 
 import { runAll, summarize } from './check-steps.ts'
-import { sameCode } from './rust-source.ts'
-import { importedPackages, inputContents, submodules } from '@amberite/prewarm'
+import { inputContents } from '@amberite/prewarm'
 
 const root = git(['rev-parse', '--show-toplevel'])
 const base = git(['merge-base', 'HEAD', process.argv[2] ?? 'origin/main'])
@@ -168,44 +167,10 @@ if (rust.length > 0) {
 		files: rust,
 	})
 }
-// Rust also compiles rsfx, a submodule that shows as one path, and the TypeScript packages it
-// imports.
-const rustReads = under('apps', 'packages')
-	? [...submodules(root), ...importedPackages(root, ['apps', 'packages'])]
-	: []
-const inRustReads = (file: string) =>
-	rustReads.some((folder) => file === folder || file.startsWith(`${folder}/`))
-// Edits that Cargo compiles to something else. CI still compiles the ones left out.
-const compiled = touched.filter((file) => {
-	if (/\.md$|(?:^|\/)package\.json$|\.test\.ts$/.test(file)) return false
-	return !file.endsWith('.rs') || !sameRust(file)
-})
-const crates = compiled.length > 0 && under('apps', 'packages') ? workspaceCrates() : []
-if (crates === 'no cargo') skipped.push('cargo check (cargo is not installed)')
-else if (crates === 'failed') failed.push('cargo check (cargo metadata failed)')
-else {
-	// A crate's own TypeScript, such as shared's, is not Rust's input unless `import!` reads it.
-	const changedCrates = crates
-		.filter((crate) =>
-			compiled.some(
-				(file) => file.startsWith(`${crate.folder}/`) && !/\.(?:[cm]?ts|tsx)$/.test(file),
-			),
-		)
-		.map((crate) => crate.name)
-	if (
-		changedCrates.length > 0 ||
-		compiled.some((file) => /\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/.test(file) || inRustReads(file))
-	) {
-		steps.push({
-			name: 'cargo check',
-			command: 'node',
-			args: ['scripts/dev-runner.ts', 'check', ...changedCrates],
-		})
-		const tests = `node scripts/dev-runner.ts test ${changedCrates.join(' ') || '<crate>'}`
-		skipped.push(`clippy and rust tests (CI runs them; to test here: ${tests})`)
-	} else if (rust.length > 0) {
-		skipped.push('cargo check (only comments or layout changed)')
-	}
+if (touched.some((file) => /\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/.test(file))) {
+	skipped.push(
+		'cargo check, clippy and rust tests (GitHub runs them; once pushed: node scripts/dev-runner.ts test <crate>)',
+	)
 }
 
 console.log(`[check] ${changed.length} changed files since ${base.slice(0, 9)}`)
@@ -335,43 +300,6 @@ function writePassed(record: Record<string, string>): void {
 	const partial = `${passedFile}.${process.pid}.partial`
 	NodeFS.writeFileSync(partial, JSON.stringify(record, null, '\t'))
 	NodeFS.renameSync(partial, passedFile)
-}
-
-/** Whether a Rust file compiles to what it did at `base`. A new or deleted one does not. */
-function sameRust(file: string): boolean {
-	const path = NodePath.join(root, file)
-	const before = NodeChildProcess.spawnSync('git', ['show', `${base}:${file}`], {
-		cwd: root,
-		encoding: 'utf8',
-		maxBuffer: 64 * 1024 * 1024,
-	})
-	if (before.status !== 0 || !NodeFS.existsSync(path)) return false
-	return sameCode(before.stdout, NodeFS.readFileSync(path, 'utf8'))
-}
-
-/** The root workspace's crates, with folders relative to the checkout. */
-function workspaceCrates() {
-	const result = NodeChildProcess.spawnSync(
-		'cargo',
-		['metadata', '--no-deps', '--offline', '--format-version', '1'],
-		{ cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-	)
-	if (result.error && 'code' in result.error && result.error.code === 'ENOENT') return 'no cargo'
-	if (result.error || result.status !== 0) {
-		console.error(result.error?.message ?? result.stderr.trim())
-		return 'failed'
-	}
-	const { packages } = JSON.parse(result.stdout) as {
-		packages: ReadonlyArray<{ manifest_path: string; name: string }>
-	}
-	const checkout = NodeFS.realpathSync.native(root)
-	return packages.map((crate) => ({
-		name: crate.name,
-		folder: NodePath.relative(checkout, NodePath.dirname(crate.manifest_path)).replaceAll(
-			'\\',
-			'/',
-		),
-	}))
 }
 
 /**

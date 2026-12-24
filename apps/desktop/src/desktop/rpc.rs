@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
+use engine::debug_info;
 use futures::{Stream, StreamExt as _, stream};
 use rsfx::rpc::{Failure, RpcServerBuilder};
 use tokio::io::AsyncWriteExt as _;
@@ -15,6 +16,8 @@ rsfx::import!({
     AppDirectory,
     AppFolder,
     AppInfo,
+    DebugExportProgress,
+    DebugExportStage,
     HostRpcs,
     JobFailed,
     LogLevel,
@@ -251,6 +254,16 @@ pub fn handlers(
         })
         .handle({
             let host = host.clone();
+            move |_: ClearCache, _| {
+                let host = host.clone();
+                async move {
+                    let desktop = host.ready().await?;
+                    engine::cache::clear_cache(&desktop).await.map_err(die)
+                }
+            }
+        })
+        .handle({
+            let host = host.clone();
             move |_: GetSandboxUnavailableReason, _| {
                 let host = host.clone();
                 async move {
@@ -261,25 +274,42 @@ pub fn handlers(
         })
         .handle_stream({
             let host = host.clone();
-            move |ExportDebugInfo { path }, _| {
+            move |ExportDebugInfo { path, instance_id }, _| {
                 let host = host.clone();
-                job(move |report, cancel| async move {
+                let preparing = DebugExportProgress {
+                    done: 0,
+                    total: None,
+                    stage: DebugExportStage::Preparing,
+                };
+                job(preparing, move |report, cancel| async move {
                     let desktop = host.ready().await?;
-                    engine::debug_info::export_debug_info(
-                        &desktop,
-                        PathBuf::from(path),
-                        cancel,
-                        move |progress| {
-                            report(Progress {
-                                done: progress.processed_bytes,
-                                total: progress.total_bytes,
-                            });
-                        },
-                    )
-                    .await
-                    .map_err(|error| JobFailed {
-                        detail: format!("{error:#}"),
-                    })?;
+                    let path = PathBuf::from(path);
+                    let report =
+                        move |progress| report(export_progress(progress));
+                    // On its own, so a canceled export still deletes its copy of the database.
+                    let exported = tokio::spawn(async move {
+                        match instance_id {
+                            Some(id) => {
+                                debug_info::export_instance_debug_info(
+                                    &desktop, &id, path, cancel, report,
+                                )
+                                .await
+                            }
+                            None => {
+                                debug_info::export_debug_info(
+                                    &desktop, path, cancel, report,
+                                )
+                                .await
+                            }
+                        }
+                    });
+                    exported
+                        .await
+                        .map_err(engine::Error::from)
+                        .flatten()
+                        .map_err(|error| JobFailed {
+                            detail: format!("{error:#}"),
+                        })?;
                     Ok(())
                 })
             }
@@ -287,7 +317,11 @@ pub fn handlers(
         .handle_stream({
             move |SaveExternalFile { url, path, headers }, _| {
                 let host = host.clone();
-                job(move |report, _| async move {
+                let started = Progress {
+                    done: 0,
+                    total: None,
+                };
+                job(started, move |report, _| async move {
                     let desktop = host.ready().await?;
                     let path = PathBuf::from(path);
                     engine::instance::check_save_destination(&desktop, &path)
@@ -309,16 +343,15 @@ pub fn handlers(
 }
 
 /// A long job as a stream of its progress, ending when it does. Dropping the stream cancels it.
-fn job<F>(
-    run: impl FnOnce(Box<dyn Fn(Progress) + Send + Sync>, CancellationToken) -> F,
-) -> impl Stream<Item = Result<Progress, Failure<JobFailed>>> + Send + 'static
+fn job<P, F>(
+    started: P,
+    run: impl FnOnce(Box<dyn Fn(P) + Send + Sync>, CancellationToken) -> F,
+) -> impl Stream<Item = Result<P, Failure<JobFailed>>> + Send + 'static
 where
+    P: Clone + Send + Sync + 'static,
     F: Future<Output = Result<(), Failure<JobFailed>>> + Send + 'static,
 {
-    let progress = rsfx::SubscriptionRef::new(Progress {
-        done: 0,
-        total: None,
-    });
+    let progress = rsfx::SubscriptionRef::new(started);
     let cancel = CancellationToken::new();
     let report = {
         let progress = progress.clone();
@@ -339,6 +372,21 @@ where
     )
     .take_while(|item| std::future::ready(item.is_some()))
     .filter_map(std::future::ready)
+}
+
+fn export_progress(
+    progress: debug_info::DebugInfoExportProgress,
+) -> DebugExportProgress {
+    use debug_info::DebugInfoExportStage as Stage;
+    DebugExportProgress {
+        done: progress.processed_bytes,
+        total: progress.total_bytes,
+        stage: match progress.stage {
+            Stage::Preparing => DebugExportStage::Preparing,
+            Stage::Exporting => DebugExportStage::Exporting,
+            Stage::Finishing => DebugExportStage::Finishing,
+        },
+    }
 }
 
 async fn save_external(

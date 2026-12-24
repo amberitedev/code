@@ -96,7 +96,7 @@ export const NotificationPanel = <M>(
 										typeClass(toast.type, {
 											error: 'bg-red',
 											warning: 'bg-orange',
-											success: 'bg-brand',
+											success: 'bg-green',
 											info: 'bg-blue',
 											neutral: 'bg-transparent',
 										}),
@@ -113,7 +113,7 @@ export const NotificationPanel = <M>(
 														typeClass(toast.type, {
 															error: 'text-red',
 															warning: 'text-orange',
-															success: 'text-brand',
+															success: 'text-green',
 															info: 'text-blue',
 															neutral: 'text-contrast',
 														}),

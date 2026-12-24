@@ -25,7 +25,7 @@ import type { Env, UserRow } from './types'
 import { inIso, nowIso } from '../common/time'
 
 declare module '@amberite/contracts/backend' {
-	interface SignedInAccount extends Account {}
+	interface SignedInAccount extends AccountRow {}
 	interface SignedInCore extends CoreRow {}
 }
 
@@ -52,7 +52,7 @@ const accountLocked = () =>
 	new AccountLocked({ message: 'Your account is locked and cannot perform this action' })
 
 /** The signed-in account: its user, its session, and whether sharing is closed to it. */
-export interface Account extends UserRow {
+export interface AccountRow extends UserRow {
 	session_id: string
 	session_created: string
 	expires: string
@@ -71,7 +71,7 @@ export const accountFor = Effect.fn('common.auth.accountFor')(function* (
 ) {
 	if (!token.startsWith('mra_')) return yield* invalidCredentials()
 	const row = yield* first<
-		Account & { locked: number }
+		AccountRow & { locked: number }
 	>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* digest(token)}`
 	if (!row || (refresh ? row.refresh_expires : row.expires) <= (yield* nowIso))
 		return yield* invalidCredentials()
@@ -231,7 +231,7 @@ export const issueSession = Effect.fn('common.auth.issueSession')(function* (
 /** A session that replaces `account`'s, keeping its refresh expiry. */
 export const rotateSession = Effect.fn('common.auth.rotateSession')(function* (
 	headers: Headers.Headers,
-	account: Account,
+	account: AccountRow,
 ) {
 	const { row, token } = yield* newSession(headers, account.id, account.refresh_expires)
 	// Replacing the old row in one statement makes rotation atomic and rejects replays.
@@ -256,5 +256,7 @@ export const issueAuthSessions = Effect.fn('common.auth.issueAuthSessions')(func
 	} satisfies AuthSession
 })
 
+// `username` and `email` ignore case by their column. Saying so again in a query makes D1 skip
+// their index and read every account.
 export const findUser = (id: string) =>
-	first<UserRow>`SELECT * FROM users WHERE id = ${id} OR username = ${id} COLLATE NOCASE`
+	first<UserRow>`SELECT * FROM users WHERE id = ${id} OR username = ${id}`

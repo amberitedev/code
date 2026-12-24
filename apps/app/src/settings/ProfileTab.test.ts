@@ -21,8 +21,10 @@ const me = {
 	allowFriendRequests: null,
 } as const
 
+const account = { _tag: 'Known', user: me, preferences: {}, cores: [], shares: [] } as const
+
 const scene = Effect.map(HtmlScene.make(ProfileTabNoDeps, { userId: 'me' }), (scene) =>
-	scene.shared(I18n, englishIntl).loaded('users', [me]).expectMount(FocusInputOnClick({})),
+	scene.shared(I18n, englishIntl).loaded('account', account).expectMount(FocusInputOnClick({})),
 )
 
 it.effect('saves a valid username as it is typed', () =>

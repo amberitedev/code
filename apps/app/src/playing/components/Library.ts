@@ -18,12 +18,20 @@ import { AccessibleShare, AccessibleShares } from '@amberite/client-runtime/quer
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import type { Instance } from '@amberite/contracts/engine'
-import { FAVORITES_GROUP_ID, type InstanceGroups as Groups } from '@amberite/contracts/playing'
+import type { Onboarding } from '@amberite/contracts/host'
+import {
+	FAVORITES_GROUP_ID,
+	type InstanceGroups as Groups,
+	type MinecraftAccountRequired,
+} from '@amberite/contracts/playing'
+import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
@@ -34,6 +42,7 @@ import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
+import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -44,13 +53,13 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { SettingsTab } from '../../settings/message.ts'
 import { InstallShare, JoinShare } from '../../sharing/components/JoinShare.ts'
+import { shareFailedNotification } from '../../sharing/share-errors.ts'
 import {
 	type ActionFailed,
 	ChangeInstanceIcon,
 	CreateInstanceGroup,
 	CreateShortcut,
 	DeleteInstanceGroup,
-	DuplicateInstance,
 	GiveUpShare,
 	PlayInstance,
 	RemoveInstance,
@@ -63,6 +72,7 @@ import {
 	UseInstanceFolder,
 } from '../commands.ts'
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
+import { isPlaying } from '../instance.ts'
 import { KeptLibraryView, SaveLibraryView } from '../keptLibraryView.ts'
 import {
 	defaultLibraryView,
@@ -71,6 +81,7 @@ import {
 	holdingsOf,
 	installsAfter,
 	isNarrowed,
+	isSearching,
 	keepListed,
 	type LibraryDisplay,
 	libraryGroups,
@@ -79,6 +90,7 @@ import {
 	LibraryView,
 	moveCards,
 	noSelection,
+	reorderGroups,
 	setMembers,
 	ShareInstall,
 	tabEntries,
@@ -87,10 +99,22 @@ import {
 	UNGROUPED,
 	visibleEntries,
 } from '../library.ts'
+import {
+	HideFromHome,
+	jumpItems,
+	JumpServer,
+	RecentWorlds,
+	type RecentWithIcon,
+	RefreshJumpServers,
+} from '../jumpIn.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
+import { GameVersions } from '../versions.ts'
+import { CopyText } from '../../CopyText.ts'
 import { giveUpLabel, messages } from '../libraryText.ts'
+import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { GroupEditor, LibraryGroupEditor, selectGroupName } from './LibraryGroupEditor.ts'
+import { JumpIn } from './JumpIn.ts'
 import { LibraryGroups, newOptions } from './LibraryGroups.ts'
 import { GROUP_PICKS_MENU, LibrarySelectionBar } from './LibrarySelectionBar.ts'
 import { LibraryToolbar, newInstanceButton } from './LibraryToolbar.ts'
@@ -112,6 +136,14 @@ const PAGE_MENU = 'page'
 const finished = Command.match({
 	onSuccess: () => Message.FinishedAction(),
 	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
+})
+
+const played = Command.match({
+	onSuccess: () => Message.FinishedAction(),
+	onFailure: (error: ActionFailed | MinecraftAccountRequired) =>
+		error._tag === 'MinecraftAccountRequired'
+			? Message.NeededMinecraftAccount()
+			: Message.FailedPlay({ reason: error.reason }),
 })
 
 type Result<A> = AsyncResult.AsyncResult<A, unknown>
@@ -157,6 +189,27 @@ const isSettled = ({ instances, shares, cores, servers }: Loaded) =>
 	AsyncResult.isSuccess(instances) &&
 	[shares, cores, ...servers.map(({ result }) => result)].every(({ _tag }) => _tag !== 'Initial')
 
+/** Whether the welcome screen shows: nothing is here yet, and nothing ever was. */
+const welcomes = (queries: Loaded & { readonly onboarding: Result<Onboarding> }) =>
+	isSettled(queries) &&
+	AsyncResult.isSuccess(queries.onboarding) &&
+	!queries.onboarding.value.createdInstance &&
+	entriesOf(queries).length === 0
+
+const showsJumpIn = (settings: Result<typeof ClientSettings.success.Type>) =>
+	AsyncResult.isSuccess(settings) && settings.value.showJumpIn
+
+/** What Jump in offers: nothing while it is off or still loading. */
+const jumpItemsOf = (
+	queries: Loaded & {
+		readonly recent: Result<ReadonlyArray<RecentWithIcon>>
+		readonly settings: Result<typeof ClientSettings.success.Type>
+	},
+) =>
+	showsJumpIn(queries.settings) && AsyncResult.isSuccess(queries.recent)
+		? jumpItems(queries.recent.value, instancesOf(entriesOf(queries)))
+		: []
+
 /** The holdings, once nothing still loading could change where the library opens. */
 const knownHoldings = (queries: Loaded) => {
 	const holdings = holdingsOf(entriesOf(queries))
@@ -172,6 +225,22 @@ const ownGroups = (groups: Loaded['groups']) =>
 /** The instances of this computer that show, the only ones that can be in a group. */
 const instancesOf = (entries: ReadonlyArray<ListedInstance>) =>
 	entries.flatMap((entry) => (entry._tag === 'Local' ? [entry.instance] : []))
+
+/** The view once a new group is first, with the ungrouped instances still after the same groups. */
+const withNewGroup = (view: LibraryView) => {
+	const { ungroupedAt } = view.displays[view.tab]
+	return ungroupedAt === undefined ? view : changeDisplay(view, { ungroupedAt: ungroupedAt + 1 })
+}
+
+const deleteGroup = ({ groups }: Pick<Loaded, 'groups'>, id: string) => {
+	const index = ownGroups(groups).findIndex((group) => group.id === id)
+	return DeleteInstanceGroup.make({ id }).pipe(
+		Command.match({
+			onSuccess: () => Message.DeletedGroup({ index }),
+			onFailure: ({ reason }) => Message.FailedAction({ reason }),
+		}),
+	)
+}
 
 /** Moves instances between groups, and says when they are there. Without changes there is no move. */
 const place = (updates: ReadonlyArray<GroupMembership>, placed: () => Message) =>
@@ -199,6 +268,15 @@ const Model = Schema.Struct({
 	/** Where the entries were, to open Cloud or Installed when that changes. */
 	holdings: Schema.NullOr(LibraryHoldings),
 	selection: LibrarySelection,
+	/** Shift is held, followed only while a selection or a menu needs it. */
+	shift: Schema.Boolean,
+	/** The world each instance was started into from Jump in, by instance id, until the game ends. */
+	startedWorlds: Schema.Record(
+		Schema.String,
+		Schema.Struct({ key: Schema.String, seen: Schema.Boolean }),
+	),
+	/** How many of Jump in's cards fit beside each other. */
+	jumpColumns: Schema.Number,
 	/** The open right-click menu, and the one open inside it. */
 	menu: Schema.NullOr(Schema.String),
 	submenu: Schema.NullOr(Schema.String),
@@ -213,6 +291,9 @@ const Model = Schema.Struct({
 		Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean, run: Schema.Number }),
 	),
 	/** The instance whose icon is being drawn. */
+	duplicating: Schema.NullOr(
+		Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean, run: Schema.Number }),
+	),
 	iconEditor: Schema.NullOr(Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean })),
 	/** The group whose name is being typed over. */
 	renaming: Schema.NullOr(Schema.String),
@@ -223,6 +304,7 @@ const Model = Schema.Struct({
 
 const atRest = {
 	selection: noSelection,
+	shift: false,
 	menu: null,
 	submenu: null,
 	queue: [],
@@ -230,6 +312,7 @@ const atRest = {
 	minecraftRequired: false,
 	groupEditor: null,
 	settings: null,
+	duplicating: null,
 	iconEditor: null,
 	renaming: null,
 	deletingGroup: null,
@@ -271,11 +354,41 @@ export const LibraryNoDeps = Html.component({
 			args: ({ model }) => (model.iconEditor === null ? undefined : {}),
 		},
 		view: { query: KeptLibraryView, args: () => ({}) },
+		recent: {
+			query: RecentWorlds,
+			args: ({ queries }) => (showsJumpIn(queries.settings) ? {} : undefined),
+		},
+		gameVersions: {
+			query: GameVersions,
+			args: ({ queries }) => (heldOr(queries.recent, []).length === 0 ? undefined : {}),
+		},
+		jumpServers: {
+			queryMany: JumpServer,
+			args: ({ queries }) =>
+				heldOr(queries.recent, []).flatMap(({ instanceId, world }) =>
+					world.kind._tag === 'Server' ? [{ instanceId, address: world.kind.address }] : [],
+				),
+		},
 	},
 	// Going back shows the library at rest, not a dialog or a selection from before.
-	restore: (model) => ({ ...model, ...atRest }),
+	restore: (model) => ({
+		...model,
+		...atRest,
+		// Leaving stops watching an install, so one that ended meanwhile must not stay pending.
+		installs: model.installs.flatMap((install) =>
+			install.instanceId === null ? [] : [{ ...install, seen: true }],
+		),
+	}),
 }).make({
-	init: ($) => $.set({ view: null, holdings: null, installs: [], ...atRest }),
+	init: ($) =>
+		$.set({
+			view: null,
+			holdings: null,
+			installs: [],
+			startedWorlds: {},
+			jumpColumns: 1,
+			...atRest,
+		}),
 	update: {
 		ChangedHoldings: ($, { holdings }) => {
 			const view = viewOf($.model, $.queries)
@@ -309,8 +422,8 @@ export const LibraryNoDeps = Html.component({
 		},
 		ToggledGroup: ($, { id }) => {
 			const shown = viewOf($.model, $.queries)
-			// A search or a filter opens every group, and leaves the folded ones as they were.
-			if (isNarrowed(shown.search, tabFilters(shown.filters, shown.tab))) return $.model
+			// A search opens every group, and leaves the folded ones as they were.
+			if (isSearching(shown)) return $.model
 			const { collapsed } = shown.displays[shown.tab]
 			const view = changeDisplay(shown, {
 				collapsed: collapsed.includes(id)
@@ -319,14 +432,23 @@ export const LibraryNoDeps = Html.component({
 			})
 			return $.evolve({ view }).run(SaveLibraryView.make({ view }))
 		},
-		MovedGroup: ($, { from, to }) => {
+		MovedGroup: ($, { shown }) => {
+			const before = viewOf($.model, $.queries)
 			const ids = ownGroups($.queries.groups).map(({ id }) => id)
-			ids.splice(to, 0, ...ids.splice(from, 1))
-			return $.run(SetInstanceGroupOrder.make({ ids }).pipe(finished))
+			const { own, ungroupedAt } = reorderGroups(
+				ids,
+				before.displays[before.tab].ungroupedAt,
+				shown,
+			)
+			const view = changeDisplay(before, { ungroupedAt })
+			const placed = $.evolve({ view }).run(SaveLibraryView.make({ view }))
+			return own.every((id, index) => id === ids[index])
+				? placed
+				: placed.run(SetInstanceGroupOrder.make({ ids: own }).pipe(finished))
 		},
 		ToggledMenu: ($, { id, open }) =>
 			open
-				? $.evolve({ menu: id, submenu: null })
+				? $.evolve({ menu: id, submenu: null, shift: false })
 				: $.model.menu === id
 					? $.evolve({ menu: null, submenu: null })
 					: $.model,
@@ -348,50 +470,60 @@ export const LibraryNoDeps = Html.component({
 					.map(({ id }) => ({ groupId: group.id, id })),
 			)
 			return $.evolve({
+				shift: range,
 				selection: togglePick(keepListed($.model.selection, entries), cards, pick, range),
 			})
 		},
 		ClearedSelection: ($) => $.evolve({ selection: noSelection }),
-		ClickedPlay: ($, { instanceId }) =>
-			$.run(
-				PlayInstance.make({ instanceId, quickPlay: { _tag: 'None' } }).pipe(
-					Command.match({
-						onSuccess: () => Message.FinishedAction(),
-						onFailure: (error) =>
-							error._tag === 'MinecraftAccountRequired'
-								? Message.NeededMinecraftAccount()
-								: Message.FailedPlay({ reason: error.reason }),
-					}),
-				),
+		HeldShift: ($, { held }) => (held === $.model.shift ? $.model : $.evolve({ shift: held })),
+		ClickedPlay: ($, { instanceId }) => {
+			const { [instanceId]: _, ...startedWorlds } = $.model.startedWorlds
+			return $.evolve({ startedWorlds }).run(
+				PlayInstance.make({ instanceId, quickPlay: { _tag: 'None' } }).pipe(played),
+			)
+		},
+		ClickedPlayWorld: ($, { recent: { instanceId, world } }) =>
+			$.evolve({
+				startedWorlds: { ...$.model.startedWorlds, [instanceId]: { key: world.key, seen: false } },
+			}).run(
+				PlayInstance.make({
+					instanceId,
+					quickPlay:
+						world.kind._tag === 'Singleplayer'
+							? { _tag: 'World', world: world.kind.path }
+							: { _tag: 'Server', address: world.kind.address },
+				}).pipe(played),
 			),
+		HidFromHome: ($, { recent }) => $.run(HideFromHome.make({ recent }).pipe(finished)),
+		OpenedWorldFolder: ($, { instanceId, world }) =>
+			$.run(UseInstanceFolder.make({ instanceId, use: 'open', world }).pipe(finished)),
+		CopiedAddress: ($, { address }) => $.run(CopyText.make({ text: address }).pipe(Command.asNoop)),
+		RefreshedJumpServers: ($) => $.run(RefreshJumpServers.make({}).pipe(Command.asNoop)),
+		MeasuredJumpIn: ($, { columns }) => $.evolve({ jumpColumns: columns }),
+		ResizedJumpIn: ($, { count }) => {
+			const before = viewOf($.model, $.queries)
+			// Showing them all keeps doing so when there are more.
+			const jumpCount = count >= jumpItemsOf($.queries).length ? undefined : count
+			if (jumpCount === before.jumpCount) return $.model
+			const view = { ...before, jumpCount }
+			return $.evolve({ view }).run(SaveLibraryView.make({ view }))
+		},
 		ClickedStop: ($, { instanceId }) => $.run(StopInstance.make({ instanceId }).pipe(finished)),
-		ClickedOpenFolder: ($, { instanceId }) =>
-			$.run(UseInstanceFolder.make({ instanceId, use: 'open' }).pipe(finished)),
-		ClickedDuplicate: ($, { instance: { id, name } }) =>
-			$.run(
-				DuplicateInstance.make({ instanceId: id, name }).pipe(
-					Command.match({
-						onSuccess: () => Message.Duplicated({ name }),
-						onFailure: ({ reason }) => Message.FailedAction({ reason }),
-					}),
-				),
-			),
-		Duplicated: ($, { name }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.duplicated, { name }),
-						type: 'info',
-					},
-				}),
-			),
+		UsedFolder: ($, { instanceId, use }) =>
+			$.run(UseInstanceFolder.make({ instanceId, use }).pipe(finished)),
+		ClickedDuplicate: ($, { instanceId }) =>
+			$.evolve({
+				duplicating: { instanceId, open: true, run: ($.model.duplicating?.run ?? 0) + 1 },
+				settings: $.model.settings && { ...$.model.settings, open: false },
+			}),
+		ClosedDuplicate: ($) =>
+			$.evolve({ duplicating: $.model.duplicating && { ...$.model.duplicating, open: false } }),
 		ClickedCreateShortcut: ($, { instance }) =>
 			$.run(
 				CreateShortcut.make({ instanceId: instance.id, instanceName: instance.name }).pipe(
 					Command.match({
 						onSuccess: (path) => Message.CreatedShortcut({ path }),
-						onFailure: ({ reason }) => Message.FailedAction({ reason }),
+						onFailure: ({ reason }) => Message.FailedShortcut({ reason }),
 					}),
 				),
 			),
@@ -407,6 +539,11 @@ export const LibraryNoDeps = Html.component({
 							},
 						}),
 					),
+		FailedShortcut: ($, { reason }) =>
+			$.send(
+				Notifications,
+				failure($.reads.intl, reason, $.reads.intl.formatMessage(messages.shortcutFailed)),
+			),
 		ClickedHide: ($, { instanceId }) =>
 			$.run(SetInstanceHidden.make({ instanceId, hidden: true }).pipe(finished)),
 		ClickedIcon: ($, { instanceId, change }) =>
@@ -442,9 +579,9 @@ export const LibraryNoDeps = Html.component({
 		ClickedRepair: ($, { instanceId }) => $.run(RepairInstance.make({ instanceId }).pipe(finished)),
 		SetGroups: ($, { instanceId, groupIds }) =>
 			$.run(SetGroupMemberships.make({ updates: [{ instanceId, groupIds }] }).pipe(finished)),
-		MovedCards: ($, { cards, to }) => {
+		MovedCards: ($, { cards, to, copy }) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
-			return $.run(...place(moveCards(memberships, cards, to), Message.PlacedCards))
+			return $.run(...place(moveCards(memberships, cards, to, copy), Message.PlacedCards))
 		},
 		AddedToGroup: ($, { instanceIds, to }) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
@@ -541,7 +678,7 @@ export const LibraryNoDeps = Html.component({
 			if (editor?.groupId !== null) return done
 			// A new group shows once the library groups by them, which only Installed does.
 			const view = changeDisplay(
-				{ ...viewOf($.model, $.queries), tab: 'installed' },
+				withNewGroup({ ...viewOf($.model, $.queries), tab: 'installed' }),
 				{ groupBy: 'group' },
 			)
 			return done.evolve({ view }).run(SaveLibraryView.make({ view }))
@@ -568,7 +705,12 @@ export const LibraryNoDeps = Html.component({
 				),
 			)
 		},
-		GroupedPicks: ($, { id }) => $.evolve({ selection: noSelection, renaming: id }),
+		GroupedPicks: ($, { id }) => {
+			const view = withNewGroup(viewOf($.model, $.queries))
+			return $.evolve({ view, selection: noSelection, renaming: id }).run(
+				SaveLibraryView.make({ view }),
+			)
+		},
 		ClickedUngroupPicks: ($) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
 			const { picks } = $.model.selection
@@ -583,23 +725,37 @@ export const LibraryNoDeps = Html.component({
 		// The header starts the renaming itself, and only its end takes the group back out.
 		ChangedRenaming: ($, { renaming }) => (renaming ? $.model : $.evolve({ renaming: null })),
 		RenamedGroup: ($, { id, name }) => $.run(RenameInstanceGroup.make({ id, name }).pipe(finished)),
+		RefusedGroupName: ($, { name }) => {
+			const { intl } = $.reads
+			return $.send(
+				Notifications,
+				failure(
+					intl,
+					intl.formatMessage(name === '' ? messages.groupNameEmpty : messages.groupNameReserved),
+					intl.formatMessage(messages.renameGroupFailed),
+				),
+			)
+		},
 		ClickedDeleteGroup: ($, { id, ask }) =>
-			ask
-				? $.evolve({ deletingGroup: id })
-				: $.run(DeleteInstanceGroup.make({ id }).pipe(finished)),
+			ask ? $.evolve({ deletingGroup: id }) : $.run(deleteGroup($.queries, id)),
 		CancelledDeleteGroup: ($) => $.evolve({ deletingGroup: null }),
 		ConfirmedDeleteGroup: ($) =>
 			$.model.deletingGroup === null
 				? $.model
-				: $.evolve({ deletingGroup: null }).run(
-						DeleteInstanceGroup.make({ id: $.model.deletingGroup }).pipe(finished),
-					),
+				: $.evolve({ deletingGroup: null }).run(deleteGroup($.queries, $.model.deletingGroup)),
+		DeletedGroup: ($, { index }) => {
+			const before = viewOf($.model, $.queries)
+			const { ungroupedAt } = before.displays[before.tab]
+			if (ungroupedAt === undefined || index >= ungroupedAt) return $.model
+			const view = changeDisplay(before, { ungroupedAt: ungroupedAt - 1 })
+			return $.evolve({ view }).run(SaveLibraryView.make({ view }))
+		},
 		ClickedInstall: ($, { shares }) => {
 			const pending = pendingIds($.model)
 			const queue = shares.filter(({ id }) => !pending.has(id))
 			return $.evolve({ queue, queued: queue.length })
 		},
-		AcceptedInstall: ($, { preview }) => {
+		AcceptedInstall: ($, { preview, sandbox }) => {
 			const [share, ...queue] = $.model.queue
 			if (share === undefined) return $.model
 			const shareId = share.id
@@ -607,10 +763,10 @@ export const LibraryNoDeps = Html.component({
 				queue,
 				installs: [...$.model.installs, { shareId, instanceId: null, seen: false }],
 			}).run(
-				InstallShare.make({ source: { _tag: 'Joined', share }, preview }).pipe(
+				InstallShare.make({ source: { _tag: 'Joined', share }, preview, sandbox }).pipe(
 					Command.match({
 						onSuccess: (instanceId) => Message.StartedInstall({ shareId, instanceId }),
-						onFailure: ({ reason }) => Message.FailedInstall({ shareId, reason }),
+						onFailure: (failed) => Message.FailedInstall({ shareId, failed }),
 					}),
 				),
 			)
@@ -626,12 +782,23 @@ export const LibraryNoDeps = Html.component({
 					heldOr($.queries.runs, []),
 				),
 			}),
-		FailedInstall: ($, { shareId, reason }) =>
+		FailedInstall: ($, { shareId, failed }) =>
 			$.evolve({
 				installs: $.model.installs.filter((install) => install.shareId !== shareId),
-			}).send(Notifications, failure($.reads.intl, reason)),
+			}).send(Notifications, shareFailedNotification($.reads.intl, failed)),
 		ChangedRuns: ($) =>
 			$.evolve({ installs: installsAfter($.model.installs, heldOr($.queries.runs, [])) }),
+		ChangedProcesses: ($) => {
+			const processes = heldOr($.queries.processes, [])
+			return $.evolve({
+				startedWorlds: Object.fromEntries(
+					Object.entries($.model.startedWorlds).flatMap(([id, started]) => {
+						const running = isPlaying(processes, id)
+						return !running && started.seen ? [] : [[id, { ...started, seen: running }] as const]
+					}),
+				),
+			})
+		},
 		ClickedGiveUp: ($, { shares }) => $.evolve({ givingUp: shares }),
 		CancelledGiveUp: ($) => $.evolve({ givingUp: [] }),
 		ConfirmedGiveUp: ($) =>
@@ -652,6 +819,8 @@ export const LibraryNoDeps = Html.component({
 	},
 	subscriptions: ({ model, queries }) => {
 		const holdings = knownHoldings(queries)
+		const selecting = model.selection.picks.length > 0
+		const followsShift = selecting || model.menu !== null
 		return [
 			holdings !== null &&
 				Subscription.make('holdings', holdings, () =>
@@ -663,10 +832,31 @@ export const LibraryNoDeps = Html.component({
 					heldOr(queries.runs, []).map((run) => `${run.instanceId}:${run.status._tag}`),
 					() => Stream.make(Message.ChangedRuns()),
 				),
-			model.selection.picks.length > 0 &&
-				HtmlSubscription.onDocument('keydown', ({ key, defaultPrevented, modal }) =>
-					key === 'Escape' && !defaultPrevented && !modal ? Message.ClearedSelection() : undefined,
+			Object.keys(model.startedWorlds).length > 0 &&
+				Subscription.make(
+					'processes',
+					heldOr(queries.processes, []).map(({ instanceId }) => instanceId),
+					() => Stream.make(Message.ChangedProcesses()),
 				),
+			(welcomes(queries) || followsShift) &&
+				HtmlSubscription.onDocument(
+					'keydown',
+					({ key, defaultPrevented, modal, repeat, editable, ctrl, alt, meta }) => {
+						if (followsShift && key === 'Shift') return Message.HeldShift({ held: true })
+						if (defaultPrevented || modal) return undefined
+						if (selecting && key === 'Escape') return Message.ClearedSelection()
+						return welcomes(queries) &&
+							key.toLowerCase() === 'n' &&
+							!(repeat || editable || ctrl || alt || meta)
+							? Message.ClickedNewInstance()
+							: undefined
+					},
+				),
+			followsShift &&
+				HtmlSubscription.onDocument('keyup', ({ key }) =>
+					key === 'Shift' ? Message.HeldShift({ held: false }) : undefined,
+				),
+			followsShift && HtmlSubscription.onWindow('blur', () => Message.HeldShift({ held: false })),
 		]
 	},
 	view: (h, model) => {
@@ -682,13 +872,7 @@ export const LibraryNoDeps = Html.component({
 		const userGroups = heldOr(queries.groups, noGroups)
 		const own = ownGroups(queries.groups)
 		const { onboarding } = queries
-		if (
-			settled &&
-			all.length === 0 &&
-			AsyncResult.isSuccess(onboarding) &&
-			!onboarding.value.createdInstance
-		)
-			return welcome(h, intl)
+		if (welcomes(queries)) return welcome(h, intl)
 		// The onboarding says whether an empty library is the welcome screen.
 		const empty = settled && entries.length === 0 && !AsyncResult.isInitial(onboarding)
 		const loaded = AsyncResult.isSuccess(queries.instances) && !AsyncResult.isInitial(queries.view)
@@ -707,6 +891,7 @@ export const LibraryNoDeps = Html.component({
 			starting: heldOr(queries.launching, []),
 			pending,
 			selection,
+			shift: model.shift,
 			menu: model.menu,
 			submenu: model.submenu,
 			groups: own,
@@ -714,10 +899,12 @@ export const LibraryNoDeps = Html.component({
 			memberships: userGroups.memberships,
 			people: heldOr(queries.friends, null)?.friends ?? [],
 		}
+		const jumps = jumpItemsOf(queries)
 		const reviewed = model.queue[0]
 		const groups = libraryGroups(all, view, userGroups)
 		const instanceOf = (id: string | undefined) => instances.find((instance) => instance.id === id)
 		const configured = instanceOf(model.settings?.instanceId)
+		const duplicated = instanceOf(model.duplicating?.instanceId)
 		const drawn = instanceOf(model.iconEditor?.instanceId)
 		return h.div.children(
 			ActionMenu(h, {
@@ -731,6 +918,28 @@ export const LibraryNoDeps = Html.component({
 					context(h.div.attr('tabindex', '-1'))
 						.class('flex min-h-[500px] flex-col gap-3 p-6 pb-22 outline-none')
 						.children(
+							jumps.length > 0 &&
+								h.section.class('mb-3').children(
+									JumpIn(
+										h,
+										{
+											...state,
+											gameVersions: heldOr(queries.gameVersions, []).map(({ version }) => version),
+											serverOf: (instanceId, address) =>
+												heldOr(
+													queries.jumpServers.find(
+														({ args }) =>
+															args.instanceId === instanceId && args.address === address,
+													)?.result ?? AsyncResult.initial(),
+													undefined,
+												),
+											startedWorlds: model.startedWorlds,
+											columns: model.jumpColumns,
+											kept: view.jumpCount,
+										},
+										jumps,
+									),
+								),
 							h.h2.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.library)),
 							loaded &&
 								h.div.class('flex flex-col gap-4').children(
@@ -751,7 +960,7 @@ export const LibraryNoDeps = Html.component({
 													.children(t(messages.noSearchResults))
 											: LibraryGroups(h, state, groups, {
 													byGroup: groupBy === 'group',
-													narrowed,
+													searching: isSearching(view),
 													headers: groupBy !== 'none',
 													collapsed,
 													renaming: model.renaming,
@@ -783,16 +992,15 @@ export const LibraryNoDeps = Html.component({
 				}),
 			reviewed !== undefined &&
 				JoinShare(h, {
-					key: `install:${reviewed.id}`,
+					key: 'install',
 					props: {
 						source: { _tag: 'Joined', share: reviewed },
 						review: { current: model.queued - model.queue.length + 1, total: model.queued },
 					},
 					onEmit: {
-						Accepted: ({ preview }) => Message.AcceptedInstall({ preview }),
+						Accepted: (accepted) => Message.AcceptedInstall(accepted),
 						Skipped: () => Message.SkippedInstall(),
 						Closed: () => Message.ClosedInstall(),
-						Joined: () => undefined,
 					},
 				}),
 			MinecraftRequiredModal(h, {
@@ -813,10 +1021,16 @@ export const LibraryNoDeps = Html.component({
 					props: { open: model.settings?.open === true, instance: configured },
 					onEmit: {
 						Closed: () => Message.ClosedSettings(),
-						Duplicate: () => Message.ClickedDuplicate({ instance: configured }),
+						Duplicate: () => Message.ClickedDuplicate({ instanceId: configured.id }),
 						Delete: () => Message.ClickedDelete({ instances: [configured] }),
 						OpenAppSettings: ({ tab }) => Message.OpenedAppSettings({ tab }),
 					},
+				}),
+			duplicated !== undefined &&
+				DuplicateInstanceModal(h, {
+					key: `duplicate:${model.duplicating?.run}`,
+					props: { open: model.duplicating?.open === true, instance: duplicated },
+					onEmit: { Closed: () => Message.ClosedDuplicate() },
 				}),
 			drawn !== undefined &&
 				IconEditorModal(h, {
@@ -847,22 +1061,7 @@ export const LibraryNoDeps = Html.component({
 					AfterHide: () => undefined,
 				},
 			}),
-			ConfirmModal(h, {
-				key: 'give-up-share',
-				props: {
-					open: model.givingUp.length > 0,
-					title: t(giveUpLabel(model.givingUp), { count: model.givingUp.length }),
-					description: giveUpDescription(intl, model.givingUp),
-					proceedIcon: model.givingUp.some(({ owned }) => owned) ? UnlinkIcon : LogOutIcon,
-					proceedLabel: t(giveUpLabel(model.givingUp), { count: model.givingUp.length }),
-					danger: true,
-				},
-				onEmit: {
-					Proceed: () => Message.ConfirmedGiveUp(),
-					Hide: () => Message.CancelledGiveUp(),
-					AfterHide: () => undefined,
-				},
-			}),
+			giveUpModal(h, intl, model.givingUp),
 			ConfirmModal(h, {
 				key: 'delete-group',
 				props: {
@@ -894,6 +1093,7 @@ const hasDialog = (model: typeof Model.Type) =>
 	model.groupEditor?.open === true ||
 	model.settings?.open === true ||
 	model.iconEditor?.open === true ||
+	model.duplicating?.open === true ||
 	model.minecraftRequired
 
 const failure = (
@@ -940,6 +1140,42 @@ const giveUpDescription = (intl: VIntl, shares: ReadonlyArray<AccessibleShare>) 
 	return [...about(true), ...about(false)].join(' ')
 }
 
+/** Asks before leaving shares, or before the owner stops sharing them. */
+const giveUpModal = (h: Html.H<Message>, intl: VIntl, shares: ReadonlyArray<AccessibleShare>) => {
+	const t = intl.formatMessage
+	const values = { count: shares.length }
+	const stops = shares.some(({ owned }) => owned)
+	return NewModal(h, {
+		key: 'give-up-share',
+		props: {
+			open: shares.length > 0,
+			header: t(giveUpLabel(shares), values),
+			fade: 'warning',
+			maxWidth: '500px',
+			hasActions: true,
+		},
+		onEmit: { Hide: () => Message.CancelledGiveUp(), AfterHide: () => undefined },
+		slots: {
+			body: Admonition(h, {
+				type: 'warning',
+				header: t(stops ? messages.stoppingSharing : messages.leavingShare, values),
+				body: giveUpDescription(intl, shares),
+			}).class('shadow-none'),
+			actions: h.div.class('flex justify-end gap-2').children(
+				Button(h, { type: 'outlined' })
+					.on('click', Message.CancelledGiveUp())
+					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
+				Button(h, { type: 'colored', color: 'orange' })
+					.on('click', Message.ConfirmedGiveUp())
+					.children(
+						(stops ? UnlinkIcon : LogOutIcon)(h).attr('aria-hidden', 'true'),
+						t(giveUpLabel(shares), values),
+					),
+			),
+		},
+	})
+}
+
 /** A tab with nothing on it, whatever the search and the filters say. */
 const emptyTab = (h: Html.H<Message>, intl: VIntl, tab: LibraryView['tab']) =>
 	tab === 'cloud'
@@ -957,47 +1193,54 @@ const emptyTab = (h: Html.H<Message>, intl: VIntl, tab: LibraryView['tab']) =>
 
 /** Before the first instance: make one, or bring them over from another launcher. */
 const welcome = (h: Html.H<Message>, intl: VIntl) =>
-	h.div
-		.class('flex min-h-full flex-col px-6 pt-16 pb-6')
-		.children(
-			h.div
-				.class('relative flex grow items-center justify-center')
-				.children(
-					h.div
-						.class('relative isolate flex flex-col items-center gap-6')
-						.children(
-							h.div
-								.class(
-									'welcome-dots pointer-events-none absolute -top-52 left-1/2 -z-10 h-[29.875rem] w-[min(25.9375rem,80vw)] -translate-x-1/2 rounded-2xl',
-								)
-								.attr('aria-hidden', 'true'),
-							h.div
-								.class('flex flex-col items-center gap-2')
-								.children(
-									h.h1
-										.class('m-0 text-2xl leading-8 font-semibold text-contrast')
-										.children(intl.formatMessage(messages.welcomeTitle)),
-									h.p
-										.class('m-0 text-center text-base leading-6 text-primary')
-										.children(intl.formatMessage(messages.welcomeDescription)),
-								),
-							Button(h, { type: 'colored', color: 'brand', size: 'lg' })
-								.on('click', Message.ClickedNewInstance())
-								.children(PlusIcon(h), intl.formatMessage(messages.createInstance)),
-						),
+	h.div.class('flex min-h-full flex-col px-6 pt-16 pb-6').children(
+		h.div.class('relative flex grow items-center justify-center').children(
+			h.div.class('relative isolate flex flex-col items-center gap-6').children(
+				h.div
+					.class(
+						'welcome-dots pointer-events-none absolute -top-52 left-1/2 -z-10 h-[29.875rem] w-[min(25.9375rem,80vw)] -translate-x-1/2 rounded-2xl',
+					)
+					.attr('aria-hidden', 'true'),
+				h.div
+					.class('flex flex-col items-center gap-2')
+					.children(
+						h.h1
+							.class('m-0 text-2xl leading-8 font-semibold text-contrast')
+							.children(intl.formatMessage(messages.welcomeTitle)),
+						h.p
+							.class('m-0 text-center text-base leading-6 text-primary')
+							.children(intl.formatMessage(messages.welcomeDescription)),
+					),
+				h.div.class('flex w-72 flex-col items-center gap-4').children(
+					Button(h, { type: 'colored', color: 'brand', size: 'lg' })
+						.on('click', Message.ClickedNewInstance())
+						.children(PlusIcon(h), intl.formatMessage(messages.createInstance)),
+					h.span.class('flex items-center gap-1 text-sm leading-5 text-secondary').children(
+						IntlFormatted(h, {
+							intl,
+							messageId: messages.quickCreateHint,
+							tags: {
+								shortcut: (children) =>
+									h.kbd
+										.class(
+											'inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-solid border-surface-5 bg-surface-4 px-1 text-xs font-normal leading-4 text-primary',
+										)
+										.children(children),
+							},
+						}),
+					),
 				),
-			h.div
-				.class(
-					'flex h-max flex-col items-center justify-end gap-4 text-sm leading-5 text-secondary',
-				)
-				.children(
-					h.span.class('whitespace-nowrap').children(intl.formatMessage(messages.importPrompt)),
-					Button(h, { size: 'lg' })
-						.on('click', Message.ClickedImport())
-						.class('!font-medium')
-						.children(ImportIcon(h), intl.formatMessage(messages.importFromLauncher)),
-				),
-		)
+			),
+		),
+		h.div
+			.class('flex h-max flex-col items-center justify-end gap-4 text-sm leading-5 text-secondary')
+			.children(
+				h.span.class('whitespace-nowrap').children(intl.formatMessage(messages.importPrompt)),
+				Button(h, { size: 'lg' })
+					.on('click', Message.ClickedImport())
+					.children(ImportIcon(h), intl.formatMessage(messages.importFromLauncher)),
+			),
+	)
 
 export const Library = LibraryNoDeps.pipe(
 	Component.provide(
@@ -1021,7 +1264,6 @@ export const Library = LibraryNoDeps.pipe(
 			PlayInstance.layer,
 			StopInstance.layer,
 			UseInstanceFolder.layer,
-			DuplicateInstance.layer,
 			CreateShortcut.layer,
 			SetInstanceHidden.layer,
 			SetGroupMemberships.layer,
@@ -1034,6 +1276,12 @@ export const Library = LibraryNoDeps.pipe(
 			RenameInstanceGroup.layer,
 			DeleteInstanceGroup.layer,
 			RemoveInstance.layer,
+			RecentWorlds.layer,
+			GameVersions.layer,
+			JumpServer.layer,
+			HideFromHome.layer,
+			RefreshJumpServers.layer,
+			CopyText.layer,
 		),
 	),
 )

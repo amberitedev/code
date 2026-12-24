@@ -66,6 +66,31 @@ export const messages = defineMessages({
 		defaultMessage: 'Enter group name',
 	},
 	editGroupName: { id: 'app.library.group.edit-name', defaultMessage: 'Edit group name' },
+	renameGroupFailed: {
+		id: 'app.library.group.rename-failed',
+		defaultMessage: 'Unable to rename group',
+	},
+	groupNameEmpty: {
+		id: 'app.library.group.name-empty',
+		defaultMessage: 'Group names cannot be empty.',
+	},
+	groupNameReserved: {
+		id: 'app.library.group.name-reserved',
+		defaultMessage: '"None" is reserved and cannot be used as a group name.',
+	},
+	alreadyInGroup: {
+		id: 'app.library.drag.already-in-group',
+		defaultMessage: 'Already in this group',
+	},
+	duplicateIntoGroup: {
+		id: 'app.library.drag.duplicate-into-group',
+		defaultMessage:
+			'{count, plural, one {Duplicate into group} other {Duplicate # instances to group}}',
+	},
+	duplicateToGroup: {
+		id: 'app.library.drag.duplicate-to-group',
+		defaultMessage: 'Duplicate to group',
+	},
 	addToGroup: {
 		id: 'app.library.group.context-menu.add-to-group',
 		defaultMessage: 'Add to group',
@@ -99,6 +124,10 @@ export const messages = defineMessages({
 	},
 	sharedByYou: { id: 'app.library.instance.shared-by-you', defaultMessage: 'Shared by you' },
 	sharedBy: { id: 'app.library.instance.shared-by', defaultMessage: 'Shared by {name}' },
+	sharedByOwner: {
+		id: 'app.library.instance.shared-by-owner',
+		defaultMessage: 'Shared by <owner>{name}</owner>',
+	},
 	openWithName: { id: 'app.library.instance.open-with-name', defaultMessage: 'Open {name}' },
 	select: { id: 'app.library.instance.select', defaultMessage: 'Select instance' },
 	deselect: { id: 'app.library.instance.deselect', defaultMessage: 'Deselect instance' },
@@ -110,6 +139,7 @@ export const messages = defineMessages({
 		id: 'app.library.instance.deselect-with-name',
 		defaultMessage: 'Deselect {name}',
 	},
+	loading: { id: 'app.library.instance.loading', defaultMessage: 'Instance is loading...' },
 	installing: { id: 'app.library.instance.installing', defaultMessage: 'Installing...' },
 	pendingInstall: {
 		id: 'app.library.instance.pending-install',
@@ -124,12 +154,17 @@ export const messages = defineMessages({
 		id: 'app.library.instance.action.remove-from-favorites',
 		defaultMessage: 'Remove from favorites',
 	},
-	duplicate: { id: 'app.library.instance.action.duplicate', defaultMessage: 'Duplicate instance' },
-	duplicated: { id: 'app.instance.duplicated', defaultMessage: 'Copying {name}' },
+	duplicate: { id: 'app.library.instance.action.duplicate', defaultMessage: 'Duplicate' },
+	copyPath: { id: 'app.library.instance.action.copy-path', defaultMessage: 'Copy path' },
+	deleteAction: { id: 'app.library.instance.action.delete', defaultMessage: 'Delete' },
 	createShortcut: { id: 'app.instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
 	shortcutCreated: {
 		id: 'app.instance.action.shortcut-created',
 		defaultMessage: 'Shortcut created',
+	},
+	shortcutFailed: {
+		id: 'app.instance.shortcut.creation-error',
+		defaultMessage: 'Error creating shortcut',
 	},
 	repair: { id: 'app.library.instance.repair', defaultMessage: 'Repair' },
 	editIcon: { id: 'instance.settings.tabs.general.edit-icon', defaultMessage: 'Edit icon' },
@@ -185,6 +220,12 @@ export const messages = defineMessages({
 		id: 'app.library.share.leave',
 		defaultMessage: '{count, plural, one {Leave shared instance} other {Leave # shared instances}}',
 	},
+	leavingShare: {
+		id: 'app.library.share.leave.heading',
+		defaultMessage:
+			'{count, plural, one {Leaving shared instance} other {Leaving # shared instances}}',
+	},
+	stoppingSharing: { id: 'app.library.share.stop.heading', defaultMessage: 'Stopping sharing' },
 	leaveShareDescription: {
 		id: 'app.library.share.leave.description',
 		defaultMessage:
@@ -209,6 +250,10 @@ export const messages = defineMessages({
 	createInstance: {
 		id: 'app.welcome-screen.create-instance',
 		defaultMessage: 'Create an instance',
+	},
+	quickCreateHint: {
+		id: 'app.welcome-screen.quick-create-hint',
+		defaultMessage: 'Press <shortcut>N</shortcut> to quick create an instance',
 	},
 	importPrompt: {
 		id: 'app.welcome-screen.import-prompt',

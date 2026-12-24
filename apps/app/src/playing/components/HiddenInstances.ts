@@ -1,6 +1,7 @@
 import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
@@ -42,6 +43,7 @@ const messages = defineMessages({
 
 const Message = UiSchema.TaggedEnum({
 	ClickedOpen: { instanceId: Schema.String },
+	ToggledMenu: { instanceId: Schema.NullOr(Schema.String) },
 	ClickedShow: { instanceId: Schema.String },
 	Shown: {},
 	FailedShow: { reason: Schema.String },
@@ -52,7 +54,8 @@ const HiddenInstancesSettingsEvents = UiSchema.TaggedEnum({ Opened: {} })
 /** Settings' list of the instances hidden from the library, the way to bring one back. */
 export const HiddenInstancesSettingsNoDeps = Html.component({
 	name: 'HiddenInstancesSettings',
-	model: Schema.Null,
+	/** The instance whose menu is open. */
+	model: Schema.NullOr(Schema.String),
 	message: Message,
 	events: HiddenInstancesSettingsEvents,
 	reads: { intl: I18n },
@@ -71,8 +74,9 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 					search: {},
 				}).pipe(Command.asNoop),
 			),
+		ToggledMenu: ($, { instanceId }) => $.set(instanceId),
 		ClickedShow: ($, { instanceId }) =>
-			$.run(
+			$.set(null).run(
 				SetInstanceHidden.make({ instanceId, hidden: false }).pipe(
 					Command.match({
 						onSuccess: () => Message.Shown(),
@@ -93,14 +97,14 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 				}),
 			),
 	},
-	view: (h) => {
+	view: (h, menu) => {
 		const intl = h.reads.intl
 		const { instances, hidden } = h.queries
 		const hiddenIds = new Set(AsyncResult.isSuccess(hidden) ? hidden.value : [])
 		const rows = AsyncResult.isSuccess(instances)
 			? instances.value.filter(({ id }) => hiddenIds.has(id))
 			: []
-		return h.section.class('mt-8 border-0 border-t border-solid border-divider pt-6').children(
+		return h.section.class('mt-8 border-0 border-t border-solid border-surface-5 pt-6').children(
 			h.h2
 				.class('m-0 text-xl font-semibold text-contrast')
 				.children(intl.formatMessage(messages.title)),
@@ -114,7 +118,7 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 							h.div
 								.key(instance.id)
 								.class(
-									'relative flex items-center gap-3 rounded-xl bg-surface-3 p-3 transition-[filter] hover:brightness-110',
+									'relative flex items-center gap-3 rounded-[20px] bg-surface-3 p-3 transition-[filter] hover:brightness-110',
 								)
 								.children(
 									h.button
@@ -123,10 +127,11 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 											'aria-label': intl.formatMessage(messages.open, { name: instance.name }),
 										})
 										.class(
-											'absolute inset-0 cursor-pointer rounded-xl border-none bg-transparent -outline-offset-2',
+											'absolute inset-0 cursor-pointer rounded-[20px] border-none bg-transparent -outline-offset-2',
 										)
 										.on('click', Message.ClickedOpen({ instanceId: instance.id })),
 									InstanceIcon(h, {
+										key: instance.id,
 										props: {
 											instanceId: instance.id,
 											name: instance.name,
@@ -144,33 +149,29 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 												.children(`${formatLoaderLabel(instance.loader)} ${instance.gameVersion}`),
 										),
 									h.div.class('relative z-[1] shrink-0').children(
-										FloatingMenu(h, {
+										ActionMenu(h, {
 											key: `more:${instance.id}`,
-											props: {
-												label: intl.formatMessage(messages.moreOptions),
-												align: 'end',
-												closeOnClick: true,
-												class:
-													'flex size-8 cursor-pointer items-center justify-center rounded-full border-none bg-transparent text-primary hover:bg-surface-5 hover:text-contrast',
-											},
-											slots: {
-												default: MoreVerticalIcon(h).class('size-5'),
-												popper: h.div
-													.attr('role', 'menu')
-													.class('flex min-w-44 flex-col p-1')
-													.children(
-														h.button
-															.attrs({ type: 'button', role: 'menuitem' })
-															.class(
-																'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-primary hover:bg-surface-5 hover:text-contrast',
-															)
-															.on('click', Message.ClickedShow({ instanceId: instance.id }))
-															.children(
-																EyeIcon(h).class('size-5'),
-																intl.formatMessage(messages.showInLibrary),
-															),
-													),
-											},
+											label: intl.formatMessage(messages.moreOptions),
+											open: menu === instance.id,
+											onOpenChange: (open) =>
+												Message.ToggledMenu({ instanceId: open ? instance.id : null }),
+											options: [
+												{
+													id: 'show',
+													label: intl.formatMessage(messages.showInLibrary),
+													icon: EyeIcon,
+													onPick: Message.ClickedShow({ instanceId: instance.id }),
+												},
+											],
+											view: (triggers) =>
+												triggers
+													.button(
+														IconButton(h, {
+															label: intl.formatMessage(messages.moreOptions),
+															type: 'quiet',
+														}),
+													)
+													.children(MoreVerticalIcon(h).class('size-5')),
 										}),
 									),
 								),

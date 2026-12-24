@@ -13,7 +13,10 @@ import type { ContentSection, layOut } from '../content-view.ts'
 import type { ContentEntry } from '../content.ts'
 import { ContentMessage } from '../message.ts'
 import { messages, sectionLabels } from '../messages.ts'
-import { CONTENT_COLUMNS, ContentRow, WIDE_ONLY } from './ContentRow.ts'
+import { isOn } from '../sides.ts'
+import { CONTENT_LAYOUT, ContentRow, SIDES_LAYOUT } from './ContentRow.ts'
+import { ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
+import { EnabledForHeader } from './EnabledFor.ts'
 import type { SwitchTarget } from './SwitchVersionModal.ts'
 
 /** Where a row's names link, and what it can switch from. */
@@ -50,6 +53,7 @@ export const ContentTable = (
 	},
 ) => {
 	const t = intl.formatMessage
+	const layout = list.sides ? SIDES_LAYOUT : CONTENT_LAYOUT
 	const grouped = list.sections.length > 0
 	const custom = list.groupBy === 'custom'
 	const sections: ReadonlyArray<ContentSection> = grouped
@@ -59,7 +63,6 @@ export const ContentTable = (
 	const paths = readOnly ? [] : list.shown.map(({ row }) => row.path)
 	const allSelected = paths.length > 0 && paths.every((path) => selected.includes(path))
 	const someSelected = !allSelected && paths.some((path) => selected.includes(path))
-	const dragged = list.shown.filter(({ row }) => selected.includes(row.path))
 	const columnHeader = (label: string) =>
 		h.span.attr('role', 'columnheader').class('font-semibold text-secondary').children(label)
 
@@ -78,9 +81,15 @@ export const ContentTable = (
 			onSelect: (range) => ContentMessage.SelectedRow({ path, range }),
 			onPress: ContentMessage.Ignored(),
 			onToggle: (enabled) =>
-				ContentMessage.ClickedChange({ paths: [path], change: enabled ? 'enable' : 'disable' }),
+				// Its file is on already, only no side has it.
+				entry.row.enabled && !isOn(entry)
+					? ContentMessage.RestoredSides({ path })
+					: ContentMessage.ClickedChange({
+							paths: [path],
+							change: enabled ? 'enable' : 'disable',
+						}),
 			onUpdate: ContentMessage.ClickedChange({ paths: [path], change: 'update' }),
-			onRemove: ContentMessage.ClickedRemove({ paths: [path] }),
+			onRemove: (immediately) => ContentMessage.ClickedRemove({ paths: [path], immediately }),
 			onFreeze: (locked) =>
 				ContentMessage.ClickedChange({ paths: [path], change: locked ? 'freeze' : 'unfreeze' }),
 			onCopyLink: ContentMessage.ClickedCopyLink({
@@ -88,6 +97,9 @@ export const ContentTable = (
 			}),
 			onSwitchVersion:
 				links.switchTarget && ContentMessage.ClickedSwitchVersion({ target: links.switchTarget }),
+			onSide: list.sides
+				? (side, enabled) => ContentMessage.ClickedSide({ path, side, enabled })
+				: undefined,
 		})
 	}
 
@@ -123,6 +135,7 @@ export const ContentTable = (
 					onEmit: {
 						Toggled: () => ContentMessage.ToggledSection({ id }),
 						Renamed: ({ name }) => ContentMessage.RenamedGroup({ groupId: id, name }),
+						RefusedName: () => undefined,
 						Renaming: () => ContentMessage.StartedRename({ groupId: id }),
 						MovedUp: () => ContentMessage.ShiftedGroup({ groupId: id, by: -1 }),
 						MovedDown: () => ContentMessage.ShiftedGroup({ groupId: id, by: 1 }),
@@ -145,7 +158,7 @@ export const ContentTable = (
 				h.div
 					.attr('role', 'row')
 					.class(
-						CONTENT_COLUMNS,
+						layout.columns,
 						'sticky top-0 z-10 h-12 bg-surface-3',
 						stuck
 							? 'rounded-none border-0 border-y border-solid border-surface-4 shadow-md before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-5 before:bg-surface-3'
@@ -171,7 +184,8 @@ export const ContentTable = (
 							}),
 							columnHeader(t(commonMessages.projectLabel)),
 						),
-						columnHeader(t(commonMessages.versionLabel)).class(WIDE_ONLY),
+						list.sides && EnabledForHeader(h, intl),
+						columnHeader(t(commonMessages.versionLabel)).class(layout.wideOnly),
 						!readOnly && columnHeader(t(commonMessages.actionsLabel)).class('text-right'),
 					),
 				list.shown.length === 0 && !grouped
@@ -234,18 +248,29 @@ export const ContentTable = (
 													),
 											),
 									),
-									draggable &&
-										dragged.length > 1 &&
-										rows.preview(h.div.key('preview')).children(
+									rows.preview(h.div.key('preview')).children(
+										rows.held !== null &&
 											DragPreviewStack(h, {
-												count: dragged.length,
-												content: h.div
-													.class(
-														'relative w-[34rem] truncate rounded-2xl border border-solid border-surface-5 bg-surface-2 px-3 py-3 font-semibold text-contrast opacity-95 shadow-lg',
-													)
-													.children(dragged[0]?.title),
+												held: rows.held,
+												count: rows.dragging.length,
+												sourceWidth: false,
+												duration: 350,
+												fadeLead: 150,
+												draw: (path) => {
+													const entry = list.shown.find(({ row }) => row.path === path)
+													if (entry === undefined) return undefined
+													const content = summarize(entry)
+													return h.div
+														.class(
+															'relative grid w-[34rem] max-w-[calc(100vw-2rem)] grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 rounded-2xl border border-solid border-surface-5 bg-surface-2 px-3 py-3 opacity-95 shadow-lg',
+														)
+														.children(
+															ContentSummary(h, { key: `dragged:${path}`, intl, content }),
+															ContentVersion(h, content),
+														)
+												},
 											}),
-										),
+									),
 								),
 						}),
 			)

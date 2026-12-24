@@ -39,12 +39,9 @@ rsfx::import!({
 rsfx::import!({
     BackendError, BackendRpcs, Forbidden as BackendForbidden, ForbiddenReason, NotFound as BackendNotFound, NotFoundResource
 } from "@amberite/contracts/backend");
-use backend_rpcs::{
-    CreateVersion, GetLatestVersion, GetSharedInstance, GetVersion,
-    ListInstanceUsers, UpdateSharedInstance,
-};
-rsfx::rpc::rpc_group!(struct Join { GetLatestVersion, GetSharedInstance, ListInstanceUsers });
-rsfx::rpc::rpc_group!(struct Owned { GetLatestVersion, GetSharedInstance, ListInstanceUsers, UpdateSharedInstance, CreateVersion, GetVersion });
+use backend_rpcs::{CreateVersion, GetShare};
+rsfx::rpc::rpc_group!(struct Join { GetShare });
+rsfx::rpc::rpc_group!(struct Owned { GetShare, CreateVersion });
 
 fn create(instance_id: &str, icon_path: Option<&str>) -> CreateInstance {
     CreateInstance {
@@ -670,49 +667,17 @@ async fn a_server_projects_instance_is_linked_as_it_is_made() {
 async fn share_backend() -> String {
     let fake = FakeBackend::default();
     for _ in 0..4 {
-        answer_share(&fake);
+        fake.share::<GetShare>(3, "1.20.1", "vanilla");
     }
     let server = fake
         .server::<Join>()
-        .handle(fake.handler::<GetLatestVersion>())
-        .handle(fake.handler::<GetSharedInstance>())
-        .handle(fake.handler::<ListInstanceUsers>())
+        .handle(fake.handler::<GetShare>())
         .build()
         .unwrap();
-    FakeBackend::serve(server).await
+    fake.serve(server).await
 }
 
-fn answer_share(fake: &FakeBackend) {
-    fake.succeed::<GetLatestVersion>(serde_json::json!({
-        "manifest": {
-            "content": {
-                "modrinthIds": [],
-                "modpackId": null,
-                "removedFiles": [],
-                "gameVersion": "1.20.1",
-                "loader": "vanilla",
-                "loaderVersion": "",
-            },
-            "versionHash": "0".repeat(64),
-            "externalFiles": [],
-        },
-        "version": 3,
-        "ready": true,
-    }))
-    .succeed::<GetSharedInstance>(serde_json::json!({
-        "name": "Friends",
-        "icon": null,
-        "iconConfig": null,
-        "quarantine": false,
-        "installedOnce": true,
-        "linkedServer": null,
-    }))
-    .succeed::<ListInstanceUsers>(
-        serde_json::json!({ "users": [], "tokens": 0 }),
-    );
-}
-
-/// An App engine signed in to the backend at `url`.
+/// An App engine signed in to the backend at `url`, as someone the share is not from.
 async fn signed_in(dir: &std::path::Path, url: &str) -> Arc<Engine> {
     let mut config = config(dir.to_path_buf()).await;
     config.side = shared::Side::Client;
@@ -722,7 +687,7 @@ async fn signed_in(dir: &std::path::Path, url: &str) -> Arc<Engine> {
         base_url: url.parse().unwrap(),
         bearer: "token".into(),
         kind: BackendSessionKind::User {
-            user_id: "me".into(),
+            user_id: "friend".into(),
         },
     }));
     engine
@@ -776,18 +741,16 @@ async fn a_shared_instance_is_attached_to_its_share_and_a_cancel_deletes_it() {
 async fn a_share_the_backend_does_not_know_makes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeBackend::default();
-    fake.fail::<GetLatestVersion>(BackendError::NotFound(BackendNotFound {
+    fake.fail::<GetShare>(BackendError::NotFound(BackendNotFound {
         resource: NotFoundResource::Share,
         message: "gone".into(),
     }));
     let server = fake
         .server::<Join>()
-        .handle(fake.handler::<GetLatestVersion>())
-        .handle(fake.handler::<GetSharedInstance>())
-        .handle(fake.handler::<ListInstanceUsers>())
+        .handle(fake.handler::<GetShare>())
         .build()
         .unwrap();
-    let engine = signed_in(dir.path(), &FakeBackend::serve(server).await).await;
+    let engine = signed_in(dir.path(), &fake.serve(server).await).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     let execution_id = client
         .call(CreateSharedInstanceDiscard(join("local:unknown")))
@@ -1685,7 +1648,7 @@ async fn an_update_whose_download_failed_installs_on_retry() {
 }
 
 /// What a version of the share holds: Modrinth versions `ids`.
-fn modrinth_content(ids: &[&str]) -> serde_json::Value {
+pub(super) fn modrinth_content(ids: &[&str]) -> serde_json::Value {
     serde_json::json!({
         "modrinthIds": ids,
         "modpackId": null,
@@ -1714,38 +1677,7 @@ async fn owners_app(
 
     let fake = FakeBackend::default();
     for _ in 0..4 {
-        fake.succeed::<GetLatestVersion>(serde_json::json!({
-            "manifest": {
-                "content": modrinth_content(&[id]),
-                "versionHash": "0".repeat(64),
-                "externalFiles": [],
-            },
-            "version": version,
-            "ready": true,
-        }))
-        .succeed::<GetSharedInstance>(serde_json::json!({
-            "name": "Friends",
-            "icon": null,
-            "iconConfig": null,
-            "quarantine": false,
-            "installedOnce": true,
-            "linkedServer": null,
-        }))
-        .succeed::<ListInstanceUsers>(serde_json::json!({
-            "users": [{
-                "id": "me",
-                "joinedAt": null,
-                "joinType": "owner",
-                "lastPlayed": null,
-            }],
-            "tokens": 0,
-        }))
-        .fail::<GetVersion>(BackendError::NotFound(
-            BackendNotFound {
-                resource: NotFoundResource::ShareVersion,
-                message: "none".into(),
-            },
-        ));
+        fake.share_of::<GetShare>(true, version, modrinth_content(&[id]));
     }
     fake.fail::<CreateVersion>(BackendError::Forbidden(BackendForbidden {
         reason: ForbiddenReason::SharingBlocked,
@@ -1753,15 +1685,11 @@ async fn owners_app(
     }));
     let server = fake
         .server::<Owned>()
-        .handle(fake.handler::<GetLatestVersion>())
-        .handle(fake.handler::<GetSharedInstance>())
-        .handle(fake.handler::<ListInstanceUsers>())
-        .handle(fake.handler::<UpdateSharedInstance>())
+        .handle(fake.handler::<GetShare>())
         .handle(fake.handler::<CreateVersion>())
-        .handle(fake.handler::<GetVersion>())
         .build()
         .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = fake.serve(server).await;
     let mut config = config(dir.to_path_buf()).await;
     config.side = shared::Side::Client;
     config.accounts = Some(AccountEndpoints::new(&url, None).unwrap());
@@ -1820,9 +1748,13 @@ async fn pushed_ids(
         .iter()
         .find(|call| call.tag == "CreateVersion")
         .unwrap_or_else(|| panic!("nothing was pushed: {pushed:?}"));
-    let ids = &made.payload["content"]["modrinthIds"];
+    // No files were pushed, so only the preview comes before the manifest.
+    let preview = made.payload["preview"].as_u64().unwrap() as usize;
+    let manifest = &made.attachment.as_ref().unwrap()[preview..];
+    let manifest: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+    let ids = &manifest["content"]["modrinthIds"];
     let mut ids: Vec<String> = serde_json::from_value(ids.clone())
-        .unwrap_or_else(|error| panic!("{error}: {}", made.payload));
+        .unwrap_or_else(|error| panic!("{error}: {manifest}"));
     ids.sort_unstable();
     ids
 }
@@ -1926,4 +1858,24 @@ async fn an_owners_push_from_a_second_computer_holds_the_whole_share() {
     place(&engine, id, "q", "own", ContentSourceKind::Local).await;
 
     assert_eq!(pushed_ids(&engine, &fake, id).await, ["own", "v1"]);
+}
+
+#[tokio::test]
+async fn a_share_provides_the_files_of_the_modpack_it_was_made_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, _fake) = owners_app(dir.path(), 1, "v1").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:member";
+    stub::installs(id, [Install::Succeed]);
+    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    watch_until(&client, gone(&joined.unwrap())).await;
+    place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
+    place(&engine, id, "q", "pack", ContentSourceKind::ModrinthModpack).await;
+    place(&engine, id, "r", "own", ContentSourceKind::Local).await;
+
+    let provided =
+        crate::api::instance::get_linked_modpack_content_counts(&engine, id)
+            .await
+            .unwrap();
+    assert_eq!(provided[&crate::state::ProjectType::Mod], 2);
 }

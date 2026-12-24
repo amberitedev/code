@@ -33,7 +33,7 @@ import { Button } from '../base/buttons/Button.ts'
 import { ButtonFrame } from '../base/buttons/ButtonFrame.ts'
 import { ButtonGroup } from '../base/buttons/ButtonGroup.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
-import { Chips } from '../base/Chips.ts'
+import { SegmentedControl } from '../base/SegmentedControl.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
 import { lastInputMethod } from '../modal/NewModal.ts'
 import { imageViewerEditorMessages as messages } from './image-viewer-editor-messages.ts'
@@ -555,18 +555,17 @@ const controls = (
 								),
 						stage.showEraserMode &&
 							h.div.key('eraser-mode').children(
-								Chips(h, {
-									items: EraserMode.literals,
-									selected: stage.eraserMode,
-									onInput: (mode) =>
-										Message.Requested({
-											action: { _tag: 'SetEraserMode', mode: mode ?? stage.eraserMode },
-										}),
-									formatLabel: (mode) =>
-										intl.formatMessage(mode === 'element' ? messages.element : messages.area),
-									ariaLabel: intl.formatMessage(messages.eraserMode),
-									size: 'small',
-									hideCheckmarkIcon: true,
+								SegmentedControl(h, {
+									label: intl.formatMessage(messages.eraserMode),
+									items: EraserMode.literals.map((mode) => ({
+										value: mode,
+										label: intl.formatMessage(
+											mode === 'element' ? messages.element : messages.area,
+										),
+									})),
+									value: stage.eraserMode,
+									onSelect: (mode) =>
+										Message.Requested({ action: { _tag: 'SetEraserMode', mode } }),
 								}),
 							),
 						stage.hasColorProperty &&

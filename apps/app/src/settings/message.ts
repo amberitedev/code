@@ -53,13 +53,7 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 	SearchedFlags: { query: Schema.String },
 	SearchedLanguages: { query: Schema.String },
 	ClickedOpenFolder: { folder: AppFolder },
-	ClickedCopyDirectory: { path: Schema.String },
-	ClickedChangeDirectory: {},
-	ClickedDefaultDirectory: {},
-	ClickedCancelMove: {},
-	ClickedRestartToMove: {},
 	ClickedExportDebugInfo: {},
-	EndedExport: {},
 	Failed: { title: Schema.String, detail: Schema.String },
 	Done: {},
 })

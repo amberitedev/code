@@ -41,8 +41,8 @@ it.effect('shows why the start failed, and Retry starts it again', () =>
 		s
 			.subscription(startup, failed({ _tag: 'DirectoryMoveNoSpace' }))
 			.expect(HtmlLocator.role('alert'))
-			.toHaveText(/Amberite could not start.*does not have enough space/)
-			.click(HtmlLocator.role('button', { name: 'Retry' }))
+			.toHaveText(/Could not change app directory.*there is not enough space/)
+			.click(HtmlLocator.role('button', { name: 'Retry directory change' }))
 			.expectExact(RetryStartup)
 			.resolve(RetryStartup, Component.noop)
 			.subscription(startup, { _tag: 'ChangedStartup', startup: { _tag: 'Starting' } })
@@ -56,7 +56,7 @@ it.effect('shows the message of a failure the App cannot name', () =>
 		s
 			.subscription(startup, failed({ _tag: 'Unknown', detail: 'The data folder is in use' }))
 			.expect(HtmlLocator.role('alert'))
-			.toHaveText(/Amberite could not start.*The data folder is in use/),
+			.toHaveText(/Error initializing Amberite.*The data folder is in use/),
 	),
 )
 

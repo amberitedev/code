@@ -3,6 +3,7 @@ use super::install::*;
 use super::publish::*;
 use super::types::*;
 use super::*;
+use crate::sharing::shares::Age;
 
 /// Resolves a pasted invite link or ID to the shared instance it points to,
 /// and previews relinking a local instance to it as its owner.
@@ -72,10 +73,10 @@ pub async fn relink_shared_instance(
 
 /// Where to find the shared instance pasted to relink an instance.
 enum RelinkInput {
-    /// An invite link, holding the invite's ID.
+    /// An invite's ID.
     Invite(String),
-    /// A bare ID, of either a shared instance or an invite.
-    Id(String),
+    /// A shared instance's ID.
+    Share(String),
 }
 
 /// Parses an invite link (`.../share/<invite id>`), or a bare shared instance
@@ -88,50 +89,34 @@ fn parse_relink_input(input: &str) -> crate::Result<RelinkInput> {
         }
         None => (input, false),
     };
-    // Shared instance IDs are UUIDs, invite IDs are alphanumeric codes.
     if id.is_empty()
         || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         bail!(crate::state::SharingProblem::BadLink);
     }
 
-    Ok(if is_invite {
+    // Shared instance IDs are UUIDs, invite IDs are alphanumeric codes.
+    Ok(if is_invite || uuid::Uuid::try_parse(id).is_err() {
         RelinkInput::Invite(id.to_string())
     } else {
-        RelinkInput::Id(id.to_string())
+        RelinkInput::Share(id.to_string())
     })
 }
 
-/// Resolves pasted input to a shared instance ID. A bare ID is looked up as a
-/// shared instance first, then as an invite.
+/// Resolves pasted input to a shared instance ID.
 async fn resolve_shared_instance_id(
     input: &str,
     state: &Engine,
 ) -> crate::Result<String> {
-    let id = match parse_relink_input(input)? {
+    match parse_relink_input(input)? {
+        RelinkInput::Share(id) => Ok(id),
         RelinkInput::Invite(invite_id) => {
-            return find_shared_instance_invite_info(&invite_id, state)
+            find_shared_instance_invite_info(&invite_id, state)
                 .await?
                 .map(|invite| invite.instance_id)
-                .ok_or(crate::state::SharingProblem::LinkNotFound.into());
-        }
-        RelinkInput::Id(id) => id,
-    };
-
-    match get_remote_instance_access(&id, state).await? {
-        SharedInstanceRemoteResponse::Available(_) => return Ok(id),
-        SharedInstanceRemoteResponse::Unavailable(
-            SharedInstanceUnavailableReason::Deleted,
-        ) => {}
-        SharedInstanceRemoteResponse::Unavailable(reason) => {
-            return Err(shared_instance_unavailable_error(reason));
+                .ok_or(crate::state::SharingProblem::LinkNotFound.into())
         }
     }
-
-    find_shared_instance_invite_info(&id, state)
-        .await?
-        .map(|invite| invite.instance_id)
-        .ok_or(crate::state::SharingProblem::LinkNotFound.into())
 }
 
 /// A shared instance a local instance could be relinked to.
@@ -152,29 +137,26 @@ async fn relink_target(
         .await?
         .ok_or(crate::ErrorKind::NotLoggedIn)?;
 
-    let remote =
-        match get_remote_instance_access(shared_instance_id, state).await? {
-            SharedInstanceRemoteResponse::Available(remote) => remote,
-            SharedInstanceRemoteResponse::Unavailable(reason) => {
-                return Err(shared_instance_unavailable_error(reason));
-            }
-        };
-    let latest_version =
-        get_latest_remote_version(shared_instance_id, state).await?;
-    let (loader, _) = instance_loader(&latest_version);
-    let game_version = latest_version.manifest.content.game_version.clone();
+    let read = match read_joined_share(shared_instance_id, Age::Current, state)
+        .await?
+    {
+        SharedInstanceRemoteResponse::Available(read) => read,
+        SharedInstanceRemoteResponse::Unavailable(
+            SharedInstanceUnavailableReason::Deleted,
+        ) => bail!(crate::state::SharingProblem::LinkNotFound),
+        SharedInstanceRemoteResponse::Unavailable(reason) => {
+            return Err(shared_instance_unavailable_error(reason));
+        }
+    };
+    let remote = read.share.as_ref().ok_or(crate::ErrorKind::NotLoggedIn)?;
+    let latest_version = latest_version(&read)?;
+    let content = &latest_version.manifest.content;
+    let (loader, _) = instance_loader(content);
+    let game_version = content.game_version.clone();
 
     let blocker = if remote.linked_server.is_some() {
         Some(SharedInstanceRelinkBlocker::ServerManaged)
-    } else if !get_remote_users(shared_instance_id, state)
-        .await?
-        .users
-        .iter()
-        .any(|user| {
-            user.id == user_id
-                && user.join_type == SharedInstanceJoinType::Owner
-        })
-    {
+    } else if remote.owner_id != user_id {
         Some(SharedInstanceRelinkBlocker::NotOwner)
     } else {
         crate::state::list_instances(&state.pool)
@@ -195,8 +177,8 @@ async fn relink_target(
     Ok(RelinkTarget {
         preview: SharedInstanceRelinkPreview {
             shared_instance_id: shared_instance_id.to_string(),
-            name: remote.name,
-            icon_url: remote.icon,
+            name: remote.name.clone(),
+            icon_url: remote.icon.clone().filter(|icon| !icon.is_empty()),
             version: latest_version.version,
             game_version_mismatch: content_set.game_version != game_version,
             game_version,

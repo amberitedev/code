@@ -120,6 +120,7 @@ const JavaDetectionModal = Html.component({
 			onEmit: { Hide: () => DetectionMessage.RequestedHide(), AfterHide: () => undefined },
 			slots: {
 				body: Table(h, {
+					noShadow: true,
 					columns: [
 						{ key: 'version', label: intl.formatMessage(messages.versionColumn), width: '9rem' },
 						{ key: 'path', label: intl.formatMessage(messages.pathColumn) },
@@ -329,9 +330,7 @@ const JavaSelectorView = Html.component({
 			{ version: version ?? 0 },
 		)
 		return h.div
-			.class(
-				'flex flex-col gap-3 rounded-2xl border border-solid border-surface-5 bg-surface-3 p-4',
-			)
+			.class('card-surface flex flex-col gap-3 border-surface-5 p-4 shadow-none')
 			.children(
 				model.editing
 					? Input(h, {

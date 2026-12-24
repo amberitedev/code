@@ -16,9 +16,16 @@ import!({ ListedObject, Sha256, VersionList } from "@amberite/contracts/store");
 const UPLOAD_ROUNDS: usize = 3;
 const UPLOAD_PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
-/// Stores a version's objects on `core`, sending only those it lacks, and returns the hash of each
-/// object it sent. Every object of a push is on disk, so one the Core lost since an earlier
-/// version is sent again.
+/// What [`store_version`] did.
+pub(super) struct Stored {
+    /// Each object it sent.
+    pub sent: HashSet<Hash>,
+    /// The Core told the backend it has the version, so members can install it.
+    pub confirmed: bool,
+}
+
+/// Stores a version's objects on `core`, sending only those it lacks. Every object of a push is
+/// on disk, so one the Core lost since an earlier version is sent again.
 pub(super) async fn store_version(
     store: &StoreClient,
     core: &StoreHost,
@@ -26,7 +33,7 @@ pub(super) async fn store_version(
     root: Hash,
     objects: &[Object],
     on_event: &mut (dyn FnMut(PushEvent<'_>) + Send),
-) -> Result<HashSet<Hash>, PushError> {
+) -> Result<Stored, PushError> {
     let paths = objects
         .iter()
         .map(|object| (Hash(object.object), object.path.clone()))
@@ -50,7 +57,10 @@ pub(super) async fn store_version(
 
     let have = store.have(core, ticket, root, &hashes).await?;
     if have.complete {
-        return Ok(HashSet::new());
+        return Ok(Stored {
+            sent: HashSet::new(),
+            confirmed: have.confirmed == Some(true),
+        });
     }
     let mut missing = parsed(&have.missing);
     let requested = missing.iter().copied().collect::<HashSet<_>>();
@@ -87,7 +97,10 @@ pub(super) async fn store_version(
         }?;
         if outcome.complete {
             on_event(PushEvent::Progress(total, total));
-            return Ok(requested);
+            return Ok(Stored {
+                sent: requested,
+                confirmed: outcome.confirmed == Some(true),
+            });
         }
         missing = parsed(&outcome.missing);
     }

@@ -1,0 +1,17 @@
+/* The pill appears afresh once the update is ready to install. */
+.update-ready {
+	animation: update-ready 200ms ease-out;
+}
+
+@keyframes update-ready {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+
+@media (prefers-reduced-motion) {
+	.update-ready {
+		animation: none;
+	}
+}

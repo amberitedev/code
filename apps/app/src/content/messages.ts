@@ -3,7 +3,7 @@ import { groupingMessages } from '@amberite/ui/utils/common-messages'
 
 import { UNGROUPED } from './content-groups.ts'
 import { environmentSection, type GroupBy } from './content-view.ts'
-import type { ContentSortField, Environment, FilterKey } from './content.ts'
+import type { ContentSortField, EnabledForFilter, Environment, FilterKey } from './content.ts'
 
 export const messages = defineMessages({
 	failedToLoad: {
@@ -72,17 +72,27 @@ export const messages = defineMessages({
 			'Content in "{name}" will become ungrouped. Nothing will be removed from your instance.',
 	},
 	updates: { id: 'content.metadata-filter.quick.updates', defaultMessage: 'Updates' },
-	deleteTitle: {
-		id: 'content.confirm-deletion.title',
-		defaultMessage: 'Delete {count, plural, one {# project} other {# projects}}?',
+	deleteHeader: { id: 'content.confirm-deletion.header', defaultMessage: 'Delete {itemType}' },
+	deleteWarning: {
+		id: 'content.confirm-deletion.admonition-header',
+		defaultMessage: 'Deletion warning',
 	},
-	deleteDescription: {
-		id: 'content.confirm-deletion.description',
-		defaultMessage: 'This removes the files from the instance. It cannot be undone.',
+	deleteWarningBody: {
+		id: 'content.confirm-deletion.admonition-body',
+		defaultMessage:
+			'Deleting a mod can permanently affect your world and may cause missing content or unexpected issues when it loads again.',
+	},
+	deleteCount: {
+		id: 'content.confirm-deletion.delete-button',
+		defaultMessage: 'Delete {count, number} {itemType}',
 	},
 	uploaded: {
 		id: 'app.instance.mods.projects-were-added',
 		defaultMessage: '{count} projects were added',
+	},
+	sidesFailed: {
+		id: 'hosting.content.failed-to-set-enabled-for',
+		defaultMessage: 'Failed to change where {name} is enabled',
 	},
 	changeFailed: {
 		id: 'content.page-layout.change-failed',
@@ -154,6 +164,7 @@ export const sectionLabels = new Map<string, MessageDescriptor>([
 
 export const filterLabels: Record<FilterKey, MessageDescriptor> = defineMessages({
 	environment: { id: 'content.metadata-filter.environment', defaultMessage: 'Environment' },
+	enabled_for: { id: 'content.enabled-for.label', defaultMessage: 'Enabled for' },
 	category: { id: 'content.metadata-filter.category', defaultMessage: 'Category' },
 	state: { id: 'content.metadata-filter.state', defaultMessage: 'State' },
 	updates: { id: 'content.metadata-filter.update.available', defaultMessage: 'Update available' },
@@ -162,6 +173,15 @@ export const filterLabels: Record<FilterKey, MessageDescriptor> = defineMessages
 	shared_content: {
 		id: 'content.metadata-filter.shared-content',
 		defaultMessage: 'Shared content',
+	},
+})
+
+export const enabledForLabels: Record<EnabledForFilter, MessageDescriptor> = defineMessages({
+	server_only: { id: 'content.enabled-for.server-only-filter', defaultMessage: 'Server-only' },
+	player_only: { id: 'content.enabled-for.player-only-filter', defaultMessage: 'Player-only' },
+	server_and_player: {
+		id: 'content.enabled-for.server-and-player',
+		defaultMessage: 'Server and player',
 	},
 })
 

@@ -1,13 +1,14 @@
-import { CurrentCore, Forbidden } from '@amberite/contracts/backend'
+import { CurrentCore, Forbidden, NotFound } from '@amberite/contracts/backend'
 import * as Effect from 'effect/Effect'
 import { SecureRandom } from 'effect/crypto'
 
 import type { CoreRow } from '../common/auth'
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { instance, member, now } from './access'
-import { deleteShare, renameShare, setIcon, uploadIcon } from './shares'
-import { addVersionFiles, createVersion, memberVersion, versionResponse } from './versions'
+import { instance, now } from './access'
+import { joinedShare } from './read'
+import { deleteShare, updateShare } from './shares'
+import { push } from './versions'
 
 // Sharing as a Core reaches it with its own key, acting for its owner.
 
@@ -37,27 +38,11 @@ const coreShare = Effect.fn('sharing.core.coreShare')(function* (core: CoreRow, 
 	return item
 })
 
-/** The share `id` of the calling Core's own server, refused while its owner may not share. */
-const ownShare = (id: string) => Effect.flatMap(sharingCore(), (core) => coreShare(core, id))
-
-/**
- * A version a Core reads for its owner: of its own server's share, or of a share a server follows.
- * The owner must read the share, so a Core reads nothing its owner cannot, an unready version
- * included. Its owner's lock and sharing ban come with its key. An owner removed from the share
- * gets `NotMember`, which is how a Core learns to stop following it.
- */
-const coreVersion = Effect.fn('sharing.core.coreVersion')(function* (id: string, version?: number) {
-	const core = yield* sharingCore()
-	const item = yield* instance(id)
-	yield* member(item, core.owner_id)
-	return yield* versionResponse(item, yield* memberVersion(item, core.owner_id, version), null)
-})
-
 /**
  * A Core, with its key, writing the share of one of its server-first servers (one that follows no
  * instance) as the share's owner: create (answering the existing share), rename, delete, its icon
- * and its versions. It also reads the versions of any share its owner reads, which a server may
- * follow (`content::shared` in Core). It reaches no other share.
+ * and its versions. It also reads the latest version of any share its owner is in, which a server
+ * may follow (`content::shared` in Core). It reaches no other share.
  */
 export const coreKeyHandlers = {
 	CreateServerShare: Effect.fn('sharing.core.CreateServerShare')(function* ({ name, serverId }) {
@@ -69,43 +54,29 @@ export const coreKeyHandlers = {
 		if (!row) return yield* notItsShare()
 		return { id: row.id }
 	}),
-	RenameServerShare: Effect.fn('sharing.core.RenameServerShare')(function* ({ id, name }) {
-		yield* ownShare(id)
-		yield* renameShare(id, name)
+	UpdateServerShare: Effect.fn('sharing.core.UpdateServerShare')(function* ({ id, ...update }) {
+		yield* updateShare(yield* coreShare(yield* sharingCore(), id), update)
 	}),
 	DeleteServerShare: Effect.fn('sharing.core.DeleteServerShare')(function* ({ id }) {
 		yield* coreShare(yield* sharingCore(true), id)
 		yield* deleteShare(id)
 	}),
-	SetServerShareIcon: Effect.fn('sharing.core.SetServerShareIcon')(function* ({ id, image }) {
-		yield* uploadIcon(yield* ownShare(id), image)
-	}),
-	SetServerShareGeneratedIcon: Effect.fn('sharing.core.SetServerShareGeneratedIcon')(function* ({
-		id,
-		icon,
-	}) {
-		yield* setIcon(yield* ownShare(id), null, icon)
-	}),
-	RemoveServerShareIcon: Effect.fn('sharing.core.RemoveServerShareIcon')(function* ({ id }) {
-		yield* setIcon(yield* ownShare(id), null, null)
-	}),
-	AddServerShareVersionFiles: Effect.fn('sharing.core.AddServerShareVersionFiles')(function* ({
-		id,
-		...batch
-	}) {
-		const item = yield* coreShare(yield* sharingCore(), id)
-		if (item.quarantine) return yield* Forbidden.of('quarantined')
-		yield* addVersionFiles(item, batch)
-	}),
 	CreateServerShareVersion: Effect.fn('sharing.core.CreateServerShareVersion')(function* ({
 		id,
-		...push
+		...version
 	}) {
 		const core = yield* sharingCore()
-		const item = yield* coreShare(core, id)
-		if (item.quarantine) return yield* Forbidden.of('quarantined')
-		return yield* createVersion(item, core.owner_id, push, core.id)
+		return yield* push(yield* coreShare(core, id), id, core.owner_id, version, core.id)
 	}),
-	GetLatestShareVersion: ({ id }) => coreVersion(id),
-	GetShareVersion: ({ id, version }) => coreVersion(id, version),
+	/**
+	 * Read for its owner, so a Core reads nothing its owner cannot. An owner removed from the share
+	 * gets `NotMember`, which is how a Core learns to stop following it.
+	 */
+	GetLatestShareVersion: Effect.fn('sharing.core.GetLatestShareVersion')(function* ({ id }) {
+		const core = yield* sharingCore()
+		const { latest } = yield* joinedShare(id, core.owner_id)
+		if (!latest) return yield* NotFound.of('shareWithoutVersion')
+		const { reports: _reports, ...version } = latest
+		return version
+	}),
 } satisfies Handlers

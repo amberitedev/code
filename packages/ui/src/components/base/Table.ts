@@ -5,6 +5,7 @@ import type { Html } from 'effect/ui/html'
 import { VirtualList } from 'effect/ui/kit'
 
 import { TransitionGroup } from '../../transition.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { Checkbox } from './Checkbox.ts'
 
 export type TableColumnAlign = 'left' | 'center' | 'right'
@@ -17,6 +18,10 @@ export interface TableColumn<K extends string = string> {
 	readonly align?: TableColumnAlign | undefined
 	readonly enableSorting?: boolean | undefined
 	readonly defaultSortDirection?: SortDirection | undefined
+	/**
+	 * A plain length or percentage, such as `10rem` or `20%`. WebKit treats calc(), clamp(), min()
+	 * and max() as `auto` on table columns.
+	 */
 	readonly width?: string | undefined
 	readonly headerClass?: string | undefined
 	readonly cellClass?: string | undefined
@@ -120,6 +125,7 @@ export const Table = <
 		tableMinWidth,
 		tableLayout = 'fixed',
 		rowBelowVisible,
+		noShadow = false,
 		rowClass,
 		rowClickable,
 		onRowClick,
@@ -148,6 +154,8 @@ export const Table = <
 		readonly rowTransitionName?: string | undefined
 		readonly tableMinWidth?: string | undefined
 		readonly tableLayout?: TableLayout | undefined
+		/** For a table inside a dialog, which already stands out from the page. */
+		readonly noShadow?: boolean | undefined
 		readonly rowBelowVisible?: boolean | ((row: T, index: number) => boolean) | undefined
 		readonly rowClass?: string | ((row: T, index: number) => string) | undefined
 		readonly rowClickable?: boolean | ((row: T, index: number) => boolean) | undefined
@@ -325,7 +333,7 @@ export const Table = <
 		.style(tableMinWidth ? { minWidth: tableMinWidth } : {})
 
 	const frame = (table: typeof tableElement, body: View.Content<M, R>) =>
-		h.div.class('overflow-hidden rounded-2xl border border-solid border-surface-4').children(
+		h.div.class('card-surface overflow-hidden bg-transparent', noShadow && 'shadow-none').children(
 			header !== undefined &&
 				h.div
 					.class('border-solid border-0 border-b border-surface-4 bg-surface-3 p-4')
@@ -344,6 +352,10 @@ export const Table = <
 							...columns.map((column) => {
 								const customHeader = headerCells?.[column.key]
 								const isSorted = sortColumn === column.key
+								// An automatic layout sizes columns by their content, so an unsorted header keeps
+								// the arrow's room and sorting moves nothing.
+								const reservesSortIcon =
+									tableLayout === 'auto' && column.enableSorting === true && !isSorted
 								const defaultDir = column.defaultSortDirection ?? 'asc'
 								const nextDir =
 									isSorted && sortDirection === defaultDir
@@ -365,15 +377,27 @@ export const Table = <
 													h.span
 														.class(
 															'inline-flex min-w-0 max-w-full items-center gap-1 font-semibold',
-															isSorted && 'text-contrast -mr-1',
+															isSorted && 'text-contrast',
+															(isSorted || reservesSortIcon) && '-mr-1',
 														)
 														.children(
-															h.span.class('min-w-0 truncate').children(column.label ?? ''),
+															Tooltip(h, {
+																key: `label:${column.key}`,
+																text: column.label,
+																truncated: true,
+																trigger: h.a
+																	.class('min-w-0 truncate text-inherit no-underline')
+																	.children(column.label ?? ''),
+															}),
 															column.enableSorting &&
 																isSorted &&
 																(sortDirection === 'asc'
 																	? ChevronUpIcon(h).class('size-4 shrink-0')
 																	: ChevronDownIcon(h).class('size-4 shrink-0')),
+															reservesSortIcon &&
+																ChevronDownIcon(h)
+																	.class('invisible size-4 shrink-0')
+																	.attr('aria-hidden', 'true'),
 														),
 									)
 								return column.enableSorting && onSort

@@ -82,11 +82,9 @@ No handler for GET labrinth /_internal/billing/payment_methods
 No handler for GET labrinth /_internal/billing/payments
 No handler for GET labrinth /_internal/billing/subscriptions
 No handler for GET labrinth /v3/friends
-No handler for GET sharedinstances /v1/instances
 No handler for plugin:ads|hide_ads_window
 No handler for plugin:ads|should_show_ads_consent_popup
 No handler for plugin:auth|check_reachable
-No handler for plugin:friends|friends
 No handler for plugin:instance|instance_get_global_synced_options
 No handler for plugin:instance|instance_get_hidden_ids
 No handler for plugin:instance|instance_get_initialized_synced_options

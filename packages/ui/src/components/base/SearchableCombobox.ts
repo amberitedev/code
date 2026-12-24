@@ -7,8 +7,10 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { I18n } from '../../providers/i18n.ts'
 import { FloatingMenu } from '../floating/FloatingMenu.ts'
 import { Input } from './inputs/Input.ts'
+import { PaperChannelBadge } from './PaperChannelBadge.ts'
 
 const Message = UiSchema.TaggedEnum({
 	ChangedOpen: { open: Schema.Boolean },
@@ -30,16 +32,25 @@ export const SearchableComboboxEvents = UiSchema.TaggedEnum({
 export const SearchableCombobox = Html.component({
 	name: 'SearchableCombobox',
 	props: Schema.Struct({
-		options: Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+		options: Schema.Array(
+			Schema.Struct({
+				value: Schema.String,
+				label: Schema.String,
+				/** Marks a Paper build that is not stable. */
+				channel: Schema.optional(Schema.Literals(['ALPHA', 'BETA'])),
+			}),
+		),
 		value: Schema.NullOr(Schema.String),
 		placeholder: Schema.String,
 		searchPlaceholder: Schema.String,
 		emptyLabel: Schema.String,
 		footer: Schema.optional(Schema.Struct({ label: Schema.String, on: Schema.Boolean })),
+		disabled: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({ open: Schema.Boolean, search: Schema.String }),
 	message: Message,
 	events: SearchableComboboxEvents,
+	reads: { intl: I18n },
 }).make({
 	init: () => ({ open: false, search: '' }),
 	update: {
@@ -58,6 +69,7 @@ export const SearchableCombobox = Html.component({
 			props: {
 				align: 'start',
 				open: model.open,
+				disabled: h.props.disabled === true,
 				class:
 					'button-frame--base relative inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-xl border-0 bg-button-bg px-3 text-left text-base font-medium text-contrast transition-[filter] duration-150 hover:brightness-(--hover-brightness) active:translate-y-px',
 				panelClass: 'w-(--anchor-width) min-w-64',
@@ -69,11 +81,16 @@ export const SearchableCombobox = Html.component({
 			slots: {
 				default: [
 					h.span
-						.class(
-							'min-w-0 truncate leading-tight',
-							selected === undefined ? 'font-medium text-secondary opacity-70' : 'font-medium',
-						)
-						.children(selected?.label ?? h.props.placeholder),
+						.class('flex min-w-0 items-center gap-2')
+						.children(
+							h.span
+								.class(
+									'min-w-0 truncate leading-tight',
+									selected === undefined ? 'font-medium text-secondary opacity-70' : 'font-medium',
+								)
+								.children(selected?.label ?? h.props.placeholder),
+							PaperChannelBadge(h, { intl: h.reads.intl, channel: selected?.channel, affix: true }),
+						),
 					ChevronLeftIcon(h).class('size-5 shrink-0 -rotate-90'),
 				],
 				popper: h.div.class('flex flex-col').children(
@@ -104,7 +121,12 @@ export const SearchableCombobox = Html.component({
 										)
 										.on('click', Message.Picked({ value: option.value }))
 										.children(
-											h.span.class('min-w-0 truncate').children(option.label),
+											h.span
+												.class('flex min-w-0 items-center gap-2')
+												.children(
+													h.span.class('min-w-0 truncate').children(option.label),
+													PaperChannelBadge(h, { intl: h.reads.intl, channel: option.channel }),
+												),
 											option.value === value && CheckIcon(h).class('size-4 shrink-0'),
 										),
 								),

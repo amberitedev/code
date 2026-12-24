@@ -1,0 +1,10 @@
+.notification-toast-main-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	column-gap: 0.25rem;
+	row-gap: 0.1875rem;
+}
+
+.notification-bottom-progress-track {
+	background-color: color-mix(in srgb, var(--surface-2) 50%, transparent);
+}

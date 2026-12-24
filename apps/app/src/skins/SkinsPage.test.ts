@@ -5,6 +5,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { ScrollFadesMount } from '@amberite/ui/components/modal/scroll-fades'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import { Subscription } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { FileDrop, RadioGroup } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
@@ -57,6 +58,26 @@ it.effect('a click previews the skin and Apply wears it', () =>
 			.click(HtmlLocator.role('button', { name: 'Apply' }))
 			.expectExact(EquipSkin.make({ skin: alex }))
 			.resolve(EquipSkin, { _tag: 'Done' }),
+	),
+)
+
+it.effect('switching to an account that wears the same skin ends the preview', () =>
+	Effect.map(scene, (scene) =>
+		scene
+			.click(HtmlLocator.role('button', { name: 'Select Alex' }))
+			.keepPending('texture')
+			.expect(HtmlLocator.role('button', { name: 'Apply' }))
+			.toExist()
+			.loaded('accounts', [
+				{ id: '853c80ef-3c37-49fd-aa49-938b674adae6', name: 'jeb_', active: true },
+			])
+			.subscription(
+				Subscription.keyOf('worn', '853c80ef-3c37-49fd-aa49-938b674adae6:Steve:CLASSIC:'),
+				{ _tag: 'ChangedWorn' },
+			)
+			.keepPending('texture')
+			.expect(HtmlLocator.role('button', { name: 'Apply' }))
+			.toBeAbsent(),
 	),
 )
 

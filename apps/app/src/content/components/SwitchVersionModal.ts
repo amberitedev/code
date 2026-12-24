@@ -1,8 +1,10 @@
 import { Where } from '@amberite/client-runtime/instances'
 import { GetProjectVersions } from '@amberite/client-runtime/queries/modrinth'
+import type { Version } from '@amberite/contracts/modrinth'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { VersionChannelIndicator } from '@amberite/ui/components/base/VersionChannelIndicator'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -10,7 +12,9 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -21,9 +25,14 @@ import { Html } from 'effect/ui/html'
 import { causeMessage } from '../../causeMessage.ts'
 import { heldFile } from '../content.ts'
 import { engines, onEngine } from '../engineCall.ts'
+import { VersionDetails } from './VersionDetails.ts'
 
 const messages = defineMessages({
 	header: { id: 'content.switch-version.header', defaultMessage: 'Switch version' },
+	packHeader: {
+		id: 'instances.updater-modal.header-modpack',
+		defaultMessage: 'Switch modpack version',
+	},
 	search: {
 		id: 'content.content-updater.search-version-placeholder',
 		defaultMessage: 'Search versions...',
@@ -36,16 +45,29 @@ const messages = defineMessages({
 		id: 'content.switch-version.none',
 		defaultMessage: 'No versions of this project run on this instance.',
 	},
+	noMatch: { id: 'instances.updater-modal.no-versions', defaultMessage: 'No versions found' },
 	installed: { id: 'content.content-updater.installed', defaultMessage: 'Installed' },
-	switch: { id: 'content.switch-version.switch', defaultMessage: 'Switch version' },
+	warning: {
+		id: 'instances.updater-modal.warning-app',
+		defaultMessage:
+			'Updating can break your instance. Review version changelogs and back up first.',
+	},
+	serverWarning: {
+		id: 'instances.updater-modal.warning-web',
+		defaultMessage: 'Updating can break your world. Review version changelogs and back up first.',
+	},
+	switch: { id: 'instances.updater-modal.switch-to', defaultMessage: 'Switch to {version}' },
 	failed: { id: 'content.switch-version.failed', defaultMessage: 'Could not switch the version' },
 })
 
-/** The file whose version the modal switches. */
+/** The file whose version the modal switches, or the instance's modpack. */
 export const SwitchTarget = Schema.Struct({
-	path: Schema.String,
+	/** Null for the modpack, whose every version is offered and whose pick the parent installs. */
+	path: Schema.NullOr(Schema.String),
 	projectId: Schema.String,
 	versionId: Schema.String,
+	/** The version picked when it opens, the installed one unless given. */
+	initialVersionId: Schema.optional(Schema.String),
 	title: Schema.String,
 	iconUrl: Schema.NullOr(Schema.String),
 	gameVersion: Schema.String,
@@ -63,7 +85,11 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-export const SwitchVersionModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+export const SwitchVersionModalEvents = UiSchema.TaggedEnum({
+	Closed: {},
+	/** The modpack's version was picked. `older` than the installed one. */
+	PickedPack: { versionId: Schema.String, older: Schema.Boolean },
+})
 
 /** Replaces the file with another version of its project; the list's watch shows the new file. */
 export class SwitchVersion extends Command.Service<SwitchVersion>()('content/SwitchVersion', {
@@ -120,7 +146,7 @@ export const SwitchVersionModal = Html.component({
 					: [
 							{
 								id: target.projectId,
-								gameVersions: [target.gameVersion],
+								...(target.path === null ? {} : { gameVersions: [target.gameVersion] }),
 								...(target.loader === null ? {} : { loaders: [target.loader] }),
 							},
 						],
@@ -134,17 +160,29 @@ export const SwitchVersionModal = Html.component({
 			Picked: ($, { versionId }) => $.evolve({ picked: versionId }),
 			ClickedSwitch: ($) => {
 				const { target, where, instanceId } = $.props
-				return target === null || $.model.picked === null
-					? $.model
-					: $.run(
-							SwitchVersion.make({
-								where,
-								instanceId,
-								projectPath: target.path,
-								versionId: $.model.picked,
-								title: target.title,
-							}),
-						)
+				const picked = $.model.picked ?? target?.initialVersionId ?? null
+				if (target === null || picked === null) return $.model
+				if (target.path === null) {
+					const result = $.queries.versions[0]?.result
+					const versions = result !== undefined && AsyncResult.isSuccess(result) ? result.value : []
+					const at = (id: string) => versions.find((version) => version.id === id)?.datePublished
+					const [from, to] = [at(target.versionId), at(picked)]
+					return $.evolve({ search: '', picked: null }).emit(
+						SwitchVersionModalEvents.PickedPack({
+							versionId: picked,
+							older: from !== undefined && to !== undefined && DateTime.isLessThan(to, from),
+						}),
+					)
+				}
+				return $.run(
+					SwitchVersion.make({
+						where,
+						instanceId,
+						projectPath: target.path,
+						versionId: picked,
+						title: target.title,
+					}),
+				)
 			},
 			Switched: ($) =>
 				$.evolve({ search: '', picked: null }).emit(SwitchVersionModalEvents.Closed()),
@@ -163,96 +201,147 @@ export const SwitchVersionModal = Html.component({
 		},
 		view: (h, { search, picked }) => {
 			const intl = h.reads.intl
-			const { target } = h.props
+			const { target, where } = h.props
 			const running = h.isRunning(SwitchVersion)
 			const result = h.queries.versions[0]?.result
+			const versions = result !== undefined && AsyncResult.isSuccess(result) ? result.value : []
 			const query = search.trim().toLowerCase()
+			const shown = versions.filter(
+				(version) => query === '' || version.versionNumber.toLowerCase().includes(query),
+			)
+			const selected = versions.find(
+				({ id }) => id === (picked ?? target?.initialVersionId ?? target?.versionId),
+			)
+			const row = (version: Version) => {
+				const active = version.id === selected?.id
+				return h.button
+					.key(version.id)
+					.attrs({ type: 'button', role: 'option', 'aria-selected': active ? 'true' : 'false' })
+					.disabled(running)
+					.class(
+						'flex h-10 shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl border-none px-4 py-2.5 transition-colors',
+						active ? 'bg-surface-5' : 'bg-transparent hover:bg-button-bg',
+					)
+					.on('click', Message.Picked({ versionId: version.id }))
+					.children(
+						h.div.class('flex min-w-0 items-center gap-2').children(
+							VersionChannelIndicator(h, {
+								intl,
+								channel: version.versionType,
+								size: 'sm',
+							}).class('shrink-0'),
+							h.span
+								.class('truncate font-semibold', active ? 'text-brand' : 'text-contrast')
+								.attr('title', version.versionNumber)
+								.children(version.versionNumber),
+						),
+						version.id === target?.versionId &&
+							h.span
+								.class(
+									'flex shrink-0 items-center rounded-full border border-solid border-green bg-highlight-green px-2.5 py-0.5 text-sm font-medium text-green',
+								)
+								.children(intl.formatMessage(messages.installed)),
+					)
+			}
 			return NewModal(h, {
 				props: {
 					open: target !== null,
-					header: intl.formatMessage(messages.header),
-					width: '560px',
-					maxWidth: '560px',
+					width: '928px',
+					maxWidth: '928px',
+					noPadding: true,
 					disableClose: running,
 				},
 				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 				slots: {
-					body: h.div.class('flex flex-col gap-4').children(
+					title: h.div.class('flex items-center gap-3').children(
 						target !== null &&
-							h.div.class('flex items-center gap-3').children(
-								Avatar(h, {
-									key: 'icon',
-									props: {
-										src: target.iconUrl,
-										alt: target.title,
-										size: '2.5rem',
-										tintBy: target.projectId,
-										noShadow: true,
-									},
-								}),
-								h.span.class('truncate font-semibold text-contrast').children(target.title),
-							),
-						Input(h, {
-							key: 'search',
-							value: search,
-							icon: SearchIcon,
-							clearable: true,
-							wrapperClass: 'w-full',
-							placeholder: intl.formatMessage(messages.search),
-							onInput: (value) => Message.Searched({ search: String(value ?? '') }),
-							onClear: Message.Searched({ search: '' }),
-						}),
-						h.div
-							.attr('role', 'listbox')
-							.attr('aria-label', intl.formatMessage(messages.header))
-							.class('flex h-[min(360px,50vh)] flex-col gap-1 overflow-y-auto')
+							Avatar(h, {
+								key: 'icon',
+								props: {
+									src: target.iconUrl,
+									alt: target.title,
+									size: '3rem',
+									tintBy: target.projectId,
+								},
+							}),
+						h.span
+							.class('text-lg font-extrabold text-contrast')
 							.children(
-								result === undefined || AsyncResult.isInitial(result)
-									? h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.loading))
-									: AsyncResult.isFailure(result)
-										? h.p.class('m-0 text-red').attr('role', 'alert').children(String(result.cause))
-										: result.value.length === 0
-											? h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.none))
-											: result.value
-													.filter(
-														(version) =>
-															query === '' || version.versionNumber.toLowerCase().includes(query),
-													)
-													.map((version) => {
-														const installed = version.id === target?.versionId
-														return h.button
-															.key(version.id)
-															.attr('type', 'button')
-															.attr('role', 'option')
-															.attr('aria-selected', picked === version.id ? 'true' : 'false')
-															.attr('disabled', installed || running ? '' : undefined)
-															.class(
-																'flex h-10 shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl border-0 px-4 text-left disabled:cursor-default',
-																picked === version.id
-																	? 'bg-brand-highlight'
-																	: 'bg-transparent hover:bg-button-bg disabled:hover:bg-transparent',
-															)
-															.on('click', Message.Picked({ versionId: version.id }))
-															.children(
-																h.span
-																	.class('min-w-0 truncate font-semibold text-contrast')
-																	.children(version.versionNumber),
-																installed &&
-																	h.span
-																		.class(
-																			'shrink-0 rounded-full border border-solid border-brand bg-brand-highlight px-2.5 py-0.5 text-sm font-medium text-brand',
-																		)
-																		.children(intl.formatMessage(messages.installed)),
-															)
-													}),
+								intl.formatMessage(target?.path === null ? messages.packHeader : messages.header),
 							),
-						h.div.class('flex justify-end gap-2').children(
-							Button(h, { type: 'outlined', disabled: running })
-								.on('click', Message.Hid())
-								.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-							Button(h, { type: 'colored', color: 'brand', disabled: running || picked === null })
-								.on('click', Message.ClickedSwitch())
-								.children(ArrowLeftRightIcon(h), intl.formatMessage(messages.switch)),
+					),
+					body: h.div.children(
+						h.div
+							.class(
+								'flex h-[min(550px,calc(100dvh-17rem))] border-0 border-b border-solid border-surface-4',
+							)
+							.children(
+								h.div.class('flex w-[300px] shrink-0 flex-col bg-surface-3').children(
+									h.div.class('p-4 pb-2').children(
+										Input(h, {
+											key: 'search',
+											value: search,
+											icon: SearchIcon,
+											wrapperClass: 'w-full',
+											placeholder: intl.formatMessage(messages.search),
+											onInput: (value) => Message.Searched({ search: String(value ?? '') }),
+										}),
+									),
+									h.div
+										.attr('role', 'listbox')
+										.attr('aria-label', intl.formatMessage(messages.header))
+										.class('flex flex-1 flex-col gap-1.5 overflow-y-auto px-4 pb-4')
+										.children(
+											shown.map(row),
+											shown.length === 0 &&
+												h.div
+													.key('none')
+													.class('p-4 text-center text-sm text-secondary')
+													.children(
+														result === undefined || AsyncResult.isInitial(result)
+															? intl.formatMessage(messages.loading)
+															: AsyncResult.isFailure(result)
+																? causeMessage(result.cause)
+																: intl.formatMessage(
+																		versions.length === 0 ? messages.none : messages.noMatch,
+																	),
+													),
+										),
+								),
+								h.div.class('w-px shrink-0 bg-divider'),
+								h.div
+									.class('relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg')
+									.attr('aria-live', 'polite')
+									.children(selected && VersionDetails(h, { intl, version: selected })),
+							),
+						h.div.class('flex w-full items-center gap-4 p-4').children(
+							h.div
+								.class('mr-auto flex max-w-[55%] flex-1 items-center gap-2 text-orange')
+								.children(
+									TriangleAlertIcon(h).class('size-6 shrink-0'),
+									h.span.children(
+										intl.formatMessage(
+											where._tag === 'Core' ? messages.serverWarning : messages.warning,
+										),
+									),
+								),
+							h.div.class('ml-auto flex shrink-0 gap-2').children(
+								Button(h, { type: 'outlined', disabled: running })
+									.on('click', Message.Hid())
+									.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+								Button(h, {
+									type: 'colored',
+									color: 'brand',
+									disabled: running || selected === undefined || selected.id === target?.versionId,
+								})
+									.on('click', Message.ClickedSwitch())
+									.children(
+										ArrowLeftRightIcon(h),
+										intl.formatMessage(messages.switch, {
+											version: selected?.versionNumber ?? '...',
+										}),
+									),
+							),
 						),
 					),
 				},

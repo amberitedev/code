@@ -1,10 +1,12 @@
 import {
+	type CoreMessage,
 	type Dialer,
 	Introduced,
-	type Introduction,
-	type Listener,
+	type PullOrder,
+	type ReachedCore,
 } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -12,23 +14,28 @@ import { SecureRandom } from 'effect/crypto'
 import { Headers } from 'effect/http'
 
 import { listedCoreFor, tokenOf } from '../common/auth'
-import { Bindings } from '../common/services'
+import { Bindings, run } from '../common/services'
+import { nowIso } from '../common/time'
+import { holders } from '../sharing/pool'
+import { accountChanged } from '../social/socket'
+import { pullTicket } from './tickets'
 import type { Env } from '../common/types'
 
 /** How long a Core may take to answer an introduction. It asks a STUN server first. */
 const ANSWER_MS = 5000
 
+type Candidates = ReachedCore['candidates']
+
 const readIntroduced = Schema.decodeUnknownOption(Schema.fromJsonString(Introduced))
 
 /**
- * Where a signed-in Core waits to be introduced, one object per Core. The Core holds a WebSocket
- * here for as long as it runs. Nothing is sent on it until someone wants to connect, and the
- * runtime answers the Core's pings itself, so the object stays hibernated and a waiting Core costs
- * nothing. An introduction is one message each way, and no address is ever stored.
+ * Where a signed-in Core waits to be introduced, one object per Core, on a WebSocket it holds while
+ * it runs. The runtime answers its pings, so the object stays hibernated and a waiting Core costs
+ * nothing. No address is ever stored.
  */
 export class CoreLink extends DurableObject<Env> {
 	/** Introductions the Core has not answered yet. Lost with the object, and so are their callers. */
-	private waiting = new Map<string, (answer: Listener | null) => void>()
+	private waiting = new Map<string, (answer: Candidates) => void>()
 
 	/** The Core connects. An older socket of the same Core is one it lost, and goes. */
 	fetch(): Response {
@@ -38,34 +45,42 @@ export class CoreLink extends DurableObject<Env> {
 		return new Response(null, { status: 101, webSocket: pair[0] })
 	}
 
-	/** Tell the Core about `dialer` and answer with where the Core is, or null when it is off. */
-	async introduce(dialer: Dialer): Promise<Listener | null> {
-		const sockets = this.ctx.getWebSockets()
-		if (!sockets.length) return null
-		const request = SecureRandom.uuidV4Unsafe()
-		const introduction: Introduction = { request, dialer }
-		// A socket the Core replaced may still be closing; sending on it throws.
-		let sent = 0
-		for (const socket of sockets) {
+	/** Sends the Core `message`. False when it is off. */
+	private send(message: CoreMessage): boolean {
+		const text = JSON.stringify(message)
+		// A socket the Core replaced may still be closing, and sending on it throws.
+		let sent = false
+		for (const socket of this.ctx.getWebSockets()) {
 			try {
-				socket.send(JSON.stringify(introduction))
-				sent++
+				socket.send(text)
+				sent = true
 			} catch {
 				continue
 			}
 		}
-		if (!sent) return null
-		const answered = Effect.callback<Listener | null>((resume) => {
+		return sent
+	}
+
+	/** Tell the Core about `dialer` and answer with where the Core is, or null when it is off. */
+	async introduce(dialer: Dialer): Promise<Candidates> {
+		const request = SecureRandom.uuidV4Unsafe()
+		if (!this.send({ _tag: 'Introduction', request, dialer })) return null
+		const answered = Effect.callback<Candidates>((resume) => {
 			this.waiting.set(request, (answer) => resume(Effect.succeed(answer)))
 			return Effect.sync(() => this.waiting.delete(request))
 		}).pipe(Effect.timeoutOption(ANSWER_MS), Effect.map(Option.getOrElse(() => null)))
 		return Effect.runPromise(answered)
 	}
 
+	/** Tells the Core to copy versions. One that is off is told at its next full storage report. */
+	pull(orders: readonly PullOrder[]): void {
+		this.send({ _tag: 'Pull', orders })
+	}
+
 	webSocketMessage(_socket: WebSocket, raw: string | ArrayBuffer): void {
 		if (typeof raw !== 'string') return
 		Option.map(readIntroduced(raw), (answer) =>
-			this.waiting.get(answer.request)?.({ candidates: answer.candidates }),
+			this.waiting.get(answer.request)?.(answer.candidates),
 		)
 	}
 
@@ -94,11 +109,31 @@ export class CoreLink extends DurableObject<Env> {
 	}
 }
 
-/** Core, signed in: the WebSocket it is introduced to dialers on. */
+/** Tells `replica` to copy the version `hash` from `home`, which has just confirmed it. */
+export const offerPull = Effect.fn('cores.link.offerPull')(
+	function* (replica: string, home: string, hash: string) {
+		const env = yield* Bindings
+		const [source] = yield* holders([home])
+		if (!source) return
+		const ticket = yield* pullTicket(replica, hash, source)
+		yield* Effect.promise(() => env.CORE_LINK.getByName(replica).pull([{ root: hash, ticket }]))
+	},
+	Effect.catchCause((cause) =>
+		Effect.logWarning('Could not tell a Core to copy a version', Cause.squash(cause)),
+	),
+)
+
+/**
+ * Core, signed in: the WebSocket it is introduced to dialers on. Its owner's Apps hear of it, so
+ * one that gave up on the Core while it had none tries again.
+ */
 export const linkCore = Effect.fn('cores.link.linkCore')(function* (request: Request) {
 	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
 		return new Response('WebSocket required', { status: 426 })
 	const core = yield* listedCoreFor(tokenOf(Headers.fromInput(request.headers)))
 	const env = yield* Bindings
-	return yield* Effect.promise(() => env.CORE_LINK.getByName(core.id).fetch(request))
+	const linked = yield* Effect.promise(() => env.CORE_LINK.getByName(core.id).fetch(request))
+	yield* run`UPDATE cores SET last_seen = ${yield* nowIso} WHERE id = ${core.id}`
+	yield* accountChanged(core.owner_id, ['cores'])
+	return linked
 })

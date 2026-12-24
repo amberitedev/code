@@ -23,9 +23,9 @@ use crate::{
 };
 
 rsfx::import!({ EngineError, EngineRpcs } from "@amberite/contracts/engine");
-rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
 
-use desktop_rpcs::{
+use crate::DesktopRpcs;
+use crate::desktop_rpcs::{
     GetClientSettings, GetSharedSettings, RetryStartup, SetClientSettings,
     SetSharedSettings, WatchClientSettings, WatchSharedSettings, WatchStartup,
 };

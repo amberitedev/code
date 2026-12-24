@@ -30,7 +30,7 @@ export const DISK_MARGIN_BYTES = 268435456
 
 /**
  * The most files one share version may hold. The App checks it before it uploads anything; the
- * backend takes no more batches than this many files fill.
+ * backend takes no push that lists more.
  */
 export const MAX_VERSION_FILES = 4096
 
@@ -39,10 +39,3 @@ export const MAX_VERSION_FILES = 4096
  * well under a megabyte.
  */
 export const MAX_VERSION_LIST_BYTES = 4194304
-
-/**
- * The most files one request of a push carries: as many as the backend handles within a
- * Free-plan Worker's 10 ms of CPU, with room for a cold start. Measured by
- * `vp run backend:cpu`.
- */
-export const PUSH_BATCH_FILES = 256

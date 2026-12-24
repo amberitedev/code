@@ -165,12 +165,12 @@ export const NavTabs = Html.component({
 			const active = model.pending ?? computed.index
 			const subpage = model.pending === null && computed.isSubpage
 			const path = decodeURIComponent(new URL(route, 'http://local').pathname)
-			const label = (link: NavTab, color: string) => [
-				link.icon?.(h).class('tab-color size-5', navigation && 'hidden sm:block', color),
+			const label = (link: NavTab, color: string, iconColor = color) => [
+				link.icon?.(h).class('tab-color size-5', navigation && 'hidden sm:block', iconColor),
 				h.span.class('tab-color text-nowrap', color).children(link.label),
 			]
 			const tabClass = [
-				'navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 border-0 bg-transparent px-4 py-2 font-medium',
+				'navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 border-0 bg-transparent px-4 py-2.5 font-semibold',
 				'cursor-pointer focus:rounded-full',
 			]
 
@@ -187,7 +187,7 @@ export const NavTabs = Html.component({
 						.list(
 							tabs.root(
 								h.nav.class(
-									'relative flex w-fit rounded-full bg-bg-raised p-1 text-xs font-medium sm:text-sm',
+									'relative flex w-fit gap-2 rounded-full bg-bg-raised p-[3px] text-xs font-semibold sm:text-base sm:leading-5',
 									navigation && 'card-shadow border border-solid border-divider',
 									!pageNav && h.props.class,
 								),
@@ -198,7 +198,7 @@ export const NavTabs = Html.component({
 								if (!navigation) {
 									return tabs
 										.tab({ element: h.button.key(link.href).class(...tabClass), value: link.href })
-										.children(...label(link, 'text-secondary'))
+										.children(...label(link, 'text-contrast', 'text-secondary'))
 								}
 								const href = linkTarget(link, route, query)
 								const linkPath = decodeURIComponent(new URL(href, 'http://local').pathname)
@@ -232,7 +232,7 @@ export const NavTabs = Html.component({
 											.on('focus', Message.HoveredTab({ index })),
 										value: link.href,
 									})
-									.children(...label(link, 'text-secondary'))
+									.children(...label(link, 'text-contrast', 'text-secondary'))
 							}),
 							tabs
 								.indicator(
@@ -248,11 +248,11 @@ export const NavTabs = Html.component({
 									// highlight, so the real labels never change and the text flips exactly
 									// where it covers them.
 									!subpage &&
-										h.div.class('absolute inset-0 flex p-1').children(
+										h.div.class('absolute inset-0 flex gap-2 p-[3px]').children(
 											...filtered.map((link) =>
 												h.span
 													.key(link.href)
-													.class('flex flex-row items-center gap-2 px-4 py-2')
+													.class('flex flex-row items-center gap-2 px-4 py-2.5')
 													.children(...label(link, 'text-button-textSelected')),
 											),
 										),

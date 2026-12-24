@@ -8,6 +8,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
+import { IntoSidebar } from '../shell/sidebar.ts'
 import { UserPage } from './UserPage.ts'
 
 const created = DateTime.makeUnsafe(0)
@@ -48,6 +49,7 @@ it.effect('a user with several project types opens without one picked', () =>
 			.keepPending('friends')
 			.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }))
 			.expectMount(TrackRows())
+			.expectMount(IntoSidebar())
 			.expect(HtmlLocator.role('heading', { name: 'steve' }))
 			.toExist(),
 	),

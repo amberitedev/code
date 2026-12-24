@@ -310,6 +310,7 @@ pub struct SavedSecrets {
 
 pub struct SavedMinecraftAccount {
     pub access_token: String,
+    pub refresh_token: String,
     pub name: String,
     pub id: uuid::Uuid,
 }
@@ -387,6 +388,7 @@ pub struct Engine {
     pub(crate) workflows: crate::workflows::Workflows,
     pub(crate) instance_locks: InstanceLocks,
     pub(crate) publish_reports: crate::api::instance::PublishReports,
+    pub(crate) shares: Arc<crate::sharing::shares::HeldShares>,
     pub(crate) uploads: crate::rpc::Uploads,
     /// What each kind of instance does its own way.
     pub(crate) kinds: crate::kinds::Kinds,
@@ -536,6 +538,7 @@ impl Engine {
                 instance_locks: InstanceLocks::default(),
                 publish_reports: crate::api::instance::PublishReports::default(
                 ),
+                shares: Arc::default(),
                 uploads,
                 kinds: crate::kinds::Kinds::default(),
                 process_manager: ProcessManager::new(),

@@ -125,6 +125,8 @@ const hostless = Layer.mergeAll(
 					}),
 				RetryStartup: () => Effect.void,
 				WatchScreenshots: () => Stream.make([]),
+				WatchAccount: () => Stream.make({ _tag: 'SignedOut' } as const),
+				RefreshAccount: () => Effect.void,
 				WatchFriends: () =>
 					Stream.make({ userId: null, friends: [], blocked: [], connection: 'offline' as const }),
 				AddFriend: () => Effect.fail(new NotSignedIn()),

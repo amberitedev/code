@@ -1,4 +1,5 @@
 import { SharedInstanceSummary, ShareStorage } from '@amberite/contracts/backend'
+import type { AccountState } from '@amberite/contracts/desktop'
 import {
 	BackendRefused,
 	EngineError,
@@ -9,8 +10,10 @@ import {
 	ModLoader,
 	NotShareOwner,
 	NotSignedIn,
+	ProjectType,
 	SessionEnded,
 	SharedInstanceHistoryEntry,
+	SharedInstanceInstallPreview,
 	SharedInstanceInvite,
 	SharedInstancePublishPreview,
 	SharedInstanceUpdatePreview,
@@ -21,14 +24,16 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import * as SubscriptionRef from 'effect/SubscriptionRef'
+import * as Struct from 'effect/Struct'
 import { Query } from 'effect/ui'
 
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
+import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
-import { feedKeys, Where } from '../instances.ts'
-import { Session } from '../session.ts'
+import { engineAt, feedKeys, Where } from '../instances.ts'
+import { Modrinth } from '../modrinth.ts'
+import { ManagedContentItem } from './content/InstanceContent.ts'
 
 /** A share the account can install, and whether it owns it. */
 export const AccessibleShare = Schema.Struct({
@@ -37,41 +42,32 @@ export const AccessibleShare = Schema.Struct({
 })
 export type AccessibleShare = typeof AccessibleShare.Type
 
+/** What installing a share the account is in already takes to know of it. */
+export const JoinedShare = AccessibleShare.mapFields(
+	Struct.pick(['id', 'name', 'icon', 'iconConfig', 'ownerId', 'owned']),
+)
+export type JoinedShare = typeof JoinedShare.Type
+
+/** Every share `account` can install. */
+export const accessibleShares = (account: AccountState): ReadonlyArray<AccessibleShare> =>
+	account._tag === 'Known'
+		? account.shares.map((share) => ({ ...share, owned: share.ownerId === account.user.id }))
+		: []
+
 /**
- * Every share the account can install, on this machine already or not; none while signed out or
- * the backend cannot be reached, when none could be installed. Nothing pushes a change made
- * elsewhere, so a command that changes them invalidates this, and reopening the list asks again.
+ * Every share the account can install, on this machine already or not, live; none while signed out
+ * or the backend was not reached yet, when none could be installed.
  */
 export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
 	'sharing/AccessibleShares',
-	{ success: Schema.Array(AccessibleShare), idleTimeToLive: '30 seconds' },
+	{ success: Schema.Array(AccessibleShare) },
 ) {
 	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const backend = yield* Backend
-			const { signedIn } = yield* Session
-			return () =>
-				SubscriptionRef.changes(signedIn).pipe(
-					Stream.switchMap((account) =>
-						account === null
-							? Stream.succeed([])
-							: Stream.fromEffect(
-									backend.ListSharedInstances().pipe(
-										Effect.map((shares) =>
-											shares.map((share) => ({
-												...share,
-												owned: share.ownerId === account.userId,
-											})),
-										),
-										// Failing would close the stream, which then misses the next sign-in or sign-out.
-										Effect.catch((error) =>
-											Effect.as(Effect.logWarning('Could not list the shares', error), []),
-										),
-									),
-								),
-					),
-				)
-		}),
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.WatchAccount().pipe(Stream.map(accessibleShares), Stream.changes, Stream.orDie),
+		),
 	)
 }
 
@@ -81,8 +77,14 @@ export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
  */
 export const JoinSource = Schema.TaggedUnion({
 	Link: { inviteId: Schema.String },
-	Pending: { sharedInstanceId: Schema.String, name: Schema.String },
-	Joined: { share: AccessibleShare },
+	Pending: {
+		sharedInstanceId: Schema.String,
+		name: Schema.String,
+		managerId: Schema.NullOr(Schema.String),
+		icon: Schema.NullOr(Schema.String),
+		iconConfig: Schema.NullOr(IconConfig),
+	},
+	Joined: { share: JoinedShare },
 })
 export type JoinSource = typeof JoinSource.Type
 
@@ -92,7 +94,11 @@ export const JoinPreview = Schema.Struct({
 	name: Schema.String,
 	gameVersion: Schema.String,
 	loader: ModLoader,
+	iconUrl: Schema.NullOr(Schema.String),
 	modCount: Schema.Number,
+	contentVersionIds: Schema.Array(Schema.String),
+	/** The files Modrinth doesn't know. */
+	externalFiles: SharedInstanceInstallPreview.fields.externalFiles,
 	inviter: Schema.NullOr(
 		Schema.Struct({ name: Schema.String, avatar: Schema.NullOr(Schema.String) }),
 	),
@@ -113,12 +119,14 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 		success: JoinPreview,
 		error: EngineError,
 		staleTime: '0 millis',
+		// A kept one would miss that the share was installed since.
+		idleTimeToLive: 0,
 	},
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Engine,
-			(engine) =>
+			Effect.all([Engine, Backend]),
+			([engine, backend]) =>
 				({ source }) =>
 					Effect.gen(function* () {
 						const unknown = {
@@ -140,20 +148,40 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 									instanceIconUrl: invite.instanceIconUrl,
 									instanceIconConfig: invite.instanceIconConfig,
 								})),
-							Pending: ({ sharedInstanceId, name }) =>
+							Pending: ({ sharedInstanceId, name, managerId, icon, iconConfig }) =>
 								Effect.map(
 									engine.GetSharedInstanceInstallPreview({ sharedInstanceId, name }),
-									(install) => ({ ...install, ...unknown }),
-								),
-							Joined: ({ share }) =>
-								Effect.map(
-									engine.GetSharedInstanceInstallPreview({
-										sharedInstanceId: share.id,
-										name: share.name,
-									}),
 									(install) => ({
 										...install,
 										...unknown,
+										managerId,
+										instanceIconUrl: icon,
+										instanceIconConfig: iconConfig,
+									}),
+								),
+							Joined: ({ share }) =>
+								Effect.map(
+									Effect.all(
+										[
+											engine.GetSharedInstanceInstallPreview({
+												sharedInstanceId: share.id,
+												name: share.name,
+											}),
+											share.owned
+												? Effect.succeed([])
+												: backend
+														.GetUsers({ ids: [share.ownerId] })
+														.pipe(Effect.orElseSucceed(() => [])),
+										],
+										{ concurrency: 2 },
+									),
+									([install, [owner]]) => ({
+										...install,
+										...unknown,
+										inviter:
+											owner === undefined
+												? null
+												: { name: owner.username, avatar: owner.avatarUrl ?? null },
 										// The engine installs a share with no manager as its owner's own.
 										managerId: share.owned ? null : share.ownerId,
 										instanceIconUrl: share.icon,
@@ -173,7 +201,10 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 							name: preview.name,
 							gameVersion: preview.gameVersion,
 							loader: preview.loader,
+							iconUrl: preview.iconUrl,
 							modCount: preview.modCount,
+							contentVersionIds: preview.contentVersionIds,
+							externalFiles: preview.externalFiles,
 							inviter: preview.inviter && {
 								name: preview.inviter.name,
 								avatar: preview.inviter.avatar,
@@ -186,6 +217,74 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 							installed: installed ? { id: installed.id, name: installed.name } : null,
 						}
 					}).pipe(Effect.catchTags({ RpcClientError: Effect.die })),
+		),
+	)
+}
+
+const isProjectType = Schema.is(ProjectType)
+
+/** What a share or modpack holds, named from Modrinth, for someone who has not installed it. */
+export class NotInstalledContent extends Query.Service<NotInstalledContent>()(
+	'sharing/NotInstalledContent',
+	{
+		args: {
+			versionIds: JoinPreview.fields.contentVersionIds,
+			externalFiles: JoinPreview.fields.externalFiles,
+		},
+		success: Schema.Array(ManagedContentItem),
+		error: Schema.String,
+		staleTime: '5 minutes',
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Modrinth,
+			(modrinth) =>
+				({ versionIds, externalFiles }) =>
+					Effect.gen(function* () {
+						const known = yield* Effect.forEach(
+							new Set(versionIds),
+							(id) =>
+								Effect.gen(function* () {
+									const version = yield* modrinth.getVersion(id)
+									const project = yield* modrinth
+										.getProject(version.projectId)
+										.pipe(Effect.catchTags({ ProjectNotFound: () => Effect.succeed(null) }))
+									const type =
+										project?.projectType === 'shader' ? 'shaderpack' : project?.projectType
+									return [
+										{
+											id,
+											file_name: version.files[0]?.filename ?? project?.title ?? version.name,
+											project_type: isProjectType(type) ? type : ('mod' as const),
+											enabled: true,
+											project: {
+												id: version.projectId,
+												title: project?.title ?? version.name,
+												icon_url: project?.iconUrl ?? null,
+											},
+											version: { id, version_number: version.versionNumber },
+											owner: null,
+											embedded_metadata: null,
+										},
+									]
+								}).pipe(Effect.catchTags({ VersionNotFound: () => Effect.succeed([]) })),
+							{ concurrency: 'unbounded' },
+						)
+						return [
+							...externalFiles.map(({ fileName, fileType }) => ({
+								id: `external:${fileType}:${fileName}`,
+								file_name: fileName,
+								project_type: isProjectType(fileType) ? fileType : ('mod' as const),
+								enabled: true,
+								project: null,
+								version: null,
+								owner: null,
+								embedded_metadata: null,
+							})),
+							...known.flat(),
+						]
+					}).pipe(Effect.mapError((error) => error.message)),
 		),
 	)
 }
@@ -267,7 +366,7 @@ export const ShareMember = Schema.Struct({
 })
 export type ShareMember = typeof ShareMember.Type
 
-/** The people an instance's share reaches, with their names from the backend's public profiles, live. */
+/** The people an instance's share reaches, live. */
 export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/ShareMembers', {
 	args: { instanceId: Schema.String },
 	success: Schema.Array(ShareMember),
@@ -275,31 +374,20 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Engine, Backend]),
-			([engine, backend]) =>
+			Engine,
+			(engine) =>
 				({ instanceId }) =>
 					engine.WatchSharedInstanceUsers({ instanceId }).pipe(
 						Stream.catchTags({ RpcClientError: Stream.die }),
-						Stream.mapEffect(({ users }) =>
-							users.length === 0
-								? Effect.succeed([])
-								: backend.GetUsers({ ids: users.map((user) => user.id) }).pipe(
-										Effect.orElseSucceed(() => []),
-										Effect.map((profiles) =>
-											users.map((user) => {
-												const profile = profiles.find((each) => each.id === user.id)
-												return {
-													id: user.id,
-													username: profile?.username ?? user.id,
-													avatarUrl: profile?.avatarUrl ?? null,
-													joinedAt: user.joinedAt,
-													lastPlayed: user.lastPlayed,
-													method:
-														user.joinType === 'link' ? ('link' as const) : ('direct' as const),
-												}
-											}),
-										),
-									),
+						Stream.map(({ users }) =>
+							users.map((user) => ({
+								id: user.id,
+								username: user.username,
+								avatarUrl: user.avatarUrl,
+								joinedAt: user.joinedAt,
+								lastPlayed: user.lastPlayed,
+								method: user.joinType === 'link' ? ('link' as const) : ('direct' as const),
+							})),
 						),
 					),
 		),
@@ -329,19 +417,24 @@ export class ShareInviteLinks extends Query.StreamService<ShareInviteLinks>()(
 
 /** What publishing the instance now would change for its members. `null` when it has no share. */
 export class PublishPreview extends Query.Service<PublishPreview>()('sharing/PublishPreview', {
-	args: { instanceId: Schema.String },
+	args: { where: Where, instanceId: Schema.String },
+	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Schema.NullOr(SharedInstancePublishPreview),
 	error: ShareError,
 	staleTime: '0 millis',
+	// A kept one would miss what changed since, which a push then leaves out.
+	idleTimeToLive: 0,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Engine,
-			(engine) =>
-				({ instanceId }) =>
-					engine
-						.GetSharedInstancePublishPreview({ instanceId })
-						.pipe(Effect.catchTags({ RpcClientError: Effect.die })),
+			Effect.context<Engine | Cores>(),
+			(context) =>
+				({ where, instanceId }) =>
+					Effect.scoped(
+						Effect.flatMap(engineAt(where), (engine) =>
+							engine.GetSharedInstancePublishPreview({ instanceId }),
+						),
+					).pipe(Effect.catchTags({ RpcClientError: Effect.die }), Effect.provideContext(context)),
 		),
 	)
 }

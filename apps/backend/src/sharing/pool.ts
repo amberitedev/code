@@ -1,112 +1,152 @@
-import * as NodeBuffer from 'node:buffer'
 import { D1Client } from '@effect/sql-d1/D1Client'
 import { Statement } from 'effect/sql'
 import { idList } from '../common/json'
 import { iso, nowMillis } from '../common/time'
-import type { StoredShare, VersionDownload, VersionUpload } from '@amberite/contracts/backend'
+import {
+	NotFound,
+	type StoredShare,
+	type VersionDownload,
+	type VersionUpload,
+} from '@amberite/contracts/backend'
 import type { StoreHost } from '@amberite/contracts/tickets'
 import * as Clock from 'effect/Clock'
-import * as Digest from 'effect/crypto/Digest'
 import * as Effect from 'effect/Effect'
 import * as Random from 'effect/Random'
 
 import { isPrivateHost } from '../common/address'
-import { writeR2 } from '../common/r2'
 import { all, Bindings } from '../common/services'
 import { fetchTicket, storeTicket } from '../cores/tickets'
 
 // The pool side of sharing: which Core holds a share, the manifest an owner's App sends, and the
-// tickets that let Apps talk to stores. The backend never
-// carries a file byte: it keeps manifests in R2, one row per version in D1, and signs tickets.
+// tickets that let Apps talk to stores. The backend never carries a file byte: it keeps manifests
+// in R2, one row per version in D1, and signs tickets.
 
 /** Ready versions a share keeps, files included. */
 export const KEPT_VERSIONS = 5
 /** How long an unconfirmed version blocks the next push: the store ticket's life. */
 export const UNCONFIRMED_TTL_MS = 60 * 60_000
 /** A Core that has not reported its storage for this long takes no new shares. */
-const REPORT_FRESH_MS = 2 * 86_400_000
+export const REPORT_FRESH_MS = 2 * 86_400_000
 /** The hash of a version with no files: SHA-256 of nothing. */
 export const EMPTY_ROOT = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 
-export const manifestKey = (instanceId: string, version: number) =>
+export type VersionRow = {
+	instance_id: string
+	version: number
+	version_hash: string
+	bytes: number
+	added: number | null
+	ready: number
+	created: string
+	/** How many objects the version has, and how long its preview is: where its parts are in R2. */
+	objects: number
+	preview: number
+}
+
+/** A version's distinct objects: their hashes one after the other, sorted, and the size of each. */
+export type Objects = { hashes: Uint8Array; sizes: Uint32Array }
+
+/** What a push's attachment spends on each object: its hash, and its size. */
+export const HASH_BYTES = 32
+const SIZE_BYTES = 4
+export const ENTRY_BYTES = HASH_BYTES + SIZE_BYTES
+
+/** Where R2 keeps a version: the attachment its push came with, as it came. */
+export const versionKey = (instanceId: string, version: number) =>
 	`manifests/${instanceId}/${version}`
 
-const objectsKey = (instanceId: string, version: number) =>
-	`${manifestKey(instanceId, version)}.objects`
+type StoredVersionRow = Pick<VersionRow, 'instance_id' | 'version' | 'objects' | 'preview'>
 
-/** Everything R2 keeps of a version. */
-export const versionKeys = (instanceId: string, version: number) => [
-	manifestKey(instanceId, version),
-	objectsKey(instanceId, version),
-]
-
-/**
- * A version's distinct objects, sorted by hash: every hash in one string, 64 characters each, and
- * the sizes in the same order. Kept beside the manifest, so a push hashes and counts thousands of
- * files without reading them one by one.
- */
-export type Objects = { versionHash: string; bytes: number; hashes: string; sizes: string }
-
-export const objectsText = ({ versionHash, bytes, hashes, sizes }: Objects) =>
-	[versionHash, bytes, hashes, sizes].join('\n')
-
-export const readObjects = Effect.fn('sharing.pool.readObjects')(function* (key: string) {
-	const env = yield* Bindings
-	const text = yield* Effect.promise(async () => (await env.FILES.get(key))?.text())
-	if (text === undefined) return undefined
-	const [versionHash = '', bytes, hashes = '', sizes = ''] = text.split('\n')
-	return { versionHash, bytes: Number(bytes), hashes, sizes } satisfies Objects
-})
-
-/** The objects of a stored version. */
-export const versionObjects = (instanceId: string, version: number) =>
-	readObjects(objectsKey(instanceId, version))
-
-export const putVersionObjects = Effect.fn('sharing.pool.putVersionObjects')(function* (
-	instanceId: string,
-	version: number,
-	objects: Objects,
+/** Part of a stored version, from `offset` for `length` bytes or to its end. */
+const part = Effect.fn('sharing.pool.part')(function* (
+	version: StoredVersionRow,
+	offset: number,
+	length?: number,
 ) {
 	const env = yield* Bindings
-	yield* writeR2(() => env.FILES.put(objectsKey(instanceId, version), objectsText(objects)))
+	const object = yield* Effect.promise(() =>
+		env.FILES.get(versionKey(version.instance_id, version.version), {
+			range: length === undefined ? { offset } : { offset, length },
+		}),
+	)
+	if (!object) return yield* NotFound.of('shareVersion')
+	return { object, body: object.body, size: length ?? object.size - offset }
 })
 
-/** The hash of a version with these objects: of their hashes as raw bytes. */
-export const hashOf = Effect.fn('sharing.pool.hashOf')(function* ({ hashes }: Objects) {
-	const digests = yield* Digest.Digest
-	// The runtime's own decoder: Effect's takes about 5 ms for 4,096 hashes on a new isolate.
-	return yield* digests.digestHex(Digest.sha256, NodeBuffer.Buffer.from(hashes, 'hex'))
-})
+/** The version's `VersionManifest`, to send without reading it. */
+export const manifestOf = (version: StoredVersionRow) =>
+	part(version, version.objects * ENTRY_BYTES + version.preview)
 
-/** The bytes of `objects` that `before` did not have: one walk, since both are sorted. */
-export function addedBytes(objects: Objects, before: Objects | undefined): number {
-	if (!before) return objects.bytes
-	if (objects.hashes === before.hashes) return 0
+/** The version's `VersionPreview`, to send without reading it. */
+export const previewOf = (version: StoredVersionRow) =>
+	part(version, version.objects * ENTRY_BYTES, version.preview)
+
+/** The version's objects: their hashes, sorted, and sizes. Null when R2 has lost it. */
+export const objectsOf = Effect.fn('sharing.pool.objectsOf')(
+	function* (version: StoredVersionRow) {
+		if (!version.objects) return { hashes: new Uint8Array(), sizes: new Uint32Array() }
+		const { object } = yield* part(version, 0, version.objects * ENTRY_BYTES)
+		const stored = new Uint8Array(yield* Effect.promise(() => object.arrayBuffer()))
+		return {
+			hashes: stored.subarray(0, version.objects * HASH_BYTES),
+			sizes: sizesOf(stored, version.objects),
+		}
+	},
+	Effect.catchTags({ NotFound: () => Effect.succeed(null) }),
+)
+
+/** Orders the hash at `a` in `left` and the one at `b` in `right`. */
+const compareHashes = (left: Uint8Array, a: number, right: Uint8Array, b: number) => {
+	for (let index = 0; index < HASH_BYTES; index++) {
+		const difference = left[a + index]! - right[b + index]!
+		if (difference) return difference
+	}
+	return 0
+}
+
+/** The bytes of the objects that are not in `before`: one walk, since both are sorted. */
+export function addedBytes(
+	{ hashes, sizes }: Objects,
+	before: Uint8Array = new Uint8Array(),
+): number {
 	let added = 0
 	let old = 0
-	for (const [index, size] of objects.sizes.split(' ').entries()) {
-		const object = objects.hashes.slice(index * 64, index * 64 + 64)
-		while (old < before.hashes.length && before.hashes.slice(old, old + 64) < object) old += 64
-		if (before.hashes.slice(old, old + 64) !== object) added += Number(size)
+	for (let index = 0; index < sizes.length; index++) {
+		const at = index * HASH_BYTES
+		while (old < before.length && compareHashes(before, old, hashes, at) < 0) old += HASH_BYTES
+		if (old >= before.length || compareHashes(before, old, hashes, at)) added += sizes[index]!
 	}
 	return added
 }
 
-const HOLDER_COLUMNS =
-	'id, address, public_address AS publicAddress, cert_fingerprint AS certFingerprint'
+/** The sizes behind the hashes in a push's attachment, little endian as every Worker is. */
+export const sizesOf = (attachment: Uint8Array, objects: number) => {
+	const start = objects * HASH_BYTES
+	return new Uint32Array(attachment.slice(start, start + objects * SIZE_BYTES).buffer)
+}
+
+/** A `HolderRow` of the Core `c`. */
+export const HOLDER_COLUMNS =
+	'c.id, c.address, c.public_address AS publicAddress, c.cert_fingerprint AS certFingerprint'
 
 type Candidate = StoreHost & { owner_id: string; room: number }
 
+/** Placement draws from this many Cores, however many offer storage. */
+const MAX_CANDIDATES = 50
+
 /**
- * Cores that may take a new share: storage on, running as a service with a public address that is
- * not on a private network (neither required in local development), room under their cap, and a
- * storage report within two days.
+ * Cores that may take a new share. Only the ones that reported last, which the index
+ * `core_storage_open` gives without reading the rest: every Core reports twice a day, so each gets
+ * its turn.
  */
-const eligibleCores = Effect.gen(function* () {
+export const eligibleCores = Effect.gen(function* () {
 	const env = yield* Bindings
 	const local = env.LOCAL_DEV === 'true'
+	const service = Statement.literal(
+		local ? '' : 'AND s.service = 1 AND c.public_address IS NOT NULL',
+	)
 	const rows =
-		yield* all<Candidate>`SELECT c.${Statement.literal(HOLDER_COLUMNS.replaceAll(', ', ', c.'))}, c.owner_id, s.cap - s.used AS room FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND s.cap > s.used AND s.reported > ${iso((yield* Clock.currentTimeMillis) - REPORT_FRESH_MS)} AND (${local ? 1 : 0} OR (s.service = 1 AND c.public_address IS NOT NULL)) AND c.cert_fingerprint IS NOT NULL`
+		yield* all<Candidate>`SELECT ${Statement.literal(HOLDER_COLUMNS)}, c.owner_id, s.cap - s.used AS room FROM core_storage s JOIN cores c ON c.id = s.core_id WHERE s.enabled = 1 AND s.cap > s.used AND s.reported > ${iso((yield* Clock.currentTimeMillis) - REPORT_FRESH_MS)} ${service} AND c.cert_fingerprint IS NOT NULL ORDER BY s.reported DESC LIMIT ${MAX_CANDIDATES}`
 	if (local) return rows
 	return rows.filter(
 		(core) => core.publicAddress && !isPrivateHost(new URL(core.publicAddress).hostname),
@@ -152,7 +192,12 @@ export const placeFrom = Effect.fn('sharing.pool.placeFrom')(function* (
 	current: Placement,
 	own: readonly { id: string; enabled: number }[],
 	offering: readonly { id: string }[],
-	{ serverCore, members }: { serverCore: string | null; members: boolean },
+	{
+		serverCore,
+		members,
+		// Read only when a copy needs a new Core, so a push whose copies stay put reads no other Core.
+		eligible = eligibleCores,
+	}: { serverCore: string | null; members: boolean; eligible?: typeof eligibleCores },
 ) {
 	const privateCores = own.filter((core) => !core.enabled).map((core) => core.id)
 	if (privateCores.length) {
@@ -164,10 +209,9 @@ export const placeFrom = Effect.fn('sharing.pool.placeFrom')(function* (
 	const kept = [current.home, current.replica].filter(
 		(id): id is string => id !== null && offering.some((core) => core.id === id),
 	)
-	// Read only when a copy needs a new Core, so a push whose copies stay put reads no other Core.
-	const eligible = yield* Effect.cached(eligibleCores)
+	const open = yield* Effect.cached(eligible)
 	const candidates = (mine: boolean) =>
-		Effect.map(eligible, (cores) => cores.filter((core) => (core.owner_id === ownerId) === mine))
+		Effect.map(open, (cores) => cores.filter((core) => (core.owner_id === ownerId) === mine))
 	// With no one else's Core to take it, the owner's own Core that offers storage does, as the
 	// pool's first Core must for its owner; a later push moves it once another Core can.
 	const roll = yield* Random.next
@@ -183,22 +227,11 @@ export const placeFrom = Effect.fn('sharing.pool.placeFrom')(function* (
 	} satisfies Placement
 })
 
-/** `placeFrom`, reading what it decides from. */
-export const place = Effect.fn('sharing.pool.place')(function* (
-	ownerId: string,
-	current: Placement,
-	options: { serverCore: string | null; members: boolean },
-) {
-	const sql = yield* D1Client
-	const [own, offering] = yield* Effect.orDie(sql.batch(placementReads(sql, ownerId, current)))
-	return yield* placeFrom(ownerId, current, own, offering, options)
-})
-
 /** A Core as `cores` holds it: one that does not serve HTTPS yet has no fingerprint. */
-type HolderRow = Omit<StoreHost, 'certFingerprint'> & { certFingerprint: string | null }
+export type HolderRow = Omit<StoreHost, 'certFingerprint'> & { certFingerprint: string | null }
 
 /** The rows among `rows` with these ids, in the given order, that the App can reach. */
-function reachable(ids: string[], rows: readonly HolderRow[]): StoreHost[] {
+export function reachable(ids: (string | null)[], rows: readonly HolderRow[]): StoreHost[] {
 	return ids.flatMap((id) =>
 		rows.flatMap(({ certFingerprint, ...row }) =>
 			row.id === id && certFingerprint !== null ? [{ ...row, certFingerprint }] : [],
@@ -208,26 +241,14 @@ function reachable(ids: string[], rows: readonly HolderRow[]): StoreHost[] {
 
 /** The Core `uploadTo` takes, for a caller to read with whatever else it needs. */
 export const holderRead = (sql: D1Client, id: string | null) =>
-	sql<HolderRow>`SELECT ${sql.literal(HOLDER_COLUMNS)} FROM cores WHERE id = ${id}`
+	sql<HolderRow>`SELECT ${sql.literal(HOLDER_COLUMNS)} FROM cores c WHERE c.id = ${id}`
 
 /** The Cores with these ids, in the given order, as the App reaches them. */
 export const holders = Effect.fn('sharing.pool.holders')(function* (ids: (string | null)[]) {
 	const wanted = ids.filter((id): id is string => id !== null)
 	if (!wanted.length) return []
 	const rows =
-		yield* all<HolderRow>`SELECT ${Statement.literal(HOLDER_COLUMNS)} FROM cores WHERE id IN (SELECT value FROM json_each(${idList(wanted)}))`
-	return reachable(wanted, rows)
-})
-
-/** The Cores that confirmed holding `root` among `ids`. */
-export const confirmedHolders = Effect.fn('sharing.pool.confirmedHolders')(function* (
-	ids: (string | null)[],
-	root: string,
-) {
-	const wanted = ids.filter((id): id is string => id !== null)
-	if (!wanted.length) return []
-	const rows =
-		yield* all<HolderRow>`SELECT ${Statement.literal(HOLDER_COLUMNS.replaceAll(', ', ', c.').replace('id', 'c.id'))} FROM cores c JOIN core_holdings h ON h.core_id = c.id WHERE h.version_hash = ${root} AND c.id IN (SELECT value FROM json_each(${idList(wanted)}))`
+		yield* all<HolderRow>`SELECT ${Statement.literal(HOLDER_COLUMNS)} FROM cores c WHERE c.id IN (SELECT value FROM json_each(${idList(wanted)}))`
 	return reachable(wanted, rows)
 })
 
@@ -289,12 +310,14 @@ type ShareRow = {
 	added: number | null
 	ready: number
 	created: string
+	objects: number
+	preview: number
 }
 
 /** What `sharesFrom` makes shares of, for a caller to read with whatever else it needs. */
 export const shareReads = (sql: D1Client, ownerId: string) =>
 	[
-		sql<ShareRow>`SELECT i.id, i.name, i.home, i.replica, v.version, v.bytes, v.added, v.ready, v.created
+		sql<ShareRow>`SELECT i.id, i.name, i.home, i.replica, v.version, v.bytes, v.added, v.ready, v.created, v.objects, v.preview
 			FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id AND (v.ready = 1 OR v.created > ${iso(nowMillis() - UNCONFIRMED_TTL_MS)})
 			WHERE i.owner_id = ${ownerId} ORDER BY i.created, i.id, v.version`,
 		sql<{ id: string }>`SELECT id FROM cores WHERE owner_id = ${ownerId}`,

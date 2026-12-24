@@ -1,7 +1,8 @@
 //! The writer of a share's versions: hash the files, keep the
 //! configs the owner still shares, reuse keys from the previous version, encrypt, create the
-//! version on the backend, store the objects on the Core it picks, and wait until that Core
-//! confirms them.
+//! version on the backend in one call, and store the objects on the Core it picks, which answers
+//! once it confirmed them to the backend. A push reads nothing first: it names the version it
+//! changes, and the backend refuses it when that is not the latest.
 //!
 //! The App pushes an instance's share with [`push`], and a Core pushes a server's share with
 //! the same call. Each caller reads what goes into a version from its own state and turns it
@@ -26,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-rsfx::import!({ MAX_SHARE_BYTES, MAX_VERSION_FILES, PUSH_BATCH_FILES } from "@amberite/contracts/limits");
+rsfx::import!({ MAX_SHARE_BYTES, MAX_VERSION_FILES } from "@amberite/contracts/limits");
 use futures::future::BoxFuture;
 use futures::{StreamExt, TryStreamExt};
 use rsfx::import;
@@ -38,22 +39,23 @@ use crate::sharing::backend::BackendCallError;
 use crate::sharing::crypto;
 use crate::sharing::rules::ShareScope;
 use crate::sharing::shares::{Caller, ShareBackend, Unavailable};
-use crate::sharing::versions::configs;
+use crate::sharing::versions::{
+    InvalidManifest, SharedVersion, check, configs, loader, loader_name,
+};
 
 import!({
-    BackendError, BackendRpcs, CreatedVersion, ExternalFile, InstanceVersion, VersionContent
+    BackendError, BackendRpcs, Conflict, ConflictReason, CreatedVersion, ExternalFile, ShareIcon,
+    VersionContent, VersionManifest
 } from "@amberite/contracts/backend");
 
-use backend_rpcs::{
-    AddServerShareVersionFiles, AddVersionFiles, CreateServerShareVersion,
-    CreateVersion, GetLatestShareVersion, GetLatestVersion, GetShareVersion,
-    GetVersion,
-};
+use backend_rpcs::{CreateServerShareVersion, CreateVersion};
 
 /// Files hashed or encrypted at once.
 const CONCURRENCY: usize = 4;
-/// The Core confirms a stored version to the backend on its own, so a push waits up to a minute.
-const CONFIRM_INTERVAL: Duration = Duration::from_secs(2);
+/// A Core that stored a version answers once the backend knows. When it could not say so, the push
+/// asks the backend for up to a minute.
+const CONFIRM_INTERVAL: Duration =
+    Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +72,11 @@ pub enum PushError {
     PushInFlight,
     #[error("nothing changed since the latest version")]
     Unchanged,
+    /// The version it changes is not the latest.
+    #[error("the share has a newer version")]
+    Behind,
+    #[error(transparent)]
+    Invalid(#[from] InvalidManifest),
     /// A limit in the words the user is shown.
     #[error("{0}")]
     Refused(String),
@@ -110,10 +117,24 @@ pub type LocateConfig = dyn Fn(String) -> BoxFuture<'static, std::io::Result<Opt
     + Send
     + Sync;
 
-/// Called with a version's number and files once the backend has it, before they are uploaded:
-/// from here on it can become the latest version even if the push fails.
-pub type OnCreated =
-    dyn Fn(i32, &[ExternalFile]) -> BoxFuture<'static, ()> + Send + Sync;
+/// The share a push goes to.
+#[derive(Clone, Copy)]
+pub struct Target<'a> {
+    pub share_id: &'a str,
+    /// What it is called from now on.
+    pub name: &'a str,
+    /// `None` keeps its icon.
+    pub icon: Option<&'a ShareIcon>,
+    /// The latest ready version, which this one changes. `None` for a share's first.
+    pub latest: Option<&'a SharedVersion>,
+    /// A Core of the owner running a server of this share, which the backend makes its home.
+    pub server_core: Option<&'a str>,
+}
+
+/// Called with a version's files before the backend gets it: from here on it can become the latest
+/// version even if the push fails, or its answer is lost.
+pub type OnCreating =
+    dyn Fn(&[ExternalFile]) -> BoxFuture<'static, ()> + Send + Sync;
 
 /// How a push keeps the configs the latest version carries and it does not send again.
 #[derive(Clone, Copy)]
@@ -146,10 +167,9 @@ pub enum PushEvent<'a> {
 pub struct Pushed {
     pub version: i32,
     /// The latest ready version before this push: the one it changed.
-    pub previous: Option<InstanceVersion>,
-    /// The version's files as its manifest lists them.
-    pub external_files: Vec<ExternalFile>,
-    /// Where the bytes of each of `external_files` are, in the same order. They stay readable
+    pub previous: Option<SharedVersion>,
+    pub manifest: VersionManifest,
+    /// Where the bytes of each of its external files are, in the same order. They stay readable
     /// for as long as the caller keeps the files it pushed.
     pub paths: Vec<PathBuf>,
 }
@@ -164,26 +184,23 @@ struct Object {
     plain: [u8; 32],
 }
 
-/// Pushes a new version of the share `share_id` holding `files`, plus the configs of the latest
-/// version that `kept` keeps, and returns it once members can install it.
-/// `server_core` is a Core of the owner running a server of this share, which the backend makes
-/// its home. Encrypted files wait in a folder of their own under `scratch` until the Core has
-/// them.
+/// Pushes a new version of the share `target` holding `files`, plus the configs of the latest
+/// version that `kept` keeps, and returns it once members can install it. Encrypted files wait in
+/// a folder of their own under `scratch` until the Core has them.
 #[allow(clippy::too_many_arguments)]
 pub async fn push(
     backend: &ShareBackend,
     store: &StoreClient,
-    share_id: &str,
+    target: Target<'_>,
     content: &VersionContent,
-    server_core: Option<&str>,
     files: Vec<PushFile>,
     kept: KeptConfigs<'_>,
     scratch: &Path,
-    on_created: &OnCreated,
+    on_creating: &OnCreating,
     on_event: &mut (dyn FnMut(PushEvent<'_>) + Send),
 ) -> Result<Pushed, PushError> {
-    let previous = previous_versions(backend, share_id).await?;
-    let files = with_kept_configs(&previous, files, kept, on_event).await?;
+    let latest = target.latest;
+    let files = with_kept_configs(latest, files, kept, on_event).await?;
     let hashed = hash::hash_files(&files).await?;
     on_event(PushEvent::Hashed(&hashed));
     if let Some(file) = hashed.iter().find(|file| file.executable) {
@@ -200,7 +217,7 @@ pub async fn push(
             "A shared instance can hold at most {MAX_VERSION_FILES} files"
         )));
     }
-    if unchanged(&previous, content, &hashed) {
+    if latest.is_some_and(|latest| unchanged(latest, content, &hashed)) {
         return Err(PushError::Unchanged);
     }
 
@@ -208,20 +225,19 @@ pub async fn push(
     let result = push_hashed(
         backend,
         store,
-        share_id,
+        target,
         content,
-        server_core,
-        &previous,
         &hashed,
+        scratch,
         &folder,
-        on_created,
+        on_creating,
         on_event,
     )
     .await;
-    let result = result.map(|(version, external_files)| Pushed {
+    let result = result.map(|(version, manifest)| Pushed {
         version,
-        previous: previous.into_iter().next().filter(|latest| latest.ready),
-        external_files,
+        previous: latest.cloned(),
+        manifest,
         paths: hashed
             .iter()
             .map(|file| file.path().to_path_buf())
@@ -243,16 +259,21 @@ pub async fn push(
 async fn push_hashed(
     backend: &ShareBackend,
     store: &StoreClient,
-    share_id: &str,
+    target: Target<'_>,
     content: &VersionContent,
-    server_core: Option<&str>,
-    previous: &[InstanceVersion],
     hashed: &[HashedFile],
+    scratch: &Path,
     folder: &Path,
-    on_created: &OnCreated,
+    on_creating: &OnCreating,
     on_event: &mut (dyn FnMut(PushEvent<'_>) + Send),
-) -> Result<(i32, Vec<ExternalFile>), PushError> {
-    let keys = file_keys(previous, hashed);
+) -> Result<(i32, VersionManifest), PushError> {
+    let share_id = target.share_id;
+    let unfinished = scratch.join(format!("{share_id}.json"));
+    let resumed = read_unfinished(&unfinished).await;
+    let latest = target
+        .latest
+        .map_or(&[][..], |latest| &latest.manifest.external_files);
+    let keys = file_keys(resumed.iter().chain(latest), hashed);
     tokio::fs::create_dir_all(folder).await?;
     // Collected first so the stream holds plain futures, not a borrowing closure, which keeps
     // the push future Send for Tauri commands.
@@ -295,24 +316,26 @@ async fn push_hashed(
     let root =
         Hash::version_root(objects.iter().map(|object| Hash(object.object)));
 
-    let created = create_version(
-        backend,
-        share_id,
-        content,
-        server_core,
-        root,
-        &external_files,
-    )
-    .await
-    .map_err(refusal)?;
-    on_created(created.version, &external_files).await;
-    on_event(PushEvent::Created(created.version));
-    if created.ready {
-        return Ok((created.version, external_files));
-    }
+    let manifest = VersionManifest {
+        content: content.clone(),
+        version_hash: root.into(),
+        external_files,
+    };
+    check(&manifest)?;
+    // Kept until the version is ready: its keys make the next push of the same files the same
+    // version, which goes on where this one stopped.
+    let files = serde_json::to_vec(&manifest.external_files)
+        .map_err(std::io::Error::other)?;
+    tokio::fs::write(&unfinished, files).await?;
 
-    if let Some(grant) = &created.upload {
-        let sent = upload::store_version(
+    on_creating(&manifest.external_files).await;
+    let created = create_version(backend, target, &manifest)
+        .await
+        .map_err(refusal)?;
+    on_event(PushEvent::Created(created.version));
+    let mut confirmed = created.ready;
+    if let Some(grant) = created.upload.as_ref().filter(|_| !confirmed) {
+        let stored = upload::store_version(
             store,
             &grant.core,
             &grant.ticket,
@@ -321,22 +344,48 @@ async fn push_hashed(
             on_event,
         )
         .await?;
+        confirmed = stored.confirmed;
         on_event(PushEvent::Stored {
-            objects: sent.len(),
-            files: external_files
+            objects: stored.sent.len(),
+            files: manifest
+                .external_files
                 .iter()
                 .filter(|file| {
                     Hash::parse(&file.object.0)
-                        .is_some_and(|object| sent.contains(&object))
+                        .is_some_and(|object| stored.sent.contains(&object))
                 })
                 .map(|file| file.file_name.clone())
                 .collect(),
         });
     }
+    if !confirmed {
+        until_ready(backend, share_id, created.version).await?;
+    }
+    if !created.ready {
+        on_event(PushEvent::Confirmed);
+    }
+    let _ = tokio::fs::remove_file(&unfinished).await;
+    Ok((created.version, manifest))
+}
 
+/// The files of a push of the share that never finished, as it wrote them down.
+async fn read_unfinished(path: &Path) -> Vec<ExternalFile> {
+    match tokio::fs::read(path).await {
+        Ok(files) => serde_json::from_slice(&files).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Waits until members can install version `created` of the share.
+async fn until_ready(
+    backend: &ShareBackend,
+    share_id: &str,
+    created: i32,
+) -> Result<(), PushError> {
     let ready = || async {
-        match version(backend, share_id, created.version).await {
-            Ok(version) => Ok(version.ready),
+        match backend.latest(share_id, created).await {
+            Ok(latest) => Ok(latest
+                .is_some_and(|(version, ready)| ready && version >= created)),
             Err(error)
                 if Unavailable::of(&error) == Some(Unavailable::Deleted) =>
             {
@@ -363,77 +412,74 @@ async fn push_hashed(
     )
     .await
     .map_err(|_| PushError::Unconfirmed)??;
-    on_event(PushEvent::Confirmed);
-    Ok((created.version, external_files))
+    Ok(())
 }
 
-/// Creates the version on the backend: its files go first, [`PUSH_BATCH_FILES`] at a time and
-/// sorted by object, so the backend adds each batch to the last without reading either again.
+/// Creates the version on the backend, everything of it in the one call
+/// (`NewInstanceVersion` in `@amberite/contracts/backend`).
 async fn create_version(
     backend: &ShareBackend,
-    share_id: &str,
-    content: &VersionContent,
-    server_core: Option<&str>,
-    version_hash: Hash,
-    files: &[ExternalFile],
+    target: Target<'_>,
+    manifest: &VersionManifest,
 ) -> Result<CreatedVersion, BackendCallError> {
-    let mut files = files.to_vec();
-    files.sort_by(|a, b| a.object.0.cmp(&b.object.0));
-    let batches = files.chunks(PUSH_BATCH_FILES as usize);
-    let count = batches.len();
-    for (batch, files) in batches.enumerate() {
-        let (id, version_hash, files) =
-            (share_id.to_owned(), version_hash.into(), files.to_vec());
-        match backend.caller {
-            Caller::Account => {
-                let add = AddVersionFiles {
-                    id,
-                    version_hash,
-                    batch: batch as _,
-                    files,
-                };
-                backend.backend.call(add).await?
+    let content = &manifest.content;
+    let mut objects = manifest
+        .external_files
+        .iter()
+        .filter_map(|file| {
+            let object = Hash::try_from(&file.object).ok()?;
+            Some((object, u32::try_from(file.object_size).ok()?))
+        })
+        .collect::<Vec<_>>();
+    objects.sort_unstable();
+    objects.dedup();
+    let preview = serde_json::json!({
+        "content": content,
+        "files": manifest.external_files.iter().map(|file| serde_json::json!({
+            "fileName": file.file_name,
+            "fileType": file.file_type,
+        })).collect::<Vec<_>>(),
+    })
+    .to_string();
+    let invalid =
+        |error: serde_json::Error| BackendCallError::Invalid(error.to_string());
+    let mut attachment = Vec::new();
+    attachment.extend(objects.iter().flat_map(|(object, _)| object.0));
+    attachment.extend(objects.iter().flat_map(|(_, size)| size.to_le_bytes()));
+    attachment.extend(preview.as_bytes());
+    serde_json::to_writer(&mut attachment, manifest).map_err(invalid)?;
+
+    macro_rules! create {
+        ($rpc:ident) => {
+            $rpc {
+                id: target.share_id.to_owned(),
+                base: target.latest.map_or(0, |latest| latest.version) as _,
+                version_hash: manifest.version_hash.clone(),
+                objects: objects.len() as _,
+                preview: preview.len() as _,
+                game_version: content.game_version.clone(),
+                loader: loader(&loader_name(content))
+                    .expect("both are the contract's loaders"),
+                name: target.name.to_owned(),
+                icon: target.icon.cloned(),
+                server_core: target.server_core.map(str::to_owned),
             }
-            Caller::Core => {
-                let add = AddServerShareVersionFiles {
-                    id,
-                    version_hash,
-                    batch: batch as _,
-                    files,
-                };
-                backend.backend.call(add).await?
-            }
-        }
+        };
     }
-    let (id, content, version_hash, batches, server_core) = (
-        share_id.to_owned(),
-        content.clone(),
-        version_hash.into(),
-        count as _,
-        server_core.map(str::to_owned),
-    );
-    match backend.caller {
+    let backend_client = &backend.backend;
+    let created = match backend.caller {
         Caller::Account => {
-            let push = CreateVersion {
-                id,
-                content,
-                version_hash,
-                batches,
-                server_core,
-            };
-            backend.backend.call(push).await
+            backend_client
+                .exchange(create!(CreateVersion), Some(attachment))
+                .await
         }
         Caller::Core => {
-            let push = CreateServerShareVersion {
-                id,
-                content,
-                version_hash,
-                batches,
-                server_core,
-            };
-            backend.backend.call(push).await
+            backend_client
+                .exchange(create!(CreateServerShareVersion), Some(attachment))
+                .await
         }
-    }
+    };
+    Ok(created?.0)
 }
 
 /// The pool's refusals of a new version. A limit's message names the limit, and is shown as is.
@@ -441,6 +487,10 @@ fn refusal(error: BackendCallError) -> PushError {
     match error.refused() {
         Some(BackendError::NoStorage(_)) => PushError::NoStorage,
         Some(BackendError::PushInFlight(_)) => PushError::PushInFlight,
+        Some(BackendError::Conflict(Conflict {
+            reason: ConflictReason::NewerVersion,
+            ..
+        })) => PushError::Behind,
         Some(BackendError::LimitReached(limit)) => {
             PushError::Refused(limit.message.clone())
         }
@@ -448,76 +498,13 @@ fn refusal(error: BackendCallError) -> PushError {
     }
 }
 
-/// Version `version` of the share.
-async fn version(
-    backend: &ShareBackend,
-    share_id: &str,
-    version: i32,
-) -> Result<InstanceVersion, BackendCallError> {
-    let id = share_id.to_owned();
-    match backend.caller {
-        Caller::Account => {
-            backend.backend.call(GetVersion { id, version }).await
-        }
-        Caller::Core => {
-            backend.backend.call(GetShareVersion { id, version }).await
-        }
-    }
-}
-
-/// The latest version of the share.
-async fn latest_version(
-    backend: &ShareBackend,
-    share_id: &str,
-) -> Result<InstanceVersion, BackendCallError> {
-    let id = share_id.to_owned();
-    match backend.caller {
-        Caller::Account => backend.backend.call(GetLatestVersion { id }).await,
-        Caller::Core => {
-            backend.backend.call(GetLatestShareVersion { id }).await
-        }
-    }
-}
-
-/// The versions a push builds on: the latest one, then the version a crashed push left
-/// unconfirmed one past it, if there is one. A share without a version (`NotFound`) is a new
-/// share; a caller that no longer reaches it fails the push.
-async fn previous_versions(
-    backend: &ShareBackend,
-    share_id: &str,
-) -> Result<Vec<InstanceVersion>, PushError> {
-    let unless_missing =
-        |result: Result<InstanceVersion, BackendCallError>| match result {
-            Ok(version) => Ok(Some(version)),
-            Err(error)
-                if Unavailable::of(&error) == Some(Unavailable::Deleted) =>
-            {
-                Ok(None)
-            }
-            Err(error) => Err(PushError::from(error)),
-        };
-    let latest = latest_version(backend, share_id).await;
-    let Some(latest) = unless_missing(latest)? else {
-        return Ok(Vec::new());
-    };
-    let pending = if latest.ready {
-        unless_missing(version(backend, share_id, latest.version + 1).await)?
-    } else {
-        None
-    };
-    Ok([latest].into_iter().chain(pending).collect())
-}
-
-/// Whether the latest version is ready and has this content and exactly these files, so a push
-/// would only add an identical version.
+/// Whether the latest version has this content and exactly these files, so a push would only add
+/// an identical version.
 fn unchanged(
-    previous: &[InstanceVersion],
+    latest: &SharedVersion,
     content: &VersionContent,
     files: &[HashedFile],
 ) -> bool {
-    let Some(latest) = previous.first().filter(|latest| latest.ready) else {
-        return false;
-    };
     let key = |name: &str, kind: &str, sha256| {
         (name.to_owned(), kind.to_owned(), sha256)
     };
@@ -542,16 +529,16 @@ fn unchanged(
     latest.manifest.content == *content && shared == pushed
 }
 
-/// `files` plus the configs of the latest ready version that this push does not send again and
+/// `files` plus the configs of the latest version that this push does not send again and
 /// that `kept` keeps. Reports the ones it leaves out.
 async fn with_kept_configs(
-    previous: &[InstanceVersion],
+    latest: Option<&SharedVersion>,
     mut files: Vec<PushFile>,
     kept: KeptConfigs<'_>,
     on_event: &mut (dyn FnMut(PushEvent<'_>) + Send),
 ) -> Result<Vec<PushFile>, PushError> {
     let mut dropped = Vec::new();
-    for file_name in kept_configs(previous, &files) {
+    for file_name in kept_configs(latest, &files) {
         let shared = kept.scope.carries(&file_name)
             && !kept.removed.contains(&file_name);
         let path = if shared {
@@ -574,12 +561,12 @@ async fn with_kept_configs(
     Ok(files)
 }
 
-/// The configs of the latest ready version that `pushed` does not send again.
+/// The configs of the latest version that `pushed` does not send again.
 fn kept_configs(
-    previous: &[InstanceVersion],
+    latest: Option<&SharedVersion>,
     pushed: &[PushFile],
 ) -> Vec<String> {
-    let Some(latest) = previous.first().filter(|version| version.ready) else {
+    let Some(latest) = latest else {
         return Vec::new();
     };
     let pushed = pushed
@@ -596,20 +583,14 @@ fn kept_configs(
 }
 
 /// Each file's key. Content files derive theirs from their plain bytes' hash. Other files keep
-/// the key an earlier version gave the same plain bytes, so an unchanged file stays the same object and the Core already has
-/// it, and get a new random key otherwise. A push that crashed after creating its version left
-/// it unconfirmed one past the latest ready one; its keys win, so pushing the same files again
-/// gives the same version hash and resumes that upload instead of waiting for it to expire.
-fn file_keys(
-    previous: &[InstanceVersion],
+/// the key `earlier` gave the same plain bytes first, so an unchanged file stays the same object
+/// and the Core already has it, and get a new random key otherwise.
+fn file_keys<'a>(
+    earlier: impl Iterator<Item = &'a ExternalFile>,
     files: &[HashedFile],
 ) -> Vec<[u8; 32]> {
     let mut keys = HashMap::new();
-    for file in previous
-        .iter()
-        .rev()
-        .flat_map(|version| &version.manifest.external_files)
-    {
+    for file in earlier {
         let key = file.key.as_ref().and_then(|key| Hash::parse(&key.0));
         if let (Some(key), Some(plain)) = (key, Hash::parse(&file.sha256.0)) {
             keys.entry(plain).or_insert(key);
@@ -654,8 +635,6 @@ async fn encrypt_file(
 mod tests {
     use super::*;
 
-    import!({ VersionManifest } from "@amberite/contracts/backend");
-
     fn manifest(
         file_type: &str,
         file_name: &str,
@@ -674,28 +653,23 @@ mod tests {
         }
     }
 
-    fn version(
-        version: i32,
-        ready: bool,
-        files: Vec<ExternalFile>,
-    ) -> InstanceVersion {
-        InstanceVersion {
+    fn version(files: Vec<ExternalFile>) -> SharedVersion {
+        SharedVersion {
             manifest: VersionManifest {
                 content: VersionContent {
                     modrinth_ids: Vec::new(),
                     modpack_id: None,
                     removed_files: Vec::new(),
                     game_version: "1.21.1".into(),
-                    loader: crate::sharing::versions::loader("fabric").unwrap(),
+                    loader: loader("fabric").unwrap(),
                     loader_version: String::new(),
                 },
                 version_hash: Hash([0; 32]).into(),
                 external_files: files,
             },
-            version,
-            ready,
+            version: 1,
+            ready: true,
             download: None,
-            upload: None,
             reports: None,
         }
     }
@@ -709,9 +683,9 @@ mod tests {
     }
 
     #[test]
-    fn a_push_of_the_latest_ready_version_is_unchanged() {
-        let content = version(1, true, Vec::new()).manifest.content;
-        let latest = [version(1, true, vec![manifest("mod", "a.jar", 1, 9)])];
+    fn a_push_of_the_latest_version_is_unchanged() {
+        let content = version(Vec::new()).manifest.content;
+        let latest = version(vec![manifest("mod", "a.jar", 1, 9)]);
         let same = [HashedFile::test("mod", "a.jar", 1)];
         assert!(unchanged(&latest, &content, &same));
         assert!(!unchanged(
@@ -722,74 +696,47 @@ mod tests {
         assert!(!unchanged(&latest, &content, &[]));
         let other = VersionContent {
             game_version: "1.20.1".into(),
-            ..content.clone()
+            ..content
         };
         assert!(!unchanged(&latest, &other, &same));
-        // A version still uploading is resumed by the same push.
-        let pending = [version(1, false, vec![manifest("mod", "a.jar", 1, 9)])];
-        assert!(!unchanged(&pending, &content, &same));
     }
 
     #[test]
     fn content_files_derive_their_key_and_configs_keep_theirs() {
-        let previous =
-            [version(1, true, vec![manifest("config", "a.json", 1, 9)])];
+        let earlier = [
+            manifest("config", "a.json", 1, 9),
+            manifest("config", "a.json", 1, 7),
+        ];
         let files = [
             HashedFile::test("mod", "a.jar", 2),
             HashedFile::test("config", "a.json", 1),
             HashedFile::test("config", "b.json", 3),
         ];
-        let keys = file_keys(&previous, &files);
+        let keys = file_keys(earlier.iter(), &files);
         assert_eq!(keys[0], crypto::content_key(&[2; 32]));
         assert_eq!(keys[1], [9; 32]);
         assert_ne!(keys[2], [9; 32]);
     }
 
     #[test]
-    fn an_unconfirmed_version_s_keys_win() {
-        let previous = [
-            version(1, true, vec![manifest("config", "a.json", 1, 9)]),
-            version(2, false, vec![manifest("config", "a.json", 1, 7)]),
-        ];
-        let keys =
-            file_keys(&previous, &[HashedFile::test("config", "a.json", 1)]);
-        assert_eq!(keys[0], [7; 32]);
-    }
-
-    #[test]
     fn configs_not_pushed_again_are_kept() {
-        let previous = [version(
-            1,
-            true,
-            vec![
-                manifest("config", "a.json", 1, 9),
-                manifest("config", "b.json", 2, 9),
-                manifest("mod", "a.jar", 4, 9),
-            ],
-        )];
-        let kept = kept_configs(&previous, &[pushed("config", "b.json")]);
+        let latest = version(vec![
+            manifest("config", "a.json", 1, 9),
+            manifest("config", "b.json", 2, 9),
+            manifest("mod", "a.jar", 4, 9),
+        ]);
+        let kept = kept_configs(Some(&latest), &[pushed("config", "b.json")]);
         assert_eq!(kept, ["a.json"]);
-    }
-
-    #[test]
-    fn nothing_is_kept_from_an_unready_latest_version() {
-        let previous =
-            [version(1, false, vec![manifest("config", "a.json", 1, 9)])];
-        assert!(kept_configs(&previous, &[]).is_empty());
     }
 
     #[tokio::test]
     async fn configs_gone_unshared_or_out_of_scope_are_dropped_and_reported() {
-        let previous = [version(
-            1,
-            true,
-            vec![
-                manifest("config", "config/kept.json", 1, 9),
-                manifest("config", "config/gone.json", 2, 9),
-                manifest("config", "config/unshared.json", 3, 9),
-                manifest("config", "options.txt", 4, 9),
-            ],
-        )];
+        let latest = version(vec![
+            manifest("config", "config/kept.json", 1, 9),
+            manifest("config", "config/gone.json", 2, 9),
+            manifest("config", "config/unshared.json", 3, 9),
+            manifest("config", "options.txt", 4, 9),
+        ]);
         let locate: &LocateConfig = &|name: String| {
             Box::pin(async move {
                 Ok((name != "config/gone.json").then(|| PathBuf::from(name)))
@@ -802,7 +749,7 @@ mod tests {
         };
         let mut dropped = Vec::new();
         let files =
-            with_kept_configs(&previous, Vec::new(), kept, &mut |event| {
+            with_kept_configs(Some(&latest), Vec::new(), kept, &mut |event| {
                 if let PushEvent::Dropped(names) = event {
                     dropped.extend_from_slice(names);
                 }

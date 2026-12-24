@@ -64,14 +64,14 @@ const JavaInstallationsView = Html.component({
 		const intl = h.reads.intl
 		const { versions } = h.queries
 		const chosen = AsyncResult.isSuccess(versions) ? versions.value : []
-		return h.div.class('flex flex-col gap-6').children(
-			JAVA_MAJOR_VERSIONS.map((version, index) =>
+		return h.div.class('flex flex-col gap-4').children(
+			JAVA_MAJOR_VERSIONS.map((version) =>
 				h.div
 					.key(`java-${version}`)
 					.class('flex flex-col gap-2.5')
 					.children(
 						h.h3
-							.class('m-0 text-lg font-semibold text-contrast', index !== 0 && 'mt-4')
+							.class('m-0 text-lg font-semibold text-contrast')
 							.children(intl.formatMessage(messages.javaLocation, { version })),
 						JavaSelector(h, {
 							key: `java-selector-${version}`,

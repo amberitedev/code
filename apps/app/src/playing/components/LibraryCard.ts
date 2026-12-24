@@ -22,6 +22,8 @@ export const LibraryCard = <M, R = never>(
 			| { readonly label: string; readonly onClick: M | undefined }
 			| undefined
 		readonly action?: View.Content<M, R> | undefined
+		/** Where `action` sits on a card that is not compact. */
+		readonly actionClass?: string
 		readonly select?:
 			| {
 					readonly selected: boolean
@@ -31,6 +33,8 @@ export const LibraryCard = <M, R = never>(
 					readonly label: string
 					readonly cardLabel: string
 					readonly onToggle: (range: boolean) => M
+					/** Shift is held, and a click with it picks from this card on. */
+					readonly rangeStart: boolean
 			  }
 			| undefined
 		/** Dimmed and dead, such as while other cards are being picked. */
@@ -44,28 +48,55 @@ export const LibraryCard = <M, R = never>(
 		h.button
 			.attr('type', 'button')
 			.class(overlayClass, 'cursor-pointer border-0 bg-transparent p-0')
+	/** A click on the card. A message keeps a link from being followed. */
+	const onClick = ({ shift }: { readonly shift: boolean }): M | undefined =>
+		select !== undefined && (select.selecting || shift)
+			? select.onToggle(shift)
+			: press !== undefined && 'onClick' in press
+				? press.onClick
+				: undefined
 	const overlay = () => {
 		if (card.inert === true) return undefined
 		if (select?.selecting === true)
 			return button()
 				.key('select')
 				.attrs({ 'aria-label': select.cardLabel, 'aria-pressed': selected ? 'true' : 'false' })
-				.on('click', ({ shift }) => select.onToggle(shift))
+				.on('click', onClick)
 		if (press === undefined) return undefined
 		if ('href' in press)
 			return h.a
 				.key('open')
 				.attrs({ href: press.href, 'aria-label': press.label, draggable: 'false' })
 				.class(overlayClass)
-				.on('click', ({ shift }) => (shift ? select?.onToggle(true) : undefined), {
-					preventDefault: true,
-				})
-		return button()
-			.key('press')
-			.attr('aria-label', press.label)
-			.on('click', ({ shift }) =>
-				shift && select !== undefined ? select.onToggle(true) : press.onClick,
-			)
+				.on('click', onClick, { preventDefault: true })
+		return button().key('press').attr('aria-label', press.label).on('click', onClick)
+	}
+	/** A line of text that shows whole on hover when it is cut off, and presses like the card. */
+	const line = (name: string, text: string, className: string) => {
+		const link = h.a.class('relative z-[2] block truncate text-inherit no-underline')
+		const live = card.inert !== true && (press !== undefined || select?.selecting === true)
+		return h.p.class('m-0 w-full', className).children(
+			Tooltip(h, {
+				key: `${name}:${card.key}:${text}`,
+				text,
+				truncated: true,
+				// It lies over the card's own link, which would take the hover.
+				trigger: (live
+					? link
+							.class('cursor-pointer')
+							.attrs({
+								href:
+									select?.selecting !== true && press !== undefined && 'href' in press
+										? press.href
+										: undefined,
+								tabindex: '-1',
+								draggable: 'false',
+							})
+							.on('click', onClick, { preventDefault: true })
+					: link
+				).children(text),
+			}),
+		)
 	}
 	return h.div
 		.key(card.key)
@@ -94,7 +125,7 @@ export const LibraryCard = <M, R = never>(
 						h.div
 							.class(
 								'absolute z-[2] flex items-center justify-center',
-								card.compact ? 'inset-0' : 'bottom-1.5 right-1.5',
+								card.compact ? 'inset-0' : (card.actionClass ?? 'bottom-2.5 right-2.5'),
 							)
 							.children(card.action),
 				),
@@ -104,14 +135,8 @@ export const LibraryCard = <M, R = never>(
 					card.compact && 'pr-10',
 				)
 				.children(
-					h.p
-						.class('m-0 w-full truncate text-base font-semibold leading-5 text-contrast')
-						.attr('title', card.name)
-						.children(card.name),
-					h.p
-						.class('m-0 w-full truncate text-sm font-medium leading-[18px] text-primary')
-						.attr('title', card.about)
-						.children(card.about),
+					line('name', card.name, 'text-base font-semibold leading-5 text-contrast'),
+					line('about', card.about, 'text-sm font-medium leading-[18px] text-primary'),
 				),
 			select !== undefined &&
 				Tooltip(h, {
@@ -120,6 +145,7 @@ export const LibraryCard = <M, R = never>(
 					trigger: h.button
 						.attrs({
 							type: 'button',
+							'data-pick': '',
 							tabindex: '-1',
 							'aria-label': select.label,
 							'aria-pressed': selected ? 'true' : 'false',
@@ -136,7 +162,8 @@ export const LibraryCard = <M, R = never>(
 									card.compact ? 'size-[20px]' : 'size-[24px]',
 									selected
 										? 'bg-contrast text-surface-4'
-										: 'border-2 border-solid border-primary bg-transparent opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100',
+										: 'border-2 border-solid border-primary bg-transparent opacity-0 group-hover/card:opacity-100 group-has-[:focus-visible]/card:opacity-100',
+									select.rangeStart && 'outline-offset-1 [outline:3px_solid_var(--color-purple)]',
 								)
 								.children(
 									selected &&

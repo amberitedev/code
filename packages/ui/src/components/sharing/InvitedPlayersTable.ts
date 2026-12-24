@@ -117,6 +117,8 @@ const filterClass = (active: boolean) => [
 		: 'border-surface-5 bg-surface-4 text-primary hover:bg-surface-5',
 ]
 
+const columnClass = 'whitespace-nowrap !px-4'
+
 const pill =
 	'inline-flex h-7 items-center rounded-full border border-solid border-surface-5 bg-surface-4 px-2.5 py-1 text-sm font-semibold text-secondary'
 
@@ -177,27 +179,27 @@ export const InvitedPlayersTable = <M, R = never>(
 		{
 			key: 'username',
 			label: t(messages.username),
-			width: 'clamp(14rem, 30%, 26rem)',
+			width: '25%',
 			enableSorting: true,
-			headerClass: '!pr-3',
-			cellClass: '!pr-3',
+			headerClass: columnClass,
+			cellClass: columnClass,
 		},
 		{
 			key: 'joined',
 			label: t(messages.joined),
-			width: 'clamp(7rem, 14%, 12rem)',
+			width: '25%',
 			enableSorting: true,
 			defaultSortDirection: 'desc',
-			headerClass: 'whitespace-nowrap !px-2',
-			cellClass: 'whitespace-nowrap !px-2',
+			headerClass: columnClass,
+			cellClass: columnClass,
 		},
 		{
 			key: 'lastPlayed',
 			label: t(messages.lastPlayed),
-			width: 'clamp(7rem, 15%, 13rem)',
+			width: '25%',
 			enableSorting: true,
-			headerClass: 'whitespace-nowrap !px-2',
-			cellClass: 'whitespace-nowrap !px-2',
+			headerClass: columnClass,
+			cellClass: columnClass,
 		},
 		...(canManage
 			? [
@@ -205,9 +207,9 @@ export const InvitedPlayersTable = <M, R = never>(
 						key: 'actions',
 						label: t(messages.actions),
 						align: 'right',
-						width: 'clamp(5.5rem, 7%, 7rem)',
-						headerClass: 'whitespace-nowrap !pl-2 !pr-4',
-						cellClass: 'whitespace-nowrap !pl-2 !pr-4',
+						width: '1%',
+						headerClass: columnClass,
+						cellClass: columnClass,
 					} as const,
 				]
 			: []),
@@ -272,6 +274,7 @@ export const InvitedPlayersTable = <M, R = never>(
 		Table<M, InvitedPlayerColumn, InvitedPlayerRow, R>(h, {
 			columns,
 			data: shown,
+			tableLayout: 'auto',
 			tableMinWidth: '42rem',
 			sortColumn: view.sortColumn,
 			sortDirection: view.sortDirection,

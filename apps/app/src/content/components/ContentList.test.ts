@@ -1,7 +1,7 @@
 import { type ContentRow, type Instance, InstanceNotFound } from '@amberite/contracts/engine'
 import type { Project } from '@amberite/contracts/modrinth'
+import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -13,7 +13,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { ChangeContent, RefreshUpdates } from '../commands.ts'
+import { ChangeContent, RefreshUpdates, SetSides } from '../commands.ts'
 import { defaultContentView } from '../content-view.ts'
 import { ContentList } from './ContentList.ts'
 
@@ -94,16 +94,19 @@ it.effect(
 				.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({}))
 				.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
 				.click(HtmlLocator.role('checkbox', { name: 'Select a.jar' }))
+				.expectMount(FitActionBar({}))
 				.click(HtmlLocator.role('checkbox', { name: 'Select b.jar' }))
 				.click(deleteSelected)
 				.expectNone()
-				.childEmit(ConfirmModal, 'remove', ConfirmModalEvents.Proceed())
+				.click(HtmlLocator.role('button', { name: 'Delete 2 mods' }))
 				.expectExact(
 					ChangeContent.make({ ...at, paths: ['mods/a.jar', 'mods/b.jar'], change: 'remove' }),
 				)
+				.expect(Locator.text('Deleting 2 mods'))
+				.toExist()
+				.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/a.jar', 'mods/b.jar'] })
 				.expect(toolbar)
-				.toBeAbsent()
-				.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/a.jar', 'mods/b.jar'] }),
+				.toBeAbsent(),
 		),
 )
 
@@ -234,3 +237,87 @@ it.effect('an instance that does not exist says so and links home', () =>
 			.toHaveAttribute('href', '/'),
 	),
 )
+
+const serverSide = HtmlLocator.role('button', { name: 'Server' })
+
+const serverFile = (row: Partial<ContentRow>): ContentRow => ({
+	...file('mods/sodium.jar'),
+	server: {
+		disabled_server: true,
+		disabled_player: false,
+		sides_unlocked: false,
+		server_override: false,
+		installed: true,
+	},
+	...row,
+})
+
+const onServer = {
+	where: { _tag: 'Core' as const, coreId: 'home', name: 'Home' },
+	instanceId: 'smp',
+}
+
+const serverContent = (row: ContentRow) =>
+	Effect.map(HtmlScene.make(ContentList, { ...onServer, sides: true }), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('instance', instance('installed'))
+			.loaded('runs', [])
+			.loaded('groups', [])
+			.loaded('view', defaultContentView)
+			.loaded('content', [row])
+			.loaded('linked', null)
+			.expectMount(StickyObserverMount({ label: 'ContentTable' }))
+			.expectMount(FocusInputOnClick({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({})),
+	)
+
+it.effect('turning a client-only mod on for the server asks first', () =>
+	Effect.map(serverContent(serverFile({ project_id: 'pack' })), (scene) =>
+		scene
+			.loadedMany('projects', [
+				{
+					args: { id: 'pack' },
+					value: { ...pack, projectType: 'mod', title: 'Sodium', serverSide: 'unsupported' },
+				},
+			])
+			.loadedMany('teams', [{ args: { id: 'team' }, value: [] }])
+			.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
+			.click(serverSide)
+			.expectNone()
+			.click(HtmlLocator.role('button', { name: 'Enable' }))
+			.expectExact(
+				SetSides.make({
+					...onServer,
+					path: 'mods/sodium.jar',
+					sides: [{ side: 'server', enabled: true }],
+				}),
+			)
+			.resolve(SetSides, { _tag: 'FinishedChange', paths: ['mods/sodium.jar'] }),
+	),
+)
+
+it.effect('a file no side has reads as off, and turning it on gives it both sides', () => {
+	const off = serverFile({})
+	const toggle = HtmlLocator.role('switch', { name: 'sodium.jar' })
+	return Effect.map(
+		serverContent({ ...off, server: { ...off.server!, disabled_player: true } }),
+		(scene) =>
+			scene
+				.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
+				.expect(toggle)
+				.toHaveAttribute('aria-checked', 'false')
+				.click(toggle)
+				.expectExact(
+					SetSides.make({
+						...onServer,
+						path: 'mods/sodium.jar',
+						sides: [
+							{ side: 'server', enabled: true },
+							{ side: 'player', enabled: true },
+						],
+					}),
+				)
+				.resolve(SetSides, { _tag: 'FinishedChange', paths: ['mods/sodium.jar'] }),
+	)
+})

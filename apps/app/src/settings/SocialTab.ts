@@ -305,6 +305,7 @@ export const SocialTabNoDeps = Html.component({
 					maxHeight: '20.5rem',
 					size: '0.75rem',
 					content: Table(h, {
+						noShadow: true,
 						columns: [
 							{ key: 'user', label: t(messages.userColumn) },
 							{ key: 'actions', label: t(messages.actionsColumn), align: 'right', width: '8rem' },

@@ -74,7 +74,7 @@ export const Checkbox = <M, R = never>(
 										'h-5 w-5 rounded-md',
 										value
 											? 'border-transparent bg-brand text-brand-inverted'
-											: 'border-surface-5 bg-surface-2 text-primary',
+											: 'border-surface-5 bg-checkbox-bg text-primary',
 										!disabled && 'checkbox-shadow group-active:scale-95',
 									]),
 						),

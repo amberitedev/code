@@ -1,12 +1,20 @@
 import * as NodeCrypto from 'node:crypto'
 
 import { type Commands, route } from '../backend.ts'
-import { USER } from './account.ts'
+import { FRIEND, USER } from './account.ts'
 
 type OfInstance = { instanceId: string }
 type Member = { id: string; joined_at: string | null; join_type: 'owner' | 'invite' }
 type Invite = { id: string; expiration: string; maxUses: number; uses: number }
 type Share = { members: Array<Member>; invites: Array<Invite>; version: number }
+
+/** Shared with or by the account, and not installed: what the library's Cloud tab lists. */
+const CLOUD: Readonly<Record<string, { name: string; owner: string }>> = {
+	'shared-weekend': { name: 'Weekend adventure', owner: FRIEND.id },
+	'shared-old': { name: 'Old laptop', owner: USER.id },
+}
+/** Any other share is one the account made here itself. */
+const cloud = (id: string) => CLOUD[id] ?? { name: 'Shared from here', owner: USER.id }
 
 const WEEK = 7 * 24 * 60 * 60
 
@@ -107,6 +115,38 @@ export function sharingHandlers(attach: (instanceId: string, attachment: object 
 
 	const routes = [
 		route('GET sharedinstances /v1/instances/limits', () => ({ current: shares.size, max: 10 })),
+		route('GET sharedinstances /v1/instances', () => [
+			...Object.keys(CLOUD),
+			...[...shares.keys()].map((id) => `shared-${id}`),
+		]),
+		route('GET sharedinstances /v1/instances/:id', ({ id }) => ({
+			name: cloud(id).name,
+			icon: null,
+			icon_config: null,
+			quarantine: false,
+			quarantine_details: null,
+			installed_once: true,
+			linked_server: null,
+		})),
+		route('GET sharedinstances /v1/instances/:id/versions', () => ({
+			version: 1,
+			modrinth_ids: [],
+			ready: true,
+			external_files: [],
+			modpack_id: null,
+			removed_files: [],
+			game_version: '1.21.1',
+			loader: 'fabric',
+			loader_version: '0.16.9',
+		})),
+		route('GET sharedinstances /v1/instances/:id/users', ({ id }) => ({
+			users: [...new Set([cloud(id).owner, USER.id])].map((user) => ({
+				id: user,
+				joined_at: '2026-01-01T12:00:00Z',
+				join_type: user === cloud(id).owner ? 'owner' : 'invite',
+				last_played: null,
+			})),
+		})),
 	]
 	return { commands, routes }
 }
