@@ -2,7 +2,8 @@ name: Dev Build
 
 # Builds the App and Core the way a checkout's dev stack runs them, under the key prewarm gives
 # that build, so `scripts/dev-runner.ts` downloads them instead of compiling. It builds main and
-# the newest push of every branch; a checkout takes main's builds and those of its own commits.
+# the newest push of every branch; a checkout takes main's builds and those of its own commits. A
+# checkout whose Rust matches none of them compiles its own.
 
 on:
   push:
@@ -88,7 +89,7 @@ jobs:
           artifact=$(node scripts/dev-runner.ts build --artifact)
           echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
           echo "key=${artifact##*-}" >> "$GITHUB_OUTPUT"
-      - run: node scripts/dev-runner.ts build --local
+      - run: node scripts/dev-runner.ts build
       # A backtrace names its functions from these, which a program looks for beside itself.
       - run: cp target/dev/debug/amberite_app.pdb target/dev/debug/copal.pdb "target/dev-bin/${{ steps.build.outputs.key }}/"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

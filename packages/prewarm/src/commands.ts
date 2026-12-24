@@ -4,7 +4,6 @@ import * as NodePath from 'node:path'
 
 import { runCargo } from './cargo.ts'
 import { localCrates } from './crates.ts'
-import { awaitChecks, compilesHere } from './github.ts'
 import {
 	checkBuild,
 	compiledDetails,
@@ -29,11 +28,9 @@ export async function testCrates(
 	paths: Checkout,
 	sharedEnv: NodeJS.ProcessEnv,
 	crates: ReadonlyArray<string>,
-	local: boolean,
 ): Promise<void> {
 	if (crates.length === 0) throw new PrewarmError('test needs the Cargo package names to test.')
 	assertKnown(paths, crates)
-	if (!compilesHere(local)) return checksOnGitHub(paths, sharedEnv)
 	// As in CI, the env files reach the tests only through the engine's compiled settings.
 	const env = { ...process.env, SQLX_OFFLINE: 'true' }
 	const build = testBuild(paths, sharedEnv, crates)
@@ -48,10 +45,8 @@ export async function checkCrates(
 	paths: Checkout,
 	sharedEnv: NodeJS.ProcessEnv,
 	crates: ReadonlyArray<string>,
-	local: boolean,
 ): Promise<void> {
 	assertKnown(paths, crates)
-	if (!compilesHere(local)) return checksOnGitHub(paths, sharedEnv)
 	await withoutPrograms(paths, checkBuild(paths, sharedEnv, crates), 'check')
 }
 
@@ -63,20 +58,11 @@ export async function clippyCrates(
 	paths: Checkout,
 	sharedEnv: NodeJS.ProcessEnv,
 	crates: ReadonlyArray<string>,
-	local: boolean,
 ): Promise<void> {
 	assertKnown(paths, crates)
-	if (!compilesHere(local)) return checksOnGitHub(paths, sharedEnv)
 	const packages = crates.length === 0 ? ['--workspace'] : crates.flatMap((c) => ['--package', c])
 	const cargoArgs = ['clippy', '--locked', ...packages, '--all-targets', '--', '-D', 'warnings']
 	await withoutPrograms(paths, { ...programsBuild(paths, sharedEnv), cargoArgs }, 'clippy')
-}
-
-/** GitHub checks every crate together, so an edit to any of them that it does not have counts. */
-async function checksOnGitHub(paths: Checkout, sharedEnv: NodeJS.ProcessEnv): Promise<void> {
-	const crates = [...localCrates(paths.worktree).values()].map((crate) => crate.name)
-	const passed = await awaitChecks(paths.worktree, testBuild(paths, sharedEnv, crates))
-	if (!passed) process.exitCode = 1
 }
 
 async function withoutPrograms(

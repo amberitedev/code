@@ -286,6 +286,8 @@ jobs:
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts
+      # Dev builds in a new checkout reuse another's incremental data, which a new Rust could end.
+      - run: pnpm exec vp test run packages/prewarm/src/rustc-wrapper.test.ts
       - run: cargo shear
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # No doc tests: rustdoc rebuilds them every run, and their one example is a README's.

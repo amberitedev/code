@@ -272,7 +272,7 @@ fn missing_assets_index_bytes(
     let path = st
         .directories
         .assets_index_dir()
-        .join(format!("{}.json", &version.asset_index.id));
+        .join(format!("{}.json", version.asset_index.id));
 
     if should_download(path.exists(), force) {
         version.asset_index.size as u64
@@ -788,7 +788,7 @@ pub async fn download_assets_index(
     let path = st
         .directories
         .assets_index_dir()
-        .join(format!("{}.json", &version.asset_index.id));
+        .join(format!("{}.json", version.asset_index.id));
 
     let res = if path.exists() && !force {
         io::read(&path)
