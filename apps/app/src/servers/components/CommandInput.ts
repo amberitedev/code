@@ -21,7 +21,7 @@ const Message = UiSchema.TaggedEnum({
 	UpdatedCommand: { command: Schema.String },
 	SubmittedCommand: {},
 	SentCommand: {},
-	FailedCommand: { message: Schema.String },
+	FailedCommand: { command: Schema.String, message: Schema.String },
 })
 
 export class SendServerCommand extends Command.Service<SendServerCommand>()('servers/SendCommand', {
@@ -38,7 +38,7 @@ export class SendServerCommand extends Command.Service<SendServerCommand>()('ser
 					).pipe(
 						answer(
 							() => Message.SentCommand(),
-							(message) => Message.FailedCommand({ message }),
+							(message) => Message.FailedCommand({ command, message }),
 						),
 					),
 		),
@@ -64,8 +64,9 @@ export const CommandInput = Html.component({
 				return $.evolve({ command: '' }).run(SendServerCommand.make({ coreId, serverId, command }))
 			},
 			SentCommand: ($) => $.model,
-			FailedCommand: ($, { message }) =>
-				$.send(
+			FailedCommand: ($, { command, message }) =>
+				// What failed goes back in the line, unless something else was typed since.
+				$.evolve({ command: (typed) => (typed === '' ? command : typed) }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {

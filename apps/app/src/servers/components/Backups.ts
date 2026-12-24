@@ -42,11 +42,14 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../../causeMessage.ts'
 import { DownloadFromCore, Transfer } from '../files.ts'
 import { answer } from '../servers.ts'
 import { BackupPreviewList } from './BackupPreviewList.ts'
@@ -155,29 +158,54 @@ export class RestoreServerBackup extends Command.Service<RestoreServerBackup>()(
 	)
 }
 
+const couldNotDelete = (count: number) =>
+	count === 1 ? 'Could not delete the backup' : `Could not delete ${count} backups`
+
+/** Deletes backups; when it fails, says how many are still there. */
+export const deleteBackups = Effect.fn('servers.deleteBackups')(
+	function* (coreId: string, serverId: string, backupIds: ReadonlyArray<string>) {
+		const core = yield* (yield* Cores).client(coreId)
+		// The Core stops at the first backup it can't delete, with the ones before it gone.
+		const failed = Effect.fnUntraced(function* ({ message }: Error) {
+			const queue = yield* core
+				.WatchBackups({ serverId })
+				.pipe(Stream.runHead, Effect.orElseSucceed(Option.none))
+			const left = Option.match(queue, {
+				onNone: () => backupIds,
+				onSome: ({ backups }) =>
+					backupIds.filter((id) => backups.some((backup) => backup.id === id)),
+			}).length
+			return left === 0
+				? Message.Succeeded()
+				: Message.Failed({ title: couldNotDelete(left), message })
+		})
+		return yield* core
+			.DeleteBackups({ serverId, backupIds }, yield* dangerous(coreId))
+			.pipe(
+				Effect.as(Message.Succeeded()),
+				Effect.catchTags({ NotFound: failed, ServerBusy: failed }),
+			)
+	},
+	Effect.scoped,
+	(effect, _coreId, _serverId, backupIds) =>
+		Effect.catchCause(effect, (cause) =>
+			Effect.succeed(
+				Message.Failed({ title: couldNotDelete(backupIds.length), message: causeMessage(cause) }),
+			),
+		),
+)
+
 export class DeleteServerBackups extends Command.Service<DeleteServerBackups>()(
 	'servers/DeleteBackups',
 	{ args: { ...target, backupIds: Schema.Array(Schema.String) }, success: Message },
 ) {
 	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const cores = yield* Cores
-			const backend = yield* Backend
-			return ({ coreId, serverId, backupIds }) =>
-				Effect.scoped(
-					Effect.gen(function* () {
-						const core = yield* cores.client(coreId)
-						return yield* core.DeleteBackups({ serverId, backupIds }, yield* dangerous(coreId))
-					}),
-				).pipe(
-					Effect.provideService(Backend, backend),
-					match(
-						backupIds.length === 1
-							? 'Could not delete the backup'
-							: `Could not delete ${backupIds.length} backups`,
-					),
-				)
-		}),
+		Effect.map(
+			Effect.context<Cores | Backend>(),
+			(services) =>
+				({ coreId, serverId, backupIds }) =>
+					Effect.provide(deleteBackups(coreId, serverId, backupIds), services),
+		),
 	)
 }
 
@@ -583,6 +611,7 @@ export const Backups = Html.component({
 		dialog: Dialog,
 		name: Schema.String,
 	}),
+	restore: (model) => ({ ...model, menu: null, dialog: { ...model.dialog, open: false } }),
 	reads: { intl: I18n },
 	message: Message,
 	events: BackupsEvents,
@@ -695,9 +724,10 @@ export const Backups = Html.component({
 		},
 		view: (h, model) =>
 			h.div.children(
-				AsyncResult.match(h.queries.backups, {
-					onInitial: () => null,
-					onFailure: () =>
+				// A Core that drops keeps its last list, as the page does.
+				Option.match(AsyncResult.value(h.queries.backups), {
+					onNone: () =>
+						AsyncResult.isFailure(h.queries.backups) &&
 						h.div.class('flex w-full justify-center p-4').children(
 							ErrorInformationCard(h, {
 								icon: IssuesIcon,
@@ -708,7 +738,7 @@ export const Backups = Html.component({
 									.children(h.reads.intl.formatMessage(commonMessages.retryButton)),
 							}),
 						),
-					onSuccess: ({ value }) => {
+					onSome: (value) => {
 						const { intl } = h.reads
 						const kept = value.backups.filter(({ status }) => status === 'done')
 						const term = model.search.trim().toLowerCase()

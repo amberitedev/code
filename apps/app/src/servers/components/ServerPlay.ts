@@ -164,6 +164,14 @@ export const ServerPlay = Html.component({
 		removing: Schema.NullOr(SearchUser),
 		view: MembersView,
 	}),
+	restore: (model) => ({
+		...model,
+		dialog: null,
+		copied: false,
+		installing: null,
+		updating: null,
+		removing: null,
+	}),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {

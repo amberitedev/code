@@ -32,7 +32,7 @@ import { AppRoute } from '../../routes.ts'
 import { PushButton } from '../../sharing/components/PushButton.ts'
 import { CopyText } from '../../CopyText.ts'
 import { copiedAddress, copyAddressLabel } from '../copiedAddress.ts'
-import { answer, isUp, joinAddress, runs } from '../servers.ts'
+import { answer, isUp, joinAddress, powerLabel, runs } from '../servers.ts'
 import { ServerIcon } from './ServerIcon.ts'
 import { Uptime } from './Uptime.ts'
 
@@ -111,6 +111,7 @@ export const ServerHeader = Html.component({
 		pending: Schema.NullOr(Action),
 		powerMenuOpen: Schema.Boolean,
 	}),
+	restore: (model) => ({ ...model, pending: null, powerMenuOpen: false }),
 	message: Message,
 	events: ServerHeaderEvents,
 	reads: { intl: I18n },
@@ -157,7 +158,8 @@ export const ServerHeader = Html.component({
 			const { power } = server
 			const address = joinAddress(server)
 			const project = AsyncResult.isSuccess(h.queries.project) ? h.queries.project.value : null
-			const blocked = !live || busy !== null || model.pending !== null
+			const unavailable = !live || busy !== null
+			const blocked = unavailable || model.pending !== null
 			const starting = power === 'starting'
 			const why = starting ? t(messages.isStarting) : (busy ?? undefined)
 			const red = { type: 'colored', color: 'red', size: 'xl' } as const
@@ -166,7 +168,8 @@ export const ServerHeader = Html.component({
 				SplitButton(h, {
 					key: 'stop',
 					...red,
-					disabled: blocked,
+					// A restart waits for the server to stop, so one that hangs has to be killed.
+					disabled: unavailable || (model.pending !== null && model.pending !== 'restart'),
 					primary: Button(h, { ...red, disabled: blocked || stopping })
 						.class(stopping && 'opacity-60')
 						.attr('title', busy ?? undefined)
@@ -244,6 +247,12 @@ export const ServerHeader = Html.component({
 								}),
 							)
 						: PageHeaderMetadata(h).children(
+								power === 'crashed' &&
+									!server.installing &&
+									PageHeaderMetadataItem(h, {
+										key: 'power',
+										children: [h.span.class('font-semibold text-red').children(powerLabel(server))],
+									}),
 								runs(server) !== null &&
 									PageHeaderMetadataItem(h, {
 										key: 'runs',

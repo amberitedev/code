@@ -1,16 +1,21 @@
-import type { Backup, BackupsQueue } from '@amberite/contracts/core'
-
+import { type Backup, type BackupsQueue, ServerBusy } from '@amberite/contracts/core'
+import { Backend } from '@amberite/client-runtime/backend'
+import { Cores } from '@amberite/client-runtime/core'
+import { ServerFeedLost } from '@amberite/client-runtime/servers'
+import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { it } from '@effect/vitest'
+import { expect, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Stream from 'effect/Stream'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Checkbox, CheckboxEvents } from 'effect/ui/kit/Checkbox'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { Backups, DeleteServerBackups, RestoreServerBackup } from './Backups.ts'
+import { Backups, deleteBackups, DeleteServerBackups, RestoreServerBackup } from './Backups.ts'
 
 const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 1))
 const target = { coreId: 'core', serverId: 'survival' }
@@ -74,6 +79,7 @@ it.effect('deletes the selected backups together, after asking', () =>
 			.expectMount(field('section'), FocusInputOnClick({}))
 			.expectMount(field('form'), FocusInputOnClick({}))
 			.childEmit(Checkbox, 'select-all', CheckboxEvents.Toggled({ checked: true }))
+			.expectMount(FitActionBar({}))
 			.click(button('Delete'))
 			.expectNone()
 			.click(button('Delete 2 backups'))
@@ -101,5 +107,43 @@ it.effect('makes no backup while every manual slot is taken', () =>
 			.expectMount(field('form'), FocusInputOnClick({}))
 			.expect(button('Create backup').pipe(Locator.inside(Locator.tag('section'))))
 			.toBeDisabled(),
+	),
+)
+
+it.effect('keeps the last list while the Core is away', () =>
+	scene(false, (s) =>
+		s
+			.loaded('backups', queue([backup({})]))
+			.expectMount(field('section'), FocusInputOnClick({}))
+			.expectMount(field('form'), FocusInputOnClick({}))
+			.loadFailed('backups', new ServerFeedLost({ message: 'The Core is offline.' }))
+			.expect(Locator.text('Failed to load backups'))
+			.toBeAbsent()
+			.expect(inTable('Restore'))
+			.toExist(),
+	),
+)
+
+it.effect('counts only the backups the Core did not delete', () =>
+	Effect.gen(function* () {
+		expect(yield* deleteBackups('core', 'survival', ['b1', 'b2', 'b3'])).toEqual({
+			_tag: 'Failed',
+			title: 'Could not delete 2 backups',
+			message: 'A backup is copying the server. Try again once it is done.',
+		})
+	}).pipe(
+		Effect.provide(
+			Layer.mergeAll(
+				Layer.mock(Backend)({ IssueTicket: () => Effect.succeed({ ticket: 'ticket' }) } as never),
+				Layer.mock(Cores)({
+					client: () =>
+						Effect.succeed({
+							DeleteBackups: () =>
+								Effect.fail(new ServerBusy({ serverId: 'survival', state: 'backingUp' })),
+							WatchBackups: () => Stream.make(queue([backup({ id: 'b2' }), backup({ id: 'b3' })])),
+						} as never),
+				}),
+			),
+		),
 	),
 )

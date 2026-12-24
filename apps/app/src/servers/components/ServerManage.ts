@@ -24,7 +24,8 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
@@ -315,6 +316,7 @@ export const ServerManage = Html.component({
 		/** A file just saved in the Files tab, until the user says whether players get it. */
 		wrote: Schema.NullOr(Schema.String),
 	}),
+	restore: (model) => ({ ...model, wrote: null }),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -340,6 +342,12 @@ export const ServerManage = Html.component({
 })
 	.make({
 		init: () => ({ settings: { open: false, tab: 'general' }, settingUp: false, wrote: null }),
+		subscriptions: ({ props, model }) => [
+			// The page stays when its tab changes, so what the Files tab would ask goes with that tab.
+			model.wrote !== null &&
+				props.tab !== 'files' &&
+				Subscription.make('left-files', null, () => Stream.succeed(Message.AnsweredPush())),
+		],
 		update: {
 			OpenedSettings: ($, { tab }) => $.evolve({ settings: { open: true, tab } }),
 			ClosedSettings: ($) => $.evolve({ settings: { ...$.model.settings, open: false } }),
@@ -464,7 +472,7 @@ export const ServerManage = Html.component({
 											key: `console-${server.serverId}`,
 											props: {
 												instanceId: server.serverId,
-												server: { coreId, running: server.power === 'running' },
+												server: { coreId, running: live && server.power === 'running' },
 											},
 										}),
 									),
