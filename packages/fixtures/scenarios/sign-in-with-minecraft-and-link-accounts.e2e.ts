@@ -34,8 +34,11 @@ test('someone changes their main Minecraft account, then signs in with another o
 	await screen.getByRole('button', { name: 'Sign in to Amberite' }).click()
 	await screen.getByRole('menuitem', { name: 'Add account' }).click()
 	await expect(screen.getByText('Sign in with', { exact: true })).toBeVisible()
+	const saved = screen.getByRole('dialog').getByRole('button', { name: 'Alice_Builds' })
+	// Waits for the window to stop moving in.
+	await saved.hover()
 	await app.screenshot('sign-in')
-	await screen.getByRole('dialog').getByRole('button', { name: 'Alice_Builds' }).click()
+	await saved.click()
 	await screen.getByRole('button', { name: 'Amberite account' }).waitFor()
 
 	await screen.getByRole('button', { name: 'Settings' }).click()
