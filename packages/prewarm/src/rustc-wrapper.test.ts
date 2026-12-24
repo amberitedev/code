@@ -30,7 +30,9 @@ it.skipIf(process.env.RUSTUP_TOOLCHAIN)(
 		}
 		const targetDir = (checkout: string) => NodePath.join(checkout, 'target', 'dev')
 		// CI builds without the wrapper.
-		const { CI: _, RUSTC_WRAPPER: __, ...env } = process.env
+		const { CI: _, RUSTC_WRAPPER: __, ...inherited } = process.env
+		// Its own, as every other Cargo on this computer can hold the shared one's lock.
+		const env = { ...inherited, CARGO_HOME: NodePath.join(scratch, 'cargo') }
 		const build = (checkout: string) =>
 			runCargo(
 				{ env, label: 'test' },
