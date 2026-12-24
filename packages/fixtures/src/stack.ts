@@ -32,7 +32,6 @@ import {
 } from './context.ts'
 import { fillGameFiles, forgetMergedProfiles } from './downloads.ts'
 import { desktop } from './engine.ts'
-import { useKeptJava } from './java.ts'
 
 /** A first Rust build of the App and the Core fits in this. */
 const START_MS = 9 * 60_000
@@ -137,9 +136,6 @@ export async function stack<const A extends string = never, const U extends stri
 						),
 				)
 	made.cores = madeCores
-	if (madeApps.length > 0) {
-		await step('point each App at the Java it kept', () => Promise.all(madeApps.map(useKeptJava)))
-	}
 	state.stack = { apps: madeApps, cores: madeCores }
 	return made as Stack<A, U>
 }

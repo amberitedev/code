@@ -101,6 +101,7 @@ impl RuntimeStorage {
             dirs.log_configs_dir(),
             dirs.legacy_assets_dir(),
         ];
+        let java_versions = dirs.java_versions_dir();
         while let Some(path) = pending.pop() {
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) => metadata,
@@ -116,6 +117,9 @@ impl RuntimeStorage {
                 for entry in fs::read_dir(&path)? {
                     pending.push(entry?.path());
                 }
+            } else if path.parent() == Some(java_versions.as_path()) {
+                // The locks of installs, and the marks of Javas that are not whole.
+                continue;
             } else if metadata.is_file() || metadata.is_symlink() {
                 let last_used_at = metadata
                     .accessed()
@@ -383,4 +387,30 @@ pub(crate) async fn remove_file(
     } else {
         0
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_unfinished_java_goes_before_its_mark() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().to_owned();
+        let dirs = DirectoryInfo::init(config.clone(), config, None, None)
+            .await
+            .unwrap();
+        let versions = dirs.java_versions_dir();
+        fs::create_dir_all(versions.join("java-21/bin")).unwrap();
+        for file in ["java-21/bin/java", "java-21.incomplete", "java-21.lock"] {
+            fs::write(versions.join(file), "").unwrap();
+        }
+
+        let storage =
+            RuntimeStorage::scan(dirs, Vec::new(), HashMap::new(), false)
+                .unwrap();
+        let unused: Vec<_> =
+            storage.files.iter().map(|file| &file.path).collect();
+        assert_eq!(unused, [&versions.join("java-21")]);
+    }
 }

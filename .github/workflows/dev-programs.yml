@@ -20,6 +20,7 @@ on:
       - apps/app/package.json
       - packages/async-minecraft-ping/**
       - packages/connect/**
+      - packages/mcrun/**
       - packages/contracts/**
       # rsfx, a submodule: a push that moves it changes this one path.
       - packages/effect-rs
