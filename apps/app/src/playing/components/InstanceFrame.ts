@@ -1,6 +1,5 @@
 import { serversOnCores } from '@amberite/client-runtime/instanceList'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
-import { Crashes } from '@amberite/client-runtime/queries/playing/Crashes'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
@@ -8,9 +7,7 @@ import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { ShareUpdatePreview } from '@amberite/client-runtime/queries/sharing'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
@@ -42,7 +39,6 @@ import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import { FileUrls } from '@rsfx/platform-tauri'
-import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -56,7 +52,6 @@ import { instanceHistory, playShareId } from '../../sharing/history.ts'
 import { isInstalling, isListed, isPlaying } from '../instance.ts'
 import {
 	type ActionFailed,
-	DismissCrash,
 	ChangeInstanceIcon,
 	CreateShortcut,
 	PlayInstance,
@@ -105,12 +100,6 @@ const messages = defineMessages({
 	starting: { id: 'instance.action.starting', defaultMessage: 'Starting...' },
 	stopping: { id: 'instance.action.stopping', defaultMessage: 'Stopping...' },
 	instanceNotFound: { id: 'app.instance.not-found', defaultMessage: 'Instance not found' },
-	crashed: { id: 'app.instance.crashed', defaultMessage: 'Minecraft crashed' },
-	crashedBody: {
-		id: 'app.instance.crashed.body',
-		defaultMessage: 'The game closed with an error. Its log and crash report say why.',
-	},
-	viewLogs: { id: 'app.instance.crashed.view-logs', defaultMessage: 'View logs' },
 	exportModpack: { id: 'app.instance.action.export-modpack', defaultMessage: 'Export modpack' },
 	createShortcut: { id: 'app.instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
 	shortcutCreated: {
@@ -165,7 +154,6 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDelete: {},
 	DeletedFromSettings: {},
 	OpenedAppSettings: { tab: SettingsTab },
-	DismissedCrash: {},
 	ConfirmedDelete: {},
 	CancelledDelete: {},
 	ReviewedUpdate: {},
@@ -258,7 +246,6 @@ export const InstanceFrameNoDeps = Html.component({
 		launching: { query: Launching, args: () => ({}) },
 		settings: { query: WatchClientSettings, args: () => ({}) },
 		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
-		crashes: { query: Crashes, args: () => ({}) },
 		update: {
 			query: ShareUpdatePreview,
 			args: ({ props, queries }) =>
@@ -391,8 +378,6 @@ export const InstanceFrameNoDeps = Html.component({
 			$.send(InstanceSettings, ClosedInstanceSettings()).emit(
 				InstanceFrameEvents.OpenAppSettings({ tab }),
 			),
-		DismissedCrash: ($) =>
-			$.run(DismissCrash.make({ instanceId: $.props.instanceId }).pipe(finished)),
 		CancelledDelete: ($) => $.evolve({ deleting: false }),
 		// The page goes Home once the instance leaves the list.
 		ConfirmedDelete: ($) =>
@@ -464,9 +449,6 @@ export const InstanceFrameNoDeps = Html.component({
 			AsyncResult.isSuccess(h.queries.processes) &&
 			isPlaying(h.queries.processes.value, instance.id)
 		const starting = isListed(h.queries.launching, instance.id) || h.isRunning(PlayInstance)
-		const crash = AsyncResult.isSuccess(h.queries.crashes)
-			? h.queries.crashes.value.find((each) => each.instanceId === instance.id)
-			: undefined
 		const id = instance.id
 		const tabs = [
 			{
@@ -566,20 +548,6 @@ export const InstanceFrameNoDeps = Html.component({
 			}),
 			h.div.class('px-6', fixed && 'shrink-0').children(
 				h.div.class('pb-4').children(NavTabs(h, { props: { links: tabs, route: h.props.path } })),
-				crash !== undefined &&
-					Admonition(h, {
-						type: 'critical',
-						header: intl.formatMessage(messages.crashed),
-						body: intl.formatMessage(messages.crashedBody),
-						timestamp: DateTime.toEpochMillis(crash.at),
-						dismissible: true,
-						onDismiss: Message.DismissedCrash(),
-						actions: [
-							ButtonLink(h, {
-								href: AppRoute.InstanceLogs.href({ params: { id } }),
-							}).children(TerminalSquareIcon(h), intl.formatMessage(messages.viewLogs)),
-						],
-					}).class('mb-4'),
 				InstanceBanners(h, {
 					key: 'banners',
 					props: { instance },
@@ -827,11 +795,9 @@ export const InstanceFrame = InstanceFrameNoDeps.pipe(
 			RecentIcons.layer,
 			SaveEditedIcon.layer,
 			ChangeInstanceIcon.layer,
-			Crashes.layer,
 			ShareUpdatePreview.layer,
 			AccountCores.layer,
 			CoreServers.layer,
-			DismissCrash.layer,
 			CreateShortcut.layer,
 			RemoveInstance.layer,
 			RepairInstance.layer,

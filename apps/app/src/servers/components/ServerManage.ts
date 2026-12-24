@@ -1,17 +1,14 @@
 import type { Server } from '@amberite/contracts/core'
 import type { Instance } from '@amberite/contracts/engine'
 import { reachOf } from '@amberite/client-runtime/instanceList'
-import { Cores } from '@amberite/client-runtime/core'
 import { WatchAccounts } from '@amberite/client-runtime/queries/desktop'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { CoreReachable, CoreServers, ServerBackups } from '@amberite/client-runtime/servers'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { CopyCode } from '@amberite/ui/components/base/CopyCode'
 import { ErrorInformationCard } from '@amberite/ui/components/base/ErrorInformationCard'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import BoxesIcon from '@modrinth/assets/icons/boxes.svg?view'
 import DatabaseBackupIcon from '@modrinth/assets/icons/database-backup.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
@@ -33,7 +30,7 @@ import { ContentList } from '../../content/components/ContentList.ts'
 import { FileList, FilesPlace } from '../../files/FileList.ts'
 import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
-import { answer, isUp, joinAddress } from '../servers.ts'
+import { isUp } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
 import { ConfigPushPrompt } from './ConfigPushPrompt.ts'
@@ -66,9 +63,6 @@ const Message = UiSchema.TaggedEnum({
 	AnsweredPush: {},
 	ClickedRetry: {},
 	Retried: {},
-	ClickedCheckReach: { coreId: Schema.String },
-	CheckedReach: {},
-	FailedCheckReach: { message: Schema.String },
 })
 
 /** Asks every Core for its servers again. */
@@ -78,28 +72,6 @@ export class RetryServers extends Command.Service<RetryServers>()('servers/Retry
 	invalidates: () => [CoreServers],
 }) {
 	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Retried())))
-}
-
-/** Asks the Core to test the server from the internet; the report arrives on the server's feed. */
-export class CheckServerReach extends Command.Service<CheckServerReach>()('servers/CheckReach', {
-	args: { coreId: Schema.String, serverId: Schema.String },
-	success: Message,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId, serverId }) =>
-					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) => core.CheckReachability({ serverId })),
-					).pipe(
-						answer(
-							() => Message.CheckedReach(),
-							(message) => Message.FailedCheckReach({ message }),
-						),
-					),
-		),
-	)
 }
 
 const messages = defineMessages({
@@ -207,60 +179,6 @@ export const historyOf = (
 		: { where: 'Local' as const, instanceId: linked.id }
 }
 
-const CARD =
-	'flex flex-col gap-2 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow'
-
-/** Whether players reach the server from the internet, and who is on. */
-const reach = (
-	h: Html.H<typeof Message.Type>,
-	coreId: string,
-	server: Server,
-	checking: boolean,
-) => {
-	const address = joinAddress(server)
-	const report = server.reachability
-	return h.div.class('flex flex-col gap-4').children(
-		h.div.class(CARD).children(
-			h.span.class('font-semibold text-contrast').children('Server address'),
-			address === null
-				? h.span
-						.class('text-secondary')
-						.children("Players on your network join at this computer's address.")
-				: CopyCode(h, { key: 'address', props: { text: address } }),
-			report !== null
-				? h.div
-						.class('flex flex-col gap-1 text-sm')
-						.children(
-							h.span.class('text-contrast').children(report.title),
-							report.nextStep !== null && h.span.class('text-secondary').children(report.nextStep),
-						)
-				: h.span
-						.class('text-sm text-secondary')
-						.children(
-							isUp(server.power)
-								? 'Not checked from the internet yet.'
-								: 'Start the server to check whether players can join from the internet.',
-						),
-			isUp(server.power) &&
-				h.div.children(
-					Button(h, { disabled: checking })
-						.on('click', Message.ClickedCheckReach({ coreId }))
-						.children(checking ? 'Checking...' : report === null ? 'Check now' : 'Check again'),
-				),
-		),
-		h.div
-			.class(CARD)
-			.children(
-				h.span.class('font-semibold text-contrast').children('Online now'),
-				server.players === null || server.players.length === 0
-					? h.span.class('text-secondary').children('Nobody is playing.')
-					: h.ul
-							.class('m-0 flex list-none flex-col gap-1 p-0')
-							.children(server.players.map((player) => h.li.key(player).children(player))),
-			),
-	)
-}
-
 type Feeds = ReadonlyArray<{
 	readonly args: { readonly coreId: string }
 	readonly result: AsyncResult.AsyncResult<ReadonlyArray<Server>, unknown>
@@ -357,16 +275,6 @@ export const ServerManage = Html.component({
 			AnsweredPush: ($) => $.evolve({ wrote: null }),
 			ClickedRetry: ($) => $.run(RetryServers.make({})),
 			Retried: ($) => $.model,
-			ClickedCheckReach: ($, { coreId }) =>
-				$.run(CheckServerReach.make({ coreId, serverId: $.props.serverId })),
-			CheckedReach: ($) => $.model,
-			FailedCheckReach: ($, { message }) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({
-						notification: { title: 'Could not check the server', text: message, type: 'error' },
-					}),
-				),
 		},
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
@@ -477,13 +385,11 @@ export const ServerManage = Html.component({
 										}),
 									),
 								),
-							tab === 'play' && [
+							tab === 'play' &&
 								ServerPlay(h, {
 									key: `play-${server.serverId}`,
 									props: { coreId, server, isOwner },
 								}),
-								reach(h, coreId, server, h.isRunning(CheckServerReach)),
-							],
 							tab === 'backups' &&
 								Backups(h, {
 									key: `backups-${server.serverId}`,
@@ -583,7 +489,6 @@ export const ServerManage = Html.component({
 				WatchAccounts.layer,
 				LocalInstances.layer,
 				RetryServers.layer,
-				CheckServerReach.layer,
 			),
 		),
 	)

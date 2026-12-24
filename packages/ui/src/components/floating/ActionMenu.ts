@@ -102,7 +102,10 @@ export interface ActionMenuOption<M> {
 /** The parts `view` draws the menu's openers with. */
 export interface ActionMenuTriggers {
 	/** A button that opens the menu, such as a "more" icon button. */
-	readonly button: <B extends View.PartTarget<'button'>>(element: B) => ReturnType<B['attr']>
+	readonly button: <B extends View.PartTarget<'button'>>(
+		element: B,
+		disabled?: boolean,
+	) => ReturnType<B['attr']>
 	/** An area whose right click or long press opens the menu at the pointer. */
 	readonly context: <B extends View.PartTarget<'div'>>(element: B) => ReturnType<B['attr']>
 }
@@ -246,7 +249,7 @@ const optionsMenu = <M, R>(
 			const nested = 'parentItem' in position
 			return h.div.class('contents').children(
 				opener({
-					button: (element) => menu.trigger({ element }),
+					button: (element, disabled = false) => menu.trigger({ element, disabled }),
 					context: (element) => menu.contextTrigger(element),
 					item: (element) => menu.submenuTrigger(element),
 				}),

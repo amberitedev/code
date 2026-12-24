@@ -29,7 +29,6 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
-import { PushButton } from '../../sharing/components/PushButton.ts'
 import { CopyText } from '../../CopyText.ts'
 import { copiedAddress, copyAddressLabel } from '../copiedAddress.ts'
 import { answer, isUp, joinAddress, powerLabel, runs } from '../servers.ts'
@@ -301,17 +300,6 @@ export const ServerHeader = Html.component({
 				],
 				actions: [
 					PageHeaderActions(h).children(
-						server.linkedInstance !== null &&
-							PushButton(h, {
-								key: 'push',
-								props: {
-									instanceId: server.linkedInstance.id,
-									instanceName: server.linkedInstance.name,
-									owner: false,
-									disabled: !live,
-									size: 'xl',
-								},
-							}),
 						...powerButtons,
 						Tooltip(h, {
 							key: 'settings',

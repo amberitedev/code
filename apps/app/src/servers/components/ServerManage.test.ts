@@ -8,17 +8,10 @@ import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { instance, onCore } from '../../playing/testInstance.ts'
-import {
-	CheckServerReach,
-	historyOf,
-	RetryServers,
-	type ServerTab,
-	ServerManage,
-} from './ServerManage.ts'
+import { historyOf, RetryServers, type ServerTab, ServerManage } from './ServerManage.ts'
 
 const core = { coreId: 'core' }
 const testServer = (fields: Partial<Server> = {}) => onCore('survival', fields).server
-const target = { coreId: 'core', serverId: 'survival' }
 
 const scene = (tab: ServerTab, steps: (scene: HtmlScene.Steps<typeof ServerManage>) => void) =>
 	Effect.map(
@@ -77,16 +70,3 @@ it('shows History to the owner of a share that this machine or the Core holds', 
 		instanceId: 'pack',
 	})
 })
-
-it.effect('the Play tab shows who is on, and checks the server from the internet', () =>
-	scene('play', (s) =>
-		s
-			.loaded('servers', core, [testServer({ power: 'running', players: ['alice', 'bob'] })])
-			.keepPending('backups')
-			.expect(HtmlLocator.role('list'))
-			.toHaveText('alicebob')
-			.click(button('Check now'))
-			.expectExact(CheckServerReach.make(target))
-			.resolve(CheckServerReach, { _tag: 'CheckedReach' }),
-	),
-)

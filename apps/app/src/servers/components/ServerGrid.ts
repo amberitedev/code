@@ -1,16 +1,13 @@
 import { reachOf, serversOnCores } from '@amberite/client-runtime/instanceList'
 import { CoreReachable, CoreServers } from '@amberite/client-runtime/servers'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
-import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -23,7 +20,7 @@ import { Html } from 'effect/ui/html'
 
 import { GhostBlock } from '@amberite/ui/components/base/GhostBlock'
 import { ServerListing } from './ServerListing.ts'
-import { CoreRef, CoreRemoval, RemoveCore } from '../removeCore.ts'
+import { CoreRef } from '../removeCore.ts'
 import { listed } from '../servers.ts'
 
 const messages = defineMessages({
@@ -38,8 +35,6 @@ const messages = defineMessages({
 })
 
 const Message = UiSchema.TaggedEnum({
-	...CoreRemoval,
-	ClickedRemove: { core: CoreRef },
 	ClickedRetry: {},
 	Retried: {},
 	ClickedNewServer: {},
@@ -98,19 +93,12 @@ export const ServerGrid = Html.component({
 		],
 		update: {
 			Waited: ($) => $.evolve({ waited: true }),
-			ClickedRemove: ($, { core }) => $.run(RemoveCore.make({ core })),
-			Removed: ($) => $.model,
 			ClickedRetry: ($) =>
 				$.run(RetryServers.make({ coreIds: $.props.cores.map((core) => core.id) })),
 			Retried: ($) => $.model,
 			ClickedNewServer: ($) => $.emit(ServerGridEvents.NewServer()),
 			ClickedCoreSettings: ($) => $.emit(ServerGridEvents.CoreSettings()),
 			UpdatedSearch: ($, { search }) => $.emit(ServerGridEvents.UpdatedSearch({ search })),
-			Failed: ($, { title, message }) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({ notification: { title, text: message, type: 'error' } }),
-				),
 		},
 		view: (h, model) => {
 			// Content that replaces ghost rows fades in once; cached content shows at once.
@@ -137,18 +125,6 @@ export const ServerGrid = Html.component({
 			const centered = 'flex min-h-[60vh] grow items-center justify-center'
 			const listing = !unreachable && (loading ? model.waited : all.length > 0)
 			return h.div.class('flex grow flex-col').children(
-				gone.map((core) =>
-					Admonition(h, {
-						type: 'critical',
-						body: `${core.name} is no longer on your account.`,
-						actions: [
-							Button(h, { disabled: h.isRunning(RemoveCore) })
-								.attr('aria-label', `Remove ${core.name}`)
-								.on('click', Message.ClickedRemove({ core }))
-								.children(UnlinkIcon(h), 'Remove'),
-						],
-					}).key(`gone-${core.id}`),
-				),
 				listing &&
 					h.div
 						.class('mb-4 flex h-fit w-full flex-col items-center justify-between md:flex-row')
@@ -216,7 +192,7 @@ export const ServerGrid = Html.component({
 										),
 									)
 							: null
-						: all.length === 0 && gone.length === 0 && h.props.search === ''
+						: all.length === 0 && h.props.search === ''
 							? h.div.class(centered, reveal).children(
 									EmptyState(h, {
 										type: 'empty',
@@ -256,7 +232,5 @@ export const ServerGrid = Html.component({
 		},
 	})
 	.pipe(
-		Component.provide(
-			Layer.mergeAll(CoreServers.layer, CoreReachable.layer, RemoveCore.layer, RetryServers.layer),
-		),
+		Component.provide(Layer.mergeAll(CoreServers.layer, CoreReachable.layer, RetryServers.layer)),
 	)
