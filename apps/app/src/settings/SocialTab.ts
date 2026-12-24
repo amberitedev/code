@@ -31,8 +31,8 @@ const messages = defineMessages({
 		defaultMessage: 'Friend requests',
 	},
 	friendRequestsDescription: {
-		id: 'settings.social.friend-requests.description',
-		defaultMessage: 'Control who can send you friend requests on Modrinth.',
+		id: 'settings.social.friend-requests.amberite-description',
+		defaultMessage: 'Control who can send you friend requests.',
 	},
 	activityTitle: { id: 'settings.social.activity-status.title', defaultMessage: 'Activity status' },
 	activityDescription: {
@@ -72,8 +72,8 @@ const messages = defineMessages({
 	},
 	blockedTitle: { id: 'settings.social.blocked-users.title', defaultMessage: 'Blocked users' },
 	blockedDescription: {
-		id: 'settings.social.blocked-users.description',
-		defaultMessage: 'These are the users you have blocked on Modrinth. They cannot:',
+		id: 'settings.social.blocked-users.amberite-description',
+		defaultMessage: 'These are the users you have blocked. They cannot:',
 	},
 	friendRequestsRestriction: {
 		id: 'settings.social.blocked-users.restriction.friend-requests',

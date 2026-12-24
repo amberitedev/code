@@ -83,7 +83,7 @@ export const inviteesOf = Effect.fn('sharing.invites.inviteesOf')(function* (
  */
 export const readyInvites = (sql: D1Client, id: string) => {
 	const body = (name: string, by: string) =>
-		sql`json_object('type','shared_instance_invite','shared_instance_id',i.id,'shared_instance_name',${sql.literal(name)},'shared_instance_icon',i.icon,'shared_instance_icon_config',json(i.icon_config),'invited_by',${sql.literal(by)},'invited_by_username',(SELECT username FROM users WHERE id = ${sql.literal(by)}),'invited_by_avatar_url',(SELECT avatar_url FROM users WHERE id = ${sql.literal(by)}))`
+		sql`json_object('type','shared_instance_invite','shared_instance_id',i.id,'shared_instance_name',${sql.literal(name)},'shared_instance_icon',i.icon,'shared_instance_icon_config',json(i.icon_config),'invited_by',${sql.literal(by)},'invited_by_username',(SELECT username FROM users WHERE id = ${sql.literal(by)}),'invited_by_display_name',(SELECT display_name FROM users WHERE id = ${sql.literal(by)}),'invited_by_avatar_url',(SELECT avatar_url FROM users WHERE id = ${sql.literal(by)}))`
 	const ready = sql`EXISTS (SELECT 1 FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 1)`
 	const pendingMembers = sql`instance_id = ${id} AND joined_at IS NULL AND notified = 0 AND ${ready}`
 	const pendingPlayers = sql`s.instance_id = ${id} AND p.joined_at IS NULL AND p.notified = 0 AND ${ready}`
@@ -155,8 +155,8 @@ const previewInvite = Effect.fn('sharing.invites.previewInvite')(
 					id: string
 					name: string
 					avatar: string | null
-				}>`SELECT id, username AS name, avatar_url AS avatar FROM users WHERE id = COALESCE((SELECT owner_id FROM cores WHERE id = ${link.core_id}), (SELECT owner_id FROM shared_instances WHERE id = ${share}))`,
-				sql<InviteUser>`SELECT u.id,u.username AS name,u.avatar_url AS avatar,m.joined_at AS joinedAt FROM shared_instance_users m JOIN users u ON u.id = m.user_id WHERE m.instance_id = ${share} AND ${link.server_id} IS NULL`,
+				}>`SELECT id, COALESCE(display_name, username) AS name, avatar_url AS avatar FROM users WHERE id = COALESCE((SELECT owner_id FROM cores WHERE id = ${link.core_id}), (SELECT owner_id FROM shared_instances WHERE id = ${share}))`,
+				sql<InviteUser>`SELECT u.id,COALESCE(u.display_name,u.username) AS name,u.avatar_url AS avatar,m.joined_at AS joinedAt FROM shared_instance_users m JOIN users u ON u.id = m.user_id WHERE m.instance_id = ${share} AND ${link.server_id} IS NULL`,
 			]),
 		)
 		if (!item || (link.server_id && !server)) return yield* NotFound.of('invite')

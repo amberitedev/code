@@ -181,7 +181,10 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 										inviter:
 											owner === undefined
 												? null
-												: { name: owner.username, avatar: owner.avatarUrl ?? null },
+												: {
+														name: owner.displayName ?? owner.username,
+														avatar: owner.avatarUrl ?? null,
+													},
 										// The engine installs a share with no manager as its owner's own.
 										managerId: share.owned ? null : share.ownerId,
 										instanceIconUrl: share.icon,
