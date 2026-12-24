@@ -1855,7 +1855,9 @@ async fn an_owners_update_replaces_what_they_pushed_and_keeps_what_they_did_not(
     .await;
     let failed = failed_with(&rows, &execution_id);
     assert!(failed.is_none(), "{failed:?}");
-    assert_eq!(file_names(&mods), ["a-v2.jar", "added.jar"]);
+    let mut left = file_names(&mods);
+    left.sort_unstable();
+    assert_eq!(left, ["a-v2.jar", "added.jar"]);
     let attachment = crate::state::get_instance(id, &engine.pool)
         .await
         .unwrap()
