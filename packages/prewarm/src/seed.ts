@@ -19,23 +19,27 @@ const INCREMENTAL = 'debug/incremental'
 // its tests. Other features and lockfiles leave more behind, which nothing removes.
 const INCREMENTAL_KINDS = 6
 const SEED_COPIES = 64
-// The checkouts that ran Cargo most recently, of which a new build output takes the closest.
-const SEED_CANDIDATES = 6
+// How long a new build output waits for a closer checkout to finish compiling: about what copying
+// the next one would cost, or with no other to copy, what compiling every crate would.
+const CLOSER_WAIT_MS = 3 * 60_000
+const ONLY_WAIT_MS = 45 * 60_000
 // A checkout that built the App and Core compiled every crate they use, build-time ones such as
 // tauri-codegen included. One that only ran a crate's tests leaves those to compile.
 const PROGRAMS = ['amberite-app', 'copal'].map(programFile)
 const SEED_LOCK = 'seed.lock'
 
 /**
- * Starts a new build output from another checkout's, so only what differs from it compiles. Of
- * the checkouts that ran Cargo most recently, it takes the one that leaves the fewest crates to
- * compile, preferring those that built the programs. On a ReFS Dev Drive each copy is a block clone that takes no disk space until one side
- * changes. With no source to copy, Cargo compiles everything.
+ * Starts a new build output from another checkout's, so only what differs from it compiles. It
+ * takes the one that leaves the fewest crates to compile, preferring those that built the programs.
+ * On a ReFS Dev Drive each copy is a block clone that takes no disk space until one side changes.
+ * With no source to copy, Cargo compiles everything.
  */
 export async function seedBuildOutput(
 	worktree: string,
 	targetDir: string,
 	label: string,
+	/** What `rustc -vV` prints here. Another version reuses nothing of what this one compiled. */
+	rust?: string,
 ): Promise<void> {
 	const checkout = NodeFS.realpathSync.native(worktree)
 	// Through the same links as `checkout`, which Cargo may report unresolved.
@@ -53,7 +57,7 @@ export async function seedBuildOutput(
 	const unlock = await lockSeeding(targetDir, debug, label)
 	if (!unlock) return
 	try {
-		const rust = [
+		const inputs = [
 			'Cargo.toml',
 			'Cargo.lock',
 			'rust-toolchain.toml',
@@ -62,7 +66,7 @@ export async function seedBuildOutput(
 			...crates.map((crate) => crate.folder),
 		]
 		const started = Date.now()
-		const ours = checkoutState(worktree, rust)
+		const ours = checkoutState(worktree, inputs)
 		// How many crates a source leaves to compile: those with files that differ or that it wrote
 		// after its last Cargo run, and every crate using them. A difference outside every crate,
 		// such as in the lockfile, may make all of them compile. Then fewer differing files win.
@@ -98,27 +102,19 @@ export async function seedBuildOutput(
 			.filter((line) => line.startsWith('worktree '))
 			.map((line) => NodePath.join(line.slice('worktree '.length), 'target', 'dev'))
 			.filter((source) => !samePath(source, targetDir))
-			.filter((source) => idleRun(source) && NodeFS.existsSync(NodePath.join(source, 'debug')))
+			.filter((source) => NodeFS.existsSync(NodePath.join(source, 'debug')))
+			.filter((source) => !builtByOtherRust(source, rust))
 			.flatMap((source) => {
 				try {
 					const at = NodeFS.statSync(NodePath.join(source, CARGO_STARTED)).mtimeMs
 					const built = PROGRAMS.every((program) =>
 						NodeFS.existsSync(NodePath.join(source, 'debug', program)),
 					)
-					return [{ source, at, built }]
+					const from = NodePath.resolve(source, '..', '..')
+					const ranked = ranking(from, at, checkoutState(from, inputs))
+					return [{ source, at, built, busy: cargoRunning(source), from, ...ranked }]
 				} catch {
-					return []
-				}
-			})
-			.sort((left, right) => Number(right.built) - Number(left.built) || right.at - left.at)
-			.slice(0, SEED_CANDIDATES)
-			.flatMap((candidate) => {
-				const from = NodePath.resolve(candidate.source, '..', '..')
-				try {
-					const theirs = checkoutState(from, rust)
-					return [{ ...candidate, ...ranking(from, candidate.at, theirs), from, theirs }]
-				} catch {
-					// Removed meanwhile.
+					// Never ran Cargo, or removed meanwhile.
 					return []
 				}
 			})
@@ -126,10 +122,13 @@ export async function seedBuildOutput(
 				(left, right) =>
 					Number(right.built) - Number(left.built) ||
 					left.compiles - right.compiles ||
+					Number(left.busy) - Number(right.busy) ||
 					left.differing - right.differing ||
 					right.at - left.at,
 			)
-		for (const { from, source, theirs } of sources) {
+		for (const [index, { from, source }] of sources.entries()) {
+			const other = sources.slice(index + 1).some(({ busy }) => !busy)
+			await cargoFinished(source, label, other ? CLOSER_WAIT_MS : ONLY_WAIT_MS)
 			// Placed by a runner that took over a killed one's lock.
 			if (NodeFS.existsSync(debug)) return
 			const seeding = NodePath.join(targetDir, `seeding.${process.pid}.${NodeCrypto.randomUUID()}`)
@@ -141,6 +140,7 @@ export async function seedBuildOutput(
 			}
 			const copied = performance.now()
 			try {
+				const theirs = checkoutState(from, inputs)
 				await copyBuildOutput(source, seeding)
 				if (idleRun(source) !== before) {
 					log('info', `${label} dropped a copy of ${source}, which ran Cargo meanwhile`)
@@ -254,6 +254,58 @@ async function lockSeeding(
 			log('info', `${label} waits for runner ${seen}, which is starting ${debug}`)
 			told = true
 		}
+		await new Promise((resolve) => setTimeout(resolve, 500))
+	}
+}
+
+/**
+ * Moves away a build output another Rust version compiled, so this checkout starts again from a
+ * copy of one ours compiled, where Cargo would compile every crate.
+ */
+export function dropOtherRust(targetDir: string, label: string, rust: string | undefined): void {
+	const debug = NodePath.join(targetDir, 'debug')
+	if (!NodeFS.existsSync(debug) || !builtByOtherRust(targetDir, rust)) return
+	if (cargoRunning(targetDir)) return
+	// Named as a copy in progress is, so `cargoRunning` removes it if this runner is killed.
+	const old = NodePath.join(targetDir, `seeding.${process.pid}.${NodeCrypto.randomUUID()}`)
+	try {
+		NodeFS.renameSync(debug, old)
+	} catch {
+		log(
+			'warning',
+			`${label} compiles every crate again: another Rust version compiled ${debug}, and a program holds it open`,
+		)
+		return
+	}
+	log('info', `${label} starts its build output again: another Rust version compiled the last one`)
+	// Takes a while, so beside the build.
+	void NodeFS.promises.rm(old, { force: true, recursive: true }).catch(() => undefined)
+}
+
+/** What `CARGO_STARTED` holds: an ID of the Cargo run, and what `rustc -vV` prints there. */
+export function cargoStart(rust = ''): string {
+	return `${NodeCrypto.randomUUID()}\n${rust}`
+}
+
+/** Whether Cargo last ran there with another Rust version, or one it did not record. */
+function builtByOtherRust(targetDir: string, rust: string | undefined): boolean {
+	if (rust === undefined) return false
+	try {
+		const run = NodeFS.readFileSync(NodePath.join(targetDir, CARGO_STARTED), 'utf8')
+		return run.slice(run.indexOf('\n') + 1) !== rust
+	} catch {
+		// Copied, and Cargo has not run yet.
+		return false
+	}
+}
+
+/** Waits until no Cargo runs in a build output, for at most `limit` milliseconds. */
+async function cargoFinished(targetDir: string, label: string, limit: number): Promise<void> {
+	const started = Date.now()
+	let told = false
+	while (NodeFS.existsSync(targetDir) && cargoRunning(targetDir) && Date.now() - started < limit) {
+		if (!told) log('info', `${label} waits for Cargo in ${targetDir}, the closest build to copy`)
+		told = true
 		await new Promise((resolve) => setTimeout(resolve, 500))
 	}
 }

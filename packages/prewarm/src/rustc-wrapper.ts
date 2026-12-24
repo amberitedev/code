@@ -5,6 +5,15 @@ import * as NodePath from 'node:path'
 
 import { log, programFile } from './util.ts'
 
+/** What `rustc -vV` prints in this checkout, or `undefined` when it cannot run, as Cargo then says. */
+export function rustcVersion(cwd: string, env: NodeJS.ProcessEnv): string | undefined {
+	try {
+		return run('rustc', ['-vV'], cwd, env)
+	} catch {
+		return undefined
+	}
+}
+
 /**
  * `rustc-wrapper.rs`, compiled once per compiler version and tried on an empty crate. Undefined
  * when this compiler does not take it: Cargo then builds without it, and a new checkout's first
@@ -13,31 +22,22 @@ import { log, programFile } from './util.ts'
 export function rustcWrapper(
 	cwd: string,
 	targetDir: string,
+	version: string,
 	env: NodeJS.ProcessEnv,
 ): string | undefined {
-	const run = (command: string, args: ReadonlyArray<string>, folder = cwd) => {
-		const { error, status, stderr, stdout } = NodeChildProcess.spawnSync(command, args, {
-			cwd: folder,
-			encoding: 'utf8',
-			env,
-			windowsHide: true,
-		})
-		if (status !== 0) throw error ?? new Error(stderr)
-		return stdout
-	}
 	const source = NodePath.join(import.meta.dirname, 'rustc-wrapper.rs')
 	let scratch: string | undefined
 	try {
 		const hash = NodeCrypto.createHash('sha256')
 			.update(NodeFS.readFileSync(source))
-			.update(run('rustc', ['-vV']))
+			.update(version)
 			.digest('hex')
 		const wrapper = NodePath.join(targetDir, programFile(`rustc-wrapper-${hash.slice(0, 12)}`))
 		if (NodeFS.existsSync(wrapper)) return wrapper
 		// In the build output, so a compiler from `rust-toolchain.toml` is the checkout's.
 		scratch = NodeFS.mkdtempSync(NodePath.join(targetDir, 'rustc-wrapper.'))
 		const built = NodePath.join(scratch, programFile('wrapper'))
-		run('rustc', ['--edition', '2024', '--crate-name', 'wrapper', '-o', built, source])
+		run('rustc', ['--edition', '2024', '--crate-name', 'wrapper', '-o', built, source], cwd, env)
 		const empty = NodePath.join(scratch, 'empty.rs')
 		NodeFS.writeFileSync(empty, '')
 		const out = NodePath.join(scratch, 'out')
@@ -45,6 +45,7 @@ export function rustcWrapper(
 			built,
 			['rustc', '--crate-type', 'lib', '-C', 'incremental=data', '--out-dir', out, empty],
 			scratch,
+			env,
 		)
 		try {
 			NodeFS.renameSync(built, wrapper)
@@ -62,4 +63,20 @@ export function rustcWrapper(
 	} finally {
 		if (scratch) NodeFS.rmSync(scratch, { force: true, recursive: true })
 	}
+}
+
+function run(
+	command: string,
+	args: ReadonlyArray<string>,
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+): string {
+	const { error, status, stderr, stdout } = NodeChildProcess.spawnSync(command, args, {
+		cwd,
+		encoding: 'utf8',
+		env,
+		windowsHide: true,
+	})
+	if (status !== 0) throw error ?? new Error(stderr)
+	return stdout
 }
