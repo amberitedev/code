@@ -356,11 +356,10 @@ impl Servers {
         let gone: Vec<&(String, String, bool)> = known
             .iter()
             .filter(|(id, user_id, _)| {
-                !playing.iter().any(|player| player.account.id == *id)
-                    && !(kept_off(id)
-                        && playing
-                            .iter()
-                            .any(|player| player.user_id == *user_id))
+                !playing.iter().any(|player| {
+                    player.account.id == *id
+                        || (kept_off(id) && player.user_id == *user_id)
+                })
             })
             .collect();
         if new.is_empty() && gone.is_empty() {
