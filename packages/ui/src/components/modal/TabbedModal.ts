@@ -120,7 +120,7 @@ const FADES = {
 }
 
 const BADGE_CLASS =
-	'shrink-0 rounded-full bg-highlight-blue px-1.5 py-0.5 text-xs font-bold text-blue'
+	'shrink-0 rounded-full bg-brand-highlight px-1.5 py-0.5 text-xs font-bold text-brand'
 const RAIL_ITEM_CLASS =
 	'relative flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg border-none px-4 text-left text-base leading-5 font-medium no-underline transition-all active:scale-[0.97]'
 const RAIL_TRANSITION = 'duration-200 ease-out motion-reduce:transition-none'

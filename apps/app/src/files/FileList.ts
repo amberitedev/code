@@ -206,6 +206,7 @@ const messages = defineMessages({
 	file: { id: 'files.type.file', defaultMessage: 'file' },
 	folder: { id: 'files.type.folder', defaultMessage: 'folder' },
 	selectItem: { id: 'files.row.select', defaultMessage: 'Select {name}' },
+	saveAs: { id: 'instance.files.save-as', defaultMessage: 'Save as...' },
 	createZip: { id: 'files.layout.create-zip', defaultMessage: 'Create ZIP' },
 	zipName: { id: 'files.create-zip-modal.name-label', defaultMessage: 'Archive name' },
 	zipNameRequired: {
@@ -1769,7 +1770,7 @@ const Row = (
 		},
 		item.type === 'file' && {
 			id: 'download',
-			label: t(commonMessages.downloadButton),
+			label: t(local ? messages.saveAs : commonMessages.downloadButton),
 			icon: DownloadIcon,
 			onPick: Message.ClickedDownload({ item }),
 		},

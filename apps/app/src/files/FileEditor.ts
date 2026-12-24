@@ -179,7 +179,8 @@ export const FileEditor = <M>(
 						.key('editor')
 						.attr('role', 'group')
 						.attr('aria-label', name)
-						.class('ace-modrinth h-full text-sm')
+						.class('ace-modrinth h-full')
+						.style({ fontSize: '0.875rem' })
 						.onMount(
 							AceEditorMount({
 								value: text,

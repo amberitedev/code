@@ -163,7 +163,7 @@ export const ContentVersion = <M>(
 		.children(
 			versionNumber !== undefined &&
 				linkOr(h, versionHref)
-					.class('inline-flex min-w-0 max-w-full self-start font-semibold leading-6 text-contrast')
+					.class('inline-flex min-w-0 font-semibold leading-6 text-contrast')
 					.attr('title', versionNumber)
 					.children(middleCut(h, versionNumber)),
 			h.span

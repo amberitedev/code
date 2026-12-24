@@ -517,7 +517,13 @@ const instanceCard = (h: Html.H<LibraryMessage>, state: JumpInState, instance: I
 					h.div
 						.class(aboutClass)
 						.children(
-							h.span.class('truncate').children(loaderLabel(instance)),
+							h.span
+								.class('truncate')
+								.children(
+									instance.loader === 'vanilla'
+										? `Minecraft ${instance.gameVersion}`
+										: loaderLabel(instance),
+								),
 							BulletDivider(h).class('shrink-0'),
 							instance.lastPlayed === null
 								? h.span.class('shrink-0').children(t(messages.neverPlayed))
