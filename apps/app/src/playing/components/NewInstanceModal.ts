@@ -10,7 +10,6 @@ import {
 	IconEditorModal,
 	randomIcon,
 } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
-import { renderIcon } from '@amberite/ui/components/base/icon-editor-modal/render-icon'
 import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
@@ -54,7 +53,7 @@ import {
 	Ticked,
 } from '../../shell/new-instance.ts'
 import { ActionFailed } from '../commands.ts'
-import { RecentIcons } from '../icons.ts'
+import { drawIconFile, RecentIcons } from '../icons.ts'
 import { newInstanceLoaders } from '../newInstance.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
 
@@ -122,8 +121,6 @@ const messages = defineMessages({
 
 const launchers = ImportLauncherType.literals.filter((launcher) => launcher !== 'Unknown')
 
-const failed = (error: { readonly message: string }) => new ActionFailed({ reason: error.message })
-
 const lastSegment = (path: string) => path.split(/[\\/]/).findLast((part) => part !== '') ?? path
 
 /** A launcher folder with instances in it, which the import stage lists. */
@@ -181,20 +178,11 @@ class DetectedLaunchers extends Query.Service<DetectedLaunchers>()('playing/Dete
 	)
 }
 
-/** Draws a generated icon into a file the engine copies as the new instance's icon. */
-const draw = Effect.fn('NewInstance.draw')(function* (
-	fs: FileSystem.FileSystem,
-	config: IconConfig,
-	symbolAsset: string,
-) {
-	const image = yield* Effect.tryPromise({
-		try: async () => new Uint8Array(await (await renderIcon(config, symbolAsset)).arrayBuffer()),
-		catch: () => new ActionFailed({ reason: 'Could not draw the icon.' }),
-	})
-	const path = yield* fs.makeTempFile({ suffix: '.png' }).pipe(Effect.mapError(failed))
-	yield* fs.writeFile(path, image).pipe(Effect.mapError(failed))
-	return { path, config } satisfies ChosenIcon
-})
+const draw = (fs: FileSystem.FileSystem, config: IconConfig, symbolAsset: string) =>
+	Effect.map(
+		drawIconFile(fs, config, symbolAsset),
+		(path) => ({ path, config }) satisfies ChosenIcon,
+	)
 
 /** A random generated icon, drawn to a file. Answers null when there is none to pick. */
 class RandomizeIcon extends Command.Service<RandomizeIcon>()('playing/RandomizeIcon', {

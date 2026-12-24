@@ -1659,13 +1659,30 @@ pub(super) fn modrinth_content(ids: &[&str]) -> serde_json::Value {
     })
 }
 
-/// An App signed in as the owner of `share`, whose latest version is `version`, holding `id`.
-/// The backend refuses the version a push makes, once it was sent.
+/// A modpack whose one file, `mods/helper.jar`, Modrinth does not know.
+fn helper_pack() -> Vec<u8> {
+    use std::io::Write;
+
+    let mut pack = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    pack.start_file("modrinth.index.json", options).unwrap();
+    pack.write_all(br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"Pack","dependencies":{"minecraft":"1.21.1"},"files":[]}"#).unwrap();
+    pack.start_file("overrides/mods/helper.jar", options)
+        .unwrap();
+    pack.write_all(b"helper").unwrap();
+    pack.finish().unwrap().into_inner()
+}
+
+/// An App signed in as the owner of `share`, whose latest version is `version`, holding `content`.
+/// The backend refuses the version a push makes, once it was sent. Version `pack` on Modrinth is
+/// [`helper_pack`].
 async fn owners_app(
     dir: &std::path::Path,
     version: i32,
-    id: &str,
+    content: serde_json::Value,
 ) -> (Arc<Engine>, FakeBackend) {
+    use sha1::Digest;
+
     let modrinth = FakeModrinth::default();
     let api = modrinth.serve().await;
     let mut versions = ["v1", "v2", "own"].map(|id| {
@@ -1673,11 +1690,22 @@ async fn owners_app(
         modrinth_version(&api, id, id, "2026-01-01T00:00:00Z")
     });
     versions[2]["project_id"] = "q".into();
+    let bytes = helper_pack();
+    let mut pack = modrinth_version(&api, "pack", "", "2026-01-01T00:00:00Z");
+    pack["project_id"] = "packs".into();
+    pack["files"][0]["size"] = bytes.len().into();
+    pack["files"][0]["hashes"] = serde_json::json!({
+        "sha1": hex::encode(sha1::Sha1::digest(&bytes)),
+        "sha512": hex::encode(sha2::Sha512::digest(&bytes)),
+    });
+    modrinth.answer_bytes("/v2/files/pack.jar", 200, bytes);
+    let versions = [versions.as_slice(), &[pack]].concat();
     modrinth.answer("/v2/versions", 200, serde_json::json!(versions));
+    modrinth.answer("/v2/version_files", 200, "{}");
 
     let fake = FakeBackend::default();
     for _ in 0..4 {
-        fake.share_of::<GetShare>(true, version, modrinth_content(&[id]));
+        fake.share_of::<GetShare>(true, version, content.clone());
     }
     fake.fail::<CreateVersion>(BackendError::Forbidden(BackendForbidden {
         reason: ForbiddenReason::SharingBlocked,
@@ -1728,6 +1756,41 @@ async fn place(
     .unwrap();
 }
 
+/// Makes the instance its owner's copy of `share`, up to date with `version`.
+async fn own(
+    engine: &Engine,
+    instance_id: &str,
+    link: &crate::state::InstanceLink,
+    version: i32,
+) {
+    engine
+        .pool
+        .with_transaction(async |tx| {
+            instance_rows::upsert_instance_link(instance_id, link, tx).await
+        })
+        .await
+        .unwrap();
+    crate::state::attach_shared_instance(
+        instance_id,
+        crate::state::SharedInstanceAttachmentInput {
+            id: "share".into(),
+            role: crate::state::SharedInstanceRole::Owner,
+            restored_from_remote: false,
+            manager_id: None,
+            server_manager_name: None,
+            server_manager_icon_url: None,
+            linked_user_id: Some("me".into()),
+            status: crate::state::ContentSetSyncStatus::UpToDate,
+            applied_version: Some(version),
+            applied_backtrack_version: None,
+            latest_version: Some(version),
+        },
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+}
+
 /// The Modrinth versions a push of the instance sends.
 async fn pushed_ids(
     engine: &Engine,
@@ -1764,47 +1827,19 @@ async fn pushed_ids(
 #[tokio::test]
 async fn an_owners_push_after_restoring_a_version_holds_what_it_restored() {
     let dir = tempfile::tempdir().unwrap();
-    let (engine, fake) = owners_app(dir.path(), 2, "v2").await;
+    let (engine, fake) =
+        owners_app(dir.path(), 2, modrinth_content(&["v2"])).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     let id = "local:owner";
     add_instance(&engine, id, "owner").await;
     std::fs::create_dir_all(engine.directories.instances_dir().join("owner"))
         .unwrap();
     // As an earlier restore left it. Its first one installs Minecraft again.
-    engine
-        .pool
-        .with_transaction(async |tx| {
-            instance_rows::upsert_instance_link(
-                id,
-                &crate::state::InstanceLink::SharedInstance {
-                    modpack_project_id: None,
-                    modpack_version_id: None,
-                },
-                tx,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    crate::state::attach_shared_instance(
-        id,
-        crate::state::SharedInstanceAttachmentInput {
-            id: "share".into(),
-            role: crate::state::SharedInstanceRole::Owner,
-            restored_from_remote: false,
-            manager_id: None,
-            server_manager_name: None,
-            server_manager_icon_url: None,
-            linked_user_id: Some("me".into()),
-            status: crate::state::ContentSetSyncStatus::UpToDate,
-            applied_version: Some(2),
-            applied_backtrack_version: None,
-            latest_version: Some(2),
-        },
-        &engine.pool,
-    )
-    .await
-    .unwrap();
+    let link = crate::state::InstanceLink::SharedInstance {
+        modpack_project_id: None,
+        modpack_version_id: None,
+    };
+    own(&engine, id, &link, 2).await;
     place(&engine, id, "p", "v2", ContentSourceKind::Local).await;
     for (version, pushed) in [(1, "v1"), (2, "v2")] {
         let entry = serde_json::json!({
@@ -1847,7 +1882,8 @@ async fn an_owners_push_after_restoring_a_version_holds_what_it_restored() {
 #[tokio::test]
 async fn an_owners_push_from_a_second_computer_holds_the_whole_share() {
     let dir = tempfile::tempdir().unwrap();
-    let (engine, fake) = owners_app(dir.path(), 1, "v1").await;
+    let (engine, fake) =
+        owners_app(dir.path(), 1, modrinth_content(&["v1"])).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     let id = "local:second";
     stub::installs(id, [Install::Succeed]);
@@ -1863,11 +1899,16 @@ async fn an_owners_push_from_a_second_computer_holds_the_whole_share() {
 #[tokio::test]
 async fn a_share_provides_the_files_of_the_modpack_it_was_made_from() {
     let dir = tempfile::tempdir().unwrap();
-    let (engine, _fake) = owners_app(dir.path(), 1, "v1").await;
+    let (engine, _fake) =
+        owners_app(dir.path(), 1, modrinth_content(&["v1"])).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     let id = "local:member";
     stub::installs(id, [Install::Succeed]);
-    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    let friends = CreateSharedInstance {
+        manager_id: Some("friend".into()),
+        ..join(id)
+    };
+    let joined = client.call(CreateSharedInstanceDiscard(friends)).await;
     watch_until(&client, gone(&joined.unwrap())).await;
     place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
     place(&engine, id, "q", "pack", ContentSourceKind::ModrinthModpack).await;
@@ -1878,4 +1919,75 @@ async fn a_share_provides_the_files_of_the_modpack_it_was_made_from() {
             .await
             .unwrap();
     assert_eq!(provided[&crate::state::ProjectType::Mod], 2);
+}
+
+#[tokio::test]
+async fn an_owner_sees_the_mods_an_install_of_their_share_placed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, _fake) =
+        owners_app(dir.path(), 1, modrinth_content(&["v1"])).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:mine";
+    stub::installs(id, [Install::Succeed]);
+    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    watch_until(&client, gone(&joined.unwrap())).await;
+    place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
+
+    let listed = crate::state::list_content(id, None, None, &engine)
+        .await
+        .unwrap();
+    let paths = listed.iter().map(|item| &item.file_path);
+    assert_eq!(paths.collect::<Vec<_>>(), ["mods/a-v1.jar"]);
+}
+
+#[tokio::test]
+async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut content = modrinth_content(&["pack"]);
+    content["modpackId"] = "pack".into();
+    let (engine, _fake) = owners_app(dir.path(), 1, content).await;
+    let id = "local:packed";
+    add_instance(&engine, id, "packed").await;
+    let link = crate::state::InstanceLink::ModrinthModpack {
+        project_id: "packs".into(),
+        version_id: "pack".into(),
+    };
+    own(&engine, id, &link, 1).await;
+    crate::state::instances::commands::add_project_bytes(
+        id,
+        "helper.jar",
+        "helper".into(),
+        None,
+        Some(crate::state::ProjectType::Mod),
+        ContentSourceKind::ModrinthModpack,
+        None,
+        None,
+        &engine,
+    )
+    .await
+    .unwrap();
+    let changed_files = async || {
+        let preview =
+            crate::api::instance::get_shared_instance_publish_preview(
+                &engine, id,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let files = preview.diffs.into_iter().filter_map(|diff| diff.file_name);
+        files.collect::<std::collections::BTreeSet<_>>()
+    };
+    assert!(changed_files().await.is_empty());
+
+    crate::state::instances::commands::remove_project(
+        id,
+        "mods/helper.jar",
+        &engine,
+    )
+    .await
+    .unwrap();
+    let mods = engine.directories.instances_dir().join("packed/mods");
+    std::fs::write(mods.join("by-hand.jar"), "by hand").unwrap();
+    let changed = changed_files().await;
+    assert_eq!(Vec::from_iter(changed), ["by-hand.jar", "helper.jar"]);
 }

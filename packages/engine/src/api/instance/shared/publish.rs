@@ -5,6 +5,7 @@ use super::report::{PublishReport, PublishReportFile};
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool;
+use crate::sharing::diff::modpack_external_files;
 use crate::sharing::push;
 use crate::sharing::shares::{Age, ReadShare};
 use futures::{StreamExt, TryStreamExt};
@@ -389,6 +390,9 @@ pub(super) struct CurrentPublishSnapshot {
     pub(super) disabled_external_files: BTreeSet<ExternalFileKey>,
     pub(super) shared_files: Vec<SharedInstancePublishFile>,
     pub(super) removed_files: Vec<RemovedFile>,
+    /// The files members get from the modpack itself, which Modrinth does not know.
+    pub(super) modpack_external_files:
+        BTreeMap<ExternalFileKey, Option<String>>,
     pub(super) effective_version_ids: Vec<String>,
 }
 
@@ -426,7 +430,7 @@ pub(super) async fn collect_publish_snapshot(
     };
     let mut items = items;
     let modpack_id = shared_modpack_id(&metadata.link);
-    // `list_content` leaves out what a modpack or an install of the share placed.
+    // `list_content` leaves out what a modpack or someone else's share placed.
     if modpack_id.is_some()
         || matches!(metadata.link, InstanceLink::SharedInstance { .. })
     {
@@ -456,16 +460,18 @@ pub(super) async fn collect_publish_snapshot(
         .filter(|item| item.enabled)
         .map(|item| item.file_path.trim_end_matches(".disabled"))
         .collect::<HashSet<_>>();
-    // The modpack's files the owner removed or turned off.
-    let removed_files =
-        push::removed_files(modpack_files.iter().filter(|file| {
-            match &file.version_id {
+    // `dropped`: the modpack's files the owner removed or turned off.
+    let (kept, dropped): (Vec<_>, Vec<_>) =
+        modpack_files
+            .iter()
+            .partition(|file| match &file.version_id {
                 Some(version_id) => {
-                    !enabled_versions.contains(version_id.as_str())
+                    enabled_versions.contains(version_id.as_str())
                 }
-                None => !enabled_paths.contains(file.path.as_str()),
-            }
-        }));
+                None => enabled_paths.contains(file.path.as_str()),
+            });
+    let removed_files = push::removed_files(dropped);
+    let modpack_external_files = modpack_external_files(kept).collect();
     let mut effective_version_ids = Vec::new();
     let installed_version_ids = items
         .iter()
@@ -577,6 +583,7 @@ pub(super) async fn collect_publish_snapshot(
         disabled_external_files,
         shared_files,
         removed_files,
+        modpack_external_files,
         effective_version_ids,
     })
 }
