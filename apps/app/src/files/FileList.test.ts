@@ -311,11 +311,11 @@ it.effect('uploading over existing files asks first, then replaces them', () => 
 it.effect('a file that is not UTF-8 can be read but not changed', () =>
 	folder([item('options.txt', 'file')], { editing: 'options.txt' }, (scene) =>
 		scene
-			.resolve(ReadTextFile, { _tag: 'Read', path: 'options.txt', text: 'caf\uFFFD', lossy: true })
+			.resolve(ReadTextFile, { _tag: 'Read', path: 'options.txt', text: 'fov\uFFFD', lossy: true })
 			.expectMount(Locator.className('h-[300px]'), FillPage({}))
 			.expectMount(
 				AceEditorMount({
-					value: 'caf\uFFFD',
+					value: 'fov\uFFFD',
 					lang: 'text',
 					readOnly: true,
 					query: null,
