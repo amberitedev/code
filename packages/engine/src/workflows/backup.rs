@@ -3,6 +3,7 @@
 //! workflow deletes it once the change is done.
 
 use std::future::ready;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use rsfx::workflow::WorkflowInstance;
@@ -17,7 +18,7 @@ use crate::install::runner::lock_instance;
 use crate::state::InstanceMetadata;
 use crate::{Engine, ErrorKind};
 
-rsfx::import!({ InstallFailed } from "@amberite/contracts/engine");
+rsfx::import!({ InstallFailed, WorkflowStatus } from "@amberite/contracts/engine");
 
 /// Marks a backup a change has started from, so a retry restores first.
 const CHANGING: &str = "changing";
@@ -40,21 +41,53 @@ pub(super) async fn guard<K: Kind>(
         .map(drop)
 }
 
-/// Refuses run `owner` while another run on the instance still has its backup: retrying or
-/// cancelling that one restores it, over what this one would change. A run that waited for the
-/// instance's lock finds out only here that the one before it failed.
-pub(super) async fn refuse_other(
+/// Marks that run `owner` began on its instance. One left behind belongs to no listed run.
+fn begun(owner: &str, engine: &Engine) -> PathBuf {
+    engine
+        .directories
+        .install_backups_dir()
+        .join(format!("{owner}.begun"))
+}
+
+/// Lets run `owner` begin on the instance, or answers the run that began before it and is still
+/// going, which a restart can wake second. Refuses while that one failed and waits: retrying or
+/// cancelling it undoes its changes, over what this one would change.
+pub(super) async fn begin(
     engine: &Engine,
     instance_id: &str,
     owner: &str,
-) -> crate::Result<()> {
-    for run in engine.workflows.runs.for_instance(instance_id) {
-        let staging = instance_update_backup_dir(&run, &engine.directories);
-        if run != owner && instance_update_backup_is_complete(&staging).await? {
-            return Err(ErrorKind::InstallPaused.into());
+) -> crate::Result<Option<String>> {
+    let mark = begun(owner, engine);
+    if tokio::fs::try_exists(&mark).await? {
+        return Ok(None);
+    }
+    let runs = &engine.workflows.runs;
+    for run in runs.for_instance(instance_id) {
+        if run == owner || !tokio::fs::try_exists(begun(&run, engine)).await? {
+            continue;
+        }
+        match runs.status(&run) {
+            Some(WorkflowStatus::Running {}) => return Ok(Some(run)),
+            Some(WorkflowStatus::Failed { .. }) => {
+                return Err(ErrorKind::InstallPaused.into());
+            }
+            None => {}
         }
     }
-    Ok(())
+    crate::util::io::create_dir_all(engine.directories.install_backups_dir())
+        .await?;
+    crate::util::io::write(mark, []).await?;
+    Ok(None)
+}
+
+/// Lets another run begin on the instance: `owner` finished, or put back what it changed.
+pub(super) async fn end(engine: &Engine, owner: &str) -> crate::Result<()> {
+    match tokio::fs::remove_file(begun(owner, engine)).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error.into())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Backs up `scope`, the instance paths the change can write, never its worlds.

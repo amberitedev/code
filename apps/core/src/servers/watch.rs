@@ -181,7 +181,11 @@ impl Servers {
             {
                 // Under the lock starts and owner actions take.
                 let live = self.live();
-                if live.contains_key(id) || self.generation(id) != generation {
+                // A backup may hold the server meanwhile; the restart waits for it.
+                let started = live
+                    .get(id)
+                    .is_some_and(|live| live.phase != Phase::Installing);
+                if started || self.generation(id) != generation {
                     return;
                 }
                 if !may_restart_after_crash(recent) {
@@ -479,6 +483,56 @@ mod tests {
             .or_default() += 1;
         assert!(matches!(servers.retry(&server, &run).await, Some(Ok(()))));
         assert!(servers.retries().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_backup_is_not_an_owner_action() {
+        let (dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        let world = servers.paths().server(&server).join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "level").unwrap();
+        let backups = crate::backups::Backups::open(
+            servers.paths().clone(),
+            servers.db.clone(),
+            Arc::clone(&servers),
+            rsfx::reactivity::Reactivity::new(),
+        )
+        .await
+        .unwrap();
+        let zip = dir.path().join("backup.zip");
+        let generation = servers.generation(&server);
+        backups.snapshot(&server, &zip, |_| {}).await.unwrap();
+        assert_eq!(
+            servers.generation(&server),
+            generation,
+            "it would cancel a crash restart"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_crash_restart_waits_for_a_backup() {
+        let (_dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        let run = crashed(&servers.db, &server, now()).await;
+        let hold = servers.hold_for_backup(&server).unwrap();
+        servers
+            .after_crash(&server, &run, servers.generation(&server))
+            .await;
+        assert_eq!(servers.retries().len(), 1);
+        // A restart that did not wait has read what it reads by then, and meets the hold.
+        let backup = async {
+            for _ in 0..2 {
+                servers.crash_restart_on(&server).await;
+                let row =
+                    server_rows::get(&servers.db, &servers.engine, &server);
+                row.await.unwrap();
+            }
+            drop(hold);
+        };
+        let (retried, ()) = tokio::join!(servers.retry(&server, &run), backup);
+        // The EULA stops the start, so it tried.
+        assert!(matches!(retried, Some(Err(ServerError::Eula))));
     }
 
     #[tokio::test]

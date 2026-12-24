@@ -6,7 +6,10 @@ use std::sync::Arc;
 use engine::{
     Engine,
     install::Unfinished,
-    state::{AppliedContentSetPatch, EditInstance, InstanceLink, ModLoader},
+    state::{
+        AppliedContentSetPatch, EditInstance, InstanceInstallStage,
+        InstanceLink, ModLoader,
+    },
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +59,8 @@ pub async fn create(
 
 /// Install `platform` on a held server with an install of its instance, and wait for it: the
 /// server follows no pack from now on. A failed install leaves the server on what it ran before.
+/// One that Core stopped during and that is cancelled later leaves it not installed, so it cannot
+/// open its world with a version it did not choose.
 pub async fn install(
     engine: &Arc<Engine>,
     id: &str,
@@ -64,7 +69,14 @@ pub async fn install(
     let before = engine::instance::get(engine, id).await?.ok_or_else(|| {
         engine::ErrorKind::InputError(format!("unknown instance {id}"))
     })?;
-    point_at(engine, id, platform, InstanceLink::Unmanaged).await?;
+    point_at(
+        engine,
+        id,
+        platform,
+        InstanceLink::Unmanaged,
+        InstanceInstallStage::NotInstalled,
+    )
+    .await?;
     let installed = async {
         let execution_id =
             engine::install::install_existing_instance(engine, id, false)
@@ -87,7 +99,10 @@ pub async fn install(
             game_version: set.game_version,
             loader_version: set.loader_version,
         };
-        if let Err(error) = point_at(engine, id, &restored, before.link).await {
+        let stage = before.instance.install_stage;
+        if let Err(error) =
+            point_at(engine, id, &restored, before.link, stage).await
+        {
             tracing::warn!(server = %id, %error, "could not restore what the server ran");
         }
     }
@@ -99,11 +114,13 @@ async fn point_at(
     id: &str,
     platform: &Platform,
     link: InstanceLink,
+    install_stage: InstanceInstallStage,
 ) -> engine::Result<()> {
     engine::instance::edit(
         engine,
         id,
         EditInstance {
+            install_stage: Some(install_stage),
             link: Some(link),
             content_set_patch: Some(AppliedContentSetPatch {
                 game_version: Some(platform.game_version.clone()),
@@ -125,15 +142,12 @@ pub async fn set(
     id: &str,
     platform: &Platform,
 ) -> engine::Result<()> {
-    point_at(engine, id, platform, InstanceLink::Unmanaged).await?;
-    engine::instance::edit(
+    point_at(
         engine,
         id,
-        EditInstance {
-            install_stage: Some(engine::state::InstanceInstallStage::Installed),
-            ..Default::default()
-        },
+        platform,
+        InstanceLink::Unmanaged,
+        InstanceInstallStage::Installed,
     )
     .await
-    .map(drop)
 }

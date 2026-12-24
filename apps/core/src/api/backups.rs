@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use futures::{Stream, StreamExt, future};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::{Core, CoreState, checked, die, fail, streams, unary};
+use super::{Core, CoreState, busy, checked, die, fail, streams, unary};
 use crate::{
     CoreRpcs,
     access::{Caller, activity, at},
@@ -474,6 +474,7 @@ impl Core {
                     server_id: id.clone(),
                     state: ServerState::Running,
                 }),
+                backups::Error::Server(error) => busy(&id, error),
                 error => die(format!("{error:#}")),
             })?;
         activity::log(
