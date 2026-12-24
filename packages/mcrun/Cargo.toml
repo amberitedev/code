@@ -22,13 +22,22 @@ test = false
 name = "servers"
 test = false
 
-# mcrun stands alone: it imports none of our crates, and reads no file outside this folder. CI checks both.
+# mcrun stands alone: of our crates it imports only rsfx, and it reads no file outside this folder. CI
+# checks both.
 [dependencies]
+futures = { workspace = true }
 getrandom = "0.4.3"
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
+rsfx = { workspace = true }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
 serde = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
-ureq = { version = "3.4.2", default-features = false, features = ["json", "platform-verifier", "rustls"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 
 [target."cfg(unix)".dependencies]
 flate2 = { workspace = true }

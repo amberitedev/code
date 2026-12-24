@@ -3,22 +3,26 @@
 use std::{
     collections::HashSet,
     env,
+    error::Error as _,
     fs::{self, File},
-    io::Read,
+    future::ready,
+    io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    thread,
+    process::Stdio,
+    sync::Arc,
     time::Duration,
 };
 
+use futures::{StreamExt, stream};
+use reqwest::Client;
+use rsfx::clock;
+use rustls::{ClientConfig, crypto::ring};
+use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use ureq::{
-    Agent,
-    tls::{RootCerts, TlsConfig},
-};
+use tokio::process::Command;
 
-use crate::{Error, Result};
+use crate::files::{blocking, lock};
 
 const PROGRAM: &str = if cfg!(windows) { "java.exe" } else { "java" };
 
@@ -35,6 +39,38 @@ const JAVA_DEPTH: u32 = 2;
 /// The same, in the folder its archive holds, for the versions that have one more in between.
 const INSTALLED_DEPTH: u32 = JAVA_DEPTH + 2;
 
+/// How long the website may take to answer, and then to send all of a Java.
+const ANSWER_LIMIT: Duration = Duration::from_mins(1);
+const DOWNLOAD_LIMIT: Duration = Duration::from_mins(30);
+
+#[derive(Debug, thiserror::Error)]
+pub enum JavaError {
+    #[error("{} is not a working Java: {reason}", path.display())]
+    NotJava { path: PathBuf, reason: String },
+    #[error("there is no Java {0} to download for this computer")]
+    NoJava(u32),
+    /// The connection or the website failed, so another try may work.
+    #[error("could not download Java: {0}")]
+    Download(String),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl From<reqwest::Error> for JavaError {
+    /// With its causes, as by itself it only says that it could not send a request.
+    fn from(error: reqwest::Error) -> Self {
+        let mut text = error.to_string();
+        let mut cause = error.source();
+        while let Some(error) = cause {
+            text = format!("{text}: {error}");
+            cause = error.source();
+        }
+        Self::Download(text)
+    }
+}
+
+type Result<T, E = JavaError> = std::result::Result<T, E>;
+
 /// A Java that works.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Java {
@@ -50,25 +86,30 @@ pub struct Java {
 
 impl Java {
     /// Runs the Java at `path`, the program or the folder it is installed in, to see what it is.
-    pub fn check(path: &Path) -> Result<Self> {
-        Self::check_within(path, JAVA_DEPTH)
+    pub async fn check(path: &Path) -> Result<Self> {
+        Self::check_within(path, JAVA_DEPTH).await
     }
 
-    fn check_within(path: &Path, depth: u32) -> Result<Self> {
-        let not_java = |reason: String| Error::NotJava {
+    async fn check_within(path: &Path, depth: u32) -> Result<Self> {
+        let not_java = |reason: String| JavaError::NotJava {
             path: path.to_owned(),
             reason,
         };
-        let program = if path.is_dir() {
-            program_in(path, depth)
-                .ok_or_else(|| not_java("it has no bin/java".to_owned()))?
-        } else {
-            path.to_owned()
-        };
+        let given = path.to_owned();
+        let program = blocking(move || {
+            if given.is_dir() {
+                program_in(&given, depth)
+            } else {
+                Some(given)
+            }
+        })
+        .await
+        .ok_or_else(|| not_java("it has no bin/java".to_owned()))?;
         let mut command = Command::new(&program);
         command
             .args(["-XshowSettings:properties", "-version"])
-            .stdin(Stdio::null());
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
         // Meant for the programs somebody runs, and enough to make this one fail.
         for options in
             ["_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"]
@@ -76,14 +117,12 @@ impl Java {
             command.env_remove(options);
         }
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(
-                windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-            );
-        }
+        command.creation_flags(
+            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+        );
         let output = command
             .output()
+            .await
             .map_err(|error| not_java(error.to_string()))?;
         let answer = String::from_utf8_lossy(&output.stderr);
         let property = |name: &str| {
@@ -118,98 +157,107 @@ impl Java {
 
     /// Every working Java on this computer, each once. `installed` is the folder given to
     /// [`Java::install`]; those come first.
-    pub fn find(installed: &Path) -> Vec<Self> {
-        let mut programs: Vec<PathBuf> = folders_in(installed)
-            .filter(|folder| !incomplete(folder).exists())
-            .filter_map(|folder| program_in(&folder, INSTALLED_DEPTH))
-            .collect();
-        let homes = env::var_os("JAVA_HOME").map(PathBuf::from).into_iter();
-        let homes = homes
-            .chain(
-                usual_folders()
-                    .into_iter()
-                    .flat_map(|folder| folders_in(&folder)),
-            )
-            .chain(registered_homes());
-        programs.extend(homes.filter_map(|home| program_in(&home, JAVA_DEPTH)));
-        // Last, as these may be links to one of the others.
-        let path = env::var_os("PATH").unwrap_or_default();
-        programs
-            .extend(env::split_paths(&path).map(|folder| folder.join(PROGRAM)));
-        // This one only asks the user to install Java when there is none.
-        programs.retain(|program| {
-            !cfg!(target_os = "macos") || program != "/usr/bin/java"
-        });
-
-        let mut seen = HashSet::new();
-        programs.retain(|program| {
-            fs::canonicalize(program).is_ok_and(|real| seen.insert(real))
-        });
-        let mut found = Vec::new();
-        // A few at a time, as each starts a Java.
-        for programs in programs.chunks(8) {
-            thread::scope(|scope| {
-                #[expect(
-                    clippy::needless_collect,
-                    reason = "it starts them all before waiting for the first"
-                )]
-                let checks: Vec<_> = programs
-                    .iter()
-                    .map(|program| scope.spawn(|| Self::check(program)))
-                    .collect();
-                found.extend(
-                    checks
-                        .into_iter()
-                        .filter_map(|check| check.join().ok()?.ok()),
-                );
-            });
-        }
-        found
+    pub async fn find(installed: &Path) -> Vec<Self> {
+        let installed = installed.to_owned();
+        let programs = blocking(move || programs(&installed)).await;
+        stream::iter(programs)
+            .map(|program| async move { Self::check(&program).await.ok() })
+            // A few at a time, as each starts a Java.
+            .buffered(8)
+            .filter_map(ready)
+            .collect()
+            .await
     }
 
     /// Installs the newest update of Java `major` in a folder of its own inside `folder`, or
     /// returns the one already there. Asks [Azul](https://www.azul.com) either way, so look with
     /// [`Java::find`] first. Earlier updates stay. `progress` gets the bytes downloaded so far and in total.
-    pub fn install(
+    pub async fn install(
         major: u32,
         folder: &Path,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<Self> {
-        let web = web();
-        let package = Package::newest(&web, major)?;
+        let web = web()?;
+        let package = Package::newest(&web, major).await?;
         let version: Vec<_> =
             package.java_version.iter().map(u32::to_string).collect();
         let home = folder.join(format!("java-{}", version.join(".")));
-        let incomplete = incomplete(&home);
 
-        fs::create_dir_all(folder)?;
+        tokio::fs::create_dir_all(folder).await?;
         // A second install at the same time waits here, then returns what the first installed.
-        let lock = File::create(folder.join(format!("java-{major}.lock")))?;
-        lock.lock()?;
+        let lock = lock(&folder.join(format!("java-{major}.lock"))).await?;
+        let there = home.clone();
         // One that fails now may still run a server, so it is not replaced.
-        if !incomplete.exists() && program_in(&home, INSTALLED_DEPTH).is_some()
+        if blocking(move || {
+            !incomplete(&there).exists()
+                && program_in(&there, INSTALLED_DEPTH).is_some()
+        })
+        .await
         {
-            return Self::check_within(&home, INSTALLED_DEPTH);
+            return Self::check_within(&home, INSTALLED_DEPTH).await;
         }
-        let archive = package.download(&web, &mut progress)?;
-        File::create(&incomplete)?;
-        if home.exists() {
-            fs::remove_dir_all(&home)?;
-        }
-        let installed = fs::create_dir(&home)
-            .and_then(|()| unpack(&archive, &home))
-            .map_err(Error::from)
-            .and_then(|()| Self::check_within(&home, INSTALLED_DEPTH))
-            .and_then(|java| {
-                fs::remove_file(&incomplete)?;
-                Ok(java)
-            });
+        let archive = package.download(&web, &mut progress).await?;
+        let new = home.clone();
+        // With the lock, as this goes on when nobody waits for it any more.
+        let (_lock, unpacked) = blocking(move || {
+            let unpacked = replace(&new, &archive);
+            (lock, unpacked)
+        })
+        .await;
+        let installed = match unpacked {
+            Ok(()) => Self::check_within(&home, INSTALLED_DEPTH).await,
+            Err(error) => Err(error.into()),
+        };
         // Whatever stays behind keeps its mark.
-        if installed.is_err() && fs::remove_dir_all(&home).is_ok() {
-            let _ = fs::remove_file(&incomplete);
+        if installed.is_err() {
+            if tokio::fs::remove_dir_all(&home).await.is_ok() {
+                let _ = tokio::fs::remove_file(incomplete(&home)).await;
+            }
+        } else {
+            tokio::fs::remove_file(incomplete(&home)).await?;
         }
         installed
     }
+}
+
+/// Unpacks a Java in `home`, marked as incomplete, in the place of what is there.
+fn replace(home: &Path, archive: &[u8]) -> io::Result<()> {
+    File::create(incomplete(home))?;
+    if home.exists() {
+        fs::remove_dir_all(home)?;
+    }
+    fs::create_dir(home)?;
+    unpack(archive, home)
+}
+
+/// Every Java that may work, each once.
+fn programs(installed: &Path) -> Vec<PathBuf> {
+    let mut programs: Vec<PathBuf> = folders_in(installed)
+        .filter(|folder| !incomplete(folder).exists())
+        .filter_map(|folder| program_in(&folder, INSTALLED_DEPTH))
+        .collect();
+    let homes = env::var_os("JAVA_HOME").map(PathBuf::from).into_iter();
+    let homes = homes
+        .chain(
+            usual_folders()
+                .into_iter()
+                .flat_map(|folder| folders_in(&folder)),
+        )
+        .chain(registered_homes());
+    programs.extend(homes.filter_map(|home| program_in(&home, JAVA_DEPTH)));
+    // Last, as these may be links to one of the others.
+    let path = env::var_os("PATH").unwrap_or_default();
+    programs.extend(env::split_paths(&path).map(|folder| folder.join(PROGRAM)));
+    // This one only asks the user to install Java when there is none.
+    programs.retain(|program| {
+        !cfg!(target_os = "macos") || program != "/usr/bin/java"
+    });
+
+    let mut seen = HashSet::new();
+    programs.retain(|program| {
+        fs::canonicalize(program).is_ok_and(|real| seen.insert(real))
+    });
+    programs
 }
 
 fn folders_in(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
@@ -324,18 +372,31 @@ fn registered_homes() -> Vec<PathBuf> {
     homes
 }
 
-fn web() -> Agent {
-    // The computer's own certificates, as virus scanners and offices add theirs.
-    let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier);
-    Agent::config_builder()
+fn web() -> Result<Client> {
+    let web = Client::builder()
         .https_only(true)
         .user_agent(concat!("mcrun/", env!("CARGO_PKG_VERSION")))
-        .timeout_connect(Some(Duration::from_secs(30)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_recv_body(Some(Duration::from_mins(30)))
-        .tls_config(tls.build())
-        .build()
-        .into()
+        .tls_backend_preconfigured(tls()?);
+    Ok(web.build()?)
+}
+
+/// The computer's own certificates, as virus scanners and offices add theirs.
+fn tls() -> io::Result<ClientConfig> {
+    let provider = Arc::new(ring::default_provider());
+    let tls = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .and_then(BuilderVerifierExt::with_platform_verifier)
+        .map_err(io::Error::other)?;
+    Ok(tls.with_no_client_auth())
+}
+
+async fn within<T>(
+    limit: Duration,
+    answer: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    clock::timeout(limit, answer).await.unwrap_or_else(|_| {
+        Err(JavaError::Download("it took too long".to_owned()))
+    })
 }
 
 #[derive(Deserialize)]
@@ -347,7 +408,7 @@ struct Package {
 }
 
 impl Package {
-    fn newest(web: &Agent, major: u32) -> Result<Self> {
+    async fn newest(web: &Client, major: u32) -> Result<Self> {
         let (os, archive) = match env::consts::OS {
             "windows" => ("windows", "zip"),
             "linux" => ("linux-glibc", "tar.gz"),
@@ -360,9 +421,9 @@ impl Package {
         };
         // Everything but a compiler is enough, but Azul does not have that for every computer.
         for kind in ["jre", "jdk"] {
-            let mut answer = web
+            let request = web
                 .get("https://api.azul.com/metadata/v1/zulu/packages")
-                .query_pairs([
+                .query(&[
                     ("java_version", major.to_string().as_str()),
                     ("os", os),
                     ("arch", arch),
@@ -375,84 +436,110 @@ impl Package {
                     ("latest", "true"),
                     ("page_size", "1"),
                     ("include_fields", "sha256_hash,size"),
-                ])
-                .call()?;
-            let packages: Vec<Self> = answer.body_mut().read_json()?;
+                ]);
+            let packages: Vec<Self> = within(ANSWER_LIMIT, async {
+                Ok(request.send().await?.error_for_status()?.json().await?)
+            })
+            .await?;
             if let Some(package) = packages.into_iter().next() {
                 return Ok(package);
             }
         }
-        Err(Error::NoJava(major))
+        Err(JavaError::NoJava(major))
     }
 
-    fn download(
+    async fn download(
         &self,
-        web: &Agent,
-        progress: &mut dyn FnMut(u64, u64),
+        web: &Client,
+        progress: &mut impl FnMut(u64, u64),
     ) -> Result<Vec<u8>> {
-        let answer = web.get(&self.download_url).call()?;
-        let total = answer.body().content_length().unwrap_or(self.size);
-        let mut body = answer.into_body().into_reader();
-        let mut archive = Vec::new();
-        let mut part = vec![0; 256 * 1024];
-        loop {
-            // Not `Error::Io`, which would look like a problem with the disk.
-            let length = body
-                .read(&mut part)
-                .map_err(|error| Error::Download(error.to_string()))?;
-            if length == 0 {
-                break;
+        let request = web.get(&self.download_url);
+        let mut answer = within(ANSWER_LIMIT, async {
+            Ok(request.send().await?.error_for_status()?)
+        })
+        .await?;
+        let total = answer.content_length().unwrap_or(self.size);
+        let mut hash = Sha256::new();
+        let archive = within(DOWNLOAD_LIMIT, async {
+            let mut archive = Vec::new();
+            while let Some(part) = answer.chunk().await? {
+                hash.update(&part);
+                archive.extend_from_slice(&part);
+                progress(archive.len() as u64, total);
             }
-            archive.extend_from_slice(&part[..length]);
-            progress(archive.len() as u64, total);
-        }
-        let hash: String = Sha256::digest(&archive)
+            Ok(archive)
+        })
+        .await?;
+        let hash: String = hash
+            .finalize()
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
         if hash == self.sha256_hash {
             Ok(archive)
         } else {
-            Err(Error::Download("the file arrived damaged".to_owned()))
+            Err(JavaError::Download("the file arrived damaged".to_owned()))
         }
     }
 }
 
 /// Neither of these two writes outside `folder`, whatever the archive says.
 #[cfg(windows)]
-fn unpack(archive: &[u8], folder: &Path) -> std::io::Result<()> {
-    zip::ZipArchive::new(std::io::Cursor::new(archive))?.extract(folder)?;
+fn unpack(archive: &[u8], folder: &Path) -> io::Result<()> {
+    zip::ZipArchive::new(io::Cursor::new(archive))?.extract(folder)?;
     Ok(())
 }
 
 #[cfg(unix)]
-fn unpack(archive: &[u8], folder: &Path) -> std::io::Result<()> {
+fn unpack(archive: &[u8], folder: &Path) -> io::Result<()> {
     tar::Archive::new(flate2::read::GzDecoder::new(archive)).unpack(folder)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Write, net::TcpListener};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
 
     use super::*;
 
-    #[test]
-    fn a_dropped_connection_is_a_failed_download() {
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    /// Downloads from a website that sends half of a file, and then hangs or is gone.
+    async fn download_half(
+        hangs: bool,
+        mut progress: impl FnMut(u64, u64),
+    ) -> JavaError {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let package = Package {
             download_url: format!("http://{}", server.local_addr().unwrap()),
             java_version: Vec::new(),
             sha256_hash: String::new(),
-            size: 100,
+            size: 8,
         };
-        thread::spawn(move || {
-            let (mut connection, _) = server.accept().unwrap();
-            let _ = connection.read(&mut [0; 4096]);
-            let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf";
-            connection.write_all(answer).unwrap();
-        });
-        let web = Agent::config_builder().proxy(None).build().into();
-        let error = package.download(&web, &mut |_, _| ()).unwrap_err();
-        assert!(matches!(error, Error::Download(_)), "{error:?}");
+        let website = async {
+            let (mut connection, _) = server.accept().await.unwrap();
+            let _ = connection.read(&mut [0; 4096]).await;
+            let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nhalf";
+            connection.write_all(answer).await.unwrap();
+            hangs.then_some(connection)
+        };
+        let web = Client::builder().no_proxy();
+        let web = web.tls_backend_preconfigured(tls().unwrap());
+        let web = web.build().unwrap();
+        let downloading = package.download(&web, &mut progress);
+        tokio::join!(downloading, website).0.unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn a_dropped_connection_is_a_failed_download() {
+        let error = download_half(false, |_, _| ()).await;
+        assert!(matches!(error, JavaError::Download(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_download_that_hangs_is_given_up_on() {
+        // From here on time runs as fast as everybody waits.
+        let error = download_half(true, |_, _| tokio::time::pause()).await;
+        assert!(error.to_string().contains("it took too long"), "{error}");
     }
 }

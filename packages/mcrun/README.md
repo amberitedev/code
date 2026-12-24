@@ -9,28 +9,31 @@ use std::time::Duration;
 
 use mcrun::{Java, Output, Server, Start};
 
-let java = Java::install(21, "java".as_ref(), |done, total| println!("{done} of {total}"))?;
+let java = Java::install(21, "java".as_ref(), |done, total| println!("{done} of {total}")).await?;
 let run_folder = "servers/survival/run".as_ref();
 
 let mut server = Start::new(java.path, "servers/survival", run_folder)
     .args(["-Xmx4G", "-jar", "server.jar", "nogui"])
-    .start()?;
+    .start()
+    .await?;
 
-server.state()?; // Starting, then Ready
-server.run("list")?; // "There are 0 of a max of 20 players online:"
-server.stats()?; // who is online, ticks per second, memory, whether it is frozen
-Output::last(run_folder, 100)?.read()?; // the last 100 lines, then whatever is new
+server.state().await?; // Starting, then Ready
+server.run("list").await?; // "There are 0 of a max of 20 players online:"
+server.stats().await?; // who is online, ticks per second, memory, whether it is frozen
+Output::last(run_folder, 100).await?.read().await?; // the last 100 lines, then whatever is new
 
-server.pause_saving(Duration::from_mins(10))?;
+server.pause_saving(Duration::from_mins(10)).await?;
 // Copy the world.
-server.resume_saving()?;
+server.resume_saving().await?;
 
-server.stop()?;
+server.stop().await?;
 
 // Later, from another program:
-let server = Server::find(run_folder)?;
-let how = Server::ended(run_folder)?; // stopped, crashed, out of memory, ...
+let server = Server::find(run_folder).await?;
+let how = Server::ended(run_folder).await?; // stopped, crashed, out of memory, ...
 ```
+
+It is async, on [tokio](https://tokio.rs), and built with [rsfx](https://github.com/ilaigibb/effect-rs), which brings [Effect](https://effect.website)'s way of working to Rust. Each call says in its type what can go wrong. You can drop any call halfway, such as with a timeout of your own, without losing a server or mixing up answers.
 
 ## Why use it
 
@@ -75,11 +78,11 @@ mcrun is for anyone, and becomes its own tool later. For now it is developed in 
 
 So that it can move out at any time, it stands alone:
 
-- It uses no crate from that repository, not even in its tests or build.
+- It uses no crate from that repository but rsfx, which has a repository of its own. That counts for its tests and build too.
 - It reads no file outside this folder. Only its manifest takes versions and lints from the workspace, and Cargo writes those out when it packs the crate.
 - Nothing in it is about Amberite: not a name, not an option, not a behavior.
 
-CI checks the first two by building and testing the packed crate outside the repository.
+CI checks the first two by building and testing the packed crate outside the repository, with only rsfx beside it.
 
 ## Developing
 

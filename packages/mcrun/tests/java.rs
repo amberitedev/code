@@ -1,28 +1,25 @@
 //! Downloads real Javas, so these run only when asked: `cargo test -p mcrun --test java`
 
-use std::{env, fs, thread};
+use std::{env, fs};
 
+use futures::future::join_all;
 use mcrun::Java;
 
-#[test]
-fn installs_each_java_minecraft_needs() {
+#[tokio::test]
+async fn installs_each_java_minecraft_needs() {
     let folder =
         env::temp_dir().join(format!("mcrun-java-{}", std::process::id()));
-    thread::scope(|scope| {
-        for major in [8, 17, 21, 25] {
-            let folder = &folder;
-            scope.spawn(move || {
-                let mut last = (0, 0);
-                let java = Java::install(major, folder, |done, total| {
-                    last = (done, total)
-                })
+    join_all([8, 17, 21, 25].map(async |major| {
+        let mut last = (0, 0);
+        let java =
+            Java::install(major, &folder, |done, total| last = (done, total))
+                .await
                 .unwrap();
-                assert_eq!(java.major, major);
-                assert_eq!(last.0, last.1);
-                assert!(last.0 > 10_000_000, "{last:?}");
-            });
-        }
-    });
+        assert_eq!(java.major, major);
+        assert_eq!(last.0, last.1);
+        assert!(last.0 > 10_000_000, "{last:?}");
+    }))
+    .await;
 
     let ours = |found: Vec<Java>| {
         let mut majors: Vec<u32> = found
@@ -33,9 +30,10 @@ fn installs_each_java_minecraft_needs() {
         majors.sort_unstable();
         majors
     };
-    assert_eq!(ours(Java::find(&folder)), [8, 17, 21, 25]);
+    assert_eq!(ours(Java::find(&folder).await), [8, 17, 21, 25]);
 
     let again = Java::install(8, &folder, |_, _| panic!("it is already there"))
+        .await
         .unwrap();
     let home = again
         .path
@@ -44,24 +42,28 @@ fn installs_each_java_minecraft_needs() {
     // As when the computer goes off while unpacking.
     let name = home.unwrap().file_name().unwrap().to_str().unwrap();
     fs::write(folder.join(format!("{name}.incomplete")), "").unwrap();
-    assert_eq!(ours(Java::find(&folder)), [17, 21, 25]);
+    assert_eq!(ours(Java::find(&folder).await), [17, 21, 25]);
     let mut downloaded = false;
-    let repaired = Java::install(8, &folder, |_, _| downloaded = true).unwrap();
+    let repaired = Java::install(8, &folder, |_, _| downloaded = true)
+        .await
+        .unwrap();
     assert!(downloaded);
     assert_eq!(repaired, again);
-    assert_eq!(ours(Java::find(&folder)), [8, 17, 21, 25]);
+    assert_eq!(ours(Java::find(&folder).await), [8, 17, 21, 25]);
 
     fs::remove_dir_all(&folder).unwrap();
 }
 
-#[test]
-fn says_what_is_wrong_with_something_else() {
-    let error = Java::check(&env::current_exe().unwrap()).unwrap_err();
+#[tokio::test]
+async fn says_what_is_wrong_with_something_else() {
+    let error = Java::check(&env::current_exe().unwrap()).await.unwrap_err();
     assert!(
         error.to_string().contains("is not a working Java"),
         "{error}"
     );
-    let error = Java::check(&env::temp_dir().join("nothing-here")).unwrap_err();
+    let error = Java::check(&env::temp_dir().join("nothing-here"))
+        .await
+        .unwrap_err();
     assert!(
         error.to_string().contains("is not a working Java"),
         "{error}"

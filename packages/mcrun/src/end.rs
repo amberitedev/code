@@ -1,12 +1,15 @@
 //! How a server ended, put together from what it left behind. `End.java` writes the note.
 
 use std::{
-    fs,
+    fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
-use crate::output::{EARLIER, OUTPUT, open};
+use crate::{
+    files::found,
+    output::{EARLIER, OUTPUT},
+};
 
 /// Where Java describes a crash of its own.
 pub const JAVA_CRASH: &str = "java-crash.log";
@@ -67,18 +70,15 @@ impl End {
         if java_crash.exists() {
             return Ok(Some(Self::Crashed { report: java_crash }));
         }
-        let note = match fs::read_to_string(run_folder.join("end")) {
-            Ok(note) => note,
+        let note = found(fs::read_to_string(run_folder.join("end")))?;
+        let Some(note) = note else {
             // The port is written before Minecraft loads. Without it, Java never got that far.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let loaded = run_folder.join("port").exists();
-                return Ok(Some(if loaded {
-                    Self::Killed
-                } else {
-                    Self::NeverReady { report: None }
-                }));
-            }
-            Err(error) => return Err(error),
+            let loaded = run_folder.join("port").exists();
+            return Ok(Some(if loaded {
+                Self::Killed
+            } else {
+                Self::NeverReady { report: None }
+            }));
         };
         let (kind, report) = note.split_once('\n').unwrap_or((&note, ""));
         Ok(Some(match kind {
@@ -96,7 +96,7 @@ impl End {
 
 /// Spigot and Paper stop a frozen server like any other and write no report, but say so.
 fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
-    let Some(output) = open(output)? else {
+    let Some(output) = found(File::open(output))? else {
         return Ok(false);
     };
     for line in BufReader::new(output).split(b'\n') {
@@ -118,7 +118,7 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
 fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
     let mut last = LAST_BYTES;
     for name in [OUTPUT, EARLIER] {
-        let Some(mut output) = open(&run_folder.join(name))? else {
+        let Some(mut output) = found(File::open(run_folder.join(name)))? else {
             continue;
         };
         let length = output.metadata()?.len().min(last);
