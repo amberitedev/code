@@ -2,12 +2,17 @@ import type { AccessibleShare, JoinPreview } from '@amberite/client-runtime/quer
 import { SharedInstanceUnavailable } from '@amberite/contracts/engine'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import { it } from '@effect/vitest'
+import { Engine } from '@amberite/client-runtime/engine'
+import { expect, it, vi } from '@effect/vitest'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Layer from 'effect/Layer'
+import type { Command } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { JoinShareEvents, JoinShareNoDeps } from './JoinShare.ts'
+import { InstallShare, JoinShareEvents, JoinShareNoDeps } from './JoinShare.ts'
 
 const preview: JoinPreview = {
 	sharedInstanceId: 'share',
@@ -122,3 +127,57 @@ it.effect('a share that is gone says so instead of opening', () =>
 			.emitted(JoinShareEvents.Closed({ deleted: true })),
 	),
 )
+
+it.effect('an icon made in the icon editor is drawn for the instance a share makes', () => {
+	const made: Array<unknown> = []
+	const context = { createLinearGradient: vi.fn(), fillRect: vi.fn(), drawImage: vi.fn() }
+	vi.stubGlobal('document', {
+		createElement: () => ({
+			getContext: () => context,
+			toBlob: (done: (blob: Blob) => void) => done(new Blob(['drawn'])),
+		}),
+	})
+	vi.stubGlobal(
+		'Image',
+		class {
+			decode = () => Promise.resolve()
+		},
+	)
+	const instanceIconConfig = {
+		background: { type: 'color', value: '#1bd96a' },
+		symbol: 'grass_block',
+	} as const
+	return Effect.gen(function* () {
+		const install = yield* InstallShare
+		const shared = { ...known('Skyblock'), instanceIconConfig }
+		yield* install({
+			source: { _tag: 'Joined', share: joined('Skyblock') },
+			preview: shared,
+			sandbox: false,
+		})
+		expect(made).toMatchObject([{ instanceIconUrl: 'drawn.png', instanceIconConfig }])
+	}).pipe(
+		Effect.provide(
+			InstallShare.layer.pipe(
+				Layer.provide(
+					Layer.mergeAll(
+						Layer.mock(Engine)({
+							CreateSharedInstanceDiscard: ((payload: unknown) =>
+								Effect.sync(() => {
+									made.push(payload)
+									return 'run'
+								})) as Engine['Service']['CreateSharedInstanceDiscard'],
+						}),
+						FileSystem.layerNoop({
+							makeTempFile: () => Effect.succeed('drawn.png'),
+							writeFile: () => Effect.void,
+						}),
+					),
+				),
+			),
+		),
+		// The handler uses none of the services a running App adds.
+		Effect.provideContext(Context.empty() as Context.Context<Command.FrameworkService>),
+		Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())),
+	)
+})
