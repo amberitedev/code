@@ -128,11 +128,24 @@ const changed = (path: string) => ({
 	retained: (retained: ReadonlyArray<string>) => [...retained, path],
 })
 
+const isBulkOn = (bulk: BulkChange | null, paths: ReadonlyArray<string>) =>
+	bulk?.paths.every((path) => paths.includes(path)) === true
+
 /** A change on `paths` ended, whether it worked or not. */
 const ended = (paths: ReadonlyArray<string>) => ({
 	busy: (busy: ReadonlyArray<string>) => without(busy, paths),
-	bulk: (bulk: BulkChange | null) =>
-		bulk?.paths.every((path) => paths.includes(path)) === true ? null : bulk,
+	bulk: (bulk: BulkChange | null) => (isBulkOn(bulk, paths) ? null : bulk),
+})
+
+/** As `ended`, picking the files of a bulk change that `failed` again, for another try. */
+const endedWithout = (
+	bulk: BulkChange | null,
+	paths: ReadonlyArray<string>,
+	failed: ReadonlyArray<string>,
+) => ({
+	...ended(paths),
+	selected: (selected: ReadonlyArray<string>) =>
+		isBulkOn(bulk, paths) ? [...new Set([...selected, ...failed])] : selected,
 })
 
 const valueOf = <A, B>(result: AsyncResult.AsyncResult<A, unknown>, otherwise: B): A | B =>
@@ -705,14 +718,14 @@ export const ContentListNoDeps = Html.component({
 		ChoseFiles: ($, { files }) =>
 			files.length === 0 ? $.model : $.run(UploadContent.make({ ...at($.props), files })),
 		FinishedChange: ($, { paths }) => $.evolve(ended(paths)),
-		FailedChange: ($, { paths, reason }) =>
-			$.evolve(ended(paths)).send(
+		FailedChange: ($, { paths, failed: left, reason }) =>
+			$.evolve(endedWithout($.model.bulk, paths, left)).send(
 				Notifications,
 				failed($.reads.intl.formatMessage(messages.changeFailed), reason),
 			),
-		FileInUse: ($, { paths, path }) => {
+		FileInUse: ($, { paths, failed: left, path }) => {
 			const title = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
-			return $.evolve(ended(paths)).send(
+			return $.evolve(endedWithout($.model.bulk, paths, left)).send(
 				Notifications,
 				failed($.reads.intl.formatMessage(messages.changeFailed), heldFile($.props.where, title)),
 			)
