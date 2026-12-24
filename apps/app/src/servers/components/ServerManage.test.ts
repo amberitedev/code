@@ -3,15 +3,20 @@ import { CoreOffline } from '@amberite/client-runtime/instances'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import { Component, Router } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { instance, onCore } from '../../playing/testInstance.ts'
+import { DeleteServer } from '../deleteServer.ts'
 import { historyOf, RetryServers, type ServerTab, ServerManage } from './ServerManage.ts'
+import { ServerSettingsModal } from './ServerSettingsModal.ts'
 
 const core = { coreId: 'core' }
 const testServer = (fields: Partial<Server> = {}) => onCore('survival', fields).server
+
+const target = { coreId: 'core', serverId: 'survival' }
 
 const scene = (tab: ServerTab, steps: (scene: HtmlScene.Steps<typeof ServerManage>) => void) =>
 	Effect.map(
@@ -70,3 +75,18 @@ it('shows History to the owner of a share that this machine or the Core holds', 
 		instanceId: 'pack',
 	})
 })
+
+it.effect('deleting a server goes to the list, without calling it missing on the way', () =>
+	scene('overview', (s) =>
+		s
+			.loaded('servers', core, [testServer()])
+			.keepPending('backups')
+			.childEmit(ServerSettingsModal, 'settings', { _tag: 'Deleting' })
+			.expectExact(DeleteServer.make(target))
+			.loaded('servers', core, [])
+			.expect(Locator.text('Server not found'))
+			.toBeAbsent()
+			.resolve(DeleteServer, Component.noop)
+			.resolve(Router.Push, 'navigated'),
+	),
+)

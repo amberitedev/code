@@ -131,16 +131,16 @@ export const NewServer = Html.component({
 						NeedsEula: ({ url }) => $.evolve({ eula: url }),
 						Created: ({ serverId }) =>
 							$.emit(NewServerEvents.Created({ coreId: core?.id ?? '', serverId })),
-						NotSetUp: ({ serverId }) =>
+						NotSetUp: ({ serverId, reason }) =>
 							$.send(
 								Notifications,
 								toast(
 									t(messages.notSetUpTitle),
-									t(
+									`${reason} ${t(
 										$.model.setup?.plan._tag === 'Instance'
 											? messages.instanceNotSentText
 											: messages.notSetUpText,
-									),
+									)}`,
 								),
 							).emit(NewServerEvents.Created({ coreId: core?.id ?? '', serverId })),
 					}),

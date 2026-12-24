@@ -18,8 +18,12 @@ export const pageProps = {
 }
 
 export const PageEvents = UiSchema.TaggedEnum({
-	/** The page left the settings: its server is gone, or it opened something else. */
+	/** The page left the settings, for something else it opened or started. */
 	Closed: {},
+	/** While it changes the server in steps, which the page going away would cut short. */
+	Busy: { busy: Schema.Boolean },
+	/** The user confirmed deleting the server. The server's own page does it, as this one goes with it. */
+	Deleting: {},
 })
 
 /** The server a command changes. */

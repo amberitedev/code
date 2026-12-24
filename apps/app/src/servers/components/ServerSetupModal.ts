@@ -51,7 +51,15 @@ export const ServerSetupModal = Html.component({
 			Finished: ($, { plan, world }) => {
 				const { coreId, coreName, server } = $.props
 				return $.run(
-					SetUpServer.make({ coreId, coreName, serverId: server.serverId, plan, world }).pipe(
+					SetUpServer.make({
+						coreId,
+						coreName,
+						serverId: server.serverId,
+						loader: server.loader,
+						linked: server.linkedInstance !== null,
+						plan,
+						world,
+					}).pipe(
 						Command.match({
 							onSuccess: () => Message.Done(),
 							onFailure: ({ reason }) => Message.Failed({ reason }),

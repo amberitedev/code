@@ -1,9 +1,7 @@
 import { ReleaseChannel } from '@amberite/contracts/engine'
 import { IconConfig } from '@amberite/contracts/engine'
-import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
 import { Restarts } from '@amberite/contracts/core'
-import { dangerous } from '@amberite/client-runtime/servers'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { CopyCode } from '@amberite/ui/components/base/CopyCode'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
@@ -86,8 +84,6 @@ const Message = UiSchema.TaggedEnum({
 	FailedIcon: { change: Schema.Literals(['pick', 'remove']), reason: Schema.String },
 	ToggledDelete: { open: Schema.Boolean },
 	ConfirmedDelete: {},
-	Deleted: {},
-	FailedDelete: { reason: Schema.String },
 })
 
 /** Saves what changed: the name and channel, and the restarts with their crash setting. */
@@ -120,29 +116,6 @@ class SaveServer extends Command.Service<SaveServer>()('servers/SaveServer', {
 						),
 					),
 		),
-	)
-}
-
-/** Deletes a stopped server with its world, files and backups. */
-class DeleteServer extends Command.Service<DeleteServer>()('servers/DeleteServer', {
-	args: target,
-	success: Message,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const cores = yield* Cores
-			const backend = yield* Backend
-			return ({ coreId, serverId }) =>
-				onCore(cores, coreId, (core) =>
-					Effect.flatMap(dangerous(coreId), (ticket) => core.DeleteServer({ serverId }, ticket)),
-				).pipe(
-					Effect.provideService(Backend, backend),
-					answer(
-						() => Message.Deleted(),
-						(reason) => Message.FailedDelete({ reason }),
-					),
-				)
-		}),
 	)
 }
 
@@ -262,11 +235,7 @@ export const GeneralSettings = Html.component({
 					toast('error', change === 'pick' ? 'Upload failed' : 'Reset failed', reason),
 				),
 			ToggledDelete: ($, { open }) => $.evolve({ deleting: open }),
-			ConfirmedDelete: ($) =>
-				$.evolve({ deleting: false }).run(DeleteServer.make(targetOf($.props))),
-			Deleted: ($) => $.emit(PageEvents.Closed()),
-			FailedDelete: ($, { reason }) =>
-				$.send(Notifications, toast('error', 'Could not delete the server', reason)),
+			ConfirmedDelete: ($) => $.evolve({ deleting: false }).emit(PageEvents.Deleting()),
 		},
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
@@ -411,7 +380,7 @@ export const GeneralSettings = Html.component({
 								Button(h, {
 									type: 'colored',
 									color: 'red',
-									disabled: stopFirst !== undefined || h.isRunning(DeleteServer),
+									disabled: stopFirst !== undefined,
 								})
 									.on('click', Message.ToggledDelete({ open: true }))
 									.children(TrashIcon(h).attr('aria-hidden', 'true'), 'Delete server'),
@@ -484,7 +453,6 @@ export const GeneralSettings = Html.component({
 				ServerPerformance.layer,
 				RecentIcons.layer,
 				SaveServer.layer,
-				DeleteServer.layer,
 				ChangeInstanceIcon.layer,
 				SaveEditedIcon.layer,
 			),

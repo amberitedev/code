@@ -3,6 +3,7 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { Session } from '@amberite/client-runtime/session'
+import { ModLoader } from '@amberite/contracts/engine'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import { HttpClient, HttpClientResponse } from 'effect/http'
@@ -16,6 +17,7 @@ import { Installation } from '../installation/InstallationSettings.ts'
 import { ActionFailed } from '../playing/commands.ts'
 import { PickedProject } from '../shell/new-instance.ts'
 import { uploadModpack } from './files.ts'
+import { makeChangeInstallation } from './installCommands.ts'
 import { onCore } from './onCore.ts'
 import { World, worldProperties } from './world.ts'
 
@@ -37,6 +39,10 @@ interface SetUp {
 	readonly coreId: string
 	readonly coreName: string
 	readonly serverId: string
+	/** What the server runs now, or null when nothing is installed. */
+	readonly loader: ModLoader | null
+	/** It follows an App instance now. */
+	readonly linked: boolean
 	readonly plan: SetupPlan
 	readonly world: World
 }
@@ -53,8 +59,8 @@ const withPackFile = <A, E, R>(
 		(path) => fs.remove(path).pipe(Effect.ignore),
 	)
 
-/** Writes the world's properties, then installs what `plan` says. */
-const makeSetUp = Effect.gen(function* () {
+/** Writes the world's properties, lets go of the instance followed, then installs what `plan` says. */
+export const makeSetUp = Effect.gen(function* () {
 	const cores = yield* Cores
 	const desktop = yield* Desktop
 	const session = yield* Session
@@ -63,18 +69,41 @@ const makeSetUp = Effect.gen(function* () {
 	const http = yield* HttpClient.HttpClient
 	const fs = yield* FileSystem.FileSystem
 	const context = yield* engines
-	return Effect.fn('setUpServer')(function* ({ coreId, coreName, serverId, plan, world }: SetUp) {
+	const changeInstallation = yield* makeChangeInstallation
+	return Effect.fn('setUpServer')(function* ({
+		coreId,
+		coreName,
+		serverId,
+		loader,
+		linked,
+		plan,
+		world,
+	}: SetUp) {
+		const where = { _tag: 'Core', coreId, name: coreName } as const
 		yield* onCore(cores, coreId, (core) =>
-			core.SetProperties({ serverId, known: worldProperties(world), custom: {} }),
+			core.SetProperties({ serverId, known: worldProperties(world, loader === null), custom: {} }),
 		)
+		if (linked && plan._tag !== 'Instance')
+			yield* onEngine(where, (on) => on.UnlinkSharedInstance({ instanceId: serverId })).pipe(
+				// Its instance never got a version onto it, so there is nothing to let go of.
+				Effect.catchTags({ NotShareMember: () => Effect.void }),
+				Effect.provideContext(context),
+			)
 		const install = (installation: Installation) =>
-			onCore(cores, coreId, (core) => core.InstallLoader({ serverId, ...installation }))
+			changeInstallation({
+				coreId,
+				coreName,
+				serverId,
+				installation,
+				// Mods for another loader stop the server from starting.
+				content: loader === null || loader === installation.loader ? 'keep' : 'disableAll',
+			})
 		const upload = (path: string) => uploadModpack(desktop, session, { coreId, serverId, path })
 		yield* SetupPlan.match(plan, {
-			Loader: ({ installation }) => install(installation).pipe(Effect.asVoid),
+			Loader: ({ installation }) => install(installation),
 			Project: Effect.fn('setUpServer.project')(function* ({ project, installation }) {
 				yield* install(installation)
-				yield* onEngine({ _tag: 'Core', coreId, name: coreName }, (on) =>
+				yield* onEngine(where, (on) =>
 					on.InstallProjectWithDependencies({
 						instanceId: serverId,
 						projectId: project.projectId,
@@ -118,7 +147,12 @@ const explain = Effect.catchCause((cause: Parameters<typeof causeMessage>[0]) =>
 
 /** Sets up a server that is there, over what it has. */
 export class SetUpServer extends Command.Service<SetUpServer>()('servers/SetUpServer', {
-	args: { ...Setup, serverId: Schema.String },
+	args: {
+		...Setup,
+		serverId: Schema.String,
+		loader: Schema.NullOr(ModLoader),
+		linked: Schema.Boolean,
+	},
 	error: ActionFailed,
 }) {
 	static readonly layer = this.toLayer(
@@ -132,7 +166,7 @@ export const Creation = Schema.TaggedUnion({
 	NeedsEula: { url: Schema.String },
 	Created: { serverId: Schema.String },
 	/** It is there, and empty: setting it up failed. */
-	NotSetUp: { serverId: Schema.String },
+	NotSetUp: { serverId: Schema.String, reason: Schema.String },
 })
 
 /** Makes a server on a Core and sets it up. `acceptEula` accepts Minecraft's EULA first. */
@@ -160,10 +194,14 @@ export class CreateServer extends Command.Service<CreateServer>()('servers/Creat
 					)
 					if ('url' in made) return made
 					const { serverId } = made
-					return yield* setUp({ ...setup, serverId }).pipe(
+					return yield* setUp({ ...setup, serverId, loader: null, linked: false }).pipe(
 						Effect.as(Creation.cases.Created.make({ serverId })),
 						Effect.tapCause((cause) => Effect.logWarning('Could not set up the server', cause)),
-						Effect.catchCause(() => Effect.succeed(Creation.cases.NotSetUp.make({ serverId }))),
+						Effect.catchCause((cause) =>
+							Effect.succeed(
+								Creation.cases.NotSetUp.make({ serverId, reason: causeMessage(cause) }),
+							),
+						),
 					)
 				}).pipe(explain)
 		}),
