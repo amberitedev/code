@@ -3,7 +3,6 @@ import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
@@ -15,7 +14,6 @@ import { formatProjectTypeSentence } from '@amberite/ui/utils/common-messages'
 import ClockIcon from '@modrinth/assets/icons/clock.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
-import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
 import * as DateTime from 'effect/DateTime'
@@ -23,12 +21,10 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type { Html } from 'effect/ui/html'
 
 import { ContentType } from '../content.ts'
-import { MenuItem } from './ContentRow.ts'
 
 const messages = defineMessages({
 	settings: { id: 'content.managed-card.settings', defaultMessage: 'Installation settings' },
 	viewContent: { id: 'content.managed-card.view-content', defaultMessage: 'View content' },
-	moreActions: { id: 'content.managed-card.more-actions', defaultMessage: 'More actions' },
 	providedBy: { id: 'content.managed-card.provided-by', defaultMessage: 'Provided by' },
 	updated: { id: 'content.managed-card.updated', defaultMessage: 'Updated {time}' },
 	loading: {
@@ -124,7 +120,6 @@ export const ManagedCard = <M>(
 		onView,
 		onSettings,
 		action,
-		menu = [],
 	}: {
 		readonly intl: VIntl
 		readonly title: string
@@ -142,22 +137,19 @@ export const ManagedCard = <M>(
 		readonly disabled?: boolean | undefined
 		readonly onView: M
 		/** Opens the page of its settings that changes what provides the content. */
-		readonly onSettings?: M | undefined
+		readonly onSettings: M
 		readonly action?:
 			| {
 					readonly label: string
 					readonly icon: Icon
 					readonly onClick: M
 					readonly running: boolean
+					/** Stands out, for an update that waits. */
+					readonly color?: 'brand' | undefined
 					/** Why it can't be done now. */
 					readonly refused?: string | undefined
 			  }
 			| undefined
-		readonly menu?: ReadonlyArray<{
-			readonly label: string
-			readonly icon: Icon
-			readonly onClick: M
-		}>
 	},
 ) => {
 	const t = intl.formatMessage
@@ -206,44 +198,18 @@ export const ManagedCard = <M>(
 							.class('grow')
 							.on('click', onView)
 							.children(EyeIcon(h).attr('aria-hidden', 'true'), t(messages.viewContent)),
-						onSettings !== undefined &&
-							Tooltip(h, {
-								key: 'settings',
-								text: t(messages.settings),
-								trigger: IconButton(h, {
-									label: t(messages.settings),
-									type: 'outlined',
-									size: 'lg',
-									disabled,
-								})
-									.on('click', onSettings)
-									.children(WrenchIcon(h)),
-							}),
-						menu.length > 0 &&
-							FloatingMenu(h, {
-								key: 'more',
-								props: {
-									label: t(messages.moreActions),
-									align: 'end',
-									closeOnClick: true,
-									disabled,
-									class:
-										'inline-flex size-12 items-center justify-center rounded-xl border-2 border-solid border-surface-5 bg-transparent text-primary hover:bg-button-bg',
-								},
-								slots: {
-									default: MoreVerticalIcon(h).class('size-5'),
-									popper: h.div
-										.class('flex flex-col gap-1 p-1')
-										.children(
-											menu.map((item) =>
-												MenuItem(h)
-													.key(item.label)
-													.on('click', item.onClick)
-													.children(item.icon(h).class('size-5'), item.label),
-											),
-										),
-								},
-							}),
+						Tooltip(h, {
+							key: 'settings',
+							text: t(messages.settings),
+							trigger: IconButton(h, {
+								label: t(messages.settings),
+								type: 'outlined',
+								size: 'lg',
+								disabled,
+							})
+								.on('click', onSettings)
+								.children(WrenchIcon(h)),
+						}),
 					),
 				),
 			h.div.class('h-px bg-surface-4'),
@@ -307,7 +273,7 @@ export const ManagedCard = <M>(
 					action !== undefined &&
 						Button(h, {
 							type: 'quiet',
-							color: 'brand',
+							...(action.color === undefined ? {} : { color: action.color }),
 							disabled: disabled || action.running || action.refused !== undefined,
 						})
 							.class(

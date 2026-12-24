@@ -524,7 +524,6 @@ export const ServerManage = Html.component({
 											? {}
 											: { projectType: h.props.projectType }),
 										provided: hasPackCard(server),
-										installationSettings: true,
 										// Its instance decides where each file goes.
 										sides: server.linkedInstance === null,
 										...(unchangeable === null ? {} : { busy: unchangeable }),

@@ -66,6 +66,8 @@ export const SwitchTarget = Schema.Struct({
 	path: Schema.NullOr(Schema.String),
 	projectId: Schema.String,
 	versionId: Schema.String,
+	/** The version picked when it opens, the installed one unless given. */
+	initialVersionId: Schema.optional(Schema.String),
 	title: Schema.String,
 	iconUrl: Schema.NullOr(Schema.String),
 	gameVersion: Schema.String,
@@ -158,7 +160,7 @@ export const SwitchVersionModal = Html.component({
 			Picked: ($, { versionId }) => $.evolve({ picked: versionId }),
 			ClickedSwitch: ($) => {
 				const { target, where, instanceId } = $.props
-				const { picked } = $.model
+				const picked = $.model.picked ?? target?.initialVersionId ?? null
 				if (target === null || picked === null) return $.model
 				if (target.path === null) {
 					const result = $.queries.versions[0]?.result
@@ -207,7 +209,9 @@ export const SwitchVersionModal = Html.component({
 			const shown = versions.filter(
 				(version) => query === '' || version.versionNumber.toLowerCase().includes(query),
 			)
-			const selected = versions.find(({ id }) => id === (picked ?? target?.versionId))
+			const selected = versions.find(
+				({ id }) => id === (picked ?? target?.initialVersionId ?? target?.versionId),
+			)
 			const row = (version: Version) => {
 				const active = version.id === selected?.id
 				return h.button

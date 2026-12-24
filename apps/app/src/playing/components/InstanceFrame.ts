@@ -72,6 +72,11 @@ import { ExportModpackModal } from './ExportModpackModal.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { instanceBadge, loaderItem, playedItems } from './instanceHeader.ts'
 import { folderOption, iconOptions } from './instanceMenu.ts'
+import {
+	ClosedInstanceSettings,
+	InstanceSettings,
+	OpenedInstanceSettings,
+} from '../openInstanceSettings.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
@@ -218,9 +223,6 @@ export const InstanceFrameNoDeps = Html.component({
 		/** Counts each copy, so the dialog starts from the instance each time. */
 		duplicateRun: Schema.Number,
 		deleting: Schema.Boolean,
-		settingsOpen: Schema.Boolean,
-		/** Counts each opening, so the settings start from the instance each time. */
-		settingsRun: Schema.Number,
 		exporting: Schema.Boolean,
 		/** Counts each export, so the modal starts from the instance each time. */
 		exportRun: Schema.Number,
@@ -230,7 +232,7 @@ export const InstanceFrameNoDeps = Html.component({
 	message: Message,
 	events: InstanceFrameEvents,
 	slots: ['default'],
-	reads: { intl: I18n },
+	reads: { intl: I18n, settings: InstanceSettings },
 	queries: {
 		instances: {
 			query: LocalInstances,
@@ -269,8 +271,6 @@ export const InstanceFrameNoDeps = Html.component({
 		duplicating: false,
 		duplicateRun: 0,
 		deleting: false,
-		settingsOpen: false,
-		settingsRun: 0,
 		exporting: false,
 		exportRun: 0,
 		listed: false,
@@ -290,8 +290,8 @@ export const InstanceFrameNoDeps = Html.component({
 			),
 		ClickedStop: ($) => $.run(StopInstance.make({ instanceId: $.props.instanceId }).pipe(finished)),
 		ClickedOpenSettings: ($) =>
-			$.evolve({ settingsOpen: true, settingsRun: $.model.settingsRun + 1 }),
-		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
+			$.send(InstanceSettings, OpenedInstanceSettings({ section: 'general' })),
+		ClosedSettings: ($) => $.send(InstanceSettings, ClosedInstanceSettings()),
 		ClickedRepair: ($) =>
 			$.run(RepairInstance.make({ instanceId: $.props.instanceId }).pipe(finished)),
 		UsedFolder: ($, { use }) =>
@@ -316,11 +316,10 @@ export const InstanceFrameNoDeps = Html.component({
 				),
 			),
 		ClickedDuplicate: ($) =>
-			$.evolve({
-				settingsOpen: false,
-				duplicating: true,
-				duplicateRun: $.model.duplicateRun + 1,
-			}),
+			$.evolve({ duplicating: true, duplicateRun: $.model.duplicateRun + 1 }).send(
+				InstanceSettings,
+				ClosedInstanceSettings(),
+			),
 		ClosedDuplicate: ($) => $.evolve({ duplicating: false }),
 		ClickedExport: ($) => $.evolve({ exporting: true, exportRun: $.model.exportRun + 1 }),
 		ClosedExport: ($) => $.evolve({ exporting: false }),
@@ -354,9 +353,12 @@ export const InstanceFrameNoDeps = Html.component({
 		ToggledIconMenu: ($, { open }) => $.evolve({ iconMenu: open }),
 		HeldShift: ($, { held }) => (held === $.model.shift ? $.model : $.evolve({ shift: held })),
 		ClickedDelete: ($) => $.evolve({ deleting: true }),
-		DeletedFromSettings: ($) => $.evolve({ settingsOpen: false, deleting: true }),
+		DeletedFromSettings: ($) =>
+			$.evolve({ deleting: true }).send(InstanceSettings, ClosedInstanceSettings()),
 		OpenedAppSettings: ($, { tab }) =>
-			$.evolve({ settingsOpen: false }).emit(InstanceFrameEvents.OpenAppSettings({ tab })),
+			$.send(InstanceSettings, ClosedInstanceSettings()).emit(
+				InstanceFrameEvents.OpenAppSettings({ tab }),
+			),
 		DismissedCrash: ($) =>
 			$.run(DismissCrash.make({ instanceId: $.props.instanceId }).pipe(finished)),
 		CancelledDelete: ($) => $.evolve({ deleting: false }),
@@ -415,7 +417,7 @@ export const InstanceFrameNoDeps = Html.component({
 		return instance === undefined ? [] : [Head.title(instance.name)]
 	},
 	view: (h, model) => {
-		const intl = h.reads.intl
+		const { intl, settings } = h.reads
 		const instance = findInstance(h.queries.instances, h.props.instanceId)
 		if (instance === undefined)
 			return AsyncResult.isSuccess(h.queries.instances)
@@ -553,8 +555,8 @@ export const InstanceFrameNoDeps = Html.component({
 				onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
 			}),
 			InstanceSettingsModal(h, {
-				key: `settings:${model.settingsRun}`,
-				props: { open: model.settingsOpen, instance },
+				key: `settings:${settings.run}`,
+				props: { open: settings.open, section: settings.section, instance },
 				onEmit: {
 					Closed: () => Message.ClosedSettings(),
 					Duplicate: () => Message.ClickedDuplicate(),

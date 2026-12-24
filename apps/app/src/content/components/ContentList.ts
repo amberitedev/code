@@ -276,8 +276,6 @@ export const ContentListNoDeps = Html.component({
 		projectType: Schema.optional(Schema.String),
 		/** The page says above the list what provides part of the content. */
 		provided: Schema.optional(Schema.Boolean),
-		/** Whether the page opens the installation settings on `OpenedInstallation`. */
-		installationSettings: Schema.optional(Schema.Boolean),
 		/** Whether each file can be turned on or off for the server and for its players. */
 		sides: Schema.optional(Schema.Boolean),
 		/** Why nothing can change now, for a reason the page already shows. */
@@ -351,13 +349,12 @@ export const ContentListNoDeps = Html.component({
 	children: ($) => {
 		const { where, instanceId } = $.props
 		const linked = AsyncResult.isSuccess($.queries.linked) ? $.queries.linked.value : null
-		const readOnly =
-			$.props.busy !== undefined ||
-			lockOf(
-				AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value : null,
-				AsyncResult.isSuccess($.queries.runs) ? $.queries.runs.value : [],
-				instanceId,
-			) !== null
+		const instance = AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value : null
+		const lock = lockOf(
+			instance,
+			AsyncResult.isSuccess($.queries.runs) ? $.queries.runs.value : [],
+			instanceId,
+		)
 		return {
 			linkedCard:
 				linked !== null &&
@@ -365,10 +362,15 @@ export const ContentListNoDeps = Html.component({
 					props: {
 						where,
 						instanceId,
-						name: AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value.name : '',
+						name: instance?.name ?? '',
 						linked,
-						readOnly,
-						settings: $.props.installationSettings === true,
+						updating: lock === messages.installing,
+						// A friend's or a server project's modpack only changes with theirs.
+						canSwitch:
+							where._tag === 'Core' ||
+							(instance?.link?._tag === 'ModrinthModpack' &&
+								instance.sharedInstance?.role !== 'member' &&
+								!instance.contentLocked),
 					},
 					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
 				}),
