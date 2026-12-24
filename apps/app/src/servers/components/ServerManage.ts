@@ -184,6 +184,11 @@ export const historyOf = (
 		: { where: 'Local' as const, instanceId: linked.id }
 }
 
+/** Goes to the server list, with no way back to the server that is gone. */
+const leave = Router.replace(AppRoute, { _tag: 'Servers', params: {}, search: {} }).pipe(
+	Command.asNoop,
+)
+
 type Feeds = ReadonlyArray<{
 	readonly args: { readonly coreId: string }
 	readonly result: AsyncResult.AsyncResult<ReadonlyArray<Server>, unknown>
@@ -283,17 +288,21 @@ export const ServerManage = Html.component({
 						}),
 					),
 				),
-			Deleted: ($) =>
-				$.run(
-					Router.push(AppRoute, { _tag: 'Servers', params: {}, search: {} }).pipe(Command.asNoop),
-				),
-			FailedDelete: ($, { reason }) =>
-				$.send(
+			Deleted: ($) => $.run(leave),
+			FailedDelete: ($, { reason }) => {
+				// The Core can delete a server and still fail to remove its files.
+				const deleted = findServer($.queries.servers, $.props.serverId) === null
+				return (deleted ? $.run(leave) : $).send(
 					Notifications,
 					NotificationChange.Added({
-						notification: { title: 'Could not delete the server', text: reason, type: 'error' },
+						notification: {
+							title: deleted ? 'Server deleted' : 'Could not delete the server',
+							text: reason,
+							type: deleted ? 'warning' : 'error',
+						},
 					}),
-				),
+				)
+			},
 			ClickedSetUp: ($) => $.evolve({ settingUp: true }),
 			ClosedSetup: ($) => $.evolve({ settingUp: false }),
 			WroteFile: ($, { path }) => $.evolve({ wrote: path }),
@@ -411,7 +420,11 @@ export const ServerManage = Html.component({
 											key: `console-${server.serverId}`,
 											props: {
 												instanceId: server.serverId,
-												server: { coreId, running: live && server.power === 'running' },
+												server: {
+													coreId,
+													running: live && server.power === 'running',
+													connected: live,
+												},
 											},
 										}),
 									),

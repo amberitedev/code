@@ -48,7 +48,13 @@ export class SendServerCommand extends Command.Service<SendServerCommand>()('ser
 /** The bar under a server's console that types a line into it. */
 export const CommandInput = Html.component({
 	name: 'CommandInput',
-	props: Schema.Struct({ coreId: Schema.String, serverId: Schema.String, running: Schema.Boolean }),
+	props: Schema.Struct({
+		coreId: Schema.String,
+		serverId: Schema.String,
+		running: Schema.Boolean,
+		/** Its Core can be reached. */
+		connected: Schema.Boolean,
+	}),
 	model: Schema.Struct({ command: Schema.String }),
 	message: Message,
 	reads: { intl: I18n },
@@ -89,7 +95,7 @@ export const CommandInput = Html.component({
 						value: model.command,
 						icon: TerminalSquareIcon,
 						placeholder: h.reads.intl.formatMessage(
-							h.props.running ? messages.send : messages.notRunning,
+							h.props.running || !h.props.connected ? messages.send : messages.notRunning,
 						),
 						disabled: !h.props.running,
 						wrapperClass: 'w-full',

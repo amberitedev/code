@@ -575,7 +575,10 @@ export const ProjectPage = Html.component({
 			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
 			ClickedPlay: ($) =>
 				$.run(
-					JoinServerProject.make({ projectId: $.props.id }).pipe(
+					JoinServerProject.make({
+						// The page also opens by slug.
+						projectId: valueOf($.queries.project)?.id ?? $.props.id,
+					}).pipe(
 						Command.match({
 							onSuccess: () => Message.Played(),
 							onFailure: (error) =>
@@ -706,7 +709,7 @@ export const ProjectPage = Html.component({
 					const playable = serverInstance?.installStage === 'installed'
 					const installing =
 						model.installing ||
-						h.reads.newInstance.installingServers.includes(h.props.id) ||
+						h.reads.newInstance.installingServers.includes(project.id) ||
 						(serverInstance !== undefined && !playable)
 					const hrefs = {
 						description: AppRoute.Description.href({ params: { id: project.id }, search }),

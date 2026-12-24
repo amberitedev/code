@@ -118,7 +118,8 @@ export class LinkedModpackContent extends Query.Service<LinkedModpackContent>()(
 		args: At,
 		success: Schema.Array(ContentItem),
 		error: ContentReadError,
-		staleTime: '1 minute',
+		// An install changes it, and can end while no page is there to see it.
+		staleTime: '0 millis',
 		tags: [LinkedModpackTag],
 	},
 ) {

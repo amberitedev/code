@@ -416,7 +416,14 @@ export const InstanceLogsNoDeps = Html.component({
 	name: 'InstanceLogs',
 	props: Schema.Struct({
 		instanceId: Schema.String,
-		server: Schema.optional(Schema.Struct({ coreId: Schema.String, running: Schema.Boolean })),
+		server: Schema.optional(
+			Schema.Struct({
+				coreId: Schema.String,
+				running: Schema.Boolean,
+				/** Its Core can be reached. */
+				connected: Schema.Boolean,
+			}),
+		),
 	}),
 	model: Model,
 	message: Message,
@@ -706,7 +713,12 @@ export const InstanceLogsNoDeps = Html.component({
 							live &&
 							CommandInput(h, {
 								key: 'command',
-								props: { coreId: server.coreId, serverId: instanceId, running },
+								props: {
+									coreId: server.coreId,
+									serverId: instanceId,
+									running,
+									connected: server.connected,
+								},
 							}),
 					),
 				ConfirmModal(h, {

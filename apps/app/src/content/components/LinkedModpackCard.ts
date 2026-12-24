@@ -77,7 +77,8 @@ export const LinkedModpackCard = Html.component({
 	queries: {
 		content: {
 			query: LinkedModpackContent,
-			args: ({ props: { where, instanceId } }) => ({ where, instanceId }),
+			args: ({ props: { where, instanceId, updating } }) =>
+				updating ? undefined : { where, instanceId },
 		},
 	},
 })

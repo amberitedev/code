@@ -270,6 +270,8 @@ export const InstanceFrameNoDeps = Html.component({
 			args: ({ queries }) => coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
 		},
 	},
+	// Leaving ends the update it follows, which then never closes the dialog.
+	restore: (model) => ({ ...model, updating: null }),
 }).make({
 	init: () => ({
 		minecraftRequired: false,

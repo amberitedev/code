@@ -42,7 +42,8 @@ export const FitActionBar = Mount.make('FitActionBar', {}, (bar: HTMLElement) =>
 					maxWidth: 'none',
 				})
 				parent.append(labelled)
-				const { width } = labelled.getBoundingClientRect()
+				// Unlike its rectangle, this leaves out how far the bar has scaled in.
+				const width = labelled.offsetWidth
 				labelled.remove()
 				bar.toggleAttribute('data-compact', width > roomFor(bar, parent))
 			}

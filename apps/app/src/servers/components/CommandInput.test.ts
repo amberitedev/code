@@ -12,7 +12,7 @@ import { CommandInput, SendServerCommand } from './CommandInput.ts'
 const target = { coreId: 'core', serverId: 'survival' }
 
 it.effect('sends what was typed to a running server, and clears the line', () =>
-	Effect.map(HtmlScene.make(CommandInput, { ...target, running: true }), (scene) =>
+	Effect.map(HtmlScene.make(CommandInput, { ...target, running: true, connected: true }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.expectMount(FocusInputOnClick({}))
@@ -26,7 +26,7 @@ it.effect('sends what was typed to a running server, and clears the line', () =>
 )
 
 it.effect('puts a command that failed back in the line', () =>
-	Effect.map(HtmlScene.make(CommandInput, { ...target, running: true }), (scene) =>
+	Effect.map(HtmlScene.make(CommandInput, { ...target, running: true, connected: true }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.expectMount(FocusInputOnClick({}))

@@ -2,6 +2,7 @@ import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
 import { dangerous } from '@amberite/client-runtime/servers'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
 
@@ -24,6 +25,9 @@ export class DeleteServer extends Command.Service<DeleteServer>()('servers/Delet
 				).pipe(
 					Effect.asVoid,
 					Effect.provideService(Backend, backend),
+					// A Core stops deleting when its caller leaves, which would leave backups behind.
+					Effect.forkDetach,
+					Effect.flatMap(Fiber.join),
 					Effect.catchCause((cause) =>
 						Effect.fail(new ActionFailed({ reason: causeMessage(cause) })),
 					),

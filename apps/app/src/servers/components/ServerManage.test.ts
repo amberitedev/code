@@ -87,6 +87,6 @@ it.effect('deleting a server goes to the list, without calling it missing on the
 			.expect(Locator.text('Server not found'))
 			.toBeAbsent()
 			.resolve(DeleteServer, Component.noop)
-			.resolve(Router.Push, 'navigated'),
+			.resolve(Router.Replace, 'navigated'),
 	),
 )

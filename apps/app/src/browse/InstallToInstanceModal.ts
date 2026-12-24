@@ -292,7 +292,8 @@ export const InstallToInstanceModalNoDeps = Html.component({
 			)
 		},
 		Hid: ($) => $.evolve({ closing: true }),
-		FollowedLink: ($) => $.emit(InstallToInstanceModalEvents.Closed()),
+		FollowedLink: ($) =>
+			$.evolve({ search: '', hideUnavailable: false }).emit(InstallToInstanceModalEvents.Closed()),
 		AfterHid: ($) =>
 			$.model.closing
 				? $.evolve({ closing: false, search: '', hideUnavailable: false }).emit(

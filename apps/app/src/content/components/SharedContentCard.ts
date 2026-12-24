@@ -51,10 +51,13 @@ export const SharedContentCard = Html.component({
 	message: Message,
 	events: SharedContentCardEvents,
 	reads: { intl: I18n },
+	// Leaving ends the update it follows, which then never closes the dialog.
+	restore: (model) => ({ ...model, reviewing: false }),
 	queries: {
 		content: {
 			query: LinkedModpackContent,
-			args: ({ props: { instanceId } }) => ({ where: { _tag: 'Local' as const }, instanceId }),
+			args: ({ props: { instanceId, updating } }) =>
+				updating ? undefined : { where: { _tag: 'Local' as const }, instanceId },
 		},
 		owner: {
 			query: GetUsers,
