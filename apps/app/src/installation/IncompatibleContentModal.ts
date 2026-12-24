@@ -4,8 +4,8 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import CircleAlertIcon from '@modrinth/assets/icons/circle-alert.svg?view'
-import HammerIcon from '@modrinth/assets/icons/hammer.svg?view'
 import PowerOffIcon from '@modrinth/assets/icons/power-off.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -35,17 +35,17 @@ const messages = defineMessages({
 		defaultMessage: 'Incompatibility warning',
 	},
 	versionBody: {
-		id: 'installation-settings.incompatible-content.game-version-warning-body',
+		id: 'installation-settings.incompatible-content.game-version-keep-body',
 		defaultMessage:
-			'When changing the game version, we can either disable incompatible installed content or attempt to resolve the incompatibilities.',
+			'Some installed content may not work on the new game version. You can disable what is incompatible, or keep everything on and update it yourself in the Content tab.',
 	},
 	changeLoader: {
 		id: 'installation-settings.incompatible-content.change-loader-button',
 		defaultMessage: 'Change loader',
 	},
-	autoFix: {
-		id: 'installation-settings.incompatible-content.auto-fix-button',
-		defaultMessage: 'Auto-fix',
+	keep: {
+		id: 'installation-settings.incompatible-content.keep-button',
+		defaultMessage: 'Keep content on',
 	},
 	disableConflicts: {
 		id: 'installation-settings.incompatible-content.disable-conflicts-button',
@@ -169,11 +169,11 @@ export const IncompatibleContentModal = Html.component({
 										t(messages.disableConflicts),
 									),
 								Button(h, { type: 'colored', color: 'orange', disabled })
-									.key('fix')
+									.key('keep')
 									.on('click', Message.Picked({ change: 'keep' }))
 									.children(
-										HammerIcon(h).class('size-5').attr('aria-hidden', 'true'),
-										t(messages.autoFix),
+										CheckIcon(h).class('size-5').attr('aria-hidden', 'true'),
+										t(messages.keep),
 									),
 							],
 				),

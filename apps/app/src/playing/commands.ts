@@ -25,7 +25,11 @@ import { GroupMembership } from './library.ts'
 /** Why an action on an instance did not happen, as the user reads it. */
 export class ActionFailed extends Schema.TaggedError<ActionFailed>()('ActionFailed', {
 	reason: Schema.String,
-}) {}
+}) {
+	override get message(): string {
+		return this.reason
+	}
+}
 
 const failed = (error: { readonly message: string }) => new ActionFailed({ reason: error.message })
 

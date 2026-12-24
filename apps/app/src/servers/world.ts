@@ -34,18 +34,24 @@ export const initialWorld: World = {
 	generatorCustom: '',
 }
 
-/** The world as `SetProperties` takes it. */
-export const worldProperties = (world: World) =>
+/**
+ * The world as `SetProperties` takes it. Minecraft only reads the seed, type and generation while it
+ * makes a world, so they are left alone unless the server is `fresh`.
+ */
+export const worldProperties = (world: World, fresh: boolean) =>
 	knownProperties({
 		difficulty: world.difficulty,
 		...gamemodeProperties(world.gamemode),
-		levelSeed: world.seed === '' ? null : world.seed,
-		levelType: world.worldType,
-		generateStructures: String(world.structures),
-		generatorSettings:
-			world.generator === 'flat'
-				? ''
-				: world.generator === 'custom' && world.generatorCustom !== ''
-					? world.generatorCustom
-					: null,
+		...(fresh && {
+			levelSeed: world.seed === '' ? null : world.seed,
+			levelType: world.worldType,
+			generateStructures: String(world.structures),
+			generatorSettings:
+				world.generator === 'flat'
+					? ''
+					: world.generator === 'custom' && world.generatorCustom !== ''
+						? // A property is one line of the file.
+							world.generatorCustom.replace(/\s*[\r\n]+\s*/g, ' ')
+						: null,
+		}),
 	})

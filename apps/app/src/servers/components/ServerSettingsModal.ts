@@ -32,11 +32,15 @@ const Message = UiSchema.TaggedEnum({
 	Opened: {},
 	PickedTab: { value: Schema.String },
 	RequestedClose: {},
+	ChangedBusy: { busy: Schema.Boolean },
+	ConfirmedDelete: {},
 })
 
 const ServerSettingsModalEvents = UiSchema.TaggedEnum({
-	/** The user closed it, or its server is gone. The parent sets `open` false. */
+	/** The user closed it. The parent sets `open` false. */
 	Closed: {},
+	/** The user confirmed deleting the server. The parent does it and sets `open` false. */
+	Deleting: {},
 })
 
 /** A server's settings, each page saving what changed on it. Opens on `tab`, or on General. */
@@ -49,12 +53,16 @@ export const ServerSettingsModal = Html.component({
 		server: Server,
 		tab: Schema.optional(ServerSettingsTab),
 	}),
-	model: Schema.Struct({ tab: ServerSettingsTab }),
+	model: Schema.Struct({
+		tab: ServerSettingsTab,
+		/** The page changes the server, so it stays until that is over. */
+		busy: Schema.Boolean,
+	}),
 	message: Message,
 	events: ServerSettingsModalEvents,
 	reads: { intl: I18n },
 }).make({
-	init: ($) => ({ tab: $.props.tab ?? 'general' }),
+	init: ($) => ({ tab: $.props.tab ?? 'general', busy: false }),
 	subscriptions: ({ props }) => [
 		Subscription.make('open', `${props.open} ${props.tab ?? ''}`, () =>
 			props.open ? Stream.make(Message.Opened()) : Stream.empty,
@@ -62,8 +70,11 @@ export const ServerSettingsModal = Html.component({
 	],
 	update: {
 		Opened: ($) => $.evolve({ tab: $.props.tab ?? 'general' }),
-		PickedTab: ($, { value }) => (isTab(value) ? $.evolve({ tab: value }) : $.model),
-		RequestedClose: ($) => $.emit(ServerSettingsModalEvents.Closed()),
+		PickedTab: ($, { value }) =>
+			isTab(value) && !$.model.busy ? $.evolve({ tab: value }) : $.model,
+		RequestedClose: ($) => ($.model.busy ? $.model : $.emit(ServerSettingsModalEvents.Closed())),
+		ChangedBusy: ($, { busy }) => $.evolve({ busy }),
+		ConfirmedDelete: ($) => $.emit(ServerSettingsModalEvents.Deleting()),
 	},
 	view: (h, model) => {
 		const { open, coreId, coreName, server } = h.props
@@ -79,7 +90,11 @@ export const ServerSettingsModal = Html.component({
 		const page = {
 			key: tab,
 			props: { coreId, coreName, server },
-			onEmit: { Closed: () => Message.RequestedClose() },
+			onEmit: {
+				Closed: () => Message.RequestedClose(),
+				Busy: ({ busy }: { readonly busy: boolean }) => Message.ChangedBusy({ busy }),
+				Deleting: () => Message.ConfirmedDelete(),
+			},
 		}
 		return TabbedModal(h, {
 			props: {
@@ -90,6 +105,7 @@ export const ServerSettingsModal = Html.component({
 				hasBreadcrumb: true,
 				compact: true,
 				fillsHeight: true,
+				disableClose: model.busy,
 			},
 			onEmit: {
 				Hide: () => Message.RequestedClose(),

@@ -21,7 +21,7 @@ import {
 import { UnlinkModpack } from '../../../installation/modpack.ts'
 import type { ActionFailed } from '../../../playing/commands.ts'
 import { AppRoute } from '../../../routes.ts'
-import { ChangeInstallation, RepairServer } from '../../installCommands.ts'
+import { ChangeInstallation, RepairServer, UnlinkInstance } from '../../installCommands.ts'
 import { ServerModpackUploadModal } from '../ServerModpackUploadModal.ts'
 import { ServerSetupModal } from '../ServerSetupModal.ts'
 import { PageEvents, pageProps, toast } from './calls.ts'
@@ -54,9 +54,18 @@ const messages = defineMessages({
 		id: 'hosting.loader.failed-to-unlink',
 		defaultMessage: 'Failed to unlink modpack',
 	},
+	unlinkInstanceFailed: {
+		id: 'server.settings.unlink-instance-failed',
+		defaultMessage: 'Failed to unlink instance',
+	},
 })
 
-const Failure = Schema.Literals(['saveFailed', 'repairFailed', 'unlinkFailed'])
+const Failure = Schema.Literals([
+	'saveFailed',
+	'repairFailed',
+	'unlinkFailed',
+	'unlinkInstanceFailed',
+])
 
 const Upload = Schema.NullOr(Schema.Literals(['change', 'reinstall']))
 
@@ -114,10 +123,12 @@ export const ServerInstallationSettings = Html.component({
 })
 	.make({
 		init: () => ({ settingUp: false, upload: null }),
-		update: ($, message) =>
-			Message.match(message, {
+		update: ($, message) => {
+			const busy = $.emit(PageEvents.Busy({ busy: true }))
+			const done = $.emit(PageEvents.Busy({ busy: false }))
+			return Message.match(message, {
 				Saved: ({ installation, content }) =>
-					$.run(
+					busy.run(
 						ChangeInstallation.make({ ...serverArgs($.props), installation, content }).pipe(
 							Command.match({
 								onSuccess: () => Message.Installed(),
@@ -125,19 +136,18 @@ export const ServerInstallationSettings = Html.component({
 							}),
 						),
 					),
-				Installed: () => $.emit(PageEvents.Closed()),
+				Installed: () => done.emit(PageEvents.Closed()),
 				ClickedRepair: () => {
 					const { server } = $.props
 					const { loader, gameVersion, loaderVersion } = server
-					const followsPack =
-						server.upstream !== null ||
-						server.uploadedModpack !== null ||
-						server.linkedInstance !== null
-					return $.run(
+					const linked = server.linkedInstance !== null
+					const pack = linked || server.upstream !== null || server.uploadedModpack !== null
+					return busy.run(
 						RepairServer.make({
 							...serverArgs($.props),
-							loaderOnly:
-								followsPack || loader === null || gameVersion === null
+							pack,
+							loader:
+								(pack && !linked) || loader === null || gameVersion === null
 									? null
 									: { loader, gameVersion, loaderVersion },
 						}).pipe(
@@ -150,32 +160,51 @@ export const ServerInstallationSettings = Html.component({
 				},
 				Repaired: () => {
 					const t = $.reads.intl.formatMessage
-					return $.send(
+					return done.send(
 						Notifications,
 						toast('success', t(messages.repaired), t(messages.repairedText)),
 					)
 				},
 				ClickedUnlink: () => {
 					const { coreId, coreName, serverId } = serverArgs($.props)
-					return $.run(
-						UnlinkModpack.make({
-							where: { _tag: 'Core', coreId, name: coreName } as const,
-							instanceId: serverId,
-						}).pipe(
-							Command.match({
-								onSuccess: () => Message.Unlinked(),
-								onFailure: failed('unlinkFailed'),
-							}),
-						),
-					)
+					const { linkedInstance } = $.props.server
+					return linkedInstance === null
+						? busy.run(
+								UnlinkModpack.make({
+									where: { _tag: 'Core', coreId, name: coreName } as const,
+									instanceId: serverId,
+								}).pipe(
+									Command.match({
+										onSuccess: () => Message.Unlinked(),
+										onFailure: failed('unlinkFailed'),
+									}),
+								),
+							)
+						: busy.run(
+								UnlinkInstance.make({
+									coreId,
+									coreName,
+									serverId,
+									state: linkedInstance.state,
+								}).pipe(
+									Command.match({
+										onSuccess: () => Message.Unlinked(),
+										onFailure: failed('unlinkInstanceFailed'),
+									}),
+								),
+							)
 				},
-				Unlinked: () => $.model,
+				Unlinked: () => done,
 				OpenedSetup: ({ open }) => $.evolve({ settingUp: open }),
 				OpenedUpload: ({ upload }) => $.evolve({ upload }),
 				StartedInstall: () => $.emit(PageEvents.Closed()),
 				Failed: ({ what, reason }) =>
-					$.send(Notifications, toast('error', $.reads.intl.formatMessage(messages[what]), reason)),
-			}),
+					done.send(
+						Notifications,
+						toast('error', $.reads.intl.formatMessage(messages[what]), reason),
+					),
+			})
+		},
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
 			const { coreId, coreName, server } = h.props
@@ -227,7 +256,7 @@ export const ServerInstallationSettings = Html.component({
 				? 'save'
 				: h.isRunning(RepairServer)
 					? 'repair'
-					: h.isRunning(UnlinkModpack)
+					: h.isRunning(UnlinkModpack) || h.isRunning(UnlinkInstance)
 						? 'unlink'
 						: null
 			const why = up ? 'Stop the server first.' : null
@@ -299,6 +328,7 @@ export const ServerInstallationSettings = Html.component({
 				ChangeInstallation.layer,
 				RepairServer.layer,
 				UnlinkModpack.layer,
+				UnlinkInstance.layer,
 			),
 		),
 	)

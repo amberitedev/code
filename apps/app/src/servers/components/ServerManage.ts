@@ -24,7 +24,7 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
@@ -32,6 +32,7 @@ import { ContentList } from '../../content/components/ContentList.ts'
 import { FileList, FilesPlace } from '../../files/FileList.ts'
 import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
+import { DeleteServer } from '../deleteServer.ts'
 import { answer, isUp, joinAddress } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
@@ -59,6 +60,9 @@ export type ServerTab = typeof ServerTab.Type
 const Message = UiSchema.TaggedEnum({
 	OpenedSettings: { tab: ServerSettingsTab },
 	ClosedSettings: {},
+	ConfirmedDelete: { coreId: Schema.String },
+	Deleted: {},
+	FailedDelete: { reason: Schema.String },
 	ClickedSetUp: {},
 	ClosedSetup: {},
 	WroteFile: { path: Schema.String },
@@ -343,6 +347,26 @@ export const ServerManage = Html.component({
 		update: {
 			OpenedSettings: ($, { tab }) => $.evolve({ settings: { open: true, tab } }),
 			ClosedSettings: ($) => $.evolve({ settings: { ...$.model.settings, open: false } }),
+			ConfirmedDelete: ($, { coreId }) =>
+				$.evolve({ settings: { ...$.model.settings, open: false } }).run(
+					DeleteServer.make({ coreId, serverId: $.props.serverId }).pipe(
+						Command.match({
+							onSuccess: () => Message.Deleted(),
+							onFailure: ({ reason }) => Message.FailedDelete({ reason }),
+						}),
+					),
+				),
+			Deleted: ($) =>
+				$.run(
+					Router.push(AppRoute, { _tag: 'Servers', params: {}, search: {} }).pipe(Command.asNoop),
+				),
+			FailedDelete: ($, { reason }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: { title: 'Could not delete the server', text: reason, type: 'error' },
+					}),
+				),
 			ClickedSetUp: ($) => $.evolve({ settingUp: true }),
 			ClosedSetup: ($) => $.evolve({ settingUp: false }),
 			WroteFile: ($, { path }) => $.evolve({ wrote: path }),
@@ -365,7 +389,10 @@ export const ServerManage = Html.component({
 			const { servers } = h.queries
 			const found = findServer(servers, h.props.serverId)
 			if (found === null) {
-				if (servers.some(({ result }) => AsyncResult.isInitial(result)))
+				if (
+					h.isRunning(DeleteServer) ||
+					servers.some(({ result }) => AsyncResult.isInitial(result))
+				)
 					return h.div.class('contents')
 				const unreachable = servers.some(({ result }) => AsyncResult.isFailure(result))
 				return serverError(h, h.reads.intl, unreachable, Message.ClickedRetry())
@@ -405,6 +432,11 @@ export const ServerManage = Html.component({
 				'relative mx-auto box-border flex w-full min-w-0 flex-col gap-4 px-6 pb-6',
 				fill ? 'flex-1' : 'min-h-[calc(100svh-100px)]',
 			)
+			// One that never got set up shows its failed install, to retry or cancel.
+			const banners = ServerBanners(h, {
+				key: `banners-${server.serverId}`,
+				props: { coreId, server, isOwner },
+			})
 			return h.div.class('w-full pt-6', fill ? 'flex min-h-full flex-col' : 'h-full').children(
 				page.children(
 					h.div.class('w-full', fill && 'shrink-0').children(
@@ -420,6 +452,7 @@ export const ServerManage = Html.component({
 							onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'general' }) },
 						}),
 					),
+					settingUp && banners,
 					settingUp &&
 						h.div.class(fill ? 'my-auto' : 'mt-16').children(
 							ServerOnboarding(h, {
@@ -449,10 +482,7 @@ export const ServerManage = Html.component({
 										'flex w-full flex-row items-center gap-4 rounded-2xl bg-bg-orange p-4 text-sm text-contrast',
 									)
 									.children(t(messages.reconnecting)),
-							ServerBanners(h, {
-								key: `banners-${server.serverId}`,
-								props: { coreId, server, isOwner },
-							}),
+							banners,
 							tab === 'overview' &&
 								h.div.class('relative flex flex-1 flex-col gap-4').children(
 									ServerStats(h, { key: `stats-${server.serverId}`, props: { server } }),
@@ -560,7 +590,10 @@ export const ServerManage = Html.component({
 					ServerSettingsModal(h, {
 						key: 'settings',
 						props: { ...model.settings, coreId, coreName, server },
-						onEmit: { Closed: () => Message.ClosedSettings() },
+						onEmit: {
+							Closed: () => Message.ClosedSettings(),
+							Deleting: () => Message.ConfirmedDelete({ coreId }),
+						},
 					}),
 				),
 			)
@@ -576,6 +609,7 @@ export const ServerManage = Html.component({
 				LocalInstances.layer,
 				RetryServers.layer,
 				CheckServerReach.layer,
+				DeleteServer.layer,
 			),
 		),
 	)

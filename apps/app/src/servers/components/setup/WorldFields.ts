@@ -113,16 +113,19 @@ const messages = defineMessages({
 	},
 })
 
-/** The last step of a server's setup: the world it starts with. */
+/** The last step of a server's setup: the world it starts with, or how to play the one it keeps. */
 export const WorldFields = <M>(
 	h: Html.H<M>,
 	{
 		intl,
 		world,
+		fresh,
 		onChange,
 	}: {
 		readonly intl: VIntl
 		readonly world: World
+		/** It has no world yet, so how one is made is asked too. */
+		readonly fresh: boolean
 		readonly onChange: (world: World) => M
 	},
 ) => {
@@ -156,7 +159,7 @@ export const WorldFields = <M>(
 			.class('flex flex-col gap-2')
 			.children(h.span.class('font-semibold text-contrast').children(label), ...content)
 
-	return [
+	const play = [
 		field(
 			t(messages.gamemode),
 			SegmentedControl(h, {
@@ -182,6 +185,11 @@ export const WorldFields = <M>(
 					onSelect: (difficulty) => set({ difficulty }),
 				}),
 			),
+	]
+	if (!fresh) return play
+
+	return [
+		...play,
 		field(
 			t(messages.worldType),
 			Combobox(h, {

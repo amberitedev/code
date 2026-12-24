@@ -239,7 +239,9 @@ export const ServerSetup = Html.component({
 			ClickedBack: ($) => {
 				const { stage, source } = $.model
 				if ($.props.instance !== null) return $.emit(ServerSetupEvents.Closed())
+				// A backup it leaves running no longer reports its end here.
 				return $.evolve({
+					backingUp: false,
 					stage:
 						stage !== 'world'
 							? 'type'
@@ -405,6 +407,7 @@ export const ServerSetup = Html.component({
 						WorldFields(h, {
 							intl,
 							world: model.world,
+							fresh: reset === null,
 							onChange: (world) => Message.ChangedWorld({ world }),
 						}),
 						reset !== null &&

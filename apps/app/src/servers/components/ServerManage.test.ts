@@ -3,11 +3,14 @@ import { CoreOffline } from '@amberite/client-runtime/instances'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import { Component, Router } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { instance, onCore } from '../../playing/testInstance.ts'
+import { DeleteServer } from '../deleteServer.ts'
+import { ServerSettingsModal } from './ServerSettingsModal.ts'
 import {
 	CheckServerReach,
 	historyOf,
@@ -88,5 +91,20 @@ it.effect('the Play tab shows who is on, and checks the server from the internet
 			.click(button('Check now'))
 			.expectExact(CheckServerReach.make(target))
 			.resolve(CheckServerReach, { _tag: 'CheckedReach' }),
+	),
+)
+
+it.effect('deleting a server goes to the list, without calling it missing on the way', () =>
+	scene('overview', (s) =>
+		s
+			.loaded('servers', core, [testServer()])
+			.keepPending('backups')
+			.childEmit(ServerSettingsModal, 'settings', { _tag: 'Deleting' })
+			.expectExact(DeleteServer.make(target))
+			.loaded('servers', core, [])
+			.expect(Locator.text('Server not found'))
+			.toBeAbsent()
+			.resolve(DeleteServer, Component.noop)
+			.resolve(Router.Push, 'navigated'),
 	),
 )
