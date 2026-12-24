@@ -71,7 +71,7 @@ export const AlsoYoursModalNoDeps = Html.component({
 			),
 		Linked: ($, { unlinked }) => {
 			const accounts = AsyncResult.isSuccess($.queries.accounts) ? $.queries.accounts.value : []
-			const answered = $.evolve({ ticked: () => [] }).send(AccountWindows, AnsweredAlsoYours())
+			const answered = $.send(AccountWindows, AnsweredAlsoYours())
 			return unlinked.length === 0
 				? answered
 				: answered.send(
@@ -87,19 +87,19 @@ export const AlsoYoursModalNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({ notification: linkFailedNotification($.reads.intl, failure) }),
 			),
-		Hid: ($) => $.evolve({ ticked: () => [] }).send(AccountWindows, AnsweredAlsoYours()),
-		AfterHid: ($) => $.model,
+		Hid: ($) => $.send(AccountWindows, AnsweredAlsoYours()),
+		AfterHid: ($) => $.evolve({ ticked: () => [] }),
 	},
 	view: (h, { ticked }) => {
 		const t = h.reads.intl.formatMessage
-		const minecraftId = h.reads.windows.alsoYours
+		const { open, minecraftId } = h.reads.windows.alsoYours
 		const others = AsyncResult.isSuccess(h.queries.accounts)
 			? h.queries.accounts.value.filter(({ id }) => id !== minecraftId)
 			: []
 		const linking = h.isRunning(LinkMinecraftAccounts)
 		return NewModal(h, {
 			props: {
-				open: minecraftId !== null && others.length > 0,
+				open: open && others.length > 0,
 				header: t(messages.header),
 				maxWidth: '28rem',
 				width: '100%',

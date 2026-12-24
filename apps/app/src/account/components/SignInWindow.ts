@@ -21,7 +21,7 @@ export const SignInWindow = Html.component({
 		const { signIn } = h.reads.windows
 		return h.div.class('contents').children(
 			SignInModal(h, {
-				props: { open: signIn !== null, required: signIn?.required ?? false },
+				props: signIn,
 				onEmit: { Hide: () => Message.Closed(), SignedIn: () => Message.Closed() },
 			}),
 			AlsoYoursModal(h, {}),

@@ -11,9 +11,10 @@ const WindowsMessage = UiSchema.TaggedEnum({
 	AnsweredAlsoYours: {},
 })
 
+/** A closed window keeps what it showed, which it still draws as it fades out. */
 const WindowsValue = Schema.Struct({
-	signIn: Schema.NullOr(Schema.Struct({ required: Schema.Boolean })),
-	alsoYours: Schema.NullOr(Schema.String),
+	signIn: Schema.Struct({ open: Schema.Boolean, required: Schema.Boolean }),
+	alsoYours: Schema.Struct({ open: Schema.Boolean, minecraftId: Schema.NullOr(Schema.String) }),
 })
 
 const RECEIVES = ['OpenedSignIn', 'ClosedSignIn', 'AskedAlsoYours', 'AnsweredAlsoYours'] as const
@@ -42,12 +43,17 @@ export const ProvideAccountWindows = Html.component({
 		receives: RECEIVES,
 	},
 }).make({
-	init: () => ({ signIn: null, alsoYours: null }),
+	init: () => ({
+		signIn: { open: false, required: false },
+		alsoYours: { open: false, minecraftId: null },
+	}),
 	update: {
-		OpenedSignIn: ($, { required }) => $.set({ ...$.model, signIn: { required } }),
-		ClosedSignIn: ($) => $.set({ ...$.model, signIn: null }),
-		AskedAlsoYours: ($, { minecraftId }) => $.set({ ...$.model, alsoYours: minecraftId }),
-		AnsweredAlsoYours: ($) => $.set({ ...$.model, alsoYours: null }),
+		OpenedSignIn: ($, { required }) => $.set({ ...$.model, signIn: { open: true, required } }),
+		ClosedSignIn: ($) => $.set({ ...$.model, signIn: { ...$.model.signIn, open: false } }),
+		AskedAlsoYours: ($, { minecraftId }) =>
+			$.set({ ...$.model, alsoYours: { open: true, minecraftId } }),
+		AnsweredAlsoYours: ($) =>
+			$.set({ ...$.model, alsoYours: { ...$.model.alsoYours, open: false } }),
 	},
 	parts: () => ({}),
 })
