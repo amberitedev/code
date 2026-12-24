@@ -134,7 +134,7 @@ const messages = defineMessages({
 	exportZip: { id: 'app.screenshots.selection.export-zip', defaultMessage: 'Export ZIP' },
 	zipArchive: { id: 'app.screenshots.selection.zip-archive', defaultMessage: 'ZIP archive' },
 	globalExportFilename: {
-		id: 'app.screenshots.selection.global-export-filename',
+		id: 'app.screenshots.selection.export-filename',
 		defaultMessage: 'Amberite screenshots.zip',
 	},
 	instanceExportFilename: {

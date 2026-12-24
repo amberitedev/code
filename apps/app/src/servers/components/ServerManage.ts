@@ -136,6 +136,16 @@ const messages = defineMessages({
 	tryAgain: { id: 'servers.manage.try-again', defaultMessage: 'Try again' },
 })
 
+const routes = {
+	overview: AppRoute.ServerManageOverview,
+	play: AppRoute.ServerManagePlay,
+	content: AppRoute.ServerManageContent,
+	files: AppRoute.ServerManageFiles,
+	backups: AppRoute.ServerManageBackups,
+	access: AppRoute.ServerManageAccess,
+	history: AppRoute.ServerManageHistory,
+} satisfies Record<ServerTab, unknown>
+
 const tabs = (t: VIntl['formatMessage'], id: string, history: boolean) => {
 	const params = { params: { id } }
 	return [
@@ -149,7 +159,6 @@ const tabs = (t: VIntl['formatMessage'], id: string, history: boolean) => {
 			label: t(messages.content),
 			href: AppRoute.ServerManageContent.href(params),
 			icon: BoxesIcon,
-			subpages: [`/hosting/manage/${id}/content/`],
 		},
 		{
 			label: t(messages.files),
@@ -427,14 +436,7 @@ export const ServerManage = Html.component({
 									links: tabs(t, h.props.serverId, history !== null),
 									replace: true,
 									pageNav: true,
-									// A type's own address is still the Content tab.
-									...(tab === 'content'
-										? {
-												route: AppRoute.ServerManageContent.href({
-													params: { id: h.props.serverId },
-												}),
-											}
-										: {}),
+									route: routes[tab].href({ params: { id: h.props.serverId } }),
 								},
 							}),
 						),

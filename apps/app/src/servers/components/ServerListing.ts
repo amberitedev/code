@@ -8,6 +8,7 @@ import { TagIcon } from '@amberite/ui/components/base/TagIcon'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
+import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import GameIcon from '@modrinth/assets/icons/game.svg?view'
 import LinkIcon from '@modrinth/assets/icons/link.svg?view'
 import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
@@ -154,7 +155,7 @@ export const ServerListing = Html.component({
 																.class('min-w-0 text-sm font-medium')
 																.children(
 																	h.span.children(
-																		loader,
+																		formatLoaderLabel(loader),
 																		server.loaderVersion !== null &&
 																			h.span.children(` ${server.loaderVersion}`),
 																	),

@@ -1,7 +1,6 @@
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { defineMessages } from '@amberite/ui/composables/i18n'
-import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
 import { getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import type { View } from 'effect/ui'
@@ -109,9 +108,6 @@ export const ContentSummary = <M, R = never>(
 					linkOr(h, content.projectHref)
 						.class('inline-flex min-w-0 items-center gap-1 font-semibold leading-6 text-contrast')
 						.children(
-							getProjectTypeIcon(type)(h)
-								.class('mx-0.5 size-5 shrink-0 text-icon')
-								.attr('aria-hidden', 'true'),
 							h.span.class('sr-only').children(`${typeLabel}: `),
 							h.span.class('min-w-0 truncate').attr('title', title).children(title),
 						),

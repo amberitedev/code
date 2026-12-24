@@ -85,11 +85,11 @@ import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 
 const messages = defineMessages({
 	syncFailedTitle: {
-		id: 'settings.preferences.update-failed.title',
+		id: 'app.settings.sync-failed.title',
 		defaultMessage: 'Failed to sync settings',
 	},
 	syncFailedText: {
-		id: 'settings.preferences.update-failed.description',
+		id: 'app.settings.sync-failed.description',
 		defaultMessage: 'Your settings could not be saved to your account. Please try again.',
 	},
 })
