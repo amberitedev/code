@@ -167,6 +167,7 @@ async fn missing_objects(
     Ok(UploadStatus {
         missing,
         complete: store.is_stored(&root),
+        confirmed: None,
     })
 }
 
@@ -192,6 +193,7 @@ async fn upload_version(
     if store.is_stored(&root) {
         return Ok(UploadStatus {
             complete: true,
+            confirmed: None,
             missing: Vec::new(),
         });
     }
@@ -238,6 +240,7 @@ async fn upload_version(
     let missing = store.finish(&root).await?;
     Ok(UploadStatus {
         complete: missing.is_empty(),
+        confirmed: None,
         missing: wire(missing),
     })
 }
@@ -434,6 +437,7 @@ pub(crate) mod tests {
         UploadStatus {
             missing: Vec::new(),
             complete: true,
+            confirmed: None,
         }
     }
 

@@ -1,5 +1,6 @@
 import { Backend } from '@amberite/client-runtime/backend'
-import { GetUsers, UsersTag } from '@amberite/client-runtime/queries/desktop'
+import { Desktop } from '@amberite/client-runtime/desktop'
+import { WatchAccount } from '@amberite/client-runtime/queries/desktop'
 import { DisplayName } from '@amberite/contracts/backend'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
@@ -80,12 +81,11 @@ export class SaveProfile extends Command.Service<SaveProfile>()('settings/SavePr
 	},
 	success: Message,
 	mode: 'switch',
-	invalidates: () => [UsersTag],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Backend,
-			(backend) =>
+			Effect.all([Backend, Desktop]),
+			([backend, desktop]) =>
 				({ userId, displayName, bio }) =>
 					Effect.sleep('500 millis').pipe(
 						Effect.andThen(
@@ -95,6 +95,7 @@ export class SaveProfile extends Command.Service<SaveProfile>()('settings/SavePr
 								...(bio === null ? {} : { bio }),
 							}),
 						),
+						Effect.andThen(desktop.RefreshAccount().pipe(Effect.ignore)),
 						Effect.as(Message.Saved({ displayName, bio })),
 						Effect.catch((error) => Effect.succeed(failed(error))),
 					),
@@ -105,12 +106,11 @@ export class SaveProfile extends Command.Service<SaveProfile>()('settings/SavePr
 class ChangeAvatar extends Command.Service<ChangeAvatar>()('settings/ChangeAvatar', {
 	args: { userId: Schema.String, file: Schema.instanceOf(File) },
 	success: Message,
-	invalidates: () => [UsersTag],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Backend,
-			(backend) =>
+			Effect.all([Backend, Desktop]),
+			([backend, desktop]) =>
 				({ userId, file }) =>
 					Effect.promise(() => file.arrayBuffer()).pipe(
 						Effect.flatMap((buffer) =>
@@ -120,6 +120,7 @@ class ChangeAvatar extends Command.Service<ChangeAvatar>()('settings/ChangeAvata
 								image: new Uint8Array(buffer),
 							}),
 						),
+						Effect.andThen(desktop.RefreshAccount().pipe(Effect.ignore)),
 						Effect.as(Message.SavedAvatar()),
 						Effect.catch((error) => Effect.succeed(failed(error))),
 					),
@@ -130,14 +131,14 @@ class ChangeAvatar extends Command.Service<ChangeAvatar>()('settings/ChangeAvata
 class RemoveAvatar extends Command.Service<RemoveAvatar>()('settings/RemoveAvatar', {
 	args: { userId: Schema.String },
 	success: Message,
-	invalidates: () => [UsersTag],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Backend,
-			(backend) =>
+			Effect.all([Backend, Desktop]),
+			([backend, desktop]) =>
 				({ userId }) =>
 					backend.RemoveAvatar({ id: userId }).pipe(
+						Effect.andThen(desktop.RefreshAccount().pipe(Effect.ignore)),
 						Effect.as(Message.SavedAvatar()),
 						Effect.catch((error) => Effect.succeed(failed(error))),
 					),
@@ -160,7 +161,7 @@ export const ProfileTabNoDeps = Html.component({
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
-		users: { query: GetUsers, args: ({ props }) => ({ ids: [props.userId] }) },
+		account: { query: WatchAccount, args: () => ({}) },
 	},
 }).make({
 	init: () => ({ displayName: null, bio: null, avatarSaving: false }),
@@ -217,8 +218,9 @@ export const ProfileTabNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const user = AsyncResult.isSuccess(h.queries.users) ? h.queries.users.value[0] : undefined
-		if (user === undefined) return h.div.class('h-64')
+		const account = AsyncResult.getOrElse(h.queries.account, () => null)
+		const user = account?._tag === 'Known' ? account.user : null
+		if (user?.id !== h.props.userId) return h.div.class('h-64')
 		const displayName = model.displayName ?? user.displayName ?? ''
 		const bio = model.bio ?? user.bio ?? ''
 		// A field's heading is its label.
@@ -301,6 +303,6 @@ export const ProfileTabNoDeps = Html.component({
 
 export const ProfileTab = ProfileTabNoDeps.pipe(
 	Component.provide(
-		Layer.mergeAll(GetUsers.layer, SaveProfile.layer, ChangeAvatar.layer, RemoveAvatar.layer),
+		Layer.mergeAll(WatchAccount.layer, SaveProfile.layer, ChangeAvatar.layer, RemoveAvatar.layer),
 	),
 )

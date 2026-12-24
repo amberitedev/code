@@ -4,9 +4,9 @@
 //! Nobody reaches a Core at an address they looked up. For each device that wants to connect, the
 //! backend sends an introduction; Core lets that device's addresses in, sends toward them so the
 //! home router does too, and answers with where it can be reached itself. The connection that
-//! follows is direct (`network::connect`). The backend also says here when who may play on this
-//! Core's servers changed. Nothing else travels on the link, so it costs the backend nothing while
-//! it waits.
+//! follows is direct (`network::connect`). The link also brings the versions this Core is to copy
+//! from another, once that one has them, and says when who may play on this Core's servers changed.
+//! It costs the backend nothing while it waits.
 
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ use tracing::{debug, info};
 use super::sync::Sync;
 
 rsfx::import!({
-    BackendError, Introduced, LinkMessage, Paths
+    BackendError, CoreMessage, Introduced, Paths
 } from "@amberite/contracts/backend");
 
 /// Ping this often, so nothing between here and the backend drops the link as idle. A link that
@@ -136,7 +136,7 @@ async fn open(
     Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await)
 }
 
-/// Answer introductions until the link drops.
+/// Answer introductions, and pull what the backend says to, until the link drops.
 async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
@@ -151,10 +151,14 @@ async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
                     _ => break,
                 };
                 let (request, dialer) = match serde_json::from_str(&text) {
-                    Ok(LinkMessage::Introduction { request, dialer }) => {
+                    Ok(CoreMessage::Introduction { request, dialer }) => {
                         (request, dialer)
                     }
-                    Ok(LinkMessage::PlayersChanged {}) => {
+                    Ok(CoreMessage::Pull { orders }) => {
+                        sync.storage.follow_orders(Vec::new(), orders);
+                        continue;
+                    }
+                    Ok(CoreMessage::PlayersChanged {}) => {
                         sync.access.players.notify_one();
                         continue;
                     }

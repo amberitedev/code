@@ -171,22 +171,12 @@ class Bench {
 	}
 
 	/**
-	 * Every scenario but `cold` starts from the snapshot already built, tested and typechecked, as
+	 * Every scenario but `cold` starts from the snapshot already built and typechecked, as
 	 * agents keep the shared state of `main` warm in practice. Not timed.
 	 */
 	async prime(): Promise<void> {
-		console.log('[bench] building, testing and typechecking the snapshot (not timed)')
-		await this.exec('prime', 'build', this.primary, ['scripts/dev-runner.ts', 'build'])
-		// As check:changed does: Tauri only checks that the frontend's build folder exists.
-		NodeFS.mkdirSync(NodePath.join(this.primary, 'apps', 'app', 'dist'), {
-			recursive: true,
-		})
-		await this.exec('prime', 'test', this.primary, [
-			'scripts/dev-runner.ts',
-			'test',
-			'amberite-app',
-			'copal',
-		])
+		console.log('[bench] building and typechecking the snapshot (not timed)')
+		await this.exec('prime', 'build', this.primary, ['scripts/dev-runner.ts', 'build', '--local'])
 		await this.worktree('prime', ['ui', 'fixtures'])
 	}
 
@@ -233,13 +223,14 @@ class Bench {
 
 	/**
 	 * Starts the stack as an agent does and times it until it says it is ready. It fails when `dev`
-	 * exits first. `down` stops it.
+	 * exits first. `down` stops it. GitHub never has these edits, so the time includes compiling here.
 	 */
 	async dev(name: string, path: string): Promise<number> {
 		NodeFS.mkdirSync(this.logs, { recursive: true })
 		const log = NodePath.join(this.logs, `${name}.log`)
 		NodeFS.appendFileSync(log, '\n=== dev: node scripts/dev-runner.ts dev --hide-windows\n')
 		const started = performance.now()
+		await this.exec(name, 'build', path, ['scripts/dev-runner.ts', 'build', '--local'])
 		const child = NodeChildProcess.spawn(
 			this.node,
 			['scripts/dev-runner.ts', 'dev', '--hide-windows'],

@@ -16,7 +16,7 @@ export async function minecraftAccounts(
 		const { id, name } =
 			typeof account === 'string'
 				? { id: minecraftId(account), name: account }
-				: (await rpc(account, 'ListMinecraftAccounts', undefined))[0]!
+				: (await rpc(account, 'GetAccount', undefined)).minecraftAccounts[0]!
 		await sql(
 			app,
 			`INSERT INTO minecraft_users (uuid, active, username, access_token, refresh_token, expires)

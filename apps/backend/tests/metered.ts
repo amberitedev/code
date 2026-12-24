@@ -1,4 +1,4 @@
-import { current, describe, invocation, meter } from './meter'
+import { allRowsRead, current, describe, invocation, meter } from './meter'
 import type { Env } from '../src/common/types'
 // Imported after `meter`, which wraps the bindings it takes as it loads.
 import worker, { CoreLink, CoreSignIn, FriendsHub } from '../src/index'
@@ -41,6 +41,7 @@ export {
 
 export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+		if (new URL(request.url).pathname === '/rows-read') return Response.json(allRowsRead())
 		const cost = { d1: 0, r2: 0, objects: 0 }
 		// Answered with what it cost, which `worker.mjs` checks, so a failure names the request.
 		const response = await current.run({ cost, owner: null }, () => worker.fetch(request, env, ctx))

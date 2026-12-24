@@ -18,7 +18,7 @@ rsfx::import!({ DependencyType, SideSupport } from "@amberite/contracts/modrinth
 pub(super) async fn remote_config_update(
     instance_id: Option<&str>,
     applied_version: Option<i32>,
-    latest: &InstanceVersion,
+    latest: &SharedVersion,
     state: &Engine,
 ) -> crate::Result<ConfigUpdate> {
     let applied = match (instance_id, applied_version) {
@@ -246,23 +246,25 @@ fn is_content_path(path: &str) -> bool {
 
 /// The share content `version` gives members, as the share diff reads it.
 pub(super) async fn remote_shared_content(
-    version: &InstanceVersion,
+    version: &SharedVersion,
     state: &Engine,
 ) -> crate::Result<ShareContent> {
-    check_removed_files(version)?;
-    let modpack = match crate::sharing::versions::modpack_id(version) {
+    let manifest = &version.manifest;
+    let files = manifest.external_files.iter().map(CarriedFile::from);
+    shared_content(&manifest.content, files, state).await
+}
+
+/// The share content a version with `content` and `files` gives members.
+pub(super) async fn shared_content(
+    content: &VersionContent,
+    files: impl IntoIterator<Item = CarriedFile<'_>>,
+    state: &Engine,
+) -> crate::Result<ShareContent> {
+    check_removed_files(content)?;
+    let modpack = match crate::sharing::versions::modpack_id(content) {
         Some(modpack_id) => shared_modpack_files(modpack_id, state).await?,
         None => Vec::new(),
     };
-    ShareContent::of(
-        &version.manifest.content,
-        version
-            .manifest
-            .external_files
-            .iter()
-            .map(CarriedFile::from),
-        modpack,
-        remote_configuration(version),
-    )
-    .map_err(|error| crate::ErrorKind::InputError(error.to_string()).into())
+    ShareContent::of(content, files, modpack, remote_configuration(content))
+        .map_err(|error| crate::ErrorKind::InputError(error.to_string()).into())
 }

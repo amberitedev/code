@@ -42,6 +42,11 @@ export const accountHandlers = {
 		Effect.flatMap(accountFor(tokenOf(headers), true), (account) =>
 			rotateSession(headers, account),
 		),
+	LogOut: Effect.fn('accounts.LogOut')(function* () {
+		const user = yield* CurrentAccount
+		yield* run`DELETE FROM sessions WHERE id = ${user.session_id}`
+		yield* revalidateSessions(user.id)
+	}),
 	ListSessions: Effect.fn('accounts.ListSessions')(function* () {
 		const current = yield* CurrentAccount
 		const sessions =

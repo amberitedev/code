@@ -2,8 +2,7 @@ name: Dev Build
 
 # Builds the App and Core the way a checkout's dev stack runs them, under the key prewarm gives
 # that build, so `scripts/dev-runner.ts` downloads them instead of compiling. It builds main and
-# the newest push of every branch; a checkout takes main's builds and those of its own commits. A
-# checkout whose Rust matches none of them compiles its own.
+# the newest push of every branch; a checkout takes main's builds and those of its own commits.
 
 on:
   push:
@@ -37,9 +36,11 @@ on:
 
 permissions:
   contents: read
+  # Reads the build of main that a run starts from.
+  actions: read
 
 # Only a branch's newest push builds: a newer one cancels the build in progress. On main a build in
-# progress finishes and saves its cache, and of the pushes that arrive meanwhile only the newest
+# progress finishes and saves its output, and of the pushes that arrive meanwhile only the newest
 # waits its turn.
 concurrency:
   group: dev-programs-${{ github.ref }}
@@ -49,6 +50,13 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 1
+      # As small a download as can be: a backtrace names functions, not lines.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -57,29 +65,32 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version-file: .nvmrc
+      # Scanning every file written is most of an install's time here.
+      - run: Set-MpPreference -DisableRealtimeMonitoring $true
+        shell: pwsh
+      # Without one, everything compiles.
+      - name: Restore the build of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if node scripts/ci-fetch-build.ts | zstd -dcq | tar -x; then
+            cp -r target/home/. ~/ && rm -r target/home
+          else
+            rm -rf target
+          fi
+      - run: node scripts/ci-restore-mtimes.ts target/dev/ci-mtimes.json
       # The dev runner imports Effect and rsfx, and `import!` loads the contracts.
-      - run: corepack enable && pnpm install --frozen-lockfile
-        shell: bash
-      - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
-        with:
-          # Where the dev runner compiles.
-          cache-workspaces: '. -> target/dev'
-          # A branch's cache would only take room from main's.
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The action's default fails on warnings, and a checkout builds with no flags of its own.
-          rustflags: ''
+      - run: corepack enable && pnpm install --frozen-lockfile --filter . --filter '@amberite/contracts...' --filter '@amberite/prewarm...'
+      - run: rustup toolchain install
       - name: Name the build
         id: build
-        shell: bash
         run: |
           artifact=$(node scripts/dev-runner.ts build --artifact)
           echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
           echo "key=${artifact##*-}" >> "$GITHUB_OUTPUT"
-      - run: node scripts/dev-runner.ts build
-      # A backtrace names its functions from these, which a program looks for beside itself. They
-      # hold no line numbers: the toolchain action builds without them, and the download stays small.
+      - run: node scripts/dev-runner.ts build --local
+      # A backtrace names its functions from these, which a program looks for beside itself.
       - run: cp target/dev/debug/amberite_app.pdb target/dev/debug/copal.pdb "target/dev-bin/${{ steps.build.outputs.key }}/"
-        shell: bash
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.build.outputs.artifact }}
@@ -87,3 +98,23 @@ jobs:
           if-no-files-found: error
           # A branch's build is wanted while the branch is worked on.
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
+      # What the next runs start from: Cargo's output, and the downloads of Cargo and rsfx.
+      - name: Pack the build
+        if: github.ref == 'refs/heads/main'
+        run: |
+          # Every edit links these again.
+          rm -f target/dev/debug/{,deps/}{amberite_app,amberite-app,copal}.{exe,pdb}
+          mkdir -p target/home/.cargo/registry target/home/.cargo/git target/home/AppData/Local
+          cp -r ~/.cargo/registry/{index,cache} target/home/.cargo/registry/
+          cp -r ~/.cargo/git/db target/home/.cargo/git/
+          cp -r ~/AppData/Local/rsfx target/home/AppData/Local/
+          tar -c target/dev target/home | zstd -1 -T0 -q -o dev-build-windows
+          ls -lh dev-build-windows
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: dev-build-windows
+          path: dev-build-windows
+          archive: false
+          # Longer than main goes without a change to its Rust; after that one run compiles it all.
+          retention-days: 7

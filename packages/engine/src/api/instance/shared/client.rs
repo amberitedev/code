@@ -7,20 +7,26 @@ use super::*;
 use crate::ErrorKind;
 use crate::sharing::backend::{Backend, BackendCallError};
 use crate::sharing::shares::{
-    Caller, Icon, ShareBackend, Unavailable, delete_share, set_icon,
+    Age, Caller, ReadShare, ShareBackend, Unavailable, delete_share,
 };
 use crate::state::{BackendSessionKind, Sessions};
+use rsfx::http::Bytes;
 use rsfx::rpc::{Member, Rpc, Unary};
+use rsfx::schema::Uint8Array;
+use std::sync::Arc;
 
-rsfx::import!({ BackendError, ForbiddenReason } from "@amberite/contracts/backend");
+rsfx::import!({
+    BackendError, ForbiddenReason, InstanceUsers, Share, ShareIcon, VersionPreview
+} from "@amberite/contracts/backend");
 
 use backend_rpcs::{
     AcceptInvite, AcceptPendingInvite, CreateInvite, CreateServerShare,
-    CreateSharedInstance, DeclinePendingInvite, DeleteInvite, GetInvite,
-    GetLatestShareVersion, GetLatestVersion, GetSharedInstance,
-    InviteInstanceUsers, ListInstanceUsers, ListInvites, RemoveInstanceUsers,
-    RenameServerShare, UpdateSharedInstance,
+    DeclinePendingInvite, DeleteInvite, GetInvite, InviteInstanceUsers,
+    RemoveInstanceUsers,
 };
+
+/// The most an uploaded icon may weigh, as the contract's `ShareIcon` says.
+const MAX_ICON_BYTES: usize = 256 * 1024;
 
 /// How long a call may take, but for uploads and pushes, which take as long as they need.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -46,10 +52,7 @@ pub(super) enum ExternalFileSource {
 
 /// The loader an instance installs a version with. Servers without a client loader (vanilla,
 /// Paper, Purpur) are installed as Fabric so players can add client-side mods on top.
-pub(super) fn instance_loader(
-    version: &InstanceVersion,
-) -> (ModLoader, String) {
-    let content = &version.manifest.content;
+pub(super) fn instance_loader(content: &VersionContent) -> (ModLoader, String) {
     let loader = crate::sharing::versions::loader_name(content);
     match ModLoader::from_string(&loader) {
         ModLoader::Vanilla => (ModLoader::Fabric, String::new()),
@@ -59,17 +62,18 @@ pub(super) fn instance_loader(
 
 /// Refuses a version whose removed files the App would not apply.
 pub(super) fn check_removed_files(
-    version: &InstanceVersion,
+    content: &VersionContent,
 ) -> crate::Result<()> {
-    crate::sharing::versions::check_removed_files(version)
+    crate::sharing::versions::check_removed_files(content)
         .map_err(|error| ErrorKind::InputError(error.to_string()).into())
 }
 
-/// A date the backend sent, which it writes as ISO 8601.
-pub(super) fn date(text: &str) -> crate::Result<DateTime<Utc>> {
-    let date = DateTime::parse_from_rfc3339(text)
-        .with_context(|| format!("the backend sent an invalid date: {text}"))?;
-    Ok(date.with_timezone(&Utc))
+/// Whose shares the engine keeps: the account's, or a Core's own.
+fn account(state: &Engine) -> String {
+    match state.sessions.backend().map(|session| session.kind) {
+        Some(BackendSessionKind::User { user_id }) => user_id,
+        Some(BackendSessionKind::CoreKey) | None => String::new(),
+    }
 }
 
 /// The backend as the host's credential: the signed-in account, or a Core's key. Uploads and
@@ -193,27 +197,132 @@ async fn call_share<T>(
     }
 }
 
-/// A new share of instance `instance_id`: the account's, or with a Core's key its owner's share
-/// of server `instance_id`.
-pub(super) async fn create_remote_instance(
+/// The share as last read, which `age` says is current enough, or as the backend has it now. A
+/// quarantined one is available too.
+async fn read_any_share(
+    shared_instance_id: &str,
+    age: Age,
+    state: &Engine,
+) -> crate::Result<SharedInstanceRemoteResponse<Arc<ReadShare>>> {
+    let shares = share_backend(&state.sessions)?;
+    let result = {
+        let _permit = state.api_semaphore.0.acquire().await?;
+        state
+            .shares
+            .read(&shares, &account(state), shared_instance_id, age)
+            .await
+    };
+    call_share(state, result).await
+}
+
+/// The share, quarantined or not, failing when the backend does not give it.
+pub(super) async fn any_share(
+    shared_instance_id: &str,
+    age: Age,
+    state: &Engine,
+) -> crate::Result<Arc<ReadShare>> {
+    match read_any_share(shared_instance_id, age, state).await? {
+        SharedInstanceRemoteResponse::Available(read) => Ok(read),
+        SharedInstanceRemoteResponse::Unavailable(reason) => {
+            Err(shared_instance_unavailable_error(reason))
+        }
+    }
+}
+
+/// The share, unavailable while it is quarantined, as current as `age` says.
+pub(super) async fn read_share(
+    shared_instance_id: &str,
+    age: Age,
+    state: &Engine,
+) -> crate::Result<SharedInstanceRemoteResponse<Arc<ReadShare>>> {
+    Ok(
+        match read_any_share(shared_instance_id, age, state).await? {
+            SharedInstanceRemoteResponse::Available(read)
+                if read
+                    .share
+                    .as_ref()
+                    .is_some_and(|share| share.quarantine) =>
+            {
+                SharedInstanceRemoteResponse::Unavailable(
+                    SharedInstanceUnavailableReason::Quarantined,
+                )
+            }
+            response => response,
+        },
+    )
+}
+
+/// [`read_share`] for an instance of someone in the share: a new invite to it is not access.
+pub(super) async fn read_joined_share(
+    shared_instance_id: &str,
+    age: Age,
+    state: &Engine,
+) -> crate::Result<SharedInstanceRemoteResponse<Arc<ReadShare>>> {
+    Ok(match read_share(shared_instance_id, age, state).await? {
+        SharedInstanceRemoteResponse::Available(read)
+            if read.share.as_ref().is_some_and(|share| !share.joined) =>
+        {
+            SharedInstanceRemoteResponse::Unavailable(
+                SharedInstanceUnavailableReason::AccessRevoked,
+            )
+        }
+        response => response,
+    })
+}
+
+/// [`read_share`], failing when the share is unavailable.
+pub(super) async fn available_share(
+    shared_instance_id: &str,
+    age: Age,
+    state: &Engine,
+) -> crate::Result<Arc<ReadShare>> {
+    match read_share(shared_instance_id, age, state).await? {
+        SharedInstanceRemoteResponse::Available(read) => Ok(read),
+        SharedInstanceRemoteResponse::Unavailable(reason) => {
+            Err(shared_instance_unavailable_error(reason))
+        }
+    }
+}
+
+/// The share's latest version. A share without one is as good as deleted.
+pub(super) fn latest_version(
+    read: &ReadShare,
+) -> crate::Result<&SharedVersion> {
+    read.version.as_ref().ok_or_else(|| {
+        shared_instance_unavailable_error(
+            SharedInstanceUnavailableReason::Deleted,
+        )
+    })
+}
+
+/// The share as last read, for what need not be current.
+pub(super) async fn held_share(
+    shared_instance_id: &str,
+    state: &Engine,
+) -> Option<Arc<ReadShare>> {
+    state.shares.peek(&account(state), shared_instance_id).await
+}
+
+/// The id of a new share of instance `instance_id`. The account's is made by its first push; a
+/// Core's key asks for its owner's share of server `instance_id`, which players may be invited to
+/// before it has a version.
+pub(super) async fn new_share_id(
     name: String,
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<String> {
     let shares = share_backend(&state.sessions)?;
-    let backend = &shares.backend;
-    let created = match shares.caller {
-        Caller::Account => send(state, backend, CreateSharedInstance { name })
-            .await?
-            .map(|created| created.id),
+    match shares.caller {
+        Caller::Account => Ok(uuid::Uuid::new_v4().to_string()),
         Caller::Core => {
             let server_id = instance_id.to_owned();
-            send(state, backend, CreateServerShare { name, server_id })
+            let create = CreateServerShare { name, server_id };
+            Ok(send(state, &shares.backend, create)
                 .await?
-                .map(|created| created.id)
+                .map_err(backend_error)?
+                .id)
         }
-    };
-    created.map_err(backend_error)
+    }
 }
 
 pub(super) async fn delete_remote_instance(
@@ -224,155 +333,150 @@ pub(super) async fn delete_remote_instance(
     let _permit = state.api_semaphore.0.acquire().await?;
     delete_share(&shares, shared_instance_id)
         .await
-        .map_err(backend_error)
+        .map_err(backend_error)?;
+    state.shares.forget(shared_instance_id);
+    Ok(())
 }
 
-pub(super) async fn update_remote_instance(
-    shared_instance_id: &str,
-    name: String,
-    state: &Engine,
-) -> crate::Result<()> {
-    let shares = share_backend(&state.sessions)?;
-    let (backend, id) = (&shares.backend, shared_instance_id.to_owned());
-    let updated = match shares.caller {
-        Caller::Account => {
-            send(state, backend, UpdateSharedInstance { id, name }).await?
-        }
-        Caller::Core => {
-            send(state, backend, RenameServerShare { id, name }).await?
-        }
-    };
-    updated.map_err(backend_error)
-}
-
-pub(super) async fn get_remote_instance_access(
-    shared_instance_id: &str,
-    state: &Engine,
-) -> crate::Result<SharedInstanceRemoteResponse<SharedInstance>> {
-    let shares = share_backend(&state.sessions)?;
-    let id = shared_instance_id.to_owned();
-    let result = send(state, &shares.backend, GetSharedInstance { id }).await?;
-    Ok(match call_share(state, result).await? {
-        SharedInstanceRemoteResponse::Available(instance)
-            if instance.quarantine =>
-        {
-            SharedInstanceRemoteResponse::Unavailable(
-                SharedInstanceUnavailableReason::Quarantined,
-            )
-        }
-        response => response,
-    })
-}
-
-pub(super) async fn update_remote_instance_icon(
-    shared_instance_id: &str,
+/// An instance's icon as its share has it. An icon editor icon goes up as its settings alone,
+/// which members draw themselves. `None` for an image no share takes.
+pub(super) async fn share_icon(
     icon_path: Option<&str>,
     icon_config: Option<&IconConfig>,
-    state: &Engine,
-) -> crate::Result<()> {
-    // An icon editor icon goes up as its settings alone; members draw it themselves.
-    let icon = match (icon_config, icon_path) {
-        (Some(config), _) => Icon::Generated(config.clone()),
+) -> crate::Result<Option<ShareIcon>> {
+    Ok(match (icon_config, icon_path) {
+        (Some(config), _) => Some(ShareIcon::Generated {
+            config: config.clone(),
+        }),
         (None, Some(icon_path)) => {
-            Icon::Image(crate::util::io::read(icon_path).await?)
+            let image = crate::util::io::read(icon_path).await?;
+            if image.len() > MAX_ICON_BYTES {
+                tracing::warn!(icon_path, "The icon is too big to share");
+                return Ok(None);
+            }
+            Some(ShareIcon::Image {
+                image: Uint8Array(image),
+            })
         }
-        (None, None) => Icon::None,
-    };
-    let shares = backend_with(&state.sessions, matches!(icon, Icon::Image(_)))?;
-    let _permit = state.api_semaphore.0.acquire().await?;
-    set_icon(&shares, shared_instance_id, icon)
-        .await
-        .map_err(backend_error)
-}
-
-pub(super) async fn get_remote_users(
-    shared_instance_id: &str,
-    state: &Engine,
-) -> crate::Result<SharedInstanceUsers> {
-    let id = shared_instance_id.to_owned();
-    let users = call(state, ListInstanceUsers { id }).await?;
-    Ok(SharedInstanceUsers::from_users(
-        users
-            .users
-            .into_iter()
-            .map(shared_instance_user)
-            .collect::<crate::Result<_>>()?,
-        users.tokens as i32,
-    ))
-}
-
-fn shared_instance_user(
-    user: InstanceUser,
-) -> crate::Result<SharedInstanceUser> {
-    Ok(SharedInstanceUser {
-        id: user.id,
-        joined_at: user.joined_at.as_deref().map(date).transpose()?,
-        join_type: match user.join_type {
-            JoinType::Owner => SharedInstanceJoinType::Owner,
-            JoinType::Invite => SharedInstanceJoinType::Invite,
-            JoinType::Link => SharedInstanceJoinType::Link,
-        },
-        last_played: user.last_played.as_deref().map(date).transpose()?,
+        (None, None) => Some(ShareIcon::None {}),
     })
 }
 
-pub(super) async fn get_latest_remote_version(
-    shared_instance_id: &str,
-    state: &Engine,
-) -> crate::Result<InstanceVersion> {
-    match get_latest_remote_version_optional_unavailable(
-        shared_instance_id,
-        state,
-    )
-    .await?
-    {
-        SharedInstanceRemoteResponse::Available(version) => Ok(version),
-        SharedInstanceRemoteResponse::Unavailable(reason) => {
-            Err(shared_instance_unavailable_error(reason))
-        }
+/// Records what the backend now has of the share's name and icon. An image's URL is the
+/// backend's to say, so it stays empty until the next read.
+pub(super) fn set_details(
+    share: &mut Share,
+    name: Option<&str>,
+    icon: Option<&ShareIcon>,
+) {
+    if let Some(name) = name {
+        name.clone_into(&mut share.name);
+    }
+    if let Some(icon) = icon {
+        (share.icon, share.icon_config) = match icon {
+            ShareIcon::Image { .. } => (Some(String::new()), None),
+            ShareIcon::Generated { config } => (None, Some(config.clone())),
+            ShareIcon::None {} => (None, None),
+        };
     }
 }
 
-pub(super) async fn get_latest_remote_version_optional_unavailable(
+/// Renames the share and changes its icon, as far as each is given.
+pub(super) async fn update_remote_instance(
     shared_instance_id: &str,
+    name: Option<String>,
+    icon: Option<ShareIcon>,
     state: &Engine,
-) -> crate::Result<SharedInstanceRemoteResponse<InstanceVersion>> {
-    let shares = share_backend(&state.sessions)?;
-    let (backend, id) = (&shares.backend, shared_instance_id.to_owned());
-    let result = match shares.caller {
-        Caller::Account => {
-            send(state, backend, GetLatestVersion { id }).await?
+) -> crate::Result<()> {
+    if name.is_none() && icon.is_none() {
+        return Ok(());
+    }
+    let shares = backend_with(
+        &state.sessions,
+        matches!(icon, Some(ShareIcon::Image { .. })),
+    )?;
+    {
+        let _permit = state.api_semaphore.0.acquire().await?;
+        shares
+            .update(shared_instance_id, name.clone(), icon.clone())
+            .await
+            .map_err(backend_error)?;
+    }
+    keep(shared_instance_id, state, |read| {
+        if let Some(share) = &mut read.share {
+            set_details(share, name.as_deref(), icon.as_ref());
         }
-        Caller::Core => {
-            send(state, backend, GetLatestShareVersion { id }).await?
-        }
-    };
-    call_share(state, result).await
+    })
+    .await;
+    Ok(())
 }
 
-pub(super) async fn add_remote_users(
+/// Changes the share the engine holds as a call that just succeeded did.
+pub(super) async fn keep(
+    shared_instance_id: &str,
+    state: &Engine,
+    change: impl FnOnce(&mut ReadShare),
+) {
+    state
+        .shares
+        .keep(&account(state), shared_instance_id, change)
+        .await;
+}
+
+async fn keep_users(
+    shared_instance_id: &str,
+    users: InstanceUsers,
+    state: &Engine,
+) {
+    keep(shared_instance_id, state, |read| {
+        if let Some(share) = &mut read.share {
+            share.users = Some(users);
+        }
+    })
+    .await;
+}
+
+/// Takes `read` as the share, which the engine made or joined just now.
+pub(super) async fn hold(
+    shared_instance_id: &str,
+    read: ReadShare,
+    state: &Engine,
+) {
+    state
+        .shares
+        .put(&account(state), shared_instance_id, read)
+        .await;
+}
+
+pub(super) async fn invite_remote_users(
     shared_instance_id: &str,
     user_ids: Vec<String>,
     state: &Engine,
-) -> crate::Result<()> {
+) -> crate::Result<InstanceUsers> {
     let id = shared_instance_id.to_owned();
     let invited = call(state, InviteInstanceUsers { id, user_ids }).await?;
+    keep_users(shared_instance_id, invited.users.clone(), state).await;
     if !invited.failed.is_empty() {
         bail!(ErrorKind::InputError(format!(
             "{} of the invited accounts do not allow sharing invitations in their privacy settings",
             invited.failed.len()
         )));
     }
-    Ok(())
+    Ok(invited.users)
 }
 
+/// Removes `user_ids`, and answers who is left.
 pub(super) async fn remove_remote_users(
     shared_instance_id: &str,
     user_ids: Vec<String>,
     state: &Engine,
-) -> crate::Result<()> {
+) -> crate::Result<InstanceUsers> {
     let id = shared_instance_id.to_owned();
-    call(state, RemoveInstanceUsers { id, user_ids }).await
+    let left = call(state, RemoveInstanceUsers { id, user_ids })
+        .await?
+        .context("the backend did not say who is left in the share")?;
+    keep_users(shared_instance_id, left.clone(), state).await;
+    Ok(left)
 }
 
 /// Takes `user_id`, the caller, off the share. A share that is gone, or that they were removed
@@ -387,7 +491,9 @@ pub(super) async fn leave_remote_share(
         id: shared_instance_id.to_owned(),
         user_ids: vec![user_id],
     };
-    match send(state, &shares.backend, leave).await? {
+    let left = send(state, &shares.backend, leave).await?;
+    state.shares.forget(shared_instance_id);
+    match left {
         Err(error)
             if Unavailable::of(&error).is_none()
                 && !matches!(
@@ -402,50 +508,74 @@ pub(super) async fn leave_remote_share(
     }
 }
 
-/// Accepts the caller's pending invite. False when there is none.
+/// Joins a share with `accept`, which answers the share and its latest version, so installing it
+/// reads nothing more. Joining a share one already has is done.
+async fn join<R>(
+    shared_instance_id: &str,
+    accept: R,
+    state: &Engine,
+) -> crate::Result<()>
+where
+    R: Rpc<Kind = Unary, Success = Share> + Member<BackendRpcs>,
+{
+    let shares = share_backend(&state.sessions)?;
+    let answer = {
+        let _permit = state.api_semaphore.0.acquire().await?;
+        shares.backend.exchange(accept, None).await
+    };
+    let read = answer
+        .and_then(|(share, manifest)| {
+            ReadShare::of(share, manifest.as_ref(), None)
+        })
+        .map_err(backend_error)?;
+    if read.share.as_ref().is_some_and(|share| share.quarantine) {
+        return Err(shared_instance_unavailable_error(
+            SharedInstanceUnavailableReason::Quarantined,
+        ));
+    }
+    hold(shared_instance_id, read, state).await;
+    Ok(())
+}
+
+/// Accepts the caller's pending invite.
 pub(super) async fn accept_pending_remote_invite(
     shared_instance_id: &str,
     state: &Engine,
-) -> crate::Result<bool> {
-    let shares = share_backend(&state.sessions)?;
+) -> crate::Result<()> {
     let id = shared_instance_id.to_owned();
-    match send(state, &shares.backend, AcceptPendingInvite { id }).await? {
-        Ok(()) => Ok(true),
-        Err(error) if Unavailable::of(&error) == Some(Unavailable::Deleted) => {
-            Ok(false)
-        }
-        Err(error) => Err(backend_error(error)),
-    }
+    join(shared_instance_id, AcceptPendingInvite { id }, state).await
 }
 
-/// Joins the share through an invite link. Joining a share one already has is done.
+/// Joins the share through an invite link.
 pub(super) async fn accept_shared_instance_invite(
     shared_instance_id: &str,
     invite: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    call(
-        state,
-        AcceptInvite {
-            id: shared_instance_id.to_owned(),
-            invite_id: invite.to_owned(),
-        },
-    )
-    .await
+    let accept = AcceptInvite {
+        id: shared_instance_id.to_owned(),
+        invite_id: invite.to_owned(),
+    };
+    join(shared_instance_id, accept, state).await
 }
 
+/// Makes an invite link, in place of `replaces` when given, and answers its id.
 pub(super) async fn create_remote_invite(
     shared_instance_id: &str,
     max_age_seconds: i32,
     max_uses: i32,
+    replaces: Option<String>,
     state: &Engine,
 ) -> crate::Result<String> {
     let invite = CreateInvite {
         id: shared_instance_id.to_owned(),
         max_age: Some(max_age_seconds.max(0) as u32),
         max_uses: Some(max_uses.max(0) as u32),
+        replaces,
     };
-    Ok(call(state, invite).await?.id)
+    let created = call(state, invite).await?;
+    keep_users(shared_instance_id, created.users, state).await;
+    Ok(created.id)
 }
 
 pub(super) async fn delete_remote_invite(
@@ -453,43 +583,38 @@ pub(super) async fn delete_remote_invite(
     invite: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    call(
-        state,
-        DeleteInvite {
-            id: shared_instance_id.to_owned(),
-            invite_id: invite.to_owned(),
-        },
-    )
-    .await
+    let delete = DeleteInvite {
+        id: shared_instance_id.to_owned(),
+        invite_id: invite.to_owned(),
+    };
+    let users = call(state, delete).await?;
+    keep_users(shared_instance_id, users, state).await;
+    Ok(())
 }
 
-pub(super) async fn get_remote_invites(
-    shared_instance_id: &str,
-    state: &Engine,
-) -> crate::Result<Vec<SharedInstanceInvite>> {
-    let id = shared_instance_id.to_owned();
-    call(state, ListInvites { id })
-        .await?
-        .into_iter()
-        .map(|link| {
-            Ok(SharedInstanceInvite {
-                expiration: date(&link.expiration)?,
-                id: link.id,
-                max_uses: link.max_uses as i32,
-                uses: link.uses as i32,
-            })
-        })
-        .collect()
+/// An invite, with what its share's latest version holds.
+pub(super) struct PreviewedInvite {
+    pub(super) invite: Invite,
+    pub(super) preview: Option<VersionPreview>,
 }
 
 /// An invite's preview, which anyone may read, signed in or not.
 pub(super) async fn get_shared_instance_invite_info(
     invite_id: &str,
     state: &Engine,
-) -> crate::Result<Invite> {
-    invite_preview(invite_id, state)
+) -> crate::Result<PreviewedInvite> {
+    let (invite, preview) = invite_preview(invite_id, state)
         .await?
-        .map_err(backend_error)
+        .map_err(backend_error)?;
+    let preview = preview
+        .map(|preview| {
+            let preview = serde_json::from_slice(&preview)?;
+            rsfx::schema::decode::<VersionPreview>(preview)
+                .map_err(|error| anyhow::anyhow!("{error}"))
+        })
+        .transpose()
+        .context("the shared version is broken")?;
+    Ok(PreviewedInvite { invite, preview })
 }
 
 /// An invite's preview, or `None` when no usable invite has this ID.
@@ -498,7 +623,7 @@ pub(super) async fn find_shared_instance_invite_info(
     state: &Engine,
 ) -> crate::Result<Option<Invite>> {
     match invite_preview(invite_id, state).await? {
-        Ok(invite) => Ok(Some(invite)),
+        Ok((invite, _)) => Ok(Some(invite)),
         Err(error) if Unavailable::of(&error) == Some(Unavailable::Deleted) => {
             Ok(None)
         }
@@ -509,7 +634,7 @@ pub(super) async fn find_shared_instance_invite_info(
 async fn invite_preview(
     invite_id: &str,
     state: &Engine,
-) -> crate::Result<Result<Invite, BackendCallError>> {
+) -> crate::Result<Result<(Invite, Option<Bytes>), BackendCallError>> {
     let base_url = state
         .sessions
         .accounts
@@ -522,9 +647,9 @@ async fn invite_preview(
             .timeout(TIMEOUT);
     let preview = GetInvite {
         id: invite_id.to_owned(),
-        version: Some(true),
     };
-    send(state, &backend, preview).await
+    let _permit = state.api_semaphore.0.acquire().await?;
+    Ok(backend.exchange(preview, None).await)
 }
 
 pub(super) async fn decline_pending_remote_invite(

@@ -105,6 +105,8 @@ export async function startBackend(name, bindings = {}, outboundService) {
 		 * with its contract error (`{ _tag, message }`) or defect.
 		 */
 		call: client.caller(meteredFetch),
+		/** As `call`, with bytes beside it: takes `attachment` and answers `{ value, attachment }`. */
+		exchange: client.exchanger(meteredFetch),
 		session,
 		/** Makes an account called `user`, by id and by name, and opens its session. */
 		async account(user, role = 'developer') {
@@ -119,6 +121,8 @@ export async function startBackend(name, bindings = {}, outboundService) {
 			])
 			await session(user)
 		},
+		/** How many rows D1 has read so far, for the Worker and its objects. */
+		rowsRead: async () => (await runtime.dispatchFetch('http://localhost/rows-read')).json(),
 		fetch: meteredFetch,
 		dispose: () => runtime.dispose(),
 	}

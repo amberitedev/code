@@ -107,7 +107,7 @@ NodeTest.test('a signed-out Core waits on a socket that approval closes', async 
 })
 
 NodeTest.test(
-	'the backend introduces the owner to a Core over its link, and writes nothing',
+	'the backend introduces the owner to a Core over its link, and writes only that it linked',
 	async () => {
 		await withCore('core-link', async ({ backend, call, writes }) => {
 			const before = await writes()
@@ -116,26 +116,29 @@ NodeTest.test(
 				candidates: ['203.0.113.9:40000', '[2001:db8::1]:40000'],
 			}
 			const introduce = (token, body = dialer) =>
-				call('Introduce', { id: 'core', dialer: body }, token)
+				call('ReachCore', { id: 'core', dialer: body }, token)
 
-			// No link: the Core is off, or cannot reach the backend.
-			await NodeAssert.rejects(introduce('mra_owner'), { _tag: 'Unavailable' })
+			// No link: the Core is off, or cannot reach the backend. The App may still reach it itself.
+			const offline = await introduce('mra_owner')
+			NodeAssert.deepEqual([offline.core.id, offline.candidates], ['core', null])
 
 			const link = await backend.fetch('http://localhost/core/link', {
 				headers: { upgrade: 'websocket', authorization: 'Bearer amc_test' },
 			})
 			NodeAssert.equal(link.status, 101)
 			link.webSocket.accept()
+			NodeAssert.equal(await writes(), before + 1, 'seen now, so the App tries it again')
 			const introduced = []
 			link.webSocket.addEventListener('message', (event) => {
 				const introduction = JSON.parse(event.data)
+				NodeAssert.equal(introduction._tag, 'Introduction')
 				introduced.push(introduction.dialer)
 				link.webSocket.send(
 					JSON.stringify({ request: introduction.request, candidates: ['198.51.100.7:16662'] }),
 				)
 			})
 
-			NodeAssert.deepEqual(await introduce('mra_owner'), { candidates: ['198.51.100.7:16662'] })
+			NodeAssert.deepEqual((await introduce('mra_owner')).candidates, ['198.51.100.7:16662'])
 			NodeAssert.deepEqual(introduced, [dialer])
 
 			// Nobody but the owner is introduced, and the Core is not told about them.
@@ -145,7 +148,7 @@ NodeTest.test(
 				introduce('mra_owner', { ...dialer, candidates: ['core.example:1'] }),
 			)
 			NodeAssert.deepEqual(introduced, [dialer])
-			NodeAssert.equal(await writes(), before)
+			NodeAssert.equal(await writes(), before + 1)
 
 			// A key no Core has cannot hold a link.
 			const stranger = await backend.fetch('http://localhost/core/link', {
@@ -228,7 +231,8 @@ NodeTest.test('tickets carry the user and the Core, for the owner only', async (
 	await withCore('core-tickets', async ({ call, writes }) => {
 		const before = await writes()
 
-		const { ticket } = await call('IssueTicket', { id: 'core' }, 'mra_owner')
+		const reach = (id, user) => call('ReachCore', { id, dialer: null }, user)
+		const { ticket } = await reach('core', 'mra_owner')
 		const { header, claims, valid } = decode(ticket)
 		NodeAssert.ok(valid, 'the signature verifies with the public key')
 		NodeAssert.deepEqual(header, { alg: 'EdDSA', typ: 'JWT', kid })
@@ -261,21 +265,17 @@ NodeTest.test('tickets carry the user and the Core, for the owner only', async (
 			'Core verifies session-ticket.json: sign a new one with WRITE_TICKET=1',
 		)
 
-		const again = await call('IssueTicket', { id: 'core' }, 'mra_owner')
+		const again = await reach('core', 'mra_owner')
 		NodeAssert.notEqual(decode(again.ticket).claims.jti, claims.jti)
 
-		await NodeAssert.rejects(call('IssueTicket', { id: 'core' }, 'mra_friend'), {
-			_tag: 'NotFound',
-		})
-		await NodeAssert.rejects(call('IssueTicket', { id: 'nope' }, 'mra_owner'), { _tag: 'NotFound' })
-		await NodeAssert.rejects(call('IssueTicket', { id: 'core' }, 'amc_test'), {
-			_tag: 'InvalidCredentials',
-		})
+		await NodeAssert.rejects(reach('core', 'mra_friend'), { _tag: 'NotFound' })
+		await NodeAssert.rejects(reach('nope', 'mra_owner'), { _tag: 'NotFound' })
+		await NodeAssert.rejects(reach('core', 'amc_test'), { _tag: 'InvalidCredentials' })
 		NodeAssert.equal(await writes(), before)
 	})
 })
 
-NodeTest.test('state reports write only what changed', async () => {
+NodeTest.test('a state report is one write', async () => {
 	await withCore('core-state', async ({ backend, call, writes }) => {
 		const state = {
 			version: '0.1.0',
@@ -292,13 +292,10 @@ NodeTest.test('state reports write only what changed', async () => {
 		const first = await writes()
 		NodeAssert.ok(first > before)
 
-		await call('ReportState', state)
-		NodeAssert.equal(await writes(), first, 'the same report again writes nothing')
-
 		const moved = { ...state, publicAddress: 'https://203.0.113.5:16662' }
 		await call('ReportState', moved)
 		NodeAssert.equal((await core()).public_address, 'https://203.0.113.5:16662')
-		NodeAssert.equal(await writes(), first + 1, 'one changed field is one write')
+		NodeAssert.equal(await writes(), first + 1, 'its row, and nothing else')
 
 		const plain = { ...state, address: 'http://192.168.1.2:16662' }
 		await NodeAssert.rejects(call('ReportState', plain), { _tag: 'InvalidInput' })

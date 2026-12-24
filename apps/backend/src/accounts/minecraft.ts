@@ -5,7 +5,6 @@ import {
 	CurrentAccount,
 	CurrentCore,
 	LimitReached,
-	type LinkedMinecraftAccount,
 	MAX_MINECRAFT_ACCOUNTS,
 	NotFound,
 } from '@amberite/contracts/backend'
@@ -18,6 +17,7 @@ import { all, Bindings, first } from '../common/services'
 import { nowIso } from '../common/time'
 import { accountsChanged } from '../cores/link'
 import type { Handlers } from '../served'
+import { accountChanged } from '../social/socket'
 import { checkProof, type ProvenAccount } from './proof'
 
 /** A new account whose main Minecraft account is `proven`, as statements for the caller's batch. */
@@ -38,6 +38,9 @@ export const revalidateSessions = (userId: string) =>
 	Effect.flatMap(Bindings, (env) =>
 		Effect.promise(() => env.FRIENDS.getByName(userId).revalidateSessions()),
 	)
+
+/** Tells the account's Apps which Minecraft accounts it has now, and its name from the main one. */
+const minecraftChanged = (userId: string) => accountChanged(userId, ['user', 'minecraftAccounts'])
 
 /** Copies the main account's name to `username`. Runs after anything that writes a name. */
 const copyUsername = (userId: string) =>
@@ -85,17 +88,6 @@ export const minecraftHandlers = {
 			Effect.catchTags({ SqlError: Effect.die }),
 		)
 	}),
-	ListMinecraftAccounts: Effect.fn('accounts.ListMinecraftAccounts')(function* () {
-		const user = yield* CurrentAccount
-		const accounts = yield* all<{
-			id: string
-			name: string
-		}>`SELECT id,name FROM minecraft_accounts WHERE user_id = ${user.id} ORDER BY id != ${user.main_minecraft}, name`
-		return accounts.map((account): LinkedMinecraftAccount => ({
-			...account,
-			main: account.id === user.main_minecraft,
-		}))
-	}),
 	LinkMinecraftAccounts: Effect.fn('accounts.LinkMinecraftAccounts')(function* ({ proofs }) {
 		const user = yield* CurrentAccount
 		const proven = yield* Effect.forEach(proofs, checkProof)
@@ -118,6 +110,7 @@ export const minecraftHandlers = {
 			]),
 		)
 		yield* accountsChanged(user.id)
+		yield* minecraftChanged(user.id)
 		return { taken: proven.filter((_, index) => !answers[index]?.length).map(({ id }) => id) }
 	}),
 	UnlinkMinecraftAccount: Effect.fn('accounts.UnlinkMinecraftAccount')(function* ({ id }) {
@@ -133,7 +126,7 @@ export const minecraftHandlers = {
 		if (unlinked.length) {
 			yield* accountsChanged(user.id)
 			yield* revalidateSessions(user.id)
-			return
+			return yield* minecraftChanged(user.id)
 		}
 		const isMain =
 			yield* first`SELECT 1 FROM users WHERE id = ${user.id} AND main_minecraft = ${id}`
@@ -144,6 +137,7 @@ export const minecraftHandlers = {
 		const changed =
 			yield* first`UPDATE users SET main_minecraft = a.id, username = a.name FROM minecraft_accounts a WHERE users.id = ${user.id} AND a.id = ${id} AND a.user_id = users.id RETURNING 1`
 		if (!changed) return yield* NotFound.of('minecraftAccount')
+		yield* minecraftChanged(user.id)
 	}),
 	ListPlayerAccounts: Effect.fn('accounts.ListPlayerAccounts')(function* () {
 		const core = yield* CurrentCore

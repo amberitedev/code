@@ -16,14 +16,15 @@ import { Rpc, RpcMessage, type RpcMiddleware, RpcSerialization } from 'effect/rp
 import { accountHandlers } from './accounts'
 import { MojangKeys } from './accounts/proof'
 import { authLayer } from './common/auth'
-import { around } from './common/r2'
+import { type Attachment, Attachments, type CallAttachments } from './common/attachments'
+import { followedBy } from './common/r2'
 import { ReportedPath, sentryReporter } from './common/sentry'
 import { first, isolateServices } from './common/services'
 import type { Env } from './common/types'
 import { coreHandlers } from './cores'
 import { TicketKey } from './cores/tickets'
 import { devHandlers } from './dev'
-import { Served, StoredManifest } from './served'
+import { Served } from './served'
 import { sharingHandlers } from './sharing'
 import { socialHandlers } from './social'
 
@@ -85,8 +86,8 @@ const encodeDefect = Schema.encodeSync(codecFor(Schema.Defect()))
 /** What a call that died answers: nothing of what went wrong, which is reported instead. */
 const internalError = Exit.die(new Error('An internal error occurred'))
 
-/** An answer's text, and the stored manifest that goes where the text says `StoredManifest.PLACE`. */
-type Answer = { text: string; manifest?: StoredManifest }
+/** An answer's text, and what goes beside it. */
+type Answer = { text: string; attachment?: Attachment | undefined }
 
 /**
  * Refuses a request before its handler. With the call's `id` only that call fails; a client
@@ -119,8 +120,13 @@ type Guard = (
 	options: Parameters<RpcMiddleware.RpcMiddleware<never, never, never>>[1],
 ) => Effect.Effect<unknown, Refusal>
 
-/** Answers the call in `text`, which came with the HTTP headers `http`. */
-export async function answer(context: Isolate, text: string, http: Iterable<[string, string]>) {
+/** Answers the call in `text`, which came with the HTTP headers `http` and maybe an attachment. */
+export async function answer(
+	context: Isolate,
+	text: string,
+	http: Iterable<[string, string]>,
+	received?: Uint8Array,
+) {
 	const body = parse(text)
 	// Cloudflare's limits (D1 queries, subrequests, CPU) are per request, so calls batched into one
 	// would share one call's budget and could pass it together.
@@ -130,9 +136,10 @@ export async function answer(context: Isolate, text: string, http: Iterable<[str
 	const call = calls.get(message.tag)
 	if (!call) return refused(`Unknown request tag: ${message.tag}`, message.id)
 	const { rpc, decode, encode } = call
-	const reply = (exit: unknown, manifest?: StoredManifest): Answer => ({
+	const attachments: CallAttachments = received ? { received } : {}
+	const reply = (exit: unknown): Answer => ({
 		text: JSON.stringify([{ _tag: 'Exit', exit, requestId: message.id }]),
-		...(manifest && { manifest }),
+		attachment: attachments.sent,
 	})
 
 	const payload = decode(message.payload)
@@ -159,18 +166,15 @@ export async function answer(context: Isolate, text: string, http: Iterable<[str
 			const exit: Exit.Exit<unknown, Refusal> = yield* Effect.exit(run)
 			if (Exit.isFailure(exit) && Cause.hasDies(exit.cause))
 				return yield* Effect.failCause(exit.cause)
-			const encoded = yield* Effect.orDie(encode(exit))
-			const value = Exit.isSuccess(exit) ? exit.value : undefined
-			const manifest =
-				typeof value === 'object' && value !== null && 'manifest' in value ? value.manifest : null
-			return reply(encoded, manifest instanceof StoredManifest ? manifest : undefined)
+			return reply(yield* Effect.orDie(encode(exit)))
 		}).pipe(
+			Effect.provideService(Attachments, attachments),
 			Effect.catchCause((cause) =>
 				// Reported with the call's name, never its payload or headers.
 				ErrorReporter.report(cause).pipe(
 					Effect.provideService(ReportedPath, `${Paths.rpc}/${rpc._tag}`),
 					Effect.andThen(Effect.orDie(encode(internalError))),
-					Effect.map((encoded) => reply(encoded)),
+					Effect.map(reply),
 				),
 			),
 		),
@@ -183,17 +187,27 @@ const MAX_BODY = 6 * 1024 * 1024
 /** The request's body, or undefined for one over `MAX_BODY`. */
 async function readBody(request: Request) {
 	const length = request.headers.get('content-length')
-	if (length !== null) return Number(length) > MAX_BODY ? undefined : request.text()
-	const decoder = new TextDecoder()
-	let text = ''
+	if (length !== null)
+		return Number(length) > MAX_BODY ? undefined : new Uint8Array(await request.arrayBuffer())
+	const chunks: Uint8Array[] = []
 	let size = 0
 	for await (const chunk of request.body ?? []) {
 		size += chunk.byteLength
 		if (size > MAX_BODY) return undefined
-		text += decoder.decode(chunk, { stream: true })
+		chunks.push(chunk)
 	}
-	return text + decoder.decode()
+	const body = new Uint8Array(size)
+	let at = 0
+	for (const chunk of chunks) {
+		body.set(chunk, at)
+		at += chunk.byteLength
+	}
+	return body
 }
+
+const NEWLINE = 10
+const ATTACHED = 'application/octet-stream'
+const decoder = new TextDecoder()
 
 /** `POST` to `Paths.rpc`. `context` holds what this request set (`Origin`, `CallerIp`, `WaitUntil`). */
 export async function answerRpc(
@@ -203,18 +217,21 @@ export async function answerRpc(
 ): Promise<Response> {
 	const body = await readBody(request)
 	if (body === undefined) return new Response(null, { status: 413 })
-	const { text, manifest } = await answer(context, body, request.headers)
+	// JSON has no raw newline inside it, so the first one ends it.
+	const end = request.headers.get('content-type') === ATTACHED ? body.indexOf(NEWLINE) : -1
+	const { text, attachment } =
+		end === -1
+			? await answer(context, decoder.decode(body), request.headers)
+			: await answer(
+					context,
+					decoder.decode(body.subarray(0, end)),
+					request.headers,
+					body.subarray(end + 1),
+				)
 	const headers = { 'content-type': 'application/json', 'cache-control': 'no-store' }
-	if (!manifest) return new Response(text, { headers })
-	// The first one: a version's manifest comes before anything in it a user named.
-	const place = JSON.stringify(StoredManifest.PLACE)
-	const at = text.indexOf(place)
-	const { readable, sent } = around(
-		text.slice(0, at),
-		manifest.object,
-		text.slice(at + place.length),
-	)
+	if (!attachment) return new Response(text, { headers })
+	const { readable, sent } = followedBy(text, attachment)
 	// It fails only when the caller hangs up, which the response already shows.
 	waitUntil(sent.catch(() => {}))
-	return new Response(readable, { headers })
+	return new Response(readable, { headers: { ...headers, 'content-type': ATTACHED } })
 }
