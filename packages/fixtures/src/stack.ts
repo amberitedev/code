@@ -11,7 +11,11 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Stream from 'effect/Stream'
 
-import { writeLocalWranglerConfig } from '../../../scripts/wrangler-config.ts'
+import {
+	SCHEMA_STAMP,
+	schemaStamp,
+	writeLocalWranglerConfig,
+} from '../../../scripts/wrangler-config.ts'
 import { backendSession, rpc } from './backend.ts'
 import { answers } from './call.ts'
 import { onCore } from './engine.ts'
@@ -71,13 +75,13 @@ export async function stack<const A extends string = never, const U extends stri
 	await step('stop the stack and clear its data', async () => {
 		await runner.halt()
 		clearData(runner.data)
-		NodeFS.cpSync(
-			emptyBackend(runner.worktree, runner.primary),
-			NodePath.join(runner.data, 'backend', 'v3'),
-			{ recursive: true },
+		const storage = NodePath.join(runner.data, 'backend', 'v3')
+		NodeFS.cpSync(emptyBackend(runner.worktree, runner.primary), storage, { recursive: true })
+		// The next start then knows it has every migration.
+		NodeFS.writeFileSync(
+			NodePath.join(storage, SCHEMA_STAMP),
+			schemaStamp(NodePath.join(runner.worktree, 'apps', 'backend')),
 		)
-		apps.forEach((_, index) => fillGameFiles(runner.primary, 'app', appDir(index + 1)))
-		cores.forEach((_, index) => fillGameFiles(runner.primary, 'core', coreDir(index + 1)))
 	})
 
 	const id = NodeCrypto.randomUUID()
@@ -85,8 +89,12 @@ export async function stack<const A extends string = never, const U extends stri
 		NodePath.join(runner.data, 'stack.json'),
 		`${JSON.stringify({ apps: apps.map((name) => ({ name })), cores: cores.length, id }, null, '\t')}\n`,
 	)
-	await step('start the backend', async () => {
+	await step('start the backend and link the game files', async () => {
 		await runner.startStack()
+		// Beside the start, since a new checkout has thousands of them. The programs read them only
+		// once asked to install something.
+		apps.forEach((_, index) => fillGameFiles(runner.primary, 'app', appDir(index + 1)))
+		cores.forEach((_, index) => fillGameFiles(runner.primary, 'core', coreDir(index + 1)))
 		// The status this checkout reads arrives beside the answer, so wait to see the new stack.
 		await until('the dev runner starts the stack', () => runtime().stackId === id, {
 			timeoutMs: 60_000,
@@ -172,17 +180,12 @@ function clearData(data: string): void {
  */
 function emptyBackend(worktree: string, primary: string): string {
 	const backend = NodePath.join(worktree, 'apps', 'backend')
-	const migrations = NodePath.join(backend, 'migrations')
-	const schema = NodeCrypto.createHash('sha256')
-	for (const file of NodeFS.readdirSync(migrations).sort()) {
-		schema.update(file).update(NodeFS.readFileSync(NodePath.join(migrations, file)))
-	}
 	const made = NodePath.join(
 		primary,
 		'target',
 		'dev-shared',
 		'fixtures',
-		`backend-${schema.digest('hex').slice(0, 16)}`,
+		`backend-${schemaStamp(backend).slice(0, 16)}`,
 	)
 	if (!NodeFS.existsSync(made)) {
 		// Built beside its place and moved in, so a checkout applying at the same time never copies half.

@@ -75,7 +75,7 @@ impl ContentStore {
         files: &[InstanceFile],
         bindings: &[InstanceFileStorage],
         missing_file_ids: &std::collections::HashSet<String>,
-        copied_file_ids: &std::collections::HashSet<String>,
+        copied_files: &HashMap<String, String>,
     ) -> crate::Result<()> {
         let files: HashMap<_, _> =
             files.iter().map(|file| (file.id.as_str(), file)).collect();
@@ -95,7 +95,7 @@ impl ContentStore {
                 ));
                 continue;
             }
-            if copied_file_ids.contains(&binding.file_id) {
+            if copied_files.contains_key(&binding.file_id) {
                 restored.push((
                     &binding.file_id,
                     &binding.blob_sha512,

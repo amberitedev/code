@@ -35,7 +35,7 @@ env:
 
 jobs:
   changes:
-    name: Detect changes
+    name: Changes
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.rust == 'true' }}
@@ -77,7 +77,7 @@ jobs:
   checks:
     name: Lint, typecheck, and test
     # The runner's cache keeps installs and typecheck results between runs. The repository variable
-    # CHECKS_RUNNER moves this job and "Modrinth spec" to another runner, such as
+    # CHECKS_RUNNER moves this job and "Modrinth compatibility" to another runner, such as
     # blacksmith-2vcpu-ubuntu-2604, with no change here.
     runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
     env:
@@ -180,7 +180,7 @@ jobs:
   # Modrinth's main. It fails when Modrinth changes, not when we do, so it is its own job. To run it
   # only on a schedule: `if: github.event_name == 'schedule'`.
   live:
-    name: Modrinth spec
+    name: Modrinth compatibility
     runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
     env:
       # As in "Lint, typecheck, and test".

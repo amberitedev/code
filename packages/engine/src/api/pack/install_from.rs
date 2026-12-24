@@ -303,6 +303,8 @@ pub async fn get_instance_from_pack(
     }
 }
 
+/// Downloads a pack of Modrinth's. With `installs`, the instance takes its version at once; a
+/// caller that only reads the pack must leave the instance as it is.
 #[tracing::instrument(skip(state, reporter))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate_pack_from_version_id_with_reporter(
@@ -314,6 +316,7 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
     instance_id: String,
     reason: DownloadReason,
     reporter: InstallProgressReporter,
+    installs: bool,
 ) -> crate::Result<Option<CreatePack>> {
     let Some(version) = state.modrinth.fresh().version(&version_id).await?
     else {
@@ -322,12 +325,14 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
 
     // Update instance with correct loader and game version from the API version metadata,
     // so the UI shows accurate info while the pack file is still downloading.
-    if let Some(game_version) = version.game_versions.first() {
-        let loader = version
-            .loaders
-            .first()
-            .map(|l| ModLoader::from_string(l))
-            .unwrap_or(ModLoader::Vanilla);
+    let loader = version
+        .loaders
+        .first()
+        .map(|l| ModLoader::from_string(l))
+        .unwrap_or(ModLoader::Vanilla);
+    if let Some(game_version) =
+        version.game_versions.first().filter(|_| installs)
+    {
         let game_version = game_version.clone();
         crate::api::instance::edit(
             state,
@@ -356,16 +361,14 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
             "specified version has no files".to_string(),
         ))?;
 
-    let metadata = crate::api::instance::get(state, &instance_id)
-        .await?
-        .ok_or(ErrorKind::InputError(format!(
-            "unknown instance {instance_id}"
-        )))?;
-
     let download_meta = DownloadMeta {
         reason,
-        game_version: metadata.applied_content_set.game_version.clone(),
-        loader: metadata.applied_content_set.loader.as_str().to_string(),
+        game_version: version
+            .game_versions
+            .first()
+            .cloned()
+            .unwrap_or_default(),
+        loader: loader.as_str().to_string(),
         dependent_on: Some(version_id.clone()),
     };
 

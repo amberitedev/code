@@ -6,13 +6,13 @@ import { git } from './util.ts'
 
 /** The checkout's submodules, by path from it. */
 export function submodules(worktree: string): ReadonlyArray<string> {
-	const listed = NodeChildProcess.spawnSync(
-		'git',
-		['config', '--file', '.gitmodules', '--get-regexp', String.raw`\.path$`],
-		{ cwd: worktree, encoding: 'utf8', windowsHide: true },
+	const file = NodePath.join(worktree, '.gitmodules')
+	if (!NodeFS.existsSync(file)) return []
+	// Read here rather than by `git config`: a start asks several times, and on a busy computer
+	// each process takes up to a few seconds.
+	return [...NodeFS.readFileSync(file, 'utf8').matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map(
+		([, path]) => path!,
 	)
-	if (listed.status !== 0) return []
-	return listed.stdout.split(/\r?\n/).flatMap((line) => line.split(' ')[1] ?? [])
 }
 
 /**

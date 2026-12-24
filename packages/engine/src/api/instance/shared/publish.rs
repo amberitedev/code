@@ -46,7 +46,8 @@ pub async fn unpublish_remote_shared_instance(
     state: &Engine,
     shared_instance_id: &str,
 ) -> crate::Result<()> {
-    delete_remote_instance(shared_instance_id, state).await
+    delete_remote_instance(shared_instance_id, state).await?;
+    super::history::forget_share_history(shared_instance_id, state).await
 }
 
 #[tracing::instrument(skip(state))]

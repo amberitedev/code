@@ -14,7 +14,8 @@ use super::super::engine_rpcs::{
     GetSharedInstancePublishPreview, GetSharedInstancePublishSupportDetails,
     GetSharedInstanceRelinkPreview, LeaveRemoteSharedInstance,
     RelinkSharedInstance, RemoveSharedInstanceUsers,
-    RevokeSharedInstanceInvite, UnlinkSharedInstance, UnpublishSharedInstance,
+    RevokeSharedInstanceInvite, UnlinkSharedInstance,
+    UnpublishRemoteSharedInstance, UnpublishSharedInstance,
     WatchSharedInstanceInvites, WatchSharedInstanceUsers,
 };
 use super::{Ended, client, config, failed, failure, serve};
@@ -31,8 +32,9 @@ rsfx::import!({
     NotFoundResource
 } from "@amberite/contracts/backend");
 use backend_rpcs::{
-    CreateVersion, GetInvite, GetLatestVersion, GetSharedInstance, GetVersion,
-    ListInstanceUsers, RemoveInstanceUsers, UpdateSharedInstance,
+    CreateVersion, DeleteSharedInstance, GetInvite, GetLatestVersion,
+    GetSharedInstance, GetVersion, InviteInstanceUsers, ListInstanceUsers,
+    RemoveIcon, RemoveInstanceUsers, UpdateSharedInstance,
 };
 rsfx::rpc::rpc_group!(struct Share { ListInstanceUsers, GetSharedInstance, GetInvite });
 
@@ -564,28 +566,123 @@ async fn shared(
 
 rsfx::rpc::rpc_group!(struct Publish { GetLatestVersion, UpdateSharedInstance, CreateVersion, GetVersion });
 
+fn share_content(game_version: &str) -> serde_json::Value {
+    serde_json::json!({
+        "modrinthIds": [],
+        "modpackId": null,
+        "removedFiles": [],
+        "gameVersion": game_version,
+        "loader": "fabric",
+        "loaderVersion": "",
+    })
+}
+
+fn share_version(
+    number: i32,
+    game_version: &str,
+    ready: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "manifest": {
+            "content": share_content(game_version),
+            "versionHash": "0".repeat(64),
+            "externalFiles": [],
+        },
+        "version": number,
+        "ready": ready,
+    })
+}
+
+rsfx::rpc::rpc_group!(struct Invite { RemoveIcon, GetLatestVersion, CreateVersion, UpdateSharedInstance, InviteInstanceUsers, ListInstanceUsers });
+
+/// A friend invited to it hears nothing, and nobody can install it.
+#[tokio::test]
+async fn inviting_after_a_failed_first_upload_uploads_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    for _ in 0..3 {
+        fake.succeed::<GetLatestVersion>(share_version(1, "1.21.1", false));
+    }
+    fake.fail::<CreateVersion>(BackendError::Forbidden(BackendForbidden {
+        reason: ForbiddenReason::SharingBlocked,
+        message: "blocked".into(),
+    }));
+    let server = fake
+        .server::<Invite>()
+        .handle(fake.handler::<RemoveIcon>())
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<CreateVersion>())
+        .handle(fake.handler::<UpdateSharedInstance>())
+        .handle(fake.handler::<InviteInstanceUsers>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let (engine, _) = host(dir.path(), Some(&url), true).await;
+    std::fs::create_dir_all(super::mine(dir.path())).unwrap();
+    attach(&engine, SharedInstanceRole::Owner).await;
+
+    let invited = crate::api::instance::invite_shared_instance_users(
+        &engine,
+        "mine",
+        vec!["friend".into()],
+    )
+    .await;
+    assert!(invited.is_err(), "the upload was refused");
+    let tags = fake.tags();
+    assert!(tags.contains(&"CreateVersion"), "{tags:?}");
+    assert!(!tags.contains(&"InviteInstanceUsers"), "{tags:?}");
+}
+
+rsfx::rpc::rpc_group!(struct Delete { DeleteSharedInstance });
+
+#[tokio::test]
+async fn a_share_deleted_from_the_library_leaves_no_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    let server = fake
+        .server::<Delete>()
+        .handle(fake.handler::<DeleteSharedInstance>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    let entry = serde_json::json!({
+        "version": 1,
+        "created": 0,
+        "content": share_content("1.21.1"),
+        "files": [],
+        "diffs": [],
+    });
+    sqlx::query(
+        "INSERT INTO share_history (share_id, version, entry)
+         VALUES ('share', 1, ?)",
+    )
+    .bind(entry.to_string())
+    .execute(&engine.pool)
+    .await
+    .unwrap();
+
+    client
+        .call(UnpublishRemoteSharedInstance {
+            shared_instance_id: "share".into(),
+        })
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM share_history")
+        .fetch_one(&engine.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
 /// The bug this guards: a push that stopped waiting for its version left the owner behind it once
 /// the Core confirmed it, and every later push was refused.
 #[tokio::test]
 async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
     let dir = tempfile::tempdir().unwrap();
     let version = |number: i32, game_version: &str| {
-        serde_json::json!({
-            "manifest": {
-                "content": {
-                    "modrinthIds": [],
-                    "modpackId": null,
-                    "removedFiles": [],
-                    "gameVersion": game_version,
-                    "loader": "fabric",
-                    "loaderVersion": "",
-                },
-                "versionHash": "0".repeat(64),
-                "externalFiles": [],
-            },
-            "version": number,
-            "ready": true,
-        })
+        share_version(number, game_version, true)
     };
     let missing = || {
         BackendError::NotFound(BackendNotFound {
