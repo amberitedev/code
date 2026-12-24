@@ -188,17 +188,17 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
             let_run(Duration::from_millis(500));
         }
     }
+    let count = |printed: &[String], text: &str| {
+        printed.iter().filter(|line| line.contains(text)).count()
+    };
     test.wait(&mut server, "print everything", |_| {
         printed.extend(output.read().unwrap());
-        printed.iter().any(|line| line.contains("é 199."))
+        count(&printed, "שלום é") >= 200
     });
-    let mut said = printed.iter().filter(|line| line.contains("שלום é"));
+    // Paper does not always print what is said in order.
     for number in 0..200 {
-        let line = said.next().unwrap();
-        assert!(
-            line.contains(&format!(" {number}.")),
-            "{name} skipped {number}: {line}"
-        );
+        let times = count(&printed, &format!("שלום é {number}."));
+        assert_eq!(times, 1, "{name} printed {number}");
     }
     assert!(test.run_folder().join("output.earlier.log").exists());
 
