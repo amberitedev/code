@@ -4,11 +4,21 @@ import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { cargoRunning, seedBuildOutput } from './seed.ts'
-import { programFile } from './util.ts'
+import { cargoRunning, dropOtherRust, seedBuildOutput } from './seed.ts'
+
+/** What Cargo leaves in `deps` for the App and the Core. */
+const programs = ['amberite_app', 'copal'].map((name) =>
+	process.platform === 'win32' ? `${name}.exe` : `${name}-0123456789abcdef`,
+)
+
+/** A `stopped` that calls `act` after one wait: it is asked for the lock, then around each wait. */
+function afterOneWait(act: () => boolean): () => boolean {
+	let checks = 0
+	return () => ++checks >= 3 && act()
+}
 
 describe('seeding a build output', () => {
-	it("starts a build output from another checkout's, never from a running one", async () => {
+	it("starts a build output from another checkout's, once Cargo finished there", async () => {
 		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'prewarm-'))
 		const primary = NodePath.join(scratch, 'primary')
 		const worktree = NodePath.join(scratch, 'worktree')
@@ -45,7 +55,7 @@ describe('seeding a build output', () => {
 			NodeFS.utimesSync(NodePath.join(primary, 'assets', 'model.gltf'), built, built)
 			write(NodePath.join(worktree, 'engine', 'src', 'edited.rs'), 'edited here')
 			const source = NodePath.join(output(primary), 'debug')
-			write(NodePath.join(source, 'deps', 'libtokio-1.rlib'), 'tokio')
+			write(NodePath.join(source, 'deps', 'libtokio-1.rlib'), 'half written')
 			write(NodePath.join(source, '.fingerprint', 'engine-0123456789abcdef', 'lib-engine'))
 			// Cargo's record of the files a crate read, naming files outside it in a deleted checkout.
 			const depInfo = (...paths: ReadonlyArray<string>) => {
@@ -76,6 +86,13 @@ describe('seeding a build output', () => {
 					NodePath.join(checkout, 'assets', 'model.gltf'),
 				)
 			write(NodePath.join(source, dep), read(gone))
+			// Data of earlier compiles, the last finished one, and one still running.
+			for (const at of [1, 2, 3, 4, 5, 6, 7]) {
+				const crate = NodePath.join(source, 'incremental', `engine-${at}`)
+				write(NodePath.join(crate, `s-h${at}-aa-old`, 'a.o'))
+				write(NodePath.join(crate, `s-i${at}-aa-new`, 'a.o'))
+				write(NodePath.join(crate, `s-j${at}-aa-working`, 'a.o'))
+			}
 			const app = NodePath.join(source, 'build', 'app-0123456789abcdef', 'output')
 			write(
 				app,
@@ -91,25 +108,48 @@ describe('seeding a build output', () => {
 			)
 			const started = NodePath.join(output(primary), 'cargo-started')
 			write(started, 'run')
-			const running = NodePath.join(output(primary), `cargo-running.${process.pid}.a`)
-			write(running)
 			const later = new Date(NodeFS.statSync(started).mtimeMs + 60_000)
 			write(NodePath.join(output(broken), 'cargo-started'), 'run')
 			NodeFS.utimesSync(NodePath.join(output(broken), 'cargo-started'), later, later)
 
 			// With no source to copy, it starts empty, so a runner waiting on this one compiles too.
-			await seedBuildOutput(worktree, output(worktree), 'test')
+			await seedBuildOutput(worktree, output(worktree), 'test', 'another Rust')
 			expect(NodeFS.readdirSync(NodePath.join(output(worktree), 'debug'))).toEqual([])
 
 			NodeFS.rmSync(NodePath.join(output(worktree), 'debug'), { recursive: true })
-			NodeFS.rmSync(running)
-			await seedBuildOutput(worktree, output(worktree), 'test')
+			const running = NodePath.join(output(primary), `cargo-running.${process.pid}.a`)
+			write(running)
+			// Stopped while it waited, so nothing keeps the next run from copying.
+			await seedBuildOutput(
+				worktree,
+				output(worktree),
+				'test',
+				undefined,
+				afterOneWait(() => true),
+			)
+			expect(NodeFS.existsSync(NodePath.join(output(worktree), 'debug'))).toBe(false)
+			const finish = () => {
+				write(NodePath.join(source, 'deps', 'libtokio-1.rlib'), 'tokio')
+				NodeFS.rmSync(running, { force: true })
+				return false
+			}
+			await seedBuildOutput(worktree, output(worktree), 'test', undefined, afterOneWait(finish))
 			const seeded = NodePath.join(output(worktree), 'debug')
 			expect(NodeFS.readFileSync(NodePath.join(seeded, 'deps', 'libtokio-1.rlib'), 'utf8')).toBe(
 				'tokio',
 			)
 			expect(NodeFS.readdirSync(NodePath.join(seeded, '.fingerprint'))).toEqual([
 				'engine-0123456789abcdef',
+			])
+			// The newest finished compile of the crate's six newest folders, with the lock file rustc
+			// needs to keep it.
+			const incremental = NodePath.join(seeded, 'incremental')
+			expect(NodeFS.readdirSync(incremental)).toEqual(
+				[2, 3, 4, 5, 6, 7].map((at) => `engine-${at}`),
+			)
+			expect(NodeFS.readdirSync(NodePath.join(incremental, 'engine-7')).sort()).toEqual([
+				's-i7-aa-new',
+				's-i7-aa.lock',
 			])
 			// What build scripts recorded about the source points here, as old as it was.
 			const moved = NodePath.join(seeded, 'build', 'app-0123456789abcdef', 'output')
@@ -194,8 +234,7 @@ describe('seeding a build output', () => {
 				const debug = NodePath.join(output(checkout), 'debug')
 				write(NodePath.join(debug, 'deps', 'from'), NodePath.basename(checkout))
 				if (checkout !== tested) {
-					for (const program of ['amberite-app', 'copal'])
-						write(NodePath.join(debug, programFile(program)))
+					for (const program of programs) write(NodePath.join(debug, 'deps', program))
 				}
 				write(NodePath.join(debug, '.fingerprint', 'engine-0123456789abcdef', 'lib-engine'))
 				const started = NodePath.join(output(checkout), 'cargo-started')
@@ -207,6 +246,76 @@ describe('seeding a build output', () => {
 			expect(
 				NodeFS.readFileSync(NodePath.join(output(worktree), 'debug', 'deps', 'from'), 'utf8'),
 			).toBe('near')
+		} finally {
+			NodeFS.rmSync(scratch, { force: true, recursive: true })
+		}
+	})
+	it("starts a big branch's checkout from that branch's, not from newer builds near main", async () => {
+		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'prewarm-'))
+		const primary = NodePath.join(scratch, 'primary')
+		const git = (...args: ReadonlyArray<string>) =>
+			NodeChildProcess.execFileSync('git', args, { cwd: primary, stdio: 'ignore' })
+		const commit = () => {
+			git('add', '.')
+			git('-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-q', '-m', 'a')
+		}
+		const output = (checkout: string) => NodePath.join(checkout, 'target', 'dev')
+		const write = (file: string, content = '') => {
+			NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+			NodeFS.writeFileSync(file, content)
+		}
+		const ran = (checkout: string, day: number) => {
+			const debug = NodePath.join(output(checkout), 'debug')
+			write(NodePath.join(debug, 'deps', 'from'), NodePath.basename(checkout))
+			write(NodePath.join(debug, '.fingerprint', 'engine-0123456789abcdef', 'lib-engine'))
+			for (const program of programs) write(NodePath.join(debug, 'deps', program))
+			const started = NodePath.join(output(checkout), 'cargo-started')
+			write(started, 'run\nnew Rust')
+			// After every file here was written, so none counts as changed since.
+			const at = new Date(Date.UTC(2100, 0, day + 1))
+			NodeFS.utimesSync(started, at, at)
+		}
+		try {
+			NodeFS.mkdirSync(primary)
+			git('init', '-q')
+			write(NodePath.join(primary, 'Cargo.toml'), '[workspace]\nmembers = ["engine"]\n')
+			write(
+				NodePath.join(primary, 'engine', 'Cargo.toml'),
+				'[package]\nname = "engine"\nversion = "0.0.0"\nedition = "2024"\n',
+			)
+			write(NodePath.join(primary, 'engine', 'src', 'lib.rs'), 'lib')
+			// Committed, as the repository's is, so reading the crates writes none.
+			NodeChildProcess.execFileSync('cargo', ['generate-lockfile', '--offline'], { cwd: primary })
+			commit()
+			const nearMain = Array.from({ length: 8 }, (_, at) => NodePath.join(scratch, `main-${at}`))
+			for (const checkout of nearMain) git('worktree', 'add', '-q', '--detach', checkout)
+			git('checkout', '-q', '-b', 'big')
+			write(NodePath.join(primary, 'engine', 'src', 'lib.rs'), 'rewritten')
+			commit()
+			const worktree = NodePath.join(scratch, 'worktree')
+			git('worktree', 'add', '-q', '--detach', worktree)
+			ran(primary, 1)
+			for (const [at, checkout] of nearMain.entries()) ran(checkout, 2 + at)
+			// Compiled by the Rust before, which left nothing this one reuses.
+			ran(worktree, 0)
+			write(NodePath.join(output(worktree), 'cargo-started'), 'run\nold Rust')
+
+			dropOtherRust(output(worktree), 'test', 'new Rust')
+			// A file outside every crate differs from all of them, and the closest is compiling.
+			NodeFS.appendFileSync(NodePath.join(worktree, 'Cargo.toml'), '# edited\n')
+			const running = NodePath.join(output(primary), `cargo-running.${process.pid}.a`)
+			write(running)
+			const finish = () => {
+				NodeFS.rmSync(running, { force: true })
+				return false
+			}
+			await seedBuildOutput(worktree, output(worktree), 'test', 'new Rust', afterOneWait(finish))
+			const from = NodePath.join(output(worktree), 'debug', 'deps', 'from')
+			expect(NodeFS.readFileSync(from, 'utf8')).toBe('primary')
+			// Compiled by this Rust, so it stays.
+			write(NodePath.join(output(worktree), 'cargo-started'), 'run\nnew Rust')
+			dropOtherRust(output(worktree), 'test', 'new Rust')
+			expect(NodeFS.existsSync(from)).toBe(true)
 		} finally {
 			NodeFS.rmSync(scratch, { force: true, recursive: true })
 		}

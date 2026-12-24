@@ -18,7 +18,7 @@ exclude = ["packages/effect-rs"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.95.0"
+rust-version = "1.99.1"
 repository = "https://github.com/modrinth/code"
 
 [workspace.dependencies]
@@ -164,6 +164,7 @@ zip = { version = "9.0.5", default-features = false, features = [
 bool_to_int_with_if = "warn"
 borrow_as_ptr = "warn"
 cfg_not_test = "warn"
+chunks_exact_to_as_chunks = "allow"
 clear_with_drain = "warn"
 cloned_instead_of_copied = "warn"
 collection_is_never_read = "warn"
