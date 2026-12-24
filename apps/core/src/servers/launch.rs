@@ -192,27 +192,31 @@ fn set_address(
 
 /// Files in a server folder are written by mods too: never follow a link they planted, and
 /// read at most 1 MB. Only for files directly in a folder Core made, such as the server folder
-/// itself: a link in a folder above the file is not checked.
+/// itself: a link in a folder above the file is not checked. One that is not UTF-8 is Latin-1, as
+/// Minecraft reads an old `server.properties`.
 pub fn read_server_file(path: &Path) -> io::Result<String> {
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     no_follow(std::fs::File::options().read(true))
         .open(path)
         .and_then(regular)?
         .take(1024 * 1024)
-        .read_to_string(&mut text)?;
-    Ok(text)
+        .read_to_end(&mut bytes)?;
+    Ok(String::from_utf8(bytes).unwrap_or_else(|error| {
+        error.as_bytes().iter().copied().map(char::from).collect()
+    }))
 }
 
-/// Create or replace a file in a server folder. It is truncated only once the open handle is
-/// known to be a plain file, never through a link. Same limits as [`read_server_file`].
+/// Create or replace a file in a server folder, once the open handle is known to be a plain file,
+/// never through a link. It is cut to its new length last, so a failed write leaves no empty file
+/// behind that reads as an empty list. Same limits as [`read_server_file`].
 pub fn write_server_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut options = std::fs::File::options();
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o660);
     let mut file = no_follow(&mut options).open(path).and_then(regular)?;
-    file.set_len(0)?;
-    file.write_all(contents)
+    file.write_all(contents)?;
+    file.set_len(contents.len() as u64)
 }
 
 fn no_follow(options: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
@@ -285,6 +289,20 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "motd=Hi\nserver-port=25570\nserver-ip=127.0.0.1\n"
         );
+    }
+
+    #[test]
+    fn a_latin_1_server_properties_is_read_and_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        std::fs::write(&path, b"motd=\xe9 and more\nserver-port=1\n").unwrap();
+        set_address(dir.path(), 25565, None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "motd=\u{e9} and more\nserver-port=25565\n"
+        );
+        write_server_file(&path, b"short").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"short");
     }
 
     #[cfg(unix)]

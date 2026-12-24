@@ -232,6 +232,13 @@ NodeTest.test('a Core is told when who may play on its servers changed', async (
 		)
 		NodeAssert.deepEqual(await removed, { _tag: 'PlayersChanged' })
 		NodeAssert.deepEqual(await players(), [])
+		// Leaving a server they do not play on does not reach its Core.
+		messages = 0
+		await call(
+			'RemovePlayers',
+			{ coreId: 'core', serverId: 'srv', userIds: ['friend'] },
+			'mra_friend',
+		)
 
 		// A server that follows someone else's share goes with their account.
 		await db.batch([
@@ -257,6 +264,7 @@ NodeTest.test('a Core is told when who may play on its servers changed', async (
 		const kicked = told()
 		await call('RemoveInstanceUsers', { id: 'kicked', userIds: ['owner'] }, 'mra_friend')
 		NodeAssert.deepEqual(await kicked, { _tag: 'PlayersChanged' })
+		NodeAssert.equal(messages, 1)
 
 		const deleted = told()
 		await call('DeleteUser', { id: 'friend' }, 'mra_friend')

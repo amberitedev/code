@@ -41,6 +41,9 @@ const MAX_INDEX: u64 = 32 * 1024 * 1024;
 const PROPERTIES: &str = "server.properties";
 /// The most of a pack's `server.properties` that is read.
 const MAX_PROPERTIES: u64 = 1024 * 1024;
+/// Whether Minecraft checks who a player is, as it does without the key. Never taken from a pack:
+/// the whitelist and bans know accounts by the ids that check gives.
+const ONLINE_MODE: &str = "online-mode";
 
 /// The largest jar of `overrides/` whose metadata is read. A jar is read into memory whole to
 /// inspect it; one past this is not inspected, and is taken unless Modrinth knows it.
@@ -1030,11 +1033,16 @@ async fn fill_properties(
             ours.split(ends_line).filter_map(key).collect();
         let missing: Vec<&[u8]> = theirs
             .split(ends_line)
-            // One ending in a backslash would take in the next.
-            .filter(|line| !line.ends_with(b"\\"))
+            // One ending in a lone backslash would take in the next; a pair of them is a backslash.
             .filter(|line| {
-                key(line)
-                    .is_some_and(|key| is_plain(&key) && !set.contains(&key))
+                let slashes =
+                    line.iter().rev().take_while(|byte| **byte == b'\\');
+                slashes.count() % 2 == 0
+            })
+            .filter(|line| {
+                key(line).is_some_and(|key| {
+                    is_plain(&key) && key != ONLINE_MODE && !set.contains(&key)
+                })
             })
             .collect();
         if missing.is_empty() {
@@ -1328,7 +1336,8 @@ mod server_pack_tests {
                         "overrides/server.properties",
                         // The rest are other ways Java reads "motd=pack".
                         b"motd=pack\r\nlevel-type=flat\r\n\
-                          mot\\u0064=pack\nmotd pack\nallow-flight=true\rmotd=pack",
+                          mot\\u0064=pack\nmotd pack\nallow-flight=true\rmotd=pack\n\
+                          online-mode=false\nlevel-seed=a\\\\\nmotd=pack\\",
                     ),
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
@@ -1338,8 +1347,10 @@ mod server_pack_tests {
 
         assert_eq!(
             server.read("server.properties").as_deref(),
-            Some("motd=mine\nlevel-type=flat\nallow-flight=true\n"),
-            "the pack adds only what the server has not set"
+            Some(
+                "motd=mine\nlevel-type=flat\nallow-flight=true\nlevel-seed=a\\\\\n"
+            ),
+            "the pack adds only what the server has not set, and never who is checked"
         );
         assert_eq!(server.read("world/level.dat").as_deref(), Some("mine"));
         assert_eq!(server.read("ops.json").as_deref(), Some("[]"));

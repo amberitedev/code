@@ -75,12 +75,12 @@ export const forgetServer = Effect.fn('sharing.servers.forgetServer')(function* 
 			),
 		]),
 	)
+	yield* playersChanged([coreId])
 	yield* notifyMembers({ id: server.instance_id, list: 'users' })
 	yield* tellRemoved(
 		players.map((row) => row.user_id),
 		server.instance_id,
 	)
-	yield* playersChanged([coreId])
 })
 
 /**
@@ -225,9 +225,10 @@ export const playerHandlers = {
 		// A player may leave; the Core's owner and the share's owner remove anyone.
 		if (!roles.coreOwner && !roles.shareOwner && ids.some((id) => id !== user.id))
 			return yield* Forbidden.of('serverOwnerOnly')
-		if (ids.length)
-			yield* run`DELETE FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`
-		yield* playersChanged([coreId])
+		const removed =
+			yield* first`DELETE FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} AND user_id IN (SELECT value FROM json_each(${idList(ids)})) RETURNING 1`
+		// Anyone may ask to leave any server, so only a player who left has its Core ask again.
+		if (removed) yield* playersChanged([coreId])
 		if (roles.server) {
 			const share = roles.server.instance_id
 			yield* notifyMembers({ id: share, list: 'users' }, user.id)

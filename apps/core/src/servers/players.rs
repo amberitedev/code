@@ -100,15 +100,10 @@ pub fn set_whitelist(dir: &Path, on: bool) -> io::Result<()> {
     )
 }
 
-/// Has a new server let in only whom it is told to. A pack only adds files and settings a server
-/// lacks, so its own lists let nobody in, and it does not turn off the check of who a player is:
-/// the lists know accounts by the ids that check gives.
+/// Has a new server let in only whom it is told to. A pack only adds files a server lacks, so its
+/// own lists let nobody in.
 pub fn invite_only(dir: &Path) -> io::Result<()> {
     set_whitelist(dir, true)?;
-    properties::patch(
-        dir,
-        &BTreeMap::from([("online-mode".to_owned(), Some("true".to_owned()))]),
-    )?;
     write(dir, WHITELIST, &[])?;
     write(dir, OPS, &[])
 }
@@ -378,18 +373,22 @@ impl Servers {
             .iter()
             .filter(|(id, _, _)| kept_off(id))
             .map(|(_, user_id, _)| user_id.as_str())
-            .chain(
-                playing
-                    .iter()
-                    .filter(|player| is_banned(&player.account.id))
-                    .map(|player| player.user_id.as_str()),
-            )
             .collect();
+        let users_banned: HashSet<&str> = playing
+            .iter()
+            .filter(|player| is_banned(&player.account.id))
+            .map(|player| player.user_id.as_str())
+            .collect();
+        // A banned account goes on the list too, where the ban still wins: known from then on, it
+        // keeps the user's others off even once unlinked, and lifting the ban lets it in.
         let new: Vec<&Player> = playing
             .iter()
             .filter(|player| {
+                let user = player.user_id.as_str();
                 !known.iter().any(|(id, _, _)| *id == player.account.id)
-                    && !users_kept_off.contains(player.user_id.as_str())
+                    && !users_kept_off.contains(user)
+                    && (is_banned(&player.account.id)
+                        || !users_banned.contains(user))
             })
             .collect();
         // An account kept off stays known while its user plays, so linking it again changes nothing.
@@ -654,6 +653,31 @@ mod tests {
         servers.share_with(&id, &[]).await.unwrap();
         servers.share_with(&id, &both).await.unwrap();
         assert_eq!(allowed(&servers, &id).await, [on("Friend", false)]);
+    }
+
+    #[tokio::test]
+    async fn someone_banned_before_it_is_shared_with_them_stays_out() {
+        let (_dir, servers, id) = server().await;
+        let friend = player("Friend");
+        let alt = Player {
+            user_id: friend.user_id.clone(),
+            account: account("FriendAlt"),
+        };
+        let both = [friend.clone(), alt.clone()];
+        servers.ban(&id, &friend.account, None).await.unwrap();
+        servers.share_with(&id, &both).await.unwrap();
+        assert_eq!(allowed(&servers, &id).await, [on("Friend", true)]);
+
+        // Unlinking the banned account does not let the other one in.
+        servers.share_with(&id, &[alt]).await.unwrap();
+        assert_eq!(allowed(&servers, &id).await, [on("Friend", true)]);
+
+        servers.unban(&id, &friend.account.id).await.unwrap();
+        servers.share_with(&id, &both).await.unwrap();
+        assert_eq!(
+            allowed(&servers, &id).await,
+            [on("Friend", true), on("FriendAlt", true)]
+        );
     }
 
     #[tokio::test]

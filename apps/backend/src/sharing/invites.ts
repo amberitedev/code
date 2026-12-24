@@ -329,9 +329,9 @@ export const memberHandlers = {
 				readInvites(sql, item.id, user.id),
 			]),
 		)
+		yield* playersChanged(players.map(({ core_id }) => core_id))
 		if (members.length || players.length)
 			yield* notifyMembers({ id: item.id, list: 'users' }, user.id)
-		yield* playersChanged(players.map(({ core_id }) => core_id))
 	}),
 	AcceptInvite: Effect.fn('sharing.invites.AcceptInvite')(
 		function* ({ id, inviteId }) {
