@@ -69,7 +69,7 @@ impl Kind for ApplyShare {
         let update =
             update(&engine, &owner, &metadata, &share, steps.progress());
         workflow.activity("update", steps.step(update)).await?;
-        backup::discard(&engine, &workflow, &steps).await
+        backup::discard(&engine, &workflow, &metadata.instance.id, &steps).await
     }
 }
 

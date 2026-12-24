@@ -489,6 +489,26 @@ async fn a_backup_waits_for_an_install_to_end() {
     assert_eq!(copied, "whole");
 }
 
+/// An install lets go of its server once it is done, which can be before the copy is.
+#[tokio::test]
+async fn a_backup_of_a_server_an_install_holds_keeps_it_from_starting() {
+    let setup = setup().await;
+    let (servers, server) = (&setup.backups.servers, &setup.server);
+    let _hold = servers.hold(server).unwrap();
+    let zip = setup.paths.root().join("held.zip");
+    let copying = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = {
+        let (copying, servers) = (Arc::clone(&copying), Arc::clone(servers));
+        let server = server.clone();
+        move |_| {
+            let taken = servers.is_copying(&server);
+            copying.store(taken, std::sync::atomic::Ordering::SeqCst);
+        }
+    };
+    setup.backups.snapshot(server, &zip, seen).await.unwrap();
+    assert!(copying.load(std::sync::atomic::Ordering::SeqCst));
+}
+
 /// Whether a restore left its folder behind, or anything of it in the server folder.
 fn restore_left_behind(setup: &Setup) -> bool {
     let named = |dir: PathBuf, prefix: &str| {

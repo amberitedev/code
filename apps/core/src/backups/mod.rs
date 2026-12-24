@@ -551,6 +551,8 @@ impl Backups {
         destination: &Path,
         progress: impl Fn(f64) + Send + 'static,
     ) -> Result<u64, Error> {
+        // First, so waiting for an install does not hold up copies of other servers.
+        engine::install::idle(self.servers.engine(), server_id).await;
         let _copying = self.copying.lock().await;
         let snapshot = self.snapshot_now(server_id, destination, progress);
         // No install starts on a server that runs, and it must not wait to save.
@@ -568,7 +570,7 @@ impl Backups {
         progress: impl Fn(f64) + Send + 'static,
     ) -> Result<u64, Error> {
         let folder = Arc::new(Folder::open(&self.paths.server(server_id))?);
-        let (hot, _hold) = match self.servers.phase(server_id) {
+        let (hot, hold) = match self.servers.phase(server_id) {
             Some(Phase::Running) => (true, None),
             // An install holds it stopped, and changes nothing until this backup is done.
             Some(Phase::Installing) => (false, None),
@@ -596,8 +598,9 @@ impl Backups {
                 ));
             }
         };
-        // Held from before the save until saving is on again.
-        let _copying = hot.then(|| self.servers.copying(server_id));
+        // Held from before the save until saving is on again, and for an install that lets go of
+        // the server before the copy is done.
+        let _copying = hold.is_none().then(|| self.servers.copying(server_id));
         let save = async {
             let deadline = if hot {
                 Some(self.hold_and_save(server_id).await?)

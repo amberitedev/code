@@ -30,7 +30,7 @@ use crate::{
     Engine,
     api::pack::install_from::PackFormat,
     archive::{self, ArchiveError, NoRoom},
-    install::recovery::keep_in_backups,
+    install::recovery::{Placed, keep_in_backups},
     kinds::{FileGuard, Kind, Refusal},
     sandbox::{self, Folder},
     state::instances::adapters::sqlite::instance_rows,
@@ -204,12 +204,12 @@ where
 /// Runs `work` on the folder, made if the instance has none yet, holding the instance's lock,
 /// which installs hold so an edit never lands between an install's plan and its writes, and
 /// the content store's files if its kind says so ([`Kind::holds_store_files`]). A request dropped while it waits stops waiting;
-/// once `work` starts it runs to its end, and holds the locks until then. The paths `work` answers
-/// are what it placed, which undoing an unfinished install must not take away.
+/// once `work` starts it runs to its end, and holds the locks until then. `work` answers what it
+/// placed too, which undoing an unfinished install must not take away.
 async fn change_placing<T, E>(
     engine: &Arc<Engine>,
     id: &str,
-    work: impl FnOnce(Files) -> Result<(T, Vec<String>), Failure<E>>
+    work: impl FnOnce(Files) -> Result<(T, Vec<Placed>), Failure<E>>
     + Send
     + 'static,
 ) -> Result<T, Failure<E>>
@@ -388,7 +388,7 @@ pub(super) async fn write(
             .folder
             .write(&path, &mut bytes.as_slice())
             .map_err(|error| io_error(error, &path))?;
-        Ok(((), vec![path]))
+        Ok(((), vec![path.into()]))
     })
     .await
 }
@@ -432,7 +432,11 @@ pub(super) async fn rename(
             .folder
             .rename(&from, &to)
             .map_err(|error| io_error(error, &from))?;
-        Ok(((), vec![to]))
+        let placed = Placed {
+            path: to,
+            moved_from: Some(from),
+        };
+        Ok(((), vec![placed]))
     })
     .await
 }
@@ -536,9 +540,10 @@ pub(super) async fn extract(
                 .then_some(path)
         });
         match extracted {
-            Ok(placed) => {
-                Ok((None, placed.into_iter().map(|file| file.path).collect()))
-            }
+            Ok(placed) => Ok((
+                None,
+                placed.into_iter().map(|file| file.path.into()).collect(),
+            )),
             Err(error) => {
                 for path in created.iter().rev() {
                     let _ = folder.remove(path);
@@ -726,7 +731,7 @@ pub(super) async fn zip(
             folder
                 .write(&target, &mut std::fs::File::open(&staged).map_err(die)?)
                 .map_err(|error| io_error(error, &target))?;
-            Ok(((), vec![target]))
+            Ok(((), vec![target.into()]))
         }
     })
     .await;
@@ -760,7 +765,10 @@ where
                 .write(path, &mut std::fs::File::open(staged).map_err(die)?)
                 .map_err(|error| io_error(error, path))?;
         }
-        Ok(((), placed.into_iter().map(|(path, _)| path).collect()))
+        Ok((
+            (),
+            placed.into_iter().map(|(path, _)| path.into()).collect(),
+        ))
     })
     .await
 }

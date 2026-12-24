@@ -131,7 +131,7 @@ pub async fn take_up(servers: Arc<Servers>) {
         .await;
 }
 
-async fn take_up_one(servers: &Servers, id: &str) {
+async fn take_up_one(servers: &Arc<Servers>, id: &str) {
     let engine = &servers.engine;
     let record = servers.paths.platform_before(id);
     let before = match std::fs::read(&record)
@@ -144,6 +144,8 @@ async fn take_up_one(servers: &Servers, id: &str) {
             return;
         }
     };
+    // As the change held it, so nothing starts before the old version is back.
+    let _hold = servers.hold(id);
     let installed = match engine::install::installing_minecraft(engine, id) {
         Some(execution_id) => settle(engine, &execution_id).await.is_ok(),
         // It ended just as Core stopped, or never started.
