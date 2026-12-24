@@ -186,19 +186,20 @@ impl Servers {
     }
 
     /// Has a running server follow a changed whitelist, on which `operators` lost their rights.
-    /// Not while it is off: Minecraft 1.21 then still sends away everyone who is not on it, for
-    /// either command.
+    /// Either command sends away everyone not on the whitelist, in Minecraft 1.21 even while it is
+    /// off. A reload can wait until it is on. `deop` cannot: the game writes the operators it
+    /// remembers back to the file.
     async fn reload_whitelist(
         &self,
         id: &str,
         operators: &[String],
     ) -> Result<(), ServerError> {
-        if !whitelist_on(&self.paths.server(id))? {
-            return Ok(());
-        }
         // Mods write that file too, so its names are not trusted in a command.
         for name in operators.iter().filter(|name| is_name(name)) {
             self.tell_running(id, &format!("deop {name}")).await?;
+        }
+        if !whitelist_on(&self.paths.server(id))? {
+            return Ok(());
         }
         self.tell_running(id, "whitelist reload").await
     }

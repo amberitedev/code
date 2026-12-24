@@ -28,8 +28,9 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 		})
 		return { alice, bob, survival }
 	})
-	const dir = NodePath.join(survival.core.dir, 'servers', survival.id)
-	const log = () => NodeFS.readFileSync(NodePath.join(dir, 'logs', 'latest.log'), 'utf8')
+	const logFile = NodePath.join(survival.core.dir, 'servers', survival.id, 'logs', 'latest.log')
+	/** The game's log, empty until Java makes it. */
+	const log = () => (NodeFS.existsSync(logFile) ? NodeFS.readFileSync(logFile, 'utf8') : '')
 	/** Waits until the game says `text`, in its log past `since`. */
 	const gameSays = (text: string, since = 0) =>
 		until(`the game says "${text}"`, async () => log().includes(text, since))
