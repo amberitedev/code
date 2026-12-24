@@ -72,6 +72,7 @@ describe('the Files calls', () => {
 			'ZipInstanceFiles',
 			[
 				'FileBusy',
+				'FileExists',
 				'FileNotFound',
 				'InvalidPath',
 				'LinkRefused',

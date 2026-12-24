@@ -1,20 +1,34 @@
-import type { InstanceFileItem } from '@amberite/contracts/engine'
+import { Cores } from '@amberite/client-runtime/core'
+import { Engine } from '@amberite/client-runtime/engine'
+import { FileBusy, FileNotFound, type InstanceFileItem } from '@amberite/contracts/engine'
 import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Stream from 'effect/Stream'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Checkbox, CheckboxEvents } from 'effect/ui/kit/Checkbox'
+import { FileDrop } from 'effect/ui/kit/FileDrop'
 import { Menu, MenuEvents } from 'effect/ui/kit/Menu'
-import { Router } from 'effect/ui'
+import { type Command, Router } from 'effect/ui'
 import { Locator } from 'effect/ui/testing'
 import { expect, it } from '@effect/vitest'
 import { AceEditorEvent, AceEditorMount } from '@amberite/ui/composables/ace-editor'
 
 import { englishIntl } from '../i18n.ts'
-import { ChangeFiles, CheckExtract, FileList, type FilesPlace, ReadTextFile } from './FileList.ts'
+import {
+	ChangeFiles,
+	CheckExtract,
+	CheckUpload,
+	DeleteFiles,
+	FileList,
+	type FilesPlace,
+	ReadTextFile,
+} from './FileList.ts'
 import { AppRoute } from '../routes.ts'
 import { FillPage, type FileSearch, type FileSearchAction, searchFile } from './FileEditor.ts'
 import { BreadcrumbMarquee } from './FileToolbar.ts'
@@ -197,7 +211,7 @@ it.effect('a failed save keeps the edit, and leaving with it asks first', () =>
 	folder([item('options.txt', 'file')], { editing: 'options.txt' }, (scene) =>
 		scene
 			.expectExact(ReadTextFile.make({ ...at, path: 'options.txt' }))
-			.resolve(ReadTextFile, { _tag: 'Read', path: 'options.txt', text: 'fov:70' })
+			.resolve(ReadTextFile, { _tag: 'Read', path: 'options.txt', text: 'fov:70', lossy: false })
 			.mounted(AceEditorMount, typed('fov:90'))
 			.click(saveFile)
 			.expectExact(save)
@@ -223,7 +237,7 @@ it.effect("the browser's own Back keeps an unsaved file open and asks", () => {
 	const place = { path: 'config', editing: 'config/a.txt' }
 	return folder([], place, (scene) =>
 		scene
-			.resolve(ReadTextFile, { _tag: 'Read', path: 'config/a.txt', text: 'a' })
+			.resolve(ReadTextFile, { _tag: 'Read', path: 'config/a.txt', text: 'a', lossy: false })
 			.mounted(AceEditorMount, typed('b'))
 			.subscription('effect/ui/Router', {
 				_tag: 'Arrived',
@@ -269,6 +283,154 @@ it.effect('extracting over existing files asks first, then overwrites them', () 
 				}),
 			)
 			.resolve(ChangeFiles, { _tag: 'Done', action: 'Extract' }),
+	),
+)
+
+it.effect('uploading over existing files asks first, then replaces them', () => {
+	const uploads = [new File(['new'], 'options.txt')]
+	return folder([item('options.txt', 'file')], {}, (scene) =>
+		scene
+			.childEmit(FileDrop, 'drop', { _tag: 'Picked', files: uploads })
+			.expectExact(CheckUpload.make({ ...at, folder: '', uploads }))
+			.resolve(CheckUpload, {
+				_tag: 'CheckedUpload',
+				folder: '',
+				uploads,
+				conflicts: ['options.txt'],
+			})
+			.expect(Locator.text('Will overwrite options.txt'))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Overwrite' }))
+			.expectExact(
+				ChangeFiles.make({ ...at, action: { _tag: 'Upload', folder: '', files: uploads } }),
+			)
+			.resolve(ChangeFiles, { _tag: 'Done', action: 'Upload' }),
+	)
+})
+
+it.effect('a file that is not UTF-8 can be read but not changed', () =>
+	folder([item('options.txt', 'file')], { editing: 'options.txt' }, (scene) =>
+		scene
+			.resolve(ReadTextFile, { _tag: 'Read', path: 'options.txt', text: 'fov\uFFFD', lossy: true })
+			.expectMount(Locator.className('h-[300px]'), FillPage({}))
+			.expectMount(
+				AceEditorMount({
+					value: 'fov\uFFFD',
+					lang: 'text',
+					readOnly: true,
+					query: null,
+					step: null,
+				}),
+			)
+			.expect(Locator.text("This file isn't UTF-8 text", { exact: false }))
+			.toExist(),
+	),
+)
+
+/** Runs a command's handler over an engine with these `files`. */
+const onDisk =
+	(files: Partial<Engine['Service']>) =>
+	<A, E, R>(test: Effect.Effect<A, E, R>) =>
+		test.pipe(
+			Effect.provide(
+				Layer.mergeAll(DeleteFiles.layer, CheckUpload.layer, ReadTextFile.layer).pipe(
+					Layer.provide(Layer.mergeAll(Layer.mock(Engine)(files), Layer.mock(Cores)({}))),
+				),
+			),
+			// The handlers use none of the services a running App adds.
+			Effect.provideContext(Context.empty() as Context.Context<Command.FrameworkService>),
+		)
+
+it.effect(
+	'a file that fails leaves the rest of a bulk delete to go, and one already gone counts',
+	() => {
+		const deleted: Array<string> = []
+		return Effect.gen(function* () {
+			const remove = yield* DeleteFiles
+			const items = ['gone.txt', 'held.txt', 'a.txt'].map((path) => item(path, 'file'))
+			expect(yield* remove({ ...at, items })).toMatchObject({
+				_tag: 'FailedDelete',
+				left: ['held.txt'],
+			})
+			expect(deleted).toEqual(['a.txt'])
+		}).pipe(
+			onDisk({
+				DeleteInstanceFile: (({ path }: { readonly path: string }) =>
+					path === 'gone.txt'
+						? Effect.fail(new FileNotFound({ path }))
+						: path === 'held.txt'
+							? Effect.fail(new FileBusy({ path, cause: 'held' }))
+							: Effect.sync(
+									() => void deleted.push(path),
+								)) as Engine['Service']['DeleteInstanceFile'],
+			}),
+		)
+	},
+)
+
+it.effect('an upload knows a name that differs only in case', () => {
+	const uploads = [new File([''], 'Options.txt'), new File([''], 'new.txt')]
+	return Effect.gen(function* () {
+		const check = yield* CheckUpload
+		expect(yield* check({ ...at, folder: 'config', uploads })).toMatchObject({
+			conflicts: ['config/options.txt'],
+		})
+	}).pipe(
+		onDisk({
+			ListInstanceFiles: (() =>
+				Effect.succeed([
+					item('config/options.txt', 'file'),
+					item('config/other.txt', 'file'),
+				])) as Engine['Service']['ListInstanceFiles'],
+		}),
+	)
+})
+
+it.effect('a file with other than UTF-8 text is read as one that saving would damage', () =>
+	Effect.gen(function* () {
+		const read = yield* ReadTextFile
+		expect(yield* read({ ...at, path: 'latin.txt' })).toMatchObject({ lossy: true })
+		expect(yield* read({ ...at, path: 'utf8.txt' })).toMatchObject({ text: 'café', lossy: false })
+	}).pipe(
+		onDisk({
+			ReadInstanceFile: (({ path }: { readonly path: string }) =>
+				Stream.make(
+					path === 'utf8.txt'
+						? new TextEncoder().encode('café')
+						: new Uint8Array([0x63, 0x61, 0x66, 0xe9]),
+				)) as Engine['Service']['ReadInstanceFile'],
+		}),
+	),
+)
+
+it.effect('a zip leaves out selected files a search hides', () =>
+	folder([item('a.txt', 'file'), item('b.txt', 'file')], {}, (scene) =>
+		scene
+			.childEmit(Checkbox, 'select:a.txt', CheckboxEvents.Toggled({ checked: true }))
+			.expectMount(FitActionBar({}))
+			.childEmit(Checkbox, 'select:b.txt', CheckboxEvents.Toggled({ checked: true }))
+			.type(HtmlLocator.role('textbox', { name: 'Search files' }), 'b.txt')
+			.click(
+				HtmlLocator.role('button', { name: 'Create ZIP' }).pipe(
+					Locator.inside(HtmlLocator.role('toolbar')),
+				),
+			)
+			.submit(nameForm)
+			.expectExact(
+				ChangeFiles.make({
+					...at,
+					action: {
+						_tag: 'Zip',
+						request: {
+							target_type: 'ManyPaths',
+							parent: '',
+							include: ['b.txt'],
+							target: 'archive.zip',
+						},
+					},
+				}),
+			)
+			.resolve(ChangeFiles, { _tag: 'Done', action: 'Refresh' }),
 	),
 )
 

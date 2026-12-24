@@ -93,16 +93,36 @@ pub async fn delete_screenshots(
     instance_ids.dedup();
     let _locks = lock_instance_screenshots(state, instance_ids).await;
 
+    // One that can't be deleted leaves the rest to go.
+    let mut failure = None;
     for key in keys {
-        io::remove_file(get_screenshot_path(state, key).await?).await?;
-        screenshot_rows::delete_screenshot_by_key(
-            &key.instance_id,
-            &key.file_name,
-            state.db(),
-        )
-        .await?;
+        if let Err(error) = delete_screenshot(state, key).await {
+            failure.get_or_insert(error);
+        }
     }
+    failure.map_or(Ok(()), Err)
+}
 
+/// One already gone from the folder counts as deleted.
+async fn delete_screenshot(
+    state: &Desktop,
+    key: &ScreenshotKey,
+) -> engine::Result<()> {
+    let gone = |error: &IOError| error.kind() == std::io::ErrorKind::NotFound;
+    match get_screenshot_path(state, key).await {
+        Ok(path) => match io::remove_file(path).await {
+            Err(error) if !gone(&error) => return Err(error.into()),
+            _ => {}
+        },
+        Err(error) if error.downcast_ref().is_some_and(gone) => {}
+        Err(error) => return Err(error),
+    }
+    screenshot_rows::delete_screenshot_by_key(
+        &key.instance_id,
+        &key.file_name,
+        state.db(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -594,4 +614,39 @@ fn unique_archive_folder(
     }
 
     unreachable!()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::tests::{create, offline_engine};
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_screenshot_that_cannot_be_deleted_leaves_the_rest_to_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = offline_engine(dir.path()).await;
+        let instance_id = create(&desktop).await.instance.id;
+        let folder = engine::instance::get_full_path(&desktop, &instance_id)
+            .await
+            .unwrap()
+            .join("screenshots");
+        std::fs::create_dir_all(folder.join("folder.png")).unwrap();
+        std::fs::write(folder.join("b.png"), b"png").unwrap();
+        let key = |file_name: &str| ScreenshotKey {
+            instance_id: instance_id.clone(),
+            file_name: file_name.into(),
+        };
+
+        // Deleted outside the App already.
+        delete_screenshots(&desktop, &[key("gone.png")])
+            .await
+            .unwrap();
+        let deleted = delete_screenshots(
+            &desktop,
+            &[key("gone.png"), key("folder.png"), key("b.png")],
+        )
+        .await;
+        assert!(deleted.is_err());
+        assert!(!folder.join("b.png").exists());
+    }
 }

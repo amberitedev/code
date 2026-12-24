@@ -337,13 +337,14 @@ export const InstanceFileRpcs = RpcGroup.make(
 		success: InstanceFileStat,
 		error: Schema.Union([...access, InvalidPath, FileNotFound]),
 	}).annotate(Remote, true),
-	/** Writes a zip of a folder, or of some paths in one folder, skipping links. */
+	/** Writes a new zip of a folder, or of some paths in one folder, skipping links. */
 	Rpc.make('ZipInstanceFiles', {
 		payload: { ...Instance, request: InstanceZipRequest },
 		error: Schema.Union([
 			...access,
 			InvalidPath,
 			FileNotFound,
+			FileExists,
 			ManagedByContent,
 			LinkRefused,
 			ServerOwnedFile,
