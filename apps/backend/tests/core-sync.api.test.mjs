@@ -178,7 +178,7 @@ NodeTest.test('a Core is told when who may play on its servers changed', async (
 				"INSERT INTO hosted_servers (core_id,server_id,instance_id,name,port) VALUES ('core','srv','share','Server',25565)",
 			),
 			db.prepare(
-				"INSERT INTO hosted_server_players (core_id,server_id,user_id,join_type) VALUES ('core','srv','friend','invite')",
+				"INSERT INTO hosted_server_players (core_id,server_id,user_id,joined_at,join_type) VALUES ('core','srv','friend','x','invite')",
 			),
 			db
 				.prepare(
@@ -202,6 +202,27 @@ NodeTest.test('a Core is told when who may play on its servers changed', async (
 		await call('UnlinkMinecraftAccount', { id: ALT }, 'mra_friend')
 		NodeAssert.deepEqual(await unlinked, { _tag: 'PlayersChanged' })
 		NodeAssert.equal((await players())[0].accounts.length, 1)
+
+		// Someone taken off the share still plays on this server, so its Core hears nothing.
+		await db
+			.prepare(
+				"INSERT INTO shared_instance_users (instance_id,user_id,joined_at,join_type) VALUES ('share','friend','x','invite')",
+			)
+			.run()
+		let messages = 0
+		link.webSocket.addEventListener('message', () => messages++)
+		await call('RemoveInstanceUsers', { id: 'share', userIds: ['friend'] }, 'mra_owner')
+
+		const left = told()
+		await call('RemoveInstanceUsers', { id: 'share', userIds: ['friend'] }, 'mra_friend')
+		NodeAssert.deepEqual(await left, { _tag: 'PlayersChanged' })
+		NodeAssert.equal(messages, 1)
+		NodeAssert.deepEqual(await players(), [])
+		await db
+			.prepare(
+				"INSERT INTO hosted_server_players (core_id,server_id,user_id,join_type) VALUES ('core','srv','friend','invite')",
+			)
+			.run()
 
 		const removed = told()
 		await call(

@@ -202,12 +202,14 @@ const deleteUser = Effect.fn('social.deleteUser')(function* (target: UserRow) {
 	const env = yield* Bindings
 	const sql = yield* D1Client
 	const keys = yield* storedKeys(sql`i.owner_id = ${target.id}`)
-	const following = yield* Effect.orDie(
-		coresFollowing(sql, sql`SELECT id FROM shared_instances WHERE owner_id = ${target.id}`),
+	const [played, following] = yield* Effect.orDie(
+		sql.batch([
+			coresPlayedBy(sql, target.id),
+			coresFollowing(sql, sql`SELECT id FROM shared_instances WHERE owner_id = ${target.id}`),
+			sql`DELETE FROM users WHERE id = ${target.id}`,
+		]),
 	)
-	const cores = [...(yield* coresPlayedBy(target.id)), ...following.map(({ core_id }) => core_id)]
-	yield* run`DELETE FROM users WHERE id = ${target.id}`
-	yield* playersChanged(cores)
+	yield* playersChanged([...played, ...following].map(({ core_id }) => core_id))
 	yield* Effect.promise(() => env.FRIENDS.getByName(target.id).revalidateSessions())
 	// Listed rather than read from the row: overlapping uploads can each leave an image behind.
 	const avatars = yield* Effect.promise(() => env.FILES.list({ prefix: `avatars/${target.id}/` }))

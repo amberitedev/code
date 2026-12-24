@@ -35,15 +35,18 @@ export type HostedServerRow = {
 
 /**
  * Delete the servers of `ownerIds`' Cores that follow the share, with their players and links:
- * they lost the share, so their servers cannot pass it on. Statements for the caller's batch.
+ * they lost the share, so their servers cannot pass it on. Statements for the caller's batch; the
+ * second answers the Cores that had one.
  */
 export const dropServers = (instanceId: string, ownerIds: string[]) =>
 	Effect.map(D1Client, (sql) => {
 		const cores = sql`core_id IN (SELECT id FROM cores WHERE owner_id IN (SELECT value FROM json_each(${idList(ownerIds)})))`
 		return [
 			sql`DELETE FROM shared_instance_invites WHERE instance_id = ${instanceId} AND server_id IS NOT NULL AND ${cores}`,
-			sql`DELETE FROM hosted_servers WHERE instance_id = ${instanceId} AND ${cores}`,
-		]
+			sql<{
+				core_id: string
+			}>`DELETE FROM hosted_servers WHERE instance_id = ${instanceId} AND ${cores} RETURNING core_id`,
+		] as const
 	})
 
 /**

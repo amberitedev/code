@@ -44,7 +44,7 @@ import {
 } from './access'
 import { type VersionRow, previewOf } from './pool'
 import { readShare, shareFrom, shareReads, shareUsers, userReads, usersFrom } from './read'
-import { type HostedServerRow, coresFollowing, dropServers } from './servers'
+import { type HostedServerRow, dropServers } from './servers'
 
 // Who a share is given to: its members, invited by name or by link, and the invitations they
 // answer. A server's players are invited in `servers.ts`, through the same links and notifications.
@@ -274,21 +274,22 @@ export const memberHandlers = {
 		if (ids.includes(item.owner_id)) return yield* Forbidden.of('ownerCannotLeave')
 		const answer = () => (item.owner_id === user.id ? shareUsers(item.id) : Effect.succeed(null))
 		if (!ids.length) return yield* answer()
-		const [cores] = yield* Effect.orDie(
+		const [, , dropped, left = []] = yield* Effect.orDie(
 			sql.batch([
-				coresFollowing(sql, sql`${item.id}`),
 				sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`,
+				// A member who leaves or is kicked can no longer pass the share on through their servers.
+				...(yield* dropServers(item.id, ids)),
 				// Leaving a share a player reads also leaves the servers it came through.
 				...(ids.includes(user.id)
 					? [
-							sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id})`,
+							sql<{
+								core_id: string
+							}>`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING core_id`,
 						]
 					: []),
-				// A member who leaves or is kicked can no longer pass the share on through their servers.
-				...(yield* dropServers(item.id, ids)),
 			]),
 		)
-		yield* playersChanged(cores.map(({ core_id }) => core_id))
+		yield* playersChanged([...dropped, ...left].map(({ core_id }) => core_id))
 		yield* notifyMembers({ id: item.id, list: 'users' }, user.id)
 		yield* tellRemoved(
 			ids.filter((other) => other !== user.id),

@@ -78,9 +78,9 @@ const messages = defineMessages({
 	pushUpdate: { id: 'servers.play.push-update', defaultMessage: 'Push update' },
 	removePlayer: { id: 'servers.play.remove-player', defaultMessage: 'Remove player' },
 	removeDescription: {
-		id: 'servers.play.remove-description',
+		id: 'servers.play.remove-player-description',
 		defaultMessage:
-			'Remove {username} from this server? They stop getting its content updates. This does not ban them from the Minecraft server.',
+			'Remove {username} from this server? They stop getting its content updates and come off its whitelist. This does not ban them.',
 	},
 	playFailed: { id: 'servers.play.failed', defaultMessage: 'Could not play the server' },
 	inviteFailed: { id: 'servers.play.invite-failed', defaultMessage: 'Could not invite players' },

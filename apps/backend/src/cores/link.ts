@@ -5,6 +5,7 @@ import {
 	type PullOrder,
 	type ReachedCore,
 } from '@amberite/contracts/backend'
+import { D1Client } from '@effect/sql-d1/D1Client'
 import { DurableObject } from 'cloudflare:workers'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
@@ -14,7 +15,7 @@ import { SecureRandom } from 'effect/crypto'
 import { Headers } from 'effect/http'
 
 import { listedCoreFor, tokenOf } from '../common/auth'
-import { all, Bindings, run } from '../common/services'
+import { Bindings, run } from '../common/services'
 import { nowIso } from '../common/time'
 import { holders } from '../sharing/pool'
 import { accountChanged } from '../social/socket'
@@ -139,17 +140,16 @@ export const playersChanged = Effect.fn('cores.link.playersChanged')(function* (
 })
 
 /** The Cores `userId` owns or plays on. */
-export const coresPlayedBy = (userId: string) =>
-	Effect.map(
-		all<{
-			id: string
-		}>`SELECT id FROM cores WHERE owner_id = ${userId} UNION SELECT core_id FROM hosted_server_players WHERE user_id = ${userId}`,
-		(rows) => rows.map(({ id }) => id),
-	)
+export const coresPlayedBy = (sql: D1Client, userId: string) =>
+	sql<{
+		core_id: string
+	}>`SELECT id AS core_id FROM cores WHERE owner_id = ${userId} UNION SELECT core_id FROM hosted_server_players WHERE user_id = ${userId}`
 
 /** {@link playersChanged} for a user whose linked Minecraft accounts changed. */
-export const accountsChanged = (userId: string) =>
-	Effect.flatMap(coresPlayedBy(userId), playersChanged)
+export const accountsChanged = Effect.fn('cores.link.accountsChanged')(function* (userId: string) {
+	const cores = yield* Effect.orDie(coresPlayedBy(yield* D1Client, userId))
+	yield* playersChanged(cores.map(({ core_id }) => core_id))
+})
 
 /** Tells `replica` to copy the version `hash` from `home`, which has just confirmed it. */
 export const offerPull = Effect.fn('cores.link.offerPull')(

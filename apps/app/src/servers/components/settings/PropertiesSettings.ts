@@ -286,10 +286,6 @@ export const PropertiesSettings = Html.component({
 				),
 				switchRow('allowFlight', 'Allow flight'),
 				switchRow('allowCheats', 'Allow cheats'),
-				switchRow('whiteList', 'Enable whitelist', undefined, (on) => ({
-					whiteList: String(on),
-					enforceWhitelist: String(on),
-				})),
 				switchRow(
 					'spawnProtection',
 					'Enable spawn protection',
