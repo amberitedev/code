@@ -1815,7 +1815,6 @@ async fn an_owners_update_replaces_what_they_pushed_and_keeps_what_they_did_not(
             "sha256": "0".repeat(64),
             "object": "0".repeat(64),
             "objectSize": 6,
-            "key": null,
             "blob": "blob",
         }],
         "diffs": [],
