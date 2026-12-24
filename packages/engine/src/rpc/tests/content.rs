@@ -378,14 +378,25 @@ async fn an_addon_of_a_server_is_named_as_it_is() {
     let error = failure(client.call(side("mods/none.jar")).await);
     assert_eq!(error["_tag"], "ContentNotFound");
     assert_eq!(error["path"], "mods/none.jar");
-    let repair = RepairContent {
+    let repair = || RepairContent {
         instance_id: "mine".into(),
     };
     // Left from a pack it had before.
     let packs = engine.directories.config_dir.join("packs");
     std::fs::create_dir_all(&packs).unwrap();
     std::fs::write(packs.join("mine.mrpack"), "").unwrap();
-    assert_eq!(failed(client.call(repair).await), "FollowsNoPack");
+    assert_eq!(failed(client.call(repair()).await), "FollowsNoPack");
+    let share_without_pack = crate::state::EditInstance {
+        link: Some(crate::state::InstanceLink::SharedInstance {
+            modpack_project_id: None,
+            modpack_version_id: None,
+        }),
+        ..Default::default()
+    };
+    crate::state::edit_instance("mine", share_without_pack, &engine)
+        .await
+        .unwrap();
+    assert_eq!(failed(client.call(repair()).await), "FollowsNoPack");
 }
 
 #[tokio::test]

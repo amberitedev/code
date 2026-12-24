@@ -1086,6 +1086,7 @@ mod server_pack_tests {
     };
     use crate::state::instances::adapters::sqlite::content_rows;
     use crate::state::tests::{add_instance, config};
+    use crate::state::{EditInstance, InstanceLink};
 
     const ID: &str = "s";
 
@@ -1105,6 +1106,20 @@ mod server_pack_tests {
         .await
         .unwrap();
         add_instance(&state, ID, "srv").await;
+        let link = InstanceLink::ImportedModpack {
+            project_id: None,
+            version_id: None,
+            name: None,
+            version_number: None,
+            filename: None,
+        };
+        let patch = EditInstance {
+            link: Some(link),
+            ..Default::default()
+        };
+        crate::state::edit_instance(ID, patch, &state)
+            .await
+            .unwrap();
         let dir = state.directories.instances_dir().join("srv");
         std::fs::create_dir_all(&dir).unwrap();
         Server {
