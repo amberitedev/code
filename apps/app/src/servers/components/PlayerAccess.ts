@@ -80,7 +80,7 @@ export class ChangePlayerAccess extends Command.Service<ChangePlayerAccess>()(
 const isBan = ({ _tag }: Change) => _tag === 'Ban' || _tag === 'Unban'
 
 const CARD =
-	'flex flex-col gap-4 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow'
+	'flex flex-col gap-4 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 card-shadow [--color-input-bg:var(--surface-4)]'
 const LIST = 'm-0 flex list-none flex-col gap-1.5 p-0'
 
 /** Who may join a server: its whitelist, which sharing the server fills in, and its bans. */
@@ -207,7 +207,7 @@ export const PlayerAccess = Html.component({
 										.class('text-sm text-secondary')
 										.children(
 											whitelistOn
-												? 'Only these players can join. Everyone you share the server with is added for you.'
+												? "Only these players and the server's operators can join. Everyone you share the server with is added for you."
 												: 'Off. Anyone who finds this server can join, unless they are banned.',
 										),
 								),

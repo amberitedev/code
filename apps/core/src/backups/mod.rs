@@ -58,9 +58,9 @@ use crate::{
 use records::{Kind, OpKind, OpState, Operation};
 pub use space::enough_space;
 
-/// Settings files a backup keeps beside the worlds. Not who may join: an older world does not
-/// bring back someone banned or no longer allowed since.
-const SETTINGS: [&str; 2] = ["server.properties", "ops.json"];
+/// Settings files a backup keeps beside the worlds. Not its players' lists: an older world does
+/// not bring back someone banned, no longer allowed or no longer an operator since.
+const SETTINGS: [&str; 1] = ["server.properties"];
 /// How long autosave may stay off for one hot backup.
 const SAVE_HOLD_S: u64 = crate::servers::shim::MAX_SAVE_HOLD_S;
 /// How long Core waits for `save-all flush` to finish before copying anyway.

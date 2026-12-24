@@ -3,6 +3,7 @@ import * as NodePath from 'node:path'
 
 import { expect } from 'e2e'
 
+import { rpc } from '../src/backend.ts'
 import { friends, minecraftAccounts, onCore, server, stack, test, until } from './amberite.ts'
 
 test("a running server's whitelist follows who it is shared with, and its owner bans players", async ({
@@ -28,10 +29,10 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 		return { alice, bob, survival }
 	})
 	const dir = NodePath.join(survival.core.dir, 'servers', survival.id)
-	const gameSays = (text: string) =>
-		until(`the game says "${text}"`, async () =>
-			NodeFS.readFileSync(NodePath.join(dir, 'logs', 'latest.log'), 'utf8').includes(text),
-		)
+	const log = () => NodeFS.readFileSync(NodePath.join(dir, 'logs', 'latest.log'), 'utf8')
+	/** Waits until the game says `text`, in its log past `since`. */
+	const gameSays = (text: string, since = 0) =>
+		until(`the game says "${text}"`, async () => log().includes(text, since))
 	const access = `/hosting/manage/${survival.id}/access`
 
 	await amberite.open(alice, access)
@@ -53,6 +54,7 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 	await gameSays('Banned MHF_Creeper: Blew up the spawn')
 	await app.screenshot('whitelist-and-bans')
 
+	const beforeLink = log().length
 	await amberite.open(bob, '/')
 	await screen.getByRole('button', { name: 'Settings' }).click()
 	await screen.getByRole('button', { name: 'Account', exact: true }).click()
@@ -63,17 +65,43 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 	await expect(
 		whitelist.getByRole('button', { name: 'Remove BobAlt from the whitelist' }),
 	).toBeVisible()
+	await gameSays('Reloaded the whitelist', beforeLink)
 	await app.screenshot('linked-account-added')
 
+	await onCore(survival.core, (rpc) =>
+		rpc.SendCommand({ serverId: survival.id, command: 'op MHF_Steve' }),
+	)
+	await gameSays('Made MHF_Steve a server operator')
 	await whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }).click()
 	await expect(
 		whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }),
 	).toBeHidden()
+	await gameSays('Made MHF_Steve no longer a server operator')
 	await bans.getByRole('button', { name: 'Unban MHF_Creeper' }).click()
 	await expect(bans.getByRole('button', { name: 'Unban MHF_Creeper' })).toBeHidden()
 	await gameSays('Unbanned MHF_Creeper')
 	await whitelist.getByRole('switch', { name: 'Whitelist' }).click()
-	await expect(whitelist.getByText('Anyone who finds this server can join')).toBeVisible()
+	await expect(
+		whitelist.getByText('Off. Anyone who finds this server can join, unless they are banned.'),
+	).toBeVisible()
 	await gameSays('Whitelist is now turned off')
 	await app.screenshot('whitelist-off')
+	await whitelist.getByRole('switch', { name: 'Whitelist' }).click()
+	await gameSays('Whitelist is now turned on')
+
+	const beforeUnshare = log().length
+	await rpc(alice.account, 'RemovePlayers', {
+		coreId: survival.core.id,
+		serverId: survival.id,
+		userIds: [bob.account.id],
+	})
+	await gameSays('Reloaded the whitelist', beforeUnshare)
+	await amberite.open(alice, access)
+	await expect(
+		whitelist.getByRole('button', { name: `Remove ${alice.account.name} from the whitelist` }),
+	).toBeVisible()
+	for (const name of [bob.account.name, 'BobAlt'])
+		await expect(
+			whitelist.getByRole('button', { name: `Remove ${name} from the whitelist` }),
+		).toBeHidden()
 })

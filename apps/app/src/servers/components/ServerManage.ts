@@ -229,17 +229,18 @@ const CopyAddress = Command.make(
 const tabs = (id: string) => {
 	const params = { params: { id } }
 	return [
-		{ label: 'Overview', href: AppRoute.ServerManageOverview.href(params) },
-		{ label: 'Play', href: AppRoute.ServerManagePlay.href(params) },
+		{ tab: 'overview', label: 'Overview', href: AppRoute.ServerManageOverview.href(params) },
+		{ tab: 'play', label: 'Play', href: AppRoute.ServerManagePlay.href(params) },
 		{
+			tab: 'content',
 			label: 'Content',
 			href: AppRoute.ServerManageContent.href(params),
 			subpages: [`/hosting/manage/${id}/content/`],
 		},
-		{ label: 'Files', href: AppRoute.ServerManageFiles.href(params) },
-		{ label: 'Backups', href: AppRoute.ServerManageBackups.href(params) },
-		{ label: 'Access', href: AppRoute.ServerManageAccess.href(params) },
-		{ label: 'History', href: AppRoute.ServerManageHistory.href(params) },
+		{ tab: 'files', label: 'Files', href: AppRoute.ServerManageFiles.href(params) },
+		{ tab: 'backups', label: 'Backups', href: AppRoute.ServerManageBackups.href(params) },
+		{ tab: 'access', label: 'Access', href: AppRoute.ServerManageAccess.href(params) },
+		{ tab: 'history', label: 'History', href: AppRoute.ServerManageHistory.href(params) },
 	]
 }
 
@@ -673,10 +674,7 @@ export const ServerManage = Html.component({
 					key: 'tabs',
 					props: {
 						links: tabs(h.props.serverId),
-						// A type's own address is still the Content tab.
-						...(tab === 'content'
-							? { route: AppRoute.ServerManageContent.href({ params: { id: h.props.serverId } }) }
-							: {}),
+						route: tabs(h.props.serverId).find((link) => link.tab === tab)?.href,
 					},
 				}),
 				tab === 'overview' &&

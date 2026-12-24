@@ -1043,7 +1043,7 @@ impl Servers {
                 &self.paths.server(&id),
             )?;
             // Bots find an open server within hours, so only the invited get in by default.
-            players::set_whitelist(&self.paths.server(&id), true)?;
+            players::invite_only(&self.paths.server(&id))?;
             server_rows::create(&self.db, &id, |port| {
                 server_rows::port_free(port, self.local_only)
             })
