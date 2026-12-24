@@ -300,7 +300,11 @@ fn tells_how_it_ended(name: &str, one_at_a_time: &Mutex<()>) {
         settings.push_str("max-tick-time=1\n");
         fs::write(&properties, settings).unwrap();
         match test.run_to_end(test.launch(Duration::ZERO)) {
-            End::Crashed { report } => {
+            // On a slow computer its first save, before it is ready, already takes too long.
+            End::Crashed { report }
+            | End::NeverReady {
+                report: Some(report),
+            } => {
                 let report = fs::read_to_string(report).unwrap();
                 assert!(report.contains("Minecraft Crash Report"), "{report}");
             }
