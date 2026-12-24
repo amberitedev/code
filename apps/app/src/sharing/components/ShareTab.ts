@@ -79,7 +79,7 @@ const messages = defineMessages({
 	stopSharingDescription: {
 		id: 'sharing.tab.stop-sharing-description',
 		defaultMessage:
-			'Friends and servers that use this share stop getting its updates, people invited to those servers lose access, and its version history is deleted. Your instance and its files stay as they are.',
+			'Friends and servers that use this share stop getting its updates, people invited to those servers can no longer install it, and its version history is deleted. Your instance and its files stay as they are.',
 	},
 	leave: { id: 'sharing.tab.leave', defaultMessage: 'Leave' },
 	leaveTitle: { id: 'sharing.tab.leave-title', defaultMessage: 'Leave shared instance' },
