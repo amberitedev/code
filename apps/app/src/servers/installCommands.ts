@@ -1,7 +1,7 @@
 import { Cores } from '@amberite/client-runtime/core'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { LinkedModpackTag } from '@amberite/client-runtime/queries/content/InstanceContent'
-import { LinkedPackState } from '@amberite/contracts/core'
+import { LinkedInstance, LinkedPackState } from '@amberite/contracts/core'
 import type { ContentRow } from '@amberite/contracts/engine'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -111,31 +111,80 @@ export class ChangeInstallation extends Command.Service<ChangeInstallation>()(
 	)
 }
 
-/**
- * Installs the server's pack again, or `loader` when it has none. A server following an instance
- * gives both, as only its Core knows whether that instance has a pack. Answers once done.
- */
+/** Applies what the instance pushed last to its stopped server, and waits until that is done. */
+const applyAgain = Effect.fn('RepairServer.applyAgain')(function* (
+	cores: Cores['Service'],
+	coreId: string,
+	serverId: string,
+	{ id, name, sharedInstanceId }: LinkedInstance,
+) {
+	if (sharedInstanceId === null)
+		return yield* new ActionFailed({ reason: `Push ${name} to this server again to repair it.` })
+	const applied = yield* onCore(cores, coreId, (core) =>
+		core
+			.FollowInstance({
+				serverId,
+				instanceId: id,
+				instanceName: name,
+				sharedInstanceId,
+				restart: false,
+			})
+			.pipe(
+				Effect.andThen(
+					core.WatchServers().pipe(
+						Stream.map(
+							(servers) =>
+								servers.find((server) => server.serverId === serverId)?.linkedInstance ?? null,
+						),
+						Stream.filter(
+							(linked) =>
+								linked === null || linked.state === 'upToDate' || linked.state === 'failed',
+						),
+						Stream.runHead,
+					),
+				),
+			),
+	)
+	const linked = Option.getOrNull(applied)
+	if (linked?.state !== 'upToDate')
+		return yield* new ActionFailed({ reason: linked?.error ?? `${name} was not installed again.` })
+})
+
+/** What a repair installs again. */
+export const Repair = Schema.TaggedUnion({
+	Pack: {},
+	Loader: { installation: Installation },
+	/** The instance's own pack, or its last push when it has none. */
+	Instance: { linked: LinkedInstance },
+})
+
+/** Installs again what the server runs. Answers once done. */
 export class RepairServer extends Command.Service<RepairServer>()('servers/RepairServer', {
-	args: { ...At, pack: Schema.Boolean, loader: Schema.NullOr(Installation) },
+	args: { ...At, repair: Repair },
 	error: ActionFailed,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
 			const cores = yield* Cores
 			const context = yield* engines
-			return ({ coreId, coreName, serverId, pack, loader }) => {
+			return ({ coreId, coreName, serverId, repair }) => {
 				const repairPack = onEngine({ _tag: 'Core', coreId, name: coreName }, (engine) =>
 					engine.RepairContent({ instanceId: serverId }),
 				).pipe(Effect.asVoid)
-				if (loader === null) return repairPack.pipe(explain, Effect.provideContext(context))
-				const installLoader = onCore(cores, coreId, (core) =>
-					core.InstallLoader({ serverId, ...loader }),
-				).pipe(Effect.asVoid)
-				return (
-					pack
-						? repairPack.pipe(Effect.catchTags({ FollowsNoPack: () => installLoader }))
-						: installLoader
-				).pipe(explain, Effect.provideContext(context))
+				return Repair.match(repair, {
+					Pack: () => repairPack,
+					Loader: ({ installation }) =>
+						onCore(cores, coreId, (core) => core.InstallLoader({ serverId, ...installation })).pipe(
+							Effect.asVoid,
+						),
+					// Installing its loader would let go of the instance.
+					Instance: ({ linked }) =>
+						repairPack.pipe(
+							Effect.catchTags({
+								FollowsNoPack: () => applyAgain(cores, coreId, serverId, linked),
+							}),
+						),
+				}).pipe(explain, Effect.provideContext(context))
 			}
 		}),
 	)

@@ -37,8 +37,10 @@ import { PickModpackFile } from '../../../installation/modpack.ts'
 import { serverLoaders } from '../../../playing/newInstance.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../../../playing/versions.ts'
 import { PickedProject } from '../../../shell/new-instance.ts'
+import { savedProperties } from '../../properties.ts'
 import { SetupPlan } from '../../setUpServer.ts'
-import { initialWorld, World } from '../../world.ts'
+import { initialWorld, savedWorld, World } from '../../world.ts'
+import { ServerProperties } from '../settings/calls.ts'
 import { UploadingPack } from './UploadingPack.ts'
 import { WorldFields } from './WorldFields.ts'
 
@@ -105,7 +107,8 @@ const Message = UiSchema.TaggedEnum({
 })
 
 const ServerSetupEvents = UiSchema.TaggedEnum({
-	Finished: { plan: SetupPlan, world: World },
+	/** `world` is null when a server that starts over keeps how it plays. */
+	Finished: { plan: SetupPlan, world: Schema.NullOr(World) },
 	/** The user backed out. The parent sets `open` false. */
 	Closed: {},
 })
@@ -130,7 +133,8 @@ const Model = Schema.Struct({
 	stage: Schema.Literals(['type', 'instance', 'custom', 'world']),
 	source: Source,
 	choice: LoaderChoice,
-	world: World,
+	/** Null until the user changes something. */
+	world: Schema.NullOr(World),
 	search: Schema.String,
 	backingUp: Schema.Boolean,
 })
@@ -142,7 +146,7 @@ const fresh = ({ initial, instance }: typeof Props.Type): typeof Model.Type => (
 		...freshChoice(initial?.loader ?? 'fabric'),
 		gameVersion: initial?.gameVersion ?? null,
 	},
-	world: initialWorld,
+	world: null,
 	search: '',
 	backingUp: false,
 })
@@ -198,6 +202,10 @@ export const ServerSetup = Html.component({
 		instances: {
 			query: LocalInstances,
 			args: ({ model }) => (model.stage === 'instance' ? {} : undefined),
+		},
+		properties: {
+			query: ServerProperties,
+			args: ({ props: { open, reset } }) => (open && reset !== null ? reset : undefined),
 		},
 	},
 })
@@ -255,7 +263,12 @@ export const ServerSetup = Html.component({
 			ChangedWorld: ($, { world }) => $.evolve({ world }),
 			ChangedBackingUp: ($, { busy }) => $.evolve({ backingUp: busy }),
 			ClickedFinish: ($, { plan }) =>
-				$.emit(ServerSetupEvents.Finished({ plan, world: $.model.world })),
+				$.emit(
+					ServerSetupEvents.Finished({
+						plan,
+						world: $.model.world ?? ($.props.reset === null ? initialWorld : null),
+					}),
+				),
 			RequestedClose: ($) => $.emit(ServerSetupEvents.Closed()),
 		},
 		view: (h, model) => {
@@ -404,12 +417,18 @@ export const ServerSetup = Html.component({
 					.class('flex flex-col gap-6')
 					.children(
 						source._tag === 'Vanilla' && GameVersionField(h, { intl, choice, offer, onChange }),
-						WorldFields(h, {
-							intl,
-							world: model.world,
-							fresh: reset === null,
-							onChange: (world) => Message.ChangedWorld({ world }),
-						}),
+						reset !== null && AsyncResult.isInitial(h.queries.properties)
+							? h.div.class('flex justify-center py-6').children(LoadingIndicator(h))
+							: WorldFields(h, {
+									intl,
+									world:
+										model.world ??
+										(AsyncResult.isSuccess(h.queries.properties)
+											? savedWorld(savedProperties(h.queries.properties.value))
+											: initialWorld),
+									fresh: reset === null,
+									onChange: (world) => Message.ChangedWorld({ world }),
+								}),
 						reset !== null &&
 							InlineBackup(h, {
 								key: 'backup',
@@ -511,6 +530,7 @@ export const ServerSetup = Html.component({
 				LoaderVersions.layer,
 				LocalInstances.layer,
 				PickModpackFile.layer,
+				ServerProperties.layer,
 			),
 		),
 	)

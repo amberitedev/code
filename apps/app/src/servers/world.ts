@@ -1,6 +1,12 @@
 import * as Schema from 'effect/Schema'
 
-import { GAMEMODES, gamemodeProperties, knownProperties } from './properties.ts'
+import {
+	GAMEMODES,
+	gamemodeOf,
+	gamemodeProperties,
+	knownProperties,
+	type PropertyChanges,
+} from './properties.ts'
 
 export const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const
 export const WORLD_TYPES = [
@@ -33,6 +39,13 @@ export const initialWorld: World = {
 	generator: 'default',
 	generatorCustom: '',
 }
+
+/** How a server that has a world plays it now. */
+export const savedWorld = (saved: PropertyChanges): World => ({
+	...initialWorld,
+	gamemode: gamemodeOf(saved),
+	difficulty: DIFFICULTIES.find((each) => each === saved['difficulty']) ?? 'easy',
+})
 
 /**
  * The world as `SetProperties` takes it. Minecraft only reads the seed, type and generation while it

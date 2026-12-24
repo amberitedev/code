@@ -15,7 +15,7 @@ const messages = defineMessages({
 })
 
 const Message = UiSchema.TaggedEnum({
-	Finished: { plan: SetupPlan, world: World },
+	Finished: { plan: SetupPlan, world: Schema.NullOr(World) },
 	Done: {},
 	Failed: { reason: Schema.String },
 	RequestedClose: {},
@@ -40,22 +40,24 @@ export const ServerSetupModal = Html.component({
 		coreName: Schema.String,
 		server: Server,
 	}),
-	model: Schema.Null,
+	/** `first` while a server with nothing installed is set up, which installs before that ends. */
+	model: Schema.Struct({ first: Schema.Boolean }),
 	message: Message,
 	events: ServerSetupModalEvents,
 	reads: { intl: I18n },
 })
 	.make({
-		init: () => null,
+		init: () => ({ first: false }),
 		update: {
 			Finished: ($, { plan, world }) => {
 				const { coreId, coreName, server } = $.props
-				return $.run(
+				return $.evolve({ first: server.needsSetup }).run(
 					SetUpServer.make({
 						coreId,
 						coreName,
 						serverId: server.serverId,
 						loader: server.loader,
+						gameVersion: server.gameVersion,
 						linked: server.linkedInstance !== null,
 						plan,
 						world,
@@ -67,9 +69,12 @@ export const ServerSetupModal = Html.component({
 					),
 				)
 			},
-			Done: ($) => $.emit(ServerSetupModalEvents.Done()).emit(ServerSetupModalEvents.Closed()),
+			Done: ($) =>
+				$.evolve({ first: false })
+					.emit(ServerSetupModalEvents.Done())
+					.emit(ServerSetupModalEvents.Closed()),
 			Failed: ($, { reason }) =>
-				$.send(
+				$.evolve({ first: false }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
@@ -81,13 +86,13 @@ export const ServerSetupModal = Html.component({
 				),
 			RequestedClose: ($) => $.emit(ServerSetupModalEvents.Closed()),
 		},
-		view: (h) => {
+		view: (h, model) => {
 			const { open, coreId, server } = h.props
 			const { loader, gameVersion, needsSetup, serverId } = server
 			return ServerSetup(h, {
 				props: {
 					open,
-					reset: needsSetup ? null : { coreId, serverId },
+					reset: needsSetup || model.first ? null : { coreId, serverId },
 					initial: loader === null || loader === 'vanilla' ? null : { loader, gameVersion },
 					instance: null,
 					running: h.isRunning(SetUpServer),

@@ -7,7 +7,9 @@ import { ModLoader } from '@amberite/contracts/engine'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import { HttpClient, HttpClientResponse } from 'effect/http'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
 import { causeMessage } from '../causeMessage.ts'
@@ -33,7 +35,13 @@ export const SetupPlan = Schema.TaggedUnion({
 })
 export type SetupPlan = typeof SetupPlan.Type
 
-const Setup = { coreId: Schema.String, coreName: Schema.String, plan: SetupPlan, world: World }
+const Setup = {
+	coreId: Schema.String,
+	coreName: Schema.String,
+	plan: SetupPlan,
+	/** Null leaves the server's properties as they are. */
+	world: Schema.NullOr(World),
+}
 
 interface SetUp {
 	readonly coreId: string
@@ -41,10 +49,11 @@ interface SetUp {
 	readonly serverId: string
 	/** What the server runs now, or null when nothing is installed. */
 	readonly loader: ModLoader | null
+	readonly gameVersion: string | null
 	/** It follows an App instance now. */
 	readonly linked: boolean
 	readonly plan: SetupPlan
-	readonly world: World
+	readonly world: World | null
 }
 
 /** Runs `use` with a temporary `.mrpack` of these bytes, for the Core to be sent. */
@@ -59,7 +68,10 @@ const withPackFile = <A, E, R>(
 		(path) => fs.remove(path).pipe(Effect.ignore),
 	)
 
-/** Writes the world's properties, lets go of the instance followed, then installs what `plan` says. */
+/**
+ * Writes the world's properties, lets go of the instance followed, then installs what `plan` says.
+ * What can be known to fail is checked first, so that a server is not left half changed.
+ */
 export const makeSetUp = Effect.gen(function* () {
 	const cores = yield* Cores
 	const desktop = yield* Desktop
@@ -70,19 +82,51 @@ export const makeSetUp = Effect.gen(function* () {
 	const fs = yield* FileSystem.FileSystem
 	const context = yield* engines
 	const changeInstallation = yield* makeChangeInstallation
+	// A Core takes a modpack as a file, so this computer downloads it first.
+	const downloadPack = Effect.fn('setUpServer.downloadPack')(function* ({
+		versionId,
+		title,
+	}: typeof SetupPlan.cases.Modpack.Type) {
+		const { files } = yield* modrinth.getVersion(versionId)
+		const file = files.find(({ primary }) => primary) ?? files[0]
+		if (file === undefined)
+			return yield* new ActionFailed({ reason: `${title} has no file to install.` })
+		const response = yield* http
+			.get(file.url)
+			.pipe(Effect.flatMap(HttpClientResponse.filterStatusOk))
+		return new Uint8Array(yield* response.arrayBuffer)
+	})
 	return Effect.fn('setUpServer')(function* ({
 		coreId,
 		coreName,
 		serverId,
 		loader,
+		gameVersion,
 		linked,
 		plan,
 		world,
 	}: SetUp) {
 		const where = { _tag: 'Core', coreId, name: coreName } as const
-		yield* onCore(cores, coreId, (core) =>
-			core.SetProperties({ serverId, known: worldProperties(world, loader === null), custom: {} }),
+		const runs = yield* onEngine(where, (on) => Stream.runHead(on.WatchWorkflows())).pipe(
+			Effect.provideContext(context),
 		)
+		if (
+			Option.getOrElse(runs, () => []).some(
+				({ instanceId, status }) => instanceId === serverId && status._tag === 'Failed',
+			)
+		)
+			return yield* new ActionFailed({
+				reason: 'An install on this server failed. Retry or dismiss it first.',
+			})
+		const pack = plan._tag === 'Modpack' ? yield* downloadPack(plan) : null
+		if (world !== null)
+			yield* onCore(cores, coreId, (core) =>
+				core.SetProperties({
+					serverId,
+					known: worldProperties(world, loader === null),
+					custom: {},
+				}),
+			)
 		if (linked && plan._tag !== 'Instance')
 			yield* onEngine(where, (on) => on.UnlinkSharedInstance({ instanceId: serverId })).pipe(
 				// Its instance never got a version onto it, so there is nothing to let go of.
@@ -95,8 +139,15 @@ export const makeSetUp = Effect.gen(function* () {
 				coreName,
 				serverId,
 				installation,
-				// Mods for another loader stop the server from starting.
-				content: loader === null || loader === installation.loader ? 'keep' : 'disableAll',
+				// Mods for another loader or game version stop the server from starting.
+				content:
+					loader === null
+						? 'keep'
+						: loader !== installation.loader
+							? 'disableAll'
+							: gameVersion === installation.gameVersion
+								? 'keep'
+								: 'disableIncompatible',
 			})
 		const upload = (path: string) => uploadModpack(desktop, session, { coreId, serverId, path })
 		yield* SetupPlan.match(plan, {
@@ -112,18 +163,7 @@ export const makeSetUp = Effect.gen(function* () {
 					}),
 				).pipe(Effect.provideContext(context))
 			}),
-			// A Core takes a modpack as a file, so this computer downloads it first.
-			Modpack: Effect.fn('setUpServer.modpack')(function* ({ versionId, title }) {
-				const { files } = yield* modrinth.getVersion(versionId)
-				const file = files.find(({ primary }) => primary) ?? files[0]
-				if (file === undefined)
-					return yield* new ActionFailed({ reason: `${title} has no file to install.` })
-				const response = yield* http
-					.get(file.url)
-					.pipe(Effect.flatMap(HttpClientResponse.filterStatusOk))
-				const bytes = new Uint8Array(yield* response.arrayBuffer)
-				yield* withPackFile(fs, bytes, upload)
-			}),
+			Modpack: () => (pack === null ? Effect.void : withPackFile(fs, pack, upload)),
 			ModpackFile: ({ path }) => upload(path),
 			Instance: Effect.fn('setUpServer.instance')(function* ({ id, name }) {
 				const share = yield* engine.EnsureSharedInstance({ instanceId: id })
@@ -151,6 +191,7 @@ export class SetUpServer extends Command.Service<SetUpServer>()('servers/SetUpSe
 		...Setup,
 		serverId: Schema.String,
 		loader: Schema.NullOr(ModLoader),
+		gameVersion: Schema.NullOr(Schema.String),
 		linked: Schema.Boolean,
 	},
 	error: ActionFailed,
@@ -194,7 +235,13 @@ export class CreateServer extends Command.Service<CreateServer>()('servers/Creat
 					)
 					if ('url' in made) return made
 					const { serverId } = made
-					return yield* setUp({ ...setup, serverId, loader: null, linked: false }).pipe(
+					return yield* setUp({
+						...setup,
+						serverId,
+						loader: null,
+						gameVersion: null,
+						linked: false,
+					}).pipe(
 						Effect.as(Creation.cases.Created.make({ serverId })),
 						Effect.tapCause((cause) => Effect.logWarning('Could not set up the server', cause)),
 						Effect.catchCause((cause) =>

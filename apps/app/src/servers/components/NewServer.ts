@@ -32,7 +32,7 @@ const messages = defineMessages({
 	name: { id: 'servers.new-server.default-name', defaultMessage: 'New server' },
 })
 
-const Setup = Schema.Struct({ plan: SetupPlan, world: World })
+const Setup = Schema.Struct({ plan: SetupPlan, world: Schema.NullOr(World) })
 
 const Message = UiSchema.TaggedEnum({
 	Opened: {},

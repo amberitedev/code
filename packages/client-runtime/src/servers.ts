@@ -26,6 +26,17 @@ export class ServerFeedLost extends Schema.TaggedError<ServerFeedLost>()('Server
 }) {}
 
 /**
+ * A Core keeps the instance whose update failed listed after the server is set up as something
+ * else. The server runs nothing of that instance, so it does not follow it.
+ */
+export const withoutFailedLink = (server: Server): Server =>
+	server.linkedInstance?.state === 'failed' &&
+	server.linkedInstance.version === null &&
+	!server.needsSetup
+		? { ...server, linkedInstance: null }
+		: server
+
+/**
  * A Core's servers, whole, after each change: power, players, renames and installs. Saved, so a
  * Core that is off still lists its servers as last seen.
  */
@@ -42,6 +53,7 @@ export class CoreServers extends Query.StreamService<CoreServers>()('servers/Cor
 			(cores) =>
 				({ coreId }: { readonly coreId: string }) =>
 					Stream.unwrap(Effect.map(cores.client(coreId), (core) => core.WatchServers())).pipe(
+						Stream.map((servers) => servers.map(withoutFailedLink)),
 						Stream.concat(Stream.fail(new CoreOffline({ coreId }))),
 						Stream.catchCause((cause): Stream.Stream<never, CoreOffline | SessionEnded> => {
 							const error = Cause.findError(cause)

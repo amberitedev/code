@@ -21,7 +21,7 @@ import {
 import { UnlinkModpack } from '../../../installation/modpack.ts'
 import type { ActionFailed } from '../../../playing/commands.ts'
 import { AppRoute } from '../../../routes.ts'
-import { ChangeInstallation, RepairServer, UnlinkInstance } from '../../installCommands.ts'
+import { ChangeInstallation, Repair, RepairServer, UnlinkInstance } from '../../installCommands.ts'
 import { ServerModpackUploadModal } from '../ServerModpackUploadModal.ts'
 import { ServerSetupModal } from '../ServerSetupModal.ts'
 import { PageEvents, pageProps, toast } from './calls.ts'
@@ -139,17 +139,19 @@ export const ServerInstallationSettings = Html.component({
 				Installed: () => done.emit(PageEvents.Closed()),
 				ClickedRepair: () => {
 					const { server } = $.props
-					const { loader, gameVersion, loaderVersion } = server
-					const linked = server.linkedInstance !== null
-					const pack = linked || server.upstream !== null || server.uploadedModpack !== null
+					const { linkedInstance: linked, loader, gameVersion, loaderVersion } = server
+					const pack = server.upstream !== null || server.uploadedModpack !== null
 					return busy.run(
 						RepairServer.make({
 							...serverArgs($.props),
-							pack,
-							loader:
-								(pack && !linked) || loader === null || gameVersion === null
-									? null
-									: { loader, gameVersion, loaderVersion },
+							repair:
+								linked !== null
+									? Repair.cases.Instance.make({ linked })
+									: pack || loader === null || gameVersion === null
+										? Repair.cases.Pack.make({})
+										: Repair.cases.Loader.make({
+												installation: { loader, gameVersion, loaderVersion },
+											}),
 						}).pipe(
 							Command.match({
 								onSuccess: () => Message.Repaired(),
