@@ -29,10 +29,11 @@ impl ModrinthCredentials {
         }
     }
 
-    /// Trades the session for a new one. When the backend says it ended, the account leaves this
-    /// computer and this is `None`. When the backend cannot answer, the account stays as it is.
+    /// Trades the session for a new one, and answers with the account signed in afterwards. When
+    /// the backend says it ended, the account leaves this computer. When the backend cannot answer,
+    /// the account stays as it is.
     pub async fn renew(
-        mut self,
+        self,
         db: &SqliteClient,
         sessions: &Sessions,
     ) -> engine::Result<Option<Self>> {
@@ -42,27 +43,33 @@ impl ModrinthCredentials {
         let renewed = client(api, &self.session)?
             .call(backend_rpcs::RefreshSession)
             .await;
-        match renewed {
-            Ok(answer) => {
-                self.session = answer.session;
-                self.expires = Utc::now() + Duration::weeks(2);
-                self.upsert(db).await?;
-                set_sessions(sessions, Some(&self));
-                Ok(Some(self))
-            }
+        // Someone may have signed in, out or to another account meanwhile, so only the session that
+        // was sent is written over.
+        let write = match renewed {
+            Ok(answer) => sqlx::query(
+                "UPDATE modrinth_users SET session_id = ?, expires = ? WHERE id = ? AND session_id = ?",
+            )
+            .bind(answer.session)
+            .bind((Utc::now() + Duration::weeks(2)).timestamp()),
             Err(BackendCallError::Refused(
                 BackendError::InvalidCredentials(_),
-            )) => {
-                Self::remove(&self.user_id, db).await?;
-                let active = Self::get_active(db.pool()).await?;
-                set_sessions(sessions, active.as_ref());
-                Ok(None)
-            }
+            )) => sqlx::query(
+                "DELETE FROM modrinth_users WHERE id = ? AND session_id = ?",
+            ),
             Err(error) => {
                 tracing::warn!("Could not renew the session: {error}");
-                Ok(Some(self))
+                return Ok(Some(self));
             }
-        }
+        };
+        write
+            .bind(&self.user_id)
+            .bind(&self.session)
+            .execute(db.pool())
+            .await?;
+        changed(db);
+        let active = Self::get_active(db.pool()).await?;
+        set_sessions(sessions, active.as_ref());
+        Ok(active)
     }
 
     pub async fn get_active(
@@ -181,6 +188,7 @@ fn changed(db: &SqliteClient) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::friends::state::FriendsSocket;
     use backend_rpcs::RefreshSession;
     use engine::sharing::backend::fake::FakeBackend;
 
@@ -191,11 +199,11 @@ mod tests {
     async fn only_a_session_the_backend_ended_signs_the_account_out() {
         engine::install_crypto_provider();
         let fake = FakeBackend::default();
-        fake.fail::<RefreshSession>(BackendError::InvalidCredentials(
-            InvalidCredentials {
-                message: "ended".into(),
-            },
-        ));
+        let refused = BackendError::InvalidCredentials(InvalidCredentials {
+            message: "ended".into(),
+        });
+        fake.fail::<RefreshSession>(refused.clone())
+            .fail::<RefreshSession>(refused);
         let server = fake
             .server::<Refresh>()
             .handle(fake.handler::<RefreshSession>())
@@ -203,9 +211,13 @@ mod tests {
             .unwrap();
         let ended = FakeBackend::serve(server).await;
 
-        for (backend, stays) in
-            [("http://127.0.0.1:1/", true), (ended.as_str(), false)]
-        {
+        let (past, future) = (-Duration::days(1), Duration::days(1));
+        for (backend, expires, stays) in [
+            ("http://127.0.0.1:1/", past, true),
+            (ended.as_str(), past, false),
+            // Ended before it expires, as by unlinking the Minecraft account it is of.
+            (ended.as_str(), future, false),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let desktop = crate::data_dir::tests::open(
                 dir.path(),
@@ -215,21 +227,16 @@ mod tests {
             .unwrap();
             let account = ModrinthCredentials {
                 session: "session".into(),
-                expires: Utc::now() - Duration::days(1),
+                expires: Utc::now() + expires,
                 user_id: "user".into(),
                 active: true,
             };
             account.upsert(desktop.pool()).await.unwrap();
             set_sessions(&desktop.sessions, Some(&account));
 
-            let kept = ModrinthCredentials::get_and_refresh(
-                desktop.pool(),
-                &desktop.sessions,
-            )
-            .await
-            .unwrap();
+            // The backend that is off fails this.
+            let _ = FriendsSocket::new().connect(&desktop).await;
 
-            assert_eq!(kept.is_some(), stays, "{backend}");
             assert_eq!(desktop.sessions.backend().is_some(), stays);
             let saved = ModrinthCredentials::get_active(desktop.db()).await;
             assert_eq!(saved.unwrap().is_some(), stays);

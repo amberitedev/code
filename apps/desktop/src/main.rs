@@ -79,7 +79,7 @@ async fn start_engine(
             concat!("amberite-app@", env!("CARGO_PKG_VERSION")),
         );
         accounts::self_hosted::bind_origin(state.db(), &state.sessions).await?;
-        // Refreshes an expired session, or signs out when it cannot be.
+        // Refreshes an expired session, or signs out when the backend says it ended.
         if let Err(error) =
             accounts::mr_auth::get_credentials(&state, &presence).await
         {

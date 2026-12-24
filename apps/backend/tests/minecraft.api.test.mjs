@@ -72,7 +72,7 @@ NodeTest.test('without a test key only Mojang itself is trusted', async () => {
 })
 
 NodeTest.test('the first sign-in makes the account, and any linked account signs in to it', () =>
-	withBackend('minecraft-accounts', async ({ mojang, call, signIn }) => {
+	withBackend('minecraft-accounts', async ({ backend, mojang, call, signIn }) => {
 		// Two first sign-ins at once make one account.
 		const [first, second] = await Promise.all([signIn(player('Steve')), signIn(player('Steve'))])
 		NodeAssert.equal(first.id, second.id)
@@ -124,6 +124,12 @@ NodeTest.test('the first sign-in makes the account, and any linked account signs
 		const elsewhere = await signIn(player('Steve'))
 		await steve.call('UnlinkMinecraftAccount', { id: minecraftId('Steve') })
 		await refused(elsewhere.call('GetCurrentUser'), 'InvalidCredentials')
+		// The App signs the account out on this answer.
+		const socket = await backend.fetch(
+			`http://localhost/_internal/launcher_socket?code=${elsewhere.as.token}`,
+			{ headers: { upgrade: 'websocket' } },
+		)
+		NodeAssert.equal(socket.status, 401)
 		NodeAssert.equal((await alex.call('GetCurrentUser')).id, steve.id)
 		NodeAssert.deepEqual(await linked(), ['*Alex'])
 		const again = await signIn(player('Steve'))

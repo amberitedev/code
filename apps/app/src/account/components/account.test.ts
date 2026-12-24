@@ -87,7 +87,10 @@ it.effect('links only the ticked accounts, and says which were not linked', () =
 	Effect.map(HtmlScene.make(AlsoYoursModalNoDeps, {}), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
-			.shared(AccountWindows, { signIn: null, alsoYours: steve.id })
+			.shared(AccountWindows, {
+				signIn: { open: false, required: false },
+				alsoYours: { open: true, minecraftId: steve.id },
+			})
 			.loaded('accounts', [steve, alex])
 			.childEmit(Checkbox, `tick-${alex.id}`, {
 				_tag: 'Toggled',

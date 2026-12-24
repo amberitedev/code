@@ -1,10 +1,15 @@
 use crate::ErrorKind;
-use crate::state::content_store::ContentStore;
+use crate::api::pack::sandboxed_install::kept_pack;
+use crate::state::content_store::{
+    ContentStore, file_path_on_disk, is_content_path,
+};
+use crate::state::instances::adapters::filesystem::server_addon_type;
+use crate::state::instances::adapters::sqlite::content_rows::ContentEntryRow;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::{
-    ContentEntry, ContentSetRemoteRef, ContentSetRemoteRefType,
-    ContentSetSyncProvider, ContentSetSyncState, DirectoryInfo, Engine,
-    InstanceFile, InstanceMetadata,
+    ContentSetRemoteRef, ContentSetRemoteRefType, ContentSetSyncProvider,
+    ContentSetSyncState, DirectoryInfo, Engine, InstanceFile, InstanceMetadata,
+    ProjectType,
 };
 use crate::util::fetch::IoSemaphore;
 use anyhow::{Context, bail};
@@ -17,24 +22,33 @@ use std::path::{Path, PathBuf};
 
 const SHARED_INSTANCE_ROLLBACK_FILE: &str = "rollback.json";
 const SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR: &str = "instance";
+/// The pack the server followed, in its backup.
+const KEPT_PACK: &str = "pack.mrpack";
 
 #[derive(Deserialize, Serialize)]
 struct SharedInstanceUpdateRollback {
     files: Vec<InstanceFile>,
-    entries: Vec<ContentEntry>,
+    entries: Vec<ContentEntryRow>,
     #[serde(default)]
     bindings: Vec<crate::state::content_store::InstanceFileStorage>,
     #[serde(default)]
     missing_file_ids: std::collections::HashSet<String>,
+    /// The files the backup holds itself, by file id, with the SHA-512 each had then. A server
+    /// keeps the hash it installed for a plugin that changed on disk since.
     #[serde(default)]
-    copied_file_ids: std::collections::HashSet<String>,
+    copied_files: std::collections::HashMap<String, String>,
     #[serde(default)]
     scoped_paths: Option<Vec<String>>,
+    /// Folders of a server the backup holds only the addons of, not the plugin data or the world
+    /// beside them.
+    #[serde(default)]
+    addon_folders: Vec<String>,
 }
 
 /// Backs the instance up for an update by `owner`, a run. With `scoped_paths`, only
-/// those instance-relative files and folders are backed up. A path that does not exist yet is
-/// removed again on rollback.
+/// those instance-relative files and folders are backed up, and on a server also its plugins, its
+/// world's data packs and every file the engine recorded, as a pack install deletes the ones the
+/// new pack dropped. A path that does not exist yet is removed again on rollback.
 pub(crate) async fn prepare_instance_update_backup(
     owner: &str,
     metadata: &InstanceMetadata,
@@ -77,8 +91,8 @@ pub(crate) async fn prepare_instance_update_backup(
                     &state.pool,
                 )
                 .await?;
-                let entries = content_rows::get_content_entries(
-                    &metadata.applied_content_set.id,
+                let entries = content_rows::content_entry_rows(
+                    &metadata.instance.id,
                     &state.pool,
                 )
                 .await?;
@@ -88,7 +102,7 @@ pub(crate) async fn prepare_instance_update_backup(
                 )
                 .await?;
                 let mut missing_file_ids = std::collections::HashSet::new();
-                let mut copied_file_ids = std::collections::HashSet::new();
+                let mut copied_files = std::collections::HashMap::new();
                 for binding in &bindings {
                     let file = files
                         .iter_mut()
@@ -116,7 +130,19 @@ pub(crate) async fn prepare_instance_update_backup(
                     crate::state::content_store::FileContent::Stored { .. }
                 )
             {
-                copied_file_ids.insert(file.id.clone());
+                let path = state
+                    .directories
+                    .instances_dir()
+                    .join(&metadata.instance.path)
+                    .join(crate::state::content_store::content_file_path(file));
+                // Turned off or on by hand, it is on disk under its other name only.
+                if symlink_metadata(&path).await?.is_none() {
+                    missing_file_ids.insert(file.id.clone());
+                    continue;
+                }
+                let hashes =
+                    crate::state::content_store::hash_file(&path).await?;
+                copied_files.insert(file.id.clone(), hashes.sha512);
             }
                 }
                 let skipped: std::collections::HashSet<String> = files
@@ -125,7 +151,7 @@ pub(crate) async fn prepare_instance_update_backup(
                         bindings
                             .iter()
                             .any(|binding| binding.file_id == file.id)
-                            && !copied_file_ids.contains(&file.id)
+                            && !copied_files.contains_key(&file.id)
                     })
                     .map(crate::state::content_store::content_file_path)
                     .collect();
@@ -133,7 +159,20 @@ pub(crate) async fn prepare_instance_update_backup(
                     .iter()
                     .map(|binding| binding.blob_sha512.clone())
                     .collect::<Vec<_>>();
-                let scoped_paths = scoped_paths.map(outermost_paths);
+                let scoped_paths = scoped_paths.map(|mut paths| {
+                    if state.side == shared::Side::Server {
+                        paths.extend(
+                            files.iter().map(|file| file.relative_path.clone()),
+                        );
+                        // An install replaces a file that is turned off under its other name.
+                        let off = paths
+                            .iter()
+                            .map(|path| file_path_on_disk(path, false))
+                            .collect::<Vec<_>>();
+                        paths.extend(off);
+                    }
+                    outermost_paths(paths)
+                });
                 let instance_path = state
                     .directories
                     .instances_dir()
@@ -142,8 +181,36 @@ pub(crate) async fn prepare_instance_update_backup(
                     staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
                 // A restore needs it, even when the instance has none of the paths yet.
                 crate::util::io::create_dir_all(&backup_path).await?;
+                let mut addon_folders = Vec::new();
                 match &scoped_paths {
                     Some(paths) => {
+                        if state.side == shared::Side::Server {
+                            for folder in
+                                server_addon_folders(&instance_path, &files, paths)
+                                    .await?
+                            {
+                                // Reading it through a link could delete files elsewhere.
+                                let Some(addons) =
+                                    addon_files(&instance_path, &folder).await?
+                                else {
+                                    continue;
+                                };
+                                for addon in &addons {
+                                    if !skipped.contains(addon)
+                                        && !paths.contains(addon)
+                                    {
+                                        copy_path(
+                                            &instance_path.join(addon),
+                                            &backup_path.join(addon),
+                                            &std::collections::HashSet::new(),
+                                            &state.io_semaphore,
+                                        )
+                                        .await?;
+                                    }
+                                }
+                                addon_folders.push(folder);
+                            }
+                        }
                         for path in paths {
                             let prefix = format!("{path}/");
                             let skipped = skipped
@@ -172,13 +239,23 @@ pub(crate) async fn prepare_instance_update_backup(
                         .await?;
                     }
                 }
+                if state.side == shared::Side::Server {
+                    copy_path(
+                        &kept_pack(state, &metadata.instance.id),
+                        &staging_dir.join(KEPT_PACK),
+                        &std::collections::HashSet::new(),
+                        &state.io_semaphore,
+                    )
+                    .await?;
+                }
                 let snapshot = SharedInstanceUpdateRollback {
                     files,
                     entries,
                     bindings,
                     missing_file_ids,
-                    copied_file_ids,
+                    copied_files,
                     scoped_paths,
+                    addon_folders,
                 };
                 crate::util::io::write(
                     staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE),
@@ -280,7 +357,7 @@ pub(crate) async fn restore_instance_update(
         if snapshot.missing_file_ids.contains(&binding.file_id) {
             continue;
         }
-        if snapshot.copied_file_ids.contains(&binding.file_id) {
+        if let Some(sha512) = snapshot.copied_files.get(&binding.file_id) {
             let file = snapshot
                 .files
                 .iter()
@@ -291,7 +368,7 @@ pub(crate) async fn restore_instance_update(
             let path = backup_path
                 .join(crate::state::content_store::content_file_path(file));
             if crate::state::content_store::hash_file(&path).await?.sha512
-                != binding.blob_sha512
+                != *sha512
             {
                 bail!(ErrorKind::InputError(
                     "the instance backup contains changed content".to_string(),
@@ -324,6 +401,24 @@ pub(crate) async fn restore_instance_update(
                 )
                 .await?;
             }
+            for folder in &snapshot.addon_folders {
+                for addon in
+                    addon_files(&instance_path, folder).await?.into_iter().flatten()
+                {
+                    remove_path(&instance_path.join(addon)).await?;
+                }
+                for addon in
+                    addon_files(&backup_path, folder).await?.into_iter().flatten()
+                {
+                    copy_path(
+                        &backup_path.join(&addon),
+                        &instance_path.join(&addon),
+                        &std::collections::HashSet::new(),
+                        &state.io_semaphore,
+                    )
+                    .await?;
+                }
+            }
         }
         None => {
             if tokio::fs::try_exists(&instance_path).await? {
@@ -337,6 +432,17 @@ pub(crate) async fn restore_instance_update(
             )
             .await?;
         }
+    }
+    if state.side == shared::Side::Server {
+        let kept = kept_pack(state, instance_id);
+        remove_path(&kept).await?;
+        copy_path(
+            &staging_dir.join(KEPT_PACK),
+            &kept,
+            &std::collections::HashSet::new(),
+            &state.io_semaphore,
+        )
+        .await?;
     }
     content_rows::restore_instance_content_snapshot(
         &metadata.instance.id,
@@ -352,7 +458,7 @@ pub(crate) async fn restore_instance_update(
             &snapshot.files,
             &snapshot.bindings,
             &snapshot.missing_file_ids,
-            &snapshot.copied_file_ids,
+            &snapshot.copied_files,
         )
         .await?;
     restore_instance_metadata(metadata, &state.pool).await?;
@@ -438,6 +544,59 @@ async fn restore_instance_metadata(
     Ok(())
 }
 
+/// The folders a server reads addons from that `scoped` leaves out: `plugins`, the data packs of
+/// its world, and those of any other world with an addon in `files`.
+async fn server_addon_folders(
+    instance_path: &Path,
+    files: &[InstanceFile],
+    scoped: &[String],
+) -> crate::Result<std::collections::BTreeSet<String>> {
+    let dir = instance_path.to_path_buf();
+    let level = tokio::task::spawn_blocking(move || {
+        crate::util::sandbox::level_name(&dir)
+    })
+    .await?;
+    let recorded = files.iter().filter_map(|file| {
+        server_addon_type(&file.relative_path)?;
+        let (folder, _) = file.relative_path.rsplit_once('/')?;
+        Some(folder.to_owned())
+    });
+    Ok([
+        ProjectType::Plugin.get_folder().to_owned(),
+        format!("{level}/datapacks"),
+    ]
+    .into_iter()
+    .chain(recorded)
+    .filter(|folder| !scoped.contains(folder))
+    .collect())
+}
+
+/// The addons directly in `folder` of the server at `root`, by server-relative path: none when it
+/// has no such folder, `None` when a link leads there.
+async fn addon_files(
+    root: &Path,
+    folder: &str,
+) -> crate::Result<Option<Vec<String>>> {
+    let mut path = root.to_path_buf();
+    for part in folder.split('/') {
+        path.push(part);
+        match symlink_metadata(&path).await? {
+            None => return Ok(Some(Vec::new())),
+            Some(metadata) if metadata.is_dir() => {}
+            Some(_) => return Ok(None),
+        }
+    }
+    let mut addons = Vec::new();
+    let mut entries = tokio::fs::read_dir(&path).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let addon = format!("{folder}/{}", entry.file_name().to_string_lossy());
+        if is_content_path(&addon) && !entry.file_type().await?.is_dir() {
+            addons.push(addon);
+        }
+    }
+    Ok(Some(addons))
+}
+
 /// Drops duplicates and paths inside another listed folder.
 fn outermost_paths(paths: Vec<String>) -> Vec<String> {
     let all = paths
@@ -468,13 +627,24 @@ async fn symlink_metadata(
     }
 }
 
+/// Whether it is deleted as a folder, which on Windows a link to a folder is too.
+fn is_folder(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    let link = std::os::windows::fs::FileTypeExt::is_symlink_dir(
+        &metadata.file_type(),
+    );
+    #[cfg(not(windows))]
+    let link = false;
+    metadata.is_dir() || link
+}
+
 /// Removes a file, folder or symlink without following symlinks.
 async fn remove_path(path: &Path) -> crate::Result<()> {
     match symlink_metadata(path).await? {
-        Some(metadata) if metadata.is_file() => {
-            crate::util::io::remove_file(path).await?;
+        Some(metadata) if is_folder(&metadata) => {
+            crate::util::io::remove_dir_all(path).await?;
         }
-        Some(_) => crate::util::io::remove_dir_all(path).await?,
+        Some(_) => crate::util::io::remove_file(path).await?,
         None => {}
     }
     Ok(())
@@ -505,7 +675,7 @@ async fn copy_directory(
     skipped: &std::collections::HashSet<String>,
     io_semaphore: &IoSemaphore,
 ) -> crate::Result<()> {
-    crate::util::io::create_dir_all(target).await?;
+    create_directory_like(source, target).await?;
     let mut walker = WalkDir::new(source);
     while let Some(entry) = walker.next().await {
         let entry = entry.context(crate::ErrorKind::FSError(
@@ -524,7 +694,7 @@ async fn copy_directory(
         let target_path = target.join(relative_path);
         let file_type = entry.file_type().await?;
         if file_type.is_dir() {
-            crate::util::io::create_dir_all(&target_path).await?;
+            create_directory_like(&entry_path, &target_path).await?;
         } else if file_type.is_file() {
             crate::util::fetch::copy(&entry_path, &target_path, io_semaphore)
                 .await?;
@@ -533,6 +703,26 @@ async fn copy_directory(
         }
     }
 
+    Ok(())
+}
+
+/// Creates the folder `target` with the access `source` gives: a server's programs write to its
+/// folders as their group, which Core's umask would keep out.
+async fn create_directory_like(
+    source: &Path,
+    target: &Path,
+) -> crate::Result<()> {
+    crate::util::io::create_dir_all(target).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = tokio::fs::metadata(source).await?.permissions().mode();
+        // Whatever it was, what goes in it is still to be written.
+        let access = std::fs::Permissions::from_mode(mode | 0o700);
+        tokio::fs::set_permissions(target, access).await?;
+    }
+    #[cfg(not(unix))]
+    let _ = source;
     Ok(())
 }
 
@@ -600,7 +790,7 @@ pub(crate) async fn reset_orphaned_install_stages(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::engine;
+    use crate::state::tests::{add_instance, engine};
 
     /// Keeps the file at `path` from being deleted until the answer drops.
     #[cfg(windows)]
@@ -628,6 +818,73 @@ mod tests {
         let read_only = std::fs::Permissions::from_mode(0o555);
         std::fs::set_permissions(&folder, read_only).unwrap();
         Held(folder)
+    }
+
+    /// The record keeps the hash the App stored, which a server never updates.
+    #[tokio::test]
+    async fn a_file_changed_on_disk_since_it_was_stored_is_restored() {
+        crate::install_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        add_instance(&engine, "local:changed", "changed").await;
+        let mods = engine.directories.instances_dir().join("changed/mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let stored = engine.content_store.store_bytes(b"stored").await.unwrap();
+        let now = Utc::now();
+        let file = InstanceFile {
+            id: "file".into(),
+            instance_id: "local:changed".into(),
+            relative_path: "mods/a.jar".into(),
+            file_name: "a.jar".into(),
+            enabled: true,
+            sha1: String::new(),
+            size: 6,
+            missing: false,
+            added_at: now,
+            modified_at: now,
+        };
+        engine
+            .pool
+            .with_transaction(async |tx| {
+                content_rows::upsert_instance_file(&file, &mut *tx).await?;
+                crate::state::content_store::set_file_storage(
+                    &mut *tx,
+                    "file",
+                    &stored.metadata.sha512,
+                    crate::state::content_store::FileStorageKind::Copy,
+                )
+                .await?;
+                Ok::<_, crate::Error>(())
+            })
+            .await
+            .unwrap();
+        let metadata =
+            crate::state::instances::commands::get_instance_metadata(
+                "local:changed",
+                &engine.pool,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        for name in ["a.jar", "a.jar.disabled"] {
+            std::fs::write(mods.join(name), "mine").unwrap();
+            let backup = prepare_instance_update_backup(
+                name,
+                &metadata,
+                Some(vec!["mods".into()]),
+                &engine,
+            )
+            .await
+            .unwrap();
+            std::fs::write(mods.join(name), "half an update").unwrap();
+            restore_instance_update(&backup, &metadata, &engine)
+                .await
+                .unwrap();
+            let restored = std::fs::read_to_string(mods.join(name)).unwrap();
+            assert_eq!(restored, "mine", "{name}");
+            std::fs::remove_file(mods.join(name)).unwrap();
+        }
     }
 
     /// Restoring what is left of it would delete the rest from the instance.

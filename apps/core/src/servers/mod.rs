@@ -599,17 +599,29 @@ impl Servers {
         id: &str,
         crashed: Option<&str>,
     ) -> Result<(), ServerError> {
-        // A server that exited during a hot backup, such as a crash restart, starts once the
-        // copy is done. A copy ends within the shim's ten-minute hold.
-        self.until(|servers| !servers.is_copying(id)).await;
-        let server = server_rows::get(&self.db, &self.engine, id)
-            .await?
-            .ok_or_else(|| ServerError::NotFound(id.into()))?;
-        if self.engine_installing(id) {
-            return Err(ServerError::Installing);
-        }
-        {
+        let server = loop {
+            // A server that exited during a hot backup, such as a crash restart, starts once the
+            // copy is done. A copy ends within the shim's ten-minute hold. A crash restart also
+            // waits for a backup that holds the server stopped.
+            self.until(|servers| {
+                !servers.is_copying(id)
+                    && (crashed.is_none()
+                        || servers.phase(id) != Some(Phase::Installing))
+            })
+            .await;
+            let server = server_rows::get(&self.db, &self.engine, id)
+                .await?
+                .ok_or_else(|| ServerError::NotFound(id.into()))?;
+            if self.engine_installing(id) {
+                return Err(ServerError::Installing);
+            }
             let mut live = self.live();
+            let installing = live
+                .get(id)
+                .is_some_and(|live| live.phase == Phase::Installing);
+            if installing && crashed.is_some() {
+                continue;
+            }
             match crashed {
                 None => {
                     self.owner_acted_locked(id);
@@ -622,10 +634,7 @@ impl Servers {
                     }
                 }
             }
-            if live
-                .get(id)
-                .is_some_and(|live| live.phase == Phase::Installing)
-            {
+            if installing {
                 return Err(ServerError::Installing);
             }
             // The lock also covers a shim this Core does not know, such as one a crashed Core
@@ -643,7 +652,8 @@ impl Servers {
                     child: None,
                 },
             );
-        }
+            break server;
+        };
         let run_id = uuid::Uuid::new_v4().to_string();
         let result = self.launch(&server, &run_id).await;
         match result {
@@ -1091,9 +1101,25 @@ impl Servers {
     /// Hold a stopped server while its content changes: it cannot start, and no second hold is
     /// taken, until the hold drops.
     pub fn hold(self: &Arc<Self>, id: &str) -> Result<Hold, ServerError> {
-        let mut live = self.live();
+        let live = self.live();
         // An install is the owner's action: a crash restart waiting to start is cancelled.
         self.owner_acted_locked(id);
+        self.hold_locked(live, id)
+    }
+
+    /// As [`hold`](Self::hold), for a backup, which only reads: a crash restart waits for it.
+    pub fn hold_for_backup(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> Result<Hold, ServerError> {
+        self.hold_locked(self.live(), id)
+    }
+
+    fn hold_locked(
+        self: &Arc<Self>,
+        mut live: Tracked<'_, HashMap<String, Live>>,
+        id: &str,
+    ) -> Result<Hold, ServerError> {
         match live.get(id).map(|live| live.phase) {
             Some(Phase::Installing) => return Err(ServerError::Installing),
             Some(_) => return Err(ServerError::AlreadyRunning),

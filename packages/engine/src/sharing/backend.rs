@@ -161,8 +161,8 @@ pub mod fake {
     use std::future::{Ready, ready};
     use std::sync::{Arc, Mutex};
 
-    use rsfx::http::http::Method;
-    use rsfx::http::{HttpRouter, HttpServer};
+    use rsfx::http::http::{Method, Request, Response, StatusCode};
+    use rsfx::http::{Body, HttpRouter, HttpServer};
     use rsfx::rpc::{
         Failure, Rpc, RpcContext, RpcGroup, RpcMiddleware, RpcSerialization,
         RpcServer, RpcServerBuilder, Unary,
@@ -250,7 +250,8 @@ pub mod fake {
             }
         }
 
-        /// Serves `server` on a free local port, and answers the backend's URL.
+        /// Serves `server` on a free local port, and answers the backend's URL. Its friends socket
+        /// refuses every session.
         pub async fn serve(server: RpcServer) -> String {
             let router = HttpRouter::new()
                 .add(
@@ -258,6 +259,18 @@ pub mod fake {
                     Paths.rpc,
                     server.http_handler(RpcSerialization::Json),
                 )
+                .and_then(|router| {
+                    router.add(
+                        Method::GET,
+                        Paths.friends,
+                        |_: Request<Body>| async {
+                            Response::builder()
+                                .status(StatusCode::UNAUTHORIZED)
+                                .body(Body::empty())
+                                .expect("a valid answer")
+                        },
+                    )
+                })
                 .expect("a valid route");
             let http = HttpServer::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", http.local_addr().unwrap());
