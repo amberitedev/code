@@ -9,7 +9,7 @@ import { REPOSITORY_URL } from '../lib/releases.ts'
 import { AppRoute } from '../routes.ts'
 
 const mods = ['Sodium', 'Lithium', "Farmer's Delight", 'Supplementaries', "Xaero's Minimap"]
-const code = 'K7Q4XM'
+const code = 'K7QD4MXR'
 
 // The clock times are illustrative; the copy never claims how long setup takes.
 const agenda = [

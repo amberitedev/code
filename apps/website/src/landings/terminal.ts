@@ -15,7 +15,7 @@ const session: ReadonlyArray<{ text: string; kind?: 'cmd' | 'ok' | 'dim' }> = [
 	{ text: 'copal login', kind: 'cmd' },
 	{ text: 'Your one-time code' },
 	{ text: 'K7QD-4MXR   expires in 15 minutes' },
-	{ text: 'Signed in as maya.', kind: 'ok' },
+	{ text: 'Logged in. Account: maya', kind: 'ok' },
 	{ text: 'cat bill.txt', kind: 'cmd' },
 ]
 

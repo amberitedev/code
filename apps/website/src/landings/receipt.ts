@@ -143,7 +143,7 @@ export const ReceiptLanding = <M>(h: Html.H<M>) =>
 									h.div('attic-pc'),
 									h.hr,
 									h.div.class('c small').children('ENTER THIS CODE IN THE APP'),
-									h.div.class('c code').children('4K7-Q2M'),
+									h.div.class('c code').children('K7QD-4MXR'),
 									h.hr,
 									Row(h, 'SERVER', 'DRIFTWOOD SMP'),
 									h.div

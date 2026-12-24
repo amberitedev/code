@@ -46,7 +46,7 @@ export const ApprovePage = <M>(h: Html.H<M>, search: string | undefined) => {
 								h.h2('No Amberite yet?'),
 								h.p(
 									h.a.attr('href', AppRoute.App.href()).children('Download the App'),
-									', sign in, then open this link again.',
+									', sign in with Minecraft, then open this link again.',
 								),
 							),
 						]
