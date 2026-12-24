@@ -757,8 +757,9 @@ pub(crate) async fn with_projects(
     Ok(content)
 }
 
-/// The instance's content entries, and its files by id. A file its owner put in a folder by hand
-/// has no entry, but a push shares it, so with `owned` it gets one here as their own.
+/// The instance's content entries, and its files by id. With `owned`, as a push of its owner reads
+/// them: a file put in a folder by hand, which has no entry, gets one as their own, and their own
+/// files are named by what Modrinth knows them as.
 pub(crate) async fn content_for_update(
     metadata: &crate::state::InstanceMetadata,
     owned: bool,
@@ -780,17 +781,44 @@ pub(crate) async fn content_for_update(
     }
     let tracked = entries
         .iter()
-        .filter_map(|entry| entry.file_id.as_deref())
+        .filter_map(|entry| entry.file_id.clone())
         .collect::<HashSet<_>>();
     let untracked = files
         .values()
-        .filter(|file| !file.missing && !tracked.contains(file.id.as_str()))
-        .filter_map(|file| Some((file, project_type_for_file(file)?)))
+        .filter(|file| !file.missing && !tracked.contains(&file.id))
+        .filter_map(|file| {
+            Some(ContentEntry {
+                id: file.id.clone(),
+                instance_id: file.instance_id.clone(),
+                content_set_id: metadata.applied_content_set.id.clone(),
+                file_id: Some(file.id.clone()),
+                project_type: project_type_for_file(file)?,
+                project_id: None,
+                version_id: None,
+                source_kind: ContentSourceKind::Local,
+                server_requirement: ContentRequirement::Required,
+                client_requirement: ContentRequirement::Required,
+                enabled: file.enabled,
+                sides_unlocked: false,
+                server_override: false,
+                added_at: file.added_at,
+                modified_at: file.modified_at,
+            })
+        });
+    entries.extend(untracked);
+
+    let mut unnamed = entries
+        .iter_mut()
+        .filter(|entry| {
+            entry.source_kind == ContentSourceKind::Local
+                && entry.version_id.is_none()
+        })
+        .filter_map(|entry| {
+            let file = files.get(entry.file_id.as_ref()?)?;
+            Some((entry, file.sha1.as_str()))
+        })
         .collect::<Vec<_>>();
-    let hashes = untracked
-        .iter()
-        .map(|(file, _)| file.sha1.as_str())
-        .collect::<Vec<_>>();
+    let hashes = unnamed.iter().map(|(_, sha1)| *sha1).collect::<Vec<_>>();
     let known = CachedEntry::get_file_many(
         &hashes,
         None,
@@ -802,30 +830,13 @@ pub(crate) async fn content_for_update(
     .into_iter()
     .map(|known| (known.hash.clone(), known))
     .collect::<HashMap<_, _>>();
-    let untracked = untracked
-        .into_iter()
-        .map(|(file, project_type)| {
-            let known = known.get(&file.sha1);
-            ContentEntry {
-                id: file.id.clone(),
-                instance_id: file.instance_id.clone(),
-                content_set_id: metadata.applied_content_set.id.clone(),
-                file_id: Some(file.id.clone()),
-                project_type,
-                project_id: known.map(|known| known.project_id.clone()),
-                version_id: known.map(|known| known.version_id.clone()),
-                source_kind: ContentSourceKind::Local,
-                server_requirement: ContentRequirement::Required,
-                client_requirement: ContentRequirement::Required,
-                enabled: file.enabled,
-                sides_unlocked: false,
-                server_override: false,
-                added_at: file.added_at,
-                modified_at: file.modified_at,
-            }
-        })
-        .collect::<Vec<_>>();
-    entries.extend(untracked);
+    for (entry, sha1) in &mut unnamed {
+        if let Some(known) = known.get(*sha1) {
+            entry.project_id = Some(known.project_id.clone());
+            entry.version_id = Some(known.version_id.clone());
+        }
+    }
+    drop(unnamed);
     Ok((entries, files))
 }
 

@@ -1746,12 +1746,22 @@ async fn an_owners_update_replaces_what_they_pushed_and_keeps_what_they_did_not(
     }));
     let client = serve(Arc::clone(&engine), Arc::new(Host));
 
-    // The owner pushed `a-1.jar` and `pushed.jar` as version 1, then added `added.jar`.
+    // The owner pushed `a-1.jar`, which they added as a file, and `pushed.jar`, which they put in
+    // the folder, as version 1. Then they put `added.jar` in.
     let id = "local:owner";
     add_instance(&engine, id, "owner").await;
     let mods = engine.directories.instances_dir().join("owner/mods");
     std::fs::create_dir_all(&mods).unwrap();
-    std::fs::write(mods.join("a-1.jar"), "version 1").unwrap();
+    let added = dir.path().join("a-1.jar");
+    std::fs::write(&added, "version 1").unwrap();
+    crate::api::instance::add_project_from_path(
+        &engine,
+        id,
+        &added,
+        Some(crate::state::ProjectType::Mod),
+    )
+    .await
+    .unwrap();
     std::fs::write(mods.join("pushed.jar"), "pushed").unwrap();
     std::fs::write(mods.join("added.jar"), "added").unwrap();
     let known = CacheValue::File(CachedFile {
@@ -1867,4 +1877,17 @@ async fn an_owners_update_replaces_what_they_pushed_and_keeps_what_they_did_not(
     // A push is refused while the applied version is older than the latest.
     assert_eq!(attachment.applied_version, Some(2));
     assert_eq!(attachment.latest_version, Some(2));
+
+    // It sends what the update placed too, so only their addition is new.
+    let push =
+        crate::api::instance::get_shared_instance_publish_preview(&engine, id)
+            .await
+            .unwrap()
+            .unwrap();
+    let changed = push
+        .diffs
+        .iter()
+        .map(|diff| diff.project_id.as_deref().or(diff.file_name.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(changed, [Some("added.jar")]);
 }

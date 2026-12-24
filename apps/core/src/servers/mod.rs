@@ -610,6 +610,10 @@ impl Servers {
                 .ok_or_else(|| ServerError::NotFound(id.into()))?;
             if self.engine_installing(id) {
                 if crashed.is_some() {
+                    // An update Core holds the server for came first: wait for how it ends.
+                    if self.phase(id) == Some(Phase::Installing) {
+                        continue;
+                    }
                     self.retries().remove(id);
                 }
                 return Err(ServerError::Installing);

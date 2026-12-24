@@ -26,7 +26,7 @@ const messages = defineMessages({
 	ownerDescription: {
 		id: 'sharing.update.owner-description',
 		defaultMessage:
-			'Version {version} was pushed from another computer. Updating makes these changes. Mods and files you added here since your last push stay. Your other changes that you have not pushed are replaced.',
+			'Version {version} was pushed from another computer. Updating makes these changes. Mods and files you added here since your last push stay, and mods you turned off stay off. Your other changes that you have not pushed are replaced.',
 	},
 	loading: { id: 'sharing.update.loading', defaultMessage: 'Checking for updates…' },
 	upToDate: { id: 'sharing.update.up-to-date', defaultMessage: 'This instance is up to date.' },
