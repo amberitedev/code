@@ -532,7 +532,6 @@ export const PublishModalNoDeps = Html.component({
 					),
 			h.div.class('flex flex-row justify-end gap-2').children(
 				Button(h, { type: 'outlined', disabled: pushing })
-					.class('!border')
 					.on('click', Message.Hid())
 					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 				restarts
@@ -602,11 +601,9 @@ export const PublishModalNoDeps = Html.component({
 						),
 						h.div.class('flex flex-wrap justify-end gap-2').children(
 							Button(h, { type: 'outlined' })
-								.class('!border')
 								.on('click', Message.AnsweredPlayers({ restart: null }))
 								.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 							Button(h, { type: 'outlined' })
-								.class('!border')
 								.on('click', Message.AnsweredPlayers({ restart: false }))
 								.children(t(messages.applyOnNextStop)),
 							Button(h, { type: 'colored', color: 'brand' })

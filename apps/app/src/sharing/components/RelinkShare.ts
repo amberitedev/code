@@ -309,7 +309,6 @@ export const RelinkShare = Html.component({
 							preview === null
 								? [
 										Button(h, { type: 'outlined' })
-											.class('!border')
 											.on('click', Message.Hid())
 											.children(XIcon(h), t(commonMessages.cancelButton)),
 										Button(h, {
@@ -322,7 +321,6 @@ export const RelinkShare = Html.component({
 									]
 								: [
 										Button(h, { type: 'outlined', disabled: relinking })
-											.class('!border')
 											.on('click', Message.ClickedBack())
 											.children(LeftArrowIcon(h), t(commonMessages.backButton)),
 										Button(h, {

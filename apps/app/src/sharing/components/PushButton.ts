@@ -75,7 +75,7 @@ const PushButtonNoDeps = Html.component({
 					size: 'lg',
 					disabled: disabled || push !== undefined,
 				})
-					.class('shrink-0', !primary && '!border')
+					.class('shrink-0')
 					.on('click', Message.Clicked())
 					.children(
 						UploadIcon(h).attr('aria-hidden', 'true'),

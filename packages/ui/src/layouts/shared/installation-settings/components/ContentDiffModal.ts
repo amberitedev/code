@@ -159,7 +159,6 @@ export const ContentDiffModal = <M, R = never>(
 				.class('flex justify-end gap-2 pt-4')
 				.children(
 					Button(h, { type: 'outlined' })
-						.class('!border')
 						.on('click', onCancel)
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'brand' })

@@ -390,10 +390,9 @@ export const JoinShareNoDeps = Html.component({
 			h.div.class('flex justify-end gap-2').children(
 				many
 					? Button(h, { type: 'outlined', disabled: loadingNext })
-							.class('!border')
 							.on('click', Message.ClickedSkip())
 							.children(ArrowRightToLineIcon(h).attr('aria-hidden', 'true'), t(messages.skip))
-					: !warns && cancel.class('!border'),
+					: !warns && cancel,
 				warns &&
 					Button(h, {
 						type: 'quiet',
