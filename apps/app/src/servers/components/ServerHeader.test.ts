@@ -5,6 +5,7 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { onCore } from '../../playing/testInstance.ts'
@@ -63,6 +64,31 @@ it.effect('lets a server that is still starting be stopped but not restarted', (
 					notification: { title: 'Failed to stop server', text: 'It is busy.', type: 'error' },
 				}),
 			),
+	),
+)
+
+it.effect('a server can be killed while its restart hangs', () =>
+	scene(props(testServer({ power: 'running' })), (s) =>
+		s
+			.click(button('Restart'))
+			.expectExact(SetServerPower.make({ ...target, action: 'restart' }))
+			.props(props(testServer({ power: 'stopping' })))
+			.expect(button('Stopping'))
+			.toBeDisabled()
+			.expect(button('Force stop options'))
+			.toBeDisabled(false)
+			.resolve(SetServerPower, { _tag: 'ChangedPower' }),
+	),
+)
+
+it.effect('says that the server crashed', () =>
+	scene(props(testServer({ power: 'crashed' })), (s) =>
+		s
+			.expect(Locator.text('Crashed'))
+			.toExist()
+			.props(props(testServer({ power: 'running' })))
+			.expect(Locator.text('Crashed'))
+			.toBeAbsent(),
 	),
 )
 

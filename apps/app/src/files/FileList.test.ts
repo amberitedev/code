@@ -127,6 +127,49 @@ it.effect('renaming a file inside a folder keeps it in that folder', () =>
 	),
 )
 
+it.effect('an undo that failed does not block the one before it', () =>
+	folder([item('a.txt', 'file')], {}, (scene) => {
+		const move = (source: string, destination: string) => ({
+			_tag: 'Moved' as const,
+			source,
+			destination,
+		})
+		const undo = (source: string, destination: string) =>
+			ChangeFiles.make({ ...at, action: { _tag: 'Move', source, destination, by: 'undo' } })
+		const rename = (name: string) =>
+			scene
+				.childEmit(Menu, 'a.txt', pick('rename'))
+				.type(HtmlLocator.role('textbox').pipe(Locator.inside(Locator.tag('form'))), name)
+				.submit(nameForm)
+				.resolve(ChangeFiles, move('a.txt', name))
+		rename('b.txt')
+		rename('c.txt')
+		scene
+			.subscription('effect/ui/html/document:"keydown"', { _tag: 'PressedUndo' })
+			.expectExact(undo('c.txt', 'a.txt'))
+			.resolve(ChangeFiles, { _tag: 'Failed', failure: 'Rename', reason: 'It is in use.' })
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: { title: 'Rename failed', text: 'It is in use.', type: 'error' },
+				}),
+			)
+			.subscription('effect/ui/html/document:"keydown"', { _tag: 'PressedUndo' })
+			.expectExact(undo('b.txt', 'a.txt'))
+			.resolve(ChangeFiles, { ...move('b.txt', 'a.txt'), by: 'undo' })
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Rename undone',
+						text: 'a.txt has been restored to its original name',
+						type: 'success',
+					},
+				}),
+			)
+	}),
+)
+
 it.effect('a name that cannot be used says why, and nothing changes', () =>
 	folder([item('config', 'directory')], {}, (scene) =>
 		scene

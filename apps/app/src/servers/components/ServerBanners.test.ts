@@ -166,6 +166,31 @@ it.effect('puts what failed in front, retries it, and dismisses all that ended',
 	),
 )
 
+it.effect('a failed restore has no Retry, as a Core only makes a backup again', () =>
+	scene(
+		{
+			installs: [],
+			backups: queue([backup('b1', 'Nightly', [{ ...failedOperation, operationType: 'restore' }])]),
+		},
+		(s) =>
+			s.expect(Locator.text('The disk is full.')).toExist().expect(button('Retry')).toBeAbsent(),
+	),
+)
+
+it.effect('says nothing of a scheduled backup that worked', () => {
+	const made = { ...failedOperation, state: 'completed', error: null } as const
+	return scene(
+		{
+			installs: [],
+			backups: queue([
+				{ ...backup('b1', 'Hourly', [made]), automated: true },
+				backup('b2', 'Mine', [made]),
+			]),
+		},
+		(s) => s.expect(button('Dismiss')).toExist().expect(button('2 alerts')).toBeAbsent(),
+	)
+})
+
 it.effect('offers to push changes once someone installed the share', () => {
 	return scene(
 		{ installs: [], backups: queue([]) },
