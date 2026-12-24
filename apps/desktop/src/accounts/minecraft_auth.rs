@@ -5,7 +5,9 @@ use anyhow::Context;
 use reqwest::StatusCode;
 
 pub use crate::accounts::state::MinecraftAccountSummary;
-use crate::accounts::state::{Credentials, MinecraftLoginFlow};
+use crate::accounts::state::{
+    Credentials, MicrosoftPrompt, MinecraftLoginFlow,
+};
 use engine::INSECURE_REQWEST_CLIENT;
 
 #[tracing::instrument]
@@ -24,8 +26,9 @@ pub async fn check_reachable() -> engine::Result<()> {
 #[tracing::instrument(skip(state))]
 pub async fn begin_login(
     state: &Desktop,
+    prompt: MicrosoftPrompt,
 ) -> engine::Result<MinecraftLoginFlow> {
-    crate::accounts::state::login_begin(state.db()).await
+    crate::accounts::state::login_begin(prompt, state.db()).await
 }
 
 #[tracing::instrument(skip_all)]

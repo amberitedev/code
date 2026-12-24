@@ -1,6 +1,6 @@
 import { WatchOnboarding } from '@amberite/client-runtime/queries/desktop'
 import type { Onboarding } from '@amberite/contracts/host'
-import { MinecraftSignIn, MinecraftSignInFailed } from '@amberite/contracts/accounts'
+import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -18,7 +18,6 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { NewInstance, OpenedNewInstance } from '../../shell/new-instance.ts'
-import { AccountWindows, AskedAlsoYours } from '../windows.ts'
 import {
 	MinecraftAccountsCard,
 	MinecraftSignInErrorModal,
@@ -88,7 +87,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCreateInstance: {},
 	ClickedSignInToMinecraft: {},
 	ClickedDismiss: {},
-	SignedInToMinecraft: { signedIn: Schema.NullOr(MinecraftSignIn) },
+	SignedInToMinecraft: {},
 	FailedMinecraftSignIn: { failure: MinecraftSignInFailed },
 	HidFailure: {},
 })
@@ -133,17 +132,12 @@ export const OnboardingSidebarNoDeps = Html.component({
 			$.run(
 				SignInToMinecraft.make().pipe(
 					Command.match({
-						onSuccess: (signedIn) => Message.SignedInToMinecraft({ signedIn }),
+						onSuccess: () => Message.SignedInToMinecraft(),
 						onFailure: (failure) => Message.FailedMinecraftSignIn({ failure }),
 					}),
 				),
 			),
-		SignedInToMinecraft: ($, { signedIn }) => {
-			const ended = $.evolve({ failure: null })
-			return signedIn?.askAboutOthers
-				? ended.send(AccountWindows, AskedAlsoYours({ minecraftId: signedIn.minecraftId }))
-				: ended
-		},
+		SignedInToMinecraft: ($) => $.evolve({ failure: null }),
 		FailedMinecraftSignIn: ($, { failure }) => $.evolve({ failure }),
 		ClickedDismiss: ($) => $.run(SetChecklistDismissed.make({ dismissed: true })),
 		HidFailure: ($) => $.evolve({ failure: null }),

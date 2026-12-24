@@ -6,7 +6,7 @@ use engine::{BackendSession, ErrorKind};
 use futures::{StreamExt as _, stream};
 use uuid::Uuid;
 
-use crate::accounts::state::{Credentials, prove};
+use crate::accounts::state::{Credentials, Proven, prove};
 use crate::accounts::{mr_auth, self_hosted};
 use crate::presence::Presence;
 use crate::state::Desktop;
@@ -28,19 +28,12 @@ pub enum LinkError {
     Other(#[from] engine::Error),
 }
 
-/// A Minecraft account that was not linked.
-pub struct Unlinked {
-    pub id: Uuid,
-    /// `None` when it is linked to someone else's Amberite account.
-    pub error: Option<engine::Error>,
-}
-
-/// Signs in to the Amberite account `account` is linked to. Answers whether that just made it.
+/// Signs in to the Amberite account `account` is linked to, which is made when there is none.
 pub async fn sign_in(
     desktop: &Desktop,
     presence: &Presence,
     account: &Credentials,
-) -> Result<bool, LinkError> {
+) -> Result<(), LinkError> {
     let api = engine::self_hosted::accounts::api(&desktop.sessions)
         .ok_or_else(|| engine::Error::from(ErrorKind::NotLoggedIn))?;
     let proven = prove(account, &origin(api))
@@ -57,41 +50,33 @@ pub async fn sign_in(
     let id = account.offline_profile.id;
     Credentials::set_proven_name(id, Some(&proven.name), desktop.pool())
         .await?;
-    Ok(signed_in.created)
+    Ok(())
 }
 
-/// Links `ids`, Minecraft accounts of the launcher, to the signed-in Amberite account, or brings
-/// the names of linked ones up to date. Answers those it could not link.
+/// Links `account`, which its owner just signed in to, to the signed-in Amberite account. False
+/// when it is linked to someone else's.
 pub async fn link(
     desktop: &Desktop,
-    ids: Vec<Uuid>,
-) -> Result<Vec<Unlinked>, LinkError> {
+    account: &Credentials,
+) -> Result<bool, LinkError> {
     let session = session(desktop)?;
-    let origin = origin(&session.base_url);
-    let proofs = stream::iter(ids)
-        .map(|id| {
-            let origin = &origin;
-            async move { (id, prove_saved(desktop, id, origin).await) }
-        })
-        .buffered(PROOFS_AT_ONCE)
-        .collect::<Vec<_>>()
-        .await;
+    let proven = prove(account, &origin(&session.base_url))
+        .await
+        .map_err(|error| LinkError::Minecraft(error.into()))?;
+    let id = account.offline_profile.id;
+    let taken = send_proofs(desktop, &session, &[(id, proven)]).await?;
+    Ok(taken.is_empty())
+}
 
-    let mut unlinked = Vec::new();
-    let mut proven = Vec::new();
-    for (id, proof) in proofs {
-        match proof {
-            Ok(proof) => proven.push((id, proof)),
-            Err(error) => unlinked.push(Unlinked {
-                id,
-                error: Some(error),
-            }),
-        }
-    }
-    if proven.is_empty() {
-        return Ok(unlinked);
-    }
+/// Links the accounts proven, or brings the names of linked ones up to date. Answers those linked
+/// to someone else's Amberite account.
+async fn send_proofs(
+    desktop: &Desktop,
+    session: &BackendSession,
+    proven: &[(Uuid, Proven)],
+) -> Result<Vec<Uuid>, LinkError> {
     let backend = self_hosted::client(&session.base_url, &session.bearer)?;
+    let mut others = Vec::new();
     for batch in proven.chunks(MAX_PROOFS as usize) {
         let proofs = batch.iter().map(|(_, one)| one.proof.clone()).collect();
         let taken = backend
@@ -100,10 +85,7 @@ pub async fn link(
             .taken;
         for (id, one) in batch {
             if taken.contains(&id.to_string()) {
-                unlinked.push(Unlinked {
-                    id: *id,
-                    error: None,
-                });
+                others.push(*id);
             } else {
                 Credentials::set_proven_name(
                     *id,
@@ -114,7 +96,7 @@ pub async fn link(
             }
         }
     }
-    Ok(unlinked)
+    Ok(others)
 }
 
 /// Tells the backend the new names of linked Minecraft accounts that were renamed, so friends
@@ -140,12 +122,26 @@ pub async fn update_names(desktop: &Desktop) -> Result<(), LinkError> {
     for id in gone {
         Credentials::set_proven_name(id, None, desktop.pool()).await?;
     }
-    for unlinked in link(desktop, renamed).await? {
-        tracing::warn!(
-            "Could not update the name of Minecraft account {}: {:?}",
-            unlinked.id,
-            unlinked.error
-        );
+    let origin = origin(&session.base_url);
+    let proofs = stream::iter(renamed)
+        .map(|id| {
+            let origin = &origin;
+            async move { (id, prove_saved(desktop, id, origin).await) }
+        })
+        .buffered(PROOFS_AT_ONCE)
+        .collect::<Vec<_>>()
+        .await;
+    let mut proven = Vec::new();
+    for (id, proof) in proofs {
+        match proof {
+            Ok(proof) => proven.push((id, proof)),
+            Err(error) => tracing::warn!(
+                "Could not prove the new name of Minecraft account {id}: {error:?}"
+            ),
+        }
+    }
+    for id in send_proofs(desktop, &session, &proven).await? {
+        tracing::warn!("Minecraft account {id} is someone else's by now");
     }
     Ok(())
 }
@@ -154,7 +150,7 @@ async fn prove_saved(
     desktop: &Desktop,
     id: Uuid,
     origin: &str,
-) -> engine::Result<crate::accounts::state::Proven> {
+) -> engine::Result<Proven> {
     let account = Credentials::renewed(id, desktop.pool())
         .await?
         .ok_or(ErrorKind::NoMinecraftProfile)?;

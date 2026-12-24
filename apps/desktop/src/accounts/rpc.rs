@@ -12,9 +12,9 @@ use url::Url;
 
 use crate::{
     accounts::{
-        amberite::{self, LinkError, Unlinked},
+        amberite::{self, LinkError},
         minecraft_auth, mr_auth,
-        state::{Credentials, ModrinthCredentials},
+        state::{Credentials, MicrosoftPrompt, ModrinthCredentials},
     },
     desktop::AppSlot,
     engine_handle::EngineHandle,
@@ -27,11 +27,10 @@ rsfx::import!({
     AccountRpcs,
     Accounts,
     MinecraftAccount,
-    MinecraftSignIn,
+    MinecraftAccountTaken,
     MinecraftSignInFailed,
     MinecraftSignInFailure,
     MinecraftUnreachable,
-    NotLinked,
     SignInCanceled,
     SignInFailed,
     SignInFailure,
@@ -41,7 +40,7 @@ rsfx::import!({
 rsfx::import!({ BackendError } from "@amberite/contracts/backend");
 
 use account_rpcs::{
-    CheckMinecraftReachable, LinkMinecraftAccounts, RemoveAccount,
+    CheckMinecraftReachable, LinkMinecraftAccount, RemoveAccount,
     RemoveMinecraftAccount, SetActiveMinecraftAccount, SignIn,
     SignInToMinecraft, SignOut, SwitchAccount, WatchAccounts,
     WatchMinecraftAccounts,
@@ -102,43 +101,79 @@ pub fn handlers(
                             .map_err(minecraft_failed)?
                             .ok_or(AccountNotFound { id: id.to_string() })
                             .map_err(account_rpcs::SignInError::from)?,
-                        None => microsoft_sign_in(&desktop, &host.app).await?,
+                        None => {
+                            microsoft_sign_in(
+                                &desktop,
+                                &host.app,
+                                MicrosoftPrompt::SelectAccount,
+                            )
+                            .await?
+                        }
                     };
-                    let created =
-                        amberite::sign_in(&desktop, &host.presence, &account)
-                            .await
-                            .map_err(|error| match error {
-                                LinkError::Minecraft(error) => {
-                                    minecraft_failed(error)
-                                }
-                                error => sign_in_failed(&error),
-                            })?;
+                    amberite::sign_in(&desktop, &host.presence, &account)
+                        .await
+                        .map_err(|error| match error {
+                            LinkError::Minecraft(error) => {
+                                minecraft_failed(error)
+                            }
+                            error => sign_in_failed(&error),
+                        })?;
                     focus_main_window(&host.app).await;
-                    Ok(minecraft_sign_in(&desktop, &account, created).await)
+                    Ok(())
                 }
             }
         })
         .handle({
             let host = host.clone();
-            move |LinkMinecraftAccounts { ids }, _| {
+            move |_: LinkMinecraftAccount, _| {
                 let host = host.clone();
                 async move {
                     let desktop = host.ready().await.map_err(never)?;
-                    let unlinked = amberite::link(&desktop, ids)
+                    let playing = minecraft_auth::users(&desktop)
                         .await
-                        .map_err(|error| match &error {
+                        .map_err(die_as)?
+                        .into_iter()
+                        .find(|account| account.active);
+                    let account = microsoft_sign_in(
+                        &desktop,
+                        &host.app,
+                        MicrosoftPrompt::Login,
+                    )
+                    .await?;
+                    // Signing in made it the one to play as.
+                    if let Some(playing) = playing {
+                        minecraft_auth::set_default_user(
+                            &desktop,
+                            playing.profile.id,
+                        )
+                        .await
+                        .map_err(die_as)?;
+                    }
+                    let linked = amberite::link(&desktop, &account)
+                        .await
+                        .map_err(|error| match error {
                             LinkError::Backend(BackendCallError::Refused(
                                 BackendError::LimitReached(reached),
                             )) => Failure::Fail(
-                                account_rpcs::LinkMinecraftAccountsError::from(
+                                account_rpcs::LinkMinecraftAccountError::from(
                                     TooManyMinecraftAccounts {
                                         limit: reached.limit as i64,
                                     },
                                 ),
                             ),
-                            _ => sign_in_failed(&error),
+                            LinkError::Minecraft(error) => {
+                                minecraft_failed(error)
+                            }
+                            error => sign_in_failed(&error),
                         })?;
-                    Ok(unlinked.into_iter().map(not_linked).collect())
+                    focus_main_window(&host.app).await;
+                    if !linked {
+                        let name = account.offline_profile.name;
+                        return Err(Failure::Fail(
+                            MinecraftAccountTaken { name }.into(),
+                        ));
+                    }
+                    Ok(())
                 }
             }
         })
@@ -206,8 +241,12 @@ pub fn handlers(
                 let host = host.clone();
                 async move {
                     let desktop = host.ready().await.map_err(never)?;
-                    let account =
-                        microsoft_sign_in(&desktop, &host.app).await?;
+                    let account = microsoft_sign_in(
+                        &desktop,
+                        &host.app,
+                        MicrosoftPrompt::SelectAccount,
+                    )
+                    .await?;
                     // Someone who signed out may be adding this one to an account they have, and
                     // a new account of its own would keep it from being linked.
                     let first = ModrinthCredentials::get_all(
@@ -217,21 +256,20 @@ pub fn handlers(
                     .await
                     .map_err(die_as)?
                     .is_empty();
-                    let created = first
-                        && amberite::sign_in(
+                    // They can already play, so this half may fail alone.
+                    if first
+                        && let Err(error) = amberite::sign_in(
                             &desktop,
                             &host.presence,
                             &account,
                         )
                         .await
-                        // They can already play, so this half may fail alone.
-                        .unwrap_or_else(|error| {
-                            tracing::warn!(
-                                "Could not sign in to Amberite: {error}"
-                            );
-                            false
-                        });
-                    Ok(minecraft_sign_in(&desktop, &account, created).await)
+                    {
+                        tracing::warn!(
+                            "Could not sign in to Amberite: {error}"
+                        );
+                    }
+                    Ok(())
                 }
             }
         })
@@ -332,21 +370,6 @@ fn minecraft_account(
     }
 }
 
-/// A finished sign-in with `account`, which `created` an Amberite account.
-async fn minecraft_sign_in(
-    desktop: &Desktop,
-    account: &Credentials,
-    created: bool,
-) -> MinecraftSignIn {
-    MinecraftSignIn {
-        minecraft_id: account.offline_profile.id,
-        ask_about_others: created
-            && minecraft_auth::users(desktop)
-                .await
-                .is_ok_and(|accounts| accounts.len() > 1),
-    }
-}
-
 /// A finished sign-in leaves Microsoft's window, so the App's comes forward.
 async fn focus_main_window(app: &AppSlot) {
     if crate::dev::may_take_focus()
@@ -360,11 +383,12 @@ async fn focus_main_window(app: &AppSlot) {
 async fn microsoft_sign_in<E>(
     desktop: &Desktop,
     app: &AppSlot,
+    prompt: MicrosoftPrompt,
 ) -> Result<Credentials, Failure<E>>
 where
     E: From<SignInCanceled> + From<MinecraftSignInFailed>,
 {
-    let flow = minecraft_auth::begin_login(desktop)
+    let flow = minecraft_auth::begin_login(desktop, prompt)
         .await
         .map_err(minecraft_failed)?;
     let app = app.wait().await;
@@ -442,16 +466,6 @@ fn minecraft_failed<E: From<MinecraftSignInFailed>>(
         }
         .into(),
     )
-}
-
-fn not_linked(unlinked: Unlinked) -> NotLinked {
-    NotLinked {
-        id: unlinked.id,
-        reason: unlinked.error.map(|error| {
-            tracing::warn!("{error:?}");
-            minecraft_reason(&error)
-        }),
-    }
 }
 
 /// A Minecraft sign-in failure, as the UI words it.

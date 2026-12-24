@@ -80,30 +80,17 @@ export const MinecraftAccount = Schema.Struct({
 })
 export type MinecraftAccount = typeof MinecraftAccount.Type
 
-/** A Minecraft account that could not be linked. */
-export const NotLinked = Schema.Struct({
-	id: Schema.String.check(Schema.isUUID()),
-	/** Null when it is linked to someone else's Amberite account. */
-	reason: Schema.NullOr(MinecraftSignInFailure),
-})
-export type NotLinked = typeof NotLinked.Type
+/** The Minecraft account is linked to someone else's Amberite account. */
+export class MinecraftAccountTaken extends Schema.TaggedError<MinecraftAccountTaken>()(
+	'MinecraftAccountTaken',
+	{ name: Schema.String },
+) {}
 
-/** The Amberite account has no room for them. */
+/** The Amberite account has no room for another. */
 export class TooManyMinecraftAccounts extends Schema.TaggedError<TooManyMinecraftAccounts>()(
 	'TooManyMinecraftAccounts',
 	{ limit: Schema.Int },
 ) {}
-
-/** A finished sign-in with Minecraft. */
-export const MinecraftSignIn = Schema.Struct({
-	minecraftId: Schema.String.check(Schema.isUUID()),
-	/**
-	 * It made a new Amberite account, and the launcher has other Minecraft accounts that may be
-	 * theirs too.
-	 */
-	askAboutOthers: Schema.Boolean,
-})
-export type MinecraftSignIn = typeof MinecraftSignIn.Type
 
 export const AccountRpcs = RpcGroup.make(
 	/** The saved Amberite accounts and who is signed in, now and after each change. */
@@ -114,17 +101,21 @@ export const AccountRpcs = RpcGroup.make(
 	 */
 	Rpc.make('SignIn', {
 		payload: { minecraftId: Schema.NullOr(Schema.String.check(Schema.isUUID())) },
-		success: MinecraftSignIn,
 		error: Schema.Union([SignInCanceled, MinecraftSignInFailed, SignInFailed, AccountNotFound]),
 	}),
 	/**
-	 * Links Minecraft accounts of the launcher to the signed-in Amberite account. Answers those it
-	 * could not link; the others are linked.
+	 * Links the Minecraft account Microsoft's sign-in window signs in to, and adds it to the
+	 * launcher. The window always asks for a new sign-in: an account someone else left in
+	 * the launcher is not the user's to link.
 	 */
-	Rpc.make('LinkMinecraftAccounts', {
-		payload: { ids: Schema.Array(Schema.String.check(Schema.isUUID())) },
-		success: Schema.Array(NotLinked),
-		error: Schema.Union([SignInFailed, TooManyMinecraftAccounts]),
+	Rpc.make('LinkMinecraftAccount', {
+		error: Schema.Union([
+			SignInCanceled,
+			MinecraftSignInFailed,
+			SignInFailed,
+			MinecraftAccountTaken,
+			TooManyMinecraftAccounts,
+		]),
 	}),
 	/** Signs out, keeping every account saved. */
 	Rpc.make('SignOut', {}),
@@ -140,7 +131,6 @@ export const AccountRpcs = RpcGroup.make(
 	 * signs in to the Minecraft account's too, if it can.
 	 */
 	Rpc.make('SignInToMinecraft', {
-		success: MinecraftSignIn,
 		error: Schema.Union([SignInCanceled, MinecraftSignInFailed]),
 	}),
 	Rpc.make('SetActiveMinecraftAccount', {
