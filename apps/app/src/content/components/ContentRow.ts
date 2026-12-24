@@ -157,7 +157,8 @@ export const ContentRow = <M>(
 							version === undefined
 								? undefined
 								: [
-										BulletDivider(h).class('shrink-0', layout.narrowOnly),
+										content.owner !== undefined &&
+											BulletDivider(h).class('shrink-0', layout.narrowOnly),
 										CompactVersion(h, content).class(layout.narrowOnly),
 									],
 					}),

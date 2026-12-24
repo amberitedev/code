@@ -855,7 +855,8 @@ const InstanceSettingsModalNoDeps = Html.component({
 					tabs,
 					selected: model.tab,
 					hasBreadcrumb: true,
-					compact: true,
+					width: '1080px',
+					short: true,
 				},
 				onEmit: {
 					Hide: () => Message.RequestedHide(),
