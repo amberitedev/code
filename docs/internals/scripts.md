@@ -141,7 +141,8 @@ When the key has no program here, the runner looks for one CI built before it co
 [Dev Build](../../.github/workflows/dev-programs.yml) workflow builds every Rust change on `main`,
 and the newest push of every branch, for Windows. It keeps both programs in an artifact named after
 the key, which `gh` downloads: `main`'s for 90 days, a branch's for 14. So a checkout whose Rust is
-`main`'s or its pushed branch's compiles nothing, even on a machine that never built it. A downloaded program's backtraces name functions but not lines, which keeps the download small.
+`main`'s or its pushed branch's compiles nothing, even on a machine that never built it. A
+downloaded program's backtraces name functions but not lines, which keeps the download small.
 Nothing waits for GitHub: when no finished build has the key, the checkout compiles its own.
 
 `main` also keeps its whole build output, the compiler's incremental data included, as an artifact
@@ -175,14 +176,15 @@ without Cargo.
 
 Each checkout compiles into its own `target/dev`, so builds never wait on each other or replace
 each other's output, and Cargo runs in the checkout itself. They run at below-normal priority on
-half the cores, so several at once stay behind what the person is doing. A new `target/dev` starts as a copy of the
-build output (`deps`, `build` and `.fingerprint`) of another checkout, with rsfx's cache (`rsfx`),
-the generated Rust the `rsfx` crate compiles in. Of all checkouts it takes the one that leaves the
-fewest crates to compile, however long ago it ran Cargo, so a worktree of a long branch starts from
-that branch's build and not from a newer one near `main`. One that built both programs wins over one
-that only ran tests, which never compiled what only the programs use, such as tauri's build-time
-crates. When the closest one is running Cargo, the copy waits up to three minutes for it before
-taking the next, and longer when there is no other. So only what differs from it compiles.
+half the cores, so several at once stay behind what the person is doing. A new `target/dev` starts
+as a copy of the build output (`deps`, `build` and `.fingerprint`) of another checkout, with rsfx's
+cache (`rsfx`), the generated Rust the `rsfx` crate compiles in. Of all checkouts it takes the one
+that leaves the fewest crates to compile, however long ago it ran Cargo, so a worktree of a long
+branch starts from that branch's build and not from a newer one near `main`. One that built both
+programs wins over one that only ran tests, which never compiled what only the programs use, such as
+tauri's build-time crates. When the closest one is running Cargo, the copy waits up to three minutes
+for it before taking the next, and longer when there is no other. So only what differs from it
+compiles.
 
 The copy brings the newest incremental data of each crate too, so the first edit of a crate compiles
 only what it changed. rustc ignores that data in another folder unless its options and output paths

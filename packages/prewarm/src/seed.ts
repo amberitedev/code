@@ -56,7 +56,7 @@ export async function seedBuildOutput(
 	// Unknown when the manifests do not read, so nothing could say what is unchanged.
 	if (crates.length === 0) return
 	const debug = NodePath.join(targetDir, 'debug')
-	const unlock = await lockSeeding(targetDir, debug, label)
+	const unlock = await lockSeeding(targetDir, debug, label, stopped)
 	if (!unlock) return
 	try {
 		const inputs = [
@@ -202,20 +202,22 @@ export async function seedBuildOutput(
 		log('warning', `${label} could not start its build output from another: ${String(error)}`)
 	} finally {
 		// Started empty when nothing was copied, so a runner waiting here compiles into it too,
-		// rather than copying under this one's Cargo run.
-		NodeFS.mkdirSync(debug, { recursive: true })
+		// rather than copying under this one's Cargo run. A stopped one compiles nothing, so the next
+		// run still copies.
+		if (!stopped()) NodeFS.mkdirSync(debug, { recursive: true })
 		unlock()
 	}
 }
 
 /**
  * Lets one runner at a time start this build output. The others wait for it, then find it
- * started. `undefined` when another runner started it.
+ * started. `undefined` when another runner started it, or this one stopped.
  */
 async function lockSeeding(
 	targetDir: string,
 	debug: string,
 	label: string,
+	stopped: () => boolean,
 ): Promise<(() => void) | undefined> {
 	NodeFS.mkdirSync(targetDir, { recursive: true })
 	const lock = NodePath.join(targetDir, SEED_LOCK)
@@ -236,7 +238,7 @@ async function lockSeeding(
 	const mine = String(process.pid)
 	let told = false
 	for (;;) {
-		if (NodeFS.existsSync(debug)) return undefined
+		if (stopped() || NodeFS.existsSync(debug)) return undefined
 		try {
 			NodeFS.writeFileSync(lock, mine, { flag: 'wx' })
 			return () => {
