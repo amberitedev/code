@@ -334,6 +334,18 @@ pub(super) async fn content_scope(
     Ok((resolved, files.into_iter().collect()))
 }
 
+/// Reads which files the linked modpack holds, if nothing has yet: [`list_content`] takes the
+/// user's own files for the modpack's until then.
+pub(crate) async fn read_linked_modpack(
+    instance_id: &str,
+    state: &Engine,
+) -> crate::Result<()> {
+    let resolved =
+        resolve_content_scope_with_instance(instance_id, None, &state.pool)
+            .await?;
+    linked_modpack_selection(&resolved, state).await.map(drop)
+}
+
 pub(crate) async fn list_linked_modpack_content(
     instance_id: &str,
     content_set_id: Option<&str>,

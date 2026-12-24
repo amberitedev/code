@@ -1,7 +1,7 @@
 //! What a server runs: its engine instance's loader and Minecraft version. A server is an engine
 //! instance with the server's id, made and removed with it (`api::servers`).
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use engine::{
     Engine,
@@ -11,8 +11,12 @@ use engine::{
         InstanceLink, ModLoader,
     },
 };
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+use super::{Servers, shim};
+use crate::util::if_present;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Platform {
     pub loader: ModLoader,
     pub game_version: String,
@@ -58,55 +62,136 @@ pub async fn create(
 }
 
 /// Install `platform` on a held server with an install of its instance, and wait for it: the
-/// server follows no pack from now on. A failed install leaves the server on what it ran before.
-/// One that Core stopped during and that is cancelled later leaves it not installed, so it cannot
-/// open its world with a version it did not choose.
+/// server follows no pack from now on. An install that fails or is cancelled leaves the server on
+/// what it ran before, also when Core stopped during it (see [`take_up`]).
 pub async fn install(
-    engine: &Arc<Engine>,
+    servers: &Servers,
     id: &str,
     platform: &Platform,
 ) -> engine::Result<()> {
-    let before = engine::instance::get(engine, id).await?.ok_or_else(|| {
-        engine::ErrorKind::InputError(format!("unknown instance {id}"))
-    })?;
-    point_at(
+    let engine = &servers.engine;
+    let instance =
+        engine::instance::get(engine, id).await?.ok_or_else(|| {
+            engine::ErrorKind::InputError(format!("unknown instance {id}"))
+        })?;
+    let set = instance.applied_content_set;
+    let before = Before {
+        platform: Platform {
+            loader: set.loader,
+            game_version: set.game_version,
+            loader_version: set.loader_version,
+        },
+        link: instance.link,
+        install_stage: instance.instance.install_stage,
+    };
+    let record = servers.paths.platform_before(id);
+    std::fs::create_dir_all(servers.paths.run(id))?;
+    shim::write_json(&record, &before)?;
+    let pointed = point_at(
         engine,
         id,
         platform,
         InstanceLink::Unmanaged,
         InstanceInstallStage::NotInstalled,
     )
-    .await?;
+    .await;
     let installed = async {
+        pointed?;
         let execution_id =
             engine::install::install_existing_instance(engine, id, false)
                 .await?;
-        let settled = engine::install::settled(engine, &execution_id).await;
-        // Left waiting, it would refuse the server's start and its next install, and a retry
-        // would install what the server no longer runs.
-        if let Err(Unfinished::Failed(_)) = settled {
-            engine::install::cancel(engine, &execution_id).await;
-        }
-        settled.map_err(|error| {
+        settle(engine, &execution_id).await.map_err(|error| {
             engine::ErrorKind::LauncherError(error.to_string()).into()
         })
     }
     .await;
-    if installed.is_err() {
-        let set = before.applied_content_set;
-        let restored = Platform {
-            loader: set.loader,
-            game_version: set.game_version,
-            loader_version: set.loader_version,
-        };
-        let stage = before.instance.install_stage;
+    end(engine, id, before, &record, installed.is_ok()).await;
+    installed
+}
+
+/// What a server ran before the version it is changing to, kept in a file until the change ends.
+#[derive(Serialize, Deserialize)]
+struct Before {
+    platform: Platform,
+    link: InstanceLink,
+    install_stage: InstanceInstallStage,
+}
+
+/// Takes up the version changes a Core that stopped left part-way: the engine runs their installs
+/// on by itself, so each only needs following to its end.
+pub async fn take_up(servers: Arc<Servers>) {
+    let ids = match super::server_rows::ids(&servers.db).await {
+        Ok(ids) => ids,
+        Err(error) => {
+            tracing::warn!(%error, "could not look for version changes left part-way");
+            return;
+        }
+    };
+    futures::future::join_all(ids.iter().map(|id| take_up_one(&servers, id)))
+        .await;
+}
+
+async fn take_up_one(servers: &Servers, id: &str) {
+    let engine = &servers.engine;
+    let record = servers.paths.platform_before(id);
+    let before = match std::fs::read(&record)
+        .and_then(|json| Ok(serde_json::from_slice::<Before>(&json)?))
+    {
+        Ok(before) => before,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            tracing::warn!(server = %id, %error, "could not read what the server ran");
+            return;
+        }
+    };
+    let installed = match engine::install::installing_minecraft(engine, id) {
+        Some(execution_id) => settle(engine, &execution_id).await.is_ok(),
+        // It ended just as Core stopped, or never started.
+        None => matches!(
+            engine::instance::get(engine, id).await,
+            Ok(Some(instance)) if instance.instance.install_stage
+                == InstanceInstallStage::Installed
+        ),
+    };
+    end(engine, id, before, &record, installed).await;
+}
+
+/// Waits for a version change's install. One that failed is cancelled: left waiting, it would
+/// refuse the server's start and its next install, and a retry would install what the server no
+/// longer runs.
+async fn settle(engine: &Engine, execution_id: &str) -> Result<(), Unfinished> {
+    let settled = engine::install::settled(engine, execution_id).await;
+    if let Err(Unfinished::Failed(_)) = settled {
+        engine::install::cancel(engine, execution_id).await;
+    }
+    settled
+}
+
+/// Ends a version change: puts back what the server ran unless the new version `installed`. A
+/// `record` it could not put back stays for the next Core to try.
+async fn end(
+    engine: &Engine,
+    id: &str,
+    before: Before,
+    record: &Path,
+    installed: bool,
+) {
+    if !installed {
+        let Before {
+            platform,
+            link,
+            install_stage,
+        } = before;
         if let Err(error) =
-            point_at(engine, id, &restored, before.link, stage).await
+            point_at(engine, id, &platform, link, install_stage).await
         {
             tracing::warn!(server = %id, %error, "could not restore what the server ran");
+            return;
         }
     }
-    installed
+    if let Err(error) = if_present(std::fs::remove_file(record)) {
+        tracing::warn!(server = %id, %error, "could not remove the record of a version change");
+    }
 }
 
 async fn point_at(

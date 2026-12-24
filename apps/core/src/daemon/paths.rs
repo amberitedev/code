@@ -217,6 +217,11 @@ impl Paths {
         self.run(server_id).join("status.json")
     }
 
+    /// What the server ran before the version it is changing to. See `servers::platform`.
+    pub fn platform_before(&self, server_id: &str) -> PathBuf {
+        self.run(server_id).join("platform-before.json")
+    }
+
     /// The server's output, one line per line, as the shim saw it.
     pub fn console_log(&self, server_id: &str) -> PathBuf {
         self.run(server_id).join("console.log")

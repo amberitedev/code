@@ -406,6 +406,7 @@ pub(super) async fn collect_publish_snapshot(
         .directories
         .instances_dir()
         .join(&metadata.instance.path);
+    crate::state::read_linked_modpack(&metadata.instance.id, state).await?;
     let (items, shared_files) = if CONFIG_SYNC_ENABLED {
         tokio::try_join!(
             crate::state::list_content(

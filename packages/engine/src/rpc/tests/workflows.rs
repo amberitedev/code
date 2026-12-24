@@ -15,7 +15,7 @@ use super::super::engine_rpcs::{
     CreateSharedInstanceDiscard, ImportInstanceDiscard,
     InstallExistingInstanceDiscard, InstallExistingInstanceResume,
     InstallPackToExistingInstanceDiscard, InstallPackToExistingInstanceResume,
-    SyncContentFiles, WatchWorkflows,
+    SyncContentFiles, WatchWorkflows, WriteInstanceFile,
 };
 use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
@@ -1103,6 +1103,53 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
     );
 }
 
+/// The upload is the user's, not the install's to undo.
+#[tokio::test]
+async fn files_uploaded_while_a_failed_install_waits_survive_its_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let over = PackOver::new(&engine, dir.path(), "local:over-upload").await;
+    std::fs::remove_file(over.instance.join("config/pack.txt")).unwrap();
+    stub::installs(over.id, [Install::Fail, Install::Fail]);
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(over.install.clone()))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    over.half_install();
+
+    let upload = |path: &str| WriteInstanceFile {
+        instance_id: over.id.into(),
+        path: path.into(),
+        create_only: false,
+        bytes: rsfx::schema::Uint8Array(b"uploaded".to_vec()),
+    };
+    client.call(upload("config/pack.txt")).await.unwrap();
+    // A retry undoes the first try too, before it changes anything.
+    client
+        .call(InstallPackToExistingInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, |rows| {
+        stub::left(over.id) == 0 && failed_with(rows, &execution_id).is_some()
+    })
+    .await;
+    over.half_install();
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(over.read("config/pack.txt").as_deref(), Some("uploaded"));
+    assert_eq!(over.read("mods/new.jar"), None);
+}
+
 /// Another install would start over an instance that is half put back.
 #[tokio::test]
 async fn a_cancel_that_could_not_restore_keeps_the_instance_for_another_cancel()
@@ -1990,4 +2037,37 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
     std::fs::write(mods.join("by-hand.jar"), "by hand").unwrap();
     let changed = changed_files().await;
     assert_eq!(Vec::from_iter(changed), ["by-hand.jar", "helper.jar"]);
+}
+
+/// As after an import, which links the modpack without reading it.
+#[tokio::test]
+async fn the_first_push_of_a_modpack_never_read_here_lists_the_owners_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut content = modrinth_content(&["pack"]);
+    content["modpackId"] = "pack".into();
+    let (engine, _fake) = owners_app(dir.path(), 1, content).await;
+    let id = "local:never-read";
+    add_instance(&engine, id, "never-read").await;
+    let link = crate::state::InstanceLink::ModrinthModpack {
+        project_id: "packs".into(),
+        version_id: "pack".into(),
+    };
+    own(&engine, id, &link, 1).await;
+    let mods = engine.directories.instances_dir().join("never-read/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("by-hand.jar"), "by hand").unwrap();
+
+    let preview =
+        crate::api::instance::get_shared_instance_publish_preview(&engine, id)
+            .await
+            .unwrap()
+            .unwrap();
+    let listed = |name: &str| {
+        let mut names = preview
+            .diffs
+            .iter()
+            .filter_map(|diff| diff.file_name.as_deref());
+        names.any(|listed| listed == name)
+    };
+    assert!(listed("by-hand.jar"));
 }

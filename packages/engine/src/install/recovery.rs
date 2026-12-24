@@ -323,6 +323,131 @@ pub(crate) async fn discard_instance_update_backup(
     Ok(())
 }
 
+/// Puts what a user just placed at `placed` in the backups of the instance's unfinished installs,
+/// so undoing one keeps it. For a caller that holds the instance's content lock.
+pub(crate) async fn keep_in_backups(
+    state: &Engine,
+    instance_id: &str,
+    instance_path: &Path,
+    placed: &[String],
+) -> crate::Result<()> {
+    if placed.is_empty() {
+        return Ok(());
+    }
+    for run in state.workflows.runs.for_instance(instance_id) {
+        let staging = instance_update_backup_dir(&run, &state.directories);
+        if instance_update_backup_is_complete(&staging).await? {
+            keep_in_backup(&staging, instance_path, placed, state).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn keep_in_backup(
+    staging_dir: &Path,
+    instance_path: &Path,
+    placed: &[String],
+    state: &Engine,
+) -> crate::Result<()> {
+    let rollback_file = staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE);
+    let mut snapshot = serde_json::from_slice::<SharedInstanceUpdateRollback>(
+        &crate::util::io::read(&rollback_file).await?,
+    )?;
+    let backup_path = staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
+    let mut kept = Vec::new();
+    for path in placed {
+        kept.extend(snapshot.restored_at(instance_path, path).await?);
+    }
+    for path in &kept {
+        let source = instance_path.join(path);
+        let target = backup_path.join(path);
+        // A folder goes over the one in the backup, whose other files the restore still needs.
+        if symlink_metadata(&source)
+            .await?
+            .is_some_and(|source| !source.is_dir())
+        {
+            remove_path(&target).await?;
+        }
+        copy_path(
+            &source,
+            &target,
+            &std::collections::HashSet::new(),
+            &state.io_semaphore,
+        )
+        .await?;
+    }
+    let mut recorded = false;
+    for binding in &snapshot.bindings {
+        let Some(path) = snapshot
+            .files
+            .iter()
+            .find(|file| file.id == binding.file_id)
+            .map(crate::state::content_store::content_file_path)
+        else {
+            continue;
+        };
+        if !kept.iter().any(|kept| is_at_or_in(&path, kept))
+            || symlink_metadata(&instance_path.join(&path))
+                .await?
+                .is_none()
+        {
+            continue;
+        }
+        let hashes =
+            crate::state::content_store::hash_file(&backup_path.join(&path))
+                .await?;
+        snapshot.missing_file_ids.remove(&binding.file_id);
+        snapshot
+            .copied_files
+            .insert(binding.file_id.clone(), hashes.sha512);
+        recorded = true;
+    }
+    if recorded {
+        crate::util::io::write(&rollback_file, serde_json::to_vec(&snapshot)?)
+            .await?;
+    }
+    Ok(())
+}
+
+impl SharedInstanceUpdateRollback {
+    /// The paths at, in or under `placed` that a restore would replace or remove.
+    async fn restored_at(
+        &self,
+        instance_path: &Path,
+        placed: &str,
+    ) -> crate::Result<Vec<String>> {
+        let Some(scoped) = &self.scoped_paths else {
+            return Ok(vec![placed.to_owned()]);
+        };
+        if scoped.iter().any(|scoped| is_at_or_in(placed, scoped)) {
+            return Ok(vec![placed.to_owned()]);
+        }
+        let mut paths = scoped
+            .iter()
+            .filter(|scoped| is_at_or_in(scoped, placed))
+            .cloned()
+            .collect::<Vec<_>>();
+        for folder in &self.addon_folders {
+            if is_at_or_in(placed, folder) || is_at_or_in(folder, placed) {
+                let addons = addon_files(instance_path, folder).await?;
+                paths.extend(
+                    addons
+                        .into_iter()
+                        .flatten()
+                        .filter(|addon| is_at_or_in(addon, placed)),
+                );
+            }
+        }
+        Ok(paths)
+    }
+}
+
+/// Whether `path` is `folder` or inside it.
+fn is_at_or_in(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Puts the instance back as `metadata` and the backup in `staging_dir` hold it.
 pub(crate) async fn restore_instance_update(
     staging_dir: &Path,
@@ -881,8 +1006,23 @@ mod tests {
             restore_instance_update(&backup, &metadata, &engine)
                 .await
                 .unwrap();
-            let restored = std::fs::read_to_string(mods.join(name)).unwrap();
-            assert_eq!(restored, "mine", "{name}");
+            let read = || std::fs::read_to_string(mods.join(name)).unwrap();
+            assert_eq!(read(), "mine", "{name}");
+
+            std::fs::write(mods.join(name), "uploaded since").unwrap();
+            keep_in_backup(
+                &backup,
+                &engine.directories.instances_dir().join("changed"),
+                &[format!("mods/{name}")],
+                &engine,
+            )
+            .await
+            .unwrap();
+            std::fs::write(mods.join(name), "half an update").unwrap();
+            restore_instance_update(&backup, &metadata, &engine)
+                .await
+                .unwrap();
+            assert_eq!(read(), "uploaded since", "{name}");
             std::fs::remove_file(mods.join(name)).unwrap();
         }
     }
