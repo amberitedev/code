@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::{
-    Phase, ServerError, Servers,
+    Phase, ServerError, Servers, insight,
     launch::{read_server_file, write_server_file},
     platform,
     player_files::{Entry, List, PlayerFiles, offline_id},
@@ -702,9 +702,9 @@ fn change_whitelist(
 }
 
 /// The console command about the player called `name`. Mods write the lists too, so there is none
-/// for a name that is no name. Geyser puts a dot before the names of Bedrock players.
+/// for a name that is no name.
 fn about(command: &str, name: &str, rest: &str) -> Option<String> {
-    is_name(name.strip_prefix('.').unwrap_or(name))
+    insight::is_name(name)
         .then(|| format!("{command} {name} {rest}").trim_end().to_owned())
 }
 
@@ -723,7 +723,7 @@ pub struct LookupFailed;
 /// Whoever joins as `name` a server that does not check who they are.
 pub fn unchecked(files: &PlayerFiles, name: &str) -> Option<Account> {
     is_name(name).then(|| {
-        let name = files.as_joined(name);
+        let name = files.as_known(name);
         Account {
             id: offline_id(&name),
             name,
@@ -958,16 +958,17 @@ mod tests {
         servers.share_with(&id, &[renamed]).await.unwrap();
         assert_eq!(allowed(&servers, &id).await, [on("Renamed", true)]);
 
-        // Typed in small letters, it is still whom the game saw join.
+        // Typed in small letters, it is still whom the game saw join, or who is on the list.
         std::fs::write(
             servers.paths().server(&id).join("usercache.json"),
             format!(
-                r#"[{{"uuid":"{}","name":"Renamed"}}]"#,
-                offline_id("Renamed")
+                r#"[{{"uuid":"{}","name":"Visitor"}}]"#,
+                offline_id("Visitor")
             ),
         )
         .unwrap();
         let files = servers.player_files(&id).await.unwrap();
+        assert_eq!(unchecked(&files, "visitor").unwrap().name, "Visitor");
         let typed = unchecked(&files, "renamed").unwrap();
         assert_eq!(typed.name, "Renamed");
         servers.allow(&id, &typed).await.unwrap();

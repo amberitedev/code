@@ -157,8 +157,10 @@ pub fn classify(line: &str) -> Line {
     Line::Other
 }
 
-/// A Minecraft player name: 1 to 16 letters, digits, and underscores.
-fn is_name(name: &str) -> bool {
+/// A Minecraft player name: 1 to 16 letters, digits, and underscores. Geyser puts a dot before
+/// those of Bedrock players.
+pub fn is_name(name: &str) -> bool {
+    let name = name.strip_prefix('.').unwrap_or(name);
     (1..=16).contains(&name.len())
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
@@ -199,6 +201,12 @@ mod tests {
         insight
             .read(&checked("There are 0 of a max of 20 players online: "), 6);
         assert!(insight.players.is_empty());
+        assert_eq!(
+            classify(&line(
+                "There are 2 of a max of 20 players online: Alex, .Bed"
+            )),
+            Line::List(vec!["Alex".into(), ".Bed".into()])
+        );
         // Forge puts the logger name after the thread.
         assert_eq!(
             classify(

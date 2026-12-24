@@ -107,6 +107,9 @@ fn keeps_names(version: &str) -> bool {
     version[0] == 1 && version < [1, 7, 6]
 }
 
+/// How the ids start that Floodgate gives Bedrock players, on every server.
+const BEDROCK: &str = "00000000-0000-0000-";
+
 /// The lists of the server in `dir`.
 pub struct PlayerFiles {
     dir: PathBuf,
@@ -163,14 +166,16 @@ impl PlayerFiles {
             .map(Entry::account)
     }
 
-    /// `name` as whoever joined with it writes it. The game's own commands ignore capitals too.
-    pub fn as_joined(&self, name: &str) -> String {
-        let joined = self.joined();
-        joined
+    /// `name` as whoever joined with it, or is on the whitelist, writes it. The game's own commands
+    /// ignore capitals too.
+    pub fn as_known(&self, name: &str) -> String {
+        let mut known = self.joined();
+        known.extend(self.read(List::Whitelist).unwrap_or_default());
+        known
             .iter()
-            .find(|joined| joined.name == name)
-            .or_else(|| joined.iter().find(|joined| joined.is_called(name)))
-            .map_or_else(|| name.to_owned(), |joined| joined.name.clone())
+            .find(|known| known.name == name)
+            .or_else(|| known.iter().find(|known| known.is_called(name)))
+            .map_or_else(|| name.to_owned(), |known| known.name.clone())
     }
 
     /// What `account` is called now, if it joined since it was renamed.
@@ -212,7 +217,7 @@ impl PlayerFiles {
         let mut all: Vec<Entry> = Vec::with_capacity(entries.len());
         for entry in entries {
             let mut entry = entry.clone();
-            if self.makes_ids() {
+            if self.makes_ids() && !entry.uuid.starts_with(BEDROCK) {
                 entry.uuid = offline_id(&entry.name);
             }
             if !all.iter().any(|other| other.has_id(&entry.uuid)) {
@@ -222,7 +227,7 @@ impl PlayerFiles {
         self.replace(list.json(), &serde_json::to_string_pretty(&all)?)?;
         if self.names {
             let lines: String =
-                entries.iter().map(|entry| to_line(list, entry)).collect();
+                all.iter().map(|entry| to_line(list, entry)).collect();
             return self.replace(list.text(), &lines);
         }
         // Left there, a newer Minecraft adds everyone in it at its next start.
@@ -414,5 +419,14 @@ mod tests {
         assert!(ops[0].has_id(&offline_id("Notch")));
         assert!(files.is(&ops[0], &notch));
         assert!(!files.is(&ops[0], &account("notch")));
+
+        let bedrock = Entry::new(&Account {
+            id: format!("{BEDROCK}0009-01f1a2b3c4d5"),
+            name: ".Bed".into(),
+        });
+        files
+            .write(List::Bans, std::slice::from_ref(&bedrock))
+            .unwrap();
+        assert_eq!(files.read(List::Bans).unwrap(), [bedrock]);
     }
 }
