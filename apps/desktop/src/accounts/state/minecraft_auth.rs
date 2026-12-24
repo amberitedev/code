@@ -287,8 +287,6 @@ pub async fn login_finish(
         ..credentials.offline_profile
     };
 
-    credentials.upsert(db).await?;
-
     Ok(credentials)
 }
 

@@ -7,7 +7,7 @@ use futures::{StreamExt as _, stream};
 use uuid::Uuid;
 
 use crate::accounts::state::{Credentials, Proven, prove};
-use crate::accounts::{mr_auth, self_hosted};
+use crate::accounts::{minecraft_auth, mr_auth, self_hosted};
 use crate::presence::Presence;
 use crate::state::Desktop;
 
@@ -53,25 +53,32 @@ pub async fn sign_in(
     Ok(())
 }
 
-/// Links `account`, which its owner just signed in to, to the signed-in Amberite account. False
-/// when it is linked to someone else's.
+/// Links `account`, which its owner just signed in to, to the signed-in Amberite account, and adds
+/// it to the launcher. False when it is linked to someone else's.
 pub async fn link(
     desktop: &Desktop,
-    account: &Credentials,
+    account: &mut Credentials,
 ) -> Result<bool, LinkError> {
     let session = session(desktop)?;
     let proven = prove(account, &origin(&session.base_url))
         .await
         .map_err(|error| LinkError::Minecraft(error.into()))?;
     let id = account.offline_profile.id;
-    let taken = send_proofs(desktop, &session, &[(id, proven)]).await?;
-    Ok(taken.is_empty())
+    let proven = [(id, proven)];
+    if !send_proofs(&session, &proven).await?.is_empty() {
+        return Ok(false);
+    }
+    // They go on playing as whom they did.
+    let playing = Credentials::get_active(desktop.pool()).await?;
+    account.active = playing.is_none_or(|one| one.offline_profile.id == id);
+    minecraft_auth::save(desktop, account).await?;
+    set_proven_names(desktop, &proven, &[]).await?;
+    Ok(true)
 }
 
 /// Links the accounts proven, or brings the names of linked ones up to date. Answers those linked
 /// to someone else's Amberite account.
 async fn send_proofs(
-    desktop: &Desktop,
     session: &BackendSession,
     proven: &[(Uuid, Proven)],
 ) -> Result<Vec<Uuid>, LinkError> {
@@ -83,20 +90,27 @@ async fn send_proofs(
             .call(backend_rpcs::LinkMinecraftAccounts { proofs })
             .await?
             .taken;
-        for (id, one) in batch {
-            if taken.contains(&id.to_string()) {
-                others.push(*id);
-            } else {
-                Credentials::set_proven_name(
-                    *id,
-                    Some(&one.name),
-                    desktop.pool(),
-                )
-                .await?;
-            }
-        }
+        others.extend(
+            batch
+                .iter()
+                .map(|(id, _)| *id)
+                .filter(|id| taken.contains(&id.to_string())),
+        );
     }
     Ok(others)
+}
+
+/// Remembers the names the backend has now, except of `others`.
+async fn set_proven_names(
+    desktop: &Desktop,
+    proven: &[(Uuid, Proven)],
+    others: &[Uuid],
+) -> Result<(), LinkError> {
+    for (id, one) in proven.iter().filter(|(id, _)| !others.contains(id)) {
+        Credentials::set_proven_name(*id, Some(&one.name), desktop.pool())
+            .await?;
+    }
+    Ok(())
 }
 
 /// Tells the backend the new names of linked Minecraft accounts that were renamed, so friends
@@ -140,7 +154,9 @@ pub async fn update_names(desktop: &Desktop) -> Result<(), LinkError> {
             ),
         }
     }
-    for id in send_proofs(desktop, &session, &proven).await? {
+    let others = send_proofs(&session, &proven).await?;
+    set_proven_names(desktop, &proven, &others).await?;
+    for id in others {
         tracing::warn!("Minecraft account {id} is someone else's by now");
     }
     Ok(())

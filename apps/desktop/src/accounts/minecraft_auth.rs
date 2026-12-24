@@ -31,16 +31,24 @@ pub async fn begin_login(
     crate::accounts::state::login_begin(prompt, state.db()).await
 }
 
+/// The account signed in to, not in the launcher until it is [`save`]d.
 #[tracing::instrument(skip_all)]
 pub async fn finish_login(
     state: &Desktop,
     code: &str,
     flow: MinecraftLoginFlow,
 ) -> engine::Result<Credentials> {
-    let credentials =
-        crate::accounts::state::login_finish(code, flow, state.pool()).await?;
+    crate::accounts::state::login_finish(code, flow, state.pool()).await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn save(
+    state: &Desktop,
+    account: &Credentials,
+) -> engine::Result<()> {
+    account.upsert(state.pool()).await?;
     mark_logged_into_minecraft(state).await;
-    Ok(credentials)
+    Ok(())
 }
 
 async fn mark_logged_into_minecraft(state: &Desktop) {
