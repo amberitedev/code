@@ -1,5 +1,6 @@
 import type { InviteLink } from '@amberite/contracts/backend'
 import { Backend } from '@amberite/client-runtime/backend'
+import { ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -25,7 +26,7 @@ import { Html } from 'effect/ui/html'
 import { engines, onEngine } from '../../../content/engineCall.ts'
 import { inviteUrl } from '../../../sharing/invite-url.ts'
 import { answer } from '../../servers.ts'
-import { PageEvents, pageProps, ServerInvites, target, targetOf } from './calls.ts'
+import { PageEvents, pageProps, target, targetOf } from './calls.ts'
 
 const messages = defineMessages({
 	activeInvites: {
@@ -101,7 +102,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedRetry: {},
 	ClickedRevoke: { inviteId: Schema.String },
 	ClosedRevoke: {},
-	ConfirmedRevoke: { shareId: Schema.String },
+	ConfirmedRevoke: {},
 	ToggledUnpublish: { open: Schema.Boolean },
 	ConfirmedUnpublish: {},
 	Unpublished: {},
@@ -117,24 +118,19 @@ const done = answer(
 
 /** Stops an invite link. */
 class RevokeInvite extends Command.Service<RevokeInvite>()('servers/RevokeInvite', {
-	args: { shareId: Schema.String, inviteId: Schema.String },
+	args: { ...target, inviteId: Schema.String },
 	success: Message,
-	invalidates: ({ shareId }) => [ServerInvites.entry({ shareId })],
+	invalidates: ({ coreId, serverId }) => [ServerPlayers.entry({ coreId, serverId })],
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Backend,
-			(backend) =>
-				({ shareId, inviteId }) =>
-					backend.DeleteInvite({ id: shareId, inviteId }).pipe(done),
-		),
+		Effect.map(Backend, (backend) => (link) => backend.DeletePlayerLink(link).pipe(done)),
 	)
 }
 
 class RetryInvites extends Command.Service<RetryInvites>()('servers/RetryInvites', {
-	args: { shareId: Schema.String },
+	args: target,
 	success: Message,
-	invalidates: ({ shareId }) => [ServerInvites.entry({ shareId })],
+	invalidates: (server) => [ServerPlayers.entry(server)],
 }) {
 	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Done())))
 }
@@ -174,27 +170,21 @@ export const SharingSettings = Html.component({
 	events: PageEvents,
 	reads: { intl: I18n },
 	queries: {
-		invites: {
-			query: ServerInvites,
-			args: ({ props }) =>
-				props.server.sharedInstanceId === null
-					? undefined
-					: { shareId: props.server.sharedInstanceId },
+		invited: {
+			query: ServerPlayers,
+			args: ({ props }) => (props.server.sharedInstanceId === null ? undefined : targetOf(props)),
 		},
 	},
 })
 	.make({
 		init: () => ({ revoke: { open: false, inviteId: '' }, unpublishing: false }),
 		update: {
-			ClickedRetry: ($) =>
-				$.props.server.sharedInstanceId === null
-					? $.model
-					: $.run(RetryInvites.make({ shareId: $.props.server.sharedInstanceId })),
+			ClickedRetry: ($) => $.run(RetryInvites.make(targetOf($.props))),
 			ClickedRevoke: ($, { inviteId }) => $.evolve({ revoke: { open: true, inviteId } }),
 			ClosedRevoke: ($) => $.evolve({ revoke: { ...$.model.revoke, open: false } }),
-			ConfirmedRevoke: ($, { shareId }) =>
+			ConfirmedRevoke: ($) =>
 				$.evolve({ revoke: { ...$.model.revoke, open: false } }).run(
-					RevokeInvite.make({ shareId, inviteId: $.model.revoke.inviteId }),
+					RevokeInvite.make({ ...targetOf($.props), inviteId: $.model.revoke.inviteId }),
 				),
 			ToggledUnpublish: ($, { open }) => $.evolve({ unpublishing: open }),
 			ConfirmedUnpublish: ($) =>
@@ -216,11 +206,11 @@ export const SharingSettings = Html.component({
 		view: (h, model) => {
 			const { intl } = h.reads
 			const t = intl.formatMessage
-			const shareId = h.props.server.sharedInstanceId
-			if (shareId === null) return h.p.class('m-0 text-secondary').children(t(messages.notShared))
+			if (h.props.server.sharedInstanceId === null)
+				return h.p.class('m-0 text-secondary').children(t(messages.notShared))
 			const ago = useRelativeTime(intl)
 			const formatDate = useFormatDateTime(intl, { dateStyle: 'medium', timeStyle: 'short' })
-			const { invites } = h.queries
+			const { invited } = h.queries
 			const unpublishing = h.isRunning(UnpublishServer)
 			const busy = h.props.server.installing || unpublishing || h.isRunning(RevokeInvite)
 			const heading = (text: string) =>
@@ -244,7 +234,7 @@ export const SharingSettings = Html.component({
 			return h.div.class('flex flex-col gap-8').children(
 				h.section.class('flex flex-col gap-4').children(
 					heading(t(messages.activeInvites)),
-					AsyncResult.isFailure(invites)
+					AsyncResult.isFailure(invited)
 						? Admonition(h, {
 								type: 'critical',
 								header: t(messages.invitesError),
@@ -261,14 +251,14 @@ export const SharingSettings = Html.component({
 									{ key: 'expiration', label: t(messages.expires), width: '28%' },
 									{ key: 'actions', label: t(messages.actions), align: 'right', width: '5.5rem' },
 								],
-								data: AsyncResult.isSuccess(invites) ? invites.value : [],
+								data: AsyncResult.isSuccess(invited) ? invited.value.links : [],
 								tableMinWidth: '36rem',
 								emptyState: [
 									h.div
 										.class('flex h-40 items-center justify-center text-secondary')
 										.children(
 											t(
-												AsyncResult.isSuccess(invites)
+												AsyncResult.isSuccess(invited)
 													? messages.noInvites
 													: commonMessages.loadingLabel,
 											),
@@ -339,7 +329,7 @@ export const SharingSettings = Html.component({
 							.children(
 								cancel(Message.ClosedRevoke()),
 								Button(h, { type: 'colored', color: 'red', disabled: busy })
-									.on('click', Message.ConfirmedRevoke({ shareId }))
+									.on('click', Message.ConfirmedRevoke())
 									.children(XIcon(h).attr('aria-hidden', 'true'), t(messages.revoke)),
 							),
 					},
@@ -376,7 +366,7 @@ export const SharingSettings = Html.component({
 	.pipe(
 		Component.provide(
 			Layer.mergeAll(
-				ServerInvites.layer,
+				ServerPlayers.layer,
 				RevokeInvite.layer,
 				RetryInvites.layer,
 				UnpublishServer.layer,

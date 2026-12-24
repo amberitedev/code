@@ -260,7 +260,7 @@ export const ServerPlay = Html.component({
 					PrepareInvites.make({
 						coreId: $.props.coreId,
 						server: $.props.server,
-						players: AsyncResult.isSuccess(players) ? players.value.length : 0,
+						players: AsyncResult.isSuccess(players) ? players.value.players.length : 0,
 					}).pipe(
 						Command.match({
 							onSuccess: () => Message.ReadyToInvite(),
@@ -315,8 +315,8 @@ export const ServerPlay = Html.component({
 			const inviting = h.isRunning(PrepareInvites)
 			const busy = playing || inviting
 			const ownShare = sharedInstanceId !== null && server.linkedInstance === null
-			const players = h.queries.players
-			const count = AsyncResult.isSuccess(players) ? players.value.length : 0
+			const { players } = h.queries
+			const invited = AsyncResult.isSuccess(players) ? players.value.players : []
 			const copyLabel = t(model.copied ? messages.addressCopied : messages.copyAddress)
 
 			const heading = (title: string, description: string) => [
@@ -374,7 +374,7 @@ export const ServerPlay = Html.component({
 
 			const table = InvitedPlayersTable(h, {
 				intl,
-				rows: (AsyncResult.isSuccess(players) ? players.value : []).map((player) => ({
+				rows: invited.map((player) => ({
 					id: player.id,
 					username: player.username,
 					avatarUrl: player.avatarUrl,
@@ -385,7 +385,7 @@ export const ServerPlay = Html.component({
 				view: model.view,
 				canManage: isOwner,
 				disabled: busy || h.isRunning(ChangePlayer),
-				inviteDisabled: busy || playersLeft(count) === 0,
+				inviteDisabled: busy || playersLeft(invited.length) === 0,
 				...(ownShare
 					? {
 							pushUpdate: Button(h, { size: 'lg', disabled: busy })

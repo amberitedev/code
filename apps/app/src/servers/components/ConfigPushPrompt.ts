@@ -1,4 +1,5 @@
-import { PublishPreview, ShareInstalledOnce } from '@amberite/client-runtime/queries/sharing'
+import { ServerPlayers, someoneJoined } from '@amberite/client-runtime/queries/serverPlayers'
+import { PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import { Server } from '@amberite/contracts/core'
 import { SERVER_SHARE_FOLDER, SHAREABLE_CONFIG_EXTENSIONS } from '@amberite/contracts/rules'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
@@ -85,17 +86,17 @@ export const ConfigPushPrompt = Html.component({
 	events: ConfigPushPromptEvents,
 	reads: { intl: I18n },
 	queries: {
-		installedOnce: {
-			query: ShareInstalledOnce,
-			args: ({ props: { server, isOwner } }) =>
+		players: {
+			query: ServerPlayers,
+			args: ({ props: { coreId, server, isOwner } }) =>
 				isOwner && server.linkedInstance === null && server.sharedInstanceId !== null
-					? { sharedInstanceId: server.sharedInstanceId }
+					? { coreId, serverId: server.serverId }
 					: undefined,
 		},
 		preview: {
 			query: PublishPreview,
 			args: ({ props, queries }) =>
-				AsyncResult.isSuccess(queries.installedOnce) && queries.installedOnce.value
+				someoneJoined(queries.players)
 					? {
 							where: { _tag: 'Core' as const, coreId: props.coreId, name: '' },
 							instanceId: props.server.serverId,
@@ -152,10 +153,7 @@ export const ConfigPushPrompt = Html.component({
 				key: 'config-push',
 				props: {
 					open:
-						isShareableConfig(path) &&
-						!putOff.includes(path) &&
-						AsyncResult.isSuccess(h.queries.installedOnce) &&
-						h.queries.installedOnce.value,
+						isShareableConfig(path) && !putOff.includes(path) && someoneJoined(h.queries.players),
 					header: t(messages.header),
 					maxWidth: '500px',
 					hasActions: true,
@@ -193,6 +191,6 @@ export const ConfigPushPrompt = Html.component({
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(ShareInstalledOnce.layer, PublishPreview.layer, PublishServer.layer),
+			Layer.mergeAll(ServerPlayers.layer, PublishPreview.layer, PublishServer.layer),
 		),
 	)

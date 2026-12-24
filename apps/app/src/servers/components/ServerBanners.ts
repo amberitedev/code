@@ -1,5 +1,6 @@
 import { Cores } from '@amberite/client-runtime/core'
-import { PublishPreview, ShareInstalledOnce } from '@amberite/client-runtime/queries/sharing'
+import { ServerPlayers, someoneJoined } from '@amberite/client-runtime/queries/serverPlayers'
+import { PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import { ServerBackups, ServerInstalls } from '@amberite/client-runtime/servers'
 import { type BackupsQueue, OperationState, OperationType, Server } from '@amberite/contracts/core'
 import { WorkflowName, type WorkflowRun } from '@amberite/contracts/engine'
@@ -282,17 +283,17 @@ export const ServerBanners = Html.component({
 			query: ServerBackups,
 			args: ({ props }) => ({ coreId: props.coreId, serverId: props.server.serverId }),
 		},
-		installedOnce: {
-			query: ShareInstalledOnce,
-			args: ({ props: { server, isOwner } }) =>
+		players: {
+			query: ServerPlayers,
+			args: ({ props: { coreId, server, isOwner } }) =>
 				isOwner && server.linkedInstance === null && server.sharedInstanceId !== null
-					? { sharedInstanceId: server.sharedInstanceId }
+					? { coreId, serverId: server.serverId }
 					: undefined,
 		},
 		preview: {
 			query: PublishPreview,
 			args: ({ props, queries }) =>
-				AsyncResult.isSuccess(queries.installedOnce) && queries.installedOnce.value
+				someoneJoined(queries.players)
 					? {
 							where: { _tag: 'Core' as const, coreId: props.coreId, name: '' },
 							instanceId: props.server.serverId,
@@ -511,7 +512,7 @@ export const ServerBanners = Html.component({
 			Layer.mergeAll(
 				ServerInstalls.layer,
 				ServerBackups.layer,
-				ShareInstalledOnce.layer,
+				ServerPlayers.layer,
 				PublishPreview.layer,
 				StepServerBackup.layer,
 				CancelInstall.layer,

@@ -1,5 +1,5 @@
 import { Engine } from '@amberite/client-runtime/engine'
-import { AccessibleShares, AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
+import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import { SharedInstanceInviteLink } from '@amberite/contracts/engine'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -32,7 +32,7 @@ export class CreateInviteLink extends Command.Service<CreateInviteLink>()(
 		success: SharedInstanceInviteLink,
 		error: ShareFailed,
 		// The first link shares the instance.
-		invalidates: () => [AccessibleShares, AccountShareStorage],
+		invalidates: () => [AccountShareStorage],
 	},
 ) {
 	static readonly layer = this.toLayer(

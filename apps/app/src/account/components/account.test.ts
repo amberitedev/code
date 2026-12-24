@@ -57,7 +57,7 @@ it.effect('signs in from the rail when no account is kept', () =>
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('users', [])
+				.loaded('account', { _tag: 'SignedOut' })
 				.click(HtmlLocator.role('button', { name: 'Sign into Modrinth' }))
 				.sent(BrowserSignIn, StartedBrowserSignIn({ addAccount: false })),
 	),
@@ -69,12 +69,19 @@ it.effect("the signed-in account's menu switches between, adds and removes accou
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('users', [user('me', 'steve'), user('alt', 'alex')])
+				.loaded('account', {
+					_tag: 'Known',
+					user: user('me', 'steve'),
+					preferences: {},
+					cores: [],
+					shares: [],
+				})
 				.childEmit(
 					Menu,
 					'account',
 					MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null }),
 				)
+				.loaded('users', [user('me', 'steve'), user('alt', 'alex')])
 				.childEmit(
 					Menu,
 					'submenu:switch-account',

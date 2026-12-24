@@ -5,7 +5,7 @@ import {
 	Forbidden,
 	NotFound,
 	NotMember,
-	type SharedInstance,
+	type Share,
 } from '@amberite/contracts/backend'
 import * as Effect from 'effect/Effect'
 
@@ -59,20 +59,11 @@ export const LIVE_SERVER = `EXISTS (SELECT 1 FROM cores lc JOIN shared_instances
  */
 export const PLAYERS = `hosted_server_players p JOIN hosted_servers s ON s.core_id = p.core_id AND s.server_id = p.server_id AND ${LIVE_SERVER}`
 
-/** Whether `userId` owns the share or has joined it as a member. Players are not members. */
-export const joinedMember = Effect.fn('sharing.access.joinedMember')(function* (
-	item: InstanceRow,
-	userId: string,
-) {
-	if (item.owner_id === userId) return true
-	return !!(yield* first`SELECT 1 FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${userId} AND joined_at IS NOT NULL`)
-})
-
 /**
  * Whoever reads the share: its owner, its members, and the players of every server that follows
  * it. Pending ones too with `allowPending`, so an invite can be previewed.
  */
-export const member = Effect.fn('sharing.access.member')(function* (
+const member = Effect.fn('sharing.access.member')(function* (
 	item: InstanceRow,
 	userId: string,
 	allowPending = false,
@@ -117,6 +108,6 @@ export const owned = Effect.fn('sharing.access.owned')(function* (id: string, us
 	return item
 })
 
-export function iconConfig(item: Pick<InstanceRow, 'icon_config'>): SharedInstance['iconConfig'] {
+export function iconConfig(item: Pick<InstanceRow, 'icon_config'>): Share['iconConfig'] {
 	return item.icon_config ? JSON.parse(item.icon_config) : null
 }

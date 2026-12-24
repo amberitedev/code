@@ -1,15 +1,10 @@
 import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
-import {
-	activeLink,
-	ServerPlayerLink,
-	ServerPlayers,
-} from '@amberite/client-runtime/queries/serverPlayers'
+import { activeLink, ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
 import { AccountShareStorage, PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import { SearchUser } from '@amberite/contracts/backend'
 import { Server } from '@amberite/contracts/core'
 import * as Cause from 'effect/Cause'
-import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
@@ -69,11 +64,12 @@ export class ChangePlayer extends Command.Service<ChangePlayer>()('servers/Chang
 	error: ActionFailed,
 	invalidates: ({ coreId, server: { serverId } }) => [ServerPlayers.entry({ coreId, serverId })],
 	optimistic: ({ coreId, server: { serverId }, user, remove }) => [
-		ServerPlayers.patch({ coreId, serverId }, (players) =>
-			remove
+		ServerPlayers.patch({ coreId, serverId }, ({ players, links }) => ({
+			players: remove
 				? players.filter((player) => player.id !== user.id)
 				: [...players, { ...user, joinedAt: null, lastPlayed: null, method: 'direct' as const }],
-		),
+			links,
+		})),
 	],
 }) {
 	static readonly layer = this.toLayer(
@@ -116,7 +112,6 @@ export class PrepareInvites extends Command.Service<PrepareInvites>()('servers/P
 	error: ActionFailed,
 	invalidates: ({ coreId, server: { serverId } }) => [
 		ServerPlayers.entry({ coreId, serverId }),
-		ServerPlayerLink.entry({ coreId, serverId }),
 		PublishPreview,
 		AccountShareStorage,
 	],
@@ -129,10 +124,9 @@ export class PrepareInvites extends Command.Service<PrepareInvites>()('servers/P
 				Effect.gen(function* () {
 					const share = yield* ensureShared(coreId, server)
 					const { serverId } = server
-					const links = yield* backend.ListPlayerLinks({ coreId, serverId })
-					const now = DateTime.toEpochMillis(yield* DateTime.now)
+					const { links } = yield* backend.ListPlayers({ coreId, serverId })
 					const uses = Math.min(LINK_USES, playersLeft(players))
-					if (activeLink(links, now) !== null || uses === 0) return
+					if (activeLink(links ?? []) !== null || uses === 0) return
 					yield* backend.CreatePlayerLink({
 						...followedShare(coreId, server, share),
 						maxAge: LINK_SECONDS,
@@ -147,7 +141,7 @@ export class PrepareInvites extends Command.Service<PrepareInvites>()('servers/P
 export class EditPlayerLink extends Command.Service<EditPlayerLink>()('servers/EditPlayerLink', {
 	args: { ...At, replaces: Schema.String, maxAge: Schema.Number, maxUses: Schema.Number },
 	error: ActionFailed,
-	invalidates: ({ coreId, server: { serverId } }) => [ServerPlayerLink.entry({ coreId, serverId })],
+	invalidates: ({ coreId, server: { serverId } }) => [ServerPlayers.entry({ coreId, serverId })],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -156,20 +150,12 @@ export class EditPlayerLink extends Command.Service<EditPlayerLink>()('servers/E
 				({ coreId, server, replaces, maxAge, maxUses }) =>
 					Effect.gen(function* () {
 						if (server.sharedInstanceId === null) return yield* notShared
-						const { serverId } = server
-						const { id } = yield* backend.CreatePlayerLink({
+						yield* backend.CreatePlayerLink({
 							...followedShare(coreId, server, server.sharedInstanceId),
 							maxAge,
 							maxUses,
+							replaces,
 						})
-						// Two links that work would let in more people than were asked for.
-						yield* backend
-							.DeletePlayerLink({ coreId, serverId, inviteId: replaces })
-							.pipe(
-								Effect.tapError(() =>
-									Effect.ignore(backend.DeletePlayerLink({ coreId, serverId, inviteId: id })),
-								),
-							)
 					}).pipe(failed),
 		),
 	)

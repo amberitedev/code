@@ -1,4 +1,5 @@
 import { SharedInstanceSummary, ShareStorage } from '@amberite/contracts/backend'
+import type { AccountState } from '@amberite/contracts/desktop'
 import {
 	BackendRefused,
 	EngineError,
@@ -23,15 +24,14 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Query } from 'effect/ui'
 
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
+import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
 import { engineAt, feedKeys, Where } from '../instances.ts'
 import { Modrinth } from '../modrinth.ts'
-import { Session } from '../session.ts'
 import { ManagedContentItem } from './content/InstanceContent.ts'
 
 /** A share the account can install, and whether it owns it. */
@@ -41,41 +41,26 @@ export const AccessibleShare = Schema.Struct({
 })
 export type AccessibleShare = typeof AccessibleShare.Type
 
+/** Every share `account` can install. */
+export const accessibleShares = (account: AccountState): ReadonlyArray<AccessibleShare> =>
+	account._tag === 'Known'
+		? account.shares.map((share) => ({ ...share, owned: share.ownerId === account.user.id }))
+		: []
+
 /**
- * Every share the account can install, on this machine already or not; none while signed out or
- * the backend cannot be reached, when none could be installed. Nothing pushes a change made
- * elsewhere, so a command that changes them invalidates this, and reopening the list asks again.
+ * Every share the account can install, on this machine already or not, live; none while signed out
+ * or the backend was not reached yet, when none could be installed.
  */
 export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
 	'sharing/AccessibleShares',
-	{ success: Schema.Array(AccessibleShare), idleTimeToLive: '30 seconds' },
+	{ success: Schema.Array(AccessibleShare) },
 ) {
 	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const backend = yield* Backend
-			const { signedIn } = yield* Session
-			return () =>
-				SubscriptionRef.changes(signedIn).pipe(
-					Stream.switchMap((account) =>
-						account === null
-							? Stream.succeed([])
-							: Stream.fromEffect(
-									backend.ListSharedInstances().pipe(
-										Effect.map((shares) =>
-											shares.map((share) => ({
-												...share,
-												owned: share.ownerId === account.userId,
-											})),
-										),
-										// Failing would close the stream, which then misses the next sign-in or sign-out.
-										Effect.catch((error) =>
-											Effect.as(Effect.logWarning('Could not list the shares', error), []),
-										),
-									),
-								),
-					),
-				)
-		}),
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.WatchAccount().pipe(Stream.map(accessibleShares), Stream.changes, Stream.orDie),
+		),
 	)
 }
 
@@ -374,7 +359,7 @@ export const ShareMember = Schema.Struct({
 })
 export type ShareMember = typeof ShareMember.Type
 
-/** The people an instance's share reaches, with their names from the backend's public profiles, live. */
+/** The people an instance's share reaches, live. */
 export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/ShareMembers', {
 	args: { instanceId: Schema.String },
 	success: Schema.Array(ShareMember),
@@ -382,31 +367,20 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Engine, Backend]),
-			([engine, backend]) =>
+			Engine,
+			(engine) =>
 				({ instanceId }) =>
 					engine.WatchSharedInstanceUsers({ instanceId }).pipe(
 						Stream.catchTags({ RpcClientError: Stream.die }),
-						Stream.mapEffect(({ users }) =>
-							users.length === 0
-								? Effect.succeed([])
-								: backend.GetUsers({ ids: users.map((user) => user.id) }).pipe(
-										Effect.orElseSucceed(() => []),
-										Effect.map((profiles) =>
-											users.map((user) => {
-												const profile = profiles.find((each) => each.id === user.id)
-												return {
-													id: user.id,
-													username: profile?.username ?? user.id,
-													avatarUrl: profile?.avatarUrl ?? null,
-													joinedAt: user.joinedAt,
-													lastPlayed: user.lastPlayed,
-													method:
-														user.joinType === 'link' ? ('link' as const) : ('direct' as const),
-												}
-											}),
-										),
-									),
+						Stream.map(({ users }) =>
+							users.map((user) => ({
+								id: user.id,
+								username: user.username,
+								avatarUrl: user.avatarUrl,
+								joinedAt: user.joinedAt,
+								lastPlayed: user.lastPlayed,
+								method: user.joinType === 'link' ? ('link' as const) : ('direct' as const),
+							})),
 						),
 					),
 		),
@@ -454,26 +428,6 @@ export class PublishPreview extends Query.Service<PublishPreview>()('sharing/Pub
 							engine.GetSharedInstancePublishPreview({ instanceId }),
 						),
 					).pipe(Effect.catchTags({ RpcClientError: Effect.die }), Effect.provideContext(context)),
-		),
-	)
-}
-
-/** Whether someone other than its owner installed a share once. */
-export class ShareInstalledOnce extends Query.Service<ShareInstalledOnce>()(
-	'sharing/ShareInstalledOnce',
-	{ args: { sharedInstanceId: Schema.String }, success: Schema.Boolean, staleTime: '1 minute' },
-) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Backend,
-			(backend) =>
-				({ sharedInstanceId }) =>
-					backend.GetSharedInstance({ id: sharedInstanceId }).pipe(
-						Effect.map((share) => share.installedOnce),
-						Effect.catch((error) =>
-							Effect.as(Effect.logWarning('Could not read the share', error), false),
-						),
-					),
 		),
 	)
 }

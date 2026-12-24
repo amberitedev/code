@@ -1,13 +1,14 @@
-import { AccountCores } from '@amberite/client-runtime/queries/cores'
+import { Desktop } from '@amberite/client-runtime/desktop'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
 
-/** Reads the account's Cores again. */
+/** Asks the backend for the account now. Its Cores then list themselves. */
 export class RetryCores extends Command.Service<RetryCores>()('servers/RetryCores', {
 	args: {},
 	success: Schema.Void,
-	invalidates: () => [AccountCores.entry({})],
 }) {
-	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
+	static readonly layer = this.toLayer(
+		Effect.map(Desktop, (desktop) => () => desktop.RefreshAccount().pipe(Effect.ignore)),
+	)
 }

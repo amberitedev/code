@@ -196,7 +196,19 @@ it.effect('offers to push changes once someone installed the share', () => {
 		{ installs: [], backups: queue([]) },
 		(s) =>
 			s
-				.loaded('installedOnce', true)
+				.loaded('players', {
+					players: [
+						{
+							id: 'bob',
+							username: 'Bob',
+							avatarUrl: null,
+							joinedAt: '2026-12-01T00:00:00Z',
+							lastPlayed: null,
+							method: 'direct',
+						},
+					],
+					links: [],
+				})
 				.loaded('preview', {
 					sharedInstanceId: 'share',
 					latestVersion: 1,

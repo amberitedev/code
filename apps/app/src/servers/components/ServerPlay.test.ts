@@ -34,7 +34,7 @@ const scene = (unshared: boolean, steps: (scene: HtmlScene.Steps<typeof ServerPl
 		steps(
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('players', [bob])
+				.loaded('players', { players: [bob], links: [] })
 				.loaded('preview', {
 					diffs: unshared ? [{ type: 'added', projectId: null, name: 'Sodium' } as never] : [],
 				} as never)

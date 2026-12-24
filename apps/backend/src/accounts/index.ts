@@ -57,7 +57,7 @@ export const valid = <T>(schema: Schema.Codec<T>, value: unknown) =>
 const usernameTaken = () => new UsernameTaken({ message: 'Username is already taken on Modrinth.' })
 
 const emailOwner = (email: string) =>
-	first`SELECT id FROM users WHERE email = ${email} COLLATE NOCASE`
+	first`SELECT id FROM users WHERE email = ${email}`
 
 const requireNewAccount = Effect.fn('accounts.requireNewAccount')(function* ({
 	username,
@@ -206,7 +206,7 @@ export const accountHandlers = {
 	LogIn: Effect.fn('accounts.LogIn')(function* ({ username, password, appSession }, { headers }) {
 		yield* challenge
 		const user =
-			yield* first<UserRow>`SELECT * FROM users WHERE username = ${username} COLLATE NOCASE OR email = ${username} COLLATE NOCASE`
+			yield* first<UserRow>`SELECT * FROM users WHERE username = ${username} OR email = ${username}`
 		if (!(yield* checkPassword(password, user?.password_hash ?? null)) || !user)
 			return yield* invalidCredentials()
 		yield* requireUnlocked(user.id)
@@ -233,6 +233,11 @@ export const accountHandlers = {
 		Effect.flatMap(accountFor(tokenOf(headers), true), (account) =>
 			rotateSession(headers, account),
 		),
+	LogOut: Effect.fn('accounts.LogOut')(function* () {
+		const user = yield* CurrentAccount
+		yield* run`DELETE FROM sessions WHERE id = ${user.session_id}`
+		yield* revalidateSessions(user.id)
+	}),
 	ListSessions: Effect.fn('accounts.ListSessions')(function* () {
 		const current = yield* CurrentAccount
 		const sessions =
@@ -248,7 +253,7 @@ export const accountHandlers = {
 	RequestPasswordReset: Effect.fn('accounts.RequestPasswordReset')(function* ({ username }) {
 		yield* challenge
 		const user =
-			yield* first<UserRow>`SELECT * FROM users WHERE username = ${username} COLLATE NOCASE OR email = ${username} COLLATE NOCASE`
+			yield* first<UserRow>`SELECT * FROM users WHERE username = ${username} OR email = ${username}`
 		if (user && !(yield* accountLock(user.id))) yield* queueEmail(user, 'reset_password')
 	}),
 	// A reset email's flow stands in for the session, so this authenticates itself.
@@ -325,7 +330,7 @@ export const accountHandlers = {
 		function* ({ flow: id }) {
 			const flow = yield* getFlow(id, 'verify_email')
 			yield* consumeFlow(flow)
-			yield* run`UPDATE users SET email_verified = 1 WHERE id = ${flow.user_id} AND email = ${flow.payload} COLLATE NOCASE`
+			yield* run`UPDATE users SET email_verified = 1 WHERE id = ${flow.user_id} AND email = ${flow.payload}`
 		},
 		Effect.catchTags({
 			InvalidCredentials: () => Effect.fail(invalid('This link is invalid or has expired')),
@@ -340,7 +345,7 @@ export const accountHandlers = {
 		yield* valid(Email, email)
 		const user = yield* CurrentAccount
 		if (
-			yield* first`SELECT id FROM users WHERE email = ${email} COLLATE NOCASE AND id != ${user.id}`
+			yield* first`SELECT id FROM users WHERE email = ${email} AND id != ${user.id}`
 		)
 			return yield* Conflict.of('emailTaken')
 		yield* run`UPDATE users SET email = ${email}, email_verified = 0 WHERE id = ${user.id}`
@@ -377,7 +382,7 @@ export const accountHandlers = {
 		yield* valid(Email, email)
 		const sql = yield* D1Client
 		if (
-			yield* first`SELECT id FROM users WHERE email = ${email} COLLATE NOCASE AND id != ${target.id}`
+			yield* first`SELECT id FROM users WHERE email = ${email} AND id != ${target.id}`
 		)
 			return yield* invalid('Email address is already registered to another account')
 		yield* requireMail

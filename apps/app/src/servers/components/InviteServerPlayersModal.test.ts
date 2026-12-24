@@ -1,5 +1,5 @@
 import { SearchUsers, WatchFriends } from '@amberite/client-runtime/queries/friends'
-import { ServerPlayerLink, ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
+import { ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
 import { InvitePlayersModal } from '@amberite/ui/components/sharing/invite-players-modal/InvitePlayersModal'
 import { I18n, ProvideI18n } from '@amberite/ui/providers/i18n'
 import {
@@ -41,13 +41,10 @@ const scene = Effect.map(
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('friends', { userId: 'me', friends: [] } as never)
-			.loaded('players', [bob])
-			.loaded('link', {
-				id: 'link',
-				expiration: '2027-01-01T00:00:00Z',
-				maxUses: 10,
-				uses: 0,
-			} as never),
+			.loaded('players', {
+				players: [bob],
+				links: [{ id: 'link', expiration: '2027-01-01T00:00:00Z', maxUses: 10, uses: 0 }],
+			}),
 )
 
 it.effect('invites someone and takes an invite back', () =>
@@ -116,7 +113,6 @@ it.effect('says why instead of listing nobody when the invited players did not l
 					WatchFriends.toLayer(() => Stream.never),
 					SearchUsers.toLayer(() => Effect.never),
 					ServerPlayers.toLayer(() => Effect.fail('No connection.')),
-					ServerPlayerLink.toLayer(() => Effect.never),
 					ChangePlayer.toLayer(() => Effect.never),
 					EditPlayerLink.toLayer(() => Effect.never),
 				),

@@ -1,12 +1,7 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
-import {
-	AccessibleShares,
-	JoinPreview,
-	JoinSource,
-	ShareJoinPreview,
-} from '@amberite/client-runtime/queries/sharing'
+import { JoinPreview, JoinSource, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
 import { SandboxMode } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
@@ -157,7 +152,6 @@ export class InstallShare extends Command.Service<InstallShare>()('sharing/Insta
 	args: { source: JoinSource, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	success: Schema.String,
 	error: ShareFailed,
-	invalidates: () => [AccessibleShares],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {

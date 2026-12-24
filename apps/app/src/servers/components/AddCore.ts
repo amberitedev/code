@@ -1,5 +1,5 @@
 import { Backend } from '@amberite/client-runtime/backend'
-import { AccountCores } from '@amberite/client-runtime/queries/cores'
+import { Desktop } from '@amberite/client-runtime/desktop'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
@@ -77,15 +77,19 @@ export class LookUpCode extends Command.Service<LookUpCode>()('servers/LookUpCod
 export class ApproveCode extends Command.Service<ApproveCode>()('servers/ApproveCode', {
 	args: { code: Schema.String },
 	success: Message,
-	// The account's Cores are listed again, with the new one.
-	invalidates: () => [AccountCores],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Backend,
-			(backend) =>
+			Effect.all([Backend, Desktop]),
+			([backend, desktop]) =>
 				({ code }) =>
-					backend.ApproveSignInCode({ code }).pipe(Effect.as(Message.Approved()), failed),
+					backend
+						.ApproveSignInCode({ code })
+						.pipe(
+							Effect.andThen(desktop.RefreshAccount().pipe(Effect.ignore)),
+							Effect.as(Message.Approved()),
+							failed,
+						),
 		),
 	)
 }

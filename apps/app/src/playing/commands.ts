@@ -1,11 +1,10 @@
-import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Where } from '@amberite/client-runtime/instances'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
-import { AccessibleShares, AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
+import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import { InstanceLink, InstanceUpdate } from '@amberite/contracts/engine'
 import { MinecraftAccountRequired, QuickPlay } from '@amberite/contracts/playing'
 import { Dialog, Opener } from '@rsfx/platform-tauri'
@@ -122,7 +121,6 @@ export class JoinHostedServer extends Command.Service<JoinHostedServer>()(
 		Effect.gen(function* () {
 			const engine = yield* Engine
 			const desktop = yield* Desktop
-			const backend = yield* Backend
 			const cores = yield* Cores
 			const serverOn = (coreId: string, serverId: string) =>
 				Effect.scoped(
@@ -133,7 +131,11 @@ export class JoinHostedServer extends Command.Service<JoinHostedServer>()(
 					Effect.orElseSucceed(Option.none),
 				)
 			return Effect.fn('JoinHostedServer')(function* ({ serverId }) {
-				const listed = yield* backend.ListCores().pipe(Effect.mapError(failed))
+				const account = yield* desktop.WatchAccount().pipe(Stream.runHead, Effect.mapError(failed))
+				const listed = Option.match(account, {
+					onNone: () => [],
+					onSome: (state) => (state._tag === 'Known' ? state.cores : []),
+				})
 				const found = yield* Effect.forEach(listed, (core) => serverOn(core.id, serverId), {
 					concurrency: 'unbounded',
 				})
@@ -365,7 +367,7 @@ export class RemoveInstance extends Command.Service<RemoveInstance>()('playing/R
 export class GiveUpShare extends Command.Service<GiveUpShare>()('playing/GiveUpShare', {
 	args: { sharedInstanceId: Schema.String, owned: Schema.Boolean },
 	error: ActionFailed,
-	invalidates: () => [AccessibleShares, AccountShareStorage],
+	invalidates: () => [AccountShareStorage],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(

@@ -1,9 +1,11 @@
-import { Backend } from '@amberite/client-runtime/backend'
 import { type CoreClient, Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
-import { AccessibleShare, PublishPreview } from '@amberite/client-runtime/queries/sharing'
-import { Session } from '@amberite/client-runtime/session'
+import {
+	AccessibleShare,
+	accessibleShares,
+	PublishPreview,
+} from '@amberite/client-runtime/queries/sharing'
 import { Server } from '@amberite/contracts/core'
 import { MinecraftAccountRequired } from '@amberite/contracts/playing'
 import * as Cause from 'effect/Cause'
@@ -11,7 +13,6 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { Command } from 'effect/ui'
 
 import { causeMessage } from '../causeMessage.ts'
@@ -77,9 +78,7 @@ export class PlayServer extends Command.Service<PlayServer>()('servers/PlayServe
 		Effect.gen(function* () {
 			const engine = yield* Engine
 			const desktop = yield* Desktop
-			const backend = yield* Backend
 			const cores = yield* Cores
-			const { signedIn } = yield* Session
 			return ({ coreId, server }) =>
 				Effect.gen(function* () {
 					const share = yield* ensureShared(coreId, server)
@@ -90,16 +89,19 @@ export class PlayServer extends Command.Service<PlayServer>()('servers/PlayServe
 						({ sharedInstance }) => sharedInstance?.id === share,
 					)
 					if (instance === undefined) {
-						const account = yield* SubscriptionRef.get(signedIn)
-						const shares = yield* backend.ListSharedInstances()
-						const found = shares.find((each) => each.id === share)
-						if (found === undefined)
+						// A share made just now is listed a moment later.
+						const found = yield* desktop.WatchAccount().pipe(
+							Stream.map((account) => accessibleShares(account).find(({ id }) => id === share)),
+							Stream.filter((listed) => listed !== undefined),
+							Stream.runHead,
+							Effect.timeoutOption('10 seconds'),
+						)
+						const listed = Option.getOrNull(Option.flatten(found))
+						if (listed === null)
 							return yield* new ActionFailed({
 								reason: 'This server is no longer active or has not been shared.',
 							})
-						return PlayOutcome.cases.NeedsInstall.make({
-							share: { ...found, owned: found.ownerId === account?.userId },
-						})
+						return PlayOutcome.cases.NeedsInstall.make({ share: listed })
 					}
 					const instanceId = instance.id
 					if (instance.installStage !== 'installed')

@@ -47,7 +47,12 @@ impl Core {
         if self.servers.engine_installing(&id) {
             return Err(busy(&id, ServerError::Installing));
         }
-        // Read now, so a version that cannot go fails the call. The update reads it again.
+        // Read now, so a version that cannot go fails the call, and from the backend: the App just
+        // pushed one. The update takes the same answer.
+        let change = engine::changes::ShareChange::Other;
+        engine::changes::shared(&self.engine, &shared_instance_id, change)
+            .await
+            .map_err(|error| fail(engine::rpc::failure(&error)))?;
         engine::instance::followed_shared_instance_version(
             &self.engine,
             &id,

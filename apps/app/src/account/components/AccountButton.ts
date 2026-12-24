@@ -1,6 +1,7 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import {
 	GetUsers,
+	WatchAccount,
 	WatchAccounts,
 	WatchClientSettings,
 } from '@amberite/client-runtime/queries/desktop'
@@ -173,9 +174,12 @@ export const AccountMenu = Html.component({
 	events: AccountButtonEvents,
 	reads: { intl: I18n },
 	queries: {
+		account: { query: WatchAccount, args: () => ({}) },
+		// Only the menu names the kept accounts, so nothing asks for them until it opens.
 		users: {
 			query: GetUsers,
-			args: ({ props }) => (props.saved === null ? undefined : { ids: props.saved }),
+			args: ({ props, model }) =>
+				model.menu && props.saved !== null ? { ids: props.saved } : undefined,
 		},
 	},
 }).make({
@@ -228,8 +232,9 @@ export const AccountMenu = Html.component({
 					.children(LogInIcon(h).class('text-brand')),
 			})
 
-		const users = AsyncResult.isSuccess(h.queries.users) ? h.queries.users.value : []
-		const me = signedIn === null ? undefined : userOf(users, signedIn)
+		const account = AsyncResult.getOrElse(h.queries.account, () => null)
+		const me = account?._tag === 'Known' && account.user.id === signedIn ? account.user : undefined
+		const users = AsyncResult.getOrElse(h.queries.users, () => [])
 		const accounts: ReadonlyArray<ActionMenuOption<typeof Message.Type>> = [
 			...saved.map((id) => {
 				const user = userOf(users, id)
@@ -328,7 +333,7 @@ export const AccountMenu = Html.component({
 										size: '32px',
 										circle: true,
 										noShadow: true,
-										pending: me === undefined && !AsyncResult.isFailure(h.queries.users),
+										pending: me === undefined && account?._tag !== 'Unreachable',
 										class: 'pointer-events-none !size-8',
 									},
 								}),
@@ -380,6 +385,7 @@ export const AccountButton = Html.component({
 	.pipe(
 		Component.provide(
 			Layer.mergeAll(
+				WatchAccount.layer,
 				WatchAccounts.layer,
 				WatchClientSettings.layer,
 				GetUsers.layer,

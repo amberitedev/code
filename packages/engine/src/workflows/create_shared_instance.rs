@@ -135,4 +135,6 @@ async fn install(
             Ok(())
         })
         .await
+        // Where its files are may be why, so the next try asks again.
+        .inspect_err(|_| engine.shares.forget(&data.shared_instance_id))
 }

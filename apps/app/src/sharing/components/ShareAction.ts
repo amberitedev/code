@@ -1,6 +1,6 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { LinkedModpackTag } from '@amberite/client-runtime/queries/content/InstanceContent'
-import { AccessibleShares, AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
+import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
@@ -23,9 +23,9 @@ const ShareChange = Schema.TaggedUnion({
 export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAction', {
 	args: { instanceId: Schema.String, change: ShareChange },
 	error: ShareFailed,
-	// Stopping and unlinking change which shares the account can install and what it stores.
+	// Stopping and unlinking change what the account stores.
 	invalidates: ({ change }) =>
-		change._tag === 'UnlinkModpack' ? [LinkedModpackTag] : [AccessibleShares, AccountShareStorage],
+		change._tag === 'UnlinkModpack' ? [LinkedModpackTag] : [AccountShareStorage],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(Engine, (engine) => ({ instanceId, change }) => {

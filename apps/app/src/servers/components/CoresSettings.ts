@@ -1,5 +1,6 @@
 import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
+import { Desktop } from '@amberite/client-runtime/desktop'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import { CoreHealth, CoreReachable, CoreStorage, dangerous } from '@amberite/client-runtime/servers'
@@ -66,13 +67,18 @@ const Message = UiSchema.TaggedEnum({
 	Updating: { core: Core, version: Schema.String },
 })
 
-/** Reads the account's Cores again. */
+/** Asks the backend for the account now. Its Cores then list themselves. */
 class ReloadCores extends Command.Service<ReloadCores>()('servers/ReloadCores', {
 	args: {},
 	success: Message,
-	invalidates: () => [AccountCores.entry({})],
 }) {
-	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Reloaded())))
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.RefreshAccount().pipe(Effect.ignore, Effect.as(Message.Reloaded())),
+		),
+	)
 }
 
 /** Changes what a Core lends the pool, on top of its settings as they are now. */

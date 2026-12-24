@@ -1,6 +1,4 @@
-import { InviteLink } from '@amberite/contracts/backend'
 import { Machine, Performance, Properties, Server, Startup } from '@amberite/contracts/core'
-import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
 import { NotificationChange, type NotificationType } from '@amberite/ui/providers/notifications'
 import * as Effect from 'effect/Effect'
@@ -112,23 +110,6 @@ export class CoreMachine extends Query.Service<CoreMachine>()('servers/CoreMachi
 			(cores) =>
 				({ coreId }) =>
 					onCore(cores, coreId, (core) => core.GetMachine()).pipe(unread),
-		),
-	)
-}
-
-/** The invite links of a share that still work. */
-export class ServerInvites extends Query.Service<ServerInvites>()('servers/ServerInvites', {
-	args: { shareId: Schema.String },
-	success: Schema.Array(InviteLink),
-	error: SettingUnread,
-	staleTime: '0 millis',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Backend,
-			(backend) =>
-				({ shareId }) =>
-					backend.ListInvites({ id: shareId }).pipe(unread),
 		),
 	)
 }

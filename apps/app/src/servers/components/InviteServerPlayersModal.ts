@@ -1,5 +1,5 @@
 import { SearchUsers, WatchFriends } from '@amberite/client-runtime/queries/friends'
-import { ServerPlayerLink, ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
+import { activeLink, ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
 import type { ShareMember } from '@amberite/client-runtime/queries/sharing'
 import { SearchUser } from '@amberite/contracts/backend'
 import { Server } from '@amberite/contracts/core'
@@ -105,10 +105,6 @@ export const InviteServerPlayersModalNoDeps = Html.component({
 			query: ServerPlayers,
 			args: ({ props }) => ({ coreId: props.coreId, serverId: props.server.serverId }),
 		},
-		link: {
-			query: ServerPlayerLink,
-			args: ({ props }) => ({ coreId: props.coreId, serverId: props.server.serverId }),
-		},
 		people: {
 			query: SearchUsers,
 			debounce: '250 millis',
@@ -173,8 +169,8 @@ export const InviteServerPlayersModalNoDeps = Html.component({
 			? h.queries.friends.value
 			: { userId: null, friends: [] }
 		const loaded = h.queries.players
-		const players = AsyncResult.isSuccess(loaded) ? loaded.value : []
-		const link = AsyncResult.isSuccess(h.queries.link) ? h.queries.link.value : null
+		const players = AsyncResult.isSuccess(loaded) ? loaded.value.players : []
+		const link = AsyncResult.isSuccess(loaded) ? activeLink(loaded.value.links) : null
 		const candidates = candidatesOf(friends, players)
 		const known = new Set([userId, ...candidates.map((each) => each.id)])
 		// Until it is known who is invited, nobody can be.
@@ -237,7 +233,6 @@ export const InviteServerPlayersModal = InviteServerPlayersModalNoDeps.pipe(
 			WatchFriends.layer,
 			SearchUsers.layer,
 			ServerPlayers.layer,
-			ServerPlayerLink.layer,
 			ChangePlayer.layer,
 			EditPlayerLink.layer,
 		),
