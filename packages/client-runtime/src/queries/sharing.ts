@@ -24,6 +24,7 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
+import * as Struct from 'effect/Struct'
 import { Query } from 'effect/ui'
 
 import { Backend } from '../backend.ts'
@@ -40,6 +41,12 @@ export const AccessibleShare = Schema.Struct({
 	owned: Schema.Boolean,
 })
 export type AccessibleShare = typeof AccessibleShare.Type
+
+/** What installing a share the account is in already takes to know of it. */
+export const JoinedShare = AccessibleShare.mapFields(
+	Struct.pick(['id', 'name', 'icon', 'iconConfig', 'ownerId', 'owned']),
+)
+export type JoinedShare = typeof JoinedShare.Type
 
 /** Every share `account` can install. */
 export const accessibleShares = (account: AccountState): ReadonlyArray<AccessibleShare> =>
@@ -77,7 +84,7 @@ export const JoinSource = Schema.TaggedUnion({
 		icon: Schema.NullOr(Schema.String),
 		iconConfig: Schema.NullOr(IconConfig),
 	},
-	Joined: { share: AccessibleShare },
+	Joined: { share: JoinedShare },
 })
 export type JoinSource = typeof JoinSource.Type
 

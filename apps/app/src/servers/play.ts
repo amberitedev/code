@@ -2,7 +2,7 @@ import { type CoreClient, Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import {
-	AccessibleShare,
+	JoinedShare,
 	accessibleShares,
 	PublishPreview,
 } from '@amberite/client-runtime/queries/sharing'
@@ -27,7 +27,7 @@ export const PlayOutcome = Schema.TaggedUnion({
 	/** The game starts, or the instance still installs: its page shows which. */
 	Opened: { instanceId: Schema.String },
 	/** This computer has no instance of the server's share yet. */
-	NeedsInstall: { share: AccessibleShare },
+	NeedsInstall: { share: JoinedShare },
 	/** The server's content is newer than the instance's. */
 	NeedsUpdate: { instanceId: Schema.String },
 })
@@ -89,15 +89,24 @@ export class PlayServer extends Command.Service<PlayServer>()('servers/PlayServe
 						({ sharedInstance }) => sharedInstance?.id === share,
 					)
 					if (instance === undefined) {
-						// A share made just now is listed a moment later.
-						const found = yield* desktop.WatchAccount().pipe(
-							Stream.map((account) => accessibleShares(account).find(({ id }) => id === share)),
-							Stream.filter((listed) => listed !== undefined),
-							Stream.runHead,
-							Effect.timeoutOption('10 seconds'),
-						)
-						const listed = Option.getOrNull(Option.flatten(found))
-						if (listed === null)
+						// The owner is no member of their server's own share, so their list never has it.
+						if (server.linkedInstance === null && server.ownerId !== null)
+							return PlayOutcome.cases.NeedsInstall.make({
+								share: {
+									id: share,
+									name: server.name,
+									icon: null,
+									iconConfig: server.icon?.config ?? null,
+									ownerId: server.ownerId,
+									owned: true,
+								},
+							})
+						const account = yield* Stream.runHead(desktop.WatchAccount())
+						const listed = Option.match(account, {
+							onNone: () => undefined,
+							onSome: (state) => accessibleShares(state).find(({ id }) => id === share),
+						})
+						if (listed === undefined)
 							return yield* new ActionFailed({
 								reason: 'This server is no longer active or has not been shared.',
 							})

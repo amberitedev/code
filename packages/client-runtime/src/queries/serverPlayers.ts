@@ -18,7 +18,7 @@ export class ServerPlayers extends Query.Service<ServerPlayers>()('sharing/Serve
 	args: { coreId: Schema.String, serverId: Schema.String },
 	success: Invited,
 	error: Schema.String,
-	staleTime: 0,
+	staleTime: '1 minute',
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(

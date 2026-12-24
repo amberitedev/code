@@ -1,6 +1,6 @@
 import { ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
 import {
-	AccessibleShare,
+	JoinedShare,
 	PublishPreview,
 	ShareJoinPreview,
 } from '@amberite/client-runtime/queries/sharing'
@@ -94,7 +94,7 @@ const Message = UiSchema.TaggedEnum({
 	Played: { outcome: PlayOutcome },
 	NeededMinecraft: {},
 	AcceptedInstall: {
-		share: AccessibleShare,
+		share: JoinedShare,
 		preview: ShareJoinPreview.success,
 		sandbox: Schema.Boolean,
 	},
@@ -158,7 +158,7 @@ export const ServerPlay = Html.component({
 		dialog: Schema.NullOr(Dialog),
 		copied: Schema.Boolean,
 		/** The server's share while the user decides on installing it. */
-		installing: Schema.NullOr(AccessibleShare),
+		installing: Schema.NullOr(JoinedShare),
 		/** The instance that has to update before it can join. */
 		updating: Schema.NullOr(Schema.String),
 		removing: Schema.NullOr(SearchUser),
@@ -505,7 +505,7 @@ const failure = (intl: VIntl, action: keyof typeof FAILURES, text: string) =>
 	})
 
 /** What installing the server's share brings to this computer. */
-const install = (h: Html.H<typeof Message.Type>, share: AccessibleShare) =>
+const install = (h: Html.H<typeof Message.Type>, share: JoinedShare) =>
 	JoinShare(h, {
 		key: 'install',
 		props: { source: { _tag: 'Joined', share } },
