@@ -290,11 +290,11 @@ mod tests {
             assert_eq!(theirs.receive().await.unwrap().2, b"save-all");
             clock::sleep(HOUR).await;
             // The limit is on the whole answer, so nothing is late yet.
-            theirs.send(2, ANSWER, "sav").await.unwrap();
-            theirs.send(2, ANSWER, "ed").await.unwrap();
+            theirs.send(2, ANSWER, "all ").await.unwrap();
+            theirs.send(2, ANSWER, "saved").await.unwrap();
             theirs.send(3, ANSWER, "").await.unwrap();
         };
         let (answer, ()) = tokio::join!(ours.run("save-all", None), server);
-        assert_eq!(answer.unwrap(), "saved");
+        assert_eq!(answer.unwrap(), "all saved");
     }
 }
