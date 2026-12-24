@@ -167,7 +167,7 @@ pub struct Servers {
     deleted: Mutex<HashSet<String>>,
     /// Servers killed while a restart waited for them to stop. The kill wins: they stay off.
     killed: Mutex<HashSet<String>>,
-    /// Running servers a hot backup is copying (see [`Servers::copying`]).
+    /// Servers a backup is copying without a hold (see [`Servers::copying`]).
     copying: Mutex<HashSet<String>>,
     /// Itself, for the tasks a run starts.
     me: Weak<Servers>,
@@ -199,9 +199,9 @@ pub enum Lifecycle {
     Ended(String),
 }
 
-/// A running server taken by a hot backup until dropped: stopping or restarting it is refused,
-/// since its shutdown save would rewrite the world under the copy, and a start waits. A kill
-/// still works; it saves nothing.
+/// A server taken by a backup that does not hold it stopped itself, until dropped: stopping or
+/// restarting it is refused, since its shutdown save would rewrite the world under the copy, and a
+/// start waits. A kill still works; it saves nothing.
 pub struct Copying {
     servers: Arc<Servers>,
     id: String,
@@ -601,12 +601,14 @@ impl Servers {
     ) -> Result<(), ServerError> {
         let server = loop {
             // A server that exited during a hot backup, such as a crash restart, starts once the
-            // copy is done. A copy ends within the shim's ten-minute hold. A crash restart also
-            // waits for a backup that holds the server stopped.
+            // copy is done, as does one whose install ended during a backup. A crash restart also
+            // waits for a backup that holds the server stopped, which refuses other starts.
             self.until(|servers| {
-                !servers.is_copying(id)
-                    && (crashed.is_none()
-                        || servers.phase(id) != Some(Phase::Installing))
+                if servers.phase(id) == Some(Phase::Installing) {
+                    crashed.is_none()
+                } else {
+                    !servers.is_copying(id)
+                }
             })
             .await;
             let server = server_rows::get(&self.db, &self.engine, id)
@@ -619,7 +621,9 @@ impl Servers {
             let installing = live
                 .get(id)
                 .is_some_and(|live| live.phase == Phase::Installing);
-            if installing && crashed.is_some() {
+            if installing && crashed.is_some()
+                || !installing && self.is_copying(id)
+            {
                 continue;
             }
             match crashed {
@@ -861,7 +865,7 @@ impl Servers {
         Ok(())
     }
 
-    /// Take a running server for a hot backup's copy (see [`Copying`]).
+    /// Take a server for a backup's copy (see [`Copying`]).
     pub fn copying(self: &Arc<Self>, id: &str) -> Copying {
         self.copying
             .lock()
@@ -873,7 +877,7 @@ impl Servers {
         }
     }
 
-    fn is_copying(&self, id: &str) -> bool {
+    pub fn is_copying(&self, id: &str) -> bool {
         self.copying.lock().expect("not poisoned").contains(id)
     }
 

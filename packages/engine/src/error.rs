@@ -2,7 +2,6 @@
 use crate::data::ModLoader;
 use crate::util;
 use crate::util::io::IOError;
-use crate::util::jre::JREError;
 use data_url::DataUrlError;
 use hickory_resolver::net::NetError;
 use rsfx::Never;
@@ -205,9 +204,6 @@ pub enum ErrorKind {
     #[error("not logged in")]
     NotLoggedIn,
 
-    #[error("JRE error: {0}")]
-    JREError(#[from] crate::util::jre::JREError),
-
     #[error("error parsing date: {0}")]
     ChronoParseError(#[from] chrono::ParseError),
 
@@ -367,7 +363,6 @@ impl ErrorKind {
             Self::NoLoaderVersion { .. } => "no_loader_version",
             Self::NoMinecraftProfile => "minecraft_auth_no_profile",
             Self::LauncherError(_) => "launcher_error",
-            Self::JREError(_) => "java_error",
             Self::NoValueFor(_) | Self::MetadataError(_) => "metadata_error",
             Self::FetchError(_)
             | Self::ApiIsDownError(_)
@@ -400,7 +395,12 @@ pub fn error_kinds(error: &Error) -> impl Iterator<Item = &ErrorKind> {
 
 pub fn error_code(error: &Error) -> &'static str {
     let permission_denied = error.chain().any(|cause| {
-        cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
+        // Transparent, so the chain does not have the error inside it.
+        let io = match cause.downcast_ref() {
+            Some(mcrun::JavaError::Io(io)) => Some(io),
+            _ => cause.downcast_ref::<std::io::Error>(),
+        };
+        io.is_some_and(|error| {
             error.kind() == std::io::ErrorKind::PermissionDenied
         })
     });
@@ -430,8 +430,12 @@ pub fn error_code(error: &Error) -> &'static str {
         "api_error"
     } else if error.is::<reqwest::Error>() || error.is::<NetError>() {
         "network_error"
-    } else if error.is::<JREError>() {
-        "java_error"
+    } else if let Some(error) = error.downcast_ref::<mcrun::JavaError>() {
+        match error {
+            mcrun::JavaError::Download(_) => "network_error",
+            mcrun::JavaError::Io(_) => "filesystem_error",
+            _ => "java_error",
+        }
     } else if error.is::<ZipError>() {
         "archive_error"
     } else if error.is::<serde::de::value::Error>()
@@ -498,9 +502,6 @@ mod tests {
             },
             ErrorKind::NoMinecraftProfile,
             ErrorKind::LauncherError(String::new()),
-            ErrorKind::JREError(JREError::NoExecutable(
-                std::path::PathBuf::default(),
-            )),
             ErrorKind::NoValueFor(String::new()),
             ErrorKind::ApiIsDownError(1),
             ErrorKind::ZipError(ZipError::FileNotFound),
@@ -518,6 +519,7 @@ mod tests {
         let errors = kinds.into_iter().map(Error::new).chain([
             Error::new(ErrorKind::NotEnoughSpace { required: 1 })
                 .context(ErrorKind::DirectoryMoveFailed),
+            Error::new(mcrun::JavaError::NoJava(99)),
             Error::new(denied()).context(ErrorKind::DirectoryMoveFailed),
             Error::new(ErrorKind::DirectoryMoveFailed),
             Error::new(denied()),
@@ -538,5 +540,12 @@ mod tests {
                 serde_json::from_value(code.into()).expect("a string");
             assert_ne!(parsed, ErrorCode::Unknown, "{code} ({error:#})");
         }
+    }
+
+    #[test]
+    fn a_java_folder_that_cannot_be_written_is_a_permission_error() {
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let error = Error::new(mcrun::JavaError::Io(denied)).context("Java 21");
+        assert_eq!(error_code(&error), "permission_denied");
     }
 }

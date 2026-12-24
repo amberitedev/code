@@ -537,20 +537,37 @@ impl Backups {
     }
 
     /// Zip the server's worlds and settings into `destination`, hot when the server runs and
-    /// holding it stopped when it is not. Checks the free space first and leaves nothing behind
-    /// when it fails. Returns the zip's size. `progress` is told the share copied.
+    /// holding it stopped when it is not, once no install works on it. Checks the free space first
+    /// and leaves nothing behind when it fails. Returns the zip's size. `progress` is told the
+    /// share copied.
     pub async fn snapshot(
         &self,
         server_id: &str,
         destination: &Path,
         progress: impl Fn(f64) + Send + 'static,
     ) -> Result<u64, Error> {
+        // First, so waiting for an install does not hold up copies of other servers.
+        engine::install::idle(self.servers.engine(), server_id).await;
         let _copying = self.copying.lock().await;
+        let snapshot = self.snapshot_now(server_id, destination, progress);
+        // No install starts on a server that runs, and it must not wait to save.
+        if self.servers.phase(server_id) == Some(Phase::Running) {
+            return snapshot.await;
+        }
+        engine::install::between(self.servers.engine(), server_id, snapshot)
+            .await
+    }
+
+    async fn snapshot_now(
+        &self,
+        server_id: &str,
+        destination: &Path,
+        progress: impl Fn(f64) + Send + 'static,
+    ) -> Result<u64, Error> {
         let folder = Arc::new(Folder::open(&self.paths.server(server_id))?);
-        let (hot, _hold) = match self.servers.phase(server_id) {
+        let (hot, hold) = match self.servers.phase(server_id) {
             Some(Phase::Running) => (true, None),
-            // An install holds it stopped; the update waiting for this backup changes nothing
-            // until it is done.
+            // An install holds it stopped, and changes nothing until this backup is done.
             Some(Phase::Installing) => (false, None),
             None => {
                 let hold = self.servers.hold_for_backup(server_id).map_err(
@@ -576,8 +593,9 @@ impl Backups {
                 ));
             }
         };
-        // Held from before the save until saving is on again.
-        let _copying = hot.then(|| self.servers.copying(server_id));
+        // Held from before the save until saving is on again, and for an install that lets go of
+        // the server before the copy is done.
+        let _copying = hold.is_none().then(|| self.servers.copying(server_id));
         let save = async {
             let deadline = if hot {
                 Some(self.hold_and_save(server_id).await?)
@@ -641,12 +659,22 @@ impl Backups {
         let root = self.paths.server(server_id);
         let folder = Arc::new(Folder::open(&root)?);
         let stage = self.restore_folder(server_id);
-        let result = tokio::task::spawn_blocking({
+        let restoring = async {
+            // One may have started and failed since.
+            self.not_installing(server_id)?;
             let stage = stage.clone();
-            move || restore(&folder, &root, &stage, &zip)
-        })
-        .await
-        .map_err(io::Error::other)?;
+            tokio::task::spawn_blocking(move || {
+                restore(&folder, &root, &stage, &zip)
+            })
+            .await
+            .map_err(io::Error::other)?
+        };
+        let result = engine::install::between(
+            self.servers.engine(),
+            server_id,
+            restoring,
+        )
+        .await;
         // Its folder outlives a restore only when what it moved aside could not be put back.
         if result.is_err() && stage.exists() {
             warn!(server = %server_id, stage = %stage.display(), "a failed restore could not put the old files back; the server stays stopped");

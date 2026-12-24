@@ -30,6 +30,7 @@ use crate::{
     Engine,
     api::pack::install_from::PackFormat,
     archive::{self, ArchiveError, NoRoom},
+    install::recovery::{Placed, keep_in_backups},
     kinds::{FileGuard, Kind, Refusal},
     sandbox::{self, Folder},
     state::instances::adapters::sqlite::instance_rows,
@@ -187,14 +188,30 @@ async fn open_at<E>(
     Ok(Files { folder, guard })
 }
 
-/// Runs `work` on the folder, made if the instance has none yet, holding the instance's lock,
-/// which installs hold so an edit never lands between an install's plan and its writes, and
-/// the content store's files if its kind says so ([`Kind::holds_store_files`]). A request dropped while it waits stops waiting;
-/// once `work` starts it runs to its end, and holds the locks until then.
+/// [`change_placing`], for `work` that places no files.
 pub(super) async fn change<T, E>(
     engine: &Arc<Engine>,
     id: &str,
     work: impl FnOnce(Files) -> Result<T, Failure<E>> + Send + 'static,
+) -> Result<T, Failure<E>>
+where
+    T: Send + 'static,
+    E: From<InstanceNotFound> + Send + 'static,
+{
+    change_placing(engine, id, |files| Ok((work(files)?, Vec::new()))).await
+}
+
+/// Runs `work` on the folder, made if the instance has none yet, holding the instance's lock,
+/// which installs hold so an edit never lands between an install's plan and its writes, and
+/// the content store's files if its kind says so ([`Kind::holds_store_files`]). A request dropped while it waits stops waiting;
+/// once `work` starts it runs to its end, and holds the locks until then. `work` answers what it
+/// placed too, which undoing an unfinished install must not take away.
+async fn change_placing<T, E>(
+    engine: &Arc<Engine>,
+    id: &str,
+    work: impl FnOnce(Files) -> Result<(T, Vec<Placed>), Failure<E>>
+    + Send
+    + 'static,
 ) -> Result<T, Failure<E>>
 where
     T: Send + 'static,
@@ -207,7 +224,14 @@ where
             let root = root(&engine, &id).await?;
             tokio::fs::create_dir_all(&root).await.map_err(die)?;
             let files = open_at(&engine, &id, &root).await?;
-            rsfx::uninterruptible(blocking(move || work(files))).await
+            rsfx::uninterruptible(async {
+                let (answer, placed) = blocking(move || work(files)).await?;
+                keep_in_backups(&engine, &id, &root, &placed)
+                    .await
+                    .map_err(|error| die(format!("{error:#}")))?;
+                Ok::<_, Failure<E>>(answer)
+            })
+            .await
         };
         let store = usize::from(kind(&engine, &id).holds_store_files());
         let change =
@@ -355,7 +379,7 @@ pub(super) async fn write(
     create_only: bool,
 ) -> Result<(), Failure<WriteInstanceFileError>> {
     let path = inner_path(kind(engine, id), path)?;
-    change(engine, id, move |files| {
+    change_placing(engine, id, move |files| {
         files.edit(&path)?;
         if create_only && files.folder.exists(&path) {
             return Err(fail(FileExists { path }));
@@ -364,7 +388,7 @@ pub(super) async fn write(
             .folder
             .write(&path, &mut bytes.as_slice())
             .map_err(|error| io_error(error, &path))?;
-        Ok(())
+        Ok(((), vec![path.into()]))
     })
     .await
 }
@@ -395,7 +419,7 @@ pub(super) async fn rename(
 ) -> Result<(), Failure<MoveInstanceFileError>> {
     let from = inner_path(kind(engine, id), from)?;
     let to = inner_path(kind(engine, id), to)?;
-    change(engine, id, move |files| {
+    change_placing(engine, id, move |files| {
         files.edit(&from)?;
         files.edit(&to)?;
         if !files.folder.exists(&from) {
@@ -407,7 +431,12 @@ pub(super) async fn rename(
         files
             .folder
             .rename(&from, &to)
-            .map_err(|error| io_error(error, &from))
+            .map_err(|error| io_error(error, &from))?;
+        let placed = Placed {
+            path: to,
+            moved_from: Some(from),
+        };
+        Ok(((), vec![placed]))
     })
     .await
 }
@@ -459,7 +488,7 @@ pub(super) async fn extract(
         None => source.rsplit_once('/').map(|(parent, _)| parent.to_owned()),
     };
     let room = archive::room(&root(engine, id).await?).map_err(die)?;
-    change(engine, id, move |files| {
+    change_placing(engine, id, move |files| {
         let folder = &files.folder;
         let file = folder
             .open_file(&source)
@@ -492,10 +521,11 @@ pub(super) async fn extract(
                 .map(|(entry, _)| destination(entry))
                 .filter(|path| folder.exists(path))
                 .collect();
-            return Ok(Some(ExtractDryRunResult {
+            let result = ExtractDryRunResult {
                 modpack_name,
                 conflicting_files,
-            }));
+            };
+            return Ok((Some(result), Vec::new()));
         }
         // Paths nothing was at before, so a partway failure can take them away again. Files it
         // replaced stay replaced: what they held is already gone.
@@ -509,13 +539,18 @@ pub(super) async fn extract(
             (!exists || (overwrite && !files.guard.keeps(folder, &path)))
                 .then_some(path)
         });
-        if let Err(error) = extracted {
-            for path in created.iter().rev() {
-                let _ = folder.remove(path);
+        match extracted {
+            Ok(placed) => Ok((
+                None,
+                placed.into_iter().map(|file| file.path.into()).collect(),
+            )),
+            Err(error) => {
+                for path in created.iter().rev() {
+                    let _ = folder.remove(path);
+                }
+                Err(archive_error(error, &source))
             }
-            return Err(archive_error(error, &source));
         }
-        Ok(None)
     })
     .await
 }
@@ -645,7 +680,7 @@ pub(super) async fn zip(
     tokio::fs::create_dir_all(staging(&engine.directories))
         .await
         .map_err(die)?;
-    let result = change(engine, id, {
+    let result = change_placing(engine, id, {
         let staged = staged.clone();
         move |files| {
             let folder = &files.folder;
@@ -696,7 +731,7 @@ pub(super) async fn zip(
             folder
                 .write(&target, &mut std::fs::File::open(&staged).map_err(die)?)
                 .map_err(|error| io_error(error, &target))?;
-            Ok(())
+            Ok(((), vec![target.into()]))
         }
     })
     .await;
@@ -720,7 +755,7 @@ where
         + Send
         + 'static,
 {
-    change(engine, id, move |files| {
+    change_placing(engine, id, move |files| {
         for (path, _) in &placed {
             files.place(path)?;
         }
@@ -730,7 +765,10 @@ where
                 .write(path, &mut std::fs::File::open(staged).map_err(die)?)
                 .map_err(|error| io_error(error, path))?;
         }
-        Ok(())
+        Ok((
+            (),
+            placed.into_iter().map(|(path, _)| path.into()).collect(),
+        ))
     })
     .await
 }

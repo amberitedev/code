@@ -71,7 +71,7 @@ impl Kind for InstallPackToExistingInstance {
         let install =
             install(&engine, &owner, &metadata, pack, steps.progress());
         workflow.activity("install", steps.step(install)).await?;
-        backup::discard(&engine, &workflow, &steps).await
+        backup::discard(&engine, &workflow, &metadata.instance.id, &steps).await
     }
 }
 

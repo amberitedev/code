@@ -2410,6 +2410,7 @@ dependencies = [
  "infer 0.22.0",
  "itertools 0.15.0",
  "json5",
+ "mcrun",
  "minecraft-meta-manifest",
  "modrinth-content-management",
  "modrinth-sandbox",
@@ -2443,7 +2444,6 @@ dependencies = [
  "shlex",
  "sqlx",
  "sysinfo",
- "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2454,7 +2454,6 @@ dependencies = [
  "uuid 1.28.0",
  "whoami",
  "windows 0.61.3",
- "winreg",
  "zip",
 ]
 
@@ -4688,6 +4687,28 @@ checksum = "8ea1f30cedd69f0a2954655f7188c6a834246d2bcf1e315e2ac40c4b24dc9519"
 dependencies = [
  "cfg-if",
  "rayon",
+]
+
+[[package]]
+name = "mcrun"
+version = "0.0.0"
+dependencies = [
+ "flate2",
+ "futures",
+ "getrandom 0.4.3",
+ "libc",
+ "reqwest 0.13.5",
+ "rsfx",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "sha2 0.11.1",
+ "tar",
+ "thiserror 2.0.21",
+ "tokio",
+ "windows-sys 0.61.2",
+ "winreg",
+ "zip",
 ]
 
 [[package]]
