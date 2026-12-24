@@ -30,7 +30,7 @@ import { type HostedServerRow, joinAddress } from './servers'
 
 export const userReads = (sql: D1Client, id: string) =>
 	[
-		sql<InstanceUser>`SELECT m.user_id AS id, u.username, u.avatar_url AS avatarUrl, m.joined_at AS joinedAt, m.join_type AS joinType, m.last_played AS lastPlayed FROM shared_instance_users m JOIN users u ON u.id = m.user_id WHERE m.instance_id = ${id}`,
+		sql<InstanceUser>`SELECT m.user_id AS id, u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl, m.joined_at AS joinedAt, m.join_type AS joinType, m.last_played AS lastPlayed FROM shared_instance_users m JOIN users u ON u.id = m.user_id WHERE m.instance_id = ${id}`,
 		// A server's links are listed with its players.
 		sql<InviteLink>`SELECT id, expiration, max_uses AS maxUses, uses FROM shared_instance_invites WHERE instance_id = ${id} AND server_id IS NULL AND expiration > ${now()} ORDER BY expiration`,
 	] as const

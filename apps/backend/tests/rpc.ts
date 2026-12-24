@@ -7,18 +7,13 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import { FetchHttpClient } from 'effect/http'
-import {
-	Rpc,
-	RpcClient,
-	type RpcClientError,
-	type RpcGroup,
-	RpcSerialization,
-} from 'effect/rpc'
+import { Rpc, RpcClient, type RpcClientError, type RpcGroup, RpcSerialization } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 // The client the API tests call the backend with: the contract's own, over the real endpoint.
 
 export { Cause, Effect, Exit, Paths }
+export { MAX_PROOFS } from '@amberite/contracts/limits'
 
 type Rpcs = RpcGroup.Rpcs<typeof BackendRpcs>
 export type Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>
@@ -77,7 +72,10 @@ export const exchanger =
 			codecFor(rpc.payloadSchema) as Schema.Codec<unknown, unknown>,
 		)
 		const decode = Schema.decodeUnknownSync(
-			codecFor(Rpc.exitSchema(rpc as never)) as Schema.Codec<Exit.Exit<Success<Tag>, unknown>, unknown>,
+			codecFor(Rpc.exitSchema(rpc as never)) as Schema.Codec<
+				Exit.Exit<Success<Tag>, unknown>,
+				unknown
+			>,
 		)
 		const call = JSON.stringify([
 			{

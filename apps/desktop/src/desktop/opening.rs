@@ -1,6 +1,5 @@
 //! Links and files the App is asked to open: at launch, from a second launch, or as a deep link.
-//! A sign-in link finishes the sign-in waiting for it; anything else waits in [`OpenRequests`]
-//! until a window takes it.
+//! Each waits in [`OpenRequests`] until a window takes it.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -9,10 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rsfx::SubscriptionRef;
 use tauri::{Manager, Runtime};
 use url::form_urlencoded;
-
-use crate::accounts::oauth_utils::auth_code_reply::{
-    normalize_deep_link_command, parse_auth_deeplink, submit_deeplink,
-};
 
 rsfx::import!({ OpenRequest, PendingOpenRequest } from "@amberite/contracts/host");
 
@@ -54,19 +49,9 @@ impl OpenRequests {
     }
 }
 
-/// A link or file the App was asked to open. Brings the window forward for anything but a
-/// sign-in link, which only the sign-in waiting for it sees.
+/// A link or file the App was asked to open. Brings the window forward.
 pub fn handle_command<R: Runtime>(app: &tauri::AppHandle<R>, command: &str) {
-    let command = normalize_deep_link_command(command);
-    if let Some((code, nonce)) = parse_auth_deeplink(&command) {
-        if !submit_deeplink(code, &nonce) {
-            tracing::warn!(
-                "A sign-in link arrived with no sign-in waiting for it"
-            );
-        }
-        return;
-    }
-    match parse(&command) {
+    match parse(command.trim()) {
         Some(request) => app.state::<OpenRequests>().push(request),
         None => tracing::warn!("The App cannot open {command:?}"),
     }

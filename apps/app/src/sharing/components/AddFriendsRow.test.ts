@@ -8,7 +8,7 @@ import { Combobox } from 'effect/ui/kit'
 import { englishIntl } from '../../i18n.ts'
 import { AddFriendsRowEvents, AddFriendsRowNoDeps, FocusSearch } from './AddFriendsRow.ts'
 
-const user = (id: string) => ({ id, username: id, avatarUrl: null })
+const user = (id: string) => ({ id, username: id, displayName: null, avatarUrl: null })
 const pick = (value: string) => ({ _tag: 'Picked', value, reason: 'item-press' }) as const
 
 it.effect('sends requests to everyone picked, and not to one taken back', () =>

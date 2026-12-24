@@ -60,7 +60,8 @@ export const InstanceInviteToast = <M, R = never>(
 		readonly onReview: M
 		readonly onDecline: M
 		readonly onDismiss: M
-		readonly onOpenInviter: (name: string) => M
+		/** Absent when nobody knows who sent it. */
+		readonly onOpenInviter: M | undefined
 	},
 ) => {
 	const t = intl.formatMessage
@@ -90,14 +91,14 @@ export const InstanceInviteToast = <M, R = never>(
 								values: { actor, entity: name },
 								tags: {
 									actor: (chunks) =>
-										inviter === null
+										onOpenInviter === undefined
 											? h.span.class('font-semibold text-contrast').children(...chunks)
 											: h.button
 													.attr('type', 'button')
 													.class(
 														'm-0 inline border-0 bg-transparent p-0 text-lg font-semibold leading-6 text-contrast hover:underline',
 													)
-													.on('click', onOpenInviter(inviter.name))
+													.on('click', onOpenInviter)
 													.children(...chunks),
 									entity: (chunks) =>
 										h.span.children(

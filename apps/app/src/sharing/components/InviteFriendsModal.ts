@@ -16,6 +16,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { nameOf } from '@amberite/ui/utils/names'
 import { AppRoute } from '../../routes.ts'
 import { CreateInviteLink, SHARE_MEMBER_LIMIT } from '../invite-links.ts'
 import { inviteUrl } from '../invite-url.ts'
@@ -118,7 +119,7 @@ export const InviteFriendsModalNoDeps = Html.component({
 				}).pipe(
 					Command.match({
 						onSuccess: () => Message.Acted(),
-						onFailure: (error) => Message.FailedInvite({ username: user.username, error }),
+						onFailure: (error) => Message.FailedInvite({ username: nameOf(user), error }),
 					}),
 				),
 			)
@@ -206,6 +207,7 @@ export const InviteFriendsModalNoDeps = Html.component({
 				{
 					id,
 					username: friend.username,
+					displayName: friend.displayName,
 					avatarUrl: friend.avatarUrl,
 					online: friend.presence !== null,
 					status:

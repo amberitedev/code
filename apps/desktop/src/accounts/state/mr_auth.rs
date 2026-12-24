@@ -1,14 +1,12 @@
-use crate::accounts::self_hosted::client;
+use crate::accounts::self_hosted::{client, set_sessions};
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use engine::Sessions;
 use engine::self_hosted::accounts::api;
-use engine::{FetchSemaphore, Sessions, fetch_advanced};
-use reqwest::Method;
+use engine::sharing::backend::BackendCallError;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 
-rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
-
-rsfx::import!({ User } from "@amberite/contracts/modrinth");
+rsfx::import!({ BackendError, BackendRpcs } from "@amberite/contracts/backend");
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ModrinthCredentials {
@@ -21,69 +19,57 @@ pub struct ModrinthCredentials {
 impl ModrinthCredentials {
     pub async fn get_and_refresh(
         db: &SqliteClient,
-        semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> engine::Result<Option<Self>> {
-        let creds = Self::get_active(db.pool()).await?;
-
-        if let Some(mut creds) = creds {
-            if creds.expires < Utc::now() {
-                #[derive(Deserialize)]
-                struct Session {
-                    session: String,
-                }
-
-                let refreshed = match api(sessions) {
-                    Some(api) => match client(api, &creds.session) {
-                        Ok(backend) => backend
-                            .call(backend_rpcs::RefreshSession)
-                            .await
-                            .ok()
-                            .map(|answer| answer.session),
-                        Err(_) => None,
-                    },
-                    None => fetch_advanced(
-                        Method::POST,
-                        concat!(env!("MODRINTH_API_URL"), "session/refresh"),
-                        None,
-                        None,
-                        Some(("Authorization", &*creds.session)),
-                        None,
-                        None,
-                        Some("/v2/session/refresh"),
-                        semaphore,
-                        sessions,
-                    )
-                    .await
-                    .ok()
-                    .and_then(|resp| {
-                        serde_json::from_slice::<Session>(&resp).ok()
-                    })
-                    .map(|value| value.session),
-                };
-
-                if let Some(session) = refreshed {
-                    creds.session = session;
-                    creds.expires = Utc::now() + Duration::weeks(2);
-                    creds.upsert(db).await?;
-                    crate::accounts::self_hosted::set_sessions(
-                        sessions,
-                        Some(&creds),
-                    );
-
-                    Ok(Some(creds))
-                } else {
-                    Self::remove(&creds.user_id, db).await?;
-                    crate::accounts::self_hosted::set_sessions(sessions, None);
-
-                    Ok(None)
-                }
-            } else {
-                Ok(Some(creds))
+        match Self::get_active(db.pool()).await? {
+            Some(account) if account.expires < Utc::now() => {
+                account.renew(db, sessions).await
             }
-        } else {
-            Ok(None)
+            account => Ok(account),
         }
+    }
+
+    /// Trades the session for a new one, and answers with the account signed in afterwards. When
+    /// the backend says it ended, the account leaves this computer. When the backend cannot answer,
+    /// the account stays as it is.
+    pub async fn renew(
+        self,
+        db: &SqliteClient,
+        sessions: &Sessions,
+    ) -> engine::Result<Option<Self>> {
+        let Some(api) = api(sessions) else {
+            return Ok(Some(self));
+        };
+        let renewed = client(api, &self.session)?
+            .call(backend_rpcs::RefreshSession)
+            .await;
+        // Someone may have signed in, out or to another account meanwhile, so only the session that
+        // was sent is written over.
+        let write = match renewed {
+            Ok(answer) => sqlx::query(
+                "UPDATE modrinth_users SET session_id = ?, expires = ? WHERE id = ? AND session_id = ?",
+            )
+            .bind(answer.session)
+            .bind((Utc::now() + Duration::weeks(2)).timestamp()),
+            Err(BackendCallError::Refused(
+                BackendError::InvalidCredentials(_),
+            )) => sqlx::query(
+                "DELETE FROM modrinth_users WHERE id = ? AND session_id = ?",
+            ),
+            Err(error) => {
+                tracing::warn!("Could not renew the session: {error}");
+                return Ok(Some(self));
+            }
+        };
+        write
+            .bind(&self.user_id)
+            .bind(&self.session)
+            .execute(db.pool())
+            .await?;
+        changed(db);
+        let active = Self::get_active(db.pool()).await?;
+        set_sessions(sessions, active.as_ref());
+        Ok(active)
     }
 
     pub async fn get_active(
@@ -199,60 +185,61 @@ fn changed(db: &SqliteClient) {
         .invalidate([crate::accounts::keys::ACCOUNTS]);
 }
 
-pub const fn get_login_url() -> &'static str {
-    concat!(env!("MODRINTH_URL"), "auth/sign-in")
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::friends::state::FriendsSocket;
+    use backend_rpcs::RefreshSession;
+    use engine::sharing::backend::fake::FakeBackend;
 
-pub const fn get_signup_url() -> &'static str {
-    concat!(env!("MODRINTH_URL"), "auth/sign-up")
-}
+    rsfx::import!({ InvalidCredentials } from "@amberite/contracts/backend");
+    rsfx::rpc::rpc_group!(struct Refresh { RefreshSession });
 
-pub async fn finish_login_flow(
-    code: &str,
-    semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> engine::Result<ModrinthCredentials> {
-    // The authorization code actually is the access token, since labrinth doesn't
-    // issue separate authorization codes. Therefore, this is equivalent to an
-    // implicit OAuth grant flow, and no additional exchanging or finalization is
-    // needed. TODO not do this for the reasons outlined at
-    // https://oauth.net/2/grant-types/implicit/
+    #[tokio::test]
+    async fn only_a_session_the_backend_ended_signs_the_account_out() {
+        engine::install_crypto_provider();
+        let fake = FakeBackend::default();
+        let refused = BackendError::InvalidCredentials(InvalidCredentials {
+            message: "ended".into(),
+        });
+        fake.fail::<RefreshSession>(refused.clone())
+            .fail::<RefreshSession>(refused);
+        let server = fake
+            .server::<Refresh>()
+            .handle(fake.handler::<RefreshSession>())
+            .build()
+            .unwrap();
+        let ended = fake.serve(server).await;
 
-    let user_id = fetch_user_id(code, semaphore, sessions).await?;
+        let (past, future) = (-Duration::days(1), Duration::days(1));
+        for (backend, expires, stays) in [
+            ("http://127.0.0.1:1/", past, true),
+            (ended.as_str(), past, false),
+            // Ended before it expires, as by unlinking the Minecraft account it is of.
+            (ended.as_str(), future, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let desktop = crate::data_dir::tests::open(
+                dir.path(),
+                Some(engine::AccountEndpoints::new(backend).unwrap()),
+            )
+            .await
+            .unwrap();
+            let account = ModrinthCredentials {
+                session: "session".into(),
+                expires: Utc::now() + expires,
+                user_id: "user".into(),
+                active: true,
+            };
+            account.upsert(desktop.pool()).await.unwrap();
+            set_sessions(&desktop.sessions, Some(&account));
 
-    Ok(ModrinthCredentials {
-        session: code.to_string(),
-        expires: Utc::now() + Duration::weeks(2),
-        user_id,
-        active: true,
-    })
-}
+            // The backend that is off fails this.
+            let _ = FriendsSocket::new().connect(&desktop).await;
 
-async fn fetch_user_id(
-    token: &str,
-    semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> engine::Result<String> {
-    if let Some(api) = api(sessions) {
-        let user = client(api, token)?
-            .call(backend_rpcs::GetCurrentUser)
-            .await?;
-        return Ok(user.id);
+            assert_eq!(desktop.sessions.backend().is_some(), stays);
+            let saved = ModrinthCredentials::get_active(desktop.db()).await;
+            assert_eq!(saved.unwrap().is_some(), stays);
+        }
     }
-    let result = fetch_advanced(
-        Method::GET,
-        concat!(env!("MODRINTH_API_URL"), "user"),
-        None,
-        None,
-        Some(("Authorization", token)),
-        None,
-        None,
-        Some("/v2/user"),
-        semaphore,
-        sessions,
-    )
-    .await?;
-    let user: User = serde_json::from_slice(&result)?;
-
-    Ok(user.id)
 }

@@ -119,7 +119,7 @@ export const PlayingRpcs = RpcGroup.make(
 			LaunchFailed,
 		]),
 	}),
-	/** The ids of the instances the signed-in Modrinth account hides from the library, now and after each change. */
+	/** The ids of the instances the signed-in account hides from the library, now and after each change. */
 	Rpc.make('WatchHiddenInstances', { success: Schema.Array(Schema.String), stream: true }),
 	/** Hides the instance from the library or shows it again. Signed out, nothing is hidden. */
 	Rpc.make('SetInstanceHidden', {

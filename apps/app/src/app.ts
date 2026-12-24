@@ -24,13 +24,7 @@ import { Command, Component, Mount, Router, Subscription, UiSchema } from 'effec
 import { Html } from 'effect/ui/html'
 import { ToastProvider, Toaster, ToasterRelay, TooltipProvider } from 'effect/ui/kit'
 
-import {
-	BrowserSignIn,
-	EndedBrowserSignIn,
-	ProvideBrowserSignIn,
-} from './account/browser-sign-in.ts'
 import { AccountButton } from './account/components/AccountButton.ts'
-import { SignInRequiredModal } from './account/components/SignInRequiredModal.ts'
 import { englishIntl, LoadLocale } from './i18n.ts'
 import { BrowsePage } from './browse/BrowsePage.ts'
 import { ProjectPage, type ProjectTab } from './project/ProjectPage.ts'
@@ -79,6 +73,8 @@ import {
 	SelectedSettingsTab,
 	Settings,
 } from './shell/open-settings.ts'
+import { SignInWindow } from './account/components/SignInWindow.ts'
+import { ProvideAccountWindows } from './account/windows.ts'
 import { OpenedLinks } from './shell/opened-links.ts'
 import { AppPopups, ProvidePopups } from './shell/popups.ts'
 import { Startup } from './shell/startup.ts'
@@ -115,7 +111,6 @@ const ShellMessage = UiSchema.TaggedEnum({
 	OpenedSettings: { tab: Schema.NullOr(SettingsTab) },
 	SelectedSettingsTab: { tab: SettingsTab },
 	ClosedSettings: {},
-	EndedSignIn: {},
 	FailedToSync: {},
 	ChangedHideSidebar: { hidden: Schema.Boolean },
 	ToggledSidebar: {},
@@ -162,7 +157,7 @@ const ShellView = Html.component({
 		attempt: Schema.Number,
 	}),
 	message: ShellMessage,
-	reads: { intl: I18n, newInstance: NewInstance, settings: Settings, signIn: BrowserSignIn },
+	reads: { intl: I18n, newInstance: NewInstance, settings: Settings },
 }).make({
 	init: ($) => ({
 		shown: $.props.route,
@@ -197,7 +192,6 @@ const ShellView = Html.component({
 		OpenedSettings: ($, { tab }) => $.send(Settings, OpenedSettings({ tab })),
 		SelectedSettingsTab: ($, { tab }) => $.send(Settings, SelectedSettingsTab({ tab })),
 		ClosedSettings: ($) => $.send(Settings, ClosedSettings()),
-		EndedSignIn: ($) => $.send(BrowserSignIn, EndedBrowserSignIn()),
 		ChangedHideSidebar: ($, { hidden }) => $.evolve({ hideSidebar: hidden, sidebarOpen: !hidden }),
 		ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
 		FollowedRoute: ($) =>
@@ -430,17 +424,6 @@ const ShellView = Html.component({
 					Selected: ({ tab }) => ShellMessage.SelectedSettingsTab({ tab }),
 				},
 			}),
-			SignInRequiredModal(h, {
-				key: `sign-in:${h.reads.signIn.run}`,
-				props: {
-					open: h.reads.signIn.open,
-					started: { addAccount: h.reads.signIn.addAccount },
-				},
-				onEmit: {
-					Hide: () => ShellMessage.EndedSignIn(),
-					SignedIn: () => ShellMessage.EndedSignIn(),
-				},
-			}),
 			NewInstanceModal(h, {
 				key: `new-instance:${h.reads.newInstance.run}`,
 				props: {
@@ -625,7 +608,7 @@ export const App = Html.component({
 																			view: () =>
 																				ProvideNewInstance(h, {
 																					view: () =>
-																						ProvideBrowserSignIn(h, {
+																						ProvideAccountWindows(h, {
 																							view: () =>
 																								ProvideSettings(h, {
 																									view: () =>
@@ -641,6 +624,7 @@ export const App = Html.component({
 																																},
 																															}),
 																															OpenedLinks(h, {}),
+																															SignInWindow(h, {}),
 																															Warnings(h, {}),
 																															AppPopups(h, {}),
 																															AppPushes(h, {}),

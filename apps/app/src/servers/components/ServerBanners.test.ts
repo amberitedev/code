@@ -201,6 +201,7 @@ it.effect('offers to push changes once someone installed the share', () => {
 						{
 							id: 'bob',
 							username: 'Bob',
+							displayName: null,
 							avatarUrl: null,
 							joinedAt: '2026-12-01T00:00:00Z',
 							lastPlayed: null,

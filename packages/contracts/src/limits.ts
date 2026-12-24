@@ -39,3 +39,6 @@ export const MAX_VERSION_FILES = 4096
  * well under a megabyte.
  */
 export const MAX_VERSION_LIST_BYTES = 4194304
+
+/** Minecraft proofs in one `LinkMinecraftAccounts`. Each costs over 1 ms of a request's CPU. */
+export const MAX_PROOFS = 3

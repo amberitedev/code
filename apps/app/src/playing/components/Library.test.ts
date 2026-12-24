@@ -103,7 +103,6 @@ const scene = (
 				.loaded('onboarding', {
 					createdInstance,
 					signedIntoMinecraft: true,
-					signedIntoAccount: true,
 					showChecklist: false,
 				})
 				.loaded('processes', [])

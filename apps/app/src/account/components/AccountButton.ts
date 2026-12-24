@@ -5,7 +5,6 @@ import {
 	WatchAccounts,
 	WatchClientSettings,
 } from '@amberite/client-runtime/queries/desktop'
-import { SignInFailed, SignInFlow } from '@amberite/contracts/accounts'
 import type { User } from '@amberite/contracts/backend'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
@@ -32,17 +31,18 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
 import { AddFriendModal } from '../../sharing/components/AddFriendModal.ts'
-import { BrowserSignIn, StartedBrowserSignIn } from '../browser-sign-in.ts'
+import { nameOf } from '@amberite/ui/utils/names'
+import { AccountWindows, OpenedSignIn } from '../windows.ts'
 
 const messages = defineMessages({
 	accountChangeFailed: {
 		id: 'app.account.change-failed',
 		defaultMessage: 'Could not change accounts',
 	},
-	modrinthAccount: { id: 'app.nav.modrinth-account', defaultMessage: 'Modrinth account' },
+	account: { id: 'app.nav.amberite-account', defaultMessage: 'Amberite account' },
 	viewProfile: { id: 'app.nav.view-profile', defaultMessage: 'View profile' },
 	addFriend: { id: 'friends.action.add-friend', defaultMessage: 'Add a friend' },
-	signIn: { id: 'app.nav.sign-in-to-modrinth-account', defaultMessage: 'Sign into Modrinth' },
+	signIn: { id: 'app.nav.sign-in-to-amberite', defaultMessage: 'Sign in to Amberite' },
 	loadingProfile: { id: 'app.nav.loading-profile', defaultMessage: 'Loading profile' },
 	switchAccount: { id: 'button.switch-account', defaultMessage: 'Switch account' },
 	addAccount: { id: 'app.nav.add-account', defaultMessage: 'Add account' },
@@ -50,7 +50,7 @@ const messages = defineMessages({
 })
 
 const Message = UiSchema.TaggedEnum({
-	ClickedSignIn: { addAccount: Schema.Boolean },
+	ClickedSignIn: {},
 	ClickedSwitch: { userId: Schema.String },
 	ClickedRemove: { userId: Schema.String },
 	ClickedSignOut: {},
@@ -69,36 +69,6 @@ const AccountButtonEvents = UiSchema.TaggedEnum({
 })
 
 const failed = (error: { readonly message: string }) => Message.Failed({ detail: error.message })
-
-const unknownFailure = (detail: string) => new SignInFailed({ reason: 'unknown', detail })
-
-/**
- * Signs in through the browser and waits for it to come back, succeeding with whether it signed
- * in. Closing the browser tab leaves it waiting until the next sign-in, which cancels this one: a
- * cancel is no failure. Every other end fails, so a waiting view always stops waiting.
- */
-export class SignIn extends Command.Service<SignIn>()('account/SignIn', {
-	args: { flow: SignInFlow, addAccount: Schema.Boolean },
-	success: Schema.Boolean,
-	error: SignInFailed,
-	mode: 'switch',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Desktop,
-			(desktop) =>
-				({ flow, addAccount }) =>
-					desktop.SignIn({ flow, addAccount }).pipe(
-						Effect.as(true),
-						Effect.catchTags({
-							SignInCanceled: () => Effect.succeed(false),
-							RpcClientError: (error) => Effect.fail(unknownFailure(error.message)),
-						}),
-						Effect.catchDefect((defect) => Effect.fail(unknownFailure(String(defect)))),
-					),
-		),
-	)
-}
 
 export class SwitchAccount extends Command.Service<SwitchAccount>()('account/SwitchAccount', {
 	args: { userId: Schema.String },
@@ -185,8 +155,7 @@ export const AccountMenu = Html.component({
 }).make({
 	init: () => ({ addingFriend: false, menu: false, switcher: false }),
 	update: {
-		ClickedSignIn: ($, { addAccount }) =>
-			$.send(BrowserSignIn, StartedBrowserSignIn({ addAccount })),
+		ClickedSignIn: ($) => $.send(AccountWindows, OpenedSignIn({ required: false })),
 		ToggledMenu: ($, { open }) => $.evolve({ menu: open, switcher: false }),
 		ToggledSwitcher: ($, { open }) => $.evolve({ switcher: open }),
 		ClickedSwitch: ($, { userId }) =>
@@ -228,7 +197,7 @@ export const AccountMenu = Html.component({
 				text: intl.formatMessage(messages.signIn),
 				side: 'right',
 				trigger: railButton(intl.formatMessage(messages.signIn))
-					.on('click', Message.ClickedSignIn({ addAccount: false }))
+					.on('click', Message.ClickedSignIn())
 					.children(LogInIcon(h).class('text-brand')),
 			})
 
@@ -240,7 +209,7 @@ export const AccountMenu = Html.component({
 				const user = userOf(users, id)
 				return {
 					id: `account-${id}`,
-					label: user?.username ?? id,
+					label: user === undefined ? id : nameOf(user),
 					leading: Avatar(h, {
 						key: `avatar-${id}`,
 						props: { src: user?.avatarUrl ?? null, size: '1.25rem', circle: true },
@@ -259,10 +228,10 @@ export const AccountMenu = Html.component({
 				label: intl.formatMessage(messages.addAccount),
 				icon: PlusIcon,
 				divided: true,
-				onPick: Message.ClickedSignIn({ addAccount: true }),
+				onPick: Message.ClickedSignIn(),
 			},
 		]
-		const label = intl.formatMessage(signedIn === null ? messages.signIn : messages.modrinthAccount)
+		const label = intl.formatMessage(signedIn === null ? messages.signIn : messages.account)
 		const menu = ActionMenu(h, {
 			key: 'account',
 			label,

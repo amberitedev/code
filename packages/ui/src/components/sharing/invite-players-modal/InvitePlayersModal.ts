@@ -13,6 +13,7 @@ import { defineMessages } from '../../../composables/i18n.ts'
 import { I18n } from '../../../providers/i18n.ts'
 import { NotificationChange, Notifications } from '../../../providers/notifications.ts'
 import { commonMessages } from '../../../utils/common-messages.ts'
+import { minecraftNameOf, nameOf } from '../../../utils/names.ts'
 import { Admonition } from '../../base/Admonition.ts'
 import { Avatar } from '../../base/Avatar.ts'
 import { Button } from '../../base/buttons/Button.ts'
@@ -28,8 +29,8 @@ const messages = defineMessages({
 		defaultMessage: 'Your friends - {count}',
 	},
 	searchPlaceholder: {
-		id: 'sharing.invite-players-modal.search-placeholder',
-		defaultMessage: 'Enter Amberite username',
+		id: 'sharing.invite-players-modal.minecraft-search-placeholder',
+		defaultMessage: 'Enter Minecraft username',
 	},
 	add: { id: 'sharing.invite-players-modal.add', defaultMessage: 'Add' },
 	invite: { id: 'sharing.invite-players-modal.invite', defaultMessage: 'Invite' },
@@ -80,7 +81,10 @@ const HOUR = 3_600_000
 
 const Person = Schema.Struct({
 	id: Schema.String,
+	/** A Minecraft name of theirs. */
 	username: Schema.String,
+	/** The name they chose to go by, shown first. */
+	displayName: Schema.NullOr(Schema.String),
 	avatarUrl: Schema.NullOr(Schema.String),
 })
 type Person = typeof Person.Type
@@ -182,7 +186,7 @@ export const InvitePlayersModal = Html.component({
 		},
 		ChangedOpen: ($, { open }) =>
 			$.evolve({ open: open && $.model.query.trim().length >= MIN_SEARCH }),
-		Picked: ($, { user }) => $.evolve({ query: user.username, picked: user, open: false }),
+		Picked: ($, { user }) => $.evolve({ query: nameOf(user), picked: user, open: false }),
 		ClickedAdd: ($, { user }) =>
 			$.evolve({ query: '', picked: null, open: false }).emit(
 				InvitePlayersModalEvents.Invited({ user, searched: true }),
@@ -230,7 +234,7 @@ export const InvitePlayersModal = Html.component({
 				key: `${place}:${user.username}`,
 				props: {
 					src: user.avatarUrl,
-					alt: t(messages.avatarAlt, { username: user.username }),
+					alt: t(messages.avatarAlt, { username: nameOf(user) }),
 					tintBy: user.username,
 					size: '1.5rem',
 					circle: true,
@@ -238,13 +242,18 @@ export const InvitePlayersModal = Html.component({
 				},
 			})
 
+		const minecraftName = (user: Person) => {
+			const name = minecraftNameOf(user)
+			return name !== null && h.span.class('min-w-0 truncate text-sm text-secondary').children(name)
+		}
+
 		const search = Combobox(h, {
 			key: 'search',
 			props: {
 				open: model.open,
 				value: null,
 				inputValue: model.query,
-				items: found.map((user) => ({ value: user.id, label: user.username })),
+				items: found.map((user) => ({ value: user.id, label: nameOf(user) })),
 				filter: 'none',
 				autoHighlight: true,
 				side: 'bottom',
@@ -312,6 +321,7 @@ export const InvitePlayersModal = Html.component({
 														h.span
 															.class('min-w-0 truncate font-semibold text-primary')
 															.children(item.label),
+														user !== undefined && minecraftName(user),
 													)
 											}),
 										),
@@ -347,7 +357,8 @@ export const InvitePlayersModal = Html.component({
 											'absolute bottom-[1.5px] right-[-1.5px] size-[9px] rounded-full border-[1.5px] border-solid border-surface-2 bg-green',
 										),
 								),
-							h.span.class('min-w-0 truncate text-base font-medium').children(user.username),
+							h.span.class('min-w-0 truncate text-base font-medium').children(nameOf(user)),
+							minecraftName(user),
 						),
 					user.status === 'added'
 						? Button(h, { type: 'quiet', disabled: true }).children(

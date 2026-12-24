@@ -176,7 +176,7 @@ export const playerHandlers = {
 		const sql = yield* D1Client
 		const [users, links] = yield* Effect.orDie(
 			sql.batch([
-				sql<InstanceUser>`SELECT p.user_id AS id, u.username, u.avatar_url AS avatarUrl, p.joined_at AS joinedAt, p.join_type AS joinType, NULL AS lastPlayed FROM hosted_server_players p JOIN users u ON u.id = p.user_id WHERE p.core_id = ${coreId} AND p.server_id = ${serverId} ORDER BY p.joined_at IS NULL, p.joined_at`,
+				sql<InstanceUser>`SELECT p.user_id AS id, u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl, p.joined_at AS joinedAt, p.join_type AS joinType, NULL AS lastPlayed FROM hosted_server_players p JOIN users u ON u.id = p.user_id WHERE p.core_id = ${coreId} AND p.server_id = ${serverId} ORDER BY p.joined_at IS NULL, p.joined_at`,
 				sql<InviteLink>`SELECT id, expiration, max_uses AS maxUses, uses FROM shared_instance_invites WHERE core_id = ${coreId} AND server_id = ${serverId} AND expiration > ${now()} ORDER BY expiration`,
 			]),
 		)

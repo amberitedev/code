@@ -22,7 +22,8 @@ const { server } = onCore('smp', { sharedInstanceId: 'share' })
 const props = { coreId: 'core', server, isOwner: true }
 const bob = {
 	id: 'bob',
-	username: 'Bob',
+	username: 'bob_mc',
+	displayName: 'Bob',
 	avatarUrl: null,
 	joinedAt: null,
 	lastPlayed: null,
@@ -100,7 +101,7 @@ it.effect('removes a player only after asking', () =>
 				ChangePlayer.make({
 					coreId: 'core',
 					server,
-					user: { id: 'bob', username: 'Bob', avatarUrl: null },
+					user: { id: 'bob', username: 'Bob', displayName: 'Bob', avatarUrl: null },
 					remove: true,
 				}),
 			)

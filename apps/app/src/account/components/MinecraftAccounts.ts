@@ -1,6 +1,6 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { WatchMinecraftAccounts } from '@amberite/client-runtime/queries/desktop'
-import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
+import { MinecraftSignIn, MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
@@ -25,6 +25,8 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { minecraftAuthErrors } from '../minecraft-sign-in-errors.ts'
+import { AccountWindows, AskedAlsoYours } from '../windows.ts'
+import { minecraftHead } from './MinecraftHead.ts'
 
 const messages = defineMessages({
 	notSignedIn: { id: 'minecraft-account.not-signed-in', defaultMessage: 'Not signed in' },
@@ -35,28 +37,26 @@ const messages = defineMessages({
 	signInToMinecraft: { id: 'minecraft-account.sign-in', defaultMessage: 'Sign in to Minecraft' },
 })
 
-/** A head render of a Minecraft account's skin. */
-const minecraftHead = (id: string) => `https://mc-heads.net/avatar/${id}/128`
-
 const asFailure = (error: { readonly message: string }) =>
 	new MinecraftSignInFailed({ reason: 'unknown', detail: error.message })
 
 /**
  * Signs in to Minecraft in its own window and plays as the new account. Closing the window is no
- * failure. The sidebar's card, the onboarding checklist and the failure modal each offer it.
+ * failure and gives null. Someone signed out of Amberite is signed in to it too, so callers pass
+ * `askAboutOthers` on to `AccountWindows`. The sidebar's card, the onboarding checklist and the failure modal each offer it.
  */
 export class SignInToMinecraft extends Command.Service<SignInToMinecraft>()(
 	'account/SignInToMinecraft',
-	{ error: MinecraftSignInFailed, mode: 'switch' },
+	{ success: Schema.NullOr(MinecraftSignIn), error: MinecraftSignInFailed, mode: 'switch' },
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
 			(desktop) => () =>
 				desktop.SignInToMinecraft().pipe(
-					Effect.flatMap(({ id }) => desktop.SetActiveMinecraftAccount({ id })),
+					Effect.tap(({ minecraftId }) => desktop.SetActiveMinecraftAccount({ id: minecraftId })),
 					Effect.catchTags({
-						SignInCanceled: () => Effect.void,
+						SignInCanceled: () => Effect.succeed(null),
 						AccountNotFound: (error) => Effect.fail(asFailure(error)),
 						RpcClientError: (error) => Effect.fail(asFailure(error)),
 					}),
@@ -236,7 +236,8 @@ const ITEM =
 
 const Message = UiSchema.TaggedEnum({
 	ClickedSignIn: {},
-	EndedSignIn: { failure: Schema.NullOr(MinecraftSignInFailed) },
+	SignedIn: { signedIn: Schema.NullOr(MinecraftSignIn) },
+	FailedSignIn: { failure: MinecraftSignInFailed },
 	ClickedSetActive: { id: Schema.String },
 	ClickedRemove: { id: Schema.String },
 	HidFailure: {},
@@ -262,12 +263,18 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 			$.evolve({ signingIn: true }).run(
 				SignInToMinecraft.make().pipe(
 					Command.match({
-						onSuccess: () => Message.EndedSignIn({ failure: null }),
-						onFailure: (failure) => Message.EndedSignIn({ failure }),
+						onSuccess: (signedIn) => Message.SignedIn({ signedIn }),
+						onFailure: (failure) => Message.FailedSignIn({ failure }),
 					}),
 				),
 			),
-		EndedSignIn: ($, { failure }) => $.evolve({ signingIn: false, failure }),
+		SignedIn: ($, { signedIn }) => {
+			const ended = $.evolve({ signingIn: false, failure: null })
+			return signedIn?.askAboutOthers
+				? ended.send(AccountWindows, AskedAlsoYours({ minecraftId: signedIn.minecraftId }))
+				: ended
+		},
+		FailedSignIn: ($, { failure }) => $.evolve({ signingIn: false, failure }),
 		ClickedSetActive: ($, { id }) => $.run(SetActiveMinecraftAccount.make({ id })),
 		ClickedRemove: ($, { id }) => $.run(RemoveMinecraftAccount.make({ id })),
 		HidFailure: ($) => $.evolve({ failure: null }),

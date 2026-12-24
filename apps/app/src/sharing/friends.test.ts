@@ -6,6 +6,7 @@ import { cardBatch, peopleToAdd, sections } from './friends.ts'
 const friend = (username: string, rest: Partial<Friend> = {}): Friend => ({
 	userId: username,
 	username,
+	displayName: null,
 	avatarUrl: null,
 	accepted: true,
 	incoming: false,
@@ -37,12 +38,12 @@ describe('sections', () => {
 
 describe('peopleToAdd', () => {
 	it('offers only accounts that match and are not the user, known, blocked or picked', () => {
-		const user = (id: string) => ({ id, username: id, avatarUrl: null })
+		const user = (id: string) => ({ id, username: id, displayName: null, avatarUrl: null })
 		const offered = peopleToAdd(
 			{
 				userId: 'alme',
 				friends: [friend('alex')],
-				blocked: [{ userId: 'alf', username: 'alf', avatarUrl: null }],
+				blocked: [{ userId: 'alf', username: 'alf', displayName: null, avatarUrl: null }],
 			},
 			['alme', 'alex', 'alf', 'Alice', 'alma', 'bob'].map(user),
 			'al',

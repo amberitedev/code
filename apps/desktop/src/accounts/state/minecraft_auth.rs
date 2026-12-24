@@ -45,6 +45,8 @@ pub enum MinecraftAuthStep {
     MinecraftToken,
     MinecraftEntitlements,
     MinecraftProfile,
+    PlayerCertificate,
+    SignedProfile,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -79,6 +81,8 @@ pub enum MinecraftAuthenticationError {
     NoSessionId,
     #[error("Error reading user hash")]
     NoUserHash,
+    #[error("Error reading what Mojang signed for the account")]
+    UnreadableKey,
 }
 
 #[derive(Deserialize)]
@@ -104,12 +108,18 @@ impl MinecraftAuthenticationError {
                 ..
             } => "minecraft_auth_clock_out_of_sync",
             Self::DeserializeResponse {
-                step: MinecraftAuthStep::MinecraftToken,
+                step:
+                    MinecraftAuthStep::MinecraftToken
+                    | MinecraftAuthStep::PlayerCertificate
+                    | MinecraftAuthStep::SignedProfile,
                 status_code: StatusCode::TOO_MANY_REQUESTS,
                 ..
             } => "minecraft_auth_rate_limited",
             Self::DeserializeResponse {
-                step: MinecraftAuthStep::MinecraftToken,
+                step:
+                    MinecraftAuthStep::MinecraftToken
+                    | MinecraftAuthStep::PlayerCertificate
+                    | MinecraftAuthStep::SignedProfile,
                 status_code,
                 ..
             } if status_code.is_server_error() => {
@@ -294,6 +304,34 @@ pub struct Credentials {
     pub active: bool,
 }
 
+struct SavedAccount {
+    uuid: String,
+    active: i64,
+    username: String,
+    access_token: String,
+    refresh_token: String,
+    expires: i64,
+}
+
+impl From<SavedAccount> for Credentials {
+    fn from(saved: SavedAccount) -> Self {
+        Self {
+            offline_profile: MinecraftProfile {
+                id: Uuid::parse_str(&saved.uuid).unwrap_or_default(),
+                name: saved.username,
+                ..MinecraftProfile::default()
+            },
+            access_token: saved.access_token,
+            refresh_token: saved.refresh_token,
+            expires: Utc
+                .timestamp_opt(saved.expires, 0)
+                .single()
+                .unwrap_or_else(Utc::now),
+            active: saved.active == 1,
+        }
+    }
+}
+
 #[derive(Serialize, Debug, Clone)]
 pub struct MinecraftAccountSummary {
     pub profile: MinecraftProfile,
@@ -411,7 +449,7 @@ impl Credentials {
     }
 
     /// Returns online profile data when the cached copy is still recent enough.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     pub async fn online_profile(&self) -> Option<Arc<MinecraftProfile>> {
         self.online_profile_with_cache_intent(
             OnlineProfileCacheIntent::NormalRead,
@@ -423,7 +461,7 @@ impl Credentials {
     ///
     /// Reuses a profile read from the last few seconds so opening the skins page
     /// does not send several identical Mojang requests.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     pub async fn online_profile_fresh(&self) -> Option<Arc<MinecraftProfile>> {
         self.online_profile_with_cache_intent(
             OnlineProfileCacheIntent::LiveStateRead,
@@ -432,7 +470,7 @@ impl Credentials {
     }
 
     /// Fetches the online profile from Mojang after a skin or cape change.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     pub async fn refresh_online_profile(
         &self,
     ) -> Option<Arc<MinecraftProfile>> {
@@ -607,7 +645,8 @@ impl Credentials {
     /// Fetches the currently selected credentials from the database, attempting
     /// to refresh them if they are expired.
     pub async fn get_active(db: &SqliteClient) -> engine::Result<Option<Self>> {
-        let res = sqlx::query!(
+        let res = sqlx::query_as!(
+            SavedAccount,
             "
             SELECT
                 uuid, active, username, access_token, refresh_token, expires
@@ -620,20 +659,7 @@ impl Credentials {
 
         Ok(match res {
             Some(x) => {
-                let mut credentials = Self {
-                    offline_profile: MinecraftProfile {
-                        id: Uuid::parse_str(&x.uuid).unwrap_or_default(),
-                        name: x.username,
-                        ..MinecraftProfile::default()
-                    },
-                    access_token: x.access_token,
-                    refresh_token: x.refresh_token,
-                    expires: Utc
-                        .timestamp_opt(x.expires, 0)
-                        .single()
-                        .unwrap_or_else(Utc::now),
-                    active: x.active == 1,
-                };
+                let mut credentials = Self::from(x);
                 credentials.refresh(db).await.ok();
                 Some(credentials)
             }
@@ -641,10 +667,85 @@ impl Credentials {
         })
     }
 
+    /// The saved account, signed in again when its login ran out. Unlike the other reads, it fails
+    /// when that does.
+    pub async fn renewed(
+        id: Uuid,
+        db: &SqliteClient,
+    ) -> engine::Result<Option<Self>> {
+        let id = id.as_hyphenated().to_string();
+        let saved = sqlx::query_as!(
+            SavedAccount,
+            "
+            SELECT
+                uuid, active, username, access_token, refresh_token, expires
+            FROM minecraft_users
+            WHERE uuid = $1
+            ",
+            id
+        )
+        .fetch_optional(db.pool())
+        .await?;
+        let Some(saved) = saved else {
+            return Ok(None);
+        };
+        let mut credentials = Self::from(saved);
+        credentials.refresh(db).await?;
+        Ok(Some(credentials))
+    }
+
+    /// Records the name the Amberite backend now knows the account by. None once it is not linked.
+    pub async fn set_proven_name(
+        id: Uuid,
+        name: Option<&str>,
+        db: &SqliteClient,
+    ) -> engine::Result<()> {
+        let id = id.as_hyphenated().to_string();
+        sqlx::query!(
+            "
+            UPDATE minecraft_users SET proven_name = $1 WHERE uuid = $2
+            ",
+            name,
+            id,
+        )
+        .execute(db.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// The accounts whose Minecraft name is not the one the Amberite backend knows.
+    pub async fn renamed(db: &SqliteClient) -> engine::Result<Vec<Uuid>> {
+        let proven = sqlx::query!(
+            r#"
+            SELECT uuid, proven_name AS "proven_name!"
+            FROM minecraft_users
+            WHERE proven_name IS NOT NULL
+            "#
+        )
+        .fetch_all(db.pool())
+        .await?;
+        if proven.is_empty() {
+            return Ok(Vec::new());
+        }
+        let accounts = Self::get_all(db).await?;
+        let mut renamed = Vec::new();
+        for row in proven {
+            let id = Uuid::parse_str(&row.uuid).unwrap_or_default();
+            if let Some((_, account)) = accounts.remove(&id)
+                && let Some(profile) = account.online_profile().await
+                && profile.name != row.proven_name
+            {
+                renamed.push(id);
+            }
+        }
+        Ok(renamed)
+    }
+
     pub async fn get_all(
         db: &SqliteClient,
     ) -> engine::Result<DashMap<Uuid, Self>> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            SavedAccount,
             "
             SELECT
                 uuid, active, username, access_token, refresh_token, expires
@@ -657,23 +758,9 @@ impl Credentials {
         // Refreshing reads and writes the pool, so the rows are read first.
         let all = DashMap::new();
         for x in rows {
-            let uuid = Uuid::parse_str(&x.uuid).unwrap_or_default();
-            let mut credentials = Self {
-                offline_profile: MinecraftProfile {
-                    id: uuid,
-                    name: x.username,
-                    ..MinecraftProfile::default()
-                },
-                access_token: x.access_token,
-                refresh_token: x.refresh_token,
-                expires: Utc
-                    .timestamp_opt(x.expires, 0)
-                    .single()
-                    .unwrap_or_else(Utc::now),
-                active: x.active == 1,
-            };
+            let mut credentials = Self::from(x);
             credentials.refresh(db).await.ok();
-            all.insert(uuid, credentials);
+            all.insert(credentials.offline_profile.id, credentials);
         }
 
         Ok(all)
@@ -932,7 +1019,7 @@ pub struct DeviceToken {
     pub display_claims: HashMap<String, serde_json::Value>,
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 pub async fn device_token(
     key: &DeviceTokenKey,
     current_date: DateTime<Utc>,
@@ -978,7 +1065,7 @@ struct RedirectUri {
     pub msa_oauth_redirect: String,
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 async fn sisu_authenticate(
     token: &str,
     challenge: &str,
@@ -1046,7 +1133,7 @@ struct OAuthToken {
     // pub foci: String,
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 async fn oauth_token(
     code: &str,
     verifier: &str,
@@ -1081,14 +1168,7 @@ async fn oauth_token(
         }
     })?;
 
-    let body = serde_json::from_str(&text).map_err(|source| {
-        MinecraftAuthenticationError::DeserializeResponse {
-            source,
-            raw: text,
-            step: MinecraftAuthStep::GetOAuthToken,
-            status_code: status,
-        }
-    })?;
+    let body = read_json(MinecraftAuthStep::GetOAuthToken, status, &text)?;
 
     Ok(RequestWithDate {
         date: current_date,
@@ -1096,7 +1176,7 @@ async fn oauth_token(
     })
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 async fn oauth_refresh(
     refresh_token: &str,
 ) -> Result<RequestWithDate<OAuthToken>, MinecraftAuthenticationError> {
@@ -1129,14 +1209,7 @@ async fn oauth_refresh(
         }
     })?;
 
-    let body = serde_json::from_str(&text).map_err(|source| {
-        MinecraftAuthenticationError::DeserializeResponse {
-            source,
-            raw: text,
-            step: MinecraftAuthStep::RefreshOAuthToken,
-            status_code: status,
-        }
-    })?;
+    let body = read_json(MinecraftAuthStep::RefreshOAuthToken, status, &text)?;
 
     Ok(RequestWithDate {
         date: current_date,
@@ -1155,7 +1228,7 @@ struct SisuAuthorize {
     // pub web_page: String,
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 async fn sisu_authorize(
     session_id: Option<&str>,
     access_token: &str,
@@ -1197,7 +1270,7 @@ async fn sisu_authorize(
     })
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 async fn xsts_authorize(
     authorize: SisuAuthorize,
     device_token: &str,
@@ -1238,7 +1311,7 @@ struct MinecraftToken {
     // pub expires_in: u64,
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 async fn minecraft_token(
     token: DeviceToken,
 ) -> Result<MinecraftToken, MinecraftAuthenticationError> {
@@ -1277,14 +1350,7 @@ async fn minecraft_token(
         }
     })?;
 
-    serde_json::from_str(&text).map_err(|source| {
-        MinecraftAuthenticationError::DeserializeResponse {
-            source,
-            raw: text,
-            step: MinecraftAuthStep::MinecraftToken,
-            status_code: status,
-        }
-    })
+    read_json(MinecraftAuthStep::MinecraftToken, status, &text)
 }
 
 #[derive(
@@ -1474,7 +1540,7 @@ impl Deref for MaybeOnlineMinecraftProfile<'_> {
     }
 }
 
-#[tracing::instrument(skip(token))]
+#[tracing::instrument(skip_all)]
 async fn minecraft_profile(
     token: &str,
 ) -> Result<MinecraftProfile, MinecraftAuthenticationError> {
@@ -1503,15 +1569,11 @@ async fn minecraft_profile(
         }
     })?;
 
-    let mut profile =
-        serde_json::from_str::<MinecraftProfile>(&text).map_err(|source| {
-            MinecraftAuthenticationError::DeserializeResponse {
-                source,
-                raw: text,
-                step: MinecraftAuthStep::MinecraftProfile,
-                status_code: status,
-            }
-        })?;
+    let mut profile = read_json::<MinecraftProfile>(
+        MinecraftAuthStep::MinecraftProfile,
+        status,
+        &text,
+    )?;
     profile.fetch_time = Some(Instant::now());
 
     tracing::debug!(
@@ -1526,7 +1588,7 @@ async fn minecraft_profile(
 #[serde(rename_all = "camelCase")]
 struct MinecraftEntitlements {}
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all)]
 async fn minecraft_entitlements(
     token: &str,
 ) -> Result<MinecraftEntitlements, MinecraftAuthenticationError> {
@@ -1548,12 +1610,49 @@ async fn minecraft_entitlements(
         }
     })?;
 
-    serde_json::from_str(&text).map_err(|source| {
+    read_json(MinecraftAuthStep::MinecraftEntitlements, status, &text)
+}
+
+/// One of Mojang's answers, with its clock.
+pub(super) async fn read_mojang<T: DeserializeOwned>(
+    step: MinecraftAuthStep,
+    request: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+) -> Result<RequestWithDate<T>, MinecraftAuthenticationError> {
+    let failed =
+        |source| MinecraftAuthenticationError::Request { source, step };
+    let response = auth_retry(|| {
+        request(&INSECURE_REQWEST_CLIENT)
+            .header("Accept", "application/json")
+            .header("User-Agent", MINECRAFT_SERVICES_USER_AGENT)
+            .timeout(std::time::Duration::from_secs(20))
+            .send()
+    })
+    .await
+    .map_err(failed)?;
+    let status = response.status();
+    let date = get_date_header(response.headers());
+    let text = response.text().await.map_err(failed)?;
+    let value = read_json(step, status, &text)?;
+    Ok(RequestWithDate { date, value })
+}
+
+/// An answer's body. The error keeps the body only when the request was refused: the body of an
+/// answer that went through can hold tokens or keys, and errors are logged.
+fn read_json<T: DeserializeOwned>(
+    step: MinecraftAuthStep,
+    status_code: StatusCode,
+    text: &str,
+) -> Result<T, MinecraftAuthenticationError> {
+    serde_json::from_str(text).map_err(|source| {
         MinecraftAuthenticationError::DeserializeResponse {
+            step,
+            raw: if status_code.is_success() {
+                String::new()
+            } else {
+                text.to_owned()
+            },
             source,
-            raw: text,
-            step: MinecraftAuthStep::MinecraftEntitlements,
-            status_code: status,
+            status_code,
         }
     })
 }
@@ -1632,7 +1731,7 @@ struct SignedRequestResponse<T> {
     pub body: T,
 }
 
-#[tracing::instrument(skip(key))]
+#[tracing::instrument(skip_all)]
 async fn send_signed_request<T: DeserializeOwned>(
     authorization: Option<&str>,
     url: &str,
@@ -1702,14 +1801,7 @@ async fn send_signed_request<T: DeserializeOwned>(
         MinecraftAuthenticationError::Request { source, step }
     })?;
 
-    let body = serde_json::from_str(&body).map_err(|source| {
-        MinecraftAuthenticationError::DeserializeResponse {
-            source,
-            raw: body,
-            step,
-            status_code: status,
-        }
-    })?;
+    let body = read_json(step, status, &body)?;
     Ok(SignedRequestResponse {
         headers,
         current_date,
@@ -1717,7 +1809,6 @@ async fn send_signed_request<T: DeserializeOwned>(
     })
 }
 
-#[tracing::instrument]
 fn get_date_header(headers: &HeaderMap) -> DateTime<Utc> {
     headers
         .get(reqwest::header::DATE)
@@ -1746,7 +1837,7 @@ mod persistence_tests {
             .await
             .unwrap();
         sqlx::query(
-            "CREATE TABLE minecraft_users (uuid TEXT PRIMARY KEY NOT NULL, active INTEGER NOT NULL, username TEXT NOT NULL, access_token TEXT NOT NULL, refresh_token TEXT NOT NULL, expires INTEGER NOT NULL)",
+            "CREATE TABLE minecraft_users (uuid TEXT PRIMARY KEY NOT NULL, active INTEGER NOT NULL, username TEXT NOT NULL, access_token TEXT NOT NULL, refresh_token TEXT NOT NULL, expires INTEGER NOT NULL, proven_name TEXT)",
         )
         .execute(&pool)
         .await

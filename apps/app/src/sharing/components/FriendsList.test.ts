@@ -42,6 +42,7 @@ it.effect('keeps a signed-in user signed in while friends cannot be reached', ()
 const online: Friend = {
 	userId: 'ana',
 	username: 'ana',
+	displayName: null,
 	avatarUrl: null,
 	accepted: true,
 	incoming: false,

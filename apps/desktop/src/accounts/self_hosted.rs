@@ -116,16 +116,14 @@ mod tests {
             "user": {
                 "id": "imported-user",
                 "username": "steve",
+                "displayName": null,
                 "avatarUrl": null,
                 "bio": null,
                 "created": "2026-01-01T00:00:00Z",
                 "role": "developer",
-                "email": null,
-                "emailVerified": null,
-                "hasPassword": null,
-                "hasTotp": null,
                 "allowFriendRequests": null,
             },
+            "minecraftAccounts": [],
             "preferences": {},
             "friends": [],
             "blocked": [],
@@ -142,7 +140,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = crate::data_dir::tests::open(
             dir.path(),
-            Some(engine::AccountEndpoints::new(&api, None).unwrap()),
+            Some(engine::AccountEndpoints::new(&api).unwrap()),
         )
         .await
         .unwrap();
@@ -179,11 +177,8 @@ mod tests {
         let engine = crate::data_dir::tests::open(
             dir.path(),
             Some(
-                engine::AccountEndpoints::new(
-                    "https://accounts.example/",
-                    None,
-                )
-                .unwrap(),
+                engine::AccountEndpoints::new("https://accounts.example/")
+                    .unwrap(),
             ),
         )
         .await

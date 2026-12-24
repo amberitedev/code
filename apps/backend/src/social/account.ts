@@ -19,6 +19,7 @@ const MAX_NOTIFICATIONS = 100
 type FriendshipRow = {
 	id: string
 	username: string
+	displayName: string | null
 	avatarUrl: string | null
 	accepted: number
 	sent: number
@@ -31,31 +32,37 @@ const part = <Row extends object, A>(
 	from: (rows: readonly Row[]) => A,
 ) => ({ read, from: from as (rows: readonly object[]) => A })
 
-const accountRow = (sql: D1Client, id: string) =>
-	sql<UserRow>`SELECT * FROM users WHERE id = ${id}`
+const accountRow = (sql: D1Client, id: string) => sql<UserRow>`SELECT * FROM users WHERE id = ${id}`
 
 // The account asking exists, so `users` has its row.
 const PARTS: {
 	[Part in keyof Account]: ReturnType<typeof part<object, Account[Part]>>
 } = {
 	user: part(accountRow, (rows) => publicUser(rows[0]!, true)),
+	minecraftAccounts: part(
+		(sql, id) =>
+			sql<{
+				id: string
+				name: string
+				main: number
+			}>`SELECT a.id, a.name, a.id = u.main_minecraft AS main FROM minecraft_accounts a JOIN users u ON u.id = a.user_id WHERE a.user_id = ${id} ORDER BY main DESC, a.name`,
+		(rows) => rows.map((account) => ({ ...account, main: account.main === 1 })),
+	),
 	preferences: part(accountRow, (rows) => chosenPreferences(rows[0]!)),
 	friends: part(
 		(sql, id) =>
-			sql<FriendshipRow>`SELECT u.id, u.username, u.avatar_url AS avatarUrl, f.accepted, f.user_id = ${id} AS sent, f.created FROM friends f JOIN users u ON u.id = CASE WHEN f.user_id = ${id} THEN f.friend_id ELSE f.user_id END WHERE f.user_id = ${id} OR f.friend_id = ${id} ORDER BY f.created`,
+			sql<FriendshipRow>`SELECT u.id, u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl, f.accepted, f.user_id = ${id} AS sent, f.created FROM friends f JOIN users u ON u.id = CASE WHEN f.user_id = ${id} THEN f.friend_id ELSE f.user_id END WHERE f.user_id = ${id} OR f.friend_id = ${id} ORDER BY f.created`,
 		(rows) =>
-			rows.map(
-				({ id, username, avatarUrl, accepted, sent, created }): Friendship => ({
-					user: { id, username, avatarUrl },
-					accepted: accepted === 1,
-					sent: sent === 1,
-					created,
-				}),
-			),
+			rows.map(({ id, username, displayName, avatarUrl, accepted, sent, created }): Friendship => ({
+				user: { id, username, displayName, avatarUrl },
+				accepted: accepted === 1,
+				sent: sent === 1,
+				created,
+			})),
 	),
 	blocked: part(
 		(sql, id) =>
-			sql<SearchUser>`SELECT u.id, u.username, u.avatar_url AS avatarUrl FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.user_id = ${id}`,
+			sql<SearchUser>`SELECT u.id, u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.user_id = ${id}`,
 		(rows) => rows,
 	),
 	notifications: part(

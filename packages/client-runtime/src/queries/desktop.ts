@@ -22,7 +22,10 @@ export class WatchAccounts extends Query.StreamService<WatchAccounts>()('account
 	)
 }
 
-/** The signed-in account as the backend keeps it: its profile, preferences, Cores and shares. */
+/**
+ * The signed-in account as the backend keeps it: its profile, linked Minecraft
+ * accounts, preferences, Cores and shares.
+ */
 export class WatchAccount extends Query.StreamService<WatchAccount>()('accounts/WatchAccount', {
 	args: {},
 	success: AccountState,

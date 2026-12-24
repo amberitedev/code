@@ -78,7 +78,7 @@ export default defineConfig({
 				test: {
 					name: 'live',
 					environment: 'node',
-					include: ['packages/*/src/**/*.live.test.ts'],
+					include: ['packages/*/src/**/*.live.test.ts', 'apps/backend/src/**/*.live.test.ts'],
 					// Modrinth's source is downloaded and installed the first time.
 					hookTimeout: 600_000,
 					testTimeout: 120_000,

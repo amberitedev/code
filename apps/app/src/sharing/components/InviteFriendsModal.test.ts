@@ -1,4 +1,5 @@
 import type { Friend } from '@amberite/contracts/desktop'
+import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { InvitePlayersModal } from '@amberite/ui/components/sharing/invite-players-modal/InvitePlayersModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { it } from '@effect/vitest'
@@ -6,6 +7,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { SendFriendRequests } from './AddFriendsRow.ts'
@@ -15,6 +17,7 @@ import { ShareAction } from './ShareAction.ts'
 const ana: Friend = {
 	userId: 'ana',
 	username: 'ana',
+	displayName: null,
 	avatarUrl: null,
 	accepted: true,
 	incoming: false,
@@ -39,7 +42,7 @@ const invite = (userId: string) =>
 	ShareAction.make({ instanceId: 'Skyblock', change: { _tag: 'Invite', userId } })
 
 it.effect('someone found by name is asked to be friends too', () => {
-	const bo = { id: 'bo', username: 'bo', avatarUrl: null }
+	const bo = { id: 'bo', username: 'bo', displayName: null, avatarUrl: null }
 	return Effect.map(inviting, (scene) =>
 		scene
 			.childEmit(InvitePlayersModal, 'invite', { _tag: 'Invited', user: bo, searched: true })
@@ -54,10 +57,44 @@ it.effect('a friend found by name is only invited', () =>
 		scene
 			.childEmit(InvitePlayersModal, 'invite', {
 				_tag: 'Invited',
-				user: { id: 'ana', username: 'ana', avatarUrl: null },
+				user: { id: 'ana', username: 'ana', displayName: null, avatarUrl: null },
 				searched: true,
 			})
 			.expectExact(invite('ana'))
 			.resolve(ShareAction, Component.noop),
+	),
+)
+
+it.effect('a friend who goes by another name shows their Minecraft name too', () =>
+	Effect.map(
+		HtmlScene.make(InvitePlayersModal, {
+			open: true,
+			header: 'Share Skyblock',
+			friends: [
+				{
+					id: 'ana',
+					username: 'ana',
+					displayName: 'Ana Banana',
+					avatarUrl: null,
+					online: false,
+					status: 'available',
+					href: '/user/ana',
+				},
+			],
+			found: [],
+			canInvite: true,
+			link: null,
+			linkMaxUsesLimit: 10,
+			editingLink: false,
+			savingLink: false,
+		}),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.expectMount(FocusInputOnClick({}))
+				.expect(Locator.text('Ana Banana'))
+				.toExist()
+				.expect(Locator.text('ana'))
+				.toExist(),
 	),
 )

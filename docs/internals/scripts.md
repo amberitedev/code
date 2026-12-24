@@ -225,9 +225,12 @@ arguments. It also makes a local ticket key in `.data/backend/ticket-key.json`, 
 `TICKET_KEY`, and serves its public half from `.data/backend/assets/core/keys.json` in place of the
 production keys. No Cloudflare account, billing, remote D1, or remote R2 is used.
 
-`node apps/backend/tests/accounts.mjs <backend-url>` runs the focused RPC and friends socket
-contract proof against the already-running backend. Its private test credentials stay in
-`.data/backend-proof/accounts.json`; rerunning after a restart verifies the same accounts persist.
+Fixture users have no real Minecraft account, so the runner also serves a stand-in for the Mojang
+endpoints that sign-in reads ([`scripts/dev/mojang.ts`](../../scripts/dev/mojang.ts)). Debug builds
+of the App ask it, and not Mojang, about a launcher account whose token starts with `dev:`. It signs
+with a key in `.data/backend/mojang-key.pem`, which the Worker trusts beside Mojang's through
+`TEST_MOJANG_KEY`. Never set that variable on the production Worker: whoever holds the key can sign in
+as anyone.
 
 ## Dev state
 

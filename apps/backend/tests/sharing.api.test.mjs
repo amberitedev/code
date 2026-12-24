@@ -63,6 +63,7 @@ NodeTest.test('a share from its first push to its last member', async () => {
 		// Inviting a batch invites those who accept invitations and names the rest. The answer is who
 		// the share is shared with now, so the App reads nothing after.
 		const friend = await sharing.listen('friend')
+		await call('EditUser', { id: 'owner', displayName: 'The Owner' })
 		const invited = await call('InviteInstanceUsers', { id, userIds: ['friend', 'stranger'] })
 		NodeAssert.deepEqual(invited.failed, ['stranger'])
 		NodeAssert.deepEqual(
@@ -75,6 +76,7 @@ NodeTest.test('a share from its first push to its last member', async () => {
 		const { notification } = await friend.next((event) => event._tag === 'Notified')
 		NodeAssert.equal(notification.body.shared_instance_name, 'Proof pack')
 		NodeAssert.equal(notification.body.invited_by_username, 'owner')
+		NodeAssert.equal(notification.body.invited_by_display_name, 'The Owner')
 
 		// An invite link previews the share without signing in. A new one can replace it.
 		const old = await call('CreateInvite', { id })
@@ -85,7 +87,7 @@ NodeTest.test('a share from its first push to its last member', async () => {
 		)
 		await refused(sharing.preview(old.id), 'NotFound')
 		const plain = await sharing.preview(link.id)
-		NodeAssert.deepEqual(plain.inviter, { id: 'owner', name: 'owner', avatar: null })
+		NodeAssert.deepEqual(plain.inviter, { id: 'owner', name: 'The Owner', avatar: null })
 		NodeAssert.deepEqual([plain.version, plain.preview], [1, { content, files: [] }])
 
 		// A version with files needs a Core. None has reported storage yet.

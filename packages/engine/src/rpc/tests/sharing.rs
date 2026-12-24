@@ -69,8 +69,7 @@ async fn host(
 ) -> (Arc<Engine>, RpcClient<EngineRpcs>) {
     let mut config = config(dir.to_path_buf()).await;
     config.side = Side::Client;
-    config.accounts =
-        backend.map(|url| AccountEndpoints::new(url, None).unwrap());
+    config.accounts = backend.map(|url| AccountEndpoints::new(url).unwrap());
     let engine = Engine::new(config).await.unwrap();
     add_instance(&engine, "mine", "mine").await;
     if let (Some(url), true) = (backend, signed_in) {

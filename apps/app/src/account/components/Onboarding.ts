@@ -1,6 +1,6 @@
 import { WatchOnboarding } from '@amberite/client-runtime/queries/desktop'
 import type { Onboarding } from '@amberite/contracts/host'
-import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
+import { MinecraftSignIn, MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -18,7 +18,7 @@ import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { NewInstance, OpenedNewInstance } from '../../shell/new-instance.ts'
-import { BrowserSignIn, StartedBrowserSignIn } from '../browser-sign-in.ts'
+import { AccountWindows, AskedAlsoYours } from '../windows.ts'
 import {
 	MinecraftAccountsCard,
 	MinecraftSignInErrorModal,
@@ -35,10 +35,6 @@ const messages = defineMessages({
 	loginMinecraft: {
 		id: 'onboarding-checklist.login-minecraft',
 		defaultMessage: 'Sign in to Minecraft',
-	},
-	loginModrinth: {
-		id: 'onboarding-checklist.login-modrinth',
-		defaultMessage: 'Sign in to Modrinth',
 	},
 	playingAs: { id: 'app.sidebar.playing-as', defaultMessage: 'Playing as' },
 })
@@ -91,9 +87,9 @@ export class SetChecklistDismissed extends Command.Service<SetChecklistDismissed
 const Message = UiSchema.TaggedEnum({
 	ClickedCreateInstance: {},
 	ClickedSignInToMinecraft: {},
-	ClickedSignIn: {},
 	ClickedDismiss: {},
-	EndedMinecraftSignIn: { failure: Schema.NullOr(MinecraftSignInFailed) },
+	SignedInToMinecraft: { signedIn: Schema.NullOr(MinecraftSignIn) },
+	FailedMinecraftSignIn: { failure: MinecraftSignInFailed },
 	HidFailure: {},
 })
 
@@ -110,12 +106,6 @@ const steps = (onboarding: Onboarding) =>
 			label: messages.loginMinecraft,
 			complete: onboarding.signedIntoMinecraft,
 			click: Message.ClickedSignInToMinecraft(),
-		},
-		{
-			id: 'login-modrinth',
-			label: messages.loginModrinth,
-			complete: onboarding.signedIntoAccount,
-			click: Message.ClickedSignIn(),
 		},
 	] as const
 
@@ -143,13 +133,18 @@ export const OnboardingSidebarNoDeps = Html.component({
 			$.run(
 				SignInToMinecraft.make().pipe(
 					Command.match({
-						onSuccess: () => Message.EndedMinecraftSignIn({ failure: null }),
-						onFailure: (failure) => Message.EndedMinecraftSignIn({ failure }),
+						onSuccess: (signedIn) => Message.SignedInToMinecraft({ signedIn }),
+						onFailure: (failure) => Message.FailedMinecraftSignIn({ failure }),
 					}),
 				),
 			),
-		EndedMinecraftSignIn: ($, { failure }) => $.evolve({ failure }),
-		ClickedSignIn: ($) => $.send(BrowserSignIn, StartedBrowserSignIn({ addAccount: false })),
+		SignedInToMinecraft: ($, { signedIn }) => {
+			const ended = $.evolve({ failure: null })
+			return signedIn?.askAboutOthers
+				? ended.send(AccountWindows, AskedAlsoYours({ minecraftId: signedIn.minecraftId }))
+				: ended
+		},
+		FailedMinecraftSignIn: ($, { failure }) => $.evolve({ failure }),
 		ClickedDismiss: ($) => $.run(SetChecklistDismissed.make({ dismissed: true })),
 		HidFailure: ($) => $.evolve({ failure: null }),
 	},

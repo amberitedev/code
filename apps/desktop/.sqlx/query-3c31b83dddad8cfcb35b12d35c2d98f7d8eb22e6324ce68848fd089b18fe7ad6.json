@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            UPDATE minecraft_users SET proven_name = $1 WHERE uuid = $2\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3c31b83dddad8cfcb35b12d35c2d98f7d8eb22e6324ce68848fd089b18fe7ad6"
+}
