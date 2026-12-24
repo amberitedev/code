@@ -132,15 +132,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Remote<S> {
         self.ask(COMMAND, command, limit).await
     }
 
-    /// Which pause this is, for `resume_saving`.
-    pub async fn pause_saving(&mut self, at_most: Duration) -> Result<String> {
-        let millis = most(at_most.as_millis()).to_string();
-        self.ask(PAUSE_SAVING, &millis, None).await
+    /// `owner` is who may end the pause with `resume_saving`.
+    pub async fn pause_saving(
+        &mut self,
+        at_most: Duration,
+        owner: &str,
+    ) -> Result<()> {
+        let pause = format!("{} {owner}", most(at_most.as_millis()));
+        self.ask(PAUSE_SAVING, &pause, None).await?;
+        Ok(())
     }
 
-    /// Ends that pause, or any when it is empty.
-    pub async fn resume_saving(&mut self, pause: &str) -> Result<()> {
-        self.ask(RESUME_SAVING, pause, None).await?;
+    /// Ends the pause of `owner`, or anybody's when that is empty.
+    pub async fn resume_saving(&mut self, owner: &str) -> Result<()> {
+        self.ask(RESUME_SAVING, owner, None).await?;
         Ok(())
     }
 

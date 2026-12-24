@@ -2,7 +2,7 @@ use std::{
     ffi::OsString,
     fmt::Write as _,
     fs::{self, File},
-    io, mem,
+    io,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
@@ -192,7 +192,7 @@ impl Start {
         let _ = write!(
             settings,
             "password={}\nidle-stop-millis={}\nforce-stop-millis={}\noutput-limit={}\ngame={}\n",
-            random_password()?,
+            random()?,
             most(self.idle_stop.as_millis()),
             most(self.force_stop.as_millis()),
             most(self.output_limit.into()),
@@ -250,7 +250,7 @@ impl Start {
             run_folder,
             process,
             remote: None,
-            pause: String::new(),
+            pauses_as: String::new(),
             child: None,
         })
     }
@@ -278,8 +278,8 @@ pub struct Server {
     run_folder: PathBuf,
     process: Process,
     remote: Option<Remote>,
-    /// The last one we asked for.
-    pause: String,
+    /// Our name for pauses, once we have asked for one. Nobody else has it.
+    pauses_as: String,
     child: Option<Child>,
 }
 
@@ -297,7 +297,7 @@ impl Server {
             run_folder: run_folder.to_owned(),
             process,
             remote: None,
-            pause: String::new(),
+            pauses_as: String::new(),
             child: None,
         }))
     }
@@ -393,19 +393,16 @@ impl Server {
         at_most: Duration,
     ) -> Result<(), RemoteError> {
         let mut remote = self.remote().await?;
-        // Without an answer there may be a new pause whose name we never learn. No name ends any.
-        let earlier = mem::take(&mut self.pause);
-        let answer = remote.pause_saving(at_most).await;
-        match self.answered(remote, answer) {
-            Ok(pause) => self.pause = pause,
-            Err(error) => {
-                if matches!(error, RemoteError::Refused(_)) {
-                    self.pause = earlier;
-                }
-                return Err(error);
-            }
+        let earlier = self.pauses_as.clone();
+        // Known before asking, so we can also end a pause whose answer never came.
+        if earlier.is_empty() {
+            self.pauses_as = random()?;
         }
-        Ok(())
+        let answer = remote.pause_saving(at_most, &self.pauses_as).await;
+        if matches!(answer, Err(RemoteError::Refused(_))) {
+            self.pauses_as = earlier;
+        }
+        self.answered(remote, answer)
     }
 
     /// Lets the server save again. [`RemoteError::Refused`] when it already did: then the world may
@@ -413,7 +410,7 @@ impl Server {
     /// paused it since. A [`Server`] that you found again and did not pause yourself ends any pause.
     pub async fn resume_saving(&mut self) -> Result<(), RemoteError> {
         let mut remote = self.remote().await?;
-        let answer = remote.resume_saving(&self.pause).await;
+        let answer = remote.resume_saving(&self.pauses_as).await;
         self.answered(remote, answer)
     }
 
@@ -540,7 +537,7 @@ fn remove(path: &Path) -> io::Result<()> {
     found(fs::remove_file(path)).map(drop)
 }
 
-fn random_password() -> io::Result<String> {
+fn random() -> io::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(bytes.iter().fold(String::new(), |mut text, byte| {
@@ -626,7 +623,7 @@ mod tests {
     use super::*;
 
     /// A server, whose other end gives each request it gets to the receiver, and answers it with its
-    /// own text. It never answers `1`.
+    /// own text. It never answers `1`, nor a pause that long.
     async fn echo(folder: &Path) -> (Server, mpsc::UnboundedReceiver<String>) {
         fs::create_dir_all(folder).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -648,7 +645,7 @@ mod tests {
                             let text = String::from_utf8_lossy(text);
                             sender.send(text.into_owned()).unwrap();
                         }
-                        if text == b"1" {
+                        if text == b"1" || text.starts_with(b"1 ") {
                             return std::future::pending().await;
                         }
                         stream.write_i32_le(length).await.unwrap();
@@ -661,7 +658,7 @@ mod tests {
             run_folder: folder.to_owned(),
             process: Process::running(std::process::id()).unwrap(),
             remote: None,
-            pause: String::new(),
+            pauses_as: String::new(),
             child: None,
         };
         (server, asked)
@@ -689,17 +686,17 @@ mod tests {
         let folder = std::env::temp_dir()
             .join(format!("mcrun-pause-{}", std::process::id()));
         let (mut server, mut asked) = echo(&folder).await;
-        server.pause_saving(Duration::from_millis(2)).await.unwrap();
-        assert_eq!(asked.recv().await.unwrap(), "2");
-        tokio::select! {
+        let pause = tokio::select! {
             answer = server.pause_saving(Duration::from_millis(1)) => {
                 panic!("{answer:?}")
             }
-            pause = asked.recv() => assert_eq!(pause.unwrap(), "1"),
-        }
-        // Any pause, as nobody knows the name of the last one.
+            pause = asked.recv() => pause.unwrap(),
+        };
+        // Only ours: with no name it would end the pause of somebody else too.
         server.resume_saving().await.unwrap();
-        assert_eq!(asked.recv().await.unwrap(), "");
+        let resumed = asked.recv().await.unwrap();
+        assert!(!resumed.is_empty());
+        assert_eq!(pause, format!("1 {resumed}"));
         fs::remove_dir_all(&folder).unwrap();
     }
 
