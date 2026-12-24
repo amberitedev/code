@@ -227,8 +227,9 @@ export const playerHandlers = {
 			return yield* Forbidden.of('serverOwnerOnly')
 		const removed =
 			yield* first`DELETE FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} AND user_id IN (SELECT value FROM json_each(${idList(ids)})) RETURNING 1`
-		// Anyone may ask to leave any server, so only a player who left has its Core ask again.
-		if (removed) yield* playersChanged([coreId])
+		// Anyone may ask to leave any server, so nobody is told unless a player left.
+		if (!removed) return
+		yield* playersChanged([coreId])
 		if (roles.server) {
 			const share = roles.server.instance_id
 			yield* notifyMembers({ id: share, list: 'users' }, user.id)

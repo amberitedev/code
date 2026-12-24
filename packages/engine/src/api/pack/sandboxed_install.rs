@@ -440,17 +440,17 @@ fn plan(
             steps.push(Step::Forget(row.relative_path.clone()));
         }
         if sandbox::is_server_owned(path, level_name) {
-            if sha1(path).is_none() {
+            if path == PROPERTIES
+                && let Source::Override(entry) = want.source
+            {
+                steps.push(Step::FillProperties { entry });
+            } else if sha1(path).is_none() {
                 steps.push(Step::Place {
                     path: path.clone(),
                     wanted: want.clone(),
                     row: None,
                     disabled: false,
                 });
-            } else if path == PROPERTIES
-                && let Source::Override(entry) = want.source
-            {
-                steps.push(Step::FillProperties { entry });
             }
             if row.is_some() {
                 steps.push(Step::Forget(path.clone()));
@@ -1337,7 +1337,7 @@ mod server_pack_tests {
                         // The rest are other ways Java reads "motd=pack".
                         b"motd=pack\r\nlevel-type=flat\r\n\
                           mot\\u0064=pack\nmotd pack\nallow-flight=true\rmotd=pack\n\
-                          online-mode=false\nlevel-seed=a\\\\\nmotd=pack\\",
+                          online-mode=false\nlevel-seed=a\\\\\npvp=false\\",
                     ),
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
