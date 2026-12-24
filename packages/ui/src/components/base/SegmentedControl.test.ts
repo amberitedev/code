@@ -30,7 +30,7 @@ const Two = Html.component({
 })
 
 it.effect('two on one page need no keys', () =>
-	Effect.map(HtmlScene.make(Two), (scene) =>
+	Effect.map(HtmlScene.make(Two, {}), (scene) =>
 		scene.expect(HtmlLocator.role('tablist', { name: 'Difficulty' })).toExist(),
 	),
 )

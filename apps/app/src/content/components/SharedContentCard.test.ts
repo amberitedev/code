@@ -17,6 +17,20 @@ const preview = (updateAvailable: boolean) => ({
 	diffs: [],
 })
 
+const bob = {
+	id: 'bob',
+	username: 'Bob',
+	avatarUrl: null,
+	bio: null,
+	created: '2026-01-01T00:00:00Z',
+	role: 'developer',
+	email: null,
+	emailVerified: null,
+	hasPassword: null,
+	hasTotp: null,
+	allowFriendRequests: null,
+} as const
+
 it.effect('names who shares the content, and offers their update until it is installed', () =>
 	Effect.map(
 		HtmlScene.make(SharedContentCard, {
@@ -41,9 +55,7 @@ it.effect('names who shares the content, and offers their update until it is ins
 			scene
 				.shared(I18n, englishIntl)
 				.loaded('content', [])
-				.loaded('owner', [
-					{ id: 'bob', username: 'Bob', avatarUrl: null, created: '2026-01-01T00:00:00Z' },
-				])
+				.loaded('owner', [bob])
 				.loaded('preview', preview(false))
 				.expect(Locator.text('Bob'))
 				.toExist()
