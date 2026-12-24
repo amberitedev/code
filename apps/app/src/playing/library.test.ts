@@ -12,6 +12,7 @@ import {
 	type LibraryView,
 	moveCards,
 	noSelection,
+	pickableCards,
 	reorderGroups,
 	tabEntries,
 	togglePick,
@@ -245,6 +246,20 @@ describe('togglePick', () => {
 		const fromC = pick(ranged, 'C')
 		// Unpicking starts no range.
 		expect(ids(pick(fromC, 'A', true))).toEqual(['B', 'D', 'A'])
+	})
+
+	it('takes no card of a folded group into a range, unless a search opens it', () => {
+		const instances = local([instance('Castle'), instance('Farm'), instance('Tower')])
+		const groups = {
+			groups: ['one', 'two', 'three'].map((id) => ({ id, name: id })),
+			memberships: { Castle: ['one'], Farm: ['two'], Tower: ['three'] },
+		}
+		const pickable = (search: string) => {
+			const view = viewing({ groupBy: 'group', collapsed: ['two'] }, { search })
+			return pickableCards(libraryGroups(instances, view, groups), view).map(({ id }) => id)
+		}
+		expect(pickable('')).toEqual(['Castle', 'Tower'])
+		expect(pickable('farm')).toEqual(['Farm'])
 	})
 
 	it('picks an instance once for each of its groups', () => {

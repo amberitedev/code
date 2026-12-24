@@ -83,6 +83,7 @@ import {
 	isNarrowed,
 	isSearching,
 	keepListed,
+	pickableCards,
 	type LibraryDisplay,
 	libraryGroups,
 	LibraryHoldings,
@@ -460,15 +461,9 @@ export const LibraryNoDeps = Html.component({
 					: $.model,
 		ToggledPick: ($, { pick, range }) => {
 			const entries = entriesOf($.queries)
-			const cards = libraryGroups(
-				entries,
-				viewOf($.model, $.queries),
-				heldOr($.queries.groups, noGroups),
-			).flatMap((group) =>
-				group.entries
-					.filter((entry) => entry._tag !== 'Server')
-					.map(({ id }) => ({ groupId: group.id, id })),
-			)
+			const view = viewOf($.model, $.queries)
+			const groups = libraryGroups(entries, view, heldOr($.queries.groups, noGroups))
+			const cards = pickableCards(groups, view)
 			return $.evolve({
 				shift: range,
 				selection: togglePick(keepListed($.model.selection, entries), cards, pick, range),

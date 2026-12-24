@@ -74,6 +74,7 @@ import { Opener } from '@rsfx/platform-tauri'
 import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
 import { LoadFailed } from '../content/components/LoadFailed.ts'
+import { tryEach } from '../content/tryEach.ts'
 import { upload } from '../content/upload.ts'
 import { AppRoute } from '../routes.ts'
 import { createPaste } from '../troubleshooting/paste.ts'
@@ -202,6 +203,10 @@ const messages = defineMessages({
 		id: 'files.layout.extraction-started-title',
 		defaultMessage: 'Extraction started',
 	},
+	notUtf8: {
+		id: 'files.editor.not-utf8',
+		defaultMessage: "This file isn't UTF-8 text, so it can be read here but not changed.",
+	},
 	unsaved: { id: 'files.layout.unsaved-changes', defaultMessage: 'You have unsaved changes.' },
 	file: { id: 'files.type.file', defaultMessage: 'file' },
 	folder: { id: 'files.type.folder', defaultMessage: 'folder' },
@@ -246,6 +251,15 @@ const messages = defineMessages({
 		defaultMessage:
 			'The following {count} files already exist on your server, and will be overwritten if you proceed with extraction.',
 	},
+	uploadConflictHeader: {
+		id: 'files.conflict-modal.upload-header',
+		defaultMessage: 'Upload summary',
+	},
+	uploadConflictWarning: {
+		id: 'files.conflict-modal.upload-overwrite-warning',
+		defaultMessage:
+			'{count, plural, one {This file already exists} other {These {count} files already exist}}, and will be overwritten if you proceed with the upload.',
+	},
 	conflictWarningMany: {
 		id: 'files.conflict-modal.overwrite-many-warning',
 		defaultMessage:
@@ -276,7 +290,6 @@ const FileAction = Schema.TaggedUnion({
 		/** The move takes back the last one, or makes it again. */
 		by: Schema.optional(Schema.Literals(['undo', 'redo'])),
 	},
-	Delete: { items: Schema.Array(InstanceFileItem) },
 	Extract: { path: Schema.String, name: Schema.String },
 	Zip: { request: InstanceZipRequest },
 	Write: { path: Schema.String, text: Schema.String },
@@ -309,6 +322,12 @@ const failureTitles = {
 }
 type Failure = keyof typeof failureTitles
 
+/** Files picked or dropped, on their way to `folder`. */
+const Uploading = Schema.Struct({
+	folder: Schema.String,
+	uploads: Schema.Array(Schema.instanceOf(File)),
+})
+
 const Dialog = Schema.TaggedUnion({
 	None: {},
 	Create: { kind: Schema.Literals(['file', 'directory']) },
@@ -318,6 +337,8 @@ const Dialog = Schema.TaggedUnion({
 	Zip: {},
 	/** A zip whose extraction would replace `files`, waiting for the user to agree. */
 	Conflicts: { item: InstanceFileItem, files: Schema.Array(Schema.String) },
+	/** The same for files to upload. */
+	UploadConflicts: { ...Uploading.fields, files: Schema.Array(Schema.String) },
 })
 type Dialog = typeof Dialog.Type
 
@@ -327,6 +348,8 @@ const Editing = Schema.Struct({
 	text: Schema.String,
 	/** What the file held when it was last read or saved. */
 	original: Schema.String,
+	/** The file isn't UTF-8, so saving this text would change more than was typed. */
+	lossy: Schema.Boolean,
 })
 
 /** A move away from a file with unsaved changes, held until the user says what happens to them. */
@@ -392,7 +415,7 @@ const Message = UiSchema.TaggedEnum({
 	SelectedRow: { path: Schema.String, selected: Schema.Boolean },
 	SelectedAll: { paths: Schema.Array(Schema.String) },
 	ClearedSelection: {},
-	Read: { path: Schema.String, text: Schema.String },
+	Read: { path: Schema.String, text: Schema.String, lossy: Schema.Boolean },
 	ReadImage: { path: Schema.String, image: Schema.instanceOf(Blob) },
 	Searching: { action: FileSearchAction },
 	ClickedShare: {},
@@ -403,6 +426,9 @@ const Message = UiSchema.TaggedEnum({
 	ClickedSave: {},
 	ClickedReset: {},
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+	CheckedUpload: { ...Uploading.fields, conflicts: Schema.Array(Schema.String) },
+	/** `left` is what a bulk delete could not take, picked again for another try. */
+	FailedDelete: { left: Schema.Array(Schema.String), reason: Schema.String },
 	Done: { action: Schema.String },
 	Copied: { title: Schema.String },
 	SettledRefresh: {},
@@ -435,6 +461,10 @@ const join = (folder: string, name: string) =>
 	[folder, name.replace(/^[\\/]+/, '')].filter((part) => part !== '').join('/')
 
 const nameOf = (path: string) => path.split('/').at(-1) ?? path
+
+/** The files of the open folder its search leaves. */
+const searched = (items: ReadonlyArray<InstanceFileItem>, search: string) =>
+	items.filter((item) => item.name.toLowerCase().includes(search.toLowerCase()))
 
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/')
 
@@ -525,17 +555,6 @@ const run = Effect.fn('files.run')(function* (
 				source: action.source,
 				destination: action.destination,
 			})
-		case 'Delete':
-			return yield* Effect.forEach(
-				action.items,
-				(item) =>
-					engine.DeleteInstanceFile({
-						instanceId,
-						path: item.path,
-						recursive: item.type === 'directory',
-					}),
-				{ discard: true },
-			)
 		case 'Extract':
 			// The dry run before it showed the user what this replaces.
 			yield* engine.ExtractInstanceZip({
@@ -665,6 +684,71 @@ export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFil
 	)
 }
 
+/** Deletes files and folders, all it can, then lists the folders again. One already gone counts. */
+export class DeleteFiles extends Command.Service<DeleteFiles>()('files/DeleteFiles', {
+	args: { ...At, items: Schema.Array(InstanceFileItem) },
+	success: Message,
+	invalidates: () => [InstanceFilesTag],
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, items }) =>
+					onEngine(where, (engine) =>
+						tryEach(items, ({ path, type }) =>
+							engine
+								.DeleteInstanceFile({ instanceId, path, recursive: type === 'directory' })
+								.pipe(Effect.catchTags({ FileNotFound: () => Effect.void })),
+						),
+					).pipe(
+						Effect.map(([first, ...others]) =>
+							first === undefined
+								? Message.Done({ action: 'Delete' })
+								: Message.FailedDelete({
+										left: items.length > 1 ? [first, ...others].map(({ item }) => item.path) : [],
+										reason: causeMessage(first.cause),
+									}),
+						),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** Which files an upload would replace, read anew since nothing watches a folder. */
+export class CheckUpload extends Command.Service<CheckUpload>()('files/CheckUpload', {
+	args: { ...At, ...Uploading.fields },
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			engines,
+			(context) =>
+				({ where, instanceId, folder, uploads }) =>
+					onEngine(where, (engine) => engine.ListInstanceFiles({ instanceId, path: folder })).pipe(
+						Effect.match({
+							onSuccess: (items) => {
+								// Windows tells no upper from lower case in a name.
+								const names = new Set(uploads.map(({ name }) => name.toLowerCase()))
+								return Message.CheckedUpload({
+									folder,
+									uploads,
+									conflicts: items
+										.filter(
+											({ name, type }) => type !== 'directory' && names.has(name.toLowerCase()),
+										)
+										.map(({ path }) => path),
+								})
+							},
+							onFailure: (error) => Message.Failed({ failure: 'Upload', reason: error.message }),
+						}),
+						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
 const isUnsaved = (editing: typeof Editing.Type | null) =>
 	editing !== null && editing.text !== editing.original
 
@@ -672,6 +756,11 @@ const write = (
 	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
 	{ path, text }: typeof Editing.Type,
 ) => ChangeFiles.make({ where, instanceId, action: { _tag: 'Write', path, text } })
+
+const uploadTo = (
+	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
+	{ folder, uploads }: typeof Uploading.Type,
+) => ChangeFiles.make({ where, instanceId, action: { _tag: 'Upload', folder, files: uploads } })
 
 const extractionStarted = (intl: VIntl) =>
 	NotificationChange.Added({
@@ -762,11 +851,17 @@ export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTex
 				({ where, instanceId, path }) =>
 					onEngine(where, (engine) => readAll(engine, instanceId, path)).pipe(
 						Effect.flatMap((blob) =>
-							Effect.promise(async (): Promise<typeof Message.Type> =>
-								isImageFile(getFileExtension(path))
-									? Message.ReadImage({ path, image: blob })
-									: Message.Read({ path, text: await blob.text() }),
-							),
+							Effect.promise(async (): Promise<typeof Message.Type> => {
+								if (isImageFile(getFileExtension(path)))
+									return Message.ReadImage({ path, image: blob })
+								const bytes = await blob.arrayBuffer()
+								try {
+									const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+									return Message.Read({ path, text, lossy: false })
+								} catch {
+									return Message.Read({ path, text: new TextDecoder().decode(bytes), lossy: true })
+								}
+							}),
 						),
 						Effect.catch((error) =>
 							Effect.succeed(Message.Failed({ failure: 'Read', reason: error.message })),
@@ -1000,9 +1095,12 @@ export const FileList = Html.component({
 			ClosedDialog: ($) => $.evolve({ dialog: { _tag: 'None' }, checking: null }),
 			TypedName: ($, { name }) => $.evolve({ name }),
 			Submitted: ($) => {
-				const { dialog, name, path, selected } = $.model
+				const { dialog, name, path, search, selected } = $.model
 				const items = AsyncResult.isSuccess($.queries.files) ? $.queries.files.value : []
 				if (nameProblem(dialog, name, items) !== undefined) return $.evolve({ submitted: true })
+				const picked = searched(items, search).filter((item) => selected.includes(item.path))
+				if (dialog._tag === 'Zip' && picked.length === 0)
+					return $.evolve({ dialog: { _tag: 'None' } })
 				const action: FileAction | undefined =
 					dialog._tag === 'Zip'
 						? {
@@ -1010,7 +1108,7 @@ export const FileList = Html.component({
 								request: {
 									target_type: 'ManyPaths',
 									parent: path,
-									include: selected.map(nameOf),
+									include: picked.map((item) => item.name),
 									target: join(path, zipFile(name)),
 								},
 							}
@@ -1051,15 +1149,17 @@ export const FileList = Html.component({
 					dialog: { _tag: 'None' },
 					selected: (selected) => selected.filter((path) => !gone.includes(path)),
 				}).run(
-					ChangeFiles.make({
+					DeleteFiles.make({
 						where: $.props.where,
 						instanceId: $.props.instanceId,
-						action: { _tag: 'Delete', items: dialog.items },
+						items: dialog.items,
 					}),
 				)
 			},
 			ConfirmedOverwrite: ($) => {
 				const { dialog } = $.model
+				if (dialog._tag === 'UploadConflicts')
+					return $.evolve({ dialog: { _tag: 'None' } }).run(uploadTo($.props, dialog))
 				if (dialog._tag !== 'Conflicts') return $.model
 				return $.evolve({ dialog: { _tag: 'None' } })
 					.run(extract($.props, dialog.item))
@@ -1218,8 +1318,10 @@ export const FileList = Html.component({
 			SelectedAll: ($, { paths }) => $.evolve({ selected: paths }),
 			ClearedSelection: ($) => $.evolve({ selected: [] }),
 			// Another file may have been opened while this one was read.
-			Read: ($, { path, text }) =>
-				$.model.opened === path ? $.evolve({ editing: { path, text, original: text } }) : $.model,
+			Read: ($, { path, text, lossy }) =>
+				$.model.opened === path
+					? $.evolve({ editing: { path, text, original: text, lossy } })
+					: $.model,
 			ReadImage: ($, { path, image }) => ($.model.opened === path ? $.evolve({ image }) : $.model),
 			Searching: ($, { action }) =>
 				$.evolve({ find: searchFile($.model.find, action, $.model.editing?.text ?? '') }),
@@ -1281,12 +1383,30 @@ export const FileList = Html.component({
 				files.length === 0
 					? $.model
 					: $.run(
-							ChangeFiles.make({
+							CheckUpload.make({
 								where: $.props.where,
 								instanceId: $.props.instanceId,
-								action: { _tag: 'Upload', folder: $.model.path, files },
+								folder: $.model.path,
+								uploads: files,
 							}),
 						),
+			CheckedUpload: ($, { folder, uploads, conflicts }) =>
+				conflicts.length === 0
+					? $.run(uploadTo($.props, { folder, uploads }))
+					: $.evolve({
+							dialog: { _tag: 'UploadConflicts', folder, uploads, files: conflicts },
+						}),
+			FailedDelete: ($, { left, reason }) =>
+				$.evolve({ selected: (selected) => [...new Set([...selected, ...left])] }).send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(failureTitles.Delete),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				),
 			Done: ($, { action }) =>
 				action === 'Zip'
 					? $.send(
@@ -1389,10 +1509,7 @@ export const FileList = Html.component({
 		view: (h, model) => {
 			const intl = h.reads.intl
 			const items = AsyncResult.isSuccess(h.queries.files) ? h.queries.files.value : []
-			const shown = sortFileItems(
-				items.filter((item) => item.name.toLowerCase().includes(model.search.toLowerCase())),
-				model.sort,
-			)
+			const shown = sortFileItems(searched(items, model.search), model.sort)
 			const refused = isContentFolder(h.props.where, model.path)
 				? intl.formatMessage(messages.managedContent)
 				: h.props.busy
@@ -1401,6 +1518,7 @@ export const FileList = Html.component({
 			const openedReadOnly =
 				refused !== undefined ||
 				!AsyncResult.isSuccess(h.queries.files) ||
+				model.editing?.lossy === true ||
 				items.some((item) => item.path === opened && item.readOnly)
 			const selected = shown.filter((item) => model.selected.includes(item.path))
 			const allSelected = shown.length > 0 && selected.length === shown.length
@@ -1442,6 +1560,8 @@ export const FileList = Html.component({
 							},
 							onOpen: (path) => Message.Opened({ path }),
 						}),
+						model.editing?.lossy === true &&
+							Admonition(h, { type: 'info', body: intl.formatMessage(messages.notUtf8) }),
 						opened !== null
 							? model.image !== null
 								? FileImage(h, { key: `image:${opened}`, props: { blob: model.image } })
@@ -1589,8 +1709,11 @@ export const FileList = Html.component({
 					h,
 					intl,
 					h.props.where,
-					dialog._tag === 'Conflicts' ? dialog.files : null,
-					model.checking?.slow === true,
+					dialog._tag === 'Conflicts' || dialog._tag === 'UploadConflicts' ? dialog.files : null,
+					{
+						checking: model.checking?.slow === true,
+						uploading: dialog._tag === 'UploadConflicts',
+					},
 				),
 			)
 		},
@@ -1601,6 +1724,8 @@ export const FileList = Html.component({
 				InstanceFiles.layer,
 				RootFolder.layer,
 				ChangeFiles.layer,
+				DeleteFiles.layer,
+				CheckUpload.layer,
 				SettleRefresh.layer,
 				UseFilePath.layer,
 				CheckExtract.layer,
@@ -2128,13 +2253,13 @@ const SelectionBar = (
 		],
 	})
 
-/** The files extracting a zip would replace, for the user to agree to before it does. */
+/** The files extracting a zip or uploading would replace, for the user to agree to before it does. */
 const Conflicts = (
 	h: H,
 	intl: VIntl,
 	where: Where,
 	files: ReadonlyArray<string> | null,
-	checking: boolean,
+	{ checking, uploading }: { readonly checking: boolean; readonly uploading: boolean },
 ) => {
 	const t = intl.formatMessage
 	const count = files?.length ?? 0
@@ -2142,7 +2267,7 @@ const Conflicts = (
 		key: 'conflicts',
 		props: {
 			open: files !== null || checking,
-			header: t(messages.conflictHeader),
+			header: t(uploading ? messages.uploadConflictHeader : messages.conflictHeader),
 			noPadding: true,
 			hasActions: true,
 		},
@@ -2157,8 +2282,9 @@ const Conflicts = (
 							Admonition(h, {
 								type: 'warning',
 								header: t(messages.conflictWarningHeader),
-								body:
-									count > 100
+								body: uploading
+									? t(messages.uploadConflictWarning, { count })
+									: count > 100
 										? t(messages.conflictWarningMany)
 										: t(
 												where._tag === 'Core'

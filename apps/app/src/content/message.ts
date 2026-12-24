@@ -84,8 +84,9 @@ export const ContentMessage = UiSchema.TaggedEnum({
 	ClickedUpload: {},
 	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
 	FinishedChange: { paths: Paths },
-	FailedChange: { paths: Paths, reason: Schema.String },
-	FileInUse: { paths: Paths, path: Schema.String },
+	/** A change on `paths` ended, but not for `failed`. */
+	FailedChange: { paths: Paths, failed: Paths, reason: Schema.String },
+	FileInUse: { paths: Paths, failed: Paths, path: Schema.String },
 	FinishedUpload: { count: Schema.Number },
 	FailedUpload: { reason: Schema.String },
 	Ignored: {},
