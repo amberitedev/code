@@ -17,16 +17,6 @@ const POWER_LABELS: Record<ServerPower, string> = {
 export const powerLabel = (server: Server): string =>
 	server.installing ? 'Installing' : POWER_LABELS[server.power]
 
-/** The badge's color class. */
-export const powerTone = (server: Server): string =>
-	server.installing || server.power === 'starting' || server.power === 'stopping'
-		? 'text-orange'
-		: server.power === 'running'
-			? 'text-green'
-			: server.power === 'crashed'
-				? 'text-red'
-				: 'text-secondary'
-
 /** Whether the server runs or is on its way up, so it can be stopped. */
 export const isUp = (power: ServerPower): boolean => power === 'running' || power === 'starting'
 
@@ -65,7 +55,3 @@ export const answer = <A, B>(done: () => A, failed: (message: string) => B) =>
 		onSuccess: done,
 		onFailure: (cause) => failed(causeMessage(cause)),
 	})
-
-/** "ServerCrashed" as "server crashed". */
-export const actionWords = (tag: string): string =>
-	tag.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()

@@ -1,14 +1,21 @@
 import type { Desktop } from '@amberite/client-runtime/desktop'
 import type { Engine } from '@amberite/client-runtime/engine'
+import type { SandboxMode } from '@amberite/contracts/engine'
 import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
 
-/** Whether a warning about unknown files offers the sandbox: the App's is off, and can run here. */
-export const offersSandbox = Effect.fn('Sandbox.offers')(function* (desktop: Desktop['Service']) {
+/**
+ * Whether a warning about unknown files offers the sandbox: it is off for the instance, by its own
+ * `mode` or the App's, and can run here.
+ */
+export const offersSandbox = Effect.fn('Sandbox.offers')(function* (
+	desktop: Desktop['Service'],
+	mode: SandboxMode | null = null,
+) {
 	const settings = yield* desktop.GetClientSettings()
 	return (
 		settings.featureFlags['sandbox_install_ctas'] === true &&
-		settings.sandbox.mode === 'never' &&
+		(mode ?? settings.sandbox.mode) === 'never' &&
 		(yield* desktop.GetSandboxUnavailableReason()) === null
 	)
 })

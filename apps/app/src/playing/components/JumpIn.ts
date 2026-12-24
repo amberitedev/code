@@ -1,3 +1,5 @@
+import './JumpIn.css'
+
 import type { Instance } from '@amberite/contracts/engine'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
@@ -15,7 +17,9 @@ import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { formatDateTime } from '@amberite/ui/composables/format-date-time'
 import { formatRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { TransitionGroup } from '@amberite/ui/transition'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import minecraftServerIcon from '@modrinth/assets/external/illustrations/minecraft_server_icon.png?url'
 import BlocksIcon from '@modrinth/assets/icons/blocks.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
@@ -225,20 +229,24 @@ const JumpResize = Html.component({
 				.onMount(
 					DragDivider({ stepRem: 5.75 }).pipe(Mount.map((rows) => ResizeMessage.Dragged({ rows }))),
 				)
-				.on('keydown', ({ key }) => {
-					switch (key) {
-						case 'ArrowUp':
-							return nudged(-1)
-						case 'ArrowDown':
-							return nudged(1)
-						case 'Home':
-							return ResizeMessage.Asked({ count: min })
-						case 'End':
-							return ResizeMessage.Asked({ count: max })
-						default:
-							return undefined
-					}
-				})
+				.on(
+					'keydown',
+					({ key }) => {
+						switch (key) {
+							case 'ArrowUp':
+								return nudged(-1)
+							case 'ArrowDown':
+								return nudged(1)
+							case 'Home':
+								return ResizeMessage.Asked({ count: min })
+							case 'End':
+								return ResizeMessage.Asked({ count: max })
+							default:
+								return undefined
+						}
+					},
+					{ preventDefault: true },
+				)
 				.children(
 					h.div
 						.class('flex flex-col gap-0.5')
@@ -261,7 +269,7 @@ export interface JumpInState extends LibraryMenuState {
 	/** The answer of a server's last ping, or undefined while the first is out. */
 	readonly serverOf: (instanceId: string, address: string) => JumpServerState | undefined
 	/** The key of the world started from here, by its instance's id. */
-	readonly startedWorlds: Readonly<Record<string, string>>
+	readonly startedWorlds: Readonly<Record<string, { readonly key: string }>>
 	readonly columns: number
 	readonly kept: number | undefined
 }
@@ -288,34 +296,48 @@ export const JumpIn = (
 			title: h.span
 				.class('mr-1 flex items-center gap-1 text-2xl font-semibold text-contrast')
 				.children(t(messages.title)),
-			body: h.div
-				.class('relative grid w-full grid-cols-[repeat(auto-fill,minmax(670px,1fr))] gap-3')
-				.onMount(
-					MeasureJumpColumns({}).pipe(
-						Mount.map((columns) => LibraryMessage.MeasuredJumpIn({ columns })),
-					),
-				)
-				.children(
-					items
-						.slice(0, range.shown)
-						.map((item) =>
-							item._tag === 'World'
-								? worldCard(h, state, item.instance, item.recent)
-								: instanceCard(h, state, item.instance),
+			body: TransitionGroup(h, {
+				key: 'cards',
+				props: { name: 'jump-in-item' },
+				view: (cards) =>
+					h.div
+						.class('relative grid w-full grid-cols-[repeat(auto-fill,minmax(670px,1fr))] gap-3')
+						.onMount(
+							MeasureJumpColumns({}).pipe(
+								Mount.map((columns) => LibraryMessage.MeasuredJumpIn({ columns })),
+							),
+						)
+						.children(
+							items.slice(0, range.shown).map((item) =>
+								cards.el(
+									h.div
+										.key(
+											item._tag === 'World'
+												? `${item.instance.id}:${item.recent.world.key}`
+												: item.instance.id,
+										)
+										.class('jump-in-item min-w-0')
+										.children(
+											item._tag === 'World'
+												? worldCard(h, state, item.instance, item.recent)
+												: instanceCard(h, state, item.instance),
+										),
+								),
+							),
+							range.max > range.min &&
+								JumpResize(h, {
+									key: 'resize',
+									props: {
+										label: t(messages.resize),
+										min: range.min,
+										max: range.max,
+										shown: range.shown,
+										columns: state.columns,
+									},
+									onEmit: { Resized: ({ count }) => LibraryMessage.ResizedJumpIn({ count }) },
+								}),
 						),
-					range.max > range.min &&
-						JumpResize(h, {
-							key: 'resize',
-							props: {
-								label: t(messages.resize),
-								min: range.min,
-								max: range.max,
-								shown: range.shown,
-								columns: state.columns,
-							},
-							onEmit: { Resized: ({ count }) => LibraryMessage.ResizedJumpIn({ count }) },
-						}),
-				),
+			}),
 		},
 	})
 }
@@ -362,8 +384,8 @@ const card = <R>(
 					children: [
 						h.div
 							.class(
-								'smart-clickable:highlight-on-hover grid min-h-20 grid-cols-[auto_minmax(0,3fr)_minmax(0,4fr)_auto] items-center gap-2 rounded-[20px] border border-solid border-surface-4 p-3 transition-[filter] ease-out has-[[data-no-card-click]:hover]:[--hover-brightness:1]',
-								options.fresh === true ? 'border-dashed bg-surface-2' : 'bg-surface-3',
+								'smart-clickable:highlight-on-hover grid min-h-20 grid-cols-[auto_minmax(0,3fr)_minmax(0,4fr)_auto] items-center gap-2 rounded-[20px] border border-surface-4 p-3 transition-[filter] ease-out has-[[data-no-card-click]:hover]:[--hover-brightness:1]',
+								options.fresh === true ? 'border-dashed bg-surface-2' : 'border-solid bg-surface-3',
 							)
 							.children(
 								options.children,
@@ -495,7 +517,13 @@ const instanceCard = (h: Html.H<LibraryMessage>, state: JumpInState, instance: I
 					h.div
 						.class(aboutClass)
 						.children(
-							h.span.class('truncate').children(loaderLabel(instance)),
+							h.span
+								.class('truncate')
+								.children(
+									instance.loader === 'vanilla'
+										? `Minecraft ${instance.gameVersion}`
+										: loaderLabel(instance),
+								),
 							BulletDivider(h).class('shrink-0'),
 							instance.lastPlayed === null
 								? h.span.class('shrink-0').children(t(messages.neverPlayed))
@@ -529,7 +557,7 @@ const worldCard = (
 	const key = `jump:${id}:${world.key}`
 	const running = isPlaying(state.running, id)
 	const starting = state.starting.includes(id)
-	const started = state.startedWorlds[id] === world.key
+	const started = state.startedWorlds[id]?.key === world.key
 	const server = kind._tag === 'Server' ? state.serverOf(id, kind.address) : undefined
 	const supported = canQuickPlay(state.gameVersions, instance.gameVersion, kind._tag)
 	const stop =
@@ -618,7 +646,10 @@ const worldCard = (
 			Avatar(h, {
 				key: `icon:${key}`,
 				props: {
-					src: server?.status?.favicon ?? iconUrl,
+					src:
+						server?.status?.favicon ??
+						iconUrl ??
+						(kind._tag === 'Server' ? minecraftServerIcon : null),
 					alt: '',
 					size: '56px',
 					noShadow: true,

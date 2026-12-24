@@ -286,23 +286,30 @@ pub fn handlers(
                     let path = PathBuf::from(path);
                     let report =
                         move |progress| report(export_progress(progress));
-                    match instance_id {
-                        Some(id) => {
-                            debug_info::export_instance_debug_info(
-                                &desktop, &id, path, cancel, report,
-                            )
-                            .await
+                    // On its own, so a canceled export still deletes its copy of the database.
+                    let exported = tokio::spawn(async move {
+                        match instance_id {
+                            Some(id) => {
+                                debug_info::export_instance_debug_info(
+                                    &desktop, &id, path, cancel, report,
+                                )
+                                .await
+                            }
+                            None => {
+                                debug_info::export_debug_info(
+                                    &desktop, path, cancel, report,
+                                )
+                                .await
+                            }
                         }
-                        None => {
-                            debug_info::export_debug_info(
-                                &desktop, path, cancel, report,
-                            )
-                            .await
-                        }
-                    }
-                    .map_err(|error| JobFailed {
-                        detail: format!("{error:#}"),
-                    })?;
+                    });
+                    exported
+                        .await
+                        .map_err(engine::Error::from)
+                        .flatten()
+                        .map_err(|error| JobFailed {
+                            detail: format!("{error:#}"),
+                        })?;
                     Ok(())
                 })
             }

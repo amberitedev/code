@@ -228,7 +228,7 @@ export const BrowseSidebar = <M>(
 			label: group.title,
 			action: overridden
 				? Tooltip(h, {
-						key: 'sync',
+						key: `sync:${group.id}`,
 						text: sync,
 						trigger: IconButton(h, { label: sync, type: 'quiet', size: 'xs' })
 							.class('-my-0.5')

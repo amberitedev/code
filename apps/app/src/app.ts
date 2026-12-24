@@ -5,6 +5,7 @@ import { JoinSource, ShareJoinPreview } from '@amberite/client-runtime/queries/s
 import * as queryCache from '@amberite/client-runtime/queryCache'
 import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/ui/components/nav/NotificationPanel'
+import { PopupNotificationPanel } from '@amberite/ui/components/nav/PopupNotificationPanel'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { ProvideI18n, I18n, VIntlSchema } from '@amberite/ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/ui/providers/modal-behavior'
@@ -15,6 +16,7 @@ import {
 } from '@amberite/ui/providers/notifications'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import type * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
@@ -41,10 +43,14 @@ import type { ServerTab } from './servers/components/ServerManage.ts'
 import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
-import { failedShareInstall, InstallShare } from './sharing/components/JoinShare.ts'
+import { InstallShare } from './sharing/components/JoinShare.ts'
+import { ShareFailed, shareFailedNotification } from './sharing/share-errors.ts'
+import { AppPushes } from './sharing/components/AppPushes.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
+import { ProvidePushes } from './sharing/pushes.ts'
 import { AppRoute } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
+import { crashOf, CrashScreen, type PageFallback } from './shell/CrashScreen.ts'
 import { pageOf, PageReady, PENDING_PAGE } from './shell/page-hold.ts'
 import { PageLoadingBar } from './shell/page-layout.ts'
 import { Sidebar } from './shell/sidebar.ts'
@@ -70,6 +76,7 @@ import {
 import { SignInWindow } from './account/components/SignInWindow.ts'
 import { ProvideAccountWindows } from './account/windows.ts'
 import { OpenedLinks } from './shell/opened-links.ts'
+import { AppPopups, ProvidePopups } from './shell/popups.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
 import { TitleBar } from './shell/title-bar.ts'
@@ -79,11 +86,11 @@ import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 
 const messages = defineMessages({
 	syncFailedTitle: {
-		id: 'settings.preferences.update-failed.title',
+		id: 'app.settings.sync-failed.title',
 		defaultMessage: 'Failed to sync settings',
 	},
 	syncFailedText: {
-		id: 'settings.preferences.update-failed.description',
+		id: 'app.settings.sync-failed.description',
 		defaultMessage: 'Your settings could not be saved to your account. Please try again.',
 	},
 })
@@ -97,7 +104,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ConfirmedDuplicate: {},
 	DismissedDuplicate: {},
 	AcceptedShare: { source: JoinSource, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
-	FailedShare: { reason: Schema.String },
+	FailedShare: { failed: ShareFailed },
 	Ignored: {},
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	/** `tab` null reopens the tab last shown, on its list of tabs on a phone, as the old App did. */
@@ -111,6 +118,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	FollowedRoute: {},
 	/** The page `page` names has rendered and finished loading out of sight. */
 	ShowedPage: { page: Schema.String },
+	RetriedPage: {},
 })
 
 /** Discover, project and user pages keep their sidebar, as in the old App. */
@@ -145,12 +153,15 @@ const ShellView = Html.component({
 		 * unseen and this one stays, as the old App's `<Suspense>` kept it.
 		 */
 		shown: AppRoute,
+		/** Counts the tries after a crash. Each builds the page again from nothing. */
+		attempt: Schema.Number,
 	}),
 	message: ShellMessage,
 	reads: { intl: I18n, newInstance: NewInstance, settings: Settings },
 }).make({
 	init: ($) => ({
 		shown: $.props.route,
+		attempt: 0,
 		userId: null,
 		hideSidebar: false,
 		sidebarOpen: true,
@@ -170,11 +181,12 @@ const ShellView = Html.component({
 				InstallShare.make({ source, preview, sandbox }).pipe(
 					Command.match({
 						onSuccess: () => ShellMessage.Ignored(),
-						onFailure: ({ reason }) => ShellMessage.FailedShare({ reason }),
+						onFailure: (failed) => ShellMessage.FailedShare({ failed }),
 					}),
 				),
 			),
-		FailedShare: ($, { reason }) => $.send(Notifications, failedShareInstall($.reads.intl, reason)),
+		FailedShare: ($, { failed }) =>
+			$.send(Notifications, shareFailedNotification($.reads.intl, failed)),
 		Ignored: ($) => $.model,
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.send(Settings, OpenedSettings({ tab })),
@@ -186,6 +198,7 @@ const ShellView = Html.component({
 			pageOf($.props.route) === pageOf($.model.shown)
 				? $.evolve({ shown: $.props.route })
 				: $.model,
+		RetriedPage: ($) => $.evolve({ attempt: $.model.attempt + 1 }),
 		ShowedPage: ($, { page }) =>
 			page === pageOf($.props.route) ? $.evolve({ shown: $.props.route }) : $.model,
 		// A push drops the entries ahead; going back or forward keeps them.
@@ -258,32 +271,42 @@ const ShellView = Html.component({
 		const onScreen = pending === null ? route : model.shown
 		// One case per page, keyed by its path where a new path starts it fresh. Each page draws
 		// itself in a `PageLayout`, which sends any sidebar content of its own to the `Sidebar`.
-		const page = (route: typeof AppRoute.Type) =>
-			AppRoute.match(route, {
+		const page = (route: typeof AppRoute.Type) => {
+			const fallback = (failure: AsyncResult.Failure<never, unknown>) =>
+				CrashScreen(h, {
+					key: 'crash',
+					props: { ...crashOf(failure), route: AppRoute.print(route), canRetry: true },
+					onEmit: { Retried: () => ShellMessage.RetriedPage() },
+				})
+			return AppRoute.match(route, {
 				Home: () =>
 					HomePage(h, {
 						onCreateInstance: ShellMessage.OpenedNewInstance({ tab: 'setup-type' }),
 						onImport: ShellMessage.OpenedNewInstance({ tab: 'import-instance' }),
 						onOpenAppSettings: instanceSettingsTab,
+						fallback,
 					}),
 				Servers: () =>
 					ServersPage(h, {
 						key: 'servers',
+						fallback,
 						props: {},
 						onEmit: { CoreSettings: () => ShellMessage.OpenedSettings({ tab: 'cores' }) },
 					}),
-				ServerManageOverview: ({ params }) => server(h, params.id, 'overview'),
-				ServerManagePlay: ({ params }) => server(h, params.id, 'play'),
-				ServerManageContent: ({ params }) => server(h, params.id, 'content'),
+				ServerManageOverview: ({ params }) => server(h, fallback, params.id, 'overview'),
+				ServerManagePlay: ({ params }) => server(h, fallback, params.id, 'play'),
+				ServerManageContent: ({ params }) => server(h, fallback, params.id, 'content'),
 				ServerManageContentFilter: ({ params }) =>
-					server(h, params.id, 'content', { projectType: params.type }),
-				ServerManageFiles: ({ params, search }) => server(h, params.id, 'files', { files: search }),
-				ServerManageBackups: ({ params }) => server(h, params.id, 'backups'),
-				ServerManageAccess: ({ params }) => server(h, params.id, 'access'),
-				ServerManageHistory: ({ params }) => server(h, params.id, 'history'),
+					server(h, fallback, params.id, 'content', { projectType: params.type }),
+				ServerManageFiles: ({ params, search }) =>
+					server(h, fallback, params.id, 'files', { files: search }),
+				ServerManageBackups: ({ params }) => server(h, fallback, params.id, 'backups'),
+				ServerManageAccess: ({ params }) => server(h, fallback, params.id, 'access'),
+				ServerManageHistory: ({ params }) => server(h, fallback, params.id, 'history'),
 				Browse: (route) =>
 					BrowsePage(h, {
 						key: AppRoute.print(route),
+						fallback,
 						props: {
 							projectType: route.params.projectType,
 							...(route.search.i === undefined ? {} : { instanceId: route.search.i }),
@@ -294,35 +317,38 @@ const ShellView = Html.component({
 							fromTarget: 'id' in model.shown.params && model.shown.params.id === route.search.i,
 						},
 					}),
-				Skins: () => SkinsPage(h, {}),
-				Screenshots: () => ScreenshotsPage(h),
+				Skins: () => SkinsPage(h, { fallback }),
+				Screenshots: () => ScreenshotsPage(h, fallback),
 				User: (route) =>
 					UserPage(h, {
 						key: `user:${route.params.user}`,
+						fallback,
 						props: { user: route.params.user },
 						onEmit: { EditProfile: () => ShellMessage.OpenedSettings({ tab: 'profile' }) },
 					}),
 				UserProjects: (route) =>
 					UserPage(h, {
 						key: `user:${route.params.user}`,
+						fallback,
 						props: { user: route.params.user, projectType: route.params.projectType },
 						onEmit: { EditProfile: () => ShellMessage.OpenedSettings({ tab: 'profile' }) },
 					}),
-				Description: (route) => projectPage(h, 'description', route),
-				Versions: (route) => projectPage(h, 'versions', route),
-				Version: (route) => projectPage(h, 'version', route, route.params.version),
-				Gallery: (route) => projectPage(h, 'gallery', route),
-				InstanceContent: (route) => InstancePage(h, route, instanceSettingsTab),
-				InstanceWorlds: (route) => InstancePage(h, route, instanceSettingsTab),
-				InstanceShare: (route) => InstancePage(h, route, instanceSettingsTab),
-				InstanceHistory: (route) => InstancePage(h, route, instanceSettingsTab),
-				InstanceContentFilter: (route) => InstancePage(h, route, instanceSettingsTab),
-				InstanceFiles: (route) => InstancePage(h, route, instanceSettingsTab),
-				InstanceScreenshots: (route) => InstancePage(h, route, instanceSettingsTab),
-				InstanceLogs: (route) => InstancePage(h, route, instanceSettingsTab),
+				Description: (route) => projectPage(h, fallback, 'description', route),
+				Versions: (route) => projectPage(h, fallback, 'versions', route),
+				Version: (route) => projectPage(h, fallback, 'version', route, route.params.version),
+				Gallery: (route) => projectPage(h, fallback, 'gallery', route),
+				InstanceContent: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
+				InstanceWorlds: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
+				InstanceShare: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
+				InstanceHistory: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
+				InstanceContentFilter: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
+				InstanceFiles: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
+				InstanceScreenshots: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
+				InstanceLogs: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
 				ShareInvite: (route) =>
 					ShareInvitePage(h, {
 						key: AppRoute.printPath(route),
+						fallback,
 						props: { inviteId: route.params.inviteId },
 						onEmit: {
 							Accepted: ({ preview, sandbox }) =>
@@ -339,10 +365,11 @@ const ShellView = Html.component({
 						props: { path: AppRoute.print(route) },
 					}),
 			})
+		}
 		// Each page in its own cell of the grid, so a page loading unseen lays out as it will show.
 		const pageSlot = (route: typeof AppRoute.Type, waiting: boolean) =>
 			h.div
-				.key(pageOf(route))
+				.key(`${pageOf(route)}#${model.attempt}`)
 				.class(
 					'relative flex min-h-0 min-w-0 flex-col [grid-area:1/1]',
 					waiting && 'pointer-events-none invisible',
@@ -427,16 +454,18 @@ const Shell = Component.provide(ShellView, {
 })
 
 /** A server's page, keyed by the server so switching tabs keeps its state. */
-const server = <M>(
+const server = <M, R>(
 	h: Html.H<M>,
+	fallback: PageFallback<M, R>,
 	id: string,
 	tab: ServerTab,
 	at: { readonly files?: FilesPlace; readonly projectType?: string } = {},
-) => ServerPage(h, { key: `server/${id}`, props: { files: {}, ...at, id, tab } })
+) => ServerPage(h, { key: `server/${id}`, fallback, props: { files: {}, ...at, id, tab } })
 
 // One page per project and target, so switching its tabs keeps what it loaded.
-const projectPage = <M>(
+const projectPage = <M, R>(
 	h: Html.H<M>,
+	fallback: PageFallback<M, R>,
 	tab: ProjectTab,
 	route: {
 		readonly params: { readonly id: string }
@@ -446,6 +475,7 @@ const projectPage = <M>(
 ) =>
 	ProjectPage(h, {
 		key: `project:${route.params.id}:${route.search.i ?? ''}:${route.search.core ?? ''}`,
+		fallback,
 		props: {
 			id: route.params.id,
 			tab,
@@ -574,25 +604,33 @@ export const App = Html.component({
 																Startup(h, {
 																	props: { windowControls },
 																	slots: {
-																		default: ProvideNewInstance(h, {
+																		default: ProvidePopups(h, {
 																			view: () =>
-																				ProvideAccountWindows(h, {
+																				ProvideNewInstance(h, {
 																					view: () =>
-																						ProvideSettings(h, {
+																						ProvideAccountWindows(h, {
 																							view: () =>
-																								ProvideDebugExports(h, {
+																								ProvideSettings(h, {
 																									view: () =>
-																										h.div.class('contents').children(
-																											Shell(h, {
-																												props: {
-																													route: model.route,
-																													windowControls,
-																												},
-																											}),
-																											OpenedLinks(h, {}),
-																											SignInWindow(h, {}),
-																											Warnings(h, {}),
-																										),
+																										ProvideDebugExports(h, {
+																											view: () =>
+																												ProvidePushes(h, {
+																													view: () =>
+																														h.div.class('contents').children(
+																															Shell(h, {
+																																props: {
+																																	route: model.route,
+																																	windowControls,
+																																},
+																															}),
+																															OpenedLinks(h, {}),
+																															SignInWindow(h, {}),
+																															Warnings(h, {}),
+																															AppPopups(h, {}),
+																															AppPushes(h, {}),
+																														),
+																												}),
+																										}),
 																								}),
 																						}),
 																				}),
@@ -603,6 +641,7 @@ export const App = Html.component({
 														NotificationPanel(h, toastProvider, notifications, {
 															hasSidebar: true,
 														}),
+														PopupNotificationPanel(h),
 													),
 											}),
 									}),

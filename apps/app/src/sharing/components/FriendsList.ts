@@ -33,7 +33,7 @@ import { Command, Component, UiSchema, type View } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { PreviewCard } from 'effect/ui/kit'
 
-import { minecraftNameOf, nameOf } from '../../account/names.ts'
+import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
 import { AccountWindows, OpenedSignIn } from '../../account/windows.ts'
 import { cardBatch, sections } from '../friends.ts'
 import { AddFriendsRow, SendFriendRequests } from './AddFriendsRow.ts'

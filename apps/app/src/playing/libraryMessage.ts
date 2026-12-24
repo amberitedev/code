@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { SettingsTab } from '../settings/message.ts'
+import { ShareFailed } from '../sharing/share-errors.ts'
 import {
 	LibraryDisplay,
 	LibraryFilter,
@@ -47,6 +48,7 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClosedDuplicate: {},
 	ClickedCreateShortcut: { instance: InstanceNamed },
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
+	FailedShortcut: { reason: Schema.String },
 	ClickedIcon: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
 	ClickedEditIcon: { instanceId: Schema.String },
 	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
@@ -63,7 +65,8 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClickedNewInstance: {},
 	ClickedImport: {},
 	/** Cards were dropped on the group `to`. */
-	MovedCards: { cards: Schema.Array(LibraryPick), to: Schema.String },
+	/** With `copy` they stay in their own groups too. */
+	MovedCards: { cards: Schema.Array(LibraryPick), to: Schema.String, copy: Schema.Boolean },
 	AddedToGroup: { instanceIds: Schema.Array(Schema.String), to: Schema.String },
 	/** The picked cards are where they were sent. */
 	PlacedCards: {},
@@ -83,16 +86,21 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClickedRename: { id: Schema.String },
 	ChangedRenaming: { renaming: Schema.Boolean },
 	RenamedGroup: { id: Schema.String, name: Schema.String },
+	/** The group can't have the name typed for it. */
+	RefusedGroupName: { name: Schema.String },
 	ClickedDeleteGroup: { id: Schema.String, ask: Schema.Boolean },
 	ConfirmedDeleteGroup: {},
 	CancelledDeleteGroup: {},
+	/** `index` is where it was among the user's groups. */
+	DeletedGroup: { index: Schema.Number },
 	ClickedInstall: { shares: Schema.Array(AccessibleShare) },
 	AcceptedInstall: { preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	SkippedInstall: {},
 	ClosedInstall: {},
 	StartedInstall: { shareId: Schema.String, instanceId: Schema.String },
-	FailedInstall: { shareId: Schema.String, reason: Schema.String },
+	FailedInstall: { shareId: Schema.String, failed: ShareFailed },
 	ChangedRuns: {},
+	ChangedProcesses: {},
 	ClickedGiveUp: { shares: Schema.Array(AccessibleShare) },
 	ConfirmedGiveUp: {},
 	CancelledGiveUp: {},

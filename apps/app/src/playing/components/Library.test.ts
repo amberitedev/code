@@ -3,10 +3,12 @@ import type { AccessibleShare, JoinPreview } from '@amberite/client-runtime/quer
 import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contracts/playing'
+import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/GroupedRows'
+import { OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
 import { GroupHeader, GroupHeaderEvents } from '@amberite/ui/components/base/GroupHeader'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import { AnimateWidth } from '@amberite/ui/composables/animated-size'
+import { AnimateHeight, AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -21,6 +23,7 @@ import { clientSettings } from '../../settings/fixtures.ts'
 import { InstallShare, JoinShare, JoinShareEvents } from '../../sharing/components/JoinShare.ts'
 import {
 	CreateInstanceGroup,
+	DeleteInstanceGroup,
 	GiveUpShare,
 	PlayInstance,
 	SetGroupMemberships,
@@ -52,8 +55,12 @@ const withToolbar = (s: HtmlScene.Steps<typeof LibraryNoDeps>) =>
 		.expectMount(HtmlLocator.role('button', { name: /^Sort:/ }), AnimateWidth({}))
 		.expectMount(HtmlLocator.role('button', { name: /^Group by/ }), AnimateWidth({}))
 
+/** A tab with entries in one group, whose cards run mounts too. */
+const withCards = (s: HtmlScene.Steps<typeof LibraryNoDeps>) =>
+	withToolbar(s).expectMount(OpenMenusOnShiftEnter({})).expectMount(AnimateHeight({}))
+
 const listed = (s: HtmlScene.Steps<typeof LibraryNoDeps>, instances: ReadonlyArray<Instance>) =>
-	withToolbar(s.loaded('instances', instances))
+	withCards(s.loaded('instances', instances))
 
 /** An open child modal. A Scene draws a child component as a node of its props. */
 const openModal = (description: string, title?: string) =>
@@ -150,6 +157,7 @@ it.effect('moves a group of the user', () =>
 				],
 				memberships: {},
 			})
+			.expectMount(AnimateHeight({}))
 			.expect(HtmlLocator.role('button', { name: 'Move Farming' }))
 			.toExist()
 			.childEmit(SortableList, SortableListEvents.Reordered({ from: 1, to: 0 }))
@@ -191,6 +199,42 @@ it.effect('plays an instance from its card, and asks for a Minecraft account wit
 	),
 )
 
+const ungroupedAt = (place: number): LibraryView => ({
+	...defaultLibraryView,
+	displays: {
+		...defaultLibraryView.displays,
+		installed: {
+			...defaultLibraryView.displays.installed,
+			groupBy: 'group',
+			ungroupedAt: place,
+		},
+	},
+})
+
+it.effect('keeps the ungrouped instances after the same groups when one goes', () =>
+	scene(
+		(s) =>
+			listed(s, [instance('Survival')])
+				.loaded('groups', {
+					groups: [
+						{ id: 'building', name: 'Building' },
+						{ id: 'farming', name: 'Farming' },
+					],
+					memberships: {},
+				})
+				.expectMount(AnimateHeight({}))
+				.childEmit(
+					GroupHeader,
+					'header:building',
+					GroupHeaderEvents.RequestedDelete({ shift: true }),
+				)
+				.resolve(DeleteInstanceGroup, Component.noop)
+				.expectExact(SaveLibraryView.make({ view: ungroupedAt(0) }))
+				.resolve(SaveLibraryView, Component.noop),
+		{ view: ungroupedAt(1) },
+	),
+)
+
 it.effect('makes a group, groups the library by them, and asks before deleting one', () =>
 	scene((s) =>
 		listed(s, [instance('Survival')])
@@ -215,6 +259,7 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 				],
 				memberships: { Survival: ['building'] },
 			})
+			.expectMount(AnimateHeight({}))
 			.childEmit(
 				GroupHeader,
 				'header:building',
@@ -230,12 +275,14 @@ it.effect('moves the dropped cards to the group, all in one go', () =>
 		(s) =>
 			listed(s, [instance('Survival'), instance('Creative')])
 				.loaded('groups', { groups: [{ id: 'building', name: 'Building' }], memberships: {} })
+				.expectMount(AnimateHeight({}))
 				.childEmit(
 					GroupedRows,
 					'groups',
 					GroupedRowsEvents.Moved({
 						ids: [`${UNGROUPED}:Survival`, `${UNGROUPED}:Creative`],
 						group: 'building',
+						copy: false,
 					}),
 				)
 				.expectExact(
@@ -281,7 +328,7 @@ const oneblock = share('Oneblock')
 
 /** The library on its Cloud tab, with these shares to install. */
 const cloud = (s: HtmlScene.Steps<typeof LibraryNoDeps>, shares: ReadonlyArray<AccessibleShare>) =>
-	withToolbar(s.loaded('instances', [instance('Survival')]).loaded('shares', shares))
+	withCards(s.loaded('instances', [instance('Survival')]).loaded('shares', shares))
 const onCloud = { view: { ...defaultLibraryView, tab: 'cloud' as const } }
 
 const button = (name: string) => HtmlLocator.role('button', { name })
@@ -302,6 +349,7 @@ const previewOf = ({ id, name, loader, gameVersion }: AccessibleShare): JoinPrev
 	gameVersion,
 	iconUrl: null,
 	modCount: 3,
+	contentVersionIds: [],
 	externalFiles: [],
 	inviter: null,
 	managerId: null,
@@ -317,6 +365,7 @@ it.effect('marks every picked share as pending from the click on Install', () =>
 		(s) =>
 			cloud(s, [skyblock, oneblock, share('Left alone')])
 				.click(circle(2))
+				.expectMount(FitActionBar({}))
 				.click(button('Select Oneblock'))
 				.click(button('Install'))
 				.expect(pending)
@@ -324,15 +373,16 @@ it.effect('marks every picked share as pending from the click on Install', () =>
 				// Accepting one starts its install and asks about the next.
 				.childEmit(
 					JoinShare,
-					'install:Skyblock',
+					'install',
 					JoinShareEvents.Accepted({ preview: previewOf(skyblock), sandbox: false }),
 				)
 				.expectExact(InstallShare)
 				.resolve(InstallShare, 'local:1')
-				.childEmit(JoinShare, 'install:Oneblock', JoinShareEvents.Skipped())
+				.childEmit(JoinShare, 'install', JoinShareEvents.Skipped())
 				.expect(pending)
 				.toHaveCount(1)
 				// The second one is back to what it installs.
+				.expectMount(FitActionBar({}))
 				.click(button('Deselect Skyblock'))
 				.click(button('Deselect Oneblock'))
 				.expect(button('Install Oneblock'))
@@ -384,7 +434,7 @@ const jumpIn = (
 
 it.effect('starts a world from Jump in, and stops the game it is open in', () =>
 	jumpIn((s) =>
-		listed(s, [instance('Survival')])
+		withToolbar(s.loaded('instances', [instance('Survival')]))
 			.loaded('recent', [castle(false)])
 			.loaded('gameVersions', [])
 			.expectMount(MeasureJumpColumns({}))

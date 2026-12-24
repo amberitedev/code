@@ -1,0 +1,12 @@
+.file-search-enter-active,
+.file-search-leave-active {
+	transition:
+		opacity 0.15s ease,
+		transform 0.15s ease;
+}
+
+.file-search-enter-from,
+.file-search-leave-to {
+	opacity: 0;
+	transform: translateY(-4px) scale(0.97);
+}

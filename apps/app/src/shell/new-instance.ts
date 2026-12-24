@@ -11,13 +11,21 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { AlreadyInstalled, startModpackInstance } from '../content/install.ts'
+import {
+	AlreadyInstalled,
+	InstallServerProject,
+	ServerInstall,
+	ServerInstallOutcome,
+	startModpackInstance,
+} from '../content/install.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { newInstanceId } from '../playing/commands.ts'
 import { AppRoute } from '../routes.ts'
+import { AddedPopup, Popups } from './popups.ts'
 
 const messages = defineMessages({
 	failed: { id: 'app.new-instance.failed', defaultMessage: 'Could not create the instance' },
+	installFailed: { id: 'browse.install-failed', defaultMessage: 'Could not install {project}' },
 })
 
 /**
@@ -206,6 +214,9 @@ const NewInstanceMessage = UiSchema.TaggedEnum({
 	Opened: { tab: NewInstanceTab, project: Schema.optionalKey(PickedProject) },
 	Closed: {},
 	Create: { request: NewInstanceRequest },
+	/** Installs a server project, and says so with a popup once it is ready to play. */
+	InstallServer: { server: ServerInstall },
+	InstalledServer: { server: ServerInstall, outcome: ServerInstallOutcome },
 	ConfirmedDuplicate: {},
 	DismissedDuplicate: {},
 	Made: { made: Made, request: NewInstanceRequest },
@@ -220,6 +231,8 @@ const NewInstanceValue = Schema.Struct({
 	run: Schema.Number,
 	/** A modpack the user already has, waiting for them to say whether to make another. */
 	duplicate: Schema.NullOr(AlreadyInstalled),
+	/** The server projects being installed, by project id. */
+	installingServers: Schema.Array(Schema.String),
 })
 
 /**
@@ -230,12 +243,20 @@ export const NewInstance = Component.sharedKey({
 	name: 'NewInstance',
 	schema: NewInstanceValue,
 	message: NewInstanceMessage,
-	receives: ['Opened', 'Closed', 'Create', 'ConfirmedDuplicate', 'DismissedDuplicate'],
+	receives: [
+		'Opened',
+		'Closed',
+		'Create',
+		'InstallServer',
+		'ConfirmedDuplicate',
+		'DismissedDuplicate',
+	],
 })
 export const {
 	Opened: OpenedNewInstance,
 	Closed: ClosedNewInstance,
 	Create: CreateNewInstance,
+	InstallServer,
 	ConfirmedDuplicate: ConfirmedDuplicateInstance,
 	DismissedDuplicate: DismissedDuplicateInstance,
 } = NewInstanceMessage
@@ -253,10 +274,17 @@ export const ProvideNewInstance = Html.component({
 		key: NewInstance,
 		value: ({ model }) => model,
 		schema: NewInstanceValue,
-		receives: ['Opened', 'Closed', 'Create', 'ConfirmedDuplicate', 'DismissedDuplicate'],
+		receives: [
+			'Opened',
+			'Closed',
+			'Create',
+			'InstallServer',
+			'ConfirmedDuplicate',
+			'DismissedDuplicate',
+		],
 	},
 }).make({
-	init: () => ({ tab: null, project: null, run: 0, duplicate: null }),
+	init: () => ({ tab: null, project: null, run: 0, duplicate: null, installingServers: [] }),
 	update: {
 		Opened: ($, { tab, project }) =>
 			$.set({ ...$.model, tab, project: project ?? null, run: $.model.run + 1 }),
@@ -267,6 +295,31 @@ export const ProvideNewInstance = Html.component({
 					Command.map((made) => NewInstanceMessage.Made({ made, request })),
 				),
 			),
+		InstallServer: ($, { server }) =>
+			$.model.installingServers.includes(server.projectId)
+				? $.model
+				: $.evolve({ installingServers: (ids) => [...ids, server.projectId] }).run(
+						InstallServerProject.make(server).pipe(
+							Command.map((outcome) => NewInstanceMessage.InstalledServer({ server, outcome })),
+						),
+					),
+		InstalledServer: ($, { server, outcome }) => {
+			const done = $.evolve({
+				installingServers: (ids) => ids.filter((id) => id !== server.projectId),
+			})
+			return outcome._tag === 'ServerInstalled'
+				? done.send(Popups, AddedPopup.ServerInstalled(outcome))
+				: done.send(
+						Notifications,
+						NotificationChange.Added({
+							notification: {
+								title: $.reads.intl.formatMessage(messages.installFailed, { project: server.name }),
+								text: outcome.reason,
+								type: 'error',
+							},
+						}),
+					)
+		},
 		ConfirmedDuplicate: ($) => {
 			const found = $.model.duplicate
 			if (found === null) return $.model
@@ -310,4 +363,8 @@ export const ProvideNewInstance = Html.component({
 })
 
 /** What `ProvideNewInstance` runs, for whoever mounts it to provide. */
-export const NewInstanceLayer = Layer.mergeAll(MakeInstance.layer, OpenInstance.layer)
+export const NewInstanceLayer = Layer.mergeAll(
+	MakeInstance.layer,
+	OpenInstance.layer,
+	InstallServerProject.layer,
+)

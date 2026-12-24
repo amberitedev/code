@@ -2,7 +2,6 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import {
 	GetAppInfo,
 	WatchAccounts,
-	WatchAppDirectory,
 	WatchAppUpdate,
 	WatchClientSettings,
 	WatchSharedSettings,
@@ -35,7 +34,6 @@ import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
 import AppLogo from '@modrinth/assets/branding/logo.svg?view'
-import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
@@ -44,11 +42,9 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { ChecklistDismissed, SetChecklistDismissed } from '../account/components/Onboarding.ts'
-import { CopyText } from '../CopyText.ts'
 import { SystemMemory } from '../java/java.ts'
 import { SandboxSettingsForm } from '../playing/components/SandboxSettingsForm.ts'
 import { CoresSettings } from '../servers/components/CoresSettings.ts'
-import { RestartApp } from '../shell/app-update.ts'
 import { PickedTheme, Theme } from '../shell/theme.ts'
 import {
 	DebugExports,
@@ -104,10 +100,6 @@ const messages = defineMessages({
 	window: { id: 'app.settings.tabs.window', defaultMessage: 'Window' },
 	launchHooks: { id: 'app.settings.tabs.launch-hooks', defaultMessage: 'Launch hooks' },
 	resources: { id: 'app.settings.tabs.resources', defaultMessage: 'Resources' },
-	accountRequired: {
-		id: 'settings.account-required.title',
-		defaultMessage: 'Sign in to Amberite',
-	},
 	profileSignIn: {
 		id: 'settings.profile.signed-out',
 		defaultMessage: 'Sign in with your Minecraft account to have a profile friends can see.',
@@ -121,6 +113,10 @@ const messages = defineMessages({
 		id: 'settings.account.signed-out',
 		defaultMessage: 'Sign in with your Minecraft account to share instances and add friends.',
 	},
+	coresSignIn: {
+		id: 'app.settings.cores.sign-in-required.description',
+		defaultMessage: 'Sign in to add a Core',
+	},
 	sharingSignIn: {
 		id: 'app.settings.sharing.sign-in-required.description',
 		defaultMessage: 'Sign in to share instances',
@@ -131,14 +127,6 @@ const messages = defineMessages({
 	developerModeButton: {
 		id: 'app.settings.developer-mode-button.label',
 		defaultMessage: 'Toggle developer mode',
-	},
-	pathCopied: {
-		id: 'app.settings.resource-management.app-directory.path-copied-title',
-		defaultMessage: 'Path copied',
-	},
-	pathCopiedText: {
-		id: 'app.settings.resource-management.app-directory.path-copied-text',
-		defaultMessage: 'The app directory path has been copied to your clipboard.',
 	},
 	developerModeEnabled: {
 		id: 'app.settings.developer-mode-enabled',
@@ -196,45 +184,6 @@ class OpenAppFolder extends Command.Service<OpenAppFolder>()('settings/OpenAppFo
 						Effect.as(SettingsMessage.Done()),
 						Effect.catch((error) => Effect.succeed(failed('Could not open the folder')(error))),
 					),
-		),
-	)
-}
-
-/** Asks for a folder and moves the App's data there at the next start. */
-class ChangeDirectory extends Command.Service<ChangeDirectory>()('settings/ChangeDirectory', {
-	args: { reset: Schema.Boolean },
-	success: SettingsMessage,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(Effect.all([Desktop, Dialog.Dialog]), ([desktop, dialog]) =>
-			Effect.fn('ChangeDirectory')(
-				function* ({ reset }) {
-					const customDir = reset ? null : ((yield* dialog.openDirectory()) ?? null)
-					if (!reset && customDir === null) return SettingsMessage.Done()
-					const settings = yield* desktop.GetClientSettings()
-					yield* desktop.SetClientSettings({ settings: { ...settings, customDir } })
-					return SettingsMessage.Done()
-				},
-				Effect.catch((error) =>
-					Effect.succeed(failed('Could not change the app directory')(error)),
-				),
-			),
-		),
-	)
-}
-
-/** Keeps the data folder where it is, dropping the move the next start would make. */
-export class CancelMove extends Command.Service<CancelMove>()('settings/CancelMove', {
-	success: SettingsMessage,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Desktop,
-			(desktop) => () =>
-				desktop.CancelDirectoryChange().pipe(
-					Effect.as(SettingsMessage.Done()),
-					Effect.catch((error) => Effect.succeed(failed('Could not cancel the move')(error))),
-				),
 		),
 	)
 }
@@ -348,7 +297,6 @@ export const SettingsModalNoDeps = Html.component({
 		accounts: { query: WatchAccounts, args: () => ({}) },
 		update: { query: WatchAppUpdate, args: () => ({}) },
 		info: { query: GetAppInfo, args: () => ({}) },
-		directory: { query: WatchAppDirectory, args: () => ({}) },
 		checklistDismissed: { query: ChecklistDismissed, args: () => ({}) },
 		memory: { query: SystemMemory, args: () => ({}) },
 	},
@@ -422,21 +370,6 @@ export const SettingsModalNoDeps = Html.component({
 		SearchedFlags: ($, { query }) => $.evolve({ flagQuery: () => query }),
 		SearchedLanguages: ($, { query }) => $.evolve({ languageQuery: () => query }),
 		ClickedOpenFolder: ($, { folder }) => $.run(OpenAppFolder.make({ folder })),
-		ClickedCopyDirectory: ($, { path }) =>
-			$.run(CopyText.make({ text: path })).send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.pathCopied),
-						text: $.reads.intl.formatMessage(messages.pathCopiedText),
-						type: 'success',
-					},
-				}),
-			),
-		ClickedChangeDirectory: ($) => $.run(ChangeDirectory.make({ reset: false })),
-		ClickedDefaultDirectory: ($) => $.run(ChangeDirectory.make({ reset: true })),
-		ClickedCancelMove: ($) => $.run(CancelMove.make()),
-		ClickedRestartToMove: ($) => $.run(RestartApp.make().pipe(Command.asNoop)),
 		ClickedExportDebugInfo: ($) => $.send(DebugExports, RequestedDebugExport({ instance: null })),
 		Failed: ($, { title, detail }) =>
 			$.send(
@@ -473,7 +406,7 @@ export const SettingsModalNoDeps = Html.component({
 				userId === null
 					? AccountRequired(h, {
 							key: `signed-out-${selected}`,
-							props: { icon, heading: intl.formatMessage(messages.accountRequired), description },
+							props: { icon, description },
 						})
 					: tab(userId)
 			const system: SystemContext = {
@@ -483,7 +416,6 @@ export const SettingsModalNoDeps = Html.component({
 				drafts: model.drafts,
 				sliding: model.sliding,
 				systemMemory: AsyncResult.isSuccess(h.queries.memory) ? h.queries.memory.value : undefined,
-				platform: AsyncResult.isSuccess(info) ? info.value.platform : undefined,
 			}
 			switch (selected) {
 				case 'appearance':
@@ -509,17 +441,15 @@ export const SettingsModalNoDeps = Html.component({
 				case 'launchHooks':
 					return LaunchHooksTab(h, system)
 				case 'resources':
-					return ResourcesTab(
-						h,
-						system,
-						AsyncResult.isSuccess(h.queries.directory) ? h.queries.directory.value : undefined,
-					)
+					return ResourcesTab(h, system)
 				case 'troubleshooting':
 					return TroubleshootingTab(h, system, {
 						exporting: isExporting(h.reads.exports, null),
 					})
 				case 'cores':
-					return CoresSettings(h, { key: 'cores', props: {} })
+					return forAccount(ServerStackIcon, intl.formatMessage(messages.coresSignIn), () =>
+						CoresSettings(h, { key: 'cores', props: {} }),
+					)
 				case 'sandbox':
 					return SandboxSettingsForm(h, {
 						key: 'sandbox',
@@ -629,17 +559,12 @@ export const SettingsModal = SettingsModalNoDeps.pipe(
 			WatchAccounts.layer,
 			WatchAppUpdate.layer,
 			GetAppInfo.layer,
-			WatchAppDirectory.layer,
 			ChecklistDismissed.layer,
 			SetChecklistDismissed.layer,
 			SystemMemory.layer,
-			CopyText.layer,
 			SaveClientSettings.layer,
 			SaveSharedSettings.layer,
 			OpenAppFolder.layer,
-			ChangeDirectory.layer,
-			CancelMove.layer,
-			RestartApp.layer,
 		),
 	),
 )

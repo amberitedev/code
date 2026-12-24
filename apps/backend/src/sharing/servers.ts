@@ -225,13 +225,14 @@ export const playerHandlers = {
 		name,
 		port,
 		outside,
+		replaces,
 		...link
 	}) {
 		const user = yield* sharer
 		yield* requireCoreOwner(user.id, coreId, serverId)
 		const share = { instanceId, name, port, outside }
 		const followed = yield* followShare(user.id, coreId, serverId, share)
-		return yield* createLink(link, followed.instance_id, followed)
+		return yield* createLink(link, followed.instance_id, followed, replaces)
 	}),
 	DeletePlayerLink: Effect.fn('sharing.servers.DeletePlayerLink')(function* ({
 		coreId,

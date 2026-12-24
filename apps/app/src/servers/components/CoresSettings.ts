@@ -1,21 +1,21 @@
 import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
+import { Desktop } from '@amberite/client-runtime/desktop'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
 import { CoreHealth, CoreReachable, CoreStorage, dangerous } from '@amberite/client-runtime/servers'
 import { PROTOCOL_VERSION, type StorageStatus } from '@amberite/contracts/core'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
 import { Slider } from '@amberite/ui/components/base/Slider'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
-import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
@@ -33,6 +33,9 @@ import { AddCore } from './AddCore.ts'
 
 const REACH_LABELS = { online: 'Online', offline: 'Offline', notOnAccount: 'Not on your account' }
 
+/** The picker's last option, which adds a Core. No Core has it as its id. */
+const ADD = 'add'
+
 const GiB = 1024 ** 3
 /** The daily transfer slider's top, unless the saved cap is higher. */
 const TRANSFER_TOP_GIB = 250
@@ -47,7 +50,8 @@ const StorageChange = Schema.Struct({
 const Message = UiSchema.TaggedEnum({
 	...CoreRemoval,
 	Picked: { coreId: Schema.String },
-	ToggledPicker: { open: Schema.Boolean },
+	ClickedReload: {},
+	Reloaded: {},
 	ToggledAdd: { open: Schema.Boolean },
 	ClickedRemove: { core: Core },
 	ConfirmedRemove: {},
@@ -62,6 +66,20 @@ const Message = UiSchema.TaggedEnum({
 	ClickedUpdate: { core: Core },
 	Updating: { core: Core, version: Schema.String },
 })
+
+/** Asks the backend for the account now. Its Cores then list themselves. */
+class ReloadCores extends Command.Service<ReloadCores>()('servers/ReloadCores', {
+	args: {},
+	success: Message,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.RefreshAccount().pipe(Effect.ignore, Effect.as(Message.Reloaded())),
+		),
+	)
+}
 
 /** Changes what a Core lends the pool, on top of its settings as they are now. */
 export class SaveCoreStorage extends Command.Service<SaveCoreStorage>()('servers/SaveCoreStorage', {
@@ -143,7 +161,6 @@ export const CoresSettings = Html.component({
 	props: Schema.Struct({}),
 	model: Schema.Struct({
 		selected: Schema.NullOr(Schema.String),
-		picking: Schema.Boolean,
 		adding: Schema.Boolean,
 		removing: Schema.NullOr(Core),
 		/** The sliders while they move, in GiB. Null: the saved caps. */
@@ -190,7 +207,6 @@ export const CoresSettings = Html.component({
 	.make({
 		init: () => ({
 			selected: null,
-			picking: false,
 			adding: false,
 			removing: null,
 			cap: null,
@@ -198,10 +214,10 @@ export const CoresSettings = Html.component({
 			updated: null,
 		}),
 		update: {
-			Picked: ($, { coreId }) =>
-				$.evolve({ selected: coreId, picking: false, cap: null, transfer: null }),
-			ToggledPicker: ($, { open }) => $.evolve({ picking: open }),
-			ToggledAdd: ($, { open }) => $.evolve({ adding: open, picking: false }),
+			Picked: ($, { coreId }) => $.evolve({ selected: coreId, cap: null, transfer: null }),
+			ClickedReload: ($) => $.run(ReloadCores.make({})),
+			Reloaded: ($) => $.model,
+			ToggledAdd: ($, { open }) => $.evolve({ adding: open }),
 			ClickedRemove: ($, { core }) => $.evolve({ removing: core }),
 			ConfirmedRemove: ($) =>
 				$.model.removing === null ? $.model : $.run(RemoveCore.make({ core: $.model.removing })),
@@ -257,13 +273,14 @@ export const CoresSettings = Html.component({
 				onEmit: { Added: () => undefined, Hide: () => Message.ToggledAdd({ open: false }) },
 			})
 			if (AsyncResult.isFailure(cores))
-				return h.p
-					.attr('role', 'alert')
-					.class('m-0 text-red')
-					.children('Could not load your Cores.')
-			if (!AsyncResult.isSuccess(cores)) return h.div
-			if (cores.value === null)
-				return h.p.class('m-0 text-secondary').children('Sign in to add a Core.')
+				return h.div.class('flex items-center justify-between gap-4').children(
+					h.span.attr('role', 'alert').class('text-red').children('Could not load your Cores'),
+					Button(h, { disabled: h.isRunning(ReloadCores) })
+						.on('click', Message.ClickedReload())
+						.children(UpdatedIcon(h), 'Try again'),
+				)
+			// Settings asks a signed out user to sign in.
+			if (!AsyncResult.isSuccess(cores) || cores.value === null) return h.div
 			const core = pickedCore(cores, model)
 			if (core === undefined)
 				return h.div.class('flex items-center justify-between gap-4').children(
@@ -302,31 +319,16 @@ export const CoresSettings = Html.component({
 
 			return h.div.class('flex flex-col gap-6').children(
 				h.div.class('flex items-center gap-3').children(
-					ActionMenu(h, {
+					Combobox(h, {
 						key: 'picker',
-						label: 'Cores',
-						open: model.picking,
-						onOpenChange: (open) => Message.ToggledPicker({ open }),
 						options: [
-							...cores.value.map((each) => ({
-								id: each.id,
-								label: each.name,
-								onPick: Message.Picked({ coreId: each.id }),
-							})),
-							{
-								id: 'add',
-								label: 'Add Core',
-								icon: PlusIcon,
-								onPick: Message.ToggledAdd({ open: true }),
-							},
+							...cores.value.map((each) => ({ value: each.id, label: each.name })),
+							{ value: ADD, label: 'Add Core', icon: PlusIcon },
 						],
-						view: (t) =>
-							t.button(
-								Button(h, {}).children(
-									h.span.class('max-w-64 truncate').children(core.name),
-									DropdownIcon(h),
-								),
-							),
+						value: core.id,
+						class: 'w-max',
+						onSelect: (id) =>
+							id === ADD ? Message.ToggledAdd({ open: true }) : Message.Picked({ coreId: id }),
 					}),
 					reach !== undefined &&
 						h.span
@@ -450,6 +452,7 @@ export const CoresSettings = Html.component({
 		Component.provide(
 			Layer.mergeAll(
 				RemoveCore.layer,
+				ReloadCores.layer,
 				SaveCoreStorage.layer,
 				UpdateCore.layer,
 				AccountCores.layer,

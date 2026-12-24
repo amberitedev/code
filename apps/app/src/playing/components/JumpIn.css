@@ -1,0 +1,33 @@
+.jump-in-item {
+	height: 5.125rem;
+}
+
+.jump-in-item-enter-active,
+.jump-in-item-leave-active {
+	overflow: hidden;
+	transition:
+		opacity 0.25s ease,
+		transform 0.25s ease,
+		height 0.25s ease;
+}
+
+.jump-in-item-enter-from,
+.jump-in-item-leave-to {
+	height: 0;
+	opacity: 0;
+	transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.jump-in-item-enter-active,
+	.jump-in-item-leave-active {
+		transition: none;
+	}
+
+	.jump-in-item-enter-from,
+	.jump-in-item-leave-to {
+		height: 5.125rem;
+		opacity: 1;
+		transform: none;
+	}
+}

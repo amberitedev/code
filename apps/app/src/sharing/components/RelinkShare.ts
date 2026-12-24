@@ -7,7 +7,7 @@ import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
@@ -22,6 +22,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { inviteUrl } from '../invite-url.ts'
+import { shareFailed, ShareFailed, shareFailedNotification } from '../share-errors.ts'
 
 const messages = defineMessages({
 	title: {
@@ -112,13 +113,13 @@ const canRelink = ({ link, sharedInstance, quarantined, installStage }: Instance
 class FindShare extends Command.Service<FindShare>()('sharing/FindShare', {
 	args: { instanceId: Schema.String, input: Schema.String },
 	success: SharedInstanceRelinkPreview,
-	error: Schema.String,
+	error: ShareFailed,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Engine,
 			(engine) => (args) =>
-				engine.GetSharedInstanceRelinkPreview(args).pipe(Effect.mapError((error) => error.message)),
+				engine.GetSharedInstanceRelinkPreview(args).pipe(Effect.mapError(shareFailed)),
 		),
 	)
 }
@@ -126,13 +127,12 @@ class FindShare extends Command.Service<FindShare>()('sharing/FindShare', {
 /** Attaches the instance to a share its user owns, keeping its files. */
 class Relink extends Command.Service<Relink>()('sharing/Relink', {
 	args: { instanceId: Schema.String, sharedInstanceId: Schema.String },
-	error: Schema.String,
+	error: ShareFailed,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Engine,
-			(engine) => (args) =>
-				engine.RelinkSharedInstance(args).pipe(Effect.mapError((error) => error.message)),
+			(engine) => (args) => engine.RelinkSharedInstance(args).pipe(Effect.mapError(shareFailed)),
 		),
 	)
 }
@@ -147,7 +147,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedRelink: {},
 	Relinked: {},
 	/** `opening` null always tells the user. */
-	Failed: { opening: Schema.NullOr(Schema.Number), reason: Schema.String },
+	Failed: { opening: Schema.NullOr(Schema.Number), error: ShareFailed },
 })
 
 /**
@@ -183,7 +183,7 @@ export const RelinkShare = Html.component({
 							FindShare.make({ instanceId: $.props.instance.id, input }).pipe(
 								Command.match({
 									onSuccess: (preview) => Message.Found({ opening, preview }),
-									onFailure: (reason) => Message.Failed({ opening, reason }),
+									onFailure: (error) => Message.Failed({ opening, error }),
 								}),
 							),
 						)
@@ -202,25 +202,16 @@ export const RelinkShare = Html.component({
 							}).pipe(
 								Command.match({
 									onSuccess: () => Message.Relinked(),
-									onFailure: (reason) => Message.Failed({ opening: null, reason }),
+									onFailure: (error) => Message.Failed({ opening: null, error }),
 								}),
 							),
 						)
 			},
 			Relinked: ($) => $.evolve({ open: false }),
-			Failed: ($, { opening, reason }) =>
+			Failed: ($, { opening, error }) =>
 				opening !== null && opening !== $.model.opening
 					? $.model
-					: $.send(
-							Notifications,
-							NotificationChange.Added({
-								notification: {
-									title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
-									text: reason,
-									type: 'error',
-								},
-							}),
-						),
+					: $.send(Notifications, shareFailedNotification($.reads.intl, error)),
 		},
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
@@ -243,6 +234,7 @@ export const RelinkShare = Html.component({
 					id: 'relink-shared-instance-input',
 					value: model.input,
 					autocomplete: 'off',
+					spellcheck: false,
 					placeholder: inviteUrl('...'),
 					disabled: finding,
 					wrapperClass: 'w-full',

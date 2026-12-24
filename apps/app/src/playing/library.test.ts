@@ -274,6 +274,17 @@ describe('moveCards', () => {
 			{ instanceId: 'C', groupIds: [] },
 		])
 	})
+
+	it('copies a card into a group and leaves it in its own, but never out of its groups', () => {
+		const picks = [
+			{ groupId: 'building', id: 'A' },
+			{ groupId: 'building', id: 'B' },
+		]
+		expect(moveCards(memberships, picks, 'farming', true)).toEqual([
+			{ instanceId: 'A', groupIds: ['building', 'farming'] },
+		])
+		expect(moveCards(memberships, picks, UNGROUPED, true)).toEqual([])
+	})
 })
 
 describe('installsAfter', () => {

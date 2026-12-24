@@ -11,6 +11,20 @@ export const newInstanceLoaders = [
 	'quilt',
 ] as const satisfies ReadonlyArray<ModLoader>
 
+/** The loaders a server can have, as the old server settings list them. */
+export const serverLoaders = [
+	'vanilla',
+	'fabric',
+	'neoforge',
+	'forge',
+	'quilt',
+	'paper',
+] as const satisfies ReadonlyArray<ModLoader>
+
+/** How a loader's version reads in a list: Paper numbers its builds. */
+export const loaderVersionLabel = (loader: ModLoader, id: string) =>
+	loader === 'paper' ? `Build ${id}` : id
+
 /**
  * The game versions to offer, newest first: Modrinth's, releases only unless `snapshots`, and with
  * a loader only those its manifest has a version for. `undefined` while the manifest loads.

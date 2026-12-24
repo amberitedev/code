@@ -22,7 +22,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { nameOf } from '../account/names.ts'
+import { nameOf } from '@amberite/ui/utils/names'
 import { ActOnFriend } from '../sharing/components/FriendsList.ts'
 
 const messages = defineMessages({

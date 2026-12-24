@@ -1,190 +1,573 @@
-import type { Action, ActionEntry, ActivityPage } from '@amberite/contracts/core'
-import { ServerActivity } from '@amberite/client-runtime/servers'
+import './Activity.css'
+
+import type { Action, ActionEntry, ActivityUser } from '@amberite/contracts/core'
+import { ServerActivity, ServerBackups } from '@amberite/client-runtime/servers'
+import { AutoLink } from '@amberite/ui/components/base/AutoLink'
+import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { EmptyState } from '@amberite/ui/components/base/EmptyState'
-import { FilterPills } from '@amberite/ui/components/base/FilterPills'
+import {
+	DropdownFilterBar,
+	type DropdownFilterCategory,
+} from '@amberite/ui/components/base/DropdownFilterBar'
+import { Table } from '@amberite/ui/components/base/Table'
+import { TimeFrame, TimeFramePicker } from '@amberite/ui/components/base/TimeFramePicker'
+import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
+import { useRelativeTime } from '@amberite/ui/composables/how-ago'
+import { defineMessages } from '@amberite/ui/composables/i18n'
+import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import DatabaseBackupIcon from '@modrinth/assets/icons/database-backup.svg?view'
+import PowerIcon from '@modrinth/assets/icons/power.svg?view'
+import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component, UiSchema } from 'effect/ui'
+import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { actionWords } from '../servers.ts'
+import { AppRoute } from '../../routes.ts'
+import { inOrder, timeFrameBounds } from '../activity.ts'
+import { activityEvent } from './ActivityEvent.ts'
 
-/** Who did it: a person by name, or what acted for nobody in particular. */
-const actor = (entry: ActionEntry, users: ActivityPage['users']): string => {
-	switch (entry.actor._tag) {
-		case 'User':
-			return users[entry.actor.userId]?.username ?? 'Someone'
-		case 'Cli':
-			return "The Core's command line"
-		case 'Schedule':
-			return 'The schedule'
-		case 'CrashRestart':
-			return 'Crash restart'
-		case 'Core':
-			return 'The Core'
+const messages = defineMessages({
+	title: { id: 'servers.access-page.activity-log-title', defaultMessage: 'Activity log' },
+	addFilter: { id: 'servers.access-page.activity-log-filter.add', defaultMessage: 'Add filter' },
+	clearFilters: {
+		id: 'servers.access-page.activity-log-filter.clear',
+		defaultMessage: 'Clear filters',
+	},
+	emptyFilterOptions: {
+		id: 'servers.access-page.activity-log-filter.empty-options',
+		defaultMessage: 'No options available.',
+	},
+	emptyFilterSearch: {
+		id: 'servers.access-page.activity-log-filter.empty-search',
+		defaultMessage: 'No options found.',
+	},
+	searchActions: {
+		id: 'servers.access-page.activity-log-filter.action-types-search',
+		defaultMessage: 'Search actions...',
+	},
+	loadFailed: {
+		id: 'servers.access-page.notification.activity-load-failed.title',
+		defaultMessage: 'Activity could not be loaded',
+	},
+	moreFailed: {
+		id: 'servers.access-page.activity-more-failed',
+		defaultMessage: "Couldn't load more. Try again.",
+	},
+	loadMore: { id: 'servers.access-page.activity-load-more', defaultMessage: 'Load more' },
+	user: { id: 'servers.audit-log.column.user', defaultMessage: 'User' },
+	actions: { id: 'servers.audit-log.column.event', defaultMessage: 'Actions' },
+	time: { id: 'servers.audit-log.column.time', defaultMessage: 'Time' },
+	noMatch: { id: 'servers.audit-log.empty', defaultMessage: 'No activity matches your filters.' },
+	noActivity: {
+		id: 'servers.audit-log.empty.no-activity',
+		defaultMessage: 'Perform an action on your server and you will see it here!',
+	},
+	avatarAlt: {
+		id: 'servers.audit-log.user-avatar-alt',
+		defaultMessage: "{username}'s avatar",
+	},
+	serverGroup: {
+		id: 'servers.access-page.activity-log-filter.action-group.server',
+		defaultMessage: 'Server',
+	},
+	powerGroup: {
+		id: 'servers.access-page.activity-log-filter.action-group.power-console',
+		defaultMessage: 'Power and console',
+	},
+	backupsGroup: {
+		id: 'servers.access-page.activity-log-filter.action-group.backups',
+		defaultMessage: 'Backups',
+	},
+	serverCreated: {
+		id: 'servers.access-page.activity-log-filter.action.server-created',
+		defaultMessage: 'Created server',
+	},
+	contentChanged: {
+		id: 'servers.access-page.activity-log-filter.action.content-changed',
+		defaultMessage: 'Changed content',
+	},
+	settingsChanged: {
+		id: 'servers.access-page.activity-log-filter.action.settings-changed',
+		defaultMessage: 'Changed settings',
+	},
+	serverStarted: {
+		id: 'servers.access-page.activity-log-filter.action.server-started',
+		defaultMessage: 'Started server',
+	},
+	serverStopped: {
+		id: 'servers.access-page.activity-log-filter.action.server-stopped',
+		defaultMessage: 'Stopped server',
+	},
+	serverRestarted: {
+		id: 'servers.access-page.activity-log-filter.action.server-restarted',
+		defaultMessage: 'Restarted server',
+	},
+	serverKilled: {
+		id: 'servers.access-page.activity-log-filter.action.server-killed',
+		defaultMessage: 'Killed server',
+	},
+	commandExecuted: {
+		id: 'servers.access-page.activity-log-filter.action.console-command-executed',
+		defaultMessage: 'Ran console command',
+	},
+	backupCreated: {
+		id: 'servers.access-page.activity-log-filter.action.backup-created',
+		defaultMessage: 'Created backup',
+	},
+	backupRenamed: {
+		id: 'servers.access-page.activity-log-filter.action.backup-renamed',
+		defaultMessage: 'Renamed backup',
+	},
+	backupRestored: {
+		id: 'servers.access-page.activity-log-filter.action.backup-restored',
+		defaultMessage: 'Restored backup',
+	},
+	backupDeleted: {
+		id: 'servers.access-page.activity-log-filter.action.backup-deleted',
+		defaultMessage: 'Deleted backup',
+	},
+	backupDownloaded: {
+		id: 'servers.access-page.activity-log-filter.action.backup-downloaded',
+		defaultMessage: 'Downloaded backup',
+	},
+	worldDownloaded: {
+		id: 'servers.access-page.activity-log-filter.action.world-downloaded',
+		defaultMessage: 'Downloaded world',
+	},
+})
+
+type Tag = Action['_tag']
+
+/** What the Actions filter offers, under its headings. */
+const actionGroups = [
+	{
+		key: 'server',
+		label: messages.serverGroup,
+		icon: ServerIcon,
+		actions: [
+			['ServerCreated', messages.serverCreated],
+			['ContentChanged', messages.contentChanged],
+			['SettingsChanged', messages.settingsChanged],
+		],
+	},
+	{
+		key: 'power-console',
+		label: messages.powerGroup,
+		icon: PowerIcon,
+		actions: [
+			['ServerStarted', messages.serverStarted],
+			['ServerStopped', messages.serverStopped],
+			['ServerRestarted', messages.serverRestarted],
+			['ServerKilled', messages.serverKilled],
+			['ConsoleCommandExecuted', messages.commandExecuted],
+		],
+	},
+	{
+		key: 'backups',
+		label: messages.backupsGroup,
+		icon: DatabaseBackupIcon,
+		actions: [
+			['BackupCreated', messages.backupCreated],
+			['BackupRenamed', messages.backupRenamed],
+			['BackupRestored', messages.backupRestored],
+			['BackupDeleted', messages.backupDeleted],
+			['BackupDownloaded', messages.backupDownloaded],
+			['WorldDownloaded', messages.worldDownloaded],
+		],
+	},
+] satisfies ReadonlyArray<{
+	readonly key: string
+	readonly label: unknown
+	readonly icon: unknown
+	readonly actions: ReadonlyArray<readonly [Tag, unknown]>
+}>
+
+const Person = Schema.Struct({ id: Schema.String, name: Schema.String })
+type Person = typeof Person.Type
+
+const Order = Schema.Literals(['asc', 'desc'])
+
+const Message = UiSchema.TaggedEnum({
+	PickedTimeFrame: { value: TimeFrame },
+	Filtered: { key: Schema.String, values: Schema.Array(Schema.String) },
+	ClearedFilters: {},
+	Sorted: { order: Order },
+	NearedEnd: {},
+	Loaded: { people: Schema.Array(Person) },
+	FailedLoad: { reason: Schema.String },
+})
+
+const Model = Schema.Struct({
+	timeFrame: TimeFrame,
+	/** When it starts and ends, fixed as it is picked: "the last hour" must not move between pages. */
+	from: Schema.NullOr(Schema.DateTimeUtc),
+	to: Schema.NullOr(Schema.DateTimeUtc),
+	actions: Schema.Array(Schema.String),
+	users: Schema.Array(Schema.String),
+	order: Order,
+	/** Everyone the log named so far. A narrowed page names only those picked. */
+	people: Schema.Array(Person),
+	/** A filter changed and what it matches is not here yet. */
+	filtering: Schema.Boolean,
+	/** The load failure was told once. */
+	warned: Schema.Boolean,
+})
+
+const bounds = (value: TimeFrame) =>
+	timeFrameBounds(
+		value,
+		DateTime.makeZonedUnsafe(DateTime.nowUnsafe(), { timeZone: DateTime.zoneMakeLocal() }),
+	)
+
+/** Ends once the end of the list is within 400px of the page's visible part. */
+export const NearEnd = Mount.make('ActivityNearEnd', {}, (element: HTMLElement) =>
+	Effect.callback<void>((resume) => {
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (!entries.some(({ isIntersecting }) => isIntersecting)) return
+				observer.disconnect()
+				resume(Effect.void)
+			},
+			{ root: element.closest('[data-overlayscrollbars-viewport]'), rootMargin: '400px 0px' },
+		)
+		observer.observe(element)
+		return Effect.sync(() => observer.disconnect())
+	}),
+)
+
+/** Who did it. Only people and the `copal` CLI are in the log. */
+const actorOf = (entry: ActionEntry, users: Readonly<Record<string, ActivityUser>>) => {
+	if (entry.actor._tag !== 'User') return { name: 'Core CLI', avatarUrl: null, href: undefined }
+	const user = users[entry.actor.userId]
+	return {
+		name: user?.username ?? entry.actor.userId,
+		avatarUrl: user?.avatarUrl ?? null,
+		href: user && AppRoute.User.href({ params: { user: user.username } }),
 	}
 }
 
-/** The kinds of action a filter pill stands for, by the label it shows. */
-const kinds = {
-	Power: [
-		'ServerStarted',
-		'ServerStopped',
-		'ServerRestarted',
-		'ServerKilled',
-		'ServerCrashed',
-		'ServerFrozen',
-	],
-	Console: ['ConsoleCommandExecuted'],
-	Backups: [
-		'BackupCreated',
-		'BackupRestored',
-		'BackupDeleted',
-		'BackupRenamed',
-		'BackupDownloaded',
-		'BackupFailed',
-	],
-	Players: ['PlayerJoined', 'PlayerLeft'],
-	Changes: [
-		'ServerCreated',
-		'SettingsChanged',
-		'ContentChanged',
-		'EulaAccepted',
-		'WorldDownloaded',
-	],
-} satisfies Record<string, ReadonlyArray<Action['_tag']>>
-
-type Kind = keyof typeof kinds
-
-const isKind = (id: string): id is Kind => Object.hasOwn(kinds, id)
-
-// The name stays with the pick: a page narrowed to someone may name nobody.
-const Person = Schema.Struct({ id: Schema.String, label: Schema.String })
-
-const Message = UiSchema.TaggedEnum({
-	PickedKinds: { kinds: Schema.Array(Schema.String) },
-	PickedPeople: { people: Schema.Array(Person) },
-	ClickedMore: {},
-})
-
-/** What people and the Core did on a server, newest first, narrowed by kind and person. */
+/** What people did on a server, as Modrinth's activity log: by time, narrowed by when, who and what. */
 export const Activity = Html.component({
 	name: 'Activity',
 	props: Schema.Struct({ coreId: Schema.String, serverId: Schema.String }),
-	model: Schema.Struct({
-		kinds: Schema.Array(Schema.String),
-		people: Schema.Array(Person),
-	}),
+	model: Model,
 	message: Message,
+	reads: { intl: I18n },
 	queries: {
 		activity: {
 			query: ServerActivity,
 			args: ({ props, model }) => ({
 				coreId: props.coreId,
 				serverId: props.serverId,
-				actions:
-					model.kinds.length === 0 ? null : model.kinds.filter(isKind).flatMap((id) => kinds[id]),
-				users: model.people.length === 0 ? null : model.people.map((person) => person.id),
+				actions: model.actions.length === 0 ? null : model.actions,
+				users: model.users.length === 0 ? null : model.users,
+				from: model.from,
+				to: model.to,
+				order: model.order,
 			}),
+			onChange: (result) =>
+				AsyncResult.isFailure(result)
+					? Message.FailedLoad({
+							reason: Option.match(AsyncResult.error(result), {
+								onNone: () => '',
+								onSome: (error) => error.message,
+							}),
+						})
+					: AsyncResult.isSuccess(result) && !result.waiting
+						? Message.Loaded({
+								people: result.value.pages.flatMap((page) =>
+									Object.entries(page.users).map(([id, user]) => ({ id, name: user.username })),
+								),
+							})
+						: undefined,
+		},
+		backups: {
+			query: ServerBackups,
+			args: ({ props }) => ({ coreId: props.coreId, serverId: props.serverId }),
 		},
 	},
 })
 	.make({
-		init: () => ({ kinds: [], people: [] }),
+		init: () => {
+			const timeFrame = TimeFrame.make({ _tag: 'Preset', preset: 'last_7_days' })
+			return {
+				timeFrame,
+				...bounds(timeFrame),
+				actions: [],
+				users: [],
+				order: 'desc' as const,
+				people: [],
+				filtering: false,
+				warned: false,
+			}
+		},
 		update: {
-			PickedKinds: ($, { kinds }) => $.set({ ...$.model, kinds }),
-			PickedPeople: ($, { people }) => $.set({ ...$.model, people }),
-			ClickedMore: ($) => $.loadMore('activity'),
+			PickedTimeFrame: ($, { value }) =>
+				$.evolve({ timeFrame: value, ...bounds(value), filtering: true }),
+			Filtered: ($, { key, values }) =>
+				$.evolve({ [key === 'users' ? 'users' : 'actions']: values, filtering: true }),
+			ClearedFilters: ($) => $.evolve({ actions: [], users: [], filtering: true }),
+			Sorted: ($, { order }) => $.evolve({ order, filtering: false }),
+			NearedEnd: ($) => $.loadMore('activity'),
+			Loaded: ($, { people }) => {
+				const known = new Map($.model.people.map((person) => [person.id, person]))
+				for (const person of people) known.set(person.id, person)
+				return $.evolve({
+					people: [...known.values()].toSorted((a, b) => a.name.localeCompare(b.name)),
+					filtering: false,
+					warned: false,
+				})
+			},
+			FailedLoad: ($, { reason }) => {
+				if ($.model.warned) return $.evolve({ filtering: false })
+				return $.evolve({ filtering: false, warned: true }).send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.loadFailed),
+							text: reason,
+							type: 'error',
+						},
+					}),
+				)
+			},
 		},
 		view: (h, model) => {
-			const loaded = AsyncResult.isSuccess(h.queries.activity) ? h.queries.activity.value : null
-			const users = Object.fromEntries(
+			const { serverId } = h.props
+			const intl = h.reads.intl
+			const t = intl.formatMessage
+			const ago = useRelativeTime(intl)
+			const date = useFormatDateTime(intl, { dateStyle: 'medium', timeStyle: 'short' })
+			const result = h.queries.activity
+			const failed = AsyncResult.isFailure(result)
+			const loaded = AsyncResult.isSuccess(result)
+				? result.value
+				: failed
+					? Option.getOrUndefined(result.previousSuccess)?.value
+					: undefined
+			const users: Record<string, ActivityUser> = Object.fromEntries(
 				(loaded?.pages ?? []).flatMap((page) => Object.entries(page.users)),
 			)
-			const people = [
-				...model.people,
-				...Object.entries(users)
-					.filter(([id]) => !model.people.some((person) => person.id === id))
-					.map(([id, user]) => ({ id, label: user.username })),
+			const backups = new Map(
+				AsyncResult.isSuccess(h.queries.backups)
+					? h.queries.backups.value.backups.map((backup) => [backup.id, backup.name] as const)
+					: [],
+			)
+			const entries = inOrder(loaded?.items ?? [], model.order)
+			const more = loaded?.more._tag
+			const loadingFilter = model.filtering && result.waiting
+			const narrowed =
+				model.actions.length > 0 ||
+				model.users.length > 0 ||
+				model.timeFrame._tag !== 'Preset' ||
+				model.timeFrame.preset !== 'all_time'
+
+			const categories: ReadonlyArray<DropdownFilterCategory> = [
+				{
+					key: 'users',
+					label: t(messages.user),
+					options: model.people.map(({ id, name }) => ({ value: id, label: name })),
+				},
+				{
+					key: 'actions',
+					label: t(messages.actions),
+					searchable: true,
+					searchPlaceholder: t(messages.searchActions),
+					sections: actionGroups.map(({ key, label, icon }) => ({ key, label: t(label), icon })),
+					options: actionGroups.flatMap(({ key, actions }) =>
+						actions.map(([tag, label]) => ({ value: tag, label: t(label), section: key })),
+					),
+				},
 			]
-			const filtered = model.kinds.length > 0 || model.people.length > 0
-			return h.div.class('flex flex-col gap-4').children(
-				h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Activity log'),
-				FilterPills(h, {
-					value: model.kinds,
-					options: Object.keys(kinds).map((id) => ({ id, label: id })),
-					onInput: (kinds) => Message.PickedKinds({ kinds }),
-				}),
-				people.length > 1 || model.people.length > 0
-					? FilterPills(h, {
-							value: model.people.map((person) => person.id),
-							options: people,
-							onInput: (ids) =>
-								Message.PickedPeople({
-									people: people.filter((person) => ids.includes(person.id)),
-								}),
-							all: ' Everyone ',
-						})
-					: null,
-				AsyncResult.match(h.queries.activity, {
-					onInitial: () => null,
-					onFailure: () =>
-						EmptyState(h, {
-							type: 'no-connection',
-							heading: "Can't reach this server's activity",
-							description: 'Check that your Core is running, then try again.',
+
+			const user = (entry: ActionEntry, key: string, size: string) => {
+				const { name, avatarUrl, href } = actorOf(entry, users)
+				return AutoLink(h, { to: href })
+					.attr('title', name)
+					.class(
+						'inline-flex min-w-0 max-w-full items-center gap-2 text-primary',
+						href !== undefined && 'hover:underline',
+					)
+					.children(
+						Avatar(h, {
+							key,
+							props: {
+								src: avatarUrl,
+								alt: t(messages.avatarAlt, { username: name }),
+								tintBy: name,
+								size,
+								circle: true,
+								noShadow: true,
+							},
 						}),
-					onSuccess: ({ value }) =>
-						value.items.length === 0
-							? EmptyState(h, {
-									type: 'no-documents',
-									heading: filtered ? 'Nothing matches' : 'Nothing yet',
-									description: filtered
-										? 'Nothing on this server matches these filters.'
-										: 'What people do on this server shows here.',
-								})
-							: h.div.class('flex flex-col gap-4').children(
-									h.ul.class('m-0 flex list-none flex-col gap-1 p-0').children(
-										value.items.map((entry) =>
-											h.li
-												.key(String(entry.id))
-												.class('flex items-center gap-4 rounded-xl bg-bg-raised px-4 py-3')
-												.children(
-													h.span
-														.class('grow text-primary')
-														.children(
-															h.span
-																.class('font-semibold text-contrast')
-																.children(actor(entry, users)),
-															` ${actionWords(entry.action._tag)}`,
-														),
-													h.span.class('shrink-0 text-sm text-secondary').children(
-														DateTime.formatLocal(entry.at, {
-															dateStyle: 'medium',
-															timeStyle: 'short',
-														}),
-													),
-												),
-										),
+						h.span.class('min-w-0 truncate font-medium').children(name),
+					)
+			}
+			const event = (entry: ActionEntry) =>
+				activityEvent(h, { action: entry.action, serverId, backups, intl })
+			const time = (entry: ActionEntry) => {
+				const at = DateTime.toEpochMillis(entry.at)
+				return h.span.class('truncate whitespace-nowrap').attr('title', date(at)).children(ago(at))
+			}
+
+			const table = () =>
+				h.div.class('audit-log-table hidden @[800px]:block').children(
+					Table<typeof Message.Type, 'user' | 'event' | 'time', { id: number; entry: ActionEntry }>(
+						h,
+						{
+							columns: [
+								{ key: 'user', label: t(messages.user), width: '26%' },
+								{ key: 'event', label: t(messages.actions), width: '58%' },
+								{
+									key: 'time',
+									label: t(messages.time),
+									align: 'right',
+									enableSorting: true,
+									width: '16%',
+								},
+							],
+							data: entries.map((entry) => ({ id: entry.id, entry })),
+							sortColumn: 'time',
+							sortDirection: model.order,
+							onSort: (_, order) => Message.Sorted({ order }),
+							cells: {
+								user: ({ row }) => [user(row.entry, `row-${row.id}`, '22px')],
+								event: ({ row }) => [event(row.entry)],
+								time: ({ row }) => [time(row.entry)],
+							},
+						},
+					),
+				)
+
+			const cards = () =>
+				h.div.class('flex flex-col gap-3 @[800px]:hidden').children(
+					entries.map((entry) =>
+						h.div
+							.key(String(entry.id))
+							.class('card-surface flex min-w-0 flex-col items-start gap-3 bg-surface-2 p-4')
+							.children(
+								user(entry, `card-${entry.id}`, '24px'),
+								h.div
+									.class('flex min-w-0 max-w-full flex-col gap-1')
+									.children(
+										h.span
+											.class('text-sm font-semibold text-secondary')
+											.children(t(messages.actions)),
+										event(entry),
 									),
-									value.more._tag === 'End'
+								h.div
+									.class('flex min-w-0 flex-col gap-1')
+									.children(
+										h.span.class('text-sm font-semibold text-secondary').children(t(messages.time)),
+										time(entry),
+									),
+							),
+					),
+				)
+
+			const empty = () =>
+				h.div
+					.class('card-surface overflow-hidden bg-transparent')
+					.children(
+						h.div
+							.class(
+								'hidden h-14 grid-cols-[26%_58%_16%] items-center bg-surface-3 font-semibold text-secondary @[800px]:grid',
+							)
+							.children(
+								h.div.class('pl-4 pr-2').children(t(messages.user)),
+								h.div.class('px-2').children(t(messages.actions)),
+								h.div.class('pl-2 pr-4 text-right').children(t(messages.time)),
+							),
+						h.div
+							.class(
+								'min-h-[88px] border-0 border-solid border-surface-4 bg-surface-2 px-4 py-8 text-center text-secondary @[800px]:border-t',
+							)
+							.children(
+								failed
+									? t(messages.loadFailed)
+									: loaded === undefined
 										? null
-										: h.div.class('flex flex-col items-center gap-2').children(
-												value.more._tag === 'Failed'
-													? h.p
-															.class('m-0 text-sm text-red')
-															.attr('role', 'alert')
-															.children("Couldn't load more. Try again.")
-													: null,
-												Button(h, { loading: value.more._tag === 'Loading' })
-													.on('click', Message.ClickedMore())
-													.children('Load more'),
-											),
+										: t(narrowed ? messages.noMatch : messages.noActivity),
+							),
+					)
+
+			return h.div.class('flex flex-col gap-4').children(
+				h.h2.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.title)),
+				h.div.class('@container flex flex-col gap-4').children(
+					h.div
+						.class(
+							'flex min-w-0 flex-col items-start gap-3 @[640px]:flex-row @[640px]:items-center',
+						)
+						.children(
+							TimeFramePicker(h, {
+								key: 'timeframe',
+								props: { value: model.timeFrame, class: 'w-full @[640px]:w-[225px]' },
+								onEmit: { Changed: ({ value }) => Message.PickedTimeFrame({ value }) },
+							}),
+							h.div.class('hidden h-8 w-px shrink-0 bg-surface-4 @[640px]:ml-1 @[640px]:block'),
+							DropdownFilterBar(h, {
+								key: 'filters',
+								props: {
+									label: t(messages.addFilter),
+									categories,
+									value: { users: model.users, actions: model.actions },
+									addLabel: t(messages.addFilter),
+									clearLabel: t(messages.clearFilters),
+									emptyOptionsLabel: t(messages.emptyFilterOptions),
+									emptySearchLabel: t(messages.emptyFilterSearch),
+								},
+								onEmit: {
+									Changed: ({ key, values }) => Message.Filtered({ key, values }),
+									ClearedAll: () => Message.ClearedFilters(),
+									Toggled: () => undefined,
+									Hovered: () => undefined,
+								},
+							}),
+						),
+					h.div
+						.class('relative')
+						.attr('aria-busy', loadingFilter ? 'true' : 'false')
+						.children(
+							entries.length === 0 ? empty() : [table(), cards()],
+							h.div
+								.key('loading')
+								.attr('aria-hidden', 'true')
+								.class(
+									'pointer-events-none absolute inset-px z-20 rounded-[15px] bg-surface-3 transition-opacity duration-[250ms] ease-in-out @[800px]:top-[57px] @[800px]:rounded-t-none',
+									loadingFilter ? 'opacity-100' : 'opacity-0',
 								),
-				}),
+						),
+					more === 'Loading' &&
+						h.div
+							.key('loading-more')
+							.class('h-8 rounded-xl bg-surface-3')
+							.attr('aria-hidden', 'true'),
+					more === 'Failed' &&
+						h.div
+							.key('more-failed')
+							.class('flex flex-col items-center gap-2')
+							.children(
+								h.p
+									.class('m-0 text-sm text-red')
+									.attr('role', 'alert')
+									.children(t(messages.moreFailed)),
+								Button(h).on('click', Message.NearedEnd()).children(t(messages.loadMore)),
+							),
+					// Drawn anew after each page, so it asks again while the end is still in view.
+					more === 'Available' &&
+						!loadingFilter &&
+						h.div
+							.key(`end-${entries.length}`)
+							.class('h-px')
+							.onMount(NearEnd({}).pipe(Mount.map(() => Message.NearedEnd()))),
+				),
 			)
 		},
 	})
-	.pipe(Component.provide(ServerActivity.layer))
+	.pipe(Component.provide(Layer.mergeAll(ServerActivity.layer, ServerBackups.layer)))

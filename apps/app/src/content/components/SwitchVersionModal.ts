@@ -14,6 +14,7 @@ import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -28,6 +29,10 @@ import { VersionDetails } from './VersionDetails.ts'
 
 const messages = defineMessages({
 	header: { id: 'content.switch-version.header', defaultMessage: 'Switch version' },
+	packHeader: {
+		id: 'instances.updater-modal.header-modpack',
+		defaultMessage: 'Switch modpack version',
+	},
 	search: {
 		id: 'content.content-updater.search-version-placeholder',
 		defaultMessage: 'Search versions...',
@@ -55,11 +60,14 @@ const messages = defineMessages({
 	failed: { id: 'content.switch-version.failed', defaultMessage: 'Could not switch the version' },
 })
 
-/** The file whose version the modal switches. */
+/** The file whose version the modal switches, or the instance's modpack. */
 export const SwitchTarget = Schema.Struct({
-	path: Schema.String,
+	/** Null for the modpack, whose every version is offered and whose pick the parent installs. */
+	path: Schema.NullOr(Schema.String),
 	projectId: Schema.String,
 	versionId: Schema.String,
+	/** The version picked when it opens, the installed one unless given. */
+	initialVersionId: Schema.optional(Schema.String),
 	title: Schema.String,
 	iconUrl: Schema.NullOr(Schema.String),
 	gameVersion: Schema.String,
@@ -77,7 +85,11 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-export const SwitchVersionModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+export const SwitchVersionModalEvents = UiSchema.TaggedEnum({
+	Closed: {},
+	/** The modpack's version was picked. `older` than the installed one. */
+	PickedPack: { versionId: Schema.String, older: Schema.Boolean },
+})
 
 /** Replaces the file with another version of its project; the list's watch shows the new file. */
 export class SwitchVersion extends Command.Service<SwitchVersion>()('content/SwitchVersion', {
@@ -134,7 +146,7 @@ export const SwitchVersionModal = Html.component({
 					: [
 							{
 								id: target.projectId,
-								gameVersions: [target.gameVersion],
+								...(target.path === null ? {} : { gameVersions: [target.gameVersion] }),
 								...(target.loader === null ? {} : { loaders: [target.loader] }),
 							},
 						],
@@ -148,17 +160,29 @@ export const SwitchVersionModal = Html.component({
 			Picked: ($, { versionId }) => $.evolve({ picked: versionId }),
 			ClickedSwitch: ($) => {
 				const { target, where, instanceId } = $.props
-				return target === null || $.model.picked === null
-					? $.model
-					: $.run(
-							SwitchVersion.make({
-								where,
-								instanceId,
-								projectPath: target.path,
-								versionId: $.model.picked,
-								title: target.title,
-							}),
-						)
+				const picked = $.model.picked ?? target?.initialVersionId ?? null
+				if (target === null || picked === null) return $.model
+				if (target.path === null) {
+					const result = $.queries.versions[0]?.result
+					const versions = result !== undefined && AsyncResult.isSuccess(result) ? result.value : []
+					const at = (id: string) => versions.find((version) => version.id === id)?.datePublished
+					const [from, to] = [at(target.versionId), at(picked)]
+					return $.evolve({ search: '', picked: null }).emit(
+						SwitchVersionModalEvents.PickedPack({
+							versionId: picked,
+							older: from !== undefined && to !== undefined && DateTime.isLessThan(to, from),
+						}),
+					)
+				}
+				return $.run(
+					SwitchVersion.make({
+						where,
+						instanceId,
+						projectPath: target.path,
+						versionId: picked,
+						title: target.title,
+					}),
+				)
 			},
 			Switched: ($) =>
 				$.evolve({ search: '', picked: null }).emit(SwitchVersionModalEvents.Closed()),
@@ -185,7 +209,9 @@ export const SwitchVersionModal = Html.component({
 			const shown = versions.filter(
 				(version) => query === '' || version.versionNumber.toLowerCase().includes(query),
 			)
-			const selected = versions.find(({ id }) => id === (picked ?? target?.versionId))
+			const selected = versions.find(
+				({ id }) => id === (picked ?? target?.initialVersionId ?? target?.versionId),
+			)
 			const row = (version: Version) => {
 				const active = version.id === selected?.id
 				return h.button
@@ -240,7 +266,9 @@ export const SwitchVersionModal = Html.component({
 							}),
 						h.span
 							.class('text-lg font-extrabold text-contrast')
-							.children(intl.formatMessage(messages.header)),
+							.children(
+								intl.formatMessage(target?.path === null ? messages.packHeader : messages.header),
+							),
 					),
 					body: h.div.children(
 						h.div

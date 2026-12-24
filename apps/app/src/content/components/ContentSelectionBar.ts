@@ -150,7 +150,6 @@ export const ContentSelectionBar = (
 		label: t(commonMessages.selectionActionsLabel),
 		count: selected.length,
 		onClear: ContentMessage.ClearedSelection(),
-		long: true,
 		actions: [
 			groupable &&
 				FloatingActionBarButton(h, {

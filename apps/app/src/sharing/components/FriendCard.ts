@@ -21,7 +21,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { minecraftNameOf, nameOf } from '../../account/names.ts'
+import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
 import { AppRoute } from '../../routes.ts'
 import { friendMessages } from './friend-messages.ts'
 

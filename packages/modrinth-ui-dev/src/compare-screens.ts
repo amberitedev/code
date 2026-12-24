@@ -73,6 +73,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 			page
 				.locator('.app-viewport')
 				.getByText('Cozy survival')
+				.filter({ visible: true })
 				.last()
 				.click({ button: 'right', force: true }),
 	},
@@ -119,6 +120,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 			await page
 				.locator('.app-viewport')
 				.getByText('Weekend adventure')
+				.filter({ visible: true })
 				.last()
 				.click({ button: 'right', force: true })
 		},
@@ -267,6 +269,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
 	},
 
 	{ name: 'servers', path: '/hosting/manage', shows: 'Running server' },
+	{ name: 'server-overview', path: server, shows: 'CPU' },
 	{ name: 'server-content', path: `${server}/content`, shows: 'Lithium' },
 	{ name: 'server-files', path: `${server}/files`, shows: 'mods' },
 	{ name: 'server-backups', path: `${server}/backups`, shows: 'Before the update' },
@@ -274,6 +277,18 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		name: 'server-access',
 		path: `${server}/access`,
 		shows: { modrinth: 'ui-dev', amberite: 'alice' },
+	},
+	{ name: 'server-play', path: `${server}/play`, shows: 'Play' },
+	{
+		name: 'server-settings',
+		path: server,
+		shows: 'CPU',
+		act: (page) =>
+			page
+				.locator('.app-viewport')
+				.getByRole('button', { name: /server settings/i })
+				.filter({ visible: true })
+				.click(),
 	},
 	{
 		name: 'settings',

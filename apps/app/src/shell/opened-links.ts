@@ -3,11 +3,9 @@ import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { Session } from '@amberite/client-runtime/session'
 import { OpenRequest } from '@amberite/contracts/host'
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import type { MinecraftAccountRequired } from '@amberite/contracts/playing'
 import { UnknownFileWarningModal } from '@amberite/ui/components/modal/UnknownFileWarningModal'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -19,11 +17,11 @@ import { Html } from 'effect/ui/html'
 
 import { SignInModal } from '../account/components/SignInModal.ts'
 import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
+import { InstallToPlayModal } from '../content/components/InstallToPlayModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
 	AlreadyInstalled,
 	InstallModpack,
-	InstallServerProject,
 	ServerInstall,
 	serverInstallOf,
 } from '../content/install.ts'
@@ -37,7 +35,9 @@ import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredM
 import { offersSandbox } from '../playing/sandbox.ts'
 import { AppRoute } from '../routes.ts'
 import { AddCore } from '../servers/components/AddCore.ts'
+import { InstallLinkModal } from './InstallLinkModal.ts'
 import { takeOpenRequests } from './open-requests.ts'
+import { InstallServer, NewInstance } from './new-instance.ts'
 import { FindOpenedInstall, InstallModpackFile, OpenedInstall } from './opened-installs.ts'
 
 /** An opened `.mrpack` file Modrinth doesn't fully know, waiting for the user to confirm. */
@@ -71,7 +71,6 @@ const Message = UiSchema.TaggedEnum({
 	FoundServerProject: { install: ServerInstall },
 	ConfirmedServerProject: {},
 	ClosedServerProject: {},
-	InstalledServerProject: { projectId: Schema.String },
 	JoinedHostedServer: { serverId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
 	Played: {},
 	PlayNeedsMinecraftAccount: {},
@@ -343,20 +342,7 @@ export const OpenedLinksView = Html.component({
 		ConfirmedServerProject: ($) =>
 			$.model.serverOffer === null
 				? $.model
-				: $.evolve({ serverOffer: null }).run(
-						InstallServerProject.make($.model.serverOffer).pipe(
-							Command.map((outcome) =>
-								outcome._tag === 'Installed'
-									? Message.InstalledServerProject({ projectId: outcome.projectId })
-									: Message.FailedOpening({
-											title: 'Could not install the server',
-											detail: outcome.reason,
-										}),
-							),
-						),
-					),
-		// The link asked to play, so the finished install joins the server.
-		InstalledServerProject: ($, { projectId }) => $.run(joinServerProject(projectId)),
+				: $.send(NewInstance, InstallServer({ server: $.model.serverOffer })),
 		JoinedHostedServer: ($, { serverId, instanceId }) =>
 			$.run(
 				Router.push(
@@ -487,43 +473,30 @@ export const OpenedLinksView = Html.component({
 			}),
 			InstallToInstanceModal(h, {
 				key: 'install-project',
-				props: { picking: model.offer?._tag === 'Project' ? model.offer.picking : null },
+				props: {
+					picking: model.offer?._tag === 'Project' ? model.offer.picking : null,
+					showProject: true,
+				},
 				onEmit: { Closed: () => Message.ClosedInstall() },
 			}),
-			ConfirmModal(h, {
-				key: 'install-modpack',
-				props: {
-					open: model.offer?._tag === 'Modpack',
-					title: `Install ${model.offer?._tag === 'Modpack' ? model.offer.title : ''}?`,
-					description: 'This makes a new instance from the modpack.',
-					proceedIcon: DownloadIcon,
-					proceedLabel: 'Install',
-					danger: false,
-					markdown: false,
-				},
-				onEmit: {
-					Proceed: () => Message.ConfirmedModpack(),
-					Hide: () => Message.ClosedInstall(),
-					AfterHide: () => undefined,
-				},
-			}),
-			ConfirmModal(h, {
-				key: 'install-server',
-				props: {
-					open: model.serverOffer !== null,
-					title: `Install ${model.serverOffer?.name ?? ''} to play?`,
-					description: 'This makes a new instance for the server, then joins it.',
-					proceedIcon: DownloadIcon,
-					proceedLabel: 'Install',
-					danger: false,
-					markdown: false,
-				},
-				onEmit: {
-					Proceed: () => Message.ConfirmedServerProject(),
-					Hide: () => Message.ClosedServerProject(),
-					AfterHide: () => undefined,
-				},
-			}),
+			model.offer?._tag === 'Modpack' &&
+				InstallLinkModal(h, {
+					key: 'install-modpack',
+					props: { pack: model.offer },
+					onEmit: {
+						Install: () => Message.ConfirmedModpack(),
+						Closed: () => Message.ClosedInstall(),
+					},
+				}),
+			model.serverOffer !== null &&
+				InstallToPlayModal(h, {
+					key: 'install-server',
+					props: { install: model.serverOffer },
+					onEmit: {
+						Install: () => Message.ConfirmedServerProject(),
+						Closed: () => Message.ClosedServerProject(),
+					},
+				}),
 			ModpackAlreadyInstalledModal(h, {
 				key: 'duplicate',
 				props: { found: model.duplicating },
@@ -544,7 +517,6 @@ export const OpenedLinks = OpenedLinksView.pipe(
 			InstallModpackFile.layer,
 			InstallModpack.layer,
 			FindServerProject.layer,
-			InstallServerProject.layer,
 			PlayInstance.layer,
 			JoinServerProject.layer,
 			JoinHostedServer.layer,

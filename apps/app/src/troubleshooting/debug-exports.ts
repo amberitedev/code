@@ -49,6 +49,7 @@ const DebugExportsMessage = UiSchema.TaggedEnum({
 	Requested: { instance: Schema.NullOr(ExportedInstance) },
 	Canceled: { id: Schema.String },
 	Dismissed: { id: Schema.String },
+	ClearedSaved: {},
 	Revealed: { id: Schema.String },
 	Chose: {
 		instance: Schema.NullOr(ExportedInstance),
@@ -61,7 +62,7 @@ const DebugExportsMessage = UiSchema.TaggedEnum({
 	Done: {},
 })
 
-const receives = ['Requested', 'Canceled', 'Dismissed', 'Revealed'] as const
+const receives = ['Requested', 'Canceled', 'Dismissed', 'ClearedSaved', 'Revealed'] as const
 
 /**
  * The debug info exports, which outlive the dialog that starts them: anything in the App starts
@@ -77,6 +78,7 @@ export const {
 	Requested: RequestedDebugExport,
 	Canceled: CanceledDebugExport,
 	Dismissed: DismissedDebugExport,
+	ClearedSaved: ClearedSavedDebugExports,
 	Revealed: RevealedDebugExport,
 } = DebugExportsMessage
 
@@ -223,6 +225,8 @@ export const ProvideDebugExports = Html.component({
 			$.evolve({
 				exports: $.model.exports.filter((each) => each.id !== id || each.state._tag === 'Running'),
 			}),
+		ClearedSaved: ($) =>
+			$.evolve({ exports: $.model.exports.filter(({ state }) => state._tag !== 'Succeeded') }),
 		Revealed: ($, { id }) => {
 			const saved = $.model.exports.find((each) => each.id === id)
 			return saved?.state._tag !== 'Succeeded'

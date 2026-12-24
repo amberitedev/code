@@ -10,7 +10,7 @@ export type { PageHeaderProps } from './types.ts'
  * `titleSlot` and `summarySlot` override the `title` and `summary` strings when custom markup is
  * needed.
  */
-export const PageHeader = <M, R = never>(
+export const PageHeader = <M, R = never, ActionsR = never>(
 	h: Html.H<M>,
 	{
 		title,
@@ -35,7 +35,7 @@ export const PageHeader = <M, R = never>(
 		readonly badges?: View.Children<M, R> | undefined
 		readonly summarySlot?: View.Children<M, R> | undefined
 		readonly metadata?: View.Children<M, R> | undefined
-		readonly actions?: View.Children<M, R> | undefined
+		readonly actions?: View.Children<M, ActionsR> | undefined
 	},
 ) => {
 	const hasSummary = Boolean(summary) || summarySlot !== undefined

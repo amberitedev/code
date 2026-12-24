@@ -182,7 +182,7 @@ const messages = defineMessages({
 /** The old `.project-sidebar-section`: one block of the right column, divided from the next. */
 const section = <M>(h: Html.H<M>) =>
 	h.div.class(
-		'flex flex-col gap-3 border-0 border-b border-solid border-(--brand-gradient-border) p-4',
+		'flex flex-col gap-2 border-0 border-b border-solid border-(--brand-gradient-border) p-4',
 	)
 
 const heading = <M>(h: Html.H<M>, text: string) =>
@@ -546,7 +546,7 @@ export const ProjectSidebarCreators = <M>(
 									h.span.class('min-w-0 overflow-hidden truncate').children(member.user.username),
 									member.isOwner === true &&
 										Tooltip(h, {
-											key: 'owner',
+											key: `owner:${member.user.username}`,
 											text: intl.formatMessage(messages.owner),
 											trigger: h.button
 												.attrs({ type: 'button', 'aria-label': intl.formatMessage(messages.owner) })

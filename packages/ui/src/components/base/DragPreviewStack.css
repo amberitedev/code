@@ -1,0 +1,56 @@
+.drag-gather-items {
+	animation: drag-gather-gone 150ms ease-out var(--drag-gather-end) forwards;
+}
+
+.drag-gather-item {
+	animation: drag-gather var(--drag-gather-duration) cubic-bezier(0.2, 0.8, 0.2, 1) var(--delay)
+		both;
+}
+
+.drag-gather-top {
+	animation: drag-gather-settle 150ms ease-out var(--drag-gather-end) backwards;
+}
+
+.drag-gather-layer {
+	animation: drag-gather-shown 150ms ease-out calc(var(--drag-gather-duration) - 150ms) backwards;
+}
+
+.drag-gather-layer-back {
+	animation-duration: 200ms;
+	animation-delay: calc(var(--drag-gather-duration) - 50ms);
+}
+
+@keyframes drag-gather {
+	from {
+		transform: translate3d(var(--from-x), var(--from-y), 0);
+	}
+}
+
+@keyframes drag-gather-gone {
+	to {
+		opacity: 0;
+	}
+}
+
+@keyframes drag-gather-settle {
+	from {
+		transform: scale(0.975);
+	}
+}
+
+@keyframes drag-gather-shown {
+	from {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.drag-gather-items {
+		display: none;
+	}
+
+	.drag-gather-top,
+	.drag-gather-layer {
+		animation: none;
+	}
+}

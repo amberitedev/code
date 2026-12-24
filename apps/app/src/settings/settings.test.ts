@@ -1,20 +1,16 @@
 import type { SharedSettings } from '@amberite/contracts/settings'
-import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
 import { expect } from 'vitest'
 
 import { englishIntl } from '../i18n.ts'
 import { Theme } from '../shell/theme.ts'
 import { DebugExports } from '../troubleshooting/debug-exports.ts'
 import type { SettingsTab } from './message.ts'
-import { RestartApp } from '../shell/app-update.ts'
-import { CancelMove, SaveClientSettings, SettingsModalNoDeps } from './SettingsModal.ts'
+import { SaveClientSettings, SettingsModalNoDeps } from './SettingsModal.ts'
 import { clientSettings as client } from './fixtures.ts'
 import { parseArgs, parseEnvVars } from './system-tabs.ts'
 
@@ -25,7 +21,7 @@ const shared: SharedSettings = {
 	hooks: { preLaunch: null, wrapper: null, postExit: null },
 }
 
-const scene = (tab: SettingsTab, movingTo: string | null = null) =>
+const scene = (tab: SettingsTab) =>
 	Effect.map(HtmlScene.make(SettingsModalNoDeps, { open: true, tab }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
@@ -42,7 +38,6 @@ const scene = (tab: SettingsTab, movingTo: string | null = null) =>
 				dev: true,
 				updatesEnabled: false,
 			})
-			.loaded('directory', { current: 'C:/Amberite', movingTo })
 			.loaded('checklistDismissed', false)
 			.loaded('memory', 16 * 1024 * 1024),
 	)
@@ -69,30 +64,6 @@ it.effect('six clicks on the logo turn developer mode on', () =>
 			.expectExact(SaveClientSettings.make({ settings: { ...client, developerMode: true } }))
 			.resolve(SaveClientSettings, { _tag: 'Done' })
 	}),
-)
-
-/** The area around a number input that focuses it on a click. */
-const inputArea = (name: string) =>
-	Locator.make(`the area around ${name}`, (root) =>
-		Locator.all(root, Locator.className('self-stretch')).filter(
-			(area) => Locator.all(area, HtmlLocator.role('spinbutton', { name })).length > 0,
-		),
-	)
-
-it.effect('a pending move of the app directory can be canceled or made now', () =>
-	Effect.map(scene('resources', 'D:/Games'), (scene) =>
-		scene
-			.mounted(inputArea('Maximum concurrent downloads'), FocusInputOnClick)
-			.mounted(inputArea('Maximum concurrent writes'), FocusInputOnClick)
-			.expect(Locator.text('C:/Amberite'))
-			.toExist()
-			.click(HtmlLocator.role('button', { name: 'Cancel move' }))
-			.expectExact(CancelMove)
-			.resolve(CancelMove, { _tag: 'Done' })
-			.click(HtmlLocator.role('button', { name: 'Move and restart now' }))
-			.expectExact(RestartApp)
-			.resolve(RestartApp, Component.noop),
-	),
 )
 
 it.effect('a setting that fails to save says so', () =>
