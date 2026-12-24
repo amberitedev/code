@@ -1176,7 +1176,7 @@ async fn files_uploaded_while_a_failed_install_waits_survive_its_cancel() {
     assert_eq!(over.read("mods/new.jar"), None);
 }
 
-/// The backup had the only copy, and holds none of the folder the file was moved to.
+/// The backup has the only copy, and nothing restored the path the file was moved to.
 #[tokio::test]
 async fn a_file_the_install_changed_comes_back_where_it_was_moved_to() {
     let dir = tempfile::tempdir().unwrap();

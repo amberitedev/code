@@ -380,17 +380,30 @@ async fn keep_in_backup(
     let mut kept = std::collections::BTreeMap::new();
     let mut added = Vec::new();
     let mut left = Vec::new();
+    let restores = snapshot.restores();
+    let stored = snapshot.stored();
     for Placed { path, moved_from } in placed {
         for file in files_at(instance_path, path).await? {
-            let from = moved_from.as_ref().and_then(|from| {
+            let mut from = moved_from.as_ref().and_then(|from| {
                 Some(format!("{from}{}", file.strip_prefix(path.as_str())?))
             });
             // The install may have changed the one in the instance.
-            let held = match &from {
-                Some(from) => snapshot.held_at(&backup_path, from).await?,
-                None => None,
-            };
-            if !snapshot.restores(&file) {
+            let mut held = None;
+            if let Some(name) = &from {
+                let copied = backup_path.join(name);
+                match symlink_metadata(&copied).await? {
+                    // Another thing by that name, which stays in the backup.
+                    Some(old) if is_folder(&old) => from = None,
+                    Some(_) => held = Some(Held::Path(copied)),
+                    None => {
+                        held = stored
+                            .get(&name_on_disk(name))
+                            .cloned()
+                            .map(Held::Stored);
+                    }
+                }
+            }
+            if !restores(&file) {
                 if held.is_none() {
                     continue;
                 }
@@ -453,8 +466,8 @@ async fn keep_in_backup(
     let recorded = recorded_at(kept.keys().cloned().collect());
     let gone = recorded_at(left.clone());
     // Until its new hash is written, a restore takes one for missing instead of refusing it.
-    if !recorded.is_empty() || !gone.is_empty() {
-        for (id, _) in recorded.iter().chain(&gone) {
+    if !recorded.is_empty() {
+        for (id, _) in &recorded {
             snapshot.copied_files.remove(id);
             snapshot.missing_file_ids.insert(id.clone());
         }
@@ -481,7 +494,7 @@ async fn keep_in_backup(
         }
         tokio::fs::rename(incoming.join(file), &target).await?;
     }
-    if !recorded.is_empty() || !added.is_empty() {
+    if !recorded.is_empty() || !gone.is_empty() || !added.is_empty() {
         for (id, path) in recorded {
             let hashes = crate::state::content_store::hash_file(
                 &backup_path.join(&path),
@@ -490,7 +503,11 @@ async fn keep_in_backup(
             snapshot.missing_file_ids.remove(&id);
             snapshot.copied_files.insert(id, hashes.sha512);
         }
-        // Not before the backup has them: a restore removes what it does not have.
+        // Not before the backup has the moved files: a restore removes what it does not have.
+        for (id, _) in gone {
+            snapshot.copied_files.remove(&id);
+            snapshot.missing_file_ids.insert(id);
+        }
         if let Some(scoped) = &mut snapshot.scoped_paths {
             scoped.extend(added);
         }
@@ -543,55 +560,60 @@ async fn files_at(
 }
 
 impl SharedInstanceUpdateRollback {
-    /// Whether a restore would replace or remove the instance's `file`.
-    fn restores(&self, file: &str) -> bool {
-        let Some(scoped) = &self.scoped_paths else {
-            return true;
-        };
-        let folder = file.rsplit_once('/').map(|(folder, _)| folder);
-        scoped.iter().any(|scoped| is_at_or_in(file, scoped))
-            || is_content_path(file)
-                && folder.is_some_and(|folder| {
-                    self.addon_folders.iter().any(|addons| {
-                        name_on_disk(addons) == name_on_disk(folder)
-                    })
-                })
-    }
-
-    /// What a restore would put at `path`: none for a folder or a path the backup has nothing at.
-    async fn held_at(
-        &self,
-        backup_path: &Path,
-        path: &str,
-    ) -> crate::Result<Option<Held>> {
-        let copied = backup_path.join(path);
-        if symlink_metadata(&copied)
-            .await?
-            .is_some_and(|held| !is_folder(&held))
-        {
-            return Ok(Some(Held::Path(copied)));
-        }
-        let name = name_on_disk(path);
-        let file = self.files.iter().find(|file| {
-            let path = crate::state::content_store::content_file_path(file);
-            name_on_disk(&path) == name
+    /// Tells whether a restore would replace or remove a file of the instance.
+    fn restores(&self) -> impl Fn(&str) -> bool + use<> {
+        let scoped = self.scoped_paths.as_ref().map(|paths| {
+            paths
+                .iter()
+                .map(|path| name_on_disk(path))
+                .collect::<std::collections::HashSet<_>>()
         });
-        Ok(file
-            .filter(|file| !self.missing_file_ids.contains(&file.id))
-            .and_then(|file| {
-                self.bindings
-                    .iter()
-                    .find(|binding| binding.file_id == file.id)
+        let addon_folders = self
+            .addon_folders
+            .iter()
+            .map(|folder| (name_on_disk(folder), folder.clone()))
+            .collect::<std::collections::HashMap<_, _>>();
+        move |file| {
+            let Some(scoped) = &scoped else {
+                return true;
+            };
+            let name = name_on_disk(file);
+            let mut folders =
+                name.match_indices('/').map(|(end, _)| &name[..end]);
+            if scoped.contains(&name)
+                || folders.any(|folder| scoped.contains(folder))
+            {
+                return true;
+            }
+            // By the folder's own name, which decides what counts as an addon in it.
+            file.rsplit_once('/').is_some_and(|(folder, addon)| {
+                addon_folders
+                    .get(&name_on_disk(folder))
+                    .is_some_and(|folder| {
+                        is_content_path(&format!("{folder}/{addon}"))
+                    })
             })
-            .map(|binding| Held::Stored(binding.blob_sha512.clone())))
+        }
     }
-}
 
-/// Whether `path` is `folder` or inside it.
-fn is_at_or_in(path: &str, folder: &str) -> bool {
-    name_on_disk(path)
-        .strip_prefix(&name_on_disk(folder))
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    /// The files a restore takes from the content store or a copy, by path, with the SHA-512 the
+    /// store has them under.
+    fn stored(&self) -> std::collections::HashMap<String, String> {
+        let blobs = self
+            .bindings
+            .iter()
+            .map(|binding| (&binding.file_id, &binding.blob_sha512))
+            .collect::<std::collections::HashMap<_, _>>();
+        self.files
+            .iter()
+            .filter(|file| !self.missing_file_ids.contains(&file.id))
+            .filter_map(|file| {
+                let path = crate::state::content_store::content_file_path(file);
+                let blob = *blobs.get(&file.id)?;
+                Some((name_on_disk(&path), blob.clone()))
+            })
+            .collect()
+    }
 }
 
 /// `path` as this system's disks compare it, which on Windows and macOS is without case.
