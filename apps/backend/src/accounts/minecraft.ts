@@ -131,8 +131,8 @@ export const minecraftHandlers = {
 			]),
 		)
 		if (unlinked.length) {
-			yield* revalidateSessions(user.id)
 			yield* accountsChanged(user.id)
+			yield* revalidateSessions(user.id)
 			return
 		}
 		const isMain =

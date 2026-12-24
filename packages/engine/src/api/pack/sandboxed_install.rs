@@ -986,7 +986,8 @@ async fn on_disk_now(
 }
 
 /// Adds to the server's `server.properties` the lines of the pack's whose key it does not have.
-/// The files are bytes: an old one can be in Latin-1.
+/// The files are bytes: an old one can be in Latin-1. Java reads more spellings of a key than
+/// `key=value`, such as escapes, so only a plain key is taken: another could be one the server has.
 async fn fill_properties(
     folder: &Arc<Folder>,
     archive_path: &Path,
@@ -1008,11 +1009,22 @@ async fn fill_properties(
             sandbox::property_key(&String::from_utf8_lossy(line))
                 .map(str::to_owned)
         };
+        let is_plain = |key: &str| {
+            key.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"-_.".contains(&byte)
+            })
+        };
+        let ends_line = |byte: &u8| b"\r\n".contains(byte);
         let set: HashSet<String> =
-            ours.split(|byte| *byte == b'\n').filter_map(key).collect();
+            ours.split(ends_line).filter_map(key).collect();
         let missing: Vec<&[u8]> = theirs
-            .split(|byte| *byte == b'\n')
-            .filter(|line| key(line).is_some_and(|key| !set.contains(&key)))
+            .split(ends_line)
+            // One ending in a backslash would take in the next.
+            .filter(|line| !line.ends_with(b"\\"))
+            .filter(|line| {
+                key(line)
+                    .is_some_and(|key| is_plain(&key) && !set.contains(&key))
+            })
             .collect();
         if missing.is_empty() {
             return Ok(());
@@ -1288,7 +1300,9 @@ mod server_pack_tests {
                 &[
                     (
                         "overrides/server.properties",
-                        b"motd=pack\nlevel-type=flat",
+                        // The rest are other ways Java reads "motd=pack".
+                        b"motd=pack\r\nlevel-type=flat\r\n\
+                          mot\\u0064=pack\nmotd pack\nallow-flight=true\rmotd=pack",
                     ),
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
@@ -1298,7 +1312,7 @@ mod server_pack_tests {
 
         assert_eq!(
             server.read("server.properties").as_deref(),
-            Some("motd=mine\nlevel-type=flat\n"),
+            Some("motd=mine\nlevel-type=flat\nallow-flight=true\n"),
             "the pack adds only what the server has not set"
         );
         assert_eq!(server.read("world/level.dat").as_deref(), Some("mine"));

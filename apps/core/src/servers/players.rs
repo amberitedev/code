@@ -100,10 +100,15 @@ pub fn set_whitelist(dir: &Path, on: bool) -> io::Result<()> {
     )
 }
 
-/// Has a new server let in only whom it is told to. A pack ships files only where there are none,
-/// so its own lists let nobody in.
+/// Has a new server let in only whom it is told to. A pack only adds files and settings a server
+/// lacks, so its own lists let nobody in, and it does not turn off the check of who a player is:
+/// the lists know accounts by the ids that check gives.
 pub fn invite_only(dir: &Path) -> io::Result<()> {
     set_whitelist(dir, true)?;
+    properties::patch(
+        dir,
+        &BTreeMap::from([("online-mode".to_owned(), Some("true".to_owned()))]),
+    )?;
     write(dir, WHITELIST, &[])?;
     write(dir, OPS, &[])
 }

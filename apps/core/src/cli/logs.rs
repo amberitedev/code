@@ -344,10 +344,16 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
             format!("{name}'s whitelist was turned off{by}")
         }
         Action::PlayerAllowed { name: player } => {
-            format!("{} may join {name}{by}", super::safe(player))
+            format!(
+                "{} was added to {name}'s whitelist{by}",
+                super::safe(player)
+            )
         }
         Action::PlayerDisallowed { name: player } => {
-            format!("{} may no longer join {name}{by}", super::safe(player))
+            format!(
+                "{} was taken off {name}'s whitelist{by}",
+                super::safe(player)
+            )
         }
         Action::PlayerBanned { name: player } => {
             format!("{} was banned from {name}{by}", super::safe(player))

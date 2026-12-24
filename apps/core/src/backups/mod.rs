@@ -1242,10 +1242,11 @@ fn restore(
     }
     enough_space(size, space::free(root)?)?;
 
+    // Before the stage: once that exists, the server is held until the restore is undone.
+    let whitelist = players::whitelist_settings(root)?;
     std::fs::create_dir_all(stage)?;
     let aside = Folder::open(stage)?;
     let roots: Vec<String> = manifest.roots().cloned().collect();
-    let whitelist = players::whitelist_settings(root)?;
     let journal = |step| -> io::Result<()> {
         crate::servers::shim::write_json(
             &stage.join(JOURNAL),
