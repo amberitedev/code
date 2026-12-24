@@ -12,6 +12,14 @@ it('leaves out what was not set, so the server picks its own', () => {
 	})
 })
 
+it('writes only what was changed on a server that plays already', () => {
+	expect(worldProperties({ difficulty: 'hard' }, false)).toMatchObject({
+		difficulty: 'hard',
+		gamemode: null,
+		hardcore: null,
+	})
+})
+
 it('writes hardcore as survival with its own key', () => {
 	expect(
 		worldProperties({ ...initialWorld, gamemode: 'hardcore', difficulty: 'easy' }, true),

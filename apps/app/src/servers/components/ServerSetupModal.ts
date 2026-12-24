@@ -7,7 +7,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { SetUpServer, SetupPlan } from '../setUpServer.ts'
-import { World } from '../world.ts'
+import { WorldChanges } from '../world.ts'
 import { ServerSetup } from './setup/ServerSetup.ts'
 
 const messages = defineMessages({
@@ -15,7 +15,7 @@ const messages = defineMessages({
 })
 
 const Message = UiSchema.TaggedEnum({
-	Finished: { plan: SetupPlan, world: Schema.NullOr(World) },
+	Finished: { plan: SetupPlan, world: WorldChanges },
 	Done: {},
 	Failed: { reason: Schema.String },
 	RequestedClose: {},
@@ -44,6 +44,7 @@ export const ServerSetupModal = Html.component({
 	model: Schema.Struct({ first: Schema.Boolean }),
 	message: Message,
 	events: ServerSetupModalEvents,
+	restore: () => ({ first: false }),
 	reads: { intl: I18n },
 })
 	.make({

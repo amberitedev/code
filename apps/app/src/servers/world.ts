@@ -1,4 +1,5 @@
 import * as Schema from 'effect/Schema'
+import * as Struct from 'effect/Struct'
 
 import {
 	GAMEMODES,
@@ -30,6 +31,9 @@ export const World = Schema.Struct({
 })
 export type World = typeof World.Type
 
+export const WorldChanges = World.mapFields(Struct.map(Schema.optionalKey))
+export type WorldChanges = typeof WorldChanges.Type
+
 export const initialWorld: World = {
 	gamemode: 'survival',
 	difficulty: 'normal',
@@ -51,18 +55,18 @@ export const savedWorld = (saved: PropertyChanges): World => ({
  * The world as `SetProperties` takes it. Minecraft only reads the seed, type and generation while it
  * makes a world, so they are left alone unless the server is `fresh`.
  */
-export const worldProperties = (world: World, fresh: boolean) =>
+export const worldProperties = (world: WorldChanges, fresh: boolean) =>
 	knownProperties({
-		difficulty: world.difficulty,
-		...gamemodeProperties(world.gamemode),
+		...(world.difficulty !== undefined && { difficulty: world.difficulty }),
+		...(world.gamemode !== undefined && gamemodeProperties(world.gamemode)),
 		...(fresh && {
-			levelSeed: world.seed === '' ? null : world.seed,
-			levelType: world.worldType,
-			generateStructures: String(world.structures),
+			levelSeed: world.seed || null,
+			levelType: world.worldType ?? null,
+			generateStructures: world.structures === undefined ? null : String(world.structures),
 			generatorSettings:
 				world.generator === 'flat'
 					? ''
-					: world.generator === 'custom' && world.generatorCustom !== ''
+					: world.generator === 'custom' && world.generatorCustom
 						? // A property is one line of the file.
 							world.generatorCustom.replace(/\s*[\r\n]+\s*/g, ' ')
 						: null,

@@ -15,7 +15,7 @@ import { HttpClient, HttpClientResponse } from 'effect/http'
 
 import { ActionFailed } from '../playing/commands.ts'
 import { makeSetUp, SetupPlan } from './setUpServer.ts'
-import { initialWorld } from './world.ts'
+import { initialWorld, type WorldChanges } from './world.ts'
 
 /** A Core whose server has one mod on both sides, and the calls it got, in order. */
 const makeCore = (
@@ -74,7 +74,7 @@ const reset = (over: {
 	readonly linked: boolean
 	readonly gameVersion?: string
 	readonly plan?: SetupPlan
-	readonly world?: null
+	readonly world?: WorldChanges
 }) =>
 	Effect.flatMap(makeSetUp, (setUp) =>
 		setUp({
@@ -123,7 +123,7 @@ it.effect('a reset to another game version turns off what does not fit it', () =
 it.effect('a reset that keeps how the server plays leaves its properties alone', () =>
 	Effect.gen(function* () {
 		const { got, layer } = makeCore()
-		yield* reset({ loader: 'quilt', linked: false, world: null }).pipe(Effect.provide(layer))
+		yield* reset({ loader: 'quilt', linked: false, world: {} }).pipe(Effect.provide(layer))
 		expect(got).toEqual(['InstallLoader'])
 	}),
 )

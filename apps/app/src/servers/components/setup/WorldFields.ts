@@ -10,7 +10,13 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { GAMEMODES } from '../../properties.ts'
-import { DIFFICULTIES, GENERATORS, type World, WORLD_TYPES } from '../../world.ts'
+import {
+	DIFFICULTIES,
+	GENERATORS,
+	type World,
+	WORLD_TYPES,
+	type WorldChanges,
+} from '../../world.ts'
 
 const messages = defineMessages({
 	gamemode: { id: 'creation-flow.modal.final-config.gamemode.label', defaultMessage: 'Gamemode' },
@@ -126,11 +132,10 @@ export const WorldFields = <M>(
 		readonly world: World
 		/** It has no world yet, so how one is made is asked too. */
 		readonly fresh: boolean
-		readonly onChange: (world: World) => M
+		readonly onChange: (changes: WorldChanges) => M
 	},
 ) => {
 	const t = intl.formatMessage
-	const set = (patch: Partial<World>) => onChange({ ...world, ...patch })
 	const gamemodeLabel = {
 		survival: messages.survival,
 		creative: messages.creative,
@@ -169,7 +174,7 @@ export const WorldFields = <M>(
 					label: t(gamemodeLabel[mode]),
 				})),
 				value: world.gamemode,
-				onSelect: (gamemode) => set({ gamemode }),
+				onSelect: (gamemode) => onChange({ gamemode }),
 			}),
 		),
 		world.gamemode !== 'hardcore' &&
@@ -182,7 +187,7 @@ export const WorldFields = <M>(
 						label: t(difficultyLabel[value]),
 					})),
 					value: world.difficulty,
-					onSelect: (difficulty) => set({ difficulty }),
+					onSelect: (difficulty) => onChange({ difficulty }),
 				}),
 			),
 	]
@@ -201,7 +206,7 @@ export const WorldFields = <M>(
 					value: type,
 					label: t(worldTypeLabel[type]),
 				})),
-				onSelect: (worldType) => set({ worldType }),
+				onSelect: (worldType) => onChange({ worldType }),
 			}),
 		),
 		h.div.class('flex flex-col gap-2').children(
@@ -216,7 +221,7 @@ export const WorldFields = <M>(
 				key: 'seed',
 				value: world.seed,
 				placeholder: t(messages.seedPlaceholder),
-				onInput: (value) => set({ seed: String(value ?? '') }),
+				onInput: (value) => onChange({ seed: String(value ?? '') }),
 			}),
 			h.span.class('text-sm text-secondary').children(t(messages.seedDescription)),
 		),
@@ -245,7 +250,7 @@ export const WorldFields = <M>(
 							key: 'structures',
 							value: world.structures,
 							label: t(messages.structures),
-							onInput: (structures) => set({ structures }),
+							onInput: (structures) => onChange({ structures }),
 						}).class('shrink-0'),
 					),
 					field(
@@ -258,7 +263,7 @@ export const WorldFields = <M>(
 								value: mode,
 								label: t(generatorLabel[mode]),
 							})),
-							onSelect: (generator) => set({ generator }),
+							onSelect: (generator) => onChange({ generator }),
 						}),
 						world.generator === 'custom' &&
 							Textarea(h, {
@@ -266,7 +271,7 @@ export const WorldFields = <M>(
 								rows: 4,
 								placeholder: t(messages.generatorJson),
 								inputClass: 'font-mono',
-								onInput: (generatorCustom) => set({ generatorCustom }),
+								onInput: (generatorCustom) => onChange({ generatorCustom }),
 							}),
 						h.span.class('text-sm text-secondary').children(t(messages.generatorDescription)),
 					),

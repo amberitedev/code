@@ -21,7 +21,7 @@ import { PickedProject } from '../shell/new-instance.ts'
 import { uploadModpack } from './files.ts'
 import { makeChangeInstallation } from './installCommands.ts'
 import { onCore } from './onCore.ts'
-import { World, worldProperties } from './world.ts'
+import { WorldChanges, worldProperties } from './world.ts'
 
 /** What a server is set up with. */
 export const SetupPlan = Schema.TaggedUnion({
@@ -39,8 +39,8 @@ const Setup = {
 	coreId: Schema.String,
 	coreName: Schema.String,
 	plan: SetupPlan,
-	/** Null leaves the server's properties as they are. */
-	world: Schema.NullOr(World),
+	/** What is left out stays as the server has it. */
+	world: WorldChanges,
 }
 
 interface SetUp {
@@ -53,7 +53,7 @@ interface SetUp {
 	/** It follows an App instance now. */
 	readonly linked: boolean
 	readonly plan: SetupPlan
-	readonly world: World | null
+	readonly world: WorldChanges
 }
 
 /** Runs `use` with a temporary `.mrpack` of these bytes, for the Core to be sent. */
@@ -119,7 +119,7 @@ export const makeSetUp = Effect.gen(function* () {
 				reason: 'An install on this server failed. Retry or dismiss it first.',
 			})
 		const pack = plan._tag === 'Modpack' ? yield* downloadPack(plan) : null
-		if (world !== null)
+		if (Object.keys(world).length > 0)
 			yield* onCore(cores, coreId, (core) =>
 				core.SetProperties({
 					serverId,

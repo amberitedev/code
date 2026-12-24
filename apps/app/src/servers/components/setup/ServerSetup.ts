@@ -39,7 +39,7 @@ import { GameVersions, LoaderGameVersions, LoaderVersions } from '../../../playi
 import { PickedProject } from '../../../shell/new-instance.ts'
 import { savedProperties } from '../../properties.ts'
 import { SetupPlan } from '../../setUpServer.ts'
-import { initialWorld, savedWorld, World } from '../../world.ts'
+import { initialWorld, savedWorld, WorldChanges } from '../../world.ts'
 import { ServerProperties } from '../settings/calls.ts'
 import { UploadingPack } from './UploadingPack.ts'
 import { WorldFields } from './WorldFields.ts'
@@ -100,15 +100,15 @@ const Message = UiSchema.TaggedEnum({
 	ChangedChoice: { choice: LoaderChoice },
 	ClickedContinue: {},
 	ClickedBack: {},
-	ChangedWorld: { world: World },
+	ChangedWorld: { changes: WorldChanges },
 	ChangedBackingUp: { busy: Schema.Boolean },
 	ClickedFinish: { plan: SetupPlan },
 	RequestedClose: {},
 })
 
 const ServerSetupEvents = UiSchema.TaggedEnum({
-	/** `world` is null when a server that starts over keeps how it plays. */
-	Finished: { plan: SetupPlan, world: Schema.NullOr(World) },
+	/** `world` has only what the user changed when a server starts over. */
+	Finished: { plan: SetupPlan, world: WorldChanges },
 	/** The user backed out. The parent sets `open` false. */
 	Closed: {},
 })
@@ -133,8 +133,8 @@ const Model = Schema.Struct({
 	stage: Schema.Literals(['type', 'instance', 'custom', 'world']),
 	source: Source,
 	choice: LoaderChoice,
-	/** Null until the user changes something. */
-	world: Schema.NullOr(World),
+	/** What the user changed. */
+	world: WorldChanges,
 	search: Schema.String,
 	backingUp: Schema.Boolean,
 })
@@ -146,7 +146,7 @@ const fresh = ({ initial, instance }: typeof Props.Type): typeof Model.Type => (
 		...freshChoice(initial?.loader ?? 'fabric'),
 		gameVersion: initial?.gameVersion ?? null,
 	},
-	world: null,
+	world: {},
 	search: '',
 	backingUp: false,
 })
@@ -260,13 +260,13 @@ export const ServerSetup = Html.component({
 									: 'type',
 				})
 			},
-			ChangedWorld: ($, { world }) => $.evolve({ world }),
+			ChangedWorld: ($, { changes }) => $.evolve({ world: (world) => ({ ...world, ...changes }) }),
 			ChangedBackingUp: ($, { busy }) => $.evolve({ backingUp: busy }),
 			ClickedFinish: ($, { plan }) =>
 				$.emit(
 					ServerSetupEvents.Finished({
 						plan,
-						world: $.model.world ?? ($.props.reset === null ? initialWorld : null),
+						world: $.props.reset === null ? { ...initialWorld, ...$.model.world } : $.model.world,
 					}),
 				),
 			RequestedClose: ($) => $.emit(ServerSetupEvents.Closed()),
@@ -421,13 +421,14 @@ export const ServerSetup = Html.component({
 							? h.div.class('flex justify-center py-6').children(LoadingIndicator(h))
 							: WorldFields(h, {
 									intl,
-									world:
-										model.world ??
-										(AsyncResult.isSuccess(h.queries.properties)
+									world: {
+										...(AsyncResult.isSuccess(h.queries.properties)
 											? savedWorld(savedProperties(h.queries.properties.value))
 											: initialWorld),
+										...model.world,
+									},
 									fresh: reset === null,
-									onChange: (world) => Message.ChangedWorld({ world }),
+									onChange: (changes) => Message.ChangedWorld({ changes }),
 								}),
 						reset !== null &&
 							InlineBackup(h, {

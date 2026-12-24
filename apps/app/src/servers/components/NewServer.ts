@@ -7,7 +7,7 @@ import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { CreateServer, Creation, SetupPlan } from '../setUpServer.ts'
-import { World } from '../world.ts'
+import { WorldChanges } from '../world.ts'
 import { ChooseCore } from './setup/ChooseCore.ts'
 import { EulaModal } from './setup/EulaModal.ts'
 import { ServerSetup } from './setup/ServerSetup.ts'
@@ -32,7 +32,7 @@ const messages = defineMessages({
 	name: { id: 'servers.new-server.default-name', defaultMessage: 'New server' },
 })
 
-const Setup = Schema.Struct({ plan: SetupPlan, world: Schema.NullOr(World) })
+const Setup = Schema.Struct({ plan: SetupPlan, world: WorldChanges })
 
 const Message = UiSchema.TaggedEnum({
 	Opened: {},

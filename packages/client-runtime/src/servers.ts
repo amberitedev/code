@@ -25,12 +25,15 @@ export class ServerFeedLost extends Schema.TaggedError<ServerFeedLost>()('Server
 	message: Schema.String,
 }) {}
 
+/** What a Core says of an update whose failed install was dismissed (`Unfinished::Cancelled`). */
+const DISMISSED = 'The install was cancelled.'
+
 /**
- * A Core keeps the instance whose update failed listed after the server is set up as something
- * else. The server runs nothing of that instance, so it does not follow it.
+ * A Core keeps the instance whose update was dismissed listed after the server is set up as
+ * something else. The server runs nothing of that instance, so it does not follow it.
  */
 export const withoutFailedLink = (server: Server): Server =>
-	server.linkedInstance?.state === 'failed' &&
+	server.linkedInstance?.error === DISMISSED &&
 	server.linkedInstance.version === null &&
 	!server.needsSetup
 		? { ...server, linkedInstance: null }

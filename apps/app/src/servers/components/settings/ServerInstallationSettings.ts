@@ -141,17 +141,17 @@ export const ServerInstallationSettings = Html.component({
 					const { server } = $.props
 					const { linkedInstance: linked, loader, gameVersion, loaderVersion } = server
 					const pack = server.upstream !== null || server.uploadedModpack !== null
+					const installation =
+						loader === null || gameVersion === null ? null : { loader, gameVersion, loaderVersion }
 					return busy.run(
 						RepairServer.make({
 							...serverArgs($.props),
 							repair:
 								linked !== null
-									? Repair.cases.Instance.make({ linked })
-									: pack || loader === null || gameVersion === null
+									? Repair.cases.Instance.make({ linked, installation })
+									: pack || installation === null
 										? Repair.cases.Pack.make({})
-										: Repair.cases.Loader.make({
-												installation: { loader, gameVersion, loaderVersion },
-											}),
+										: Repair.cases.Loader.make({ installation }),
 						}).pipe(
 							Command.match({
 								onSuccess: () => Message.Repaired(),

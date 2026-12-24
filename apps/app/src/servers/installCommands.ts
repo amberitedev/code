@@ -111,15 +111,21 @@ export class ChangeInstallation extends Command.Service<ChangeInstallation>()(
 	)
 }
 
-/** Applies what the instance pushed last to its stopped server, and waits until that is done. */
+/**
+ * Installs the loader of a stopped server again and then what its instance pushed last, which also
+ * follows the instance again: a Core lets go of it when only the loader is installed.
+ */
 const applyAgain = Effect.fn('RepairServer.applyAgain')(function* (
 	cores: Cores['Service'],
 	coreId: string,
 	serverId: string,
 	{ id, name, sharedInstanceId }: LinkedInstance,
+	installation: Installation | null,
 ) {
 	if (sharedInstanceId === null)
 		return yield* new ActionFailed({ reason: `Push ${name} to this server again to repair it.` })
+	if (installation !== null)
+		yield* onCore(cores, coreId, (core) => core.InstallLoader({ serverId, ...installation }))
 	const applied = yield* onCore(cores, coreId, (core) =>
 		core
 			.FollowInstance({
@@ -154,8 +160,8 @@ const applyAgain = Effect.fn('RepairServer.applyAgain')(function* (
 export const Repair = Schema.TaggedUnion({
 	Pack: {},
 	Loader: { installation: Installation },
-	/** The instance's own pack, or its last push when it has none. */
-	Instance: { linked: LinkedInstance },
+	/** The instance's own pack, or `installation` and its last push when it has none. */
+	Instance: { linked: LinkedInstance, installation: Schema.NullOr(Installation) },
 })
 
 /** Installs again what the server runs. Answers once done. */
@@ -177,11 +183,10 @@ export class RepairServer extends Command.Service<RepairServer>()('servers/Repai
 						onCore(cores, coreId, (core) => core.InstallLoader({ serverId, ...installation })).pipe(
 							Effect.asVoid,
 						),
-					// Installing its loader would let go of the instance.
-					Instance: ({ linked }) =>
+					Instance: ({ linked, installation }) =>
 						repairPack.pipe(
 							Effect.catchTags({
-								FollowsNoPack: () => applyAgain(cores, coreId, serverId, linked),
+								FollowsNoPack: () => applyAgain(cores, coreId, serverId, linked, installation),
 							}),
 						),
 				}).pipe(explain, Effect.provideContext(context))
