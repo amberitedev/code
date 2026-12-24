@@ -10,6 +10,7 @@ use flate2::read::GzDecoder;
 use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, SqliteConnection};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -20,11 +21,23 @@ use zip::{CompressionMethod, ZipWriter};
 
 rsfx::import!({ ContentListFormat } from "@amberite/contracts/engine");
 
-/// Drops the host's tables from a snapshot of its database, such as the App's accounts.
-async fn engine_tables_only(snapshot: &Path) -> crate::Result<()> {
+/// The engine's tables a debug export leaves out: launch commands and variables, server addresses,
+/// and paths into the user's folders.
+const PRIVATE_TABLES: [&str; 4] = [
+    "attached_world_data",
+    "instance_launch_overrides",
+    "java_versions",
+    "processes",
+];
+
+/// Drops what a debug export must not carry from a snapshot of the host's database: the host's own
+/// tables, such as the App's accounts, and the engine's private ones.
+async fn drop_private_data(snapshot: &Path) -> crate::Result<()> {
     let mut connection = SqliteConnection::connect_with(
         &SqliteConnectOptions::new()
             .filename(snapshot)
+            // Tables drop in any order, whatever refers to them.
+            .foreign_keys(false)
             // No write-ahead log, which would keep what this drops beside the snapshot.
             .journal_mode(SqliteJournalMode::Delete)
             .pragma("secure_delete", "ON"),
@@ -36,14 +49,20 @@ async fn engine_tables_only(snapshot: &Path) -> crate::Result<()> {
     .fetch_all(&mut connection)
     .await?;
     for table in tables {
-        if !crate::state::db::TABLES.contains(&table.as_str()) {
+        let table = table.as_str();
+        if !crate::state::db::TABLES.contains(&table)
+            || PRIVATE_TABLES.contains(&table)
+        {
             let drop = format!("DROP TABLE \"{}\"", table.replace('"', "\"\""));
             sqlx::raw_sql(sqlx::AssertSqlSafe(drop))
                 .execute(&mut connection)
                 .await?;
         }
     }
-    sqlx::raw_sql("VACUUM").execute(&mut connection).await?;
+    // An icon can be a file in the user's own folders.
+    sqlx::raw_sql("UPDATE instances SET icon_path = NULL; VACUUM")
+        .execute(&mut connection)
+        .await?;
     connection.close().await?;
     Ok(())
 }
@@ -137,7 +156,7 @@ pub async fn export_debug_info(
     if cancel.is_cancelled() {
         return Ok(false);
     }
-    let include_database = match engine_tables_only(&database_snapshot).await {
+    let include_database = match drop_private_data(&database_snapshot).await {
         Ok(()) => true,
         Err(error) => {
             tracing::warn!(
@@ -533,6 +552,19 @@ async fn write_archive(
             return Ok(false);
         }
 
+        // Folders and files get named after servers and players.
+        let mut names = HashSet::new();
+        for file in &mut files {
+            let name = redactor.apply(std::mem::take(&mut file.name).into());
+            let name = String::from_utf8_lossy(&name).into_owned();
+            file.name = name.clone();
+            let mut copies = 1;
+            while !names.insert(file.name.clone()) {
+                copies += 1;
+                file.name = format!("{name}.{copies}");
+            }
+        }
+
         let total_bytes = files.iter().map(|file| file.length).sum();
         let mut progress = DebugInfoExportProgress {
             stage: DebugInfoExportStage::Exporting,
@@ -789,6 +821,8 @@ mod tests {
             mine.join("config/tables.json"),
             r#"{"token": {"a": "table-secret"}}"#,
         );
+        write(mine.join("config/map/203.0.113.7.txt"), "one\n");
+        write(mine.join("config/map/203.0.113.8.txt"), "two\n");
         write(mine.join("config/icon.png"), "image");
         write(
             mine.join("config/huge.json"),
@@ -815,6 +849,8 @@ mod tests {
             files.keys().collect::<Vec<_>>(),
             [
                 "config/bot.toml",
+                "config/map/{IPV4_ADDRESS}.txt",
+                "config/map/{IPV4_ADDRESS}.txt.2",
                 "content.json",
                 "content.txt",
                 "crash-reports/crash.txt",
@@ -834,6 +870,66 @@ mod tests {
                 "{name}: {contents}"
             );
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_app_export_holds_the_database_without_what_is_private() {
+        crate::install_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let state = engine(dir.path().join("app")).await;
+        add_instance(&state, "mine", "mine").await;
+        sqlx::raw_sql(
+            r#"
+            CREATE TABLE host_accounts (token TEXT);
+            INSERT INTO host_accounts VALUES ('private-account');
+            UPDATE instances SET icon_path = 'private-icon';
+            UPDATE instance_launch_overrides
+                SET overrides = jsonb('{"custom_env_vars": [["API", "private-variable"]]}');
+            INSERT INTO attached_world_data (instance_id, world_type, world_id)
+                VALUES ('mine', 'server', 'private-address');
+            INSERT INTO processes (pid, start_time, name, executable, instance_id, post_exit_command)
+                VALUES (1, 1, 'java', 'private-java', 'mine', 'private-command');
+            INSERT INTO java_versions (major_version, full_version, architecture, path)
+                VALUES (21, '21', 'x64', 'private-path');
+            "#,
+        )
+        .execute(state.pool.pool())
+        .await
+        .unwrap();
+
+        let path = dir.path().join("export.zip");
+        assert!(
+            export_debug_info(
+                &state,
+                path.clone(),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap()
+        );
+
+        let mut archive =
+            zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut database = Vec::new();
+        archive
+            .by_name("database/database.db")
+            .unwrap()
+            .read_to_end(&mut database)
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&database).contains("private-"));
+        let copy = dir.path().join("copy.db");
+        std::fs::write(&copy, database).unwrap();
+        let mut copy = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(copy),
+        )
+        .await
+        .unwrap();
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM instances")
+            .fetch_all(&mut copy)
+            .await
+            .unwrap();
+        assert_eq!(ids, ["mine"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

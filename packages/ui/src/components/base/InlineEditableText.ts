@@ -32,7 +32,7 @@ export const InlineEditableTextEvents = UiSchema.TaggedEnum({
 })
 
 // Any two validators are equal, so an inline arrow doesn't count as a props change.
-const Validate = Schema.declare(
+export const Validate = Schema.declare(
 	(u: unknown): u is (value: string) => boolean => typeof u === 'function',
 	{ toEquivalence: () => () => true },
 )

@@ -6,12 +6,13 @@ import { FAVORITES_GROUP_ID } from '@amberite/contracts/playing'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { DragPreviewStack } from '@amberite/ui/components/base/DragPreviewStack'
+import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
 import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
+import minecraftServerIcon from '@modrinth/assets/external/illustrations/minecraft_server_icon.png?url'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
@@ -21,7 +22,6 @@ import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
-import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
@@ -33,9 +33,10 @@ import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { nameOf } from '../../account/names.ts'
+import { nameOf } from '@amberite/ui/utils/names'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
+import { ServerIcon } from '../../servers/components/ServerIcon.ts'
 import { runs } from '../../servers/servers.ts'
 import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
 import { isPicked, type LibrarySelection, pickKey, UNGROUPED } from '../library.ts'
@@ -83,29 +84,19 @@ export interface LibraryCardsState {
 /** What a card's menu reads, without where the card can be dragged. */
 export type LibraryMenuState = Omit<LibraryCardsState, 'dragging' | 'draggable'>
 
-/** The first of several dragged cards on a stack, with how many instances there are. */
-export const dragPreview = (
+/** The picture of an instance's card while it is dragged. */
+export const draggedCard = (
 	h: Html.H<LibraryMessage>,
 	{ compact }: Pick<LibraryCardsState, 'compact'>,
-	instances: ReadonlyArray<Instance>,
-) => {
-	const [first] = instances
-	return (
-		first !== undefined &&
-		h.div.class(compact ? 'w-60' : 'w-40').children(
-			DragPreviewStack(h, {
-				count: new Set(instances.map(({ id }) => id)).size,
-				content: LibraryCard(h, {
-					key: 'preview',
-					name: first.name,
-					about: loaderLabel(first),
-					compact,
-					picture: instanceIcon(h, compact, 'icon:preview', first),
-				}).class('shadow-lg'),
-			}),
-		)
-	)
-}
+	instance: Instance,
+) =>
+	LibraryCard(h, {
+		key: `preview:${instance.id}`,
+		name: instance.name,
+		about: loaderLabel(instance),
+		compact,
+		picture: instanceIcon(h, compact, `icon:preview:${instance.id}`, instance),
+	}).class('opacity-90 shadow-lg')
 
 const instanceIcon = (
 	h: Html.H<LibraryMessage>,
@@ -176,14 +167,58 @@ const withMenu = <R>(
 		options: options.filter((option) => option !== false),
 		align: 'start',
 		// The card itself is no tab stop: its link or button is.
-		view: ({ context }) => context(card.attr('tabindex', '-1')),
+		view: ({ context }) => context(card.attrs({ tabindex: '-1', 'data-shift-enter-menu': '' })),
 	})
 
+interface Sharer {
+	/** Null is the user. */
+	readonly owner: {
+		readonly name: string
+		readonly avatarUrl: string | null
+		readonly server: boolean
+	} | null
+}
+
 /** The cloud on a shared instance's picture, which says who shares it. */
-const sharedBadge = (h: Html.H<LibraryMessage>, compact: boolean, label: string) =>
-	Tooltip(h, {
+const sharedBadge = (
+	h: Html.H<LibraryMessage>,
+	{ intl, compact }: LibraryCardsState,
+	{ owner }: Sharer,
+) => {
+	const label =
+		owner === null
+			? intl.formatMessage(messages.sharedByYou)
+			: intl.formatMessage(messages.sharedBy, { name: owner.name })
+	return Tooltip(h, {
 		key: 'shared',
 		text: label,
+		content:
+			owner === null
+				? undefined
+				: IntlFormatted(h, {
+						intl,
+						messageId: messages.sharedByOwner,
+						values: { name: owner.name },
+						tags: {
+							owner: (name) =>
+								h.span.children(
+									h.span.class('mx-1 inline-block align-middle').children(
+										Avatar(h, {
+											key: 'owner',
+											props: {
+												src: owner.avatarUrl ?? (owner.server ? minecraftServerIcon : null),
+												alt: '',
+												size: '18px',
+												circle: !owner.server,
+												noShadow: true,
+												tintBy: owner.name,
+											},
+										}),
+									),
+									...name,
+								),
+						},
+					}),
 		// A link with no href, as a tooltip hangs on nothing else.
 		trigger: h.a
 			.attrs({ role: 'img', tabindex: '-1', 'aria-label': label })
@@ -193,18 +228,19 @@ const sharedBadge = (h: Html.H<LibraryMessage>, compact: boolean, label: string)
 			)
 			.children(CloudIcon(h).class(compact ? 'size-2.5' : 'size-4', '[stroke-width:2.5]')),
 	})
+}
 
 /** Who shares something, or undefined when this computer cannot tell. */
 const sharedBy = (
-	{ intl, people }: LibraryCardsState,
+	{ people }: LibraryCardsState,
 	owned: boolean,
 	ownerId: string | null,
-	managerName: string | null = null,
-) => {
-	if (owned) return intl.formatMessage(messages.sharedByYou)
-	const owner = people.find(({ userId }) => userId === ownerId)
-	const name = managerName ?? (owner && nameOf(owner))
-	return name === undefined ? undefined : intl.formatMessage(messages.sharedBy, { name })
+	server: { readonly name: string; readonly avatarUrl: string | null } | null = null,
+): Sharer | undefined => {
+	if (owned) return { owner: null }
+	if (server !== null) return { owner: { ...server, server: true } }
+	const person = people.find(({ userId }) => userId === ownerId)
+	return person && { owner: { name: nameOf(person), avatarUrl: person.avatarUrl, server: false } }
 }
 
 // The spinner stands still: a turning one on every waiting card would repaint the whole time.
@@ -435,7 +471,14 @@ const instanceCard = (
 	const by =
 		shared === null
 			? undefined
-			: sharedBy(state, shared.role === 'owner', shared.managerId, shared.serverManagerName)
+			: sharedBy(
+					state,
+					shared.role === 'owner',
+					shared.managerId,
+					shared.serverManagerName === null
+						? null
+						: { name: shared.serverManagerName, avatarUrl: shared.serverManagerIconUrl },
+				)
 	return withMenu(
 		h,
 		state,
@@ -456,7 +499,7 @@ const instanceCard = (
 					.class('contents')
 					.children(
 						instanceIcon(h, compact, `icon:${key}`, instance),
-						by !== undefined && sharedBadge(h, compact, by),
+						by !== undefined && sharedBadge(h, state, by),
 						(installing || starting) &&
 							!playing &&
 							waiting(h, compact, t(starting ? messages.loading : messages.installing)),
@@ -475,7 +518,7 @@ const instanceCard = (
 const serverCard = (
 	h: Html.H<LibraryMessage>,
 	{ intl, compact, selection, dragging }: LibraryCardsState,
-	{ server, coreName, online }: ServerOnCore,
+	{ server, coreId, coreName, online }: ServerOnCore,
 ) =>
 	LibraryCard(h, {
 		key: server.serverId,
@@ -489,9 +532,12 @@ const serverCard = (
 			label: intl.formatMessage(messages.openWithName, { name: server.name }),
 			href: AppRoute.ServerManageOverview.href({ params: { id: server.serverId } }),
 		},
-		picture: h.div
-			.class('flex size-full items-center justify-center bg-button-bg', !online && 'opacity-50')
-			.children(ServerIcon(h).class(compact ? 'size-6' : 'size-1/2', 'text-secondary')),
+		picture: h.div.class('flex size-full', !online && 'opacity-50').children(
+			ServerIcon(h, {
+				key: `icon:${server.serverId}`,
+				props: { coreId, coreName, serverId: server.serverId, icon: server.icon, size: 'fill' },
+			}),
+		),
 	})
 
 /** A share this computer does not have: the card installs it, and its menu gives it up. */
@@ -519,7 +565,7 @@ const shareCard = (
 				id: 'give-up',
 				label: t(giveUpLabel([share]), { count: 1 }),
 				icon: share.owned ? UnlinkIcon : LogOutIcon,
-				danger: true,
+				warning: true,
 				divided: true,
 				onPick: LibraryMessage.ClickedGiveUp({ shares: [share] }),
 			},
@@ -550,7 +596,7 @@ const shareCard = (
 								},
 							}),
 					),
-				by !== undefined && sharedBadge(h, compact, by),
+				by !== undefined && sharedBadge(h, state, by),
 				pending && waiting(h, compact, t(messages.pendingInstall)),
 			),
 			actionClass: 'bottom-2 right-2',

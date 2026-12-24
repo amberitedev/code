@@ -1,150 +1,278 @@
-import { WatchFriends } from '@amberite/client-runtime/queries/friends'
+import { SearchUsers, WatchFriends } from '@amberite/client-runtime/queries/friends'
 import { ShareMembers } from '@amberite/client-runtime/queries/sharing'
-import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
-import { NewModal } from '@amberite/ui/components/modal/NewModal'
-import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
+import { SearchUser } from '@amberite/contracts/backend'
+import { SharedInstanceInviteLink } from '@amberite/contracts/engine'
+import {
+	type InviteFriend,
+	InvitePlayersModal,
+} from '@amberite/ui/components/sharing/invite-players-modal/InvitePlayersModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import LinkIcon from '@modrinth/assets/icons/link.svg?view'
-import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import * as DateTime from 'effect/DateTime'
 import * as Layer from 'effect/Layer'
-import * as Schema from 'effect/Schema'
 import { AsyncResult } from 'effect/reactivity'
-import { Component, UiSchema } from 'effect/ui'
+import * as Schema from 'effect/Schema'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { minecraftNameOf, nameOf } from '../../account/names.ts'
-import { InviteLinks } from './InviteLinks.ts'
+import { nameOf } from '@amberite/ui/utils/names'
+import { AppRoute } from '../../routes.ts'
+import { CreateInviteLink, SHARE_MEMBER_LIMIT } from '../invite-links.ts'
+import { inviteUrl } from '../invite-url.ts'
+import { ShareFailed, shareFailedNotification } from '../share-errors.ts'
+import { SendFriendRequests } from './AddFriendsRow.ts'
+import { friendsNotChanged } from './friend-messages.ts'
 import { ShareAction } from './ShareAction.ts'
 
 const messages = defineMessages({
 	header: { id: 'app.instance.share.invite-modal.heading', defaultMessage: 'Share {name}' },
-	friends: { id: 'sharing.invite-modal.friends', defaultMessage: 'Friends' },
-	noFriends: {
-		id: 'sharing.invite-modal.no-friends',
-		defaultMessage: 'Add friends from the sidebar to invite them here, or send an invite link.',
+	userLimitReached: {
+		id: 'app.instance.share.invite-modal.user-limit-reached',
+		defaultMessage: 'This instance has reached the {limit}-user limit.',
 	},
-	invite: { id: 'sharing.invite-modal.invite', defaultMessage: 'Invite' },
-	invited: { id: 'sharing.invite-modal.invited', defaultMessage: 'Invited' },
-	joined: { id: 'sharing.invite-modal.joined', defaultMessage: 'Joined' },
-	createLink: { id: 'sharing.invite-modal.create-link', defaultMessage: 'Create invite link' },
+	inviteFailedTitle: {
+		id: 'instance.shared-instance.invite-failed.title',
+		defaultMessage: 'Invite not sent',
+	},
+	inviteFailedText: {
+		id: 'instance.shared-instance.invite-failed.text',
+		defaultMessage: '{username} could not be invited. They may not accept invites from you.',
+	},
 })
 
 const Message = UiSchema.TaggedEnum({
-	ClickedInvite: { userId: Schema.String },
-	ClickedCreateLink: {},
+	/** `online` comes first: the order friends are first shown in, which then stays. */
+	SawFriends: { userIds: Schema.Array(Schema.String) },
+	Searched: { query: Schema.String },
+	Invited: { user: SearchUser, befriend: Schema.Boolean },
+	Cancelled: { userId: Schema.String, othersPending: Schema.Boolean },
 	Acted: {},
-	FailedAction: { reason: Schema.String },
+	Failed: { error: ShareFailed },
+	FailedInvite: { username: Schema.String, error: ShareFailed },
+	SentRequest: { failures: Schema.Array(Schema.String) },
+	ToggledLinkEditor: { open: Schema.Boolean },
+	SavedLink: { maxAgeSeconds: Schema.Number, maxUses: Schema.Number },
+	MadeLink: { link: SharedInstanceInviteLink },
+	FailedLink: { error: ShareFailed },
 	Hid: {},
 })
 
-const InviteFriendsModalEvents = UiSchema.TaggedEnum({ Closed: {} })
+const InviteFriendsModalEvents = UiSchema.TaggedEnum({
+	ChangedLink: { link: SharedInstanceInviteLink },
+	Closed: {},
+})
 
 /**
- * Invites friends to the instance's share, or makes a link anyone can join with. The first invite
- * shares an instance that has no share yet. The parent drops it on `Closed`.
+ * Invites friends, or anyone by name, to an instance the user shares, and shows the link made for
+ * it. The parent draws it while it is wanted and drops it on `Closed`.
  */
-const InviteFriendsModalNoDeps = Html.component({
+export const InviteFriendsModalNoDeps = Html.component({
 	name: 'InviteFriendsModal',
-	props: Schema.Struct({ instanceId: Schema.String, name: Schema.String }),
-	model: Schema.Struct({ closing: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
+	props: Schema.Struct({
+		instanceId: Schema.String,
+		name: Schema.String,
+		link: SharedInstanceInviteLink,
+	}),
+	model: Schema.Struct({
+		order: Schema.Array(Schema.String),
+		query: Schema.String,
+		editingLink: Schema.Boolean,
+	}),
 	message: Message,
 	events: InviteFriendsModalEvents,
 	reads: { intl: I18n },
 	queries: {
-		friends: { query: WatchFriends, args: () => ({}) },
+		friends: {
+			query: WatchFriends,
+			args: () => ({}),
+			onChange: (result) =>
+				AsyncResult.isSuccess(result)
+					? Message.SawFriends({
+							userIds: result.value.friends
+								.filter((friend) => friend.accepted)
+								.toSorted((a, b) => Number(b.presence !== null) - Number(a.presence !== null))
+								.map((friend) => friend.userId),
+						})
+					: undefined,
+		},
 		members: { query: ShareMembers, args: ({ props }) => ({ instanceId: props.instanceId }) },
+		people: {
+			query: SearchUsers,
+			debounce: '250 millis',
+			args: ({ model }) => (model.query === '' ? undefined : { query: model.query }),
+		},
 	},
 }).make({
-	init: () => ({ closing: false, error: null }),
+	init: () => ({ order: [], query: '', editingLink: false }),
 	update: {
-		ClickedInvite: ($, { userId }) =>
-			$.evolve({ error: null }).run(
+		SawFriends: ($, { userIds }) =>
+			$.evolve({
+				order: [...$.model.order, ...userIds.filter((id) => !$.model.order.includes(id))],
+			}),
+		Searched: ($, { query }) => $.evolve({ query }),
+		Invited: ($, { user, befriend }) => {
+			const invited = $.evolve({ query: '' }).run(
 				ShareAction.make({
 					instanceId: $.props.instanceId,
-					change: { _tag: 'Invite', userIds: [userId] },
-				}),
-			),
-		ClickedCreateLink: ($) =>
-			$.evolve({ error: null }).run(
-				ShareAction.make({ instanceId: $.props.instanceId, change: { _tag: 'CreateLink' } }),
+					change: { _tag: 'Invite', userId: user.id },
+				}).pipe(
+					Command.match({
+						onSuccess: () => Message.Acted(),
+						onFailure: (error) => Message.FailedInvite({ username: nameOf(user), error }),
+					}),
+				),
+			)
+			return befriend
+				? invited.run(
+						SendFriendRequests.make({ users: [user] }).pipe(
+							Command.map((failures) => Message.SentRequest({ failures })),
+						),
+					)
+				: invited
+		},
+		Cancelled: ($, { userId, othersPending }) =>
+			$.run(
+				ShareAction.make({
+					instanceId: $.props.instanceId,
+					change: { _tag: 'Remove', userId, othersPending },
+				}).pipe(
+					Command.match({
+						onSuccess: () => Message.Acted(),
+						onFailure: (error) => Message.Failed({ error }),
+					}),
+				),
 			),
 		Acted: ($) => $.model,
-		FailedAction: ($, { reason }) => $.evolve({ error: reason }),
-		Hid: ($) => $.evolve({ closing: true }).emit(InviteFriendsModalEvents.Closed()),
+		Failed: ($, { error }) =>
+			$.send(Notifications, shareFailedNotification($.reads.intl, error, true)),
+		FailedInvite: ($, { username, error }) =>
+			$.send(
+				Notifications,
+				error.kind === 'other'
+					? NotificationChange.Added({
+							notification: {
+								title: $.reads.intl.formatMessage(messages.inviteFailedTitle),
+								text: $.reads.intl.formatMessage(messages.inviteFailedText, { username }),
+								type: 'error',
+							},
+						})
+					: shareFailedNotification($.reads.intl, error, true),
+			),
+		SentRequest: ($, { failures }) =>
+			failures.length === 0
+				? $.model
+				: $.send(Notifications, friendsNotChanged($.reads.intl, failures.join('\n'))),
+		ToggledLinkEditor: ($, { open }) => $.evolve({ editingLink: open }),
+		SavedLink: ($, { maxAgeSeconds, maxUses }) =>
+			$.run(
+				CreateInviteLink.make({
+					instanceId: $.props.instanceId,
+					maxAgeSeconds,
+					maxUses,
+					replaces: $.props.link.inviteId,
+				}).pipe(
+					Command.match({
+						onSuccess: (link) => Message.MadeLink({ link }),
+						onFailure: (error) => Message.FailedLink({ error }),
+					}),
+				),
+			),
+		MadeLink: ($, { link }) =>
+			$.evolve({ editingLink: false }).emit(InviteFriendsModalEvents.ChangedLink({ link })),
+		// The new link is made before the old one goes, so a failure keeps the old one.
+		FailedLink: ($, { error }) =>
+			$.evolve({ editingLink: false }).send(
+				Notifications,
+				shareFailedNotification($.reads.intl, error, true),
+			),
+		Hid: ($) => $.emit(InviteFriendsModalEvents.Closed()),
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const busy = h.isRunning(ShareAction)
-		const friends = AsyncResult.isSuccess(h.queries.friends)
-			? h.queries.friends.value.friends.filter((friend) => friend.accepted)
+		const { link, name } = h.props
+		const { people } = h.queries
+		const { userId, friends } = AsyncResult.isSuccess(h.queries.friends)
+			? h.queries.friends.value
+			: { userId: null, friends: [] }
+		const members = AsyncResult.isSuccess(h.queries.members)
+			? h.queries.members.value.filter((member) => member.id !== userId)
 			: []
-		const members = AsyncResult.isSuccess(h.queries.members) ? h.queries.members.value : []
-		const body = h.div.class('flex flex-col gap-4').children(
-			h.span.class('font-semibold text-contrast').children(t(messages.friends)),
-			friends.length === 0
-				? h.p.class('m-0 text-secondary').children(t(messages.noFriends))
-				: ScrollFade(h, {
-						key: 'friends',
-						maxHeight: '25rem',
-						content: h.ul.class('m-0 flex list-none flex-col gap-1 p-0').children(
-							friends.map((friend) => {
-								const member = members.find((each) => each.id === friend.userId)
-								const minecraftName = minecraftNameOf(friend)
-								return h.li
-									.key(friend.userId)
-									.class('flex items-center gap-3 rounded-xl px-2 py-1.5')
-									.children(
-										UserAvatar(h, { key: friend.userId, src: friend.avatarUrl }),
-										h.div
-											.class('flex min-w-0 flex-1 items-baseline gap-2')
-											.children(
-												h.span
-													.class('min-w-0 truncate font-medium text-contrast')
-													.children(nameOf(friend)),
-												minecraftName !== null &&
-													h.span
-														.class('min-w-0 truncate text-sm text-secondary')
-														.children(minecraftName),
-											),
-										member === undefined
-											? Button(h, { size: 'sm', disabled: busy })
-													.on('click', Message.ClickedInvite({ userId: friend.userId }))
-													.children(UserPlusIcon(h), t(messages.invite))
-											: h.span
-													.class('text-sm text-secondary')
-													.children(
-														t(member.joinedAt !== null ? messages.joined : messages.invited),
-													),
-									)
-							}),
-						),
-					}),
-			model.error !== null && h.p.attr('role', 'alert').class('m-0 text-red').children(model.error),
-			h.div
-				.class('flex flex-col gap-3 border-t border-divider pt-4')
-				.children(
-					Button(h, { disabled: busy })
-						.class('self-start')
-						.on('click', Message.ClickedCreateLink())
-						.children(LinkIcon(h), t(messages.createLink)),
-					InviteLinks(h, { key: 'links', props: { instanceId: h.props.instanceId } }),
-				),
-		)
-		return NewModal(h, {
+		const left = Math.max(0, SHARE_MEMBER_LIMIT - members.length)
+		const candidates = model.order.flatMap((id): ReadonlyArray<InviteFriend> => {
+			const friend = friends.find((each) => each.accepted && each.userId === id)
+			if (friend === undefined) return []
+			const member = members.find((each) => each.id === id)
+			return [
+				{
+					id,
+					username: friend.username,
+					displayName: friend.displayName,
+					avatarUrl: friend.avatarUrl,
+					online: friend.presence !== null,
+					status:
+						member === undefined ? 'available' : member.joinedAt === null ? 'pending' : 'added',
+					href: AppRoute.User.href({ params: { user: friend.username } }),
+				},
+			]
+		})
+		const known = new Set([
+			userId,
+			...candidates.map((each) => each.id),
+			...members.map((each) => each.id),
+		])
+		const found =
+			AsyncResult.isSuccess(people) && !people.waiting
+				? people.value.filter((user) => !known.has(user.id))
+				: null
+		return InvitePlayersModal(h, {
+			key: 'invite',
 			props: {
-				open: !model.closing,
-				header: t(messages.header, { name: h.props.name }),
-				maxWidth: '34rem',
-				width: '34rem',
+				open: true,
+				header: t(messages.header, { name }),
+				friends: candidates,
+				found,
+				canInvite: left > 0 && !h.isRunning(ShareAction) && !h.isRunning(CreateInviteLink),
+				inviteDisabledMessage:
+					left > 0 ? undefined : t(messages.userLimitReached, { limit: SHARE_MEMBER_LIMIT }),
+				link: {
+					url: inviteUrl(link.inviteId),
+					expiresAt: DateTime.toEpochMillis(link.expiresAt),
+					maxUses: link.maxUses,
+				},
+				linkMaxUsesLimit: left,
+				editingLink: model.editingLink,
+				savingLink: h.isRunning(CreateInviteLink),
 			},
-			onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
-			slots: { body },
+			onEmit: {
+				Searched: ({ query }) => Message.Searched({ query }),
+				Invited: ({ user, searched }) =>
+					Message.Invited({
+						user,
+						befriend: searched && !friends.some((friend) => friend.userId === user.id),
+					}),
+				Cancelled: ({ userId }) =>
+					Message.Cancelled({
+						userId,
+						othersPending: members.some((each) => each.id !== userId && each.joinedAt === null),
+					}),
+				ToggledLinkEditor: ({ open }) => Message.ToggledLinkEditor({ open }),
+				SavedLink: ({ maxAgeSeconds, maxUses }) => Message.SavedLink({ maxAgeSeconds, maxUses }),
+				Hide: () => Message.Hid(),
+			},
 		})
 	},
 })
 
 export const InviteFriendsModal = InviteFriendsModalNoDeps.pipe(
-	Component.provide(Layer.mergeAll(WatchFriends.layer, ShareMembers.layer, ShareAction.layer)),
+	Component.provide(
+		Layer.mergeAll(
+			WatchFriends.layer,
+			ShareMembers.layer,
+			SearchUsers.layer,
+			ShareAction.layer,
+			SendFriendRequests.layer,
+			CreateInviteLink.layer,
+		),
+	),
 )

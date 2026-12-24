@@ -1,7 +1,7 @@
 import type { Friend, Friends } from '@amberite/contracts/desktop'
 import type { SearchUser } from '@amberite/contracts/backend'
 
-import { nameOf } from '../account/names.ts'
+import { nameOf } from '@amberite/ui/utils/names'
 
 const newestFirst = (a: Friend, b: Friend) => b.created.localeCompare(a.created)
 

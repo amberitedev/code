@@ -165,6 +165,7 @@ async function photograph(page: Page, screen: Screen, of: Side, ids: ReadonlyMap
 		// Modrinth's side starts with the checklist done.
 		const checklist = page.getByRole('button', { name: 'Dismiss' }).first()
 		if (await checklist.isVisible()) await checklist.click()
+		await page.mouse.move(0, 0)
 		await screen.act?.(page, of)
 	} catch (error) {
 		problem = String(error).split('\n')[0]

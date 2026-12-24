@@ -1,3 +1,5 @@
+import * as Schema from 'effect/Schema'
+
 export interface InstallationInfoRow {
 	label: string
 	value: string | null
@@ -34,26 +36,30 @@ export interface LoaderVersionEntry {
 	channelTag?: 'ALPHA' | 'BETA'
 }
 
-export interface ContentDiffItem {
-	type:
-		| 'added'
-		| 'removed'
-		| 'updated'
-		| 'modpack_linked'
-		| 'modpack_updated'
-		| 'modpack_unlinked'
-		| 'game_version_updated'
-		| 'loader_updated'
-		| 'config_files_updated'
-	projectName?: string
-	fileName?: string
-	currentVersionName?: string
-	newVersionName?: string
-	fileCount?: number
-	fileNames?: string[]
-	disabled?: boolean
-	external?: boolean
-}
+export const ContentDiffItem = Schema.Struct({
+	type: Schema.Literals([
+		'added',
+		'removed',
+		'updated',
+		'modpack_linked',
+		'modpack_updated',
+		'modpack_unlinked',
+		'game_version_updated',
+		'loader_updated',
+		'config_files_updated',
+	]),
+	projectName: Schema.optional(Schema.String),
+	fileName: Schema.optional(Schema.String),
+	currentVersionName: Schema.optional(Schema.String),
+	newVersionName: Schema.optional(Schema.String),
+	fileCount: Schema.optional(Schema.Number),
+	fileNames: Schema.optional(Schema.Array(Schema.String)),
+	/** A removal of something that was turned off already. */
+	disabled: Schema.optional(Schema.Boolean),
+	/** Not published on Modrinth. */
+	external: Schema.optional(Schema.Boolean),
+})
+export type ContentDiffItem = typeof ContentDiffItem.Type
 
 export interface ContentDiffPreview {
 	diffs: ContentDiffItem[]

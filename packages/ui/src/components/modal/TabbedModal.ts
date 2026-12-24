@@ -120,7 +120,7 @@ const FADES = {
 }
 
 const BADGE_CLASS =
-	'shrink-0 rounded-full bg-highlight-blue px-1.5 py-0.5 text-xs font-bold text-blue'
+	'shrink-0 rounded-full bg-brand-highlight px-1.5 py-0.5 text-xs font-bold text-brand'
 const RAIL_ITEM_CLASS =
 	'relative flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg border-none px-4 text-left text-base leading-5 font-medium no-underline transition-all active:scale-[0.97]'
 const RAIL_TRANSITION = 'duration-200 ease-out motion-reduce:transition-none'
@@ -142,8 +142,14 @@ export const TabbedModal = Html.component({
 		hasBreadcrumb: Schema.optional(Schema.Boolean),
 		/** On a phone, opens onto the selected tab's page instead of the list of tabs. */
 		opensOnPage: Schema.optional(Schema.Boolean),
-		/** On a computer, 1080px by 800px in place of 1200px by 1024px. */
-		compact: Schema.optional(Schema.Boolean),
+		/** On a computer, in place of 1200px. */
+		width: Schema.optional(Schema.String),
+		/** On a computer, at most 800px high in place of 1024px. */
+		short: Schema.optional(Schema.Boolean),
+		/** The page fills the height at least, so it can end in a `SaveBanner` that stays in view. */
+		fillsHeight: Schema.optional(Schema.Boolean),
+		/** Keeps it open while something in it must finish. */
+		disableClose: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		width: Schema.NullOr(Schema.Number),
@@ -182,7 +188,10 @@ export const TabbedModal = Html.component({
 			selected,
 			hasFooter = false,
 			hasBreadcrumb = false,
-			compact = false,
+			width: maxWidth = '1200px',
+			short = false,
+			fillsHeight = false,
+			disableClose = false,
 		} = h.props
 		const { width, railExpanded } = model
 		const layout =
@@ -398,16 +407,17 @@ export const TabbedModal = Html.component({
 			props: {
 				open,
 				...(hasBreadcrumb ? {} : { header }),
-				maxWidth: compact ? '1080px' : '1200px',
-				width: compact ? '1080px' : '1200px',
+				maxWidth,
+				width: maxWidth,
 				noPadding: true,
 				hideHeader: mobile,
 				mobileSheet: true,
+				disableClose,
 				bodyClass: [
 					'!bg-surface-3 [&>[data-modal-content]]:flex [&>[data-modal-content]]:flex-1',
 					!mobile && '!rounded-xl',
 					!mobile &&
-						(compact ? 'h-[min(800px,calc(100dvh-6rem))]' : 'h-[min(1024px,calc(100dvh-6rem))]'),
+						(short ? 'h-[min(800px,calc(100dvh-6rem))]' : 'h-[min(1024px,calc(100dvh-6rem))]'),
 				]
 					.filter(Boolean)
 					.join(' '),
@@ -552,7 +562,11 @@ export const TabbedModal = Html.component({
 										.onMount(ScrollFadesMount({}))
 										.children(
 											h.div
-												.class('flow-root min-h-full pt-6 pb-6', mobile ? 'px-5' : 'px-6')
+												.class(
+													'min-h-full pt-6 pb-6',
+													fillsHeight ? 'flex flex-col' : 'flow-root',
+													mobile ? 'px-5' : 'px-6',
+												)
 												.children(h.slots.content),
 										),
 									h.div.class(FADES.contentBottom),

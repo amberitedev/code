@@ -443,7 +443,7 @@ const behaviorMessages = defineMessages({
 	skipWarningsDescription: {
 		id: 'app.appearance-settings.skip-non-essential-warnings.description',
 		defaultMessage:
-			'Skip confirmations for low-risk actions such as duplicate installs, normal content deletion, bulk updates, unlinking, and repairs. Warnings for dangerous actions will still appear.',
+			'Skip confirmations for low-risk actions such as duplicate installs, normal content deletion, bulk updates, unlinking, and repairs. Warnings for dangerous actions are always shown.',
 	},
 })
 

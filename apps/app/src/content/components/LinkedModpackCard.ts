@@ -1,197 +1,119 @@
 import { LinkedModpackInfo } from '@amberite/contracts/engine'
-import { LinkedModpackTag } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { Where } from '@amberite/client-runtime/instances'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
-import { Avatar } from '@amberite/ui/components/base/Avatar'
-import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
-import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
-import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import { commonMessages } from '@amberite/ui/utils/common-messages'
-import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
-import LockIcon from '@modrinth/assets/icons/lock.svg?view'
-import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
-import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
-import XIcon from '@modrinth/assets/icons/x.svg?view'
-import * as DateTime from 'effect/DateTime'
-import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
-import * as Effect from 'effect/Effect'
+import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { causeMessage } from '../../causeMessage.ts'
+import { ConfirmInstallation } from '../../installation/ConfirmInstallation.ts'
+import { InstallModpackOver } from '../../installation/modpack.ts'
+import type { ActionFailed } from '../../playing/commands.ts'
 import { AppRoute } from '../../routes.ts'
-import { engines, onEngine } from '../engineCall.ts'
-import { MenuItem } from './ContentRow.ts'
+import { ManagedCard } from './ManagedCard.ts'
 import { ManagedContentModal } from './ManagedContentModal.ts'
+import { SwitchVersionModal } from './SwitchVersionModal.ts'
 
 const messages = defineMessages({
 	modpackContent: { id: 'content.managed-card.modpack-content', defaultMessage: 'Modpack content' },
-	viewContent: { id: 'content.managed-card.view-content', defaultMessage: 'View content' },
-	moreActions: { id: 'content.managed-card.more-actions', defaultMessage: 'More actions' },
-	providedBy: { id: 'content.managed-card.provided-by', defaultMessage: 'Provided by' },
-	updateAvailable: {
-		id: 'content.managed-card.update-available',
-		defaultMessage: 'Update available',
-	},
-	unlinkHeader: { id: 'content.confirm-unlink.header', defaultMessage: 'Unlink modpack' },
-	unlinkBody: {
-		id: 'content.confirm-unlink.admonition-body',
-		defaultMessage:
-			'Mods and content will be merged with what you added on top of the modpack, and it will stop receiving updates.',
-	},
-	unlinkButton: { id: 'content.confirm-unlink.unlink-button', defaultMessage: 'Unlink' },
+	switchVersion: { id: 'content.managed-card.switch-version', defaultMessage: 'Switch version' },
+	updating: { id: 'content.managed-card.updating', defaultMessage: 'Updating...' },
 	failed: { id: 'content.managed-card.failed', defaultMessage: 'Could not change the modpack' },
 	onCore: {
 		id: 'content.managed-card.update-on-core',
 		defaultMessage: "Update this server's modpack from the Core's own computer.",
-	},
-	confirmHeader: {
-		id: 'content.confirm-modpack-update.header',
-		defaultMessage: '{action, select, downgrade {Downgrade} other {Update}} modpack',
-	},
-	confirmWarningHeader: {
-		id: 'content.confirm-modpack-update.admonition-header',
-		defaultMessage: '{action, select, downgrade {Downgrade} other {Update}} warning',
-	},
-	confirmWarning: {
-		id: 'content.confirm-modpack-update.admonition-body',
-		defaultMessage:
-			'{action, select, downgrade {Downgrading} other {Updating}} may cause compatibility issues. Mods or content you added on top of the modpack will be kept, but may not be compatible with the new version.',
-	},
-	backupTip: {
-		id: 'content.confirm-modpack-update.backup-tip',
-		defaultMessage:
-			'Back up your worlds first: if the new version breaks them, cancelling the update does not bring them back.',
-	},
-	confirmButton: {
-		id: 'content.confirm-modpack-update.confirm-button',
-		defaultMessage: '{action, select, downgrade {Downgrade} other {Update}} modpack',
 	},
 })
 
 const Message = UiSchema.TaggedEnum({
 	ClickedView: {},
 	ClosedView: {},
-	ClickedUnlink: {},
-	ClosedUnlink: {},
-	ConfirmedUnlink: {},
-	ClickedUpdate: {},
-	ClosedUpdate: {},
-	ConfirmedUpdate: {},
+	ClickedSwitch: {},
+	ClosedVersions: {},
+	PickedVersion: { versionId: Schema.String, older: Schema.Boolean },
+	Confirmed: {},
+	Cancelled: {},
+	ClickedSettings: {},
 	Done: {},
 	Failed: { reason: Schema.String },
 })
 
-const At = { where: Where, instanceId: Schema.String }
+const done = Command.match({
+	onSuccess: () => Message.Done(),
+	onFailure: ({ reason }: ActionFailed) => Message.Failed({ reason }),
+})
 
-/** Stops following the modpack; its files stay as the instance's own. */
-class UnlinkModpack extends Command.Service<UnlinkModpack>()('content/UnlinkModpack', {
-	args: At,
-	success: Message,
-	invalidates: () => [LinkedModpackTag],
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			engines,
-			(context) =>
-				({ where, instanceId }) =>
-					onEngine(where, (engine) => engine.UnlinkModpack({ instanceId })).pipe(
-						Effect.matchCause({
-							onSuccess: () => Message.Done(),
-							onFailure: (cause) => Message.Failed({ reason: causeMessage(cause) }),
-						}),
-						Effect.provideContext(context),
-					),
-		),
-	)
-}
-
-/** Starts installing another version of the modpack, which the download manager follows. */
-class UpdateModpack extends Command.Service<UpdateModpack>()('content/UpdateModpack', {
-	args: {
-		...At,
-		projectId: Schema.String,
-		versionId: Schema.String,
-		title: Schema.String,
-		iconUrl: Schema.NullOr(Schema.String),
-	},
-	success: Message,
-	invalidates: () => [LinkedModpackTag],
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			engines,
-			(context) =>
-				({ where, instanceId, projectId, versionId, title, iconUrl }) =>
-					onEngine(where, (engine) =>
-						engine.InstallPackToExistingInstanceDiscard({
-							runId: uuidV4Unsafe(),
-							instanceId,
-							location: { _tag: 'FromVersionId', projectId, versionId, title, iconUrl },
-						}),
-					).pipe(
-						Effect.matchCause({
-							onSuccess: () => Message.Done(),
-							onFailure: (cause) => Message.Failed({ reason: causeMessage(cause) }),
-						}),
-						Effect.provideContext(context),
-					),
-		),
-	)
-}
+const LinkedModpackCardEvents = UiSchema.TaggedEnum({ OpenedInstallation: {} })
 
 /**
- * The modpack an instance follows, above its own content: who provides it, its version, its
- * update, the files it brings, and unlinking it.
+ * The modpack an instance follows, above its own content: what it brings, its version, and
+ * switching to another.
  */
 export const LinkedModpackCard = Html.component({
 	name: 'LinkedModpackCard',
-	props: Schema.Struct({ ...At, linked: LinkedModpackInfo, readOnly: Schema.Boolean }),
+	props: Schema.Struct({
+		where: Where,
+		instanceId: Schema.String,
+		/** The instance's name, which its backups are named after. */
+		name: Schema.String,
+		linked: LinkedModpackInfo,
+		/** The instance installs or updates, so nothing here can be used. */
+		updating: Schema.Boolean,
+		canSwitch: Schema.Boolean,
+	}),
 	model: Schema.Struct({
 		viewing: Schema.Boolean,
-		unlinking: Schema.Boolean,
-		confirming: Schema.Boolean,
+		choosing: Schema.Boolean,
+		/** The version to install, once confirmed. */
+		chosen: Schema.NullOr(Schema.Struct({ versionId: Schema.String, older: Schema.Boolean })),
 	}),
 	message: Message,
+	events: LinkedModpackCardEvents,
 	reads: { intl: I18n },
+	queries: {
+		content: {
+			query: LinkedModpackContent,
+			args: ({ props: { where, instanceId, updating } }) =>
+				updating ? undefined : { where, instanceId },
+		},
+	},
 })
 	.make({
-		init: () => ({ viewing: false, unlinking: false, confirming: false }),
+		init: () => ({ viewing: false, choosing: false, chosen: null }),
 		update: {
 			ClickedView: ($) => $.evolve({ viewing: true }),
 			ClosedView: ($) => $.evolve({ viewing: false }),
-			ClickedUnlink: ($) => $.evolve({ unlinking: true }),
-			ClosedUnlink: ($) => $.evolve({ unlinking: false }),
-			ConfirmedUnlink: ($) =>
-				$.evolve({ unlinking: false }).run(
-					UnlinkModpack.make({ where: $.props.where, instanceId: $.props.instanceId }),
-				),
-			ClickedUpdate: ($) => $.evolve({ confirming: true }),
-			ClosedUpdate: ($) => $.evolve({ confirming: false }),
-			ConfirmedUpdate: ($) => {
-				const { linked, where, instanceId, readOnly } = $.props
-				const next = $.evolve({ confirming: false })
-				return linked.update_version_id === null || readOnly
+			ClickedSwitch: ($) => $.evolve({ choosing: true }),
+			ClosedVersions: ($) => $.evolve({ choosing: false }),
+			PickedVersion: ($, { versionId, older }) =>
+				$.evolve({ choosing: false, chosen: { versionId, older } }),
+			Cancelled: ($) => $.evolve({ chosen: null }),
+			Confirmed: ($) => {
+				const { linked, where, instanceId, updating } = $.props
+				const { chosen } = $.model
+				const next = $.evolve({ chosen: null })
+				return chosen === null || updating
 					? next
 					: next.run(
-							UpdateModpack.make({
+							InstallModpackOver.make({
 								where,
 								instanceId,
-								projectId: linked.project.id,
-								versionId: linked.update_version_id,
-								title: linked.project.title,
-								iconUrl: linked.project.iconUrl ?? null,
-							}),
+								location: {
+									_tag: 'FromVersionId',
+									projectId: linked.project.id,
+									versionId: chosen.versionId,
+									title: linked.project.title,
+									iconUrl: linked.project.iconUrl ?? null,
+								},
+								reset: false,
+							}).pipe(done),
 						)
 			},
+			ClickedSettings: ($) => $.emit(LinkedModpackCardEvents.OpenedInstallation()),
 			Done: ($) => $.model,
 			Failed: ($, { reason }) =>
 				$.send(
@@ -207,210 +129,102 @@ export const LinkedModpackCard = Html.component({
 		},
 		view: (h, model) => {
 			const intl = h.reads.intl
-			const { linked, readOnly, instanceId, where } = h.props
-			const { project, version, owner } = linked
+			const { linked, updating, canSwitch, instanceId, where } = h.props
+			const { project, version } = linked
 			const search =
 				where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
 			const projectHref = AppRoute.Description.href({ params: { id: project.id }, search })
-			const busy = h.isRunning(UnlinkModpack) || h.isRunning(UpdateModpack)
-			const next = linked.update_version
-			const action =
-				next !== null &&
-				version !== null &&
-				DateTime.isLessThan(next.datePublished, version.datePublished)
-					? 'downgrade'
-					: 'update'
+			const busy = updating || h.isRunning(InstallModpackOver)
 			const onCore = where._tag === 'Core'
-			return h.section
-				.class(
-					'@container overflow-hidden rounded-[20px] border border-solid border-surface-4 shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
-				)
-				.attr('aria-busy', busy ? 'true' : undefined)
-				.children(
-					h.div
-						.class(
-							'flex min-h-[94px] flex-wrap items-center justify-between gap-4 bg-surface-3 px-[18px] py-4',
-						)
-						.children(
-							h.div
-								.class('flex min-w-[min(22rem,100%)] flex-[999_1_0%] items-center gap-4 pl-0.5')
-								.children(
-									h.a
-										.attr('href', projectHref)
-										.class('shrink-0')
-										.children(
-											Avatar(h, {
-												key: 'icon',
-												props: {
-													src: project.iconUrl ?? null,
-													alt: project.title,
-													size: '4rem',
-													tintBy: project.title,
-													noShadow: true,
-												},
-											}),
-										),
-									h.div
-										.class('flex min-w-0 flex-1 flex-col gap-1.5')
-										.children(
-											h.h2
-												.class('m-0 text-2xl font-semibold leading-8 text-contrast')
-												.children(intl.formatMessage(messages.modpackContent)),
-											h.a
-												.attr('href', projectHref)
-												.class('truncate text-secondary hover:underline')
-												.children(project.title),
-										),
-								),
-							h.div.class('flex grow items-center gap-2').children(
-								Button(h, { type: 'base', size: 'lg', disabled: busy })
-									.class('grow')
-									.on('click', Message.ClickedView())
-									.children(EyeIcon(h), intl.formatMessage(messages.viewContent)),
-								!readOnly &&
-									FloatingMenu(h, {
-										key: 'more',
-										props: {
-											label: intl.formatMessage(messages.moreActions),
-											align: 'end',
-											closeOnClick: true,
-											disabled: busy,
-											class:
-												'inline-flex size-12 items-center justify-center rounded-xl border-2 border-solid border-surface-5 bg-transparent text-primary hover:bg-button-bg',
-										},
-										slots: {
-											default: MoreVerticalIcon(h).class('size-5'),
-											popper: h.div
-												.class('flex flex-col gap-1 p-1')
-												.children(
-													MenuItem(h)
-														.on('click', Message.ClickedUnlink())
-														.children(
-															UnlinkIcon(h).class('size-5'),
-															intl.formatMessage(messages.unlinkHeader),
-														),
-												),
-										},
+			return h.div.class('contents').children(
+				ManagedCard(h, {
+					intl,
+					title: intl.formatMessage(messages.modpackContent),
+					manager: { name: project.title, iconUrl: project.iconUrl ?? null, href: projectHref },
+					content: h.queries.content,
+					...(version === null
+						? {}
+						: {
+								version: {
+									number: version.versionNumber,
+									href: AppRoute.Version.href({
+										params: { id: project.id, version: version.id },
+										search,
 									}),
-							),
-						),
-					h.div.class('h-px bg-surface-4'),
-					h.div
-						.class(
-							'flex min-h-14 flex-col items-stretch justify-between gap-x-4 gap-y-3 bg-surface-2 px-[18px] py-4 !font-semibold text-secondary @[480px]:flex-row @[480px]:items-center',
-						)
-						.children(
-							h.div.class('flex min-w-0 flex-wrap items-center gap-2').children(
-								h.div.class('flex min-w-0 items-center gap-1.5').children(
-									LockIcon(h).class('size-5 shrink-0'),
-									h.span
-										.class('whitespace-nowrap')
-										.children(intl.formatMessage(messages.providedBy)),
-									owner !== null &&
-										h.a
-											.attr(
-												'href',
-												owner.type === 'user'
-													? AppRoute.User.href({ params: { user: owner.name } })
-													: `https://modrinth.com/organization/${owner.id}`,
-											)
-											.class('flex min-w-0 items-center gap-1.5 text-secondary hover:underline')
-											.children(
-												Avatar(h, {
-													key: 'owner',
-													props: {
-														src: owner.avatar_url,
-														alt: owner.name,
-														size: '1.5rem',
-														circle: owner.type === 'user',
-														tintBy: owner.name,
-														noShadow: true,
-													},
-												}),
-												h.span.class('truncate').attr('title', owner.name).children(owner.name),
-											),
-								),
-								version !== null && owner !== null && BulletDivider(h).class('!mx-0'),
-								version !== null &&
-									h.a
-										.attr(
-											'href',
-											AppRoute.Version.href({
-												params: { id: project.id, version: version.id },
-												search,
-											}),
-										)
-										.class('whitespace-nowrap text-secondary hover:underline')
-										.children(version.versionNumber),
-							),
-							linked.has_update &&
-								!readOnly &&
-								Button(h, { type: 'colored', color: 'brand', disabled: busy || onCore })
-									.class('w-full @[480px]:w-auto')
-									.attr('title', onCore ? intl.formatMessage(messages.onCore) : undefined)
-									.on('click', Message.ClickedUpdate())
-									.children(DownloadIcon(h), intl.formatMessage(messages.updateAvailable)),
-						),
-					NewModal(h, {
-						key: 'update',
-						props: {
-							open: model.confirming,
-							header: intl.formatMessage(messages.confirmHeader, { action }),
-							fade: 'warning',
-							maxWidth: '500px',
-						},
-						onEmit: { Hide: () => Message.ClosedUpdate(), AfterHide: () => undefined },
-						slots: {
-							body: h.div.class('flex flex-col gap-6').children(
-								Admonition(h, {
-									type: 'warning',
-									header: intl.formatMessage(messages.confirmWarningHeader, { action }),
-									body: intl.formatMessage(messages.confirmWarning, { action }),
-								}).class('shadow-none'),
-								h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.backupTip)),
-								h.div.class('flex justify-end gap-2').children(
-									Button(h, { type: 'outlined' })
-										.on('click', Message.ClosedUpdate())
-										.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-									Button(h, { type: 'colored', color: 'orange', disabled: busy || readOnly })
-										.on('click', Message.ConfirmedUpdate())
-										.children(
-											DownloadIcon(h),
-											intl.formatMessage(messages.confirmButton, { action }),
-										),
-								),
-							),
-						},
-					}),
-					ConfirmModal(h, {
-						key: 'unlink',
-						props: {
-							open: model.unlinking,
-							title: intl.formatMessage(messages.unlinkHeader),
-							description: intl.formatMessage(messages.unlinkBody),
-							proceedLabel: intl.formatMessage(messages.unlinkButton),
-							proceedIcon: UnlinkIcon,
-							markdown: false,
-						},
-						onEmit: {
-							Proceed: () => Message.ConfirmedUnlink(),
-							Hide: () => Message.ClosedUnlink(),
-							AfterHide: () => undefined,
-						},
-					}),
-					ManagedContentModal(h, {
-						key: 'view',
-						props: {
-							open: model.viewing,
-							where,
-							instanceId,
-							title: intl.formatMessage(messages.modpackContent),
-							sourceName: project.title,
-							sourceIconUrl: project.iconUrl ?? null,
-						},
-						onEmit: { Closed: () => Message.ClosedView() },
-					}),
-				)
+								},
+								updatedAt: version.datePublished,
+							}),
+					installing: updating,
+					disabled: busy,
+					onView: Message.ClickedView(),
+					onSettings: Message.ClickedSettings(),
+					...(canSwitch && version !== null
+						? {
+								action: {
+									label: intl.formatMessage(busy ? messages.updating : messages.switchVersion),
+									icon: ArrowLeftRightIcon,
+									onClick: Message.ClickedSwitch(),
+									running: busy,
+									refused: onCore ? intl.formatMessage(messages.onCore) : undefined,
+								},
+							}
+						: {}),
+				}),
+				SwitchVersionModal(h, {
+					key: 'versions',
+					props: {
+						where,
+						instanceId,
+						target: model.choosing
+							? {
+									path: null,
+									projectId: project.id,
+									versionId: version?.id ?? '',
+									...(linked.update_version_id === null
+										? {}
+										: { initialVersionId: linked.update_version_id }),
+									title: project.title,
+									iconUrl: project.iconUrl ?? null,
+									// Unused for a modpack, whose every version is offered.
+									gameVersion: '',
+									loader: null,
+								}
+							: null,
+					},
+					onEmit: {
+						Closed: () => Message.ClosedVersions(),
+						PickedPack: ({ versionId, older }) => Message.PickedVersion({ versionId, older }),
+					},
+				}),
+				ConfirmInstallation(h, {
+					key: 'confirm',
+					props: {
+						action: model.chosen === null ? null : model.chosen.older ? 'downgrade' : 'update',
+						of:
+							where._tag === 'Core'
+								? { _tag: 'Server', coreId: where.coreId, serverId: instanceId }
+								: { _tag: 'Instance', instanceId, name: h.props.name },
+						packTitle: project.title,
+						followsInstance: false,
+						shiftSkips: false,
+					},
+					onEmit: {
+						Confirmed: () => Message.Confirmed(),
+						Cancelled: () => Message.Cancelled(),
+					},
+				}),
+				ManagedContentModal(h, {
+					key: 'view',
+					props: {
+						open: model.viewing,
+						source: { _tag: 'Modpack', where, instanceId },
+						title: intl.formatMessage(messages.modpackContent),
+						sourceName: project.title,
+						sourceIconUrl: project.iconUrl ?? null,
+					},
+					onEmit: { Closed: () => Message.ClosedView() },
+				}),
+			)
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(UnlinkModpack.layer, UpdateModpack.layer)))
+	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, InstallModpackOver.layer)))

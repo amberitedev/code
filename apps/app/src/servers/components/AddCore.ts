@@ -1,20 +1,24 @@
 import { Backend } from '@amberite/client-runtime/backend'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Predicate from 'effect/Predicate'
+import * as Redacted from 'effect/Redacted'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { OTPField } from 'effect/ui/kit'
+
+import './AddCore.css'
 
 const CODE_LENGTH = 8
 
 const Message = UiSchema.TaggedEnum({
-	UpdatedCode: { code: Schema.String },
+	UpdatedCode: { code: Schema.String, pasted: Schema.Boolean },
+	RefusedText: { text: Schema.String },
 	SubmittedCode: {},
 	FoundCore: { code: Schema.String, name: Schema.String },
 	ClickedBack: {},
@@ -91,11 +95,7 @@ export class ApproveCode extends Command.Service<ApproveCode>()('servers/Approve
 }
 
 /** Letters and digits of a code as the Core shows it, `ABCD-1234`, without the dash. */
-const normalized = (typed: string) =>
-	typed
-		.replace(/[^a-z0-9]/gi, '')
-		.toUpperCase()
-		.slice(0, CODE_LENGTH)
+const characters = (typed: string) => typed.replace(/[^a-z0-9]/gi, '').toUpperCase()
 
 /**
  * Pairs a Core with the account: the person types the code their Core shows, sees which machine
@@ -110,21 +110,33 @@ export const AddCore = Html.component({
 		// The code that was looked up and the Core behind it. Approving always sends this code.
 		found: Schema.NullOr(Schema.Struct({ code: Schema.String, name: Schema.String })),
 		error: Schema.String,
+		// A paste too long for a code. The field still reports its first characters, which are dropped.
+		overlong: Schema.Boolean,
 	}),
 	message: Message,
 	events: AddCoreEvents,
 })
 	.make({
 		init: ($) => {
-			const code = normalized($.props.code ?? '')
-			const step = $.set({ code, found: null, error: '' })
+			const code = characters($.props.code ?? '').slice(0, CODE_LENGTH)
+			const step = $.set({ code, found: null, error: '', overlong: false })
 			return code.length < CODE_LENGTH ? step : step.run(LookUpCode.make({ code }))
 		},
 		update: {
-			UpdatedCode: ($, { code }) => $.evolve({ code: normalized(code), error: '' }),
+			UpdatedCode: ($, { code, pasted }) =>
+				pasted && $.model.overlong
+					? $.evolve({ overlong: false })
+					: $.evolve({ code: characters(code), error: '', overlong: false }),
+			RefusedText: ($, { text }) =>
+				characters(text).length > CODE_LENGTH
+					? $.evolve({
+							error: `A Core code must contain exactly ${CODE_LENGTH} letters or numbers.`,
+							overlong: true,
+						})
+					: $.model,
 			SubmittedCode: ($) =>
 				$.model.code.length < CODE_LENGTH
-					? $.evolve({ error: `The code has ${CODE_LENGTH} letters and digits.` })
+					? $.model
 					: $.evolve({ error: '' }).run(LookUpCode.make({ code: $.model.code })),
 			FoundCore: ($, found) => $.evolve({ found }),
 			ClickedBack: ($) => $.evolve({ found: null, error: '' }),
@@ -144,33 +156,73 @@ export const AddCore = Html.component({
 				.attr('role', model.error ? 'alert' : undefined)
 				.children(model.error)
 			return NewModal(h, {
-				props: { open: h.props.open, header: 'Add Core', maxWidth: '800px', width: '100%' },
+				props: {
+					open: h.props.open,
+					header: 'Add Core',
+					maxWidth: '800px',
+					width: '100%',
+					hasActions: true,
+				},
 				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 				slots: {
-					body: h.div.children(
+					body:
 						model.found === null
-							? h.form
+							? h.div
 									.key('code')
-									.class('flex min-h-[20rem] flex-col gap-4')
-									.on('submit', Message.SubmittedCode())
+									.class('flex min-h-[26rem] flex-col gap-4')
 									.children(
 										h.p
 											.class('m-0 text-center text-lg font-medium text-primary')
 											.children('Enter the code shown by the Core you want to add.'),
 										h.div.class('flex flex-1 flex-col items-center justify-center gap-4').children(
-											Input(h, {
+											OTPField(h, {
 												key: 'code',
-												value:
-													model.code.length > 4
-														? `${model.code.slice(0, 4)}-${model.code.slice(4)}`
-														: model.code,
-												placeholder: 'XXXX-XXXX',
-												autocomplete: 'one-time-code',
-												disabled: working,
-												inputClass:
-													'!h-20 !w-[20rem] text-center font-mono !text-4xl font-bold uppercase tracking-widest',
-												inputAttrs: { 'aria-label': 'Code' },
-												onInput: (value) => Message.UpdatedCode({ code: String(value ?? '') }),
+												props: {
+													value: Redacted.make(model.code),
+													length: CODE_LENGTH,
+													validationType: 'alphanumeric',
+													disabled: working,
+												},
+												onEmit: {
+													Updated: ({ value, reason }) =>
+														Message.UpdatedCode({
+															code: Redacted.value(value),
+															pasted: reason === 'input-paste',
+														}),
+													Rejected: ({ value }) =>
+														Message.RefusedText({ text: Redacted.value(value) }),
+													Completed: () => undefined,
+												},
+												view: (field) =>
+													field
+														.root(h.div)
+														.class('flex items-center gap-3', model.error && 'core-code-refused')
+														.children(
+															Array.from({ length: CODE_LENGTH }, (_, index) => index).flatMap(
+																(index) => [
+																	index === CODE_LENGTH / 2 &&
+																		h.span
+																			.key('dash')
+																			.class('text-5xl font-bold text-contrast')
+																			.attr('aria-hidden', 'true')
+																			.children('-'),
+																	field
+																		.input({ element: h.input.key(`${index}`), index })
+																		.class(
+																			'h-28 w-20 rounded-xl border border-solid border-button-bg bg-surface-4 text-center font-mono text-5xl font-bold text-contrast outline-none transition focus:border-brand focus:ring-4 focus:ring-brand-shadow',
+																			working && 'cursor-not-allowed opacity-70',
+																		)
+																		.attrs({
+																			'aria-label': `Code character ${index + 1}`,
+																			autocapitalize: 'characters',
+																			autofocus: index === 0 ? '' : undefined,
+																		})
+																		.on('keydown', ({ key }) =>
+																			key === 'Enter' ? Message.SubmittedCode() : undefined,
+																		),
+																],
+															),
+														),
 											}),
 											error,
 										),
@@ -185,19 +237,10 @@ export const AddCore = Html.component({
 													.attr('rel', 'noopener noreferrer')
 													.children('Learn how to set one up.'),
 											),
-										h.div.class('flex justify-end').children(
-											Button(h, {
-												type: 'colored',
-												color: 'brand',
-												nativeType: 'submit',
-												disabled: model.code.length < CODE_LENGTH,
-												loading: working,
-											}).children('Next', RightArrowIcon(h)),
-										),
 									)
 							: h.div
 									.key('found')
-									.class('flex min-h-[20rem] flex-col gap-4')
+									.class('flex min-h-[26rem] flex-col gap-4')
 									.children(
 										h.p
 											.class('m-0 text-center text-lg font-medium text-primary')
@@ -213,18 +256,32 @@ export const AddCore = Html.component({
 													),
 												error,
 											),
-										h.div
-											.class('flex justify-between')
-											.children(
-												Button(h, { disabled: working })
-													.on('click', Message.ClickedBack())
-													.children('Back'),
-												Button(h, { type: 'colored', color: 'brand', loading: working })
-													.on('click', Message.ClickedApprove())
-													.children('Approve', RightArrowIcon(h)),
-											),
 									),
-					),
+					actions:
+						model.found === null
+							? h.div
+									.key('next')
+									.class('flex justify-end')
+									.children(
+										Button(h, {
+											type: 'colored',
+											color: 'brand',
+											disabled: working || model.code.length < CODE_LENGTH,
+										})
+											.on('click', Message.SubmittedCode())
+											.children(working ? 'Checking' : 'Next', RightArrowIcon(h)),
+									)
+							: h.div
+									.key('approve')
+									.class('flex justify-between')
+									.children(
+										Button(h, { disabled: working })
+											.on('click', Message.ClickedBack())
+											.children('Back'),
+										Button(h, { type: 'colored', color: 'brand', disabled: working })
+											.on('click', Message.ClickedApprove())
+											.children(working ? 'Approving' : 'Approve', RightArrowIcon(h)),
+									),
 				},
 			})
 		},

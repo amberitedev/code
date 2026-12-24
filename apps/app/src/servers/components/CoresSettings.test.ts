@@ -1,12 +1,12 @@
 import type { ListedCore } from '@amberite/contracts/backend'
 import { PROTOCOL_VERSION, type StorageStatus } from '@amberite/contracts/core'
+import { OwnedSelect } from '@amberite/ui/components/base/Combobox'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import { Menu } from 'effect/ui/kit'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
@@ -59,7 +59,7 @@ it.effect('picks a Core, says whether it is reached, and removes it once confirm
 			.expectMount(field('Daily transfer'), FocusInputOnClick({}))
 			.expect(Locator.text('Online'))
 			.toExist()
-			.childEmit(Menu, 'picker', { _tag: 'Picked', value: 'attic' })
+			.childEmit(OwnedSelect, 'picker', { _tag: 'Selected', value: 'attic' })
 			.loaded('reachable', 'offline')
 			.expect(Locator.text('Offline'))
 			.toExist()
@@ -140,14 +140,5 @@ it.effect('offers to update a Core that speaks an older protocol', () =>
 			)
 			.expect(HtmlLocator.role('button', { name: 'Update this Core' }))
 			.toBeDisabled()
-	}),
-)
-
-it.effect('asks to sign in when no account is signed in', () =>
-	Effect.map(HtmlScene.make(CoresSettings, {}), (s) => {
-		s.shared(I18n, englishIntl)
-			.loaded('cores', null)
-			.expect(Locator.text('Sign in to add a Core.'))
-			.toExist()
 	}),
 )

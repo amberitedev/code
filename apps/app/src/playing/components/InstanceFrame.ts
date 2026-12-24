@@ -1,12 +1,13 @@
-import { Crashes } from '@amberite/client-runtime/queries/playing/Crashes'
+import { serversOnCores } from '@amberite/client-runtime/instanceList'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
+import { ShareUpdatePreview } from '@amberite/client-runtime/queries/sharing'
+import { CoreServers } from '@amberite/client-runtime/servers'
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
@@ -38,7 +39,6 @@ import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import { FileUrls } from '@rsfx/platform-tauri'
-import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -48,10 +48,10 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
+import { instanceHistory, playShareId } from '../../sharing/history.ts'
 import { isInstalling, isListed, isPlaying } from '../instance.ts'
 import {
 	type ActionFailed,
-	DismissCrash,
 	ChangeInstanceIcon,
 	CreateShortcut,
 	PlayInstance,
@@ -65,8 +65,16 @@ import { messages as libraryMessages } from '../libraryText.ts'
 import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { ExportModpackModal } from './ExportModpackModal.ts'
 import { SettingsTab } from '../../settings/message.ts'
+import { InstanceBanners } from '../../sharing/components/InstanceBanners.ts'
+import { coresOf } from '../../sharing/linked-servers.ts'
+import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
 import { instanceBadge, loaderItem, playedItems } from './instanceHeader.ts'
 import { folderOption, iconOptions } from './instanceMenu.ts'
+import {
+	ClosedInstanceSettings,
+	InstanceSettings,
+	OpenedInstanceSettings,
+} from '../openInstanceSettings.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
@@ -92,12 +100,6 @@ const messages = defineMessages({
 	starting: { id: 'instance.action.starting', defaultMessage: 'Starting...' },
 	stopping: { id: 'instance.action.stopping', defaultMessage: 'Stopping...' },
 	instanceNotFound: { id: 'app.instance.not-found', defaultMessage: 'Instance not found' },
-	crashed: { id: 'app.instance.crashed', defaultMessage: 'Minecraft crashed' },
-	crashedBody: {
-		id: 'app.instance.crashed.body',
-		defaultMessage: 'The game closed with an error. Its log and crash report say why.',
-	},
-	viewLogs: { id: 'app.instance.crashed.view-logs', defaultMessage: 'View logs' },
 	exportModpack: { id: 'app.instance.action.export-modpack', defaultMessage: 'Export modpack' },
 	createShortcut: { id: 'app.instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
 	shortcutCreated: {
@@ -148,12 +150,14 @@ const Message = UiSchema.TaggedEnum({
 	ClosedExport: {},
 	ClickedCreateShortcut: {},
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
+	FailedShortcut: { reason: Schema.String },
 	ClickedDelete: {},
 	DeletedFromSettings: {},
 	OpenedAppSettings: { tab: SettingsTab },
-	DismissedCrash: {},
 	ConfirmedDelete: {},
 	CancelledDelete: {},
+	ReviewedUpdate: {},
+	ClosedUpdate: { updated: Schema.Boolean },
 	ClosedMinecraftRequired: {},
 	NeededMinecraftAccount: {},
 	FailedPlay: { reason: Schema.String },
@@ -167,6 +171,17 @@ const finished = Command.match({
 	onSuccess: () => Message.FinishedAction(),
 	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
 })
+
+const play = (instanceId: string) =>
+	PlayInstance.make({ instanceId, quickPlay: { _tag: 'None' } }).pipe(
+		Command.match({
+			onSuccess: () => Message.FinishedAction(),
+			onFailure: (error) =>
+				error._tag === 'MinecraftAccountRequired'
+					? Message.NeededMinecraftAccount()
+					: Message.FailedPlay({ reason: error.reason }),
+		}),
+	)
 
 const InstanceFrameEvents = UiSchema.TaggedEnum({
 	/** The instance settings asked for the App settings, on the tab its section follows. */
@@ -199,6 +214,8 @@ export const InstanceFrameNoDeps = Html.component({
 	}),
 	model: Schema.Struct({
 		minecraftRequired: Schema.Boolean,
+		/** The share's update is open, on the way to playing or on its own. */
+		updating: Schema.NullOr(Schema.Literals(['play', 'download'])),
 		menu: Schema.NullOr(Schema.Literals(['more', 'context'])),
 		/** The menu beside "Edit icon" is open. */
 		iconMenu: Schema.Boolean,
@@ -209,9 +226,6 @@ export const InstanceFrameNoDeps = Html.component({
 		/** Counts each copy, so the dialog starts from the instance each time. */
 		duplicateRun: Schema.Number,
 		deleting: Schema.Boolean,
-		settingsOpen: Schema.Boolean,
-		/** Counts each opening, so the settings start from the instance each time. */
-		settingsRun: Schema.Number,
 		exporting: Schema.Boolean,
 		/** Counts each export, so the modal starts from the instance each time. */
 		exportRun: Schema.Number,
@@ -221,7 +235,7 @@ export const InstanceFrameNoDeps = Html.component({
 	message: Message,
 	events: InstanceFrameEvents,
 	slots: ['default'],
-	reads: { intl: I18n },
+	reads: { intl: I18n, settings: InstanceSettings },
 	queries: {
 		instances: {
 			query: LocalInstances,
@@ -232,11 +246,36 @@ export const InstanceFrameNoDeps = Html.component({
 		launching: { query: Launching, args: () => ({}) },
 		settings: { query: WatchClientSettings, args: () => ({}) },
 		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
-		crashes: { query: Crashes, args: () => ({}) },
+		update: {
+			query: ShareUpdatePreview,
+			args: ({ props, queries }) =>
+				findInstance(queries.instances, props.instanceId)?.sharedInstance?.role === 'member'
+					? { instanceId: props.instanceId }
+					: undefined,
+		},
+		// Only a Play instance needs them, to find its server for the History tab.
+		cores: {
+			query: AccountCores,
+			args: ({ props, queries }) =>
+				playShareId(
+					AsyncResult.isSuccess(queries.instances)
+						? queries.instances.value.find((each) => each.id === props.instanceId)
+						: null,
+				) === null
+					? undefined
+					: {},
+		},
+		servers: {
+			queryMany: CoreServers,
+			args: ({ queries }) => coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
+		},
 	},
+	// Leaving ends the update it follows, which then never closes the dialog.
+	restore: (model) => ({ ...model, updating: null }),
 }).make({
 	init: () => ({
 		minecraftRequired: false,
+		updating: null,
 		menu: null,
 		iconMenu: false,
 		shift: false,
@@ -244,29 +283,27 @@ export const InstanceFrameNoDeps = Html.component({
 		duplicating: false,
 		duplicateRun: 0,
 		deleting: false,
-		settingsOpen: false,
-		settingsRun: 0,
 		exporting: false,
 		exportRun: 0,
 		listed: false,
 	}),
 	update: {
-		ClickedPlay: ($) =>
-			$.run(
-				PlayInstance.make({ instanceId: $.props.instanceId, quickPlay: { _tag: 'None' } }).pipe(
-					Command.match({
-						onSuccess: () => Message.FinishedAction(),
-						onFailure: (error) =>
-							error._tag === 'MinecraftAccountRequired'
-								? Message.NeededMinecraftAccount()
-								: Message.FailedPlay({ reason: error.reason }),
-					}),
-				),
-			),
+		// A member plays with what the share has now. When that can't be read they play what they have.
+		ClickedPlay: ($) => {
+			const { update } = $.queries
+			return AsyncResult.isSuccess(update) && update.value?.updateAvailable === true
+				? $.evolve({ updating: 'play' })
+				: $.run(play($.props.instanceId))
+		},
+		ReviewedUpdate: ($) => $.evolve({ updating: 'download' }),
+		ClosedUpdate: ($, { updated }) => {
+			const next = $.evolve({ updating: null })
+			return updated && $.model.updating === 'play' ? next.run(play($.props.instanceId)) : next
+		},
 		ClickedStop: ($) => $.run(StopInstance.make({ instanceId: $.props.instanceId }).pipe(finished)),
 		ClickedOpenSettings: ($) =>
-			$.evolve({ settingsOpen: true, settingsRun: $.model.settingsRun + 1 }),
-		ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
+			$.send(InstanceSettings, OpenedInstanceSettings({ section: 'general' })),
+		ClosedSettings: ($) => $.send(InstanceSettings, ClosedInstanceSettings()),
 		ClickedRepair: ($) =>
 			$.run(RepairInstance.make({ instanceId: $.props.instanceId }).pipe(finished)),
 		UsedFolder: ($, { use }) =>
@@ -291,11 +328,10 @@ export const InstanceFrameNoDeps = Html.component({
 				),
 			),
 		ClickedDuplicate: ($) =>
-			$.evolve({
-				settingsOpen: false,
-				duplicating: true,
-				duplicateRun: $.model.duplicateRun + 1,
-			}),
+			$.evolve({ duplicating: true, duplicateRun: $.model.duplicateRun + 1 }).send(
+				InstanceSettings,
+				ClosedInstanceSettings(),
+			),
 		ClosedDuplicate: ($) => $.evolve({ duplicating: false }),
 		ClickedExport: ($) => $.evolve({ exporting: true, exportRun: $.model.exportRun + 1 }),
 		ClosedExport: ($) => $.evolve({ exporting: false }),
@@ -306,7 +342,7 @@ export const InstanceFrameNoDeps = Html.component({
 				CreateShortcut.make({ instanceId: instance.id, instanceName: instance.name }).pipe(
 					Command.match({
 						onSuccess: (path) => Message.CreatedShortcut({ path }),
-						onFailure: (error) => Message.FailedAction({ reason: error.reason }),
+						onFailure: ({ reason }) => Message.FailedShortcut({ reason }),
 					}),
 				),
 			)
@@ -319,21 +355,31 @@ export const InstanceFrameNoDeps = Html.component({
 						NotificationChange.Added({
 							notification: {
 								title: $.reads.intl.formatMessage(messages.shortcutCreated),
-								text: path,
 								type: 'success',
-								autoCloseMs: 4000,
 							},
 						}),
 					),
+		FailedShortcut: ($, { reason }) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(libraryMessages.shortcutFailed),
+						text: reason,
+						type: 'error',
+					},
+				}),
+			),
 		ToggledMenu: ($, { menu }) => $.evolve({ menu, iconMenu: false, shift: false }),
 		ToggledIconMenu: ($, { open }) => $.evolve({ iconMenu: open }),
 		HeldShift: ($, { held }) => (held === $.model.shift ? $.model : $.evolve({ shift: held })),
 		ClickedDelete: ($) => $.evolve({ deleting: true }),
-		DeletedFromSettings: ($) => $.evolve({ settingsOpen: false, deleting: true }),
+		DeletedFromSettings: ($) =>
+			$.evolve({ deleting: true }).send(InstanceSettings, ClosedInstanceSettings()),
 		OpenedAppSettings: ($, { tab }) =>
-			$.evolve({ settingsOpen: false }).emit(InstanceFrameEvents.OpenAppSettings({ tab })),
-		DismissedCrash: ($) =>
-			$.run(DismissCrash.make({ instanceId: $.props.instanceId }).pipe(finished)),
+			$.send(InstanceSettings, ClosedInstanceSettings()).emit(
+				InstanceFrameEvents.OpenAppSettings({ tab }),
+			),
 		CancelledDelete: ($) => $.evolve({ deleting: false }),
 		// The page goes Home once the instance leaves the list.
 		ConfirmedDelete: ($) =>
@@ -390,7 +436,7 @@ export const InstanceFrameNoDeps = Html.component({
 		return instance === undefined ? [] : [Head.title(instance.name)]
 	},
 	view: (h, model) => {
-		const intl = h.reads.intl
+		const { intl, settings } = h.reads
 		const instance = findInstance(h.queries.instances, h.props.instanceId)
 		if (instance === undefined)
 			return AsyncResult.isSuccess(h.queries.instances)
@@ -405,9 +451,6 @@ export const InstanceFrameNoDeps = Html.component({
 			AsyncResult.isSuccess(h.queries.processes) &&
 			isPlaying(h.queries.processes.value, instance.id)
 		const starting = isListed(h.queries.launching, instance.id) || h.isRunning(PlayInstance)
-		const crash = AsyncResult.isSuccess(h.queries.crashes)
-			? h.queries.crashes.value.find((each) => each.instanceId === instance.id)
-			: undefined
 		const id = instance.id
 		const tabs = [
 			{
@@ -452,8 +495,10 @@ export const InstanceFrameNoDeps = Html.component({
 				label: intl.formatMessage(messages.historyTab),
 				href: AppRoute.InstanceHistory.href({ params: { id } }),
 				icon: HistoryIcon,
-				// PORT: Servers also shows it on the Play instance of a server the user owns.
-				shown: !instance.quarantined && instance.sharedInstance?.role === 'owner',
+				shown:
+					!instance.quarantined &&
+					instanceHistory(instance, serversOnCores(coresOf(h.queries.cores), h.queries.servers)) !==
+						null,
 			},
 		]
 		// The logs' console needs a bounded height, so only that tab's body scrolls.
@@ -505,29 +550,29 @@ export const InstanceFrameNoDeps = Html.component({
 			}),
 			h.div.class('px-6', fixed && 'shrink-0').children(
 				h.div.class('pb-4').children(NavTabs(h, { props: { links: tabs, route: h.props.path } })),
-				crash !== undefined &&
-					Admonition(h, {
-						type: 'critical',
-						header: intl.formatMessage(messages.crashed),
-						body: intl.formatMessage(messages.crashedBody),
-						timestamp: DateTime.toEpochMillis(crash.at),
-						dismissible: true,
-						onDismiss: Message.DismissedCrash(),
-						actions: [
-							ButtonLink(h, {
-								href: AppRoute.InstanceLogs.href({ params: { id } }),
-							}).children(TerminalSquareIcon(h), intl.formatMessage(messages.viewLogs)),
-						],
-					}).class('mb-4'),
+				InstanceBanners(h, {
+					key: 'banners',
+					props: { instance },
+					onEmit: {
+						ReviewUpdate: () => Message.ReviewedUpdate(),
+						Delete: () => Message.ClickedDelete(),
+					},
+				}),
 			),
 			h.div.class('px-6 pb-6', fixed && 'min-h-0 flex-1 overflow-y-auto').children(h.slots.default),
+			model.updating !== null &&
+				UpdateModal(h, {
+					key: 'update',
+					props: { instanceId: instance.id },
+					onEmit: { Closed: ({ updated }) => Message.ClosedUpdate({ updated }) },
+				}),
 			MinecraftRequiredModal(h, {
 				props: { open: model.minecraftRequired },
 				onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
 			}),
 			InstanceSettingsModal(h, {
-				key: `settings:${model.settingsRun}`,
-				props: { open: model.settingsOpen, instance },
+				key: `settings:${settings.run}`,
+				props: { open: settings.open, section: settings.section, instance },
 				onEmit: {
 					Closed: () => Message.ClosedSettings(),
 					Duplicate: () => Message.ClickedDuplicate(),
@@ -752,8 +797,9 @@ export const InstanceFrame = InstanceFrameNoDeps.pipe(
 			RecentIcons.layer,
 			SaveEditedIcon.layer,
 			ChangeInstanceIcon.layer,
-			Crashes.layer,
-			DismissCrash.layer,
+			ShareUpdatePreview.layer,
+			AccountCores.layer,
+			CoreServers.layer,
 			CreateShortcut.layer,
 			RemoveInstance.layer,
 			RepairInstance.layer,

@@ -34,6 +34,13 @@ class ServerIconImage extends Query.Service<ServerIconImage>()('servers/ServerIc
 	)
 }
 
+const sizeClasses = {
+	'20px': 'size-5 rounded-md',
+	'64px': 'size-16 rounded-2xl shadow-sm',
+	'112px': 'size-28 rounded-[20px]',
+	fill: 'size-full',
+}
+
 /** The server's icon: the editor's drawing, else its picture, else Minecraft's default. */
 export const ServerIcon = Html.component({
 	name: 'ServerIcon',
@@ -42,7 +49,8 @@ export const ServerIcon = Html.component({
 		coreName: Schema.String,
 		serverId: Schema.String,
 		icon: Server.fields.icon,
-		size: Schema.optional(Schema.Literals(['20px', '64px'])),
+		/** `fill` takes the whole of a frame that has its own edge and corners. */
+		size: Schema.optional(Schema.Literals(['20px', '64px', '112px', 'fill'])),
 	}),
 	model: Schema.Null,
 	message: UiSchema.TaggedEnum({}),
@@ -61,8 +69,9 @@ export const ServerIcon = Html.component({
 			const { image } = h.queries
 			return h.div
 				.class(
-					'relative flex shrink-0 overflow-hidden border-[1px] border-solid border-button-border bg-button-bg',
-					h.props.size === '20px' ? 'size-5 rounded-md' : 'size-16 rounded-2xl shadow-sm',
+					'relative flex shrink-0 overflow-hidden bg-button-bg',
+					h.props.size !== 'fill' && 'border-[1px] border-solid border-button-border',
+					sizeClasses[h.props.size ?? '64px'],
 				)
 				.children(
 					drawnIcon(h, h.props.icon?.config ?? null, 'Server Icon') ??

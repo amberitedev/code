@@ -44,6 +44,7 @@ export const SplitButton = <M, R = never>(
 					IconButton(h, { ...look, label: menuLabel, circular: false })
 						.attr('title', look.disabled === true ? undefined : menuLabel)
 						.children(DropdownIcon(h).attr('aria-hidden', 'true')),
+					look.disabled,
 				),
 			),
 	})

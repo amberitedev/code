@@ -1347,8 +1347,14 @@ export const AccountRpcs = RpcGroup.make(
 		payload: { ...ServerRef, userIds: IdList },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
+	/** Makes an invite link to the server. `replaces` is one that goes in the same write. */
 	Rpc.make('CreatePlayerLink', {
-		payload: { ...ServerRef, ...FollowedShare.fields, ...NewInviteLink.fields },
+		payload: {
+			...ServerRef,
+			...FollowedShare.fields,
+			...NewInviteLink.fields,
+			replaces: Schema.optionalKey(Schema.String),
+		},
 		success: Schema.Struct({ id: Schema.String }),
 		error: Schema.Union([NotFound, Forbidden]),
 	}),

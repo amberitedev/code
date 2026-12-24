@@ -1,16 +1,25 @@
 import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
+import { serversOnCores } from '@amberite/client-runtime/instanceList'
 import { Where } from '@amberite/client-runtime/instances'
-import { ShareHistory as ShareHistoryQuery } from '@amberite/client-runtime/queries/sharing'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { GetProject } from '@amberite/client-runtime/queries/modrinth'
+import {
+	AccountShareStorage,
+	ShareHistory as ShareHistoryQuery,
+	WatchInstance,
+} from '@amberite/client-runtime/queries/sharing'
+import { CoreServers } from '@amberite/client-runtime/servers'
 import type { SharedInstanceHistoryEntry } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { AvatarGroup } from '@amberite/ui/components/base/AvatarGroup'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
 import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
@@ -26,26 +35,35 @@ import * as Cause from 'effect/Cause'
 import { SecureRandom } from 'effect/crypto'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { changedItems, changeOf, changeTitle } from '../history.ts'
+import {
+	changedItems,
+	changeOf,
+	changeTitle,
+	instanceHistory,
+	playShareId,
+	serverHistory,
+} from '../history.ts'
+import { countedShares } from '../storage.ts'
 
 const messages = defineMessages({
-	emptyHeading: { id: 'sharing.history.empty-heading', defaultMessage: 'No history yet' },
-	emptyDescription: {
-		id: 'sharing.history.empty-description',
-		defaultMessage: 'Each update you push to your friends shows here, to restore later.',
-	},
+	empty: { id: 'sharing.history.empty', defaultMessage: 'No versions' },
 	failedHeading: { id: 'sharing.history.failed-heading', defaultMessage: 'Unable to load history' },
 	shared: { id: 'sharing.history.shared', defaultMessage: 'Shared' },
 	restore: { id: 'sharing.history.restore', defaultMessage: 'Restore' },
 	restoreTitle: { id: 'sharing.history.restore-title', defaultMessage: 'Restore this version?' },
-	restoreDescription: {
-		id: 'sharing.history.restore-description',
-		defaultMessage: "Changes that aren't pushed are lost.",
+	restoreInstanceDescription: {
+		id: 'sharing.history.restore-description.instance',
+		defaultMessage: "Changes to this instance that aren't pushed are lost.",
+	},
+	restoreServerDescription: {
+		id: 'sharing.history.restore-description.server',
+		defaultMessage: "Changes to this server that aren't pushed are lost.",
 	},
 	delete: { id: 'sharing.history.delete', defaultMessage: 'Delete' },
 	deleteTitle: { id: 'sharing.history.delete-title', defaultMessage: 'Delete this version?' },
@@ -53,7 +71,17 @@ const messages = defineMessages({
 		id: 'sharing.history.delete-description',
 		defaultMessage: "This can't be undone.",
 	},
-	failed: { id: 'sharing.history.failed', defaultMessage: 'Could not change the history' },
+	restoreFailed: {
+		id: 'sharing.history.restore-failed',
+		defaultMessage: 'Could not restore the version',
+	},
+	deleteFailed: {
+		id: 'sharing.history.delete-failed',
+		defaultMessage: 'Could not delete the version',
+	},
+	thisInstance: { id: 'sharing.history.storage.this', defaultMessage: 'This instance' },
+	otherInstances: { id: 'sharing.history.storage.others', defaultMessage: 'Other instances' },
+	storageUsed: { id: 'sharing.history.storage.used', defaultMessage: '{used} / {allowance}' },
 })
 
 const Change = Schema.TaggedUnion({
@@ -67,7 +95,7 @@ const Message = UiSchema.TaggedEnum({
 	Asked: { change: Schema.NullOr(Change) },
 	Confirmed: {},
 	Done: {},
-	Failed: { reason: Schema.String },
+	Failed: { change: Change, reason: Schema.String },
 })
 
 /**
@@ -77,6 +105,7 @@ const Message = UiSchema.TaggedEnum({
 export class ChangeHistory extends Command.Service<ChangeHistory>()('sharing/ChangeHistory', {
 	args: { where: Where, instanceId: Schema.String, change: Change },
 	success: Message,
+	invalidates: () => [AccountShareStorage],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
@@ -103,17 +132,48 @@ export class ChangeHistory extends Command.Service<ChangeHistory>()('sharing/Cha
 					Effect.catchTags({ RpcClientError: Effect.die }),
 					Effect.match({
 						onSuccess: () => Message.Done(),
-						onFailure: (error) => Message.Failed({ reason: error.message }),
+						onFailure: (error) => Message.Failed({ change, reason: error.message }),
 					}),
 				)
 		}),
 	).pipe(Layer.provide(SecureRandom.layerWebCrypto))
 }
 
+/** The Cores to look on for a Play instance's server. */
+const coresOf = (cores: AsyncResult.AsyncResult<typeof AccountCores.success.Type, unknown>) =>
+	Option.getOrUndefined(AsyncResult.value(cores)) ?? []
+
+/** Where the versions come from: null when there are none to show, undefined until it is known. */
+const sourceOf = (
+	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
+	queries: {
+		readonly instance: AsyncResult.AsyncResult<typeof WatchInstance.success.Type, unknown>
+		readonly cores: AsyncResult.AsyncResult<typeof AccountCores.success.Type, unknown>
+		readonly servers: Parameters<typeof serversOnCores>[1]
+	},
+) => {
+	if (where._tag === 'Core') {
+		const found = serversOnCores([{ id: where.coreId, name: where.name }], queries.servers).find(
+			({ server }) => server.serverId === instanceId,
+		)
+		if (found) return serverHistory(found)
+		return queries.servers.some(({ result }) => AsyncResult.isInitial(result)) ? undefined : null
+	}
+	if (AsyncResult.isInitial(queries.instance)) return undefined
+	const instance = Option.getOrNull(AsyncResult.value(queries.instance))
+	const cores = coresOf(queries.cores)
+	const source = instanceHistory(instance, serversOnCores(cores, queries.servers))
+	if (source !== null || playShareId(instance) === null) return source
+	return AsyncResult.isInitial(queries.cores) ||
+		queries.servers.some(({ result }) => AsyncResult.isInitial(result))
+		? undefined
+		: null
+}
+
 /**
- * The versions an owner's instance pushed to its share, newest first, as a timeline. Each opens
- * to what it changed, to restore or delete any but the latest, which everyone has. A member's
- * instance has none.
+ * The versions pushed to a share, newest first, as a timeline. Each opens to what it changed, to
+ * restore or delete any but the latest, which everyone has. An instance's and a server's own are
+ * changed here; what follows another shows that one's, to read only.
  */
 export const ShareHistoryNoDeps = Html.component({
 	name: 'ShareHistory',
@@ -127,9 +187,38 @@ export const ShareHistoryNoDeps = Html.component({
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
+		instance: {
+			query: WatchInstance,
+			args: ({ props }) =>
+				props.where._tag === 'Local' ? { instanceId: props.instanceId } : undefined,
+		},
+		cores: {
+			query: AccountCores,
+			args: ({ queries }) =>
+				playShareId(Option.getOrNull(AsyncResult.value(queries.instance))) === null
+					? undefined
+					: {},
+		},
+		servers: {
+			queryMany: CoreServers,
+			args: ({ props, queries }) =>
+				props.where._tag === 'Core'
+					? [{ coreId: props.where.coreId }]
+					: coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
+		},
 		history: {
 			query: ShareHistoryQuery,
-			args: ({ props }) => ({ where: props.where, instanceId: props.instanceId }),
+			args: ({ props, queries }) => {
+				const source = sourceOf(props, queries)
+				return source ? { where: source.where, instanceId: source.instanceId } : undefined
+			},
+		},
+		storage: {
+			query: AccountShareStorage,
+			args: ({ queries }) =>
+				Option.getOrNull(AsyncResult.value(queries.instance))?.sharedInstance?.role === 'owner'
+					? {}
+					: undefined,
 		},
 		projects: {
 			queryMany: GetProject,
@@ -167,12 +256,14 @@ export const ShareHistoryNoDeps = Html.component({
 						}),
 					),
 		Done: ($) => $.model,
-		Failed: ($, { reason }) =>
+		Failed: ($, { change, reason }) =>
 			$.send(
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.failed),
+						title: $.reads.intl.formatMessage(
+							change._tag === 'Delete' ? messages.deleteFailed : messages.restoreFailed,
+						),
 						text: reason,
 						type: 'error',
 					},
@@ -183,7 +274,9 @@ export const ShareHistoryNoDeps = Html.component({
 		const t = h.reads.intl.formatMessage
 		const ago = useRelativeTime(h.reads.intl, { style: 'narrow' })
 		const date = useFormatDateTime(h.reads.intl, { dateStyle: 'medium', timeStyle: 'short' })
-		const busy = h.isRunning(ChangeHistory)
+		const formatBytes = useFormatBytes(h.reads.intl)
+		const source = sourceOf(h.props, h.queries)
+		const busy = h.isRunning(ChangeHistory) || source?.installing === true
 		const asked = model.asked
 		const icons = new Map(
 			h.queries.projects.flatMap(({ result }) =>
@@ -196,7 +289,11 @@ export const ShareHistoryNoDeps = Html.component({
 				open: asked !== null,
 				title: t(asked?._tag === 'Delete' ? messages.deleteTitle : messages.restoreTitle),
 				description: t(
-					asked?._tag === 'Delete' ? messages.deleteDescription : messages.restoreDescription,
+					asked?._tag === 'Delete'
+						? messages.deleteDescription
+						: h.props.where._tag === 'Local'
+							? messages.restoreInstanceDescription
+							: messages.restoreServerDescription,
 				),
 				proceedIcon: asked?._tag === 'Delete' ? TrashIcon : RotateCounterClockwiseIcon,
 				proceedLabel: t(asked?._tag === 'Delete' ? messages.delete : messages.restore),
@@ -209,21 +306,63 @@ export const ShareHistoryNoDeps = Html.component({
 				AfterHide: () => undefined,
 			},
 		})
+		const empty = () => h.div.class('text-secondary').children(t(messages.empty))
+		const storageBar = () => {
+			const storage = Option.getOrUndefined(AsyncResult.value(h.queries.storage))
+			const instance = Option.getOrNull(AsyncResult.value(h.queries.instance))
+			if (storage === undefined || !source?.editable) return null
+			const share = countedShares(storage).find((each) => each.id === instance?.sharedInstance?.id)
+			if (share === undefined) return null
+			const others = storage.used - share.used
+			return h.div
+				.key('storage')
+				.class('flex items-center gap-4')
+				.children(
+					h.div.class('min-w-0 flex-1').children(
+						SegmentedBar(h, {
+							segments: [
+								{
+									id: 'this',
+									label: t(messages.thisInstance),
+									value: share.used,
+									color: share.color,
+									display: formatBytes(share.used, 1),
+								},
+								{
+									id: 'others',
+									label: t(messages.otherInstances),
+									value: others,
+									color: 'bg-gray',
+									display: formatBytes(others, 1),
+								},
+							],
+							max: storage.allowance,
+						}),
+					),
+					h.span.class('shrink-0 font-semibold tabular-nums text-contrast').children(
+						t(messages.storageUsed, {
+							used: formatBytes(share.used, 1),
+							allowance: formatBytes(storage.allowance, 0),
+						}),
+					),
+				)
+		}
+		if (source === null) return empty()
 		return AsyncResult.match(h.queries.history, {
 			onInitial: () => h.div.class('h-64'),
 			onFailure: ({ cause }) =>
-				EmptyState(h, {
-					type: 'no-connection',
-					heading: t(messages.failedHeading),
-					description: Cause.pretty(cause),
-				}),
+				// A followed instance can be on another of the owner's computers.
+				source?.editable === false &&
+				Option.exists(Cause.findErrorOption(cause), (error) => error._tag === 'NotFound')
+					? empty()
+					: EmptyState(h, {
+							type: 'no-connection',
+							heading: t(messages.failedHeading),
+							description: Cause.pretty(cause),
+						}),
 			onSuccess: ({ value }) => {
 				if (value.length === 0)
-					return EmptyState(h, {
-						type: 'no-documents',
-						heading: t(messages.emptyHeading),
-						description: t(messages.emptyDescription),
-					})
+					return h.div.class('flex flex-col gap-4').children(storageBar(), empty())
 				const rows = value.map((entry, index) => {
 					// The version the share started with, drawn as the start of the line.
 					const shared = entry.version === 1
@@ -238,6 +377,7 @@ export const ShareHistoryNoDeps = Html.component({
 				})
 				const viewing = rows.find(({ entry }) => entry.version === model.viewing)
 				return h.div.class('flex flex-col gap-4').children(
+					storageBar(),
 					h.div.class('flex flex-col').children(
 						rows.map((row, index) =>
 							h.div
@@ -381,6 +521,7 @@ export const ShareHistoryNoDeps = Html.component({
 													),
 										),
 							actions:
+								source?.editable === true &&
 								viewing !== undefined &&
 								!viewing.current &&
 								h.div.class('flex justify-between gap-2').children(
@@ -406,7 +547,7 @@ export const ShareHistoryNoDeps = Html.component({
 								),
 						},
 					}),
-					confirm,
+					source?.editable === true && confirm,
 				)
 			},
 		})
@@ -450,5 +591,15 @@ const versionMeta = <M>(
 }
 
 export const ShareHistory = ShareHistoryNoDeps.pipe(
-	Component.provide(Layer.mergeAll(ShareHistoryQuery.layer, GetProject.layer, ChangeHistory.layer)),
+	Component.provide(
+		Layer.mergeAll(
+			WatchInstance.layer,
+			AccountCores.layer,
+			CoreServers.layer,
+			ShareHistoryQuery.layer,
+			AccountShareStorage.layer,
+			GetProject.layer,
+			ChangeHistory.layer,
+		),
+	),
 )

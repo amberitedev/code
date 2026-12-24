@@ -20,7 +20,6 @@ const messages = defineMessages({
 	header: { id: 'app.instance.duplicate-modal.header', defaultMessage: 'Duplicate' },
 	name: { id: 'app.instance.duplicate-modal.name.label', defaultMessage: 'Name' },
 	duplicate: { id: 'app.instance.duplicate-modal.duplicate', defaultMessage: 'Duplicate' },
-	duplicated: { id: 'app.instance.duplicated', defaultMessage: 'Copying {name}' },
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -57,19 +56,7 @@ const DuplicateInstanceModalNoDeps = Html.component({
 					}),
 				),
 			),
-		Duplicated: ($) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.duplicated, {
-							name: $.props.instance.name,
-						}),
-						type: 'info',
-						autoCloseMs: 4000,
-					},
-				}),
-			).emit(DuplicateInstanceModalEvents.Closed()),
+		Duplicated: ($) => $.emit(DuplicateInstanceModalEvents.Closed()),
 		Failed: ($, { reason }) =>
 			$.send(
 				Notifications,

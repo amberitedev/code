@@ -1,10 +1,12 @@
 import type { PlayerLists } from '@amberite/contracts/core'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
+import { I18n } from '@amberite/ui/providers/i18n'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { englishIntl } from '../../i18n.ts'
 import { ChangePlayerAccess, PlayerAccess } from './PlayerAccess.ts'
 
 const server = { coreId: 'core', serverId: 'survival' }
@@ -25,6 +27,7 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof PlayerAccess>) => void) =>
 	Effect.map(HtmlScene.make(PlayerAccess, server), (s) =>
 		steps(
 			s
+				.shared(I18n, englishIntl)
 				.loaded('lists', lists)
 				.expectMount(
 					field.pipe(Locator.inside(HtmlLocator.role('region', { name: 'Whitelist' }))),

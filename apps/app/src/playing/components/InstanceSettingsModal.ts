@@ -1,18 +1,11 @@
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { WatchClientSettings, WatchSharedSettings } from '@amberite/client-runtime/queries/desktop'
-import {
-	IconConfig,
-	Instance,
-	InstanceUpdate,
-	ModLoader,
-	ReleaseChannel,
-} from '@amberite/contracts/engine'
+import { IconConfig, Instance, InstanceUpdate, ReleaseChannel } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
-import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
 import {
@@ -23,24 +16,18 @@ import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
-import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import BugIcon from '@modrinth/assets/icons/bug.svg?view'
-import CircleAlertIcon from '@modrinth/assets/icons/circle-alert.svg?view'
 import CodeIcon from '@modrinth/assets/icons/code.svg?view'
 import CoffeeIcon from '@modrinth/assets/icons/coffee.svg?view'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
-import HammerIcon from '@modrinth/assets/icons/hammer.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
-import PencilIcon from '@modrinth/assets/icons/pencil.svg?view'
 import RotateClockwiseIcon from '@modrinth/assets/icons/rotate-clockwise.svg?view'
-import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import ShieldIcon from '@modrinth/assets/icons/shield.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
-import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
@@ -52,10 +39,9 @@ import { JavaVersions, RecommendedJava, SystemMemory } from '../../java/java.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
 import { memorySlider } from '../../java/memory-slider.ts'
 import { SettingsTab } from '../../settings/message.ts'
-import { RelinkShare } from '../../sharing/components/RelinkShare.ts'
 import { InstanceTroubleshooting } from '../../troubleshooting/InstanceTroubleshooting.ts'
 import { troubleshootingMessages } from '../../troubleshooting/messages.ts'
-import { ChangeInstanceIcon, EditInstance, RepairInstance, SetInstanceGroups } from '../commands.ts'
+import { ChangeInstanceIcon, EditInstance, SetInstanceGroups } from '../commands.ts'
 import { RandomizeInstanceIcon, RecentIcons, SaveEditedIcon } from '../icons.ts'
 import {
 	CustomSection,
@@ -67,8 +53,7 @@ import {
 	resetSection,
 	SettingsSection,
 } from '../instanceSettings.ts'
-import { newInstanceLoaders, offeredGameVersions } from '../newInstance.ts'
-import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
+import { InstanceInstallation } from './InstanceInstallation.ts'
 import { SandboxSettingsForm } from './SandboxSettingsForm.ts'
 
 const messages = defineMessages({
@@ -138,30 +123,6 @@ const messages = defineMessages({
 		id: 'instance.settings.tabs.general.delete.button',
 		defaultMessage: 'Delete instance',
 	},
-	editInstallation: {
-		id: 'installation-settings.edit-installation.title',
-		defaultMessage: 'Edit installation',
-	},
-	editWarning: {
-		id: 'installation-settings.edit.warning-instance',
-		defaultMessage:
-			"We don't recommend editing your installation settings after installing content. If you want to edit them, be cautious as it may cause issues.",
-	},
-	loaderVersion: { id: 'installation-settings.loader-version', defaultMessage: '{loader} version' },
-	searchGameVersion: {
-		id: 'installation-settings.search-game-version',
-		defaultMessage: 'Search game version',
-	},
-	repairInstance: {
-		id: 'installation-settings.repair.instance-title',
-		defaultMessage: 'Repair instance',
-	},
-	repairDescription: {
-		id: 'installation-settings.repair.instance-description',
-		defaultMessage:
-			'Reinstalls Minecraft dependencies and checks for corruption. This may resolve issues if your game is not launching due to launcher-related errors.',
-	},
-	repairing: { id: 'app.instance.settings.repairing', defaultMessage: 'Repairing {name}' },
 	usingDefaults: {
 		id: 'instance.settings.source.using-app-defaults',
 		defaultMessage: 'Using the defaults from your app settings.',
@@ -306,15 +267,6 @@ const appSettingsTab = {
 	hooks: 'launchHooks',
 } as const satisfies Record<CustomSection, SettingsTab>
 
-/** The installation an edit picks, before it saves. */
-const InstallDraft = Schema.Struct({
-	loader: ModLoader,
-	gameVersion: Schema.String,
-	/** A loader version's id, or null for the newest stable one. */
-	loaderVersion: Schema.NullOr(Schema.String),
-	snapshots: Schema.Boolean,
-})
-
 const Message = UiSchema.TaggedEnum({
 	PickedTab: { tab: Schema.String },
 	Changed: { update: InstanceUpdate },
@@ -329,10 +281,6 @@ const Message = UiSchema.TaggedEnum({
 	ClickedIcon: { change: Schema.Literals(['pick', 'remove']) },
 	ToggledIconEditor: { open: Schema.Boolean },
 	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
-	EditedInstall: { draft: Schema.NullOr(InstallDraft) },
-	SavedInstall: {},
-	ClickedRepair: {},
-	Repairing: {},
 	ClickedDuplicate: {},
 	ClickedDelete: {},
 	Done: {},
@@ -362,7 +310,12 @@ const done = Command.match({
  */
 const InstanceSettingsModalNoDeps = Html.component({
 	name: 'InstanceSettingsModal',
-	props: Schema.Struct({ open: Schema.Boolean, instance: Instance }),
+	props: Schema.Struct({
+		open: Schema.Boolean,
+		instance: Instance,
+		/** The section it starts on, the first unless given. */
+		section: Schema.optional(SettingsSection),
+	}),
 	model: Schema.Struct({
 		tab: SettingsSection,
 		/** Typed text not yet saved, by field. */
@@ -371,7 +324,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 		memory: Schema.NullOr(Schema.Number),
 		/** Sections switched to custom that set no value of their own yet. */
 		customized: Schema.Array(CustomSection),
-		install: Schema.NullOr(InstallDraft),
 		iconEditor: Schema.Boolean,
 	}),
 	message: Message,
@@ -388,36 +340,17 @@ const InstanceSettingsModalNoDeps = Html.component({
 		},
 		javaVersions: { query: JavaVersions, args: () => ({}) },
 		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
-		gameVersions: {
-			query: GameVersions,
-			args: ({ model }) => (model.install === null ? undefined : {}),
-		},
-		loaderGameVersions: {
-			query: LoaderGameVersions,
-			args: ({ model }) =>
-				model.install === null || model.install.loader === 'vanilla'
-					? undefined
-					: { loader: model.install.loader },
-		},
-		loaderVersions: {
-			query: LoaderVersions,
-			args: ({ model }) =>
-				model.install === null || model.install.loader === 'vanilla'
-					? undefined
-					: { loader: model.install.loader, gameVersion: model.install.gameVersion },
-		},
 	},
 }).make({
-	init: () => ({
-		tab: 'general',
+	init: ($) => ({
+		tab: $.props.section ?? 'general',
 		drafts: {},
 		memory: null,
 		customized: [],
-		install: null,
 		iconEditor: false,
 	}),
 	update: {
-		PickedTab: ($, { tab }) => (isSection(tab) ? $.evolve({ tab, install: null }) : $.model),
+		PickedTab: ($, { tab }) => (isSection(tab) ? $.evolve({ tab }) : $.model),
 		Changed: ($, { update }) =>
 			$.run(EditInstance.make({ instanceId: $.props.instance.id, update }).pipe(done)),
 		Typed: ($, { field, text }) => $.evolve({ drafts: { ...$.model.drafts, [field]: text } }),
@@ -483,45 +416,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 					}),
 				),
 			),
-		EditedInstall: ($, { draft }) => $.evolve({ install: draft }),
-		SavedInstall: ($) => {
-			const draft = $.model.install
-			if (draft === null) return $.model
-			const { instance } = $.props
-			const loaderVersion = draft.loader === 'vanilla' ? null : (draft.loaderVersion ?? 'stable')
-			return $.evolve({ install: null }).run(
-				EditInstance.make({
-					instanceId: instance.id,
-					update: {
-						...(draft.loader === instance.loader ? {} : { loader: draft.loader }),
-						...(draft.gameVersion === instance.gameVersion
-							? {}
-							: { gameVersion: draft.gameVersion }),
-						...(loaderVersion === instance.loaderVersion ? {} : { loaderVersion }),
-					},
-				}).pipe(done),
-			)
-		},
-		ClickedRepair: ($) =>
-			$.run(
-				RepairInstance.make({ instanceId: $.props.instance.id }).pipe(
-					Command.match({
-						onSuccess: () => Message.Repairing(),
-						onFailure: (error) => Message.Failed({ reason: error.reason }),
-					}),
-				),
-			),
-		Repairing: ($) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.repairing, { name: $.props.instance.name }),
-						type: 'info',
-						autoCloseMs: 4000,
-					},
-				}),
-			).emit(InstanceSettingsModalEvents.Closed()),
 		ClickedDuplicate: ($) => $.emit(InstanceSettingsModalEvents.Duplicate()),
 		ClickedDelete: ($) => $.emit(InstanceSettingsModalEvents.Delete()),
 		Done: ($) => $.evolve({ memory: null }),
@@ -718,196 +612,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 							.children(TrashIcon(h).attr('aria-hidden', 'true'), t(messages.deleteButton)),
 						h.p.class('m-0').children(t(messages.deleteDescription)),
 					),
-			)
-		}
-
-		const installationTab = () => {
-			const loaderName = formatLoaderLabel(instance.loader)
-			const infoRows: ReadonlyArray<readonly [string, string]> = [
-				[t(commonMessages.platformLabel), loaderName],
-				[t(commonMessages.gameVersionLabel), instance.gameVersion],
-				...(instance.loader !== 'vanilla' && instance.loaderVersion !== null
-					? [[t(messages.loaderVersion, { loader: loaderName }), instance.loaderVersion] as const]
-					: []),
-			]
-			const info = h.div
-				.class(
-					'flex flex-col gap-2.5 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4',
-				)
-				.children(
-					infoRows.map(([label, value]) =>
-						h.div
-							.key(label)
-							.class('flex items-center justify-between')
-							.children(
-								h.span.class('text-primary').children(label),
-								h.span.class('font-semibold text-contrast').children(value),
-							),
-					),
-				)
-			const repair =
-				instance.loader !== 'vanilla' &&
-				h.div.class('flex flex-col gap-2.5').children(
-					heading(t(messages.repairInstance)),
-					h.div.children(
-						Button(h, { disabled: h.isRunning(RepairInstance) })
-							.on('click', Message.ClickedRepair())
-							.children(
-								HammerIcon(h).class('size-5').attr('aria-hidden', 'true'),
-								t(
-									h.isRunning(RepairInstance)
-										? commonMessages.repairingButton
-										: commonMessages.repairButton,
-								),
-							),
-					),
-					h.span.class('text-primary').children(t(messages.repairDescription)),
-				)
-			const relink = RelinkShare(h, { key: 'relink', props: { instance } })
-			if (instance.link !== null || model.install === null)
-				return h.div.class('flex flex-col gap-6').children(
-					h.div.class('flex flex-col gap-2.5').children(
-						heading(t(commonMessages.installationInfoTitle)),
-						info,
-						instance.link === null && [
-							h.div.class('flex flex-wrap gap-2').children(
-								Button(h, {})
-									.on(
-										'click',
-										Message.EditedInstall({
-											draft: {
-												loader: instance.loader,
-												gameVersion: instance.gameVersion,
-												loaderVersion: instance.loaderVersion,
-												snapshots: false,
-											},
-										}),
-									)
-									.children(
-										PencilIcon(h).class('size-5').attr('aria-hidden', 'true'),
-										t(commonMessages.editButton),
-									),
-							),
-							h.div
-								.class('flex items-start gap-2')
-								.children(
-									CircleAlertIcon(h).class('mt-0.5 size-5 shrink-0 text-orange'),
-									h.span.class('text-primary').children(t(messages.editWarning)),
-								),
-						],
-					),
-					repair,
-					relink,
-				)
-			const install = model.install
-			const edit = (change: Partial<typeof install>) =>
-				Message.EditedInstall({ draft: { ...install, ...change } })
-			const loaderGameVersions =
-				install.loader === 'vanilla'
-					? 'any'
-					: AsyncResult.isSuccess(h.queries.loaderGameVersions)
-						? new Set(h.queries.loaderGameVersions.value)
-						: undefined
-			const offered = AsyncResult.isSuccess(h.queries.gameVersions)
-				? offeredGameVersions(h.queries.gameVersions.value, loaderGameVersions, install.snapshots)
-				: undefined
-			const gameVersions =
-				offered === undefined || offered.includes(install.gameVersion)
-					? (offered ?? [])
-					: [install.gameVersion, ...offered]
-			const loaderVersions = AsyncResult.isSuccess(h.queries.loaderVersions)
-				? h.queries.loaderVersions.value
-				: []
-			const installLoaderName = formatLoaderLabel(install.loader)
-			const changed =
-				install.loader !== instance.loader ||
-				install.gameVersion !== instance.gameVersion ||
-				(install.loader !== 'vanilla' && install.loaderVersion !== instance.loaderVersion)
-			const field = <R = never>(label: string, control: View.Content<Message, R>) =>
-				h.div
-					.class('flex flex-col gap-2.5')
-					.children(h.span.class('font-semibold text-contrast').children(label), control)
-			return h.div.class('flex flex-col gap-6').children(
-				h.div.class('flex flex-col gap-2.5').children(
-					heading(t(messages.editInstallation)),
-					h.div
-						.class('flex flex-col gap-3 rounded-xl border border-solid border-surface-5 p-4')
-						.children(
-							field(
-								t(commonMessages.platformLabel),
-								SegmentedControl(h, {
-									label: t(commonMessages.platformLabel),
-									items: newInstanceLoaders.map((value) => ({
-										value,
-										label: formatLoaderLabel(value),
-									})),
-									value: install.loader,
-									onSelect: (loader) => edit({ loader, loaderVersion: null }),
-								}),
-							),
-							field(
-								t(commonMessages.gameVersionLabel),
-								SearchableCombobox(h, {
-									key: 'game-version',
-									props: {
-										options: gameVersions.map((id) => ({ value: id, label: id })),
-										value: install.gameVersion,
-										placeholder: t(commonMessages.selectVersionPlaceholder),
-										searchPlaceholder: t(messages.searchGameVersion),
-										emptyLabel: t(commonMessages.loadingLabel),
-										footer: {
-											label: t(
-												install.snapshots
-													? commonMessages.hideSnapshotsButton
-													: commonMessages.showAllVersionsButton,
-											),
-											on: install.snapshots,
-										},
-									},
-									onEmit: {
-										Selected: ({ value }) => edit({ gameVersion: value, loaderVersion: null }),
-										FooterClicked: () => edit({ snapshots: !install.snapshots }),
-									},
-								}),
-							),
-							install.loader !== 'vanilla' &&
-								field(
-									t(messages.loaderVersion, { loader: installLoaderName }),
-									SearchableCombobox(h, {
-										key: 'loader-version',
-										props: {
-											options: loaderVersions.map((each) => ({ value: each.id, label: each.id })),
-											value:
-												loaderVersions.find((each) => each.id === install.loaderVersion)?.id ??
-												loaderVersions.find((each) => each.stable)?.id ??
-												loaderVersions[0]?.id ??
-												null,
-											placeholder: t(commonMessages.selectVersionPlaceholder),
-											searchPlaceholder: t(commonMessages.searchVersionPlaceholder),
-											emptyLabel: t(commonMessages.loadingLabel),
-										},
-										onEmit: {
-											Selected: ({ value }) => edit({ loaderVersion: value }),
-											FooterClicked: () => undefined,
-										},
-									}),
-								),
-							h.div.class('flex flex-wrap gap-2').children(
-								Button(h, {
-									type: 'colored',
-									color: 'brand',
-									disabled: !changed || h.isRunning(EditInstance),
-								})
-									.on('click', Message.SavedInstall())
-									.children(SaveIcon(h).attr('aria-hidden', 'true'), t(commonMessages.saveButton)),
-								Button(h, { type: 'outlined' })
-									.on('click', Message.EditedInstall({ draft: null }))
-									.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
-							),
-						),
-				),
-				repair,
-				relink,
 			)
 		}
 
@@ -1124,7 +828,11 @@ const InstanceSettingsModalNoDeps = Html.component({
 			model.tab === 'general'
 				? generalTab()
 				: model.tab === 'installation'
-					? installationTab()
+					? InstanceInstallation(h, {
+							key: 'installation',
+							props: { instance },
+							onEmit: { Started: () => Message.RequestedHide() },
+						})
 					: model.tab === 'troubleshooting'
 						? InstanceTroubleshooting(h, {
 								key: 'troubleshooting',
@@ -1147,7 +855,8 @@ const InstanceSettingsModalNoDeps = Html.component({
 					tabs,
 					selected: model.tab,
 					hasBreadcrumb: true,
-					compact: true,
+					width: '1080px',
+					short: true,
 				},
 				onEmit: {
 					Hide: () => Message.RequestedHide(),
@@ -1216,15 +925,11 @@ export const InstanceSettingsModal = InstanceSettingsModalNoDeps.pipe(
 			SystemMemory.layer,
 			RecommendedJava.layer,
 			JavaVersions.layer,
-			GameVersions.layer,
-			LoaderGameVersions.layer,
-			LoaderVersions.layer,
 			SetInstanceGroups.layer,
 			ChangeInstanceIcon.layer,
 			RecentIcons.layer,
 			RandomizeInstanceIcon.layer,
 			SaveEditedIcon.layer,
-			RepairInstance.layer,
 			EditInstance.layer,
 		),
 	),

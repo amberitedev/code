@@ -1,6 +1,4 @@
-import type { AppDirectory } from '@amberite/contracts/host'
 import type { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Slider } from '@amberite/ui/components/base/Slider'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
@@ -12,12 +10,8 @@ import {
 	SettingsSection,
 	SettingsToggleRow,
 } from '@amberite/ui/layouts/shared/settings/SettingsRows'
-import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
-import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
-import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
-import XIcon from '@modrinth/assets/icons/x.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -25,6 +19,7 @@ import { JavaInstallations } from '../java/JavaInstallations.ts'
 import { memorySlider } from '../java/memory-slider.ts'
 import { troubleshootingMessages } from '../troubleshooting/messages.ts'
 import { AppCache } from './AppCache.ts'
+import { AppDirectory } from './AppDirectory.ts'
 import { ContentStorage } from './ContentStorage.ts'
 import { type Draft, SettingsMessage, type SlidingValues } from './message.ts'
 
@@ -36,8 +31,6 @@ export interface SystemContext {
 	readonly sliding: SlidingValues
 	/** This computer's memory in KiB, once it is known. */
 	readonly systemMemory: number | undefined
-	/** The platform's name for its file manager, such as File Explorer. */
-	readonly platform: 'windows' | 'macos' | 'linux' | undefined
 }
 
 const setClient = (client: ClientSettings, patch: Partial<ClientSettings>) =>
@@ -455,46 +448,6 @@ export const LaunchHooksTab = (h: Html.H<SettingsMessage>, { intl, shared }: Sys
 }
 
 const resourceMessages = defineMessages({
-	appDirectory: {
-		id: 'app.settings.resource-management.app-directory.title',
-		defaultMessage: 'App directory',
-	},
-	appDirectoryDescription: {
-		id: 'app.settings.resource-management.app-directory.description',
-		defaultMessage: 'Where Amberite stores instances and other files.',
-	},
-	pending: {
-		id: 'app.settings.resource-management.app-directory.pending',
-		defaultMessage: 'Your app directory will move to {path} the next time Amberite opens.',
-	},
-	cancelMove: {
-		id: 'app.settings.resource-management.app-directory.cancel-move',
-		defaultMessage: 'Cancel move',
-	},
-	moveNow: {
-		id: 'app.settings.resource-management.app-directory.move-now',
-		defaultMessage: 'Move and restart now',
-	},
-	openInFinder: {
-		id: 'app.settings.resource-management.app-directory.open-in-finder',
-		defaultMessage: 'Open in Finder',
-	},
-	openInExplorer: {
-		id: 'app.settings.resource-management.app-directory.open-in-explorer',
-		defaultMessage: 'Open in File Explorer',
-	},
-	openFolder: {
-		id: 'app.settings.resource-management.app-directory.open-folder',
-		defaultMessage: 'Open folder',
-	},
-	change: {
-		id: 'app.settings.resource-management.app-directory.change',
-		defaultMessage: 'Change directory',
-	},
-	changeToDefault: {
-		id: 'app.settings.resource-management.app-directory.change-to-default',
-		defaultMessage: 'Change to default',
-	},
 	downloads: {
 		id: 'app.settings.resource-management.maximum-concurrent-downloads.title',
 		defaultMessage: 'Maximum concurrent downloads',
@@ -517,8 +470,7 @@ const resourceMessages = defineMessages({
 
 export const ResourcesTab = (
 	h: Html.H<SettingsMessage>,
-	{ intl, client, sliding, platform }: SystemContext,
-	directory: AppDirectory | undefined,
+	{ intl, client, sliding }: SystemContext,
 ) => {
 	const m = resourceMessages
 	const countRow = (
@@ -540,82 +492,26 @@ export const ResourcesTab = (
 			}),
 			h.p.class('m-0 leading-tight text-secondary').children(description),
 		)
-	const openLabel =
-		platform === 'windows' ? m.openInExplorer : platform === 'macos' ? m.openInFinder : m.openFolder
-	return h.div.class('flex flex-col gap-6').children(
-		ContentStorage(h, {}),
-		h.section
-			.attr('aria-labelledby', 'app-directory-title')
-			.class('flex flex-col gap-2.5')
-			.children(
-				h.div
-					.class('flex flex-col gap-1')
-					.children(
-						h.h2
-							.id('app-directory-title')
-							.class('m-0 text-lg font-semibold text-contrast')
-							.children(intl.formatMessage(m.appDirectory)),
-						h.p.class('m-0 text-secondary').children(intl.formatMessage(m.appDirectoryDescription)),
-					),
-				h.div.class('card-surface flex flex-col gap-3 border-surface-5 p-4 shadow-none').children(
-					directory !== undefined &&
-						Button(h, { size: 'lg' })
-							.class('w-full !justify-between text-left')
-							.on('click', SettingsMessage.ClickedCopyDirectory({ path: directory.current }))
-							.children(
-								h.span
-									.class('min-w-0 truncate text-base font-semibold text-primary')
-									.children(directory.current),
-								ClipboardCopyIcon(h)
-									.class('size-5 shrink-0 text-secondary')
-									.attr('aria-hidden', 'true'),
-							),
-					directory?.movingTo != null &&
-						Admonition(h, {
-							type: 'warning',
-							body: intl.formatMessage(m.pending, { path: directory.movingTo }),
-							actions: [
-								h.div
-									.class('flex flex-wrap gap-2')
-									.children(
-										Button(h, { type: 'outlined' })
-											.on('click', SettingsMessage.ClickedCancelMove())
-											.children(XIcon(h), intl.formatMessage(m.cancelMove)),
-										Button(h, { type: 'colored', color: 'red' })
-											.on('click', SettingsMessage.ClickedRestartToMove())
-											.children(RefreshCwIcon(h), intl.formatMessage(m.moveNow)),
-									),
-							],
-						}).class('shadow-none'),
-					h.div.class('flex flex-wrap gap-2').children(
-						Button(h, { disabled: directory === undefined })
-							.on('click', SettingsMessage.ClickedOpenFolder({ folder: 'data' }))
-							.children(FolderOpenIcon(h), intl.formatMessage(openLabel)),
-						Button(h)
-							.on('click', SettingsMessage.ClickedChangeDirectory())
-							.children(FolderSearchIcon(h), intl.formatMessage(m.change)),
-						client.customDir !== null &&
-							Button(h, { type: 'quiet' })
-								.on('click', SettingsMessage.ClickedDefaultDirectory())
-								.children(intl.formatMessage(m.changeToDefault)),
-					),
-				),
+	return h.div
+		.class('flex flex-col gap-6')
+		.children(
+			ContentStorage(h, {}),
+			AppDirectory(h, {}),
+			countRow(
+				'maxConcurrentDownloads',
+				intl.formatMessage(m.downloads),
+				intl.formatMessage(m.downloadsDescription),
+				10,
+				true,
 			),
-		countRow(
-			'maxConcurrentDownloads',
-			intl.formatMessage(m.downloads),
-			intl.formatMessage(m.downloadsDescription),
-			10,
-			true,
-		),
-		countRow(
-			'maxConcurrentWrites',
-			intl.formatMessage(m.writes),
-			intl.formatMessage(m.writesDescription),
-			50,
-			false,
-		),
-	)
+			countRow(
+				'maxConcurrentWrites',
+				intl.formatMessage(m.writes),
+				intl.formatMessage(m.writesDescription),
+				50,
+				false,
+			),
+		)
 }
 
 const troubleshootingTabMessages = defineMessages({

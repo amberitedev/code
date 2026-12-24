@@ -1,5 +1,6 @@
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { defineMessages } from '@amberite/ui/composables/i18n'
 import { IconSchema } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -10,16 +11,20 @@ import { Html } from 'effect/ui/html'
 
 import { AccountWindows, OpenedSignIn } from '../account/windows.ts'
 
-const Message = UiSchema.TaggedEnum({
-	ClickedSignIn: {},
+const messages = defineMessages({
+	heading: {
+		id: 'settings.account-required.title',
+		defaultMessage: 'Sign in to Amberite',
+	},
 })
 
-/** A settings tab's signed-out state: what it needs an account for, and a way to sign in. */
+const Message = UiSchema.TaggedEnum({ ClickedSignIn: {} })
+
+/** A page or settings tab while signed out: what it needs an account for, and a way to sign in. */
 export const AccountRequired = Html.component({
 	name: 'AccountRequired',
 	props: Schema.Struct({
 		icon: IconSchema,
-		heading: Schema.String,
 		description: Schema.String,
 	}),
 	model: Schema.Null,
@@ -33,7 +38,7 @@ export const AccountRequired = Html.component({
 	view: (h) =>
 		EmptyState(h, {
 			icon: h.props.icon,
-			heading: h.props.heading,
+			heading: h.reads.intl.formatMessage(messages.heading),
 			description: h.props.description,
 			actions: [
 				Button(h, { type: 'colored', color: 'brand', size: 'xl', nativeType: 'button' })

@@ -19,7 +19,7 @@ import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Combobox } from 'effect/ui/kit'
 
-import { minecraftNameOf, nameOf } from '../../account/names.ts'
+import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
 import { peopleToAdd } from '../friends.ts'
 
 const messages = defineMessages({

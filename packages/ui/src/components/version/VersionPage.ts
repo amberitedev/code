@@ -320,7 +320,7 @@ export const VersionPage = <M, R = never>(
 	const showVersionColumn = loadingIncluded
 		? embedded.some((context) => context.dependency.versionId)
 		: included.some((row) => row.version)
-	const skeleton = (className: string) => h.div.class('animate-pulse bg-surface-3', className)
+	const skeleton = (className: string) => h.div.class('bg-surface-3', className)
 
 	return h.div.class('flex flex-col gap-4').children(
 		h.div.class('flex flex-wrap items-center justify-between gap-4').children(

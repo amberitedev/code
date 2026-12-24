@@ -7,6 +7,8 @@ import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { defineMessages } from '@amberite/ui/composables/i18n'
+import { I18n } from '@amberite/ui/providers/i18n'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
@@ -18,6 +20,44 @@ import { Html } from 'effect/ui/html'
 
 import { minecraftHead } from '../../account/components/MinecraftHead.ts'
 import { answer } from '../servers.ts'
+
+const messages = defineMessages({
+	unreachable: {
+		id: 'servers.player-access.unreachable',
+		defaultMessage: "Can't reach this server's players",
+	},
+	unreachableDescription: {
+		id: 'servers.player-access.unreachable-description',
+		defaultMessage: 'Check that your Core is running, then try again.',
+	},
+	title: { id: 'servers.player-access.title', defaultMessage: 'Who can join' },
+	whitelist: { id: 'servers.player-access.whitelist', defaultMessage: 'Whitelist' },
+	whitelistOn: {
+		id: 'servers.player-access.whitelist-on',
+		defaultMessage:
+			"Only these players and the server's operators can join. Everyone you share the server with is added for you.",
+	},
+	whitelistOff: {
+		id: 'servers.player-access.whitelist-off',
+		defaultMessage: 'Off. Anyone who finds this server can join, unless they are banned.',
+	},
+	shared: { id: 'servers.player-access.shared', defaultMessage: 'Shared' },
+	remove: {
+		id: 'servers.player-access.remove',
+		defaultMessage: 'Remove {name} from the whitelist',
+	},
+	allow: { id: 'servers.player-access.allow-name', defaultMessage: 'Minecraft name to add' },
+	add: { id: 'servers.player-access.add', defaultMessage: 'Add player' },
+	banned: { id: 'servers.player-access.banned', defaultMessage: 'Banned players' },
+	bannedDescription: {
+		id: 'servers.player-access.banned-description',
+		defaultMessage: 'They cannot join, even when they are on the whitelist.',
+	},
+	unban: { id: 'servers.player-access.unban', defaultMessage: 'Unban {name}' },
+	ban: { id: 'servers.player-access.ban-name', defaultMessage: 'Minecraft name to ban' },
+	reason: { id: 'servers.player-access.ban-reason', defaultMessage: 'Reason (optional)' },
+	banPlayer: { id: 'servers.player-access.ban', defaultMessage: 'Ban player' },
+})
 
 const Change = Schema.TaggedUnion({
 	SetWhitelist: { on: Schema.Boolean },
@@ -94,6 +134,7 @@ export const PlayerAccess = Html.component({
 		failed: Schema.NullOr(Schema.Struct({ change: Change, message: Schema.String })),
 	}),
 	message: Message,
+	reads: { intl: I18n },
 	queries: {
 		lists: {
 			query: ServerPlayerLists,
@@ -136,11 +177,12 @@ export const PlayerAccess = Html.component({
 			Failed: ($, { change, message }) => $.set({ ...$.model, failed: { change, message } }),
 		},
 		view: (h, model) => {
+			const t = h.reads.intl.formatMessage
 			if (AsyncResult.isFailure(h.queries.lists))
 				return EmptyState(h, {
 					type: 'no-connection',
-					heading: "Can't reach this server's players",
-					description: 'Check that your Core is running, then try again.',
+					heading: t(messages.unreachable),
+					description: t(messages.unreachableDescription),
 				})
 			if (!AsyncResult.isSuccess(h.queries.lists)) return h.div
 			const { whitelistOn, allowed, banned } = h.queries.lists.value
@@ -155,8 +197,9 @@ export const PlayerAccess = Html.component({
 					.class('m-0 text-red')
 					.children(model.failed.message)
 
-			const field = (name: typeof Field.Type, label: string) =>
-				Input(h, {
+			const field = (name: typeof Field.Type) => {
+				const label = t(messages[name])
+				return Input(h, {
 					key: name,
 					value: model[name],
 					placeholder: label,
@@ -166,6 +209,7 @@ export const PlayerAccess = Html.component({
 					wrapperClass: name === 'reason' ? 'min-w-40 flex-2' : 'min-w-40 flex-1',
 					onInput: (value) => Message.Typed({ field: name, text: String(value ?? '') }),
 				})
+			}
 
 			/** One player of `list`, which someone can be on both of. */
 			const row = (
@@ -194,27 +238,23 @@ export const PlayerAccess = Html.component({
 					)
 
 			return h.div.class('flex flex-col gap-4').children(
-				h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Who can join'),
+				h.h2.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.title)),
 				h.section
 					.key('whitelist')
-					.attr('aria-label', 'Whitelist')
+					.attr('aria-label', t(messages.whitelist))
 					.class(CARD)
 					.children(
 						h.div.class('flex items-center justify-between gap-4').children(
 							h.div
 								.class('flex flex-col gap-1')
 								.children(
-									h.span.class('font-semibold text-contrast').children('Whitelist'),
+									h.span.class('font-semibold text-contrast').children(t(messages.whitelist)),
 									h.span
 										.class('text-sm text-secondary')
-										.children(
-											whitelistOn
-												? "Only these players and the server's operators can join. Everyone you share the server with is added for you."
-												: 'Off. Anyone who finds this server can join, unless they are banned.',
-										),
+										.children(whitelistOn ? t(messages.whitelistOn) : t(messages.whitelistOff)),
 								),
 							Toggle(h, {
-								label: 'Whitelist',
+								label: t(messages.whitelist),
 								value: whitelistOn,
 								disabled: busy,
 								onInput: (on) => Message.Toggled({ on }),
@@ -232,9 +272,9 @@ export const PlayerAccess = Html.component({
 											player.shared &&
 												h.span
 													.class('rounded-full bg-button-bg px-2.5 py-1 text-sm font-semibold')
-													.children('Shared'),
+													.children(t(messages.shared)),
 											{
-												label: `Remove ${player.name} from the whitelist`,
+												label: t(messages.remove, { name: player.name }),
 												message: Message.ClickedRemove({ id: player.id }),
 											},
 										),
@@ -245,26 +285,24 @@ export const PlayerAccess = Html.component({
 							.class('flex flex-wrap items-center gap-2')
 							.on('submit', Message.SubmittedAllow(), { preventDefault: true })
 							.children(
-								field('allow', 'Minecraft name to add'),
+								field('allow'),
 								Button(h, {
 									nativeType: 'submit',
 									disabled: busy || model.allow.trim() === '',
-								}).children(PlusIcon(h), 'Add player'),
+								}).children(PlusIcon(h), t(messages.add)),
 							),
 						failure(false),
 					),
 				h.section
 					.key('bans')
-					.attr('aria-label', 'Banned players')
+					.attr('aria-label', t(messages.banned))
 					.class(CARD)
 					.children(
 						h.div
 							.class('flex flex-col gap-1')
 							.children(
-								h.span.class('font-semibold text-contrast').children('Banned players'),
-								h.span
-									.class('text-sm text-secondary')
-									.children('They cannot join, even when they are on the whitelist.'),
+								h.span.class('font-semibold text-contrast').children(t(messages.banned)),
+								h.span.class('text-sm text-secondary').children(t(messages.bannedDescription)),
 							),
 						banned.length > 0 &&
 							h.ul
@@ -280,7 +318,7 @@ export const PlayerAccess = Html.component({
 													.class('min-w-0 truncate text-sm text-secondary')
 													.children(player.reason),
 											{
-												label: `Unban ${player.name}`,
+												label: t(messages.unban, { name: player.name }),
 												message: Message.ClickedUnban({ id: player.id }),
 											},
 										),
@@ -291,13 +329,13 @@ export const PlayerAccess = Html.component({
 							.class('flex flex-wrap items-center gap-2')
 							.on('submit', Message.SubmittedBan(), { preventDefault: true })
 							.children(
-								field('ban', 'Minecraft name to ban'),
-								field('reason', 'Reason (optional)'),
+								field('ban'),
+								field('reason'),
 								Button(h, {
 									nativeType: 'submit',
 									color: 'red',
 									disabled: busy || model.ban.trim() === '',
-								}).children('Ban player'),
+								}).children(t(messages.banPlayer)),
 							),
 						failure(true),
 					),

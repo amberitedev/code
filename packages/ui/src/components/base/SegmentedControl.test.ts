@@ -3,41 +3,34 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { SegmentedControl } from './SegmentedControl.ts'
 
-const Side = Schema.Literals(['client', 'server', 'both'])
-const Message = UiSchema.TaggedEnum({ Picked: { side: Side } })
+const Message = UiSchema.TaggedEnum({ Picked: { value: Schema.String } })
 
-const Host = Html.component({
-	name: 'Host',
-	model: Schema.NullOr(Side),
+const Two = Html.component({
+	name: 'Two',
+	model: Schema.Struct({}),
 	message: Message,
 }).make({
-	init: () => null,
-	update: { Picked: ($, { side }) => $.set(side) },
-	view: (h, value) =>
-		SegmentedControl(h, {
-			label: 'Side',
-			items: [
-				{ value: 'client', label: 'Client' },
-				{ value: 'server', label: 'Server', disabled: true, tooltip: 'No Core' },
-				{ value: 'both', label: 'Both' },
-			],
-			value,
-			onSelect: (side) => Message.Picked({ side }),
-		}),
+	init: () => ({}),
+	update: { Picked: ($) => $.model },
+	view: (h) =>
+		h.div.children(
+			['Gamemode', 'Difficulty'].map((label) =>
+				SegmentedControl(h, {
+					label,
+					items: [{ value: 'easy', label: 'Easy' }],
+					value: 'easy',
+					onSelect: (value) => Message.Picked({ value }),
+				}),
+			),
+		),
 })
 
-const active = Locator.attr('aria-selected', 'true')
-
-it.effect('starts with nothing picked, then shows the pick', () =>
-	Effect.gen(function* () {
-		const play = yield* HtmlPlay.make(Host, {})
-		yield* play.expect(active).toBeAbsent()
-		yield* play.click(HtmlLocator.role('tab', { name: 'Both' }))
-		yield* play.expect(active).toHaveAccessibleName('Both')
-	}).pipe(Effect.provide(TestHost.layer())),
+it.effect('two on one page need no keys', () =>
+	Effect.map(HtmlScene.make(Two, {}), (scene) =>
+		scene.expect(HtmlLocator.role('tablist', { name: 'Difficulty' })).toExist(),
+	),
 )

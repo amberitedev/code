@@ -1,19 +1,20 @@
 import { MinecraftSignInFailed, SignInFailed } from '@amberite/contracts/accounts'
 import type { User } from '@amberite/contracts/backend'
+import { TrailingKeys } from '@amberite/ui/components/floating/ActionMenu'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
-import { Checkbox } from 'effect/ui/kit'
+import { Checkbox, Menu, MenuEvents } from 'effect/ui/kit'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { notLinkedNotification, signInFailedNotification } from '../sign-in-failure.ts'
 import { LinkMinecraftAccounts, SignIn } from '../sign-in.ts'
-import { AccountWindows, AnsweredAlsoYours, AskedAlsoYours } from '../windows.ts'
-import { AccountMenu, KeptAccounts, SignOut } from './AccountButton.ts'
+import { AccountWindows, AnsweredAlsoYours, AskedAlsoYours, OpenedSignIn } from '../windows.ts'
+import { AccountMenu, RemoveAccount, SignOut, SwitchAccount } from './AccountButton.ts'
 import { AlsoYoursModalNoDeps } from './AlsoYoursModal.ts'
 import {
 	MinecraftAccountsCardNoDeps,
@@ -34,6 +35,8 @@ const user = (id: string, username: string): User => ({
 	role: 'developer',
 	allowFriendRequests: null,
 })
+
+const picked = (value: string) => MenuEvents.Picked({ value })
 
 const steve = { id: '00000000-0000-4000-8000-000000000001', name: 'Steve', active: true }
 const alex = { id: '00000000-0000-4000-8000-000000000002', name: 'Alex', active: false }
@@ -66,7 +69,13 @@ it.effect("closing Microsoft's window asks again instead of going on", () =>
 	),
 )
 
-const unreachable = new SignInFailed({ reason: 'unreachable', detail: 'connection refused' })
+const rowOf = (name: string) =>
+	Locator.and(
+		Locator.className('group/button-menu-item'),
+		Locator.make(`the row of ${name}`, (root) =>
+			Locator.elements(root).filter((element) => Locator.textOf(element).includes(name)),
+		),
+	)
 
 it.effect('says why a sign-in failed', () =>
 	Effect.map(signInModal, (scene) =>
@@ -113,9 +122,21 @@ it.effect('links only the ticked accounts, and says which were not linked', () =
 	),
 )
 
-it.effect("the signed-in account's menu views the profile and signs out", () =>
+it.effect('signs in from the rail when no account is kept', () =>
 	Effect.map(
-		HtmlScene.make(AccountMenu, { signedIn: 'me', saved: ['alt'], developerMode: false }),
+		HtmlScene.make(AccountMenu, { signedIn: null, saved: [], developerMode: false }),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('account', { _tag: 'SignedOut' })
+				.click(HtmlLocator.role('button', { name: 'Sign in to Amberite' }))
+				.sent(AccountWindows, OpenedSignIn({ required: false })),
+	),
+)
+
+it.effect("the signed-in account's menu switches between, adds and removes accounts", () =>
+	Effect.map(
+		HtmlScene.make(AccountMenu, { signedIn: 'me', saved: ['me', 'alt'], developerMode: false }),
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
@@ -127,23 +148,36 @@ it.effect("the signed-in account's menu views the profile and signs out", () =>
 					cores: [],
 					shares: [],
 				})
-				.expect(HtmlLocator.role('link', { name: 'View profile' }))
-				.toHaveAttributes({ href: '/user/steve' })
-				.click(HtmlLocator.role('button', { name: 'Sign out' }))
+				.childEmit(
+					Menu,
+					'account',
+					MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null }),
+				)
+				.loaded('users', [user('me', 'steve'), user('alt', 'alex')])
+				.childEmit(
+					Menu,
+					'submenu:switch-account',
+					MenuEvents.RequestedOpen({ reason: 'item-press', triggerId: null }),
+				)
+				.expectMount(rowOf('steve'), TrailingKeys({}))
+				.expectMount(rowOf('alex'), TrailingKeys({}))
+				// The account in use stays as it is.
+				.childEmit(Menu, 'submenu:switch-account', picked('account-me'))
+				.childEmit(Menu, 'submenu:switch-account', picked('account-alt'))
+				.expectExact(SwitchAccount.make({ userId: 'alt' }))
+				.resolve(SwitchAccount, { _tag: 'Done' })
+				.click(HtmlLocator.role('button', { name: 'Remove account alex' }))
+				.expectExact(RemoveAccount.make({ userId: 'alt' }))
+				.resolve(RemoveAccount, { _tag: 'Done' })
+				.childEmit(Menu, 'submenu:switch-account', picked('add-account'))
+				.sent(AccountWindows, OpenedSignIn({ required: false }))
+				.childEmit(Menu, 'account', picked('sign-out'))
 				.expectExact(SignOut)
 				.resolve(SignOut, { _tag: 'Done' }),
 	),
 )
 
-it.effect('the menu names the other accounts kept, to switch to', () =>
-	Effect.map(HtmlScene.make(KeptAccounts, { ids: ['alt'] }), (scene) =>
-		scene
-			.shared(I18n, englishIntl)
-			.loaded('users', [user('alt', 'alex')])
-			.click(HtmlLocator.role('button', { name: 'alex' }))
-			.emitted({ _tag: 'Switch', userId: 'alt' }),
-	),
-)
+const unreachable = new SignInFailed({ reason: 'unreachable', detail: 'connection refused' })
 
 it.effect('plays as the account picked in the sidebar', () =>
 	Effect.map(HtmlScene.make(MinecraftAccountsCardNoDeps, {}), (scene) =>

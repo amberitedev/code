@@ -178,8 +178,8 @@ const previewInvite = Effect.fn('sharing.invites.previewInvite')(
 
 /**
  * A new invite link to the share `instanceId`, or with `server`, to be a player of that server.
- * The share's expired links go in the same write, and the one it `replaces`: nothing reads the
- * expired ones, and making a link is the only way to add more.
+ * The share's expired links go in the same write, and the one it `replaces`, if that is of the same
+ * share or server: nothing reads the expired ones, and making a link is the only way to add more.
  */
 export const createLink = Effect.fn('sharing.invites.createLink')(function* (
 	link: NewInviteLink,
@@ -193,7 +193,7 @@ export const createLink = Effect.fn('sharing.invites.createLink')(function* (
 	const expiration = yield* inIso((maxAge === 0 ? 31536000 : maxAge) * 1000)
 	yield* Effect.orDie(
 		sql.batch([
-			sql`DELETE FROM shared_instance_invites WHERE instance_id = ${instanceId} AND (expiration <= ${now()} OR id = ${replaces})`,
+			sql`DELETE FROM shared_instance_invites WHERE instance_id = ${instanceId} AND (expiration <= ${now()} OR (id = ${replaces} AND core_id IS ${server?.core_id ?? null} AND server_id IS ${server?.server_id ?? null}))`,
 			sql`INSERT INTO shared_instance_invites (id,instance_id,expiration,max_uses,core_id,server_id) VALUES (${id},${instanceId},${expiration},${link.maxUses ?? 0},${server?.core_id ?? null},${server?.server_id ?? null})`,
 		]),
 	)

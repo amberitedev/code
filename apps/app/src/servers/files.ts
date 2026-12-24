@@ -66,30 +66,12 @@ export class DownloadFromCore extends Command.Service<DownloadFromCore>()(
 	)
 }
 
-/** Installs a `.mrpack` the person picks on a Core's stopped server. */
-export class InstallModpackOnCore extends Command.Service<InstallModpackOnCore>()(
-	'servers/InstallModpackOnCore',
-	{
-		args: { coreId: Schema.String, serverId: Schema.String },
-		success: Transfer,
-	},
+/** Starts installing the `.mrpack` at `path` on a Core's stopped server. */
+export const uploadModpack = Effect.fn('uploadModpack')(function* (
+	desktop: Desktop['Service'],
+	session: Session['Service'],
+	upload: { readonly coreId: string; readonly serverId: string; readonly path: string },
 ) {
-	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const dialog = yield* Dialog
-			const desktop = yield* Desktop
-			const session = yield* Session
-			return ({ coreId, serverId }) =>
-				Effect.gen(function* () {
-					const path = yield* dialog.openFile({
-						title: 'Install a modpack',
-						filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }],
-					})
-					if (path === undefined) return Transfer.cases.Cancelled.make({})
-					const account = yield* signedInAccount
-					yield* desktop.UploadModpackToCore({ coreId, account, serverId, path })
-					return Transfer.cases.Done.make({})
-				}).pipe(Effect.provideService(Session, session), ended)
-		}),
-	)
-}
+	const account = yield* signedInAccount.pipe(Effect.provideService(Session, session))
+	yield* desktop.UploadModpackToCore({ ...upload, account })
+})

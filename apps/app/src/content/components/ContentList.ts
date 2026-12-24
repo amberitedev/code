@@ -22,13 +22,14 @@ import {
 	formatContentTypeSentence,
 	groupingMessages,
 } from '@amberite/ui/utils/common-messages'
+import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
@@ -37,6 +38,7 @@ import {
 	ChangeContentGroups,
 	CopyLink,
 	RefreshUpdates,
+	SetSides,
 	ShowTab,
 	UploadContent,
 } from '../commands.ts'
@@ -60,13 +62,16 @@ import {
 	versionIds,
 } from '../content.ts'
 import { KeptContentView, SaveContentView } from '../kept-view.ts'
-import { ContentMessage } from '../message.ts'
+import { ContentMessage, SideQuestion } from '../message.ts'
 import { messages } from '../messages.ts'
+import { sidesToRestore, sideWarning } from '../sides.ts'
 import { ConfirmDelete } from './ConfirmDelete.ts'
 import { BulkChange, ContentSelectionBar } from './ContentSelectionBar.ts'
 import { ContentTable, type RowLinks } from './ContentTable.ts'
 import { ContentToolbar } from './ContentToolbar.ts'
+import { ConfirmSide } from './EnabledFor.ts'
 import { LoadFailed } from './LoadFailed.ts'
+import { SharedContentCard } from './SharedContentCard.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
 import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
 import { UpdateAllModal, UpdateItem } from './UpdateAllModal.ts'
@@ -117,6 +122,12 @@ const removed = (paths: ReadonlyArray<string>, type: ContentType) => ({
 		paths.length > 1 ? { change: 'remove' as const, paths, type } : bulk,
 })
 
+/** Starts a change that keeps the file listed whatever is filtered. */
+const changed = (path: string) => ({
+	busy: (busy: ReadonlyArray<string>) => [...busy, path],
+	retained: (retained: ReadonlyArray<string>) => [...retained, path],
+})
+
 /** A change on `paths` ended, whether it worked or not. */
 const ended = (paths: ReadonlyArray<string>) => ({
 	busy: (busy: ReadonlyArray<string>) => without(busy, paths),
@@ -146,6 +157,8 @@ const ContentListModel = Schema.Struct({
 	busy: Schema.Array(Schema.String),
 	/** The change running on what was selected, which the selection bar tells about. */
 	bulk: Schema.NullOr(BulkChange),
+	/** The side asked about, still named while its question closes. */
+	changingSide: Schema.Struct({ open: Schema.Boolean, question: SideQuestion }),
 	updatingAll: Schema.Boolean,
 	/** What Update all lists, kept as it opened so a running update doesn't empty it. */
 	updateItems: Schema.Array(UpdateItem),
@@ -169,6 +182,7 @@ interface Shown {
 		readonly where: Where
 		readonly instanceId: string
 		readonly projectType?: string | undefined
+		readonly sides?: boolean | undefined
 	}
 	readonly model: typeof ContentListModel.Type
 	readonly queries: Parameters<typeof namesOf>[0] & {
@@ -178,6 +192,10 @@ interface Shown {
 		readonly view: AsyncResult.AsyncResult<ContentView, unknown>
 	}
 }
+
+/** The share someone else pushes to this instance. */
+const memberShareOf = (instance: Instance | null) =>
+	instance?.sharedInstance?.role === 'member' ? instance.sharedInstance : null
 
 /** What the list shows now, for the view and for what a message acts on. */
 const shownOf = ({ props, model, queries }: Shown) => {
@@ -196,6 +214,7 @@ const shownOf = ({ props, model, queries }: Shown) => {
 		groups: valueOf(queries.groups, []),
 		retained: model.retained,
 		createdGroups: model.createdGroups,
+		sides: props.sides === true,
 	})
 	return {
 		instance,
@@ -244,6 +263,11 @@ const updatesOf = (entries: ReadonlyArray<ContentEntry>, names: Names) =>
 				],
 	)
 
+const ContentListEvents = UiSchema.TaggedEnum({
+	/** The user asked for the page's installation settings. */
+	OpenedInstallation: {},
+})
+
 /**
  * An instance's content tab, wherever the instance lives: its linked modpack, then the files
  * outside it on a tab per type, with search, filters, groups, selection and the changes each file
@@ -255,9 +279,16 @@ export const ContentListNoDeps = Html.component({
 	props: Schema.Struct({
 		...At,
 		projectType: Schema.optional(Schema.String),
+		/** The page says above the list what provides part of the content. */
+		provided: Schema.optional(Schema.Boolean),
+		/** Whether each file can be turned on or off for the server and for its players. */
+		sides: Schema.optional(Schema.Boolean),
+		/** Why nothing can change now, for a reason the page already shows. */
+		busy: Schema.optional(Schema.String),
 	}),
 	model: ContentListModel,
 	message: ContentMessage,
+	events: ContentListEvents,
 	reads: { intl: I18n },
 	queries: {
 		instance: {
@@ -307,27 +338,70 @@ export const ContentListNoDeps = Html.component({
 				].map((id) => ({ id })),
 		},
 	},
+	// Leaving ends a running change, so nothing would tell this page that it finished.
+	restore: (model) => ({
+		...model,
+		busy: [],
+		bulk: null,
+		groupPending: null,
+		updatingAll: false,
+		switching: null,
+		removing: { ...model.removing, open: false },
+		changingSide: { ...model.changingSide, open: false },
+		deletingGroup: { ...model.deletingGroup, open: false },
+	}),
 	// Bound so a run they start outlives a re-render that moves them, such as the lock appearing.
 	children: ($) => {
 		const { where, instanceId } = $.props
 		const linked = AsyncResult.isSuccess($.queries.linked) ? $.queries.linked.value : null
-		const readOnly =
-			lockOf(
-				AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value : null,
-				AsyncResult.isSuccess($.queries.runs) ? $.queries.runs.value : [],
-				instanceId,
-			) !== null
+		const instance = AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value : null
+		const lock = lockOf(
+			instance,
+			AsyncResult.isSuccess($.queries.runs) ? $.queries.runs.value : [],
+			instanceId,
+		)
+		const share = where._tag === 'Local' ? memberShareOf(instance) : null
 		return {
+			sharedCard:
+				share !== null &&
+				instance !== null &&
+				Component.child(SharedContentCard, {
+					props: {
+						instanceId,
+						name: instance.name,
+						iconPath: instance.iconPath,
+						share,
+						updating: lock === messages.installing,
+					},
+					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
+				}),
 			linkedCard:
+				share === null &&
 				linked !== null &&
-				Component.child(LinkedModpackCard, { props: { where, instanceId, linked, readOnly } }),
+				Component.child(LinkedModpackCard, {
+					props: {
+						where,
+						instanceId,
+						name: instance?.name ?? '',
+						linked,
+						updating: lock === messages.installing,
+						// A friend's or a server project's modpack only changes with theirs.
+						canSwitch:
+							where._tag === 'Core' ||
+							(instance?.link?._tag === 'ModrinthModpack' && !instance.contentLocked),
+					},
+					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
+				}),
 			updateAll: Component.child(UpdateAllModal, {
 				props: { open: $.model.updatingAll, where, instanceId, items: $.model.updateItems },
 				onEmit: { Closed: () => ContentMessage.ClosedUpdateAll() },
 			}),
 			switchVersion: Component.child(SwitchVersionModal, {
 				props: { where, instanceId, target: $.model.switching },
-				onEmit: { Closed: () => ContentMessage.ClosedSwitchVersion() },
+				onEmit: {
+					Closed: () => ContentMessage.ClosedSwitchVersion(),
+					PickedPack: () => undefined,
+				},
 			}),
 		}
 	},
@@ -343,6 +417,10 @@ export const ContentListNoDeps = Html.component({
 		removing: { open: false, paths: [] },
 		busy: [],
 		bulk: null,
+		changingSide: {
+			open: false,
+			question: { path: '', side: 'server', enabled: true, warning: 'incompatible', title: '' },
+		},
 		updatingAll: false,
 		updateItems: [],
 		switching: null,
@@ -415,6 +493,47 @@ export const ContentListNoDeps = Html.component({
 				retained: (retained) =>
 					change === 'enable' || change === 'disable' ? [...retained, ...paths] : retained,
 			}).run(ChangeContent.make({ ...at($.props), paths, change })),
+		ClickedSide: ($, { path, side, enabled }) => {
+			const entry = shownOf($).entries.find(({ row }) => row.path === path)
+			const warning = entry === undefined ? null : sideWarning(entry, side, enabled)
+			return entry !== undefined && warning !== null
+				? $.evolve({
+						changingSide: {
+							open: true,
+							question: { path, side, enabled, warning, title: entry.title },
+						},
+					})
+				: $.evolve(changed(path)).run(
+						SetSides.make({ ...at($.props), path, sides: [{ side, enabled }] }),
+					)
+		},
+		ClosedSide: ($) => $.evolve({ changingSide: (changing) => ({ ...changing, open: false }) }),
+		ConfirmedSide: ($) => {
+			const { path, side, enabled } = $.model.changingSide.question
+			return $.evolve({
+				...changed(path),
+				changingSide: (changing) => ({ ...changing, open: false }),
+			}).run(SetSides.make({ ...at($.props), path, sides: [{ side, enabled }] }))
+		},
+		RestoredSides: ($, { path }) => {
+			const entry = shownOf($).entries.find(({ row }) => row.path === path)
+			return entry === undefined
+				? $.model
+				: $.evolve(changed(path)).run(
+						SetSides.make({
+							...at($.props),
+							path,
+							sides: sidesToRestore(entry).map((side) => ({ side, enabled: true })),
+						}),
+					)
+		},
+		FailedSides: ($, { path, reason }) => {
+			const name = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
+			return $.evolve(ended([path])).send(
+				Notifications,
+				failed($.reads.intl.formatMessage(messages.sidesFailed, { name }), reason),
+			)
+		},
 		ClickedBulkChange: ($, { paths, change }) =>
 			$.evolve({
 				busy: (busy) => [...busy, ...paths],
@@ -450,6 +569,7 @@ export const ContentListNoDeps = Html.component({
 		SelectedAll: ($, { paths }) => $.evolve({ selected: paths }),
 		ClearedSelection: ($) => $.evolve({ selected: [] }),
 		ClickedCopyLink: ($, { url }) => $.run(CopyLink.make({ url })),
+		ClickedInstallation: ($) => $.emit(ContentListEvents.OpenedInstallation()),
 		ClickedRefresh: ($) => $.evolve({ retained: [] }).run(RefreshUpdates.make(at($.props))),
 		ClickedUpdateAll: ($, { items }) => $.evolve({ updatingAll: true, updateItems: items }),
 		ClosedUpdateAll: ($) => $.evolve({ updatingAll: false }),
@@ -621,13 +741,16 @@ export const ContentListNoDeps = Html.component({
 			queries: h.queries,
 		})
 		const lock = lockOf(instance, valueOf(h.queries.runs, []), instanceId)
-		const locked = lock !== null
-		const lockText = lock === null ? undefined : t(lock)
+		const lockText = lock === null ? h.props.busy : t(lock)
+		const locked = lockText !== undefined
 		const removing = {
 			count: model.removing.paths.length,
 			itemType: formatContentTypeSentence(t, list.type, model.removing.paths.length),
 		}
-		const linked = valueOf(h.queries.linked, null)
+		const provided =
+			h.props.provided === true ||
+			valueOf(h.queries.linked, null) !== null ||
+			(where._tag === 'Local' && memberShareOf(instance) !== null)
 		const instanceSearch =
 			where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
 		const linksOf = ({ row, title, project, version, type }: ContentEntry): RowLinks => ({
@@ -676,7 +799,10 @@ export const ContentListNoDeps = Html.component({
 		]
 
 		return h.div.class('flex flex-col gap-4 pb-6').children(
-			lock !== null && Admonition(h, { type: 'info', header: t(messages.readOnly), body: t(lock) }),
+			lock !== null &&
+				h.props.busy === undefined &&
+				Admonition(h, { type: 'info', header: t(messages.readOnly), body: t(lock) }),
+			h.children.sharedCard(),
 			h.children.linkedCard(),
 			ReadyTransition(h, {
 				key: 'ready',
@@ -690,18 +816,16 @@ export const ContentListNoDeps = Html.component({
 					onSuccess: () =>
 						entries.length === 0
 							? EmptyState(h, {
-									type: 'empty-inbox',
+									icon: BoxIcon,
 									heading: t(
-										linked !== null
-											? messages.noExtraContentInstalled
-											: messages.noContentInstalled,
+										provided ? messages.noExtraContentInstalled : messages.noContentInstalled,
 									),
 									description: t(messages.emptyHint),
 									actions: [
 										...addButtons(t(messages.browseContent)),
 										// Refresh finds a pack's own update, and data packs copied into a server's world,
 										// which the Core does not watch.
-										(linked !== null || where._tag === 'Core') &&
+										(provided || where._tag === 'Core') &&
 											Button(h, { type: 'outlined', size: 'lg', disabled: refreshing })
 												.on('click', ContentMessage.ClickedRefresh())
 												.children(
@@ -711,7 +835,7 @@ export const ContentListNoDeps = Html.component({
 									],
 								})
 							: h.div.class('flex flex-col gap-4').children(
-									linked !== null &&
+									provided &&
 										h.span
 											.class('text-2xl font-semibold leading-8 text-contrast')
 											.children(t(messages.additionalContent)),
@@ -762,6 +886,13 @@ export const ContentListNoDeps = Html.component({
 			}),
 			h.children.updateAll(),
 			h.children.switchVersion(),
+			ConfirmSide(h, {
+				intl,
+				...model.changingSide,
+				disabled: locked,
+				onConfirm: ContentMessage.ConfirmedSide(),
+				onClose: ContentMessage.ClosedSide(),
+			}),
 			ConfirmDelete(h, {
 				key: 'remove',
 				intl,
@@ -809,6 +940,7 @@ export const ContentList = ContentListNoDeps.pipe(
 			ChangeContentGroups.layer,
 			RefreshUpdates.layer,
 			SaveContentView.layer,
+			SetSides.layer,
 			ShowTab.layer,
 			UploadContent.layer,
 		),

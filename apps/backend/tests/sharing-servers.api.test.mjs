@@ -51,7 +51,14 @@ NodeTest.test("a server's players read the share it follows", async () => {
 		}
 		const shareLink = await call('CreateInvite', { id })
 		await call('AcceptInvite', { id, inviteId: shareLink.id }, 'mra_stranger')
-		const serverLink = await call('CreatePlayerLink', { ...srv1, ...server, maxUses: 5 })
+		const old = await call('CreatePlayerLink', { ...srv1, ...server })
+		const serverLink = await call('CreatePlayerLink', {
+			...srv1,
+			...server,
+			maxUses: 5,
+			replaces: old.id,
+		})
+		await refused(backend.call('GetInvite', { id: old.id }), 'NotFound')
 		NodeAssert.deepEqual(
 			(await share(id)).users.links.map((link) => link.id),
 			[shareLink.id],
@@ -85,7 +92,13 @@ NodeTest.test("a server's players read the share it follows", async () => {
 		await call('AcceptInvite', { id, inviteId: shareLink.id }, 'mra_other')
 		const srv2 = { coreId: 'core2', serverId: 'srv2' }
 		const other = { instanceId: id, name: 'Other SMP', port: 25565, outside: null, maxUses: 5 }
-		const memberLink = await call('CreatePlayerLink', { ...srv2, ...other }, 'mra_other')
+		// Their link takes the place of none but their own server's.
+		const memberLink = await call(
+			'CreatePlayerLink',
+			{ ...srv2, ...other, replaces: shareLink.id },
+			'mra_other',
+		)
+		await backend.call('GetInvite', { id: shareLink.id })
 		// Its link shows the server and its owner, not the instance's members.
 		const shown = await sharing.preview(memberLink.id)
 		NodeAssert.deepEqual(
