@@ -103,6 +103,14 @@ pub fn fold_case(path: &str) -> String {
         .collect()
 }
 
+/// Whether the file at `path` names who may join a server or run it. Minecraft takes the text ones
+/// in at its next start, whatever version it is.
+pub fn is_player_list(path: &str) -> bool {
+    ["ops.json", "ops.txt", "whitelist.json", "white-list.txt"]
+        .iter()
+        .any(|file| fold_case(file) == fold_case(path))
+}
+
 /// Whether a server-owned file is at `path` for a server whose world is `level_name`. Compared
 /// without case on every OS: protecting `World/` on Linux too costs nothing.
 pub fn is_server_owned(path: &str, level_name: &str) -> bool {

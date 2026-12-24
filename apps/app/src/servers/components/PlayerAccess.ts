@@ -86,10 +86,7 @@ export class ChangePlayerAccess extends Command.Service<ChangePlayerAccess>()(
 	{
 		args: { coreId: Schema.String, serverId: Schema.String, change: Change },
 		success: Message,
-		invalidates: ({ coreId, serverId }) => [
-			ServerPlayerLists.entry({ coreId, serverId }),
-			ServerActivity,
-		],
+		invalidates: () => [ServerActivity],
 	},
 ) {
 	static readonly layer = this.toLayer(

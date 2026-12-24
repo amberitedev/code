@@ -193,7 +193,8 @@ fn set_address(
 /// Files in a server folder are written by mods too: never follow a link they planted, and
 /// read at most 1 MB. Only for files directly in a folder Core made, such as the server folder
 /// itself: a link in a folder above the file is not checked. One that is not UTF-8 is Latin-1, as
-/// Minecraft reads an old `server.properties`.
+/// Minecraft before 1.20 writes `server.properties`. Its accents come as escapes, which every
+/// version reads right once the file is written again.
 pub fn read_server_file(path: &Path) -> io::Result<String> {
     let mut bytes = Vec::new();
     no_follow(std::fs::File::options().read(true))
@@ -202,7 +203,15 @@ pub fn read_server_file(path: &Path) -> io::Result<String> {
         .take(1024 * 1024)
         .read_to_end(&mut bytes)?;
     Ok(String::from_utf8(bytes).unwrap_or_else(|error| {
-        error.as_bytes().iter().copied().map(char::from).collect()
+        let mut text = String::new();
+        for &byte in error.as_bytes() {
+            if byte.is_ascii() {
+                text.push(char::from(byte));
+            } else {
+                text.push_str(&format!("\\u{byte:04x}"));
+            }
+        }
+        text
     }))
 }
 
@@ -299,7 +308,7 @@ mod tests {
         set_address(dir.path(), 25565, None).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "motd=\u{e9} and more\nserver-port=25565\n"
+            "motd=\\u00e9 and more\nserver-port=25565\n"
         );
         write_server_file(&path, b"short").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"short");

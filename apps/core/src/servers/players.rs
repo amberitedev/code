@@ -1,10 +1,10 @@
-//! Who may join a server: its `whitelist.json` and `banned-players.json`.
+//! Who may join a server: its whitelist and its bans.
 //!
-//! The files are the truth. Minecraft reads them at its start and writes them after a console
-//! command, so Core changes the file first and then tells a running server. The whitelist follows
-//! who the server is shared with ([`Servers::share_players`]): `shared_players` holds them as Core
-//! last heard, so each goes on the list once and one taken off by hand stays off. Someone with an
-//! account taken off or banned gets no other account on it by linking one.
+//! The files are the truth ([`PlayerFiles`]). Minecraft reads them at its start and writes them after
+//! a console command, so Core changes the file first and then tells a running server. The whitelist
+//! follows who the server is shared with ([`Servers::share_players`]): `shared_players` holds them as
+//! Core last heard, so each goes on the list once and one taken off by hand stays off. Someone with
+//! an account taken off or banned gets no other account on it by linking one.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -12,27 +12,26 @@ use std::{
     path::Path,
 };
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::{
-    Phase, ServerError, Servers,
-    launch::{read_server_file, write_server_file},
+    Phase, ServerError, Servers, platform,
+    player_files::{Entry, List, PlayerFiles, offline_id},
     properties, server_rows,
 };
 
 rsfx::import!({ AllowedPlayer, BannedPlayer, PlayerLists } from "@amberite/contracts/core");
 rsfx::import!({ PlayerAccounts } from "@amberite/contracts/backend");
 
-const WHITELIST: &str = "whitelist.json";
-const BANS: &str = "banned-players.json";
-/// Its operators, whom Minecraft lets in whatever the whitelist says.
-const OPS: &str = "ops.json";
 const WHITELIST_ON: &str = "white-list";
-/// Has Minecraft send away those online who are not on the whitelist.
-const ENFORCE: &str = "enforce-whitelist";
 /// What Minecraft writes as the reason of a ban without one.
 const NO_REASON: &str = "Banned by an operator.";
+
+/// What `WatchPlayerLists` of a server is read again for.
+pub fn key(server_id: &str) -> String {
+    format!("players:{server_id}")
+}
 
 /// A Minecraft account by its id, with dashes, and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,55 +56,18 @@ impl Player {
     }
 }
 
-/// An entry of either file. `rest` keeps what only Minecraft uses.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Entry {
-    uuid: String,
-    name: String,
-    #[serde(flatten)]
-    rest: Map<String, Value>,
-}
-
-impl Entry {
-    fn is(&self, id: &str) -> bool {
-        self.uuid.eq_ignore_ascii_case(id)
-    }
-}
-
-fn read(dir: &Path, file: &str) -> io::Result<Vec<Entry>> {
-    match read_server_file(&dir.join(file)) {
-        Ok(text) if text.trim().is_empty() => Ok(Vec::new()),
-        Ok(text) => Ok(serde_json::from_str(&text)?),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
-    }
-}
-
-fn write(dir: &Path, file: &str, entries: &[Entry]) -> io::Result<()> {
-    write_server_file(
-        &dir.join(file),
-        serde_json::to_string_pretty(entries)?.as_bytes(),
-    )
-}
-
-/// Turns the whitelist in `server.properties` on or off. Minecraft reads `enforce-whitelist` only
-/// at its start, so it stays on for a whitelist turned on later.
+/// Turns the whitelist in `server.properties` on or off.
 pub fn set_whitelist(dir: &Path, on: bool) -> io::Result<()> {
     properties::patch(
         dir,
-        &BTreeMap::from([
-            (WHITELIST_ON.to_owned(), Some(on.to_string())),
-            (ENFORCE.to_owned(), Some(true.to_string())),
-        ]),
+        &BTreeMap::from([(WHITELIST_ON.to_owned(), Some(on.to_string()))]),
     )
 }
 
-/// Has a new server let in only whom it is told to. A pack only adds files a server lacks, so its
-/// own lists let nobody in.
+/// Has a new server let in only whom it is told to.
 pub fn invite_only(dir: &Path) -> io::Result<()> {
     set_whitelist(dir, true)?;
-    write(dir, WHITELIST, &[])?;
-    write(dir, OPS, &[])
+    PlayerFiles::open(dir.to_owned(), None)?.settle()
 }
 
 fn whitelist_on(dir: &Path) -> io::Result<bool> {
@@ -121,17 +83,47 @@ pub fn whitelist_settings(
 ) -> io::Result<BTreeMap<String, Option<String>>> {
     Ok(properties::read(dir)?
         .into_iter()
-        .filter(|(key, _)| [WHITELIST_ON, ENFORCE].contains(&key.as_str()))
+        .filter(|(key, _)| key == WHITELIST_ON)
         .map(|(key, value)| (key, Some(value)))
         .collect())
 }
 
 impl Servers {
+    /// The lists of a server, as the Minecraft version it has now keeps them.
+    pub async fn player_files(
+        &self,
+        id: &str,
+    ) -> Result<PlayerFiles, ServerError> {
+        let platform =
+            platform::platform(&self.engine, id)
+                .await
+                .map_err(|error| {
+                    ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
+                })?;
+        Ok(PlayerFiles::open(
+            self.paths.server(id),
+            platform.as_ref().map(|platform| &*platform.game_version),
+        )?)
+    }
+
+    /// Has the lists be what the server that starts now reads.
+    pub(super) async fn settle_players(
+        &self,
+        id: &str,
+    ) -> Result<(), ServerError> {
+        let _lists = self.lists.lock().await;
+        Ok(self.player_files(id).await?.settle()?)
+    }
+
+    fn players_changed(&self, id: &str) {
+        self.engine.pool().reactivity().invalidate([key(id)]);
+    }
+
     pub async fn player_lists(
         &self,
         id: &str,
     ) -> Result<PlayerLists, ServerError> {
-        let dir = self.paths.server(id);
+        let files = self.player_files(id).await?;
         let shared: HashSet<String> = sqlx::query_scalar(
             "SELECT minecraft_id FROM shared_players WHERE server_id = ? AND added",
         )
@@ -141,8 +133,9 @@ impl Servers {
         .into_iter()
         .collect();
         Ok(PlayerLists {
-            whitelist_on: whitelist_on(&dir)?,
-            allowed: read(&dir, WHITELIST)?
+            whitelist_on: whitelist_on(files.dir())?,
+            allowed: files
+                .read(List::Whitelist)?
                 .into_iter()
                 .map(|entry| AllowedPlayer {
                     shared: shared.contains(&entry.uuid),
@@ -150,14 +143,17 @@ impl Servers {
                     name: entry.name,
                 })
                 .collect(),
-            banned: read(&dir, BANS)?
+            banned: files
+                .read(List::Bans)?
                 .into_iter()
                 .map(|entry| BannedPlayer {
                     reason: entry
                         .rest
                         .get("reason")
                         .and_then(Value::as_str)
-                        .filter(|reason| *reason != NO_REASON)
+                        .filter(|reason| {
+                            !reason.is_empty() && *reason != NO_REASON
+                        })
                         .map(str::to_owned),
                     id: entry.uuid,
                     name: entry.name,
@@ -177,31 +173,62 @@ impl Servers {
             return Err(ServerError::Installing);
         }
         set_whitelist(&self.paths.server(id), on)?;
+        self.players_changed(id);
         if !on {
             return self.tell_running(id, "whitelist off").await;
         }
         // While it was off, the server was not told who was put on it.
         self.tell_running(id, "whitelist reload").await?;
-        self.tell_running(id, "whitelist on").await
+        self.tell_running(id, "whitelist on").await?;
+        self.send_away(id, &self.player_files(id).await?).await
     }
 
     /// Has a running server follow a changed whitelist, on which `operators` lost their rights.
-    /// Either command sends away everyone not on the whitelist, in Minecraft 1.21 even while it is
-    /// off. A reload can wait until it is on. `deop` cannot: the game writes the operators it
-    /// remembers back to the file.
     async fn reload_whitelist(
         &self,
         id: &str,
+        files: &PlayerFiles,
         operators: &[String],
     ) -> Result<(), ServerError> {
+        self.players_changed(id);
         // Mods write that file too, so its names are not trusted in a command.
         for name in operators.iter().filter(|name| is_name(name)) {
             self.tell_running(id, &format!("deop {name}")).await?;
         }
-        if !whitelist_on(&self.paths.server(id))? {
+        if !whitelist_on(files.dir())? {
             return Ok(());
         }
-        self.tell_running(id, "whitelist reload").await
+        self.tell_running(id, "whitelist reload").await?;
+        self.send_away(id, files).await
+    }
+
+    /// Sends away those online who are not on the whitelist. Core does, since Minecraft before 1.13
+    /// cannot, and with `enforce-whitelist` later versions also do it while the whitelist is off.
+    async fn send_away(
+        &self,
+        id: &str,
+        files: &PlayerFiles,
+    ) -> Result<(), ServerError> {
+        let Some(insight) = self.insight(id) else {
+            return Ok(());
+        };
+        let mut may_stay = files.read(List::Whitelist)?;
+        may_stay.extend(files.read(List::Ops)?);
+        for name in insight.players {
+            if !may_stay
+                .iter()
+                .any(|entry| entry.name.eq_ignore_ascii_case(&name))
+            {
+                self.tell_running(
+                    id,
+                    &format!(
+                        "kick {name} You are not on this server's whitelist."
+                    ),
+                )
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     /// Puts `account` on the whitelist by hand, so no longer sharing the server keeps it there.
@@ -211,7 +238,8 @@ impl Servers {
         account: &Account,
     ) -> Result<(), ServerError> {
         let _lists = self.lists.lock().await;
-        self.change_whitelist(id, std::slice::from_ref(account), &[])?;
+        let files = self.player_files(id).await?;
+        change_whitelist(&files, std::slice::from_ref(account), &[])?;
         sqlx::query(
             "UPDATE shared_players SET added = 0 WHERE server_id = ? AND minecraft_id = ?",
         )
@@ -219,7 +247,7 @@ impl Servers {
         .bind(&account.id)
         .execute(&self.db)
         .await?;
-        self.reload_whitelist(id, &[]).await
+        self.reload_whitelist(id, &files, &[]).await
     }
 
     /// Takes `account` off the whitelist. While the server is shared with them, they stay off.
@@ -230,14 +258,17 @@ impl Servers {
         account: &str,
     ) -> Result<Option<String>, ServerError> {
         let _lists = self.lists.lock().await;
-        let name = read(&self.paths.server(id), WHITELIST)?
+        let files = self.player_files(id).await?;
+        let Some(entry) = files
+            .read(List::Whitelist)?
             .into_iter()
-            .find(|entry| entry.is(account))
-            .map(|entry| entry.name);
-        let operators =
-            self.change_whitelist(id, &[], &[account.to_owned()])?;
-        self.reload_whitelist(id, &operators).await?;
-        Ok(name)
+            .find(|entry| entry.has_id(account))
+        else {
+            return Ok(None);
+        };
+        let operators = change_whitelist(&files, &[], &[entry.account()])?;
+        self.reload_whitelist(id, &files, &operators).await?;
+        Ok(Some(entry.name))
     }
 
     pub async fn ban(
@@ -247,17 +278,15 @@ impl Servers {
         reason: Option<&str>,
     ) -> Result<(), ServerError> {
         let _lists = self.lists.lock().await;
-        let dir = self.paths.server(id);
+        let files = self.player_files(id).await?;
         // A line break would run a second console command.
         let reason = reason
             .map(|reason| reason.replace(char::is_control, " "))
             .map(|reason| reason.trim().to_owned())
             .filter(|reason| !reason.is_empty());
-        let mut bans = read(&dir, BANS)?;
-        bans.retain(|entry| !entry.is(&account.id));
+        let mut bans = files.read(List::Bans)?;
+        bans.retain(|entry| !files.is(entry, account));
         bans.push(Entry {
-            uuid: account.id.clone(),
-            name: account.name.clone(),
             rest: Map::from_iter(
                 [
                     (
@@ -275,8 +304,10 @@ impl Servers {
                 ]
                 .map(|(key, value)| (key.to_owned(), Value::String(value))),
             ),
+            ..Entry::new(account)
         });
-        write(&dir, BANS, &bans)?;
+        files.write(List::Bans, &bans)?;
+        self.players_changed(id);
         let command = match reason {
             Some(reason) => format!("ban {} {reason}", account.name),
             None => format!("ban {}", account.name),
@@ -291,14 +322,16 @@ impl Servers {
         account: &str,
     ) -> Result<Option<String>, ServerError> {
         let _lists = self.lists.lock().await;
-        let dir = self.paths.server(id);
-        let (lifted, bans): (Vec<_>, Vec<_>) = read(&dir, BANS)?
+        let files = self.player_files(id).await?;
+        let (lifted, bans): (Vec<_>, Vec<_>) = files
+            .read(List::Bans)?
             .into_iter()
-            .partition(|entry| entry.is(account));
+            .partition(|entry| entry.has_id(account));
         let Some(lifted) = lifted.into_iter().next() else {
             return Ok(None);
         };
-        write(&dir, BANS, &bans)?;
+        files.write(List::Bans, &bans)?;
+        self.players_changed(id);
         // Mods write this file too, so its names are not trusted in a command.
         if is_name(&lifted.name) {
             self.tell_running(id, &format!("pardon {}", lifted.name))
@@ -363,12 +396,24 @@ impl Servers {
         .bind(id)
         .fetch_all(&self.db)
         .await?;
-        let dir = self.paths.server(id);
-        let on_it = read(&dir, WHITELIST)?;
-        let bans = read(&dir, BANS)?;
-        let is_on_it = |id: &str| on_it.iter().any(|entry| entry.is(id));
-        let is_banned = |id: &str| bans.iter().any(|entry| entry.is(id));
-        let kept_off = |id: &str| !is_on_it(id) || is_banned(id);
+        let files = self.player_files(id).await?;
+        let on_it = files.read(List::Whitelist)?;
+        let bans = files.read(List::Bans)?;
+        let is_on_it = |account: &Account| {
+            on_it.iter().any(|entry| files.is(entry, account))
+        };
+        let is_banned = |account: &Account| {
+            bans.iter().any(|entry| files.is(entry, account))
+        };
+        // Someone Core knows of, as the whitelist names them.
+        let named = |id: &str| {
+            on_it
+                .iter()
+                .find(|entry| entry.has_id(id))
+                .map(Entry::account)
+        };
+        let kept_off =
+            |id: &str| named(id).is_none_or(|account| is_banned(&account));
         let users_kept_off: HashSet<&str> = known
             .iter()
             .filter(|(id, _, _)| kept_off(id))
@@ -376,7 +421,7 @@ impl Servers {
             .collect();
         let users_banned: HashSet<&str> = playing
             .iter()
-            .filter(|player| is_banned(&player.account.id))
+            .filter(|player| is_banned(&player.account))
             .map(|player| player.user_id.as_str())
             .collect();
         // A banned account goes on the list too, where the ban still wins: known from then on, it
@@ -387,7 +432,7 @@ impl Servers {
                 let user = player.user_id.as_str();
                 !known.iter().any(|(id, _, _)| *id == player.account.id)
                     && !users_kept_off.contains(user)
-                    && (is_banned(&player.account.id)
+                    && (is_banned(&player.account)
                         || !users_banned.contains(user))
             })
             .collect();
@@ -401,19 +446,30 @@ impl Servers {
                 })
             })
             .collect();
-        if new.is_empty() && gone.is_empty() {
+        // Minecraft goes by ids and does not care, but Core sends people away by name.
+        let renamed =
+            playing
+                .iter()
+                .map(|player| &player.account)
+                .filter(|account| {
+                    on_it.iter().any(|entry| {
+                        entry.has_id(&account.id) && entry.name != account.name
+                    })
+                });
+        let renamed: Vec<Account> = renamed.cloned().collect();
+        if new.is_empty() && gone.is_empty() && renamed.is_empty() {
             return Ok(());
         }
         // One already on it was put there by hand, and stays when the sharing ends.
-        let added: Vec<Account> = new
+        let mut added: Vec<Account> = new
             .iter()
-            .filter(|player| !is_on_it(&player.account.id))
+            .filter(|player| !is_on_it(&player.account))
             .map(|player| player.account.clone())
             .collect();
-        let removed: Vec<String> = gone
+        let removed: Vec<Account> = gone
             .iter()
             .filter(|(_, _, added)| *added)
-            .map(|(id, _, _)| id.clone())
+            .filter_map(|(id, _, _)| named(id))
             .collect();
         let mut tx = crate::db::write(&self.db).await?;
         for player in new {
@@ -436,38 +492,10 @@ impl Servers {
             .execute(&mut *tx)
             .await?;
         }
-        let operators = self.change_whitelist(id, &added, &removed)?;
+        added.extend(renamed);
+        let operators = change_whitelist(&files, &added, &removed)?;
         tx.commit().await?;
-        self.reload_whitelist(id, &operators).await
-    }
-
-    /// Writes the whitelist with `added` on it and `removed` off it. Those of `removed` who were
-    /// operators are none any more, and are named.
-    fn change_whitelist(
-        &self,
-        id: &str,
-        added: &[Account],
-        removed: &[String],
-    ) -> Result<Vec<String>, ServerError> {
-        let dir = self.paths.server(id);
-        let is_removed = |entry: &Entry| removed.iter().any(|id| entry.is(id));
-        let (gone, operators): (Vec<_>, Vec<_>) =
-            read(&dir, OPS)?.into_iter().partition(is_removed);
-        let mut entries = read(&dir, WHITELIST)?;
-        entries.retain(|entry| {
-            !is_removed(entry)
-                && !added.iter().any(|account| entry.is(&account.id))
-        });
-        entries.extend(added.iter().map(|account| Entry {
-            uuid: account.id.clone(),
-            name: account.name.clone(),
-            rest: Map::new(),
-        }));
-        write(&dir, WHITELIST, &entries)?;
-        if !gone.is_empty() {
-            write(&dir, OPS, &operators)?;
-        }
-        Ok(gone.into_iter().map(|entry| entry.name).collect())
+        self.reload_whitelist(id, &files, &operators).await
     }
 
     /// Runs a console command on a server that already read its files. One that has not started
@@ -488,6 +516,31 @@ impl Servers {
     }
 }
 
+/// Writes the whitelist with `added` on it and `removed` off it. Those of `removed` who were
+/// operators are none any more, and are named.
+fn change_whitelist(
+    files: &PlayerFiles,
+    added: &[Account],
+    removed: &[Account],
+) -> io::Result<Vec<String>> {
+    let is_one_of = |entry: &Entry, accounts: &[Account]| {
+        accounts.iter().any(|account| files.is(entry, account))
+    };
+    let (gone, operators): (Vec<_>, Vec<_>) = files
+        .read(List::Ops)?
+        .into_iter()
+        .partition(|entry| is_one_of(entry, removed));
+    let mut entries = files.read(List::Whitelist)?;
+    entries
+        .retain(|entry| !is_one_of(entry, removed) && !is_one_of(entry, added));
+    entries.extend(added.iter().map(Entry::new));
+    files.write(List::Whitelist, &entries)?;
+    if !gone.is_empty() {
+        files.write(List::Ops, &operators)?;
+    }
+    Ok(gone.into_iter().map(|entry| entry.name).collect())
+}
+
 /// Whether `name` can be a Minecraft account's.
 fn is_name(name: &str) -> bool {
     (1..=16).contains(&name.len())
@@ -499,6 +552,14 @@ fn is_name(name: &str) -> bool {
 /// Mojang did not answer.
 #[derive(Debug)]
 pub struct LookupFailed;
+
+/// Whoever joins as `name` a server that does not check who they are.
+pub fn unchecked(name: &str) -> Option<Account> {
+    is_name(name).then(|| Account {
+        id: offline_id(name),
+        name: name.to_owned(),
+    })
+}
 
 /// The Minecraft account called `name`, or `None` when nobody is.
 pub async fn look_up(name: &str) -> Result<Option<Account>, LookupFailed> {
@@ -694,19 +755,22 @@ mod tests {
             .share_with(&id, &[friend.clone(), other.clone()])
             .await
             .unwrap();
-        write(&dir, OPS, &[entry(&friend), entry(&other)]).unwrap();
+        let files = PlayerFiles::open(dir, None).unwrap();
+        files
+            .write(List::Ops, &[entry(&friend), entry(&other)])
+            .unwrap();
 
         servers
             .share_with(&id, std::slice::from_ref(&other))
             .await
             .unwrap();
-        let operators = read(&dir, OPS).unwrap();
+        let operators = files.read(List::Ops).unwrap();
         assert_eq!(operators.len(), 1);
         assert_eq!(operators[0].name, "Other");
         assert_eq!(operators[0].rest["level"], 4, "the rest stays as it was");
 
         servers.disallow(&id, &other.account.id).await.unwrap();
-        assert!(read(&dir, OPS).unwrap().is_empty());
+        assert!(files.read(List::Ops).unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -717,7 +781,7 @@ mod tests {
             .ban(&id, &griefer, Some("lava\nop Griefer"))
             .await
             .unwrap();
-        let file = servers.paths().server(&id).join(BANS);
+        let file = servers.paths().server(&id).join(List::Bans.json());
         let written: Value =
             serde_json::from_str(&std::fs::read_to_string(file).unwrap())
                 .unwrap();

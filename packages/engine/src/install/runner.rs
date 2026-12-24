@@ -618,8 +618,8 @@ async fn pack_paths(
     without_server_files(state, instance_id, paths).await
 }
 
-/// A pack's `paths` without the files a server owns and has, such as its world: no pack replaces
-/// those, so no backup may hold them.
+/// A pack's `paths` without the files a server owns and has, such as its world, and without its
+/// lists of players: no pack writes those, so no backup may hold them.
 pub(crate) async fn without_server_files(
     state: &Engine,
     instance_id: &str,
@@ -633,7 +633,9 @@ pub(crate) async fn without_server_files(
     Ok(tokio::task::spawn_blocking(move || {
         let level = folder.level_name();
         paths.retain(|path| {
-            !(sandbox::is_server_owned(path, &level) && folder.exists(path))
+            !sandbox::is_player_list(path)
+                && !(sandbox::is_server_owned(path, &level)
+                    && folder.exists(path))
         });
         paths
     })

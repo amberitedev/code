@@ -85,12 +85,23 @@ impl Insight {
 }
 
 /// The message of a log line: what follows `[HH:MM:SS] [thread/LEVEL]: `, or
-/// `[HH:MM:SS] [thread/LEVEL] [logger]: ` on Forge. `None` for anything else.
+/// `[HH:MM:SS] [thread/LEVEL] [logger]: ` on Forge, or before Minecraft 1.7
+/// `YYYY-MM-DD HH:MM:SS [LEVEL] `. `None` for anything else.
 pub fn message(line: &str) -> Option<&str> {
+    let digits = |text: &str, separator| {
+        text.bytes().all(|b| b.is_ascii_digit() || b == separator)
+    };
+    if let Some((date, rest)) = line.split_once(' ')
+        && date.len() == 10
+        && digits(date, b'-')
+    {
+        let (time, rest) = rest.split_once(" [")?;
+        let (_level, message) = rest.split_once("] ")?;
+        return (time.len() == 8 && digits(time, b':')).then_some(message);
+    }
     let rest = line.strip_prefix('[')?;
     let (time, rest) = rest.split_once("] ")?;
-    if time.len() != 8 || !time.bytes().all(|b| b.is_ascii_digit() || b == b':')
-    {
+    if time.len() != 8 || !digits(time, b':') {
         return None;
     }
     let rest = rest.strip_prefix('[')?;
@@ -193,6 +204,10 @@ mod tests {
             classify(
                 "[12:00:00] [Server thread/INFO] [minecraft/MinecraftServer]: Steve joined the game"
             ),
+            Line::Joined("Steve".into())
+        );
+        assert_eq!(
+            classify("2013-07-01 12:00:00 [INFO] Steve joined the game"),
             Line::Joined("Steve".into())
         );
         assert_eq!(

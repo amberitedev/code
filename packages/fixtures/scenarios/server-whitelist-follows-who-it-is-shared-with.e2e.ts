@@ -4,7 +4,16 @@ import * as NodePath from 'node:path'
 import { expect } from 'e2e'
 
 import { rpc } from '../src/backend.ts'
-import { friends, minecraftAccounts, onCore, server, stack, test, until } from './amberite.ts'
+import {
+	friends,
+	linkMinecraft,
+	minecraftAccounts,
+	onCore,
+	server,
+	stack,
+	test,
+	until,
+} from './amberite.ts'
 
 test("a running server's whitelist follows who it is shared with, and its owner bans players", async ({
 	amberite,
@@ -56,13 +65,8 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 	await app.screenshot('whitelist-and-bans')
 
 	const beforeLink = log().length
-	await amberite.open(bob, '/')
-	await screen.getByRole('button', { name: 'Settings' }).click()
-	await screen.getByRole('button', { name: 'Account', exact: true }).click()
-	await screen.getByRole('button', { name: 'Link', exact: true }).click()
-	await screen.getByRole('button', { name: 'Unlink BobAlt' }).waitFor()
-
-	await amberite.open(alice, access)
+	await linkMinecraft(bob, ['BobAlt'])
+	// On the page that was already open.
 	await expect(
 		whitelist.getByRole('button', { name: 'Remove BobAlt from the whitelist' }),
 	).toBeVisible()
@@ -97,7 +101,6 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 		userIds: [bob.account.id],
 	})
 	await gameSays('Reloaded the whitelist', beforeUnshare)
-	await amberite.open(alice, access)
 	await expect(
 		whitelist.getByRole('button', { name: `Remove ${alice.account.name} from the whitelist` }),
 	).toBeVisible()

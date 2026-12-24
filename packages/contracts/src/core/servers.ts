@@ -435,10 +435,12 @@ export const CoreServerRpcs = RpcGroup.make(
 		success: Properties,
 		error: Schema.Union([...onServer, InvalidInput]),
 	}),
-	Rpc.make('GetPlayerLists', {
+	/** The lists now, then again after each change the Core makes. */
+	Rpc.make('WatchPlayerLists', {
 		payload: server,
 		success: PlayerLists,
 		error: Schema.Union(onServer),
+		stream: true,
 	}),
 	/** At once on a running server, which then sends away players who are not on it. */
 	Rpc.make('SetWhitelist', {

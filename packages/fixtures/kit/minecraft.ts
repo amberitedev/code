@@ -1,6 +1,9 @@
-import { minecraftId } from '../../../apps/backend/tests/mojang.mjs'
+import * as NodeFS from 'node:fs'
+import * as NodePath from 'node:path'
+
+import { fakeMojang, minecraftId } from '../../../apps/backend/tests/mojang.mjs'
 import { rpc } from '../src/backend.ts'
-import { type Account, type App } from '../src/context.ts'
+import { type Account, type App, current, runtime } from '../src/context.ts'
 import { sql } from '../src/rows.ts'
 
 /**
@@ -24,4 +27,20 @@ export async function minecraftAccounts(
 			[id, index === 0 ? 1 : 0, name, `dev:${id}:${name}`, Date.UTC(2100, 0) / 1000],
 		)
 	}
+}
+
+/**
+ * Links made-up Minecraft accounts to an Amberite account. The App only links one after a real
+ * Microsoft sign-in, so this proves them to the backend itself, as the stack's Mojang.
+ */
+export async function linkMinecraft(
+	account: Account | App,
+	names: ReadonlyArray<string>,
+): Promise<void> {
+	const key = NodePath.join(current().data, 'backend', 'mojang-key.pem')
+	const mojang = fakeMojang(NodeFS.readFileSync(key, 'utf8'))
+	const { origin } = new URL(runtime().urls.backend)
+	await rpc(account, 'LinkMinecraftAccounts', {
+		proofs: names.map((name) => mojang.prove({ id: minecraftId(name), name }, { origin })),
+	})
 }

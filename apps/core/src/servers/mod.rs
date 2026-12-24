@@ -13,6 +13,7 @@ pub mod insight;
 pub mod launch;
 pub mod memory;
 pub mod platform;
+mod player_files;
 pub mod players;
 pub mod process;
 pub mod properties;
@@ -741,6 +742,7 @@ impl Servers {
                 .map_err(|error| {
                     ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
                 })?;
+        self.settle_players(id).await?;
         let launch = launch::prepare(
             &self.paths,
             &self.engine,

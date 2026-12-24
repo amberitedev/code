@@ -1,16 +1,16 @@
 //! Who may join a server: its whitelist and its bans.
 
+use futures::{Stream, StreamExt as _};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
-use super::{Core, busy, die, fail, unary};
+use super::{Core, busy, checked, die, fail, streams, unary};
 use crate::{
     CoreRpcs,
     access::activity,
     core_rpcs::{
         AllowPlayer, AllowPlayerError, BanPlayer, BanPlayerError,
-        DisallowPlayer, DisallowPlayerError, GetPlayerLists,
-        GetPlayerListsError, SetWhitelist, SetWhitelistError, UnbanPlayer,
-        UnbanPlayerError,
+        DisallowPlayer, DisallowPlayerError, SetWhitelist, SetWhitelistError,
+        UnbanPlayer, UnbanPlayerError, WatchPlayerLists, WatchPlayerListsError,
     },
     servers::players::{self, Account},
 };
@@ -23,11 +23,11 @@ pub fn register(
     builder: RpcServerBuilder<CoreRpcs>,
     core: &Core,
 ) -> RpcServerBuilder<CoreRpcs> {
+    let builder = streams!(builder, core, [watch_player_lists]);
     unary!(
         builder,
         core,
         [
-            get_player_lists,
             set_whitelist,
             allow_player,
             disallow_player,
@@ -37,30 +37,59 @@ pub fn register(
     )
 }
 
-/// The Minecraft account called `name`.
-async fn named<E>(name: &str) -> Result<Account, Failure<E>>
-where
-    E: From<PlayerNotFound> + From<NameLookupFailed>,
-{
-    let name = name.trim();
-    players::look_up(name)
-        .await
-        .map_err(|_| fail(NameLookupFailed {}))?
-        .ok_or_else(|| {
-            fail(PlayerNotFound {
-                player: name.into(),
-            })
-        })
-}
-
 impl Core {
-    async fn get_player_lists(
+    /// Whoever joins the server as `name`: the Minecraft account, or on a server that does not
+    /// check who players are, anyone.
+    async fn named<E>(
         &self,
-        GetPlayerLists { server_id: id }: GetPlayerLists,
+        id: &str,
+        name: &str,
+    ) -> Result<Account, Failure<E>>
+    where
+        E: From<PlayerNotFound> + From<NameLookupFailed>,
+    {
+        let name = name.trim();
+        let account = players::look_up(name)
+            .await
+            .map_err(|_| fail(NameLookupFailed {}))?;
+        if let Some(account) = account {
+            return Ok(account);
+        }
+        let files = self.servers.player_files(id).await.map_err(die)?;
+        files
+            .offline()
+            .then(|| players::unchecked(name))
+            .flatten()
+            .ok_or_else(|| {
+                fail(PlayerNotFound {
+                    player: name.into(),
+                })
+            })
+    }
+
+    fn watch_player_lists(
+        &self,
+        WatchPlayerLists { server_id }: WatchPlayerLists,
         call: RpcContext,
-    ) -> Result<PlayerLists, Failure<GetPlayerListsError>> {
-        self.on_server(&call, &id).await?;
-        self.servers.player_lists(&id).await.map_err(die)
+    ) -> impl Stream<Item = Result<PlayerLists, Failure<WatchPlayerListsError>>>
+    + Send
+    + use<> {
+        let core = self.clone();
+        let id = server_id.clone();
+        checked(
+            {
+                let core = self.clone();
+                async move { core.on_server(&call, &server_id).await }
+            },
+            move |_| {
+                let sql = core.engine.pool().clone();
+                sql.reactive([players::key(&id)], move || {
+                    let (core, id) = (core.clone(), id.clone());
+                    async move { core.servers.player_lists(&id).await }
+                })
+                .map(|read| read.map_err(die))
+            },
+        )
     }
 
     async fn set_whitelist(
@@ -91,7 +120,7 @@ impl Core {
         call: RpcContext,
     ) -> Result<(), Failure<AllowPlayerError>> {
         let caller = self.on_server(&call, &id).await?;
-        let account = named(&name).await?;
+        let account = self.named(&id, &name).await?;
         self.servers
             .allow(&id, &account)
             .await
@@ -132,7 +161,7 @@ impl Core {
         call: RpcContext,
     ) -> Result<(), Failure<BanPlayerError>> {
         let caller = self.on_server(&call, &id).await?;
-        let account = named(&name).await?;
+        let account = self.named(&id, &name).await?;
         self.servers
             .ban(&id, &account, reason.as_deref())
             .await
