@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads servers for tests/servers.rs, and a game for tests/game.rs, on Linux and macOS:
+# Downloads servers for tests/servers.rs on Linux and macOS, and a game for tests/game.rs on Linux:
 #   tests/get.sh <folder> vanilla-1.21.11 paper-1.21.1 fabric-1.21.1 neoforge-21.1 game-1.21.1
 # Running them means that you accept https://aka.ms/MinecraftEULA. Finds Java in the JAVA_HOME_21_X64
 # and such that actions/setup-java sets.

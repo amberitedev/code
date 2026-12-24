@@ -1,8 +1,12 @@
 package mcrun.agent;
 
+import java.util.UUID;
+
 /** Keeps Minecraft from writing its world while a program copies it, and never for too long. */
 final class Saving {
     private static Thread resuming;
+    /** Random, so it is not that of a pause before the server started again either. */
+    private static String name = "";
     private static volatile String misfit;
 
     private Saving() {}
@@ -12,7 +16,10 @@ final class Saving {
         System.err.println("[mcrun] Saving cannot be paused in this Minecraft version: " + reason);
     }
 
-    /** Returns once everything is on disk. Saving goes on by itself this many milliseconds later. */
+    /**
+     * Returns once everything is on disk, with which pause this is. Saving goes on by itself this many
+     * milliseconds later.
+     */
     static synchronized String pause(long millis) throws Throwable {
         if (resuming != null) {
             throw new IllegalStateException("Saving is paused already");
@@ -41,11 +48,13 @@ final class Saving {
                 System.err.println("[mcrun] Could not turn saving back on: " + error);
             }
         });
-        return "";
+        name = UUID.randomUUID().toString();
+        return name;
     }
 
-    static synchronized String resume() throws Throwable {
-        if (resuming == null) {
+    /** Ends that pause, or any when it is empty. */
+    static synchronized String resume(String pause) throws Throwable {
+        if (resuming == null || !pause.isEmpty() && !pause.equals(name)) {
             throw new IllegalStateException("Saving was not paused, or not anymore");
         }
         return resume(resuming);

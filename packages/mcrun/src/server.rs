@@ -174,7 +174,12 @@ impl Start {
         option.push("=");
         option.push(&run_folder);
         let mut crash = OsString::from("-XX:ErrorFile=");
-        crash.push(run_folder.join(JAVA_CRASH));
+        // Java puts its pid in the place of `%p`.
+        let crash_file = run_folder.join(JAVA_CRASH);
+        crash.push(match crash_file.to_str() {
+            Some(path) => path.replace('%', "%%").into(),
+            None => crash_file.into_os_string(),
+        });
         let log = run_folder.join(OUTPUT);
         remove(&log)?;
         // For appending, so the server goes on at the start when the agent empties it.
@@ -214,6 +219,7 @@ impl Start {
             run_folder,
             process,
             remote: None,
+            pause: String::new(),
             child: None,
         })
     }
@@ -241,6 +247,8 @@ pub struct Server {
     run_folder: PathBuf,
     process: Process,
     remote: Option<Remote>,
+    /// The last one we asked for.
+    pause: String,
     child: Option<Child>,
 }
 
@@ -256,6 +264,7 @@ impl Server {
             run_folder: run_folder.to_owned(),
             process,
             remote: None,
+            pause: String::new(),
             child: None,
         }))
     }
@@ -332,13 +341,16 @@ impl Server {
     /// things that they picked up during the pause. Call [`resume_saving`](Self::resume_saving) when
     /// done. Should your program never get to that, the server saves again by itself after `at_most`.
     pub fn pause_saving(&mut self, at_most: Duration) -> Result<()> {
-        self.with_remote(|remote| remote.pause_saving(at_most))
+        self.pause = self.with_remote(|remote| remote.pause_saving(at_most))?;
+        Ok(())
     }
 
     /// Lets the server save again. [`Error::Refused`] when it already did: then the world may have
-    /// changed while you copied it, and the copy may not load.
+    /// changed while you copied it, and the copy may not load. Also when somebody else has paused it
+    /// since. A [`Server`] that you found again and did not pause yourself ends any pause.
     pub fn resume_saving(&mut self) -> Result<()> {
-        self.with_remote(Remote::resume_saving)
+        let pause = self.pause.clone();
+        self.with_remote(|remote| remote.resume_saving(&pause))
     }
 
     /// Asks the server to save and stop, and returns before it has. A server that is loading its
@@ -538,17 +550,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_relative_java_is_not_looked_for_in_the_folder_of_the_server() {
+    fn paths_mean_to_java_what_they_mean_to_us() {
         let folder = std::env::temp_dir()
             .join(format!("mcrun-start-{}", std::process::id()));
         let asked_to_run = |java: &str| {
             let mut asked = None;
-            let _ = Start::new(java, &folder, folder.join("run")).start_with(
-                |launch| {
+            let run_folder = folder.join("100%pure");
+            let _ =
+                Start::new(java, &folder, &run_folder).start_with(|launch| {
+                    let crash_file = launch.args[1].to_str().unwrap();
+                    assert!(crash_file.contains("100%%pure"), "{crash_file}");
                     asked = Some(launch.java);
                     Err(io::Error::other("not this time"))
-                },
-            );
+                });
             asked.unwrap()
         };
         assert_eq!(

@@ -171,6 +171,11 @@ fn takes_commands_and_stops(name: &str, one_at_a_time: &Mutex<()>) {
     let_run(Duration::from_secs(2));
     assert!(already_on(&mut server), "{name}");
     assert!(matches!(server.resume_saving(), Err(Error::Refused(_))));
+    // Nor does it end the pause that somebody else started since.
+    let mut other = Server::find(&test.run_folder()).unwrap().unwrap();
+    other.pause_saving(Duration::from_mins(1)).unwrap();
+    assert!(matches!(server.resume_saving(), Err(Error::Refused(_))));
+    other.resume_saving().unwrap();
 
     // Small enough to start over many times while this goes on.
     let mut output = Output::last(&test.run_folder(), 0).unwrap();
