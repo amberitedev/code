@@ -21,9 +21,9 @@ test('a first sign-in with Minecraft makes the account and links the ones ticked
 
 	await amberite.open(alice, '/')
 	await screen.getByRole('button', { name: 'Amberite account' }).click()
-	await screen.getByRole('button', { name: 'Sign out' }).click()
+	await screen.getByRole('menuitem', { name: 'Sign out' }).click()
 	await screen.getByRole('button', { name: 'Sign in to Amberite' }).click()
-	await screen.getByRole('button', { name: 'Add account' }).click()
+	await screen.getByRole('menuitem', { name: 'Add account' }).click()
 	await screen.getByText('Sign in with', { exact: true }).waitFor()
 	await app.screenshot('sign-in')
 	await screen.getByRole('dialog').getByRole('button', { name: 'Alice_Builds' }).click()
