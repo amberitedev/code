@@ -1,9 +1,9 @@
 use crate::sharing::rules::{CONFIG_FILE_TYPE, content_folder, content_type};
 use rsfx::import;
 
-import!({ InstanceVersion, RemovedFile, VersionContent } from "@amberite/contracts/backend");
+import!({ RemovedFile, VersionContent } from "@amberite/contracts/backend");
 
-use crate::sharing::versions::RemovedFileRules;
+use crate::sharing::versions::{RemovedFileRules, SharedVersion};
 
 /// A file a version's modpack places, as the caller read it from the modpack: an index entry or
 /// an override alike. `S` is how the caller gets its bytes, such as the index entry or the
@@ -83,7 +83,7 @@ pub fn content_path(file_type: &str, file_name: &str) -> Option<String> {
 /// version's modpack as the caller reads it (empty without a modpack). The one place both sides
 /// split a version, for installs, previews and diffs alike.
 pub fn version_files<S>(
-    version: &InstanceVersion,
+    version: &SharedVersion,
     modpack: Vec<ModpackFile<S>>,
 ) -> VersionFiles<S> {
     split_content(
@@ -146,8 +146,8 @@ mod tests {
     fn version(
         modrinth_ids: &[&str],
         removed: Vec<RemovedFile>,
-    ) -> InstanceVersion {
-        InstanceVersion {
+    ) -> SharedVersion {
+        SharedVersion {
             manifest: VersionManifest {
                 content: VersionContent {
                     modrinth_ids: modrinth_ids
@@ -175,7 +175,7 @@ mod tests {
             version: 1,
             ready: true,
             download: None,
-            upload: None,
+
             reports: None,
         }
     }

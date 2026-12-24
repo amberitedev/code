@@ -12,6 +12,7 @@ import * as Schema from 'effect/Schema'
 import { Headers as HttpHeaders } from 'effect/http'
 
 import { accountFor, tokenOf } from '../common/auth'
+import { type AccountPart, accountParts, wholeAccount } from './account'
 import { activityHidden } from './preferences'
 import { all, Bindings, requestServices, run, type Services } from '../common/services'
 import type { Env } from '../common/types'
@@ -43,6 +44,9 @@ export class FriendsHub extends DurableObject<Env> {
 	/** The last change of the account's activity setting, for a socket opening meanwhile. */
 	private activityChange: { readonly hidden: boolean } | null = null
 
+	/** How often the account was told of a change, for the same. */
+	private changes = 0
+
 	async fetch(request: Request): Promise<Response> {
 		const changeBefore = this.activityChange
 		const account = await this.run(accountFor(tokenOf(HttpHeaders.fromInput(request.headers))))
@@ -63,9 +67,22 @@ export class FriendsHub extends DurableObject<Env> {
 		await this.scheduleExpiry()
 		await this.run(setOnline(account.id))
 		// The same call that tells each friend this account is online answers with their presence.
-		const statuses = await this.broadcast(account.id)
+		const [statuses, parts] = await Promise.all([
+			this.broadcast(account.id),
+			this.latest(() => this.run(wholeAccount(account.id))),
+		])
+		pair[1].send(encodeMessage({ _tag: 'AccountChanged', account: parts }))
 		pair[1].send(encodeMessage({ _tag: 'FriendStatuses', statuses }))
 		return new Response(null, { status: 101, webSocket: pair[0] })
+	}
+
+	/** What `read` finds of the account now: read again when the account changed meanwhile. */
+	private async latest<A>(read: () => Promise<A>): Promise<A> {
+		for (;;) {
+			const before = this.changes
+			const found = await read()
+			if (this.changes === before) return found
+		}
 	}
 
 	/**
@@ -87,25 +104,55 @@ export class FriendsHub extends DurableObject<Env> {
 	}
 
 	/** Sends each message to every online installation of this account. */
-	notify(...messages: FriendsServerMessage[]): void {
+	private send(messages: readonly FriendsServerMessage[]): void {
 		const sockets = this.online()
 		if (!sockets.length) return
 		const texts = messages.map((message) => encodeMessage(message))
 		for (const socket of sockets) for (const text of texts) socket.send(text)
 	}
 
+	/** Sends this account the first letter and passes the others on (`deliver`). */
+	async relay([mine, ...others]: readonly Letter[]): Promise<void> {
+		if (mine) {
+			this.changes++
+			this.send(mine.messages)
+		}
+		await deliver(this.env, others)
+	}
+
 	/**
-	 * A friend's presence changed: passes it on and answers with the presence of this account,
-	 * `userId`. A friend who hides theirs only asks, with no message. An account with no socket left
-	 * is still listed when a deploy dropped its sockets without a close event, so it takes itself off.
+	 * Sends the account `userId` what it now has in `parts`, after `messages`. Read here, so an
+	 * account with no App open reads nothing.
+	 */
+	async refresh(
+		userId: string,
+		parts: readonly AccountPart[],
+		messages: readonly FriendsServerMessage[],
+	): Promise<void> {
+		if (!this.online().length) return
+		this.changes++
+		const account = await this.latest(() => this.run(accountParts(userId, parts)))
+		this.send([...messages, { _tag: 'AccountChanged', account }])
+	}
+
+	/**
+	 * A friend's presence changed: passes it on to this account, the first of `userIds`, and to the
+	 * others, and answers with the presence of each. A friend who hides theirs only asks, with no
+	 * message. An account with no socket left is still listed when a deploy dropped its sockets
+	 * without a close event, so it takes itself off.
 	 */
 	async friendPresence(
-		userId: string,
+		[userId, ...others]: readonly string[],
 		message: FriendsServerMessage | null,
-	): Promise<UserStatus | null> {
-		if (message) this.notify(message)
-		if (!this.online().length) await this.takeOffline(userId)
-		return this.status()
+	): Promise<UserStatus[]> {
+		if (userId === undefined) return []
+		if (message) this.send([message])
+		const [statuses] = await Promise.all([
+			tellPresence(this.env, others, message),
+			this.online().length ? undefined : this.takeOffline(userId),
+		])
+		const own = this.status()
+		return own ? [own, ...statuses] : statuses
 	}
 
 	async webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): Promise<void> {
@@ -216,10 +263,7 @@ export class FriendsHub extends DurableObject<Env> {
 		const friends = await this.run(onlineFriends(userId))
 		const status = this.status()
 		const message: FriendsServerMessage | null = status ? { _tag: 'StatusUpdate', status } : gone
-		const statuses = await Promise.all(
-			friends.map((id) => this.env.FRIENDS.getByName(id).friendPresence(id, message)),
-		)
-		return statuses.filter((status) => status !== null)
+		return tellPresence(this.env, friends, message)
 	}
 
 	private async scheduleExpiry(): Promise<void> {
@@ -242,16 +286,52 @@ const onlineFriends = (userId: string) =>
 		Effect.map((rows) => rows.map((row) => row.id)),
 	)
 
-/**
- * Sends `messages` to the online Apps of `userId`. A failure is logged, not raised: persisted
- * state remains authoritative if a live connection disappears.
- */
-export const notifyUser = (userId: string, ...messages: FriendsServerMessage[]) =>
-	Effect.flatMap(Bindings, (env) =>
-		Effect.promise(() => env.FRIENDS.getByName(userId).notify(...messages)),
-	).pipe(
+/** Messages for one account. */
+type Letter = { readonly to: string; readonly messages: readonly FriendsServerMessage[] }
+
+/** The most accounts' objects one request calls. Each of them passes the rest on the same way. */
+const BRANCHES = 20
+
+/** `items` in at most `BRANCHES` groups, as even as they come. */
+const branches = <A>(items: readonly A[]) =>
+	Array.from({ length: Math.min(items.length, BRANCHES) }, (_, branch) =>
+		items.filter((_, index) => index % BRANCHES === branch),
+	)
+
+/** Delivers each letter, in a few hops however many there are. */
+const deliver = (env: Env, letters: readonly Letter[]) =>
+	Promise.all(branches(letters).map((group) => env.FRIENDS.getByName(group[0]!.to).relay(group)))
+
+/** `FriendsHub.friendPresence` of every one of `userIds`, in a few hops however many there are. */
+const tellPresence = async (
+	env: Env,
+	userIds: readonly string[],
+	message: FriendsServerMessage | null,
+) =>
+	(
+		await Promise.all(
+			branches(userIds).map((group) =>
+				env.FRIENDS.getByName(group[0]!).friendPresence(group, message),
+			),
+		)
+	).flat()
+
+/** A failure is logged, not raised: what is stored stays right if a live connection disappears. */
+const live = (call: (env: Env) => Promise<unknown>) =>
+	Effect.flatMap(Bindings, (env) => Effect.promise(() => call(env))).pipe(
+		Effect.asVoid,
 		Effect.catchCause((cause) => Effect.logError('Live notification failed', Cause.squash(cause))),
 	)
+
+/** Sends each letter to the online Apps of its account. */
+export const send = (letters: readonly Letter[]) => live((env) => deliver(env, letters))
+
+/** Sends the online Apps of `userId` what it now has in `parts`, after `messages`. */
+export const accountChanged = (
+	userId: string,
+	parts: readonly AccountPart[],
+	...messages: readonly FriendsServerMessage[]
+) => live((env) => env.FRIENDS.getByName(userId).refresh(userId, parts, messages))
 
 /** Hands the App's socket to its account's `FriendsHub`. */
 export const friendsSocket = Effect.fn('social.socket.friendsSocket')(function* (request: Request) {

@@ -40,19 +40,19 @@ rsfx::import!({
     AccountChanged, CoreDialer, CoreFile, CoreOffline, CoreRoute, CoreUnanswered,
     NotSignedInToCore, Reached
 } from "@amberite/contracts/desktop-cores");
-rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
 
+use crate::DesktopRpcs;
+use crate::desktop_rpcs::{
+    CheckCoreSession, ConnectCore, DownloadCoreFile, DownloadCoreFileError,
+    SignInToCore, SignInToCoreError, SignOutOfCore, UploadModpackToCore,
+    UploadModpackToCoreError,
+};
 use core_files_api::{
     DownloadBackupHeaders, DownloadBackupParams, DownloadWorldHeaders,
     DownloadWorldParams, ExportModpackHeaders, ExportModpackParams,
     InstallModpackHeaders, InstallModpackParams,
 };
 use core_rpcs::{SignIn, SignOut};
-use desktop_rpcs::{
-    CheckCoreSession, ConnectCore, DownloadCoreFile, DownloadCoreFileError,
-    SignInToCore, SignInToCoreError, SignOutOfCore, UploadModpackToCore,
-    UploadModpackToCoreError,
-};
 
 /// Core's own limit on a device name.
 const MAX_DEVICE_NAME: usize = 64;

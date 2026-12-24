@@ -1,6 +1,8 @@
 import * as Effect from 'effect/Effect'
 import * as Schedule from 'effect/Schedule'
 
+import type { Attachment } from './attachments'
+
 const encoder = new TextEncoder()
 
 /**
@@ -15,22 +17,17 @@ export const writeR2 = <A>(write: () => Promise<A>) =>
 	)
 
 /**
- * `before`, an R2 object and `after` as one stream, with the promise that all of it was sent. The
- * runtime moves the object's bytes itself, so they cost next to no CPU however many there are.
+ * `head`, a newline and `body` as one stream, with the promise that all of it was sent. The
+ * runtime moves the body itself, so it costs next to no CPU however big it is.
  */
-export function around(before: string, object: R2ObjectBody, after: string) {
-	const [head, tail] = [encoder.encode(before), encoder.encode(after)]
-	const { readable, writable } = new FixedLengthStream(head.length + object.size + tail.length)
-	const write = async (bytes: Uint8Array) => {
-		const writer = writable.getWriter()
-		await writer.write(bytes)
-		writer.releaseLock()
-	}
+export function followedBy(head: string, { body, size }: Attachment) {
+	const start = encoder.encode(`${head}\n`)
+	const { readable, writable } = new FixedLengthStream(start.length + size)
 	const send = async () => {
-		if (head.length) await write(head)
-		await object.body.pipeTo(writable, { preventClose: true })
-		await write(tail)
-		await writable.close()
+		const writer = writable.getWriter()
+		await writer.write(start)
+		writer.releaseLock()
+		await body.pipeTo(writable)
 	}
 	return { readable, sent: send() }
 }

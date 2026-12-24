@@ -1,5 +1,6 @@
 import * as NodeAssert from 'node:assert/strict'
 import * as NodeTest from 'node:test'
+import * as NodeUtil from 'node:util'
 
 import { startBackend } from './worker.mjs'
 
@@ -219,28 +220,44 @@ NodeTest.test(
 			const alice = await connect(backend, 'alice')
 			const bob = await connect(backend, 'bob')
 			const from = (tag, user) => (message) => message._tag === tag && message.from === user
-			const changed = (message) => message._tag === 'FriendsChanged'
+			const listed = (match) => (message) =>
+				message._tag === 'AccountChanged' &&
+				!message.account.user &&
+				match(message.account)
+			const friends = (expected) =>
+				listed((account) =>
+					NodeUtil.isDeepStrictEqual(
+						account.friends?.map(({ user, accepted, sent }) => [user.username, accepted, sent]),
+						expected,
+					),
+				)
+			const blocks = (count) => listed((account) => account.blocked?.length === count)
 
 			await call('AddFriend', { id: 'bob' }, as('alice'))
-			await Promise.all([alice.next(changed), bob.next(from('FriendRequest', 'alice'))])
-			// The App takes a request as incoming when the row's id is its own account.
-			const pending = { id: 'bob', friendId: 'alice', accepted: false }
-			for (const user of ['alice', 'bob']) {
-				const [row] = await call('ListFriends', undefined, as(user))
-				NodeAssert.partialDeepStrictEqual(row, pending)
-			}
+			await Promise.all([
+				alice.next(friends([['bob', false, true]])),
+				bob.next(from('FriendRequest', 'alice')),
+				bob.next(friends([['alice', false, false]])),
+			])
 
 			await call('AddFriend', { id: 'alice' }, as('bob'))
-			await Promise.all([alice.next(from('FriendRequest', 'bob')), bob.next(changed)])
-			NodeAssert.equal((await call('ListFriends', undefined, as('bob')))[0].accepted, true)
+			await Promise.all([
+				alice.next(from('FriendRequest', 'bob')),
+				alice.next(friends([['bob', true, true]])),
+				bob.next(friends([['alice', true, false]])),
+			])
 
 			await call('RemoveFriend', { id: 'bob' }, as('alice'))
-			await Promise.all([alice.next(changed), bob.next(from('FriendRequestRejected', 'alice'))])
+			await Promise.all([
+				alice.next(friends([])),
+				bob.next(from('FriendRequestRejected', 'alice')),
+				bob.next(friends([])),
+			])
 
 			await call('BlockUser', { id: 'bob' }, as('alice'))
-			await alice.next(changed)
+			await alice.next(blocks(1))
 			await call('UnblockUser', { id: 'bob' }, as('alice'))
-			await alice.next(changed)
+			await alice.next(blocks(0))
 			alice.socket.close()
 			bob.socket.close()
 		} finally {
@@ -255,7 +272,8 @@ NodeTest.test('preferences keep only what the account chose', async () => {
 		await backend.account('alice')
 		const alice = { token: 'mra_alice' }
 		const { call } = backend
-		NodeAssert.deepEqual(await call('GetChosenPreferences', { id: 'alice' }, alice), {})
+		const chosen = async () => (await call('GetAccount', undefined, alice)).preferences
+		NodeAssert.deepEqual(await chosen(), {})
 
 		const full = await call(
 			'EditPreferences',
@@ -267,7 +285,7 @@ NodeTest.test('preferences keep only what the account chose', async () => {
 		await call('EditPreferences', { id: 'alice', behavior: { showPlayTime: false } }, alice)
 
 		// A device can tell the language the account never chose from a chosen one.
-		NodeAssert.deepEqual(await call('GetChosenPreferences', { id: 'alice' }, alice), {
+		NodeAssert.deepEqual(await chosen(), {
 			behavior: { showJumpIn: false, showPlayTime: false },
 		})
 		NodeAssert.equal(

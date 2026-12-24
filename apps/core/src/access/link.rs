@@ -4,8 +4,8 @@
 //! Nobody reaches a Core at an address they looked up. For each device that wants to connect, the
 //! backend sends an introduction; Core lets that device's addresses in, sends toward them so the
 //! home router does too, and answers with where it can be reached itself. The connection that
-//! follows is direct (`network::connect`). Nothing else travels on the link, so it costs the
-//! backend nothing while it waits.
+//! follows is direct (`network::connect`). The link also brings the versions this Core is to copy
+//! from another, once that one has them. It costs the backend nothing while it waits.
 
 use std::time::{Duration, Instant};
 
@@ -24,7 +24,7 @@ use tracing::{debug, info};
 use super::sync::Sync;
 
 rsfx::import!({
-    BackendError, Introduced, Introduction, Paths
+    BackendError, CoreMessage, Introduced, Paths
 } from "@amberite/contracts/backend");
 
 /// Ping this often, so nothing between here and the backend drops the link as idle. A link that
@@ -133,7 +133,7 @@ async fn open(
     Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await)
 }
 
-/// Answer introductions until the link drops.
+/// Answer introductions, and pull what the backend says to, until the link drops.
 async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
@@ -147,18 +147,24 @@ async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     _ => break,
                 };
-                let Some((introduction, id)) = serde_json::from_str::<Introduction>(&text)
-                    .ok()
-                    .and_then(|introduction| {
-                        let id = introduction.dialer.id.0.parse().ok()?;
-                        Some((introduction, id))
-                    })
-                else {
-                    debug!("the backend sent an introduction this Core cannot read");
+                let (request, dialer) = match serde_json::from_str(&text) {
+                    Ok(CoreMessage::Introduction { request, dialer }) => {
+                        (request, dialer)
+                    }
+                    Ok(CoreMessage::Pull { orders }) => {
+                        sync.storage.follow_orders(Vec::new(), orders);
+                        continue;
+                    }
+                    Err(error) => {
+                        debug!(%error, "the backend sent a message this Core cannot read");
+                        continue;
+                    }
+                };
+                let Ok(id) = dialer.id.0.parse() else {
+                    debug!("the backend introduced a device with no usable id");
                     continue;
                 };
-                let dialer: Vec<_> = introduction
-                    .dialer
+                let dialer: Vec<_> = dialer
                     .candidates
                     .iter()
                     .filter_map(|candidate| candidate.parse().ok())
@@ -171,7 +177,7 @@ async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
                         .iter()
                         .map(ToString::to_string)
                         .collect(),
-                    request: introduction.request,
+                    request,
                 };
                 let answer = serde_json::to_string(&answer).expect("serializes");
                 if socket.send(Message::Text(answer.into())).await.is_err() {

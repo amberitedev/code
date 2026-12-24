@@ -472,6 +472,8 @@ fn a_pending_member_crosses_as_the_contract_names_it() {
         user_ids: vec!["bob".into()],
         users: vec![SharedInstanceUser {
             id: "bob".into(),
+            username: "bob".into(),
+            avatar_url: None,
             joined_at: None,
             join_type: SharedInstanceJoinType::Invite,
             last_played: None,

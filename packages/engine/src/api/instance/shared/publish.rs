@@ -6,10 +6,12 @@ use super::types::*;
 use super::*;
 use crate::self_hosted::pool;
 use crate::sharing::push;
+use crate::sharing::shares::{Age, ReadShare};
 use futures::{StreamExt, TryStreamExt};
 use sha2::{Digest, Sha256};
 
 rsfx::import!({ MAX_SHARE_BYTES } from "@amberite/contracts/limits");
+rsfx::import!({ Share, ShareIcon } from "@amberite/contracts/backend");
 
 #[tracing::instrument(skip(state))]
 pub async fn unpublish_shared_instance(
@@ -188,12 +190,12 @@ pub async fn get_shared_instance_publish_preview(
     };
     ensure_owner(&attachment)?;
 
-    let (version, snapshot) = tokio::try_join!(
-        get_latest_remote_version_optional_unavailable(&attachment.id, state,),
+    let (read, snapshot) = tokio::try_join!(
+        read_share(&attachment.id, Age::Current, state),
         collect_publish_snapshot(&metadata, state),
     )?;
-    let version = match version {
-        SharedInstanceRemoteResponse::Available(version) => version,
+    let read = match read {
+        SharedInstanceRemoteResponse::Available(read) => read,
         SharedInstanceRemoteResponse::Unavailable(reason) => {
             handle_unavailable_shared_instance_if_current_user(
                 instance_id,
@@ -205,10 +207,11 @@ pub async fn get_shared_instance_publish_preview(
             return Err(shared_instance_unavailable_error(reason));
         }
     };
+    let version = latest_version(&read)?;
     let diffs =
-        shared_instance_publish_diffs(&metadata, &version, &snapshot, state)
+        shared_instance_publish_diffs(&metadata, version, &snapshot, state)
             .await?;
-    let shared = crate::sharing::versions::configs(&version)
+    let shared = crate::sharing::versions::configs(version)
         .map(|file| file.file_name.as_str())
         .collect::<HashSet<_>>();
     let mut files = snapshot.shared_files;
@@ -236,7 +239,7 @@ pub async fn get_shared_instance_publish_preview(
             ensure_owner_up_to_date(
                 instance_id,
                 &mut attachment,
-                &version,
+                version,
                 state,
             )
             .await?;
@@ -267,10 +270,10 @@ pub async fn get_shared_instance_publish_preview(
 }
 
 pub(super) async fn shared_instance_install_modpack(
-    version: &InstanceVersion,
+    content: &VersionContent,
     state: &Engine,
 ) -> crate::Result<Option<crate::install::SharedInstanceInstallModpack>> {
-    let Some(modpack_id) = crate::sharing::versions::modpack_id(version) else {
+    let Some(modpack_id) = crate::sharing::versions::modpack_id(content) else {
         return Ok(None);
     };
     let modpack_version = state.modrinth.version(modpack_id).await?.ok_or(
@@ -684,17 +687,8 @@ async fn publish_shared_instance_reported(
     report.applied_version = attachment.applied_version;
     report.latest_version = attachment.latest_version;
     ensure_owner(&attachment)?;
-    if attachment.applied_version.is_some()
-        && let SharedInstanceRemoteResponse::Available(version) =
-            get_latest_remote_version_optional_unavailable(
-                &attachment.id,
-                state,
-            )
-            .await?
-    {
-        ensure_owner_up_to_date(instance_id, &mut attachment, &version, state)
-            .await?;
-    }
+    let mut latest =
+        latest_to_change(instance_id, &mut attachment, Age::Any, state).await?;
     tracing::info!(
         instance_id,
         shared_instance_id = %attachment.id,
@@ -712,9 +706,10 @@ async fn publish_shared_instance_reported(
     )
     .await?;
 
-    let result = publish_current_content(
+    let mut result = publish_current_content(
         instance_id,
         &attachment.id,
+        latest,
         file_paths,
         removed_paths,
         server_core,
@@ -723,6 +718,38 @@ async fn publish_shared_instance_reported(
         state,
     )
     .await;
+    // The share has a newer version than was known here. When this computer made that one too, the
+    // push changes it instead.
+    if has_kind(&result, |kind| {
+        matches!(kind, crate::ErrorKind::SharedInstanceOwnerBehind)
+    }) {
+        report.step("The share has a newer version");
+        state.shares.forget(&attachment.id);
+        latest =
+            latest_to_change(instance_id, &mut attachment, Age::Current, state)
+                .await?;
+        let made = latest.as_ref().map(|latest| latest.version);
+        result = publish_current_content(
+            instance_id,
+            &attachment.id,
+            latest,
+            file_paths,
+            removed_paths,
+            server_core,
+            on_progress,
+            report,
+            state,
+        )
+        .await;
+        // An earlier push made exactly this, and its answer was lost.
+        if let Some(made) = made
+            && has_kind(&result, |kind| {
+                matches!(kind, crate::ErrorKind::PoolPushUnchanged)
+            })
+        {
+            result = Ok(made);
+        }
+    }
 
     if crate::self_hosted::accounts::enabled(&state.sessions)
         && (linked_amberite_user_id(state).await? != publishing_account
@@ -752,6 +779,12 @@ async fn publish_shared_instance_reported(
                 &state.pool,
             )
             .await?;
+            crate::state::set_shared_instance_pushed_version(
+                instance_id,
+                None,
+                &state.pool,
+            )
+            .await?;
             if attachment.restored_from_remote {
                 crate::state::set_shared_instance_restored_from_remote(
                     instance_id,
@@ -769,6 +802,9 @@ async fn publish_shared_instance_reported(
                 error = %error,
                 "Failed to publish shared instance content"
             );
+            if report.created_version.is_some() {
+                state.shares.forget(&attachment.id);
+            }
             crate::state::set_shared_instance_sync_status(
                 instance_id,
                 ContentSetSyncStatus::Error,
@@ -782,9 +818,63 @@ async fn publish_shared_instance_reported(
     }
 }
 
+/// Whether the share of this attachment was never pushed, so the backend may not know it yet: the
+/// account's first push makes it.
+pub(super) fn is_unpublished(attachment: &SharedInstanceAttachment) -> bool {
+    attachment.role == SharedInstanceRole::Owner
+        && attachment.applied_version.is_none()
+        && attachment.latest_version.is_none()
+}
+
+fn has_kind<T>(
+    result: &crate::Result<T>,
+    is: impl Fn(&crate::ErrorKind) -> bool,
+) -> bool {
+    matches!(result, Err(error) if crate::error_kinds(error).any(is))
+}
+
+/// The version a push of the instance changes, `None` for its first. It fails when the instance is
+/// behind that one, as far as `age` lets it know: the backend refuses a push that changes any but
+/// the latest.
+async fn latest_to_change(
+    instance_id: &str,
+    attachment: &mut SharedInstanceAttachment,
+    age: Age,
+    state: &Engine,
+) -> crate::Result<Option<SharedVersion>> {
+    if age == Age::Any && is_unpublished(attachment) {
+        return Ok(None);
+    }
+    match read_share(&attachment.id, age, state).await? {
+        SharedInstanceRemoteResponse::Available(read) => {
+            if let Some(version) = &read.version {
+                ensure_owner_up_to_date(
+                    instance_id,
+                    attachment,
+                    version,
+                    state,
+                )
+                .await?;
+            }
+            Ok(read.ready().cloned())
+        }
+        SharedInstanceRemoteResponse::Unavailable(reason) => {
+            handle_unavailable_shared_instance_if_current_user(
+                instance_id,
+                attachment,
+                reason,
+                state,
+            )
+            .await?;
+            Err(shared_instance_unavailable_error(reason))
+        }
+    }
+}
+
 pub(super) async fn publish_current_content(
     instance_id: &str,
     shared_instance_id: &str,
+    latest: Option<SharedVersion>,
     file_paths: &[String],
     removed_paths: &[String],
     server_core: Option<&str>,
@@ -803,13 +893,18 @@ pub(super) async fn publish_current_content(
         Some(metadata.applied_content_set.loader.as_str().to_string());
     report.loader_version = metadata.applied_content_set.loader_version.clone();
     ensure_shareable_link(&metadata.link)?;
-    update_remote_instance(
-        shared_instance_id,
-        shared_instance_name(metadata.instance.name.clone()),
-        state,
-    )
-    .await?;
-    report.step("Updated shared instance details");
+    let name = shared_instance_name(metadata.instance.name.clone());
+    // Later changes to the icon go up as they are made.
+    let icon = match latest {
+        Some(_) => None,
+        None => {
+            share_icon(
+                metadata.instance.icon_path.as_deref(),
+                metadata.icon_config.as_ref(),
+            )
+            .await?
+        }
+    };
     let modpack_id = shared_modpack_id(&metadata.link);
     report.modpack_id = modpack_id.clone();
     let snapshot = collect_publish_snapshot(&metadata, state).await?;
@@ -873,9 +968,14 @@ pub(super) async fn publish_current_content(
     let result = push::push(
         &backend,
         &pool::STORE,
-        shared_instance_id,
+        push::Target {
+            share_id: shared_instance_id,
+            name: &name,
+            icon: icon.as_ref(),
+            latest: latest.as_ref(),
+            server_core,
+        },
         &content,
-        server_core,
         files,
         push::KeptConfigs {
             scope: share_scope(state.side),
@@ -884,19 +984,28 @@ pub(super) async fn publish_current_content(
         },
         &state.directories.caches_dir().join("pool"),
         &remember_pushed_version(instance_id, &content, state),
-        &mut |event| report_push_event(report, on_progress, event),
+        &mut |event| {
+            if let push::PushEvent::Created(version) = event {
+                state.shares.pushed(shared_instance_id, version);
+            }
+            report_push_event(report, on_progress, event);
+        },
     )
     .await;
     match result {
         Ok(pushed) => {
-            super::history::record_push(
+            super::history::record_push(shared_instance_id, &pushed, state)
+                .await;
+            let version = pushed.version;
+            hold_pushed(
                 shared_instance_id,
-                &content,
-                &pushed,
+                &name,
+                icon.as_ref(),
+                pushed,
                 state,
             )
             .await;
-            Ok(pushed.version)
+            Ok(version)
         }
         Err(push::PushError::Unavailable(reason)) => {
             let reason = unavailable_reason(reason);
@@ -918,6 +1027,58 @@ pub(super) async fn publish_current_content(
         }
         Err(error) => Err(push_error(error)),
     }
+}
+
+/// Takes the share as the push left it, so nothing after it asks the backend.
+async fn hold_pushed(
+    shared_instance_id: &str,
+    name: &str,
+    icon: Option<&ShareIcon>,
+    pushed: push::Pushed,
+    state: &Engine,
+) {
+    let version = SharedVersion {
+        manifest: pushed.manifest,
+        version: pushed.version,
+        ready: true,
+        download: None,
+        reports: None,
+    };
+    if pushed.previous.is_some() {
+        keep(shared_instance_id, state, |read| {
+            if let Some(share) = &mut read.share {
+                set_details(share, Some(name), icon);
+            }
+            read.version = Some(version);
+        })
+        .await;
+        return;
+    }
+    // A share just made. Who its owner is, as its list of people shows them, only the backend
+    // says, so `users` waits for the first call that answers them.
+    let share =
+        linked_amberite_user_id(state)
+            .await
+            .ok()
+            .flatten()
+            .map(|owner_id| {
+                let mut share = Share {
+                    owner_id,
+                    name: name.to_owned(),
+                    icon: None,
+                    icon_config: None,
+                    quarantine: false,
+                    installed_once: false,
+                    joined: true,
+                    linked_server: None,
+                    users: None,
+                    latest: None,
+                };
+                set_details(&mut share, None, icon);
+                share
+            });
+    let version = Some(version);
+    hold(shared_instance_id, ReadShare { share, version }, state).await;
 }
 
 /// Where the push finds a config the latest version shares: the instance's copy, while it has
@@ -943,14 +1104,10 @@ fn locate_config(
     }
 }
 
-/// A version and what it holds. The number alone is not enough: the backend gives an unfinished
-/// version's number to another push of the same bytes, whose content and file names then replace
-/// the first's.
-fn pushed_version(
-    version: i32,
-    content: &VersionContent,
-    files: &[ExternalFile],
-) -> String {
+/// What a version holds. Its number would not name it: only the backend's answer has it, and the
+/// backend gives an unfinished version's number to another push of the same bytes, whose content
+/// and file names then replace the first's.
+fn pushed_version(content: &VersionContent, files: &[ExternalFile]) -> String {
     let mut files = files
         .iter()
         .map(|file| (&file.file_type, &file.file_name, &file.sha256.0))
@@ -958,35 +1115,44 @@ fn pushed_version(
     files.sort_unstable();
     let holds =
         serde_json::to_vec(&(content, files)).expect("a version is plain data");
-    format!("{version} {}", hex::encode(Sha256::digest(holds)))
+    hex::encode(Sha256::digest(holds))
 }
 
-/// Records a version as this computer's as soon as the backend has it.
+/// Records a version as this computer's before the backend gets it.
 fn remember_pushed_version(
     instance_id: &str,
     content: &VersionContent,
     state: &Engine,
-) -> impl Fn(i32, &[ExternalFile]) -> futures::future::BoxFuture<'static, ()>
+) -> impl Fn(&[ExternalFile]) -> futures::future::BoxFuture<'static, ()>
 + Send
 + Sync
 + use<> {
     let (instance_id, content, pool) =
         (instance_id.to_owned(), content.clone(), state.pool.clone());
-    move |version, files| {
+    move |files| {
         let (instance_id, pool) = (instance_id.clone(), pool.clone());
-        let pushed = pushed_version(version, &content, files);
+        let pushed = pushed_version(&content, files);
         Box::pin(async move {
-            if let Err(error) =
+            let remember = async {
+                let before = crate::state::shared_instance_pushed_version(
+                    &instance_id,
+                    &pool,
+                )
+                .await?
+                .unwrap_or_default();
+                if before.contains(&pushed) {
+                    return Ok(());
+                }
                 crate::state::set_shared_instance_pushed_version(
                     &instance_id,
-                    &pushed,
+                    Some(format!("{before} {pushed}").trim()),
                     &pool,
                 )
                 .await
-            {
+            };
+            if let Err(error) = remember.await {
                 tracing::warn!(
                     instance_id,
-                    version,
                     error = %error,
                     "Could not record a pushed version"
                 );
@@ -1061,6 +1227,7 @@ fn push_error(error: push::PushError) -> crate::Error {
         }
         PushError::NoStorage => crate::ErrorKind::PoolNoStorage.into(),
         PushError::PushInFlight => crate::ErrorKind::PoolPushInFlight.into(),
+        PushError::Behind => crate::ErrorKind::SharedInstanceOwnerBehind.into(),
         PushError::Unchanged => crate::ErrorKind::PoolPushUnchanged.into(),
         PushError::Refused(description) => {
             crate::ErrorKind::PoolTooLarge(description).into()
@@ -1233,33 +1400,85 @@ pub(crate) async fn sync_shared_instance_icon(
     let Some(attachment) = shared_attachment(instance_id, state).await? else {
         return Ok(());
     };
-    if attachment.role != SharedInstanceRole::Owner {
+    if attachment.role != SharedInstanceRole::Owner
+        || is_unpublished(&attachment)
+    {
         return Ok(());
     }
 
-    update_remote_instance_icon(&attachment.id, icon_path, icon_config, state)
-        .await
+    let icon = share_icon(icon_path, icon_config).await?;
+    update_remote_instance(&attachment.id, None, icon, state).await
 }
 
+/// The instance's share for an invite to it: it has a version to install, and is named and
+/// pictured as the instance is.
 pub(super) async fn shared_instance_for_invites(
     instance_id: &str,
-    user_count: usize,
     state: &Engine,
-) -> crate::Result<(crate::state::InstanceMetadata, SharedInstanceAttachment)> {
-    tracing::debug!(instance_id, user_count, "Sharing instance for invite");
+) -> crate::Result<SharedInstanceAttachment> {
     let (metadata, attachment) =
         owned_shared_instance(instance_id, state).await?;
-
     ensure_owner(&attachment)?;
-    update_remote_instance_icon(
-        &attachment.id,
-        metadata.instance.icon_path.as_deref(),
-        metadata.icon_config.as_ref(),
-        state,
-    )
-    .await?;
-
-    Ok((metadata, attachment))
+    let read = match read_share(&attachment.id, Age::Current, state).await? {
+        SharedInstanceRemoteResponse::Available(read)
+            if read.ready().is_some() && !is_unpublished(&attachment) =>
+        {
+            read
+        }
+        // Publishing again resumes the upload of a version that is not ready, and records one that
+        // is but whose answer was lost.
+        SharedInstanceRemoteResponse::Available(_)
+        | SharedInstanceRemoteResponse::Unavailable(
+            SharedInstanceUnavailableReason::Deleted,
+        ) => {
+            tracing::info!(
+                instance_id,
+                shared_instance_id = %attachment.id,
+                "Shared instance has no ready version before invite; publishing current content"
+            );
+            publish_shared_instance_inner(
+                instance_id,
+                &[],
+                &[],
+                None,
+                &|_, _| {},
+                state,
+            )
+            .await?;
+            return Ok(attachment);
+        }
+        SharedInstanceRemoteResponse::Unavailable(reason) => {
+            handle_unavailable_shared_instance_if_current_user(
+                instance_id,
+                &attachment,
+                reason,
+                state,
+            )
+            .await?;
+            return Err(shared_instance_unavailable_error(reason));
+        }
+    };
+    if let Some(share) = &read.share {
+        let name = shared_instance_name(metadata.instance.name.clone());
+        let name = (name != share.name).then_some(name);
+        let icon_path = metadata.instance.icon_path.as_deref();
+        let icon_config = metadata.icon_config.as_ref();
+        // An image's bytes are not compared: a change to one went up when it was made.
+        let same_icon = match icon_config {
+            Some(config) => share.icon_config.as_ref() == Some(config),
+            None => {
+                share.icon_config.is_none()
+                    && share.icon.is_some() == icon_path.is_some()
+            }
+        };
+        let icon = if same_icon {
+            None
+        } else {
+            share_icon(icon_path, icon_config).await?
+        };
+        update_remote_instance(&attachment.id, name, icon, state).await?;
+    }
+    Ok(attachment)
 }
 
 /// The instance's share, created and published as its owner's when it has none: before the
@@ -1303,7 +1522,8 @@ pub(super) async fn owned_shared_instance(
     Ok((metadata, attachment))
 }
 
-/// A new share for the instance, attached with it as the owner and no version yet.
+/// A new share for the instance, attached with it as the owner and no version yet. An account's is
+/// only made by the first push.
 pub(super) async fn attach_new_shared_instance(
     metadata: &crate::state::InstanceMetadata,
     state: &Engine,
@@ -1311,7 +1531,7 @@ pub(super) async fn attach_new_shared_instance(
     let instance_id = metadata.instance.id.as_str();
     ensure_shareable_link(&metadata.link)?;
     tracing::info!(instance_id, "Creating shared instance");
-    let remote_id = create_remote_instance(
+    let remote_id = new_share_id(
         shared_instance_name(metadata.instance.name.clone()),
         instance_id,
         state,
@@ -1321,7 +1541,7 @@ pub(super) async fn attach_new_shared_instance(
     tracing::info!(
         instance_id,
         shared_instance_id = %remote_id,
-        "Created remote shared instance"
+        "Named the new shared instance"
     );
     crate::state::attach_shared_instance(
         instance_id,
@@ -1354,7 +1574,7 @@ pub(super) async fn attach_new_shared_instance(
 async fn ensure_owner_up_to_date(
     instance_id: &str,
     attachment: &mut SharedInstanceAttachment,
-    latest: &InstanceVersion,
+    latest: &SharedVersion,
     state: &Engine,
 ) -> crate::Result<()> {
     let latest_version = latest.version;
@@ -1364,13 +1584,13 @@ async fn ensure_owner_up_to_date(
     {
         return Ok(());
     }
+    let made = pushed_version(
+        &latest.manifest.content,
+        &latest.manifest.external_files,
+    );
     if crate::state::shared_instance_pushed_version(instance_id, &state.pool)
         .await?
-        == Some(pushed_version(
-            latest_version,
-            &latest.manifest.content,
-            &latest.manifest.external_files,
-        ))
+        .is_some_and(|pushed| pushed.contains(&made))
     {
         attachment.applied_version = Some(latest_version);
         attachment.latest_version = Some(latest_version);
@@ -1379,6 +1599,12 @@ async fn ensure_owner_up_to_date(
             attachment.status,
             attachment.applied_version,
             attachment.latest_version,
+            &state.pool,
+        )
+        .await?;
+        crate::state::set_shared_instance_pushed_version(
+            instance_id,
+            None,
             &state.pool,
         )
         .await?;

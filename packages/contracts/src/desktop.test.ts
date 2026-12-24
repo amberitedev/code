@@ -35,6 +35,6 @@ it.each([
 	expect(errors(tag)).toEqual(['BackendRefused', 'NotSignedIn', 'SharingUnavailable'])
 })
 
-it.each(['WatchFriends', 'WatchNotifications'])('%s fails only with a defect', (tag) => {
+it.each(['WatchAccount', 'WatchFriends', 'WatchNotifications'])('%s fails only with a defect', (tag) => {
 	expect(errors(tag)).toEqual([])
 })

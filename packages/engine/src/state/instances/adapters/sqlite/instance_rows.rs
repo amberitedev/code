@@ -1174,8 +1174,8 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
     Ok(())
 }
 
-/// The last version of its share this instance made, as `api::instance` names it. The backend may
-/// not have confirmed it.
+/// The versions of its share this instance pushed since the last one it applied, as `api::instance`
+/// names them, with a space between. The backend may have none of them.
 pub(crate) async fn shared_instance_pushed_version(
     instance_id: &str,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
@@ -1191,12 +1191,12 @@ pub(crate) async fn shared_instance_pushed_version(
 
 pub(crate) async fn set_shared_instance_pushed_version(
     instance_id: &str,
-    version: &str,
+    versions: Option<&str>,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
 ) -> crate::Result<()> {
     sqlx::query!(
         "UPDATE instance_links SET shared_instance_pushed_version = ? WHERE instance_id = ?",
-        version,
+        versions,
         instance_id,
     )
     .execute(exec)

@@ -18,6 +18,16 @@ const spend = (kind: keyof Cost) => {
 	if (invocation) invocation.cost[kind]++
 }
 
+let rowsRead = 0
+
+/** Every row D1 has read, for every invocation so far. */
+export const allRowsRead = () => rowsRead
+
+/** Counts the rows `result`, or each one of a batch's, read. */
+const countRows = async (result: Promise<D1Result | D1Result[]>) => {
+	for (const { meta } of [await result].flat()) rowsRead += meta.rows_read
+}
+
 export const describe = ({ d1, r2, objects }: Cost) => `d1=${d1} r2=${r2} objects=${objects}`
 
 function check(name: string, cost: Cost) {
@@ -64,6 +74,7 @@ const statement = (value: D1PreparedStatement): D1PreparedStatement =>
 	counted(value, null, (name, result) => {
 		if (name === 'bind') return statement(result as D1PreparedStatement)
 		spend('d1')
+		if (name === 'all' || name === 'run') void countRows(result as Promise<D1Result>)
 		return result
 	})
 
@@ -71,6 +82,7 @@ const database = (db: D1Database) =>
 	counted(db, null, (name, value) => {
 		if (name === 'prepare') return statement(value as D1PreparedStatement)
 		if (name === 'batch' || name === 'exec') spend('d1')
+		if (name === 'batch') void countRows(value as Promise<D1Result[]>)
 		return value
 	})
 

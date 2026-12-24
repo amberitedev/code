@@ -40,11 +40,11 @@ NodeTest.test(
 			}
 
 			// Each call answers by its own credential.
-			const [cores, signedOut, state, poll] = await run((rpc) =>
+			const [account, signedOut, state, poll] = await run((rpc) =>
 				Effect.all(
 					[
-						rpc.ListCores(undefined, as('mra_owner')),
-						refusal(rpc.ListCores(undefined, as('mra_nobody'))),
+						rpc.GetAccount(undefined, as('mra_owner')),
+						refusal(rpc.GetAccount(undefined, as('mra_nobody'))),
 						rpc.ReportState(
 							{
 								version: '1.0.0',
@@ -61,7 +61,7 @@ NodeTest.test(
 			)
 			NodeAssert.equal(requests, 4)
 			NodeAssert.deepEqual(
-				cores.map(({ id, name }) => ({ id, name })),
+				account.cores.map(({ id, name }) => ({ id, name })),
 				[{ id: 'core', name: 'Core' }],
 			)
 			NodeAssert.equal(signedOut, 'InvalidCredentials')
@@ -144,7 +144,7 @@ NodeTest.test(
 			const batched = await run(
 				(rpc) =>
 					Effect.all(
-						[0, 1].map(() => Effect.exit(rpc.ListCores(undefined, as('mra_owner')))),
+						[0, 1].map(() => Effect.exit(rpc.GetAccount(undefined, as('mra_owner')))),
 						{ concurrency: 'unbounded' },
 					),
 				{ batch: true },

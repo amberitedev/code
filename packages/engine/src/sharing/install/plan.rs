@@ -1,9 +1,10 @@
 use shared::Side;
 
 use crate::sharing::rules::CONFIG_FILE_TYPE;
+use crate::sharing::versions::SharedVersion;
 use rsfx::import;
 
-import!({ ExternalFile, InstanceVersion } from "@amberite/contracts/backend");
+import!({ ExternalFile } from "@amberite/contracts/backend");
 
 use super::{ConfigUpdate, ModpackFile, content_path, version_files};
 
@@ -95,7 +96,7 @@ impl<S> InstallPlan<S> {
 /// leave the share. Both the App and a Core plan their installs here and apply the steps with
 /// their own writer.
 pub fn install_plan<S>(
-    version: &InstanceVersion,
+    version: &SharedVersion,
     modpack: Vec<ModpackFile<S>>,
     configs: ConfigUpdate,
     side: Side,
@@ -166,8 +167,8 @@ mod tests {
         }
     }
 
-    fn version(files: Vec<ExternalFile>) -> InstanceVersion {
-        InstanceVersion {
+    fn version(files: Vec<ExternalFile>) -> SharedVersion {
+        SharedVersion {
             manifest: VersionManifest {
                 content: VersionContent {
                     modrinth_ids: vec![
@@ -189,7 +190,7 @@ mod tests {
             version: 2,
             ready: true,
             download: None,
-            upload: None,
+
             reports: None,
         }
     }
