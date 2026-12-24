@@ -199,7 +199,7 @@ impl Java {
         let archive = package.download(&web, &mut progress).await?;
         let new = home.clone();
         // With the lock, as this goes on when nobody waits for it any more.
-        let (_lock, unpacked) = blocking(move || {
+        let (lock, unpacked) = blocking(move || {
             let unpacked = replace(&new, &archive);
             (lock, unpacked)
         })
@@ -208,15 +208,19 @@ impl Java {
             Ok(()) => Self::check_within(&home, INSTALLED_DEPTH).await,
             Err(error) => Err(error.into()),
         };
-        // Whatever stays behind keeps its mark.
-        if installed.is_err() {
-            if tokio::fs::remove_dir_all(&home).await.is_ok() {
-                let _ = tokio::fs::remove_file(incomplete(&home)).await;
+        let works = installed.is_ok();
+        let cleaned = blocking(move || {
+            let _lock = lock;
+            // Whatever stays behind keeps its mark.
+            if works || fs::remove_dir_all(&home).is_ok() {
+                fs::remove_file(incomplete(&home))?;
             }
-        } else {
-            tokio::fs::remove_file(incomplete(&home)).await?;
-        }
-        installed
+            io::Result::Ok(())
+        })
+        .await;
+        let java = installed?;
+        cleaned?;
+        Ok(java)
     }
 }
 

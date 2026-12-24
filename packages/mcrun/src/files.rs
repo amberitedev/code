@@ -1,17 +1,31 @@
 //! Files, without holding up the rest of the program.
 
-use std::{fs::File, future::ready, io, path::Path, time::Duration};
+use std::{
+    fs::File,
+    future::{pending, ready},
+    io,
+    panic::resume_unwind,
+    path::Path,
+    time::Duration,
+};
 
 use rsfx::schedule::{Options, Schedule};
+use tokio::task::JoinError;
 
 /// Runs `work` where it may wait for the disk. Once started it runs to its end, even when nobody
 /// waits for it any more.
 pub async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> T {
-    tokio::task::spawn_blocking(work)
+    match tokio::task::spawn_blocking(work)
         .await
-        .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
+        .map_err(JoinError::try_into_panic)
+    {
+        Ok(value) => value,
+        Err(Ok(panic)) => resume_unwind(panic),
+        // The runtime is ending, and everything that waits in it with it.
+        Err(Err(_)) => pending().await,
+    }
 }
 
 /// Waits until nobody else, in any program, has the lock at `path`. Dropping the file gives it back.

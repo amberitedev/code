@@ -3,7 +3,7 @@
 //!
 //! Needs a tokio runtime with its I/O and time on, as `#[tokio::main]` makes. Any call may be dropped
 //! halfway, such as by a timeout of your own: a server that was starting by then keeps running, and
-//! `find` finds it.
+//! `find` finds it as soon as Java runs.
 
 mod end;
 mod files;

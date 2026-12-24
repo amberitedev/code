@@ -2,7 +2,7 @@ use std::{
     ffi::OsString,
     fmt::Write as _,
     fs::{self, File},
-    io,
+    io, mem,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
@@ -393,8 +393,18 @@ impl Server {
         at_most: Duration,
     ) -> Result<(), RemoteError> {
         let mut remote = self.remote().await?;
+        // Without an answer there may be a new pause whose name we never learn. No name ends any.
+        let earlier = mem::take(&mut self.pause);
         let answer = remote.pause_saving(at_most).await;
-        self.pause = self.answered(remote, answer)?;
+        match self.answered(remote, answer) {
+            Ok(pause) => self.pause = pause,
+            Err(error) => {
+                if matches!(error, RemoteError::Refused(_)) {
+                    self.pause = earlier;
+                }
+                return Err(error);
+            }
+        }
         Ok(())
     }
 
@@ -615,58 +625,81 @@ mod tests {
 
     use super::*;
 
-    /// The other end of a server: gives each command it gets to `asked`, and answers all but
-    /// `freeze` with their own text.
-    async fn echo(listener: TcpListener, asked: mpsc::UnboundedSender<String>) {
-        loop {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let asked = asked.clone();
-            tokio::spawn(async move {
-                while let Ok(length) = stream.read_i32_le().await {
-                    let mut packet = vec![0; length.try_into().unwrap()];
-                    stream.read_exact(&mut packet).await.unwrap();
-                    let text = &packet[8..packet.len() - 2];
-                    if packet[4] == 2 {
-                        let text = String::from_utf8(text.to_vec()).unwrap();
-                        asked.send(text).unwrap();
+    /// A server, whose other end gives each request it gets to the receiver, and answers it with its
+    /// own text. It never answers `1`.
+    async fn echo(folder: &Path) -> (Server, mpsc::UnboundedReceiver<String>) {
+        fs::create_dir_all(folder).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        fs::write(folder.join("port"), port.to_string()).unwrap();
+        fs::write(folder.join("agent.properties"), "password=x").unwrap();
+        let (sender, asked) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let sender = sender.clone();
+                tokio::spawn(async move {
+                    while let Ok(length) = stream.read_i32_le().await {
+                        let mut packet = vec![0; length.try_into().unwrap()];
+                        stream.read_exact(&mut packet).await.unwrap();
+                        let text = &packet[8..packet.len() - 2];
+                        // Not the login, nor what marks the end of an answer.
+                        if packet[0] == 2 {
+                            let text = String::from_utf8_lossy(text);
+                            sender.send(text.into_owned()).unwrap();
+                        }
+                        if text == b"1" {
+                            return std::future::pending().await;
+                        }
+                        stream.write_i32_le(length).await.unwrap();
+                        stream.write_all(&packet).await.unwrap();
                     }
-                    if text == b"freeze" {
-                        return std::future::pending().await;
-                    }
-                    stream.write_i32_le(length).await.unwrap();
-                    stream.write_all(&packet).await.unwrap();
-                }
-            });
-        }
+                });
+            }
+        });
+        let server = Server {
+            run_folder: folder.to_owned(),
+            process: Process::running(std::process::id()).unwrap(),
+            remote: None,
+            pause: String::new(),
+            child: None,
+        };
+        (server, asked)
     }
 
     #[tokio::test]
     async fn a_dropped_call_does_not_mix_up_the_next_answer() {
         let folder = std::env::temp_dir()
             .join(format!("mcrun-dropped-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        fs::write(folder.join("port"), port.to_string()).unwrap();
-        fs::write(folder.join("agent.properties"), "password=1").unwrap();
-        let (sender, mut asked) = mpsc::unbounded_channel();
-        let mut server = Server {
-            run_folder: folder.clone(),
-            process: Process::running(std::process::id()).unwrap(),
-            remote: None,
-            pause: String::new(),
-            child: None,
-        };
-        tokio::spawn(echo(listener, sender));
-        assert_eq!(server.run("one").await.unwrap(), "one");
-        assert_eq!(asked.recv().await.unwrap(), "one");
+        let (mut server, mut asked) = echo(&folder).await;
+        assert_eq!(server.run("first").await.unwrap(), "first");
+        assert_eq!(asked.recv().await.unwrap(), "first");
         tokio::select! {
-            answer = server.run("freeze") => panic!("{answer:?}"),
-            command = asked.recv() => assert_eq!(command.unwrap(), "freeze"),
+            answer = server.run("1") => panic!("{answer:?}"),
+            command = asked.recv() => assert_eq!(command.unwrap(), "1"),
         }
         // On another task, which every call has to allow.
-        let next = tokio::spawn(async move { server.run("two").await });
-        assert_eq!(next.await.unwrap().unwrap(), "two");
+        let next = tokio::spawn(async move { server.run("next").await });
+        assert_eq!(next.await.unwrap().unwrap(), "next");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dropped_pause_can_be_ended() {
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-pause-{}", std::process::id()));
+        let (mut server, mut asked) = echo(&folder).await;
+        server.pause_saving(Duration::from_millis(2)).await.unwrap();
+        assert_eq!(asked.recv().await.unwrap(), "2");
+        tokio::select! {
+            answer = server.pause_saving(Duration::from_millis(1)) => {
+                panic!("{answer:?}")
+            }
+            pause = asked.recv() => assert_eq!(pause.unwrap(), "1"),
+        }
+        // Any pause, as nobody knows the name of the last one.
+        server.resume_saving().await.unwrap();
+        assert_eq!(asked.recv().await.unwrap(), "");
         fs::remove_dir_all(&folder).unwrap();
     }
 
