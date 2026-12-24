@@ -1527,6 +1527,29 @@ async fn a_waiting_version_is_not_an_owner_action() {
 }
 
 #[tokio::test]
+async fn turning_crash_restart_off_cancels_one_that_waits() {
+    rsfx::import!({ Restarts } from "@amberite/contracts/core");
+
+    let core = core().await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let servers = &core.state.servers;
+    let set = |crash| SetRestarts {
+        server_id: core.server.clone(),
+        restarts: Restarts {
+            crash,
+            schedule: None,
+            smart_after_hours: None,
+        },
+    };
+    let generation = servers.generation(&core.server);
+    owner.call(set(true)).await.unwrap();
+    assert_eq!(servers.generation(&core.server), generation);
+    // A restart that waits is dropped once this moves.
+    owner.call(set(false)).await.unwrap();
+    assert_ne!(servers.generation(&core.server), generation);
+}
+
+#[tokio::test]
 async fn the_doctor_and_disk_usage_are_the_owners() {
     rsfx::import!({ CheckState } from "@amberite/contracts/core");
 

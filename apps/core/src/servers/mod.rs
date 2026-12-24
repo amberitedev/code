@@ -196,9 +196,9 @@ pub enum Lifecycle {
     Ended(String),
 }
 
-/// A running server taken by a hot backup until dropped: stopping or restarting it is refused,
-/// since its shutdown save would rewrite the world under the copy, and a start waits. A kill
-/// still works; it saves nothing.
+/// A server a backup copies without holding it stopped, until dropped. Stopping or restarting a
+/// running one is refused, since its shutdown save would rewrite the world under the copy, and a
+/// start waits. A kill still works; it saves nothing.
 pub struct Copying {
     servers: Arc<Servers>,
     id: String,
@@ -864,7 +864,7 @@ impl Servers {
         Ok(())
     }
 
-    /// Take a running server for a hot backup's copy (see [`Copying`]).
+    /// Take a server for a backup's copy that does not hold it stopped (see [`Copying`]).
     pub fn copying(self: &Arc<Self>, id: &str) -> Copying {
         self.copying
             .lock()

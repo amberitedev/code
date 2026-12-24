@@ -133,7 +133,7 @@ impl Servers {
     /// Count an owner action on the server and drop its pending crash restart. Every owner
     /// action does, so a server someone stopped, started, or is changing does not start again
     /// by itself. Whether a restart was pending.
-    pub(super) fn owner_acted(&self, id: &str) -> bool {
+    pub(crate) fn owner_acted(&self, id: &str) -> bool {
         let _live = self.live();
         self.owner_acted_locked(id)
     }
@@ -316,6 +316,8 @@ impl Servers {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
     use crate::servers::restarts::defaults;
 
@@ -508,6 +510,38 @@ mod tests {
             generation,
             "it would cancel a crash restart"
         );
+    }
+
+    #[tokio::test]
+    async fn a_start_waits_for_a_backup_taken_during_an_install() {
+        let (dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        let world = servers.paths().server(&server).join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "level").unwrap();
+        let backups = crate::backups::Backups::open(
+            servers.paths().clone(),
+            servers.db.clone(),
+            Arc::clone(&servers),
+            rsfx::reactivity::Reactivity::new(),
+        )
+        .await
+        .unwrap();
+        let _install = servers.hold(&server).unwrap();
+
+        // A start waits while this is set, also once the install lets go.
+        let copying = Arc::new(AtomicBool::new(false));
+        let progress = {
+            let (servers, server) = (Arc::clone(&servers), server.clone());
+            let copying = Arc::clone(&copying);
+            move |_| {
+                copying.store(servers.is_copying(&server), Ordering::Relaxed);
+            }
+        };
+        let zip = dir.path().join("backup.zip");
+        backups.snapshot(&server, &zip, progress).await.unwrap();
+        assert!(copying.load(Ordering::Relaxed));
+        assert!(!servers.is_copying(&server));
     }
 
     #[tokio::test]
