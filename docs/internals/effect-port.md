@@ -48,7 +48,7 @@ Use something else where it fits better, for example HTTP for large files.
 
 - **Desktop host:** the Tauri pipe (`@rsfx/platform-tauri`). No hand-written `invoke`.
 - **A Core:** an RPC client over `TauriSocket`. The host's Rust opens the `connect` tunnel and
-  the bytes pass through unchanged. The website will swap in its own transport later.
+  the bytes pass through unchanged. `apps/web` will swap in its own transport later.
 - **Backend:** HTTP.
 - **Modrinth:** our own `HttpApi` of the calls we use (`contracts/src/modrinth.ts`), which the page
   calls straight, not through the host. `vp run test:live` checks it against Modrinth's live spec.
@@ -209,7 +209,7 @@ Before calling an area done:
 
 ## Later
 
-- the website, and reaching a Core from it (WebRTC);
+- `apps/web`, and reaching a Core from it (WebRTC);
 - syncing a Core's data while it is offline;
 - one trace across TypeScript and Rust.
 
