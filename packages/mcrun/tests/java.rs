@@ -65,6 +65,11 @@ async fn installs_each_java_minecraft_needs() {
     let bin = beside.path.parent().unwrap();
     assert_eq!(Java::check(bin).await.unwrap(), beside);
 
+    fs::remove_file(&beside.path).unwrap();
+    let third = Java::install(8, &folder, |_, _| ()).await.unwrap();
+    assert_ne!(third.path, beside.path);
+    assert!(bin.exists());
+
     fs::remove_dir_all(&folder).unwrap();
 }
 
@@ -78,8 +83,5 @@ async fn says_what_is_wrong_with_something_else() {
     let error = Java::check(&env::temp_dir().join("nothing-here"))
         .await
         .unwrap_err();
-    assert!(
-        error.to_string().contains("is not a working Java"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("(os error 2)"), "{error}");
 }

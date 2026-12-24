@@ -42,6 +42,9 @@ const INSTALLED_DEPTH: u32 = JAVA_DEPTH + 2;
 /// How long the website may take to answer, and then between two parts of a Java.
 const ANSWER_LIMIT: Duration = Duration::from_mins(1);
 const PART_LIMIT: Duration = Duration::from_secs(30);
+/// How long a Java may take to say what it is. On Windows a broken one can show an error and wait
+/// for somebody to click it away.
+const CHECK_LIMIT: Duration = Duration::from_mins(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum JavaError {
@@ -86,7 +89,7 @@ pub struct Java {
 
 impl Java {
     /// Runs the Java at `path` to see what it is: the program, its `bin`, or the folder it is
-    /// installed in. Never runs a program with another name than `java`, `java.exe` or `javaw.exe`.
+    /// installed in. Never runs a program that is not `java`, `java.exe` or `javaw.exe`, or a link to one.
     pub async fn check(path: &Path) -> Result<Self> {
         Self::check_within(path, JAVA_DEPTH).await
     }
@@ -97,25 +100,31 @@ impl Java {
             reason,
         };
         let given = path.to_owned();
-        let program = blocking(move || {
-            if given.is_dir() {
+        let (program, real) = blocking(move || {
+            let program = if given.metadata()?.is_dir() {
                 let inside = Some(given.join(PROGRAM));
                 inside
                     .filter(|program| program.is_file())
                     .or_else(|| program_in(&given, depth))
+                    .ok_or_else(|| io::Error::other("it has no bin/java"))?
             } else {
-                Some(given)
-            }
+                given
+            };
+            let real = fs::canonicalize(&program);
+            let real = real.unwrap_or_else(|_| program.clone());
+            io::Result::Ok((program, real))
         })
         .await
-        .ok_or_else(|| not_java("it has no bin/java".to_owned()))?;
-        // Somebody may have picked the installer of a Java.
-        let named = |name| {
-            program
-                .file_name()
-                .is_some_and(|it| it.eq_ignore_ascii_case(name))
-        };
-        if !["java", "java.exe", "javaw.exe"].into_iter().any(named) {
+        .map_err(|error| not_java(error.to_string()))?;
+        // Somebody may have picked the installer of a Java. A link to one can have any name.
+        let is_java = [&program, &real].into_iter().any(|path| {
+            path.file_name().is_some_and(|name| {
+                ["java", "java.exe", "javaw.exe"]
+                    .iter()
+                    .any(|java| name.eq_ignore_ascii_case(java))
+            })
+        });
+        if !is_java {
             return Err(not_java("it is another program".to_owned()));
         }
         let mut command = Command::new(&program);
@@ -133,9 +142,9 @@ impl Java {
         command.creation_flags(
             windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
         );
-        let output = command
-            .output()
+        let output = clock::timeout(CHECK_LIMIT, command.output())
             .await
+            .map_err(|_| not_java("it did not answer".to_owned()))?
             .map_err(|error| not_java(error.to_string()))?;
         let answer = String::from_utf8_lossy(&output.stderr);
         let property = |name: &str| {
@@ -203,11 +212,10 @@ impl Java {
         let lock = lock(&folder.join(format!("java-{major}.lock"))).await?;
         for next in 2.. {
             let there = home.clone();
-            let complete = blocking(move || {
-                !incomplete(&there).exists()
-                    && program_in(&there, INSTALLED_DEPTH).is_some()
+            let free = blocking(move || {
+                !there.exists() || incomplete(&there).exists()
             });
-            if !complete.await {
+            if free.await {
                 break;
             }
             if let Ok(java) = Self::check_within(&home, INSTALLED_DEPTH).await {
