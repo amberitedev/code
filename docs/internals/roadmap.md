@@ -44,7 +44,8 @@ milestones: the **alpha** is the first build other people install, and it goes t
   Nothing on it needs an account.
 - **Look.** Modrinth's layout and orange stay. None of Modrinth's branding does. The word
   "Modrinth" stays only where it names where content comes from.
-- **Platforms.** Windows and Linux, unsigned, so Windows shows a warning on install.
+- **Platforms.** Windows and Linux for the alpha, and macOS by the release. Unsigned, so Windows
+  shows a warning on install.
 - **Cost.** The backend stays at $0. Shared files and game traffic never pass through it.
 - **Code.** Built on upstream. A screen that exists for both an instance and a server has one
   implementation. Every call is declared in contracts.
@@ -90,6 +91,7 @@ Each group is about one chat.
 
 **Release**
 
+- macOS support, for the App and the Core.
 - Playing without port forwarding: the backend introduces a friend's App to the Core, as it
   already does the owner's, and Minecraft travels over that direct connection. There is no
   relay, so game traffic never reaches the backend. The plan is `.plans/connect.md`.
@@ -123,7 +125,7 @@ Each group is about one chat.
 - Account recovery.
 - Signing in on the website, and managing servers from it.
 - Sharing a singleplayer world with friends, over the same tunnel.
-- Free Windows signing for open-source projects, and macOS when someone can test it.
+- Free Windows signing for open-source projects.
 - Our own Microsoft client id, if upstream's stops working.
 - Memory in one place (#125), CurseForge packs on servers (#126), crash logs that name the mod
   (#129), linked servers that follow offline (#134).

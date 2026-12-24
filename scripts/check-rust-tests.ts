@@ -11,6 +11,8 @@ import * as NodePath from 'node:path'
 
 import { codeOnly } from './rust-source.ts'
 
+// mcrun's tests run real Minecraft servers, which announce nothing. All their waiting is in here.
+const WAITS_FOR_MINECRAFT = 'packages/mcrun/tests/waiting/mod.rs'
 const QUARANTINE = /^\s*\/\/ quarantine: #\d+ \S/
 // `cfg(test)`, or `cfg(all(..., test, ...))`: compiled only into tests.
 const TEST_CFG =
@@ -127,7 +129,8 @@ export function check(named: ReadonlyArray<string>): ReadonlyArray<string> {
 		.filter((file) => file && NodeFS.existsSync(file))
 	// Named files may be new and untracked; they can be tests, or declare test modules, too.
 	const tests = testFiles([...new Set([...tracked, ...named])])
-	return (named.length > 0 ? named : tracked).flatMap((file) =>
+	const files = (named.length > 0 ? named : tracked).filter((file) => file !== WAITS_FOR_MINECRAFT)
+	return files.flatMap((file) =>
 		problems(NodeFS.readFileSync(file, 'utf8'), tests.has(file)).map(
 			(problem) => `${file}:${problem}`,
 		),

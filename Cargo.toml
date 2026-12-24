@@ -6,6 +6,7 @@ members = [
   "apps/server-meta",
   "packages/connect",
   "packages/engine",
+  "packages/mcrun",
   "packages/minecraft-meta-manifest",
   "packages/modrinth-content-management",
   "packages/modrinth-sandbox",
