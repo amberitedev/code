@@ -3,7 +3,6 @@
 // copy of another checkout's. It also runs Cargo's tests and Clippy in that build output.
 
 export { checkCrates, clippyCrates, testCrates } from './commands.ts'
-export { importedPackages, submodules } from './crates.ts'
 export {
 	ensureProgram,
 	fetchPrograms,

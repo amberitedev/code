@@ -155,7 +155,13 @@ describe('the program cache', () => {
 				NodeFS.utimesSync(NodePath.join(cacheDir, entry), at, at)
 			}
 
-			await ensureProgram(app, { env: {}, label: 'test' }, build, new Set(), () => false)
+			await ensureProgram(
+				app,
+				{ env: {}, label: 'test', local: true },
+				build,
+				new Set(),
+				() => false,
+			)
 			expect(NodeFS.readdirSync(cacheDir).sort()).toEqual([main, key, ...others.slice(1)].sort())
 		} finally {
 			NodeFS.rmSync(scratch, { recursive: true, force: true })

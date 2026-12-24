@@ -159,15 +159,6 @@ pub async fn get_shared_instance_invite_install_preview(
     let version = invite.version.ok_or(crate::ErrorKind::InputError(
         "invite preview has no ready version".to_string(),
     ))?;
-    // rsfx names the invite's optional `InstanceVersion` apart, as `InviteVersion`.
-    let version = InstanceVersion {
-        manifest: version.manifest,
-        version: version.version,
-        ready: version.ready,
-        download: version.download,
-        upload: version.upload,
-        reports: version.reports,
-    };
     let mut preview = shared_instance_install_preview_from_version(
         shared_instance_id.clone(),
         name,
