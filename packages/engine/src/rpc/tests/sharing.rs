@@ -547,7 +547,7 @@ async fn removing_the_last_friend_keeps_the_share() {
         .handle(fake.handler::<DeleteSharedInstance>())
         .build()
         .unwrap();
-    let url = FakeBackend::serve(server).await;
+    let url = fake.serve(server).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     attach(&engine, SharedInstanceRole::Owner).await;
 

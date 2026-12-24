@@ -2,7 +2,6 @@ const SHARED_INSTANCE_INVITE_MAX_AGE_SECONDS: i32 = 604800;
 const SHARED_INSTANCE_INVITE_MAX_USES: i32 = 10;
 
 use super::client::*;
-use super::install::*;
 use super::publish::*;
 use super::types::*;
 use super::*;
