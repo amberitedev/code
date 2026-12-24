@@ -73,11 +73,6 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 		rpc.SendCommand({ serverId: survival.id, command: 'op MHF_Steve' }),
 	)
 	await gameSays('Made MHF_Steve a server operator')
-	await whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }).click()
-	await expect(
-		whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }),
-	).toBeHidden()
-	await gameSays('Made MHF_Steve no longer a server operator')
 	await bans.getByRole('button', { name: 'Unban MHF_Creeper' }).click()
 	await expect(bans.getByRole('button', { name: 'Unban MHF_Creeper' })).toBeHidden()
 	await gameSays('Unbanned MHF_Creeper')
@@ -86,6 +81,11 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 		whitelist.getByText('Off. Anyone who finds this server can join, unless they are banned.'),
 	).toBeVisible()
 	await gameSays('Whitelist is now turned off')
+	await whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }).click()
+	await expect(
+		whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }),
+	).toBeHidden()
+	await gameSays('Made MHF_Steve no longer a server operator')
 	await app.screenshot('whitelist-off')
 	await whitelist.getByRole('switch', { name: 'Whitelist' }).click()
 	await gameSays('Whitelist is now turned on')
