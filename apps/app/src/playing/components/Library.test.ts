@@ -8,6 +8,7 @@ import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/Gro
 import { OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
 import { GroupHeader, GroupHeaderEvents } from '@amberite/ui/components/base/GroupHeader'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
+import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { AnimateHeight, AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as DateTime from 'effect/DateTime'
@@ -22,6 +23,7 @@ import { englishIntl } from '../../i18n.ts'
 import { clientSettings } from '../../settings/fixtures.ts'
 import { InstallShare, JoinShare, JoinShareEvents } from '../../sharing/components/JoinShare.ts'
 import {
+	RemoveInstance,
 	CreateInstanceGroup,
 	DeleteInstanceGroup,
 	GiveUpShare,
@@ -389,6 +391,22 @@ it.effect('marks every picked share as pending from the click on Install', () =>
 				.expect(button('Install Oneblock'))
 				.toExist(),
 		onCloud,
+	),
+)
+
+it.effect('deleting picked instances leaves out those a search hides', () =>
+	scene((s) =>
+		listed(s, [instance('Survival'), instance('Creative')])
+			.click(circle(0))
+			.expectMount(FitActionBar({}))
+			.click(button('Select Creative'))
+			.type(HtmlLocator.role('textbox'), 'surv')
+			.resolve(SaveLibraryView, Component.noop)
+			.click(button('Delete'))
+			.childEmit(ConfirmModal, 'delete-instance', ConfirmModalEvents.Proceed())
+			.expectMount(FitActionBar({}))
+			.expectExact(RemoveInstance.make({ instanceId: 'Survival' }))
+			.resolve(RemoveInstance, Component.noop),
 	),
 )
 

@@ -184,6 +184,25 @@ const entriesOf = (queries: Loaded): ReadonlyArray<ListedInstance> =>
 			)
 		: []
 
+/** The groups the open tab shows, with the cards its search and filters leave. */
+const groupsOf = ({
+	model,
+	queries,
+}: {
+	readonly model: { readonly view: LibraryView | null }
+	readonly queries: Loaded
+}) => libraryGroups(entriesOf(queries), viewOf(model, queries), heldOr(queries.groups, noGroups))
+
+/** The picks that `groups` show. Bulk actions leave the others alone. */
+const shownSelection = (
+	selection: LibrarySelection,
+	groups: ReturnType<typeof libraryGroups>,
+): LibrarySelection =>
+	keepListed(
+		selection,
+		groups.flatMap(({ entries }) => entries),
+	)
+
 /** Whether this computer, the backend and every Core answered, so what is missing is missing. */
 const isSettled = ({ instances, shares, cores, servers }: Loaded) =>
 	AsyncResult.isSuccess(instances) &&
@@ -460,11 +479,7 @@ export const LibraryNoDeps = Html.component({
 					: $.model,
 		ToggledPick: ($, { pick, range }) => {
 			const entries = entriesOf($.queries)
-			const cards = libraryGroups(
-				entries,
-				viewOf($.model, $.queries),
-				heldOr($.queries.groups, noGroups),
-			).flatMap((group) =>
+			const cards = groupsOf($).flatMap((group) =>
 				group.entries
 					.filter((entry) => entry._tag !== 'Server')
 					.map(({ id }) => ({ groupId: group.id, id })),
@@ -689,7 +704,7 @@ export const LibraryNoDeps = Html.component({
 			$.model.groupEditor?.open === true ? $.model : $.evolve({ groupEditor: null }),
 		ClickedGroupPicks: ($) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
-			const { picks } = keepListed($.model.selection, entriesOf($.queries))
+			const { picks } = shownSelection($.model.selection, groupsOf($))
 			return $.run(
 				CreateInstanceGroup.make({
 					name: nextGroupName($.reads.intl, ownGroups($.queries.groups)),
@@ -713,10 +728,11 @@ export const LibraryNoDeps = Html.component({
 		},
 		ClickedUngroupPicks: ($) => {
 			const { memberships } = heldOr($.queries.groups, noGroups)
-			const { picks } = $.model.selection
+			const { picks } = shownSelection($.model.selection, groupsOf($))
+			const moved = picks.filter(({ id, groupId }) => memberships[id]?.includes(groupId))
 			return $.evolve({
 				selection: {
-					picks: picks.filter(({ id, groupId }) => !memberships[id]?.includes(groupId)),
+					picks: $.model.selection.picks.filter((pick) => !moved.includes(pick)),
 					anchor: null,
 				},
 			}).run(...place(moveCards(memberships, picks, UNGROUPED), Message.FinishedAction))
@@ -876,8 +892,9 @@ export const LibraryNoDeps = Html.component({
 		// The onboarding says whether an empty library is the welcome screen.
 		const empty = settled && entries.length === 0 && !AsyncResult.isInitial(onboarding)
 		const loaded = AsyncResult.isSuccess(queries.instances) && !AsyncResult.isInitial(queries.view)
-		const selection = keepListed(model.selection, all)
 		const pending = pendingIds(model)
+		const groups = libraryGroups(all, view, userGroups)
+		const selection = shownSelection(model.selection, groups)
 		const picked = new Set(selection.picks.map(({ id }) => id))
 		const pickedShares = all
 			.filter(isShare)
@@ -901,7 +918,6 @@ export const LibraryNoDeps = Html.component({
 		}
 		const jumps = jumpItemsOf(queries)
 		const reviewed = model.queue[0]
-		const groups = libraryGroups(all, view, userGroups)
 		const instanceOf = (id: string | undefined) => instances.find((instance) => instance.id === id)
 		const configured = instanceOf(model.settings?.instanceId)
 		const duplicated = instanceOf(model.duplicating?.instanceId)
