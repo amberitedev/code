@@ -265,7 +265,13 @@ export const InstanceBannersNoDeps = Html.component({
 		const push = (key: string) =>
 			PushButton(h, {
 				key,
-				props: { instanceId: instance.id, instanceName: instance.name, owner, primary: true },
+				props: {
+					instanceId: instance.id,
+					instanceName: instance.name,
+					owner,
+					primary: true,
+					disabled: instance.installStage !== 'installed',
+				},
 			})
 
 		const serverFailed = () => ({

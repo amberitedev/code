@@ -13,6 +13,7 @@ import { defineMessages } from '../../../composables/i18n.ts'
 import { I18n } from '../../../providers/i18n.ts'
 import { NotificationChange, Notifications } from '../../../providers/notifications.ts'
 import { commonMessages } from '../../../utils/common-messages.ts'
+import { Admonition } from '../../base/Admonition.ts'
 import { Avatar } from '../../base/Avatar.ts'
 import { Button } from '../../base/buttons/Button.ts'
 import { Input } from '../../base/inputs/Input.ts'
@@ -147,6 +148,8 @@ export const InvitePlayersModal = Html.component({
 		open: Schema.Boolean,
 		header: Schema.String,
 		friends: Schema.Array(Friend),
+		/** Why it isn't known who is invited, shown instead of the friends. */
+		friendsError: Schema.optional(Schema.Struct({ title: Schema.String, text: Schema.String })),
 		/** Whom the search found, or null while it runs. */
 		found: Schema.NullOr(Schema.Array(Person)),
 		canInvite: Schema.Boolean,
@@ -216,7 +219,7 @@ export const InvitePlayersModal = Html.component({
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const { canInvite, editingLink, friends, inviteDisabledMessage, link } = h.props
+		const { canInvite, editingLink, friends, friendsError, inviteDisabledMessage, link } = h.props
 		const found = h.props.found ?? []
 		const typed = model.query.trim().toLowerCase()
 		const target =
@@ -385,18 +388,24 @@ export const InvitePlayersModal = Html.component({
 				ScrollFade(h, {
 					key: 'friends',
 					maxHeight: '25rem',
-					content: h.div
-						.class('px-6 py-4')
-						.children(
-							h.div
-								.class('mb-2 text-base font-semibold text-primary')
-								.children(t(messages.friendsHeading, { count: friends.length })),
-							friends.length === 0
-								? h.div
-										.class('flex min-h-32 items-center justify-center text-secondary')
-										.children(t(messages.noFriends))
-								: h.div.class('-mx-6 flex flex-col').children(friends.map(row)),
-						),
+					content: h.div.class('px-6 py-4').children(
+						friendsError !== undefined
+							? Admonition(h, {
+									type: 'critical',
+									header: friendsError.title,
+									body: friendsError.text,
+								}).class('shadow-none')
+							: [
+									h.div
+										.class('mb-2 text-base font-semibold text-primary')
+										.children(t(messages.friendsHeading, { count: friends.length })),
+									friends.length === 0
+										? h.div
+												.class('flex min-h-32 items-center justify-center text-secondary')
+												.children(t(messages.noFriends))
+										: h.div.class('-mx-6 flex flex-col').children(friends.map(row)),
+								],
+					),
 				}),
 			),
 			link !== null &&

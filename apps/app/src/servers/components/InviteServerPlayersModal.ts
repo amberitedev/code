@@ -17,6 +17,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import { inviteUrl } from '../../sharing/invite-url.ts'
 import { ChangePlayer, EditPlayerLink, playersLeft } from '../players.ts'
@@ -27,6 +28,10 @@ const messages = defineMessages({
 		id: 'servers.play.invites-unavailable',
 		defaultMessage:
 			'Invitations are unavailable while an action is in progress or the player limit has been reached.',
+	},
+	playersError: {
+		id: 'servers.play.players-error',
+		defaultMessage: 'Could not load invited players',
 	},
 	playersFailed: {
 		id: 'servers.play.invite.failed',
@@ -167,17 +172,22 @@ export const InviteServerPlayersModalNoDeps = Html.component({
 		const { userId, friends } = AsyncResult.isSuccess(h.queries.friends)
 			? h.queries.friends.value
 			: { userId: null, friends: [] }
-		const players = AsyncResult.isSuccess(h.queries.players) ? h.queries.players.value : []
+		const loaded = h.queries.players
+		const players = AsyncResult.isSuccess(loaded) ? loaded.value : []
 		const link = AsyncResult.isSuccess(h.queries.link) ? h.queries.link.value : null
 		const candidates = candidatesOf(friends, players)
 		const known = new Set([userId, ...candidates.map((each) => each.id)])
-		const left = playersLeft(players.length)
+		// Until it is known who is invited, nobody can be.
+		const left = AsyncResult.isSuccess(loaded) ? playersLeft(players.length) : 0
 		return InvitePlayersModal(h, {
 			key: 'invite',
 			props: {
 				open: true,
 				header: t(messages.header, { name: h.props.server.name }),
 				friends: candidates,
+				friendsError: AsyncResult.isFailure(loaded)
+					? { title: t(messages.playersError), text: causeMessage(loaded.cause) }
+					: undefined,
 				found:
 					AsyncResult.isSuccess(people) && !people.waiting
 						? people.value.filter((user) => !known.has(user.id))

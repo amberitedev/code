@@ -6,7 +6,7 @@ import { HtmlScene } from 'effect/ui/html/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { onCore } from '../../playing/testInstance.ts'
-import { FinishedPush, Pushes } from '../pushes.ts'
+import { FinishedPush, Pushes, StartedPush } from '../pushes.ts'
 import { FollowServers } from '../follow-servers.ts'
 import { FindShare, InstancePushNoDeps } from './AppPushes.ts'
 import { PublishModal } from './PublishModal.ts'
@@ -51,6 +51,7 @@ it.effect('servers that follow the instance apply a push, and one that would not
 	Effect.map(pushing, (scene) =>
 		scene
 			.childEmit(PublishModal, 'review', { _tag: 'Closed', pushed: 'share', restart: true })
+			.sent(Pushes, StartedPush({ instanceId: 'Skyblock' }))
 			.expectExact(
 				FollowServers.make({
 					servers: [{ coreId: 'home', serverId: server.serverId, name: 'Survival' }],

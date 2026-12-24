@@ -277,7 +277,8 @@ export const PublishModalNoDeps = Html.component({
 		memberOf: Schema.optional(Schema.String),
 	}),
 	model: Schema.Struct({
-		phase: Schema.Literals(['review', 'players', 'closed']),
+		/** `pushing` is a server's push, which the review waits for. */
+		phase: Schema.Literals(['review', 'players', 'pushing', 'closed']),
 		tab: Tab,
 		/** Null until the owner picks; the files shared already are in. */
 		selected: Schema.NullOr(Schema.Array(Schema.String)),
@@ -321,7 +322,7 @@ export const PublishModalNoDeps = Html.component({
 			})
 			// A server's share takes a push with nothing changed, as its players' first version.
 			if (props.server !== undefined) {
-				return $.evolve({ menuOpen: false }).run(
+				return $.evolve({ phase: 'pushing', menuOpen: false }).run(
 					PublishServer.make({
 						coreId: props.server.coreId,
 						serverId: props.instanceId,
@@ -355,7 +356,8 @@ export const PublishModalNoDeps = Html.component({
 			// The share is gone, so there is nothing left to push to.
 			ChangedPreview: () => {
 				const { preview } = $.queries
-				return model.phase !== 'closed' && AsyncResult.isSuccess(preview) && preview.value === null
+				const asking = model.phase === 'review' || model.phase === 'players'
+				return asking && AsyncResult.isSuccess(preview) && preview.value === null
 					? $.evolve({ phase: 'closed' })
 							.send(
 								Notifications,
@@ -377,17 +379,21 @@ export const PublishModalNoDeps = Html.component({
 					: push(restart),
 			AnsweredPlayers: ({ restart }) =>
 				restart === null ? $.evolve({ phase: 'review' }) : push(restart),
-			Hid: () => $.evolve({ phase: 'closed' }).emit(PublishModalEvents.Closed({ pushed: null })),
+			// Closing would stop a server's push half way.
+			Hid: () =>
+				model.phase === 'pushing'
+					? $.model
+					: $.evolve({ phase: 'closed' }).emit(PublishModalEvents.Closed({ pushed: null })),
 			Pushed: ({ sharedInstanceId, restart }) =>
 				$.evolve({ phase: 'closed' }).emit(
 					PublishModalEvents.Closed({ pushed: sharedInstanceId, restart }),
 				),
-			// A server's review is still open, with the files picked.
+			// A server's review stays open, with the files picked.
 			FailedPush: ({ failed }) => {
-				const next = $.send(Notifications, shareFailedNotification($.reads.intl, failed, true))
+				const notification = shareFailedNotification($.reads.intl, failed, true)
 				return props.server === undefined
-					? next.emit(PublishModalEvents.Closed({ pushed: null }))
-					: next
+					? $.send(Notifications, notification).emit(PublishModalEvents.Closed({ pushed: null }))
+					: $.evolve({ phase: 'review' }).send(Notifications, notification)
 			},
 			// Settings take the review's place, so two modals never stack.
 			ClickedSettings: () =>
@@ -400,7 +406,7 @@ export const PublishModalNoDeps = Html.component({
 		const { intl } = h.reads
 		const t = intl.formatMessage
 		const { servers = [], memberOf, server } = h.props
-		const pushing = h.isRunning(PublishServer)
+		const pushing = model.phase === 'pushing'
 		const { preview: loaded, storage } = h.queries
 		const failed = memberOf === undefined && AsyncResult.isFailure(loaded)
 		const preview =
@@ -507,7 +513,7 @@ export const PublishModalNoDeps = Html.component({
 								limit: useFormatBytes(intl)(account.allowance, 0),
 							}),
 							actions: [
-								Button(h, { size: 'sm' })
+								Button(h, { size: 'sm', disabled: pushing })
 									.on('click', Message.ClickedSettings())
 									.children(t(messages.openSettings)),
 							],
@@ -525,7 +531,7 @@ export const PublishModalNoDeps = Html.component({
 						h.span.class('leading-6').children(t(messages.restartWarning)),
 					),
 			h.div.class('flex flex-row justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
+				Button(h, { type: 'outlined', disabled: pushing })
 					.class('!border')
 					.on('click', Message.Hid())
 					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
@@ -567,7 +573,8 @@ export const PublishModalNoDeps = Html.component({
 				key: 'review',
 				props: {
 					// It opens once there is something to review.
-					open: model.phase === 'review' && (preview !== null || failed),
+					open: (model.phase === 'review' || pushing) && (preview !== null || failed),
+					blockHide: pushing,
 					header: t(messages.header),
 					...(restarts ? { fade: 'warning' as const } : {}),
 					maxWidth: '544px',

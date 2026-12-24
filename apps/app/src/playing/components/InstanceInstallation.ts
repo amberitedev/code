@@ -20,6 +20,7 @@ import {
 import { InstallModpackOver, PickModpackFile } from '../../installation/modpack.ts'
 import { AppRoute } from '../../routes.ts'
 import { RelinkShare } from '../../sharing/components/RelinkShare.ts'
+import { UnlinkShare } from '../../sharing/components/UnlinkShare.ts'
 import { type ActionFailed, EditInstance, RepairInstance } from '../commands.ts'
 
 const messages = defineMessages({
@@ -214,6 +215,7 @@ export const InstanceInstallation = Html.component({
 							versionNumber: linked.version?.versionNumber ?? null,
 						}
 			}
+			const busy = instance.contentLocked || instance.installStage !== 'installed'
 			const of = { _tag: 'Instance', instanceId: instance.id, name: instance.name } as const
 			return h.div.class('contents').children(
 				InstallationSettings(h, {
@@ -227,7 +229,7 @@ export const InstanceInstallation = Html.component({
 						},
 						pack: pack(),
 						managed: member,
-						busy: instance.contentLocked || instance.installStage !== 'installed',
+						busy,
 						busyMessage: instance.contentLocked
 							? h.reads.intl.formatMessage(messages.locked)
 							: null,
@@ -248,7 +250,18 @@ export const InstanceInstallation = Html.component({
 						ChangeVersion: () => Message.ClickedChangeVersion(),
 						Reset: () => undefined,
 					},
-					slots: { extra: RelinkShare(h, { key: 'relink', props: { instance } }) },
+					slots: {
+						extra: h.div.class('contents').children(
+							UnlinkShare(h, {
+								key: 'unlink',
+								props: {
+									instance,
+									busy: busy || h.isRunning(RepairInstance) || h.isRunning(InstallModpackOver),
+								},
+							}),
+							RelinkShare(h, { key: 'relink', props: { instance } }),
+						),
+					},
 				}),
 				SwitchVersionModal(h, {
 					key: 'versions',

@@ -7,14 +7,14 @@ import { Command } from 'effect/ui'
 
 import { shareFailed, ShareFailed } from '../share-errors.ts'
 
-/** A change to an instance's share from its Share tab. */
+/** A change to an instance's share. */
 const ShareChange = Schema.TaggedUnion({
 	Invite: { userId: Schema.String },
 	/** `othersPending` tells the backend friends invited but not joined still keep the share. */
 	Remove: { userId: Schema.String, othersPending: Schema.Boolean },
 	RevokeLink: { inviteId: Schema.String },
-	/** Leaves a share the instance is a member of; the instance keeps its files. */
-	Leave: { sharedInstanceId: Schema.String },
+	/** Stops following a share the instance is a member of; the instance keeps its files. */
+	Unlink: {},
 	/** Stops following a modpack from a file, which an instance cannot be shared with. */
 	UnlinkModpack: {},
 })
@@ -23,7 +23,7 @@ const ShareChange = Schema.TaggedUnion({
 export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAction', {
 	args: { instanceId: Schema.String, change: ShareChange },
 	error: ShareFailed,
-	// Stopping and leaving change which shares the account can install and what it stores.
+	// Stopping and unlinking change which shares the account can install and what it stores.
 	invalidates: ({ change }) =>
 		change._tag === 'UnlinkModpack' ? [LinkedModpackTag] : [AccessibleShares, AccountShareStorage],
 }) {
@@ -38,11 +38,7 @@ export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAc
 						hasPendingRecipients: othersPending,
 					}),
 				RevokeLink: ({ inviteId }) => engine.RevokeSharedInstanceInvite({ instanceId, inviteId }),
-				Leave: ({ sharedInstanceId }) =>
-					Effect.andThen(
-						engine.LeaveRemoteSharedInstance({ sharedInstanceId }),
-						engine.UnlinkSharedInstance({ instanceId }),
-					),
+				Unlink: () => engine.UnlinkSharedInstance({ instanceId }),
 				UnlinkModpack: () => engine.UnlinkModpack({ instanceId }),
 			})
 			return run.pipe(
