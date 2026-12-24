@@ -17,7 +17,7 @@ import {
 	ModpackAlreadyInstalledModal,
 	ModpackAlreadyInstalledModalEvents,
 } from '../content/components/ModpackAlreadyInstalledModal.ts'
-import { InstallModpack, InstallProject, InstallServerProject } from '../content/install.ts'
+import { InstallModpack, InstallProject } from '../content/install.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
@@ -27,7 +27,7 @@ import { JoinServerProject } from '../playing/commands.ts'
 import { instance } from '../playing/testInstance.ts'
 import { RevealOpened } from './BrowseSidebar.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
-import { AddedPopup, Popups } from '../shell/popups.ts'
+import { InstallServer, NewInstance } from '../shell/new-instance.ts'
 
 const pack: SearchHit = {
 	projectId: 'pack',
@@ -57,6 +57,8 @@ const filterSection = (title: string) =>
 	)
 
 /** The page with its tags, instances and one result there. */
+const noNewInstance = { tab: null, project: null, run: 0, duplicate: null, installingServers: [] }
+
 const openPage = (
 	props: { projectType: string; dependencies?: ReadonlyArray<string> },
 	hit: SearchHit = pack,
@@ -64,6 +66,7 @@ const openPage = (
 	Effect.map(HtmlScene.make(BrowsePage, props), (scene) => {
 		const withTags = scene
 			.shared(I18n, englishIntl)
+			.shared(NewInstance, noNewInstance)
 			.expectMount(OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }))
 			.expectMount(IntoSidebar())
 			.expectMount(FocusInputOnClick({}))
@@ -122,7 +125,6 @@ it.effect('playing a modpack server no instance has asks first, then installs an
 	const smp = { ...pack, projectId: 'smp', projectTypes: ['minecraft_java_server'], title: 'SMP' }
 	const play = HtmlLocator.role('button', { name: 'Play' })
 	const modal = 'install-to-play:smp'
-	const installed = { projectId: 'smp', instanceId: 'smp-instance', name: 'SMP' }
 	return Effect.map(
 		openPage({ projectType: 'server' }, { ...smp, minecraftJavaServer: { address, content } }),
 		(scene) =>
@@ -136,17 +138,12 @@ it.effect('playing a modpack server no instance has asks first, then installs an
 				.click(play)
 				.resolve(JoinServerProject, null)
 				.childEmit(InstallToPlayModal, modal, InstallToPlayModalEvents.Install())
-				.expectExact(
-					InstallServerProject.make({
-						projectId: 'smp',
-						name: 'SMP',
-						iconUrl: null,
-						address,
-						content,
+				.sent(
+					NewInstance,
+					InstallServer({
+						server: { projectId: 'smp', name: 'SMP', iconUrl: null, address, content },
 					}),
 				)
-				.resolve(InstallServerProject, { _tag: 'ServerInstalled', ...installed })
-				.sent(Popups, AddedPopup.ServerInstalled(installed))
 				.childEmit(InstallToPlayModal, modal, InstallToPlayModalEvents.Closed()),
 	)
 })
@@ -265,6 +262,7 @@ it.effect(
 			(scene) =>
 				scene
 					.shared(I18n, englishIntl)
+					.shared(NewInstance, noNewInstance)
 					.expectMount(
 						OverlayScrollbarsMount({ options: { overflow: { x: 'hidden' } }, self: true }),
 					)

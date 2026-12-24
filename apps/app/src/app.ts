@@ -621,15 +621,15 @@ export const App = Html.component({
 																Startup(h, {
 																	props: { windowControls },
 																	slots: {
-																		default: ProvideNewInstance(h, {
+																		default: ProvidePopups(h, {
 																			view: () =>
-																				ProvideBrowserSignIn(h, {
+																				ProvideNewInstance(h, {
 																					view: () =>
-																						ProvideSettings(h, {
+																						ProvideBrowserSignIn(h, {
 																							view: () =>
-																								ProvideDebugExports(h, {
+																								ProvideSettings(h, {
 																									view: () =>
-																										ProvidePopups(h, {
+																										ProvideDebugExports(h, {
 																											view: () =>
 																												ProvidePushes(h, {
 																													view: () =>

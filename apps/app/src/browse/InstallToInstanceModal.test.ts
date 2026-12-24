@@ -1,5 +1,4 @@
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import { NewModal, NewModalEvents } from '@amberite/ui/components/modal/NewModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
@@ -12,7 +11,7 @@ import {
 	InstallToInstanceModalNoDeps,
 } from './InstallToInstanceModal.ts'
 
-it.effect('a link says which project it installs and who made it', () =>
+it.effect('a link says which project it installs and who made it, and following it closes it', () =>
 	Effect.map(
 		HtmlScene.make(InstallToInstanceModalNoDeps, {
 			picking: {
@@ -73,9 +72,7 @@ it.effect('a link says which project it installs and who made it', () =>
 				])
 				.expect(HtmlLocator.role('link', { name: 'jellysquid3' }))
 				.toExist()
-				// It keeps showing the project until it has finished hiding.
 				.click(HtmlLocator.role('link', { name: 'Sodium' }))
-				.childEmit(NewModal, '', NewModalEvents.AfterHide())
 				.emitted(InstallToInstanceModalEvents.Closed()),
 	),
 )

@@ -1,3 +1,4 @@
+import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import {
 	ImageViewerEditor,
@@ -113,6 +114,7 @@ it.effect('opens a screenshot once the only selected one is gone from disk', () 
 	scene({}, (s) =>
 		s
 			.click(select('a.png'))
+			.expectMount(FitActionBar({}))
 			.loaded('screenshots', [shot('b.png')])
 			.click(HtmlLocator.role('button', { name: 'Open b.png' }))
 			.expect(viewer('b.png'))
@@ -126,6 +128,7 @@ it.effect('exports the selected screenshots', () =>
 			.expect(Locator.text('2 selected'))
 			.toBeAbsent()
 			.click(select('a.png'))
+			.expectMount(FitActionBar({}))
 			.click(select('b.png'))
 			.expect(Locator.text('2 selected'))
 			.toExist()
@@ -145,6 +148,7 @@ it.effect('takes the selection out of its group, and confirms before deleting it
 	scene({}, (s) =>
 		s
 			.click(select('b.png'))
+			.expectMount(FitActionBar({}))
 			.click(HtmlLocator.role('button', { name: 'Ungroup' }))
 			.expectExact(
 				ChangeScreenshots.make({
@@ -155,6 +159,7 @@ it.effect('takes the selection out of its group, and confirms before deleting it
 			.expect(Locator.text('1 selected'))
 			.toBeAbsent()
 			.click(select('a.png'))
+			.expectMount(FitActionBar({}))
 			.click(
 				Locator.inside(
 					HtmlLocator.role('toolbar', { name: 'Selected screenshots' }),
@@ -170,6 +175,7 @@ it.effect('a new group takes the selection, and shows with its name ready to typ
 	scene({}, (s) =>
 		s
 			.click(select('a.png'))
+			.expectMount(FitActionBar({}))
 			.click(HtmlLocator.role('button', { name: 'Group' }))
 			.expectExact(
 				CreateScreenshotGroup.make({ name: 'Group 2', screenshotIds: ['a.png'] }).pipe(settled),

@@ -94,6 +94,7 @@ it.effect('a member plays an update the owner pushed once it is in, and not with
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
+				.shared(InstanceSettings, { open: false, section: 'general', run: 0 })
 				.loaded('instances', [
 					instance('Survival', {
 						sharedInstance: {

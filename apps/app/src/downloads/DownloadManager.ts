@@ -277,7 +277,10 @@ export const DownloadManagerNoDeps = Html.component({
 				),
 			),
 		ClickedRetry: ($, args) =>
-			$.evolve({ busy: [...$.model.busy, args.executionId] }).run(
+			$.evolve({
+				busy: [...$.model.busy, args.executionId],
+				canceling: without($.model.canceling, args.executionId),
+			}).run(
 				RetryRun.make(args).pipe(
 					Command.match({
 						onSuccess: () => Message.Retried({ id: args.executionId }),
@@ -347,7 +350,8 @@ export const DownloadManagerNoDeps = Html.component({
 							: (instance?.name ?? intl.formatMessage(messages.unknownInstance))
 				const title = where._tag === 'Core' ? `${name} (${where.name})` : name
 				const failed = run.status._tag === 'Failed'
-				const canceling = model.canceling.includes(run.executionId)
+				// A cancel whose cleanup failed comes back as failed, and can be asked for again.
+				const canceling = !failed && model.canceling.includes(run.executionId)
 				const icon = run.icon ?? instance?.iconPath ?? null
 				const bulk = run.workflow === 'BulkUpdateContent'
 				const args = { where, executionId: run.executionId }

@@ -58,6 +58,7 @@ export const ServerSettingsModal = Html.component({
 		/** The page changes the server, so it stays until that is over. */
 		busy: Schema.Boolean,
 	}),
+	restore: (model) => ({ ...model, busy: false }),
 	message: Message,
 	events: ServerSettingsModalEvents,
 	reads: { intl: I18n },

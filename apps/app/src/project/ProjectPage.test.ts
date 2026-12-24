@@ -15,12 +15,11 @@ import {
 	InstallToPlayModal,
 	InstallToPlayModalEvents,
 } from '../content/components/InstallToPlayModal.ts'
-import { InstallServerProject } from '../content/install.ts'
 import { englishIntl } from '../i18n.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { ProjectPage } from './ProjectPage.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
-import { AddedPopup, Popups } from '../shell/popups.ts'
+import { InstallServer, NewInstance } from '../shell/new-instance.ts'
 
 const published = DateTime.makeUnsafe(0)
 
@@ -137,7 +136,17 @@ const scene = (
 	props: Schema.Schema.Type<typeof ProjectPage.props>,
 	steps: (scene: Steps) => void,
 ) =>
-	Effect.map(HtmlScene.make(ProjectPage, props), (scene) => steps(scene.shared(I18n, englishIntl)))
+	Effect.map(HtmlScene.make(ProjectPage, props), (scene) =>
+		steps(
+			scene.shared(I18n, englishIntl).shared(NewInstance, {
+				tab: null,
+				project: null,
+				run: 0,
+				duplicate: null,
+				installingServers: [],
+			}),
+		),
+	)
 
 it.effect('a version opens its own page under a link back to all versions', () =>
 	scene({ id: 'sodium', tab: 'version', versionId: 'v1' }, (s) =>
@@ -171,7 +180,6 @@ it.effect('playing a modpack server no instance has asks before it installs', ()
 	scene({ id: 'aero', tab: 'description' }, (s) => {
 		const content = { kind: 'modpack' as const, projectId: 'pack', versionId: 'v1' }
 		const address = 'play.example.com'
-		const installed = { projectId: 'aero', instanceId: 'aero-instance', name: 'Aero SMP' }
 		quiet(
 			s
 				.keepPending('versions')
@@ -185,17 +193,12 @@ it.effect('playing a modpack server no instance has asks before it installs', ()
 			.click(HtmlLocator.role('button', { name: 'Play' }))
 			.expectNone()
 			.childEmit(InstallToPlayModal, 'install-to-play', InstallToPlayModalEvents.Install())
-			.expectExact(
-				InstallServerProject.make({
-					projectId: 'aero',
-					name: 'Aero SMP',
-					iconUrl: null,
-					address,
-					content,
+			.sent(
+				NewInstance,
+				InstallServer({
+					server: { projectId: 'aero', name: 'Aero SMP', iconUrl: null, address, content },
 				}),
 			)
-			.resolve(InstallServerProject, { _tag: 'ServerInstalled', ...installed })
-			.sent(Popups, AddedPopup.ServerInstalled(installed))
 			.childEmit(InstallToPlayModal, 'install-to-play', InstallToPlayModalEvents.Closed())
 	}),
 )

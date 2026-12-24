@@ -22,7 +22,6 @@ import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlrea
 import {
 	AlreadyInstalled,
 	InstallModpack,
-	InstallServerProject,
 	ServerInstall,
 	serverInstallOf,
 } from '../content/install.ts'
@@ -38,7 +37,7 @@ import { AppRoute } from '../routes.ts'
 import { AddCore } from '../servers/components/AddCore.ts'
 import { InstallLinkModal } from './InstallLinkModal.ts'
 import { takeOpenRequests } from './open-requests.ts'
-import { AddedPopup, Popups } from './popups.ts'
+import { InstallServer, NewInstance } from './new-instance.ts'
 import { FindOpenedInstall, InstallModpackFile, OpenedInstall } from './opened-installs.ts'
 
 /** An opened `.mrpack` file Modrinth doesn't fully know, waiting for the user to confirm. */
@@ -72,7 +71,6 @@ const Message = UiSchema.TaggedEnum({
 	FoundServerProject: { install: ServerInstall },
 	ConfirmedServerProject: {},
 	ClosedServerProject: {},
-	ServerInstalled: { projectId: Schema.String, instanceId: Schema.String, name: Schema.String },
 	JoinedHostedServer: { serverId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
 	Played: {},
 	PlayNeedsMinecraftAccount: {},
@@ -344,19 +342,7 @@ export const OpenedLinksView = Html.component({
 		ConfirmedServerProject: ($) =>
 			$.model.serverOffer === null
 				? $.model
-				: $.run(
-						InstallServerProject.make($.model.serverOffer).pipe(
-							Command.map((outcome) =>
-								outcome._tag === 'ServerInstalled'
-									? Message.ServerInstalled(outcome)
-									: Message.FailedOpening({
-											title: 'Could not install the server',
-											detail: outcome.reason,
-										}),
-							),
-						),
-					),
-		ServerInstalled: ($, server) => $.send(Popups, AddedPopup.ServerInstalled(server)),
+				: $.send(NewInstance, InstallServer({ server: $.model.serverOffer })),
 		JoinedHostedServer: ($, { serverId, instanceId }) =>
 			$.run(
 				Router.push(
@@ -531,7 +517,6 @@ export const OpenedLinks = OpenedLinksView.pipe(
 			InstallModpackFile.layer,
 			InstallModpack.layer,
 			FindServerProject.layer,
-			InstallServerProject.layer,
 			PlayInstance.layer,
 			JoinServerProject.layer,
 			JoinHostedServer.layer,

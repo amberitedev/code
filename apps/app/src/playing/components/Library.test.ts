@@ -3,6 +3,7 @@ import type { AccessibleShare, JoinPreview } from '@amberite/client-runtime/quer
 import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
 import { FAVORITES_GROUP_ID, MinecraftAccountRequired } from '@amberite/contracts/playing'
+import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/GroupedRows'
 import { OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
 import { GroupHeader, GroupHeaderEvents } from '@amberite/ui/components/base/GroupHeader'
@@ -365,6 +366,7 @@ it.effect('marks every picked share as pending from the click on Install', () =>
 		(s) =>
 			cloud(s, [skyblock, oneblock, share('Left alone')])
 				.click(circle(2))
+				.expectMount(FitActionBar({}))
 				.click(button('Select Oneblock'))
 				.click(button('Install'))
 				.expect(pending)
@@ -381,6 +383,7 @@ it.effect('marks every picked share as pending from the click on Install', () =>
 				.expect(pending)
 				.toHaveCount(1)
 				// The second one is back to what it installs.
+				.expectMount(FitActionBar({}))
 				.click(button('Deselect Skyblock'))
 				.click(button('Deselect Oneblock'))
 				.expect(button('Install Oneblock'))

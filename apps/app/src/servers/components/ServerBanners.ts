@@ -220,25 +220,28 @@ const backupOperations = ({
 		at: operation.scheduledFor,
 		error: null,
 	}))
-	const ended = backups.flatMap(({ id, name, history: [last] }): ReadonlyArray<Operation> =>
-		last === undefined ||
-		!last.shouldPrompt ||
-		last.state === 'pending' ||
-		last.state === 'ongoing' ||
-		active.some((each) => each.operationId === last.operationId)
-			? []
-			: [
-					{
-						backupId: id,
-						operationId: last.operationId,
-						type: last.operationType,
-						state: last.state,
-						progress: 0,
-						name,
-						at: last.completedAt ?? last.scheduledFor,
-						error: last.error,
-					},
-				],
+	const ended = backups.flatMap(
+		({ id, name, automated, history: [last] }): ReadonlyArray<Operation> =>
+			last === undefined ||
+			!last.shouldPrompt ||
+			last.state === 'pending' ||
+			last.state === 'ongoing' ||
+			// The schedule makes one every few hours, so only a failure is news.
+			(automated && last.operationType === 'create' && last.state === 'completed') ||
+			active.some((each) => each.operationId === last.operationId)
+				? []
+				: [
+						{
+							backupId: id,
+							operationId: last.operationId,
+							type: last.operationType,
+							state: last.state,
+							progress: 0,
+							name,
+							at: last.completedAt ?? last.scheduledFor,
+							error: last.error,
+						},
+					],
 	)
 	return [...active, ...ended]
 }
@@ -267,6 +270,7 @@ export const ServerBanners = Html.component({
 	name: 'ServerBanners',
 	props: Schema.Struct({ coreId: Schema.String, server: Server, isOwner: Schema.Boolean }),
 	model: Schema.Struct({ expanded: Schema.Boolean, pushing: Schema.Boolean }),
+	restore: (model) => ({ ...model, pushing: false }),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -426,7 +430,9 @@ export const ServerBanners = Html.component({
 									.class(outlined.blue)
 									.on('click', Message.ClickedStep({ step: { _tag: 'Cancel', operationId } }))
 									.children(t(commonMessages.cancelButton)),
+							// A Core only makes a failed backup again, not a restore.
 							state === 'failed' &&
+								operation.type === 'create' &&
 								Button(h, { type: 'outlined', disabled: h.isRunning(StepServerBackup) })
 									.class(outlined.red)
 									.on('click', Message.ClickedStep({ step: { _tag: 'Retry', backupId } }))

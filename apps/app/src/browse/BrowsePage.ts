@@ -63,7 +63,6 @@ import {
 	AlreadyInstalled,
 	InstallModpack,
 	InstallProject,
-	InstallServerProject,
 	loadersOf,
 	ServerInstall,
 } from '../content/install.ts'
@@ -72,7 +71,7 @@ import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredM
 import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { AddedPopup, Popups } from '../shell/popups.ts'
+import { InstallServer, NewInstance } from '../shell/new-instance.ts'
 import { BrowseHeader } from './BrowseHeader.ts'
 import { BrowseSidebar } from './BrowseSidebar.ts'
 import { Choosing, ChooseVersionModal, InstallVersionAlone } from './ChooseVersionModal.ts'
@@ -314,7 +313,6 @@ const Message = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClosedPicker: {},
 	Installed: { projectId: Schema.String },
-	ServerInstalled: { projectId: Schema.String, instanceId: Schema.String, name: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 	AlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
@@ -389,7 +387,7 @@ export const BrowsePage = Html.component({
 		duplicating: Schema.NullOr(AlreadyInstalled),
 	}),
 	message: Message,
-	reads: { intl: I18n },
+	reads: { intl: I18n, newInstance: NewInstance },
 	queries: {
 		instance: {
 			query: InstanceInfo,
@@ -822,13 +820,10 @@ export const BrowsePage = Html.component({
 			InstallServerForPlay: ($, { server }) =>
 				server.content.kind === 'modpack'
 					? $.evolve(without(server.projectId)).evolve({ installToPlay: server })
-					: $.run(InstallServerProject.make(server)),
+					: $.evolve(without(server.projectId)).send(NewInstance, InstallServer({ server })),
 			ConfirmedInstallToPlay: ($) => {
 				const server = $.model.installToPlay
-				if (server === null) return $.model
-				return $.evolve({ installing: (ids) => [...ids, server.projectId] }).run(
-					InstallServerProject.make(server),
-				)
+				return server === null ? $.model : $.send(NewInstance, InstallServer({ server }))
 			},
 			ClosedInstallToPlay: ($) => $.evolve({ installToPlay: null }),
 			Played: ($, { projectId }) => $.evolve(without(projectId)),
@@ -911,8 +906,6 @@ export const BrowsePage = Html.component({
 					installing: (ids) => ids.filter((id) => id !== projectId),
 					justInstalled: (ids) => ($.props.instanceId === undefined ? ids : [...ids, projectId]),
 				}),
-			ServerInstalled: ($, server) =>
-				$.evolve(without(server.projectId)).send(Popups, AddedPopup.ServerInstalled(server)),
 			InstallFailed: ($, { projectId, reason }) =>
 				$.evolve(without(projectId)).send(
 					Notifications,
@@ -1253,7 +1246,9 @@ export const BrowsePage = Html.component({
 																		installed:
 																			serverProjectIds.has(hit.projectId) ||
 																			model.addedServers.includes(hit.projectId),
-																		busy: model.installing.includes(hit.projectId),
+																		busy:
+																			model.installing.includes(hit.projectId) ||
+																			h.reads.newInstance.installingServers.includes(hit.projectId),
 																		ping:
 																			pings?.[hit.minecraftJavaServer?.address ?? '']?.ping ??
 																			undefined,
@@ -1354,7 +1349,6 @@ export const BrowsePage = Html.component({
 				InstallProject.layer,
 				InstallVersionAlone.layer,
 				InstallModpack.layer,
-				InstallServerProject.layer,
 				JoinServerProject.layer,
 				AddServerToInstance.layer,
 				ServerPings.layer,
