@@ -1,8 +1,8 @@
 //! What a share update may replace on its source or a member: a member's copy of shared content
-//! always, and the owner's own content only where the share carried it at the last push or carries
-//! it in the version they restore or update to. What the owner added since the last push is kept,
-//! so neither deletes work the owner has not pushed. The App and Core both decide it here; each
-//! reads its own rows into it.
+//! always, and the owner's own content only when restoring, and then only what the share carried
+//! at the last push or carries in the restored version. What the owner added since the last push
+//! is kept, so a restore never deletes work the owner has not pushed. The App and Core both
+//! decide it here; each reads its own rows into it.
 
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -25,8 +25,8 @@ pub enum Origin {
     Pack,
 }
 
-/// What the share carried at the last push or carries in the version applied: the owner's own
-/// content a restore or an update may replace. `K` is each side's key for a carried file, such as its type and
+/// What the share carried at the last push or carries in the restored version: the owner's own
+/// content a restore may replace. `K` is each side's key for a carried file, such as its type and
 /// name.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(deserialize = "K: Deserialize<'de> + Eq + Hash"))]
@@ -39,7 +39,7 @@ pub struct Carried<K> {
 }
 
 impl<K: Eq + Hash> Carried<K> {
-    /// The versions and files of the last push and the version applied, without projects.
+    /// The versions and files of the last push and the restored version, without projects.
     pub fn new(
         version_ids: impl IntoIterator<Item = String>,
         files: impl IntoIterator<Item = K>,
@@ -79,16 +79,16 @@ impl<K: Eq + Hash> Carried<K> {
 }
 
 /// Whether an update replaces content of `origin` with `version_id`, `project_id` and carried
-/// file key `file`. `owner` is what the share carried, for its owner, and `None` for a member's
-/// update, which keeps everything the member added themselves.
+/// file key `file`. `restore` is what the share carried, when the owner restores a version, and
+/// `None` for a member's update, which keeps everything the member added themselves.
 pub fn replaced<K: Eq + Hash>(
     origin: Origin,
-    owner: Option<&Carried<K>>,
+    restore: Option<&Carried<K>>,
     version_id: Option<&str>,
     project_id: Option<&str>,
     file: &K,
 ) -> bool {
-    match (origin, owner) {
+    match (origin, restore) {
         (Origin::Share, _) => true,
         (Origin::Own, Some(carried)) => {
             carried.carries(version_id, project_id, file)

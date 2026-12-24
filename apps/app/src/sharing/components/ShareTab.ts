@@ -122,7 +122,7 @@ const Message = UiSchema.TaggedEnum({
 
 /**
  * An instance's Share tab: who its share reaches and the owner's invite links, with pushing,
- * inviting and stopping for its owner, leaving for a member, and updating for both.
+ * inviting and stopping for its owner, and updating and leaving for a member.
  */
 export const ShareTabNoDeps = Html.component({
 	name: 'ShareTab',
@@ -210,7 +210,7 @@ export const ShareTabNoDeps = Html.component({
 			model.modal === 'update' &&
 				UpdateModal(h, {
 					key: 'update',
-					props: { instanceId: instance.id, owner },
+					props: { instanceId: instance.id },
 					onEmit: { Closed: () => Message.ClosedModal() },
 				}),
 			SignInRequiredModal(h, {
@@ -344,20 +344,23 @@ export const ShareTabNoDeps = Html.component({
 
 		return h.div.class('flex flex-col gap-4').children(
 			h.div.class('flex flex-wrap items-center justify-end gap-2').children(
-				!owner &&
-					h.span.class('min-w-0 flex-1 text-sm text-secondary').children(t(messages.member)),
-				owner
-					? Button(h, { disabled: busy })
-							.on('click', Message.Opened({ modal: 'stop' }))
-							.children(UnlinkIcon(h), t(messages.stopSharing))
-					: Button(h, { disabled: busy })
-							.on('click', Message.Opened({ modal: 'leave' }))
-							.children(LogOutIcon(h), t(messages.leave)),
-				UpdateButton(h, {
-					key: 'update',
-					props: { instanceId: instance.id },
-					onEmit: { Clicked: () => Message.Opened({ modal: 'update' }) },
-				}),
+				...(owner
+					? [
+							Button(h, { disabled: busy })
+								.on('click', Message.Opened({ modal: 'stop' }))
+								.children(UnlinkIcon(h), t(messages.stopSharing)),
+						]
+					: [
+							h.span.class('min-w-0 flex-1 text-sm text-secondary').children(t(messages.member)),
+							Button(h, { disabled: busy })
+								.on('click', Message.Opened({ modal: 'leave' }))
+								.children(LogOutIcon(h), t(messages.leave)),
+							UpdateButton(h, {
+								key: 'update',
+								props: { instanceId: instance.id },
+								onEmit: { Clicked: () => Message.Opened({ modal: 'update' }) },
+							}),
+						]),
 			),
 			members,
 			owner &&

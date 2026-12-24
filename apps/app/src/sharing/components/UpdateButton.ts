@@ -16,7 +16,7 @@ const Message = UiSchema.TaggedEnum({ Clicked: {} })
 
 const UpdateButtonEvents = UiSchema.TaggedEnum({ Clicked: {} })
 
-/** The Update button, shown while the share has a version the instance lacks. An owner's lacks one pushed from another computer. */
+/** A member's Update button, shown once the owner has pushed a version the instance lacks. */
 const UpdateButtonNoDeps = Html.component({
 	name: 'UpdateButton',
 	props: Schema.Struct({ instanceId: Schema.String }),
