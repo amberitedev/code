@@ -1144,6 +1144,7 @@ async fn files_uploaded_while_a_failed_install_waits_survive_its_cancel() {
         .call(rename("shaderpacks/mine.txt", "shaderpacks/renamed.txt"))
         .await
         .unwrap();
+    client.call(upload("shaderpacks/mine.txt")).await.unwrap();
     // A retry undoes the first try too, before it changes anything.
     client
         .call(InstallPackToExistingInstanceResume {
@@ -1163,15 +1164,16 @@ async fn files_uploaded_while_a_failed_install_waits_survive_its_cancel() {
         .await
         .unwrap();
     watch_until(&client, gone(&execution_id)).await;
-    assert_eq!(over.read("config/pack.txt").as_deref(), Some("uploaded"));
-    assert_eq!(
-        over.read("shaderpacks/notes.txt").as_deref(),
-        Some("uploaded")
-    );
+    for path in [
+        "config/pack.txt",
+        "shaderpacks/notes.txt",
+        "shaderpacks/mine.txt",
+    ] {
+        assert_eq!(over.read(path).as_deref(), Some("uploaded"), "{path}");
+    }
+    let renamed = over.read("shaderpacks/renamed.txt");
+    assert_eq!(renamed.as_deref(), Some("mine"));
     assert_eq!(over.read("mods/new.jar"), None);
-    // Back where the backup has it, and only there.
-    assert_eq!(over.read("shaderpacks/mine.txt").as_deref(), Some("mine"));
-    assert_eq!(over.read("shaderpacks/renamed.txt"), None);
 }
 
 /// Another install would start over an instance that is half put back.

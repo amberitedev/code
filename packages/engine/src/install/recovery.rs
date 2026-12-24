@@ -375,31 +375,36 @@ async fn keep_in_backup(
         &crate::util::io::read(&rollback_file).await?,
     )?;
     let backup_path = staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
-    let mut kept = std::collections::BTreeSet::new();
+    // Each file with where to copy it from, and the names files were moved from.
+    let mut kept = std::collections::BTreeMap::new();
+    let mut left = Vec::new();
     for Placed { path, moved_from } in placed {
         for restored in snapshot.restored_at(instance_path, path).await? {
             for file in files_at(instance_path, &restored).await? {
-                // A restore puts it back where it was, so keeping it would leave two.
+                let mut source = instance_path.join(&file);
                 if let Some(from) = moved_from
                     && let Some(rest) = file.strip_prefix(path.as_str())
-                    && symlink_metadata(
-                        &backup_path.join(format!("{from}{rest}")),
-                    )
-                    .await?
-                    .is_some()
                 {
-                    continue;
+                    let from = format!("{from}{rest}");
+                    // The install may have changed the one in the instance.
+                    let held = backup_path.join(&from);
+                    if symlink_metadata(&held).await?.is_some() {
+                        source = held;
+                    }
+                    if name_on_disk(&from) != name_on_disk(&file) {
+                        left.push(from);
+                    }
                 }
-                kept.insert(file);
+                kept.insert(file, source);
             }
         }
     }
 
     let incoming = staging_dir.join("incoming");
     remove_path(&incoming).await?;
-    for file in &kept {
+    for (file, source) in &kept {
         copy_path(
-            &instance_path.join(file),
+            source,
             &incoming.join(file),
             &std::collections::HashSet::new(),
             &state.io_semaphore,
@@ -407,29 +412,33 @@ async fn keep_in_backup(
         .await?;
     }
 
-    let names = kept
-        .iter()
-        .map(|file| name_on_disk(file))
-        .collect::<std::collections::HashSet<_>>();
-    let recorded = snapshot
-        .files
-        .iter()
-        .map(|file| {
-            let path = crate::state::content_store::content_file_path(file);
-            (file.id.clone(), path)
-        })
-        .filter(|(_, path)| names.contains(&name_on_disk(path)))
-        .collect::<Vec<_>>();
+    let recorded_at = |names: Vec<String>| {
+        let names = names
+            .iter()
+            .map(|name| name_on_disk(name))
+            .collect::<std::collections::HashSet<_>>();
+        snapshot
+            .files
+            .iter()
+            .map(|file| {
+                let path = crate::state::content_store::content_file_path(file);
+                (file.id.clone(), path)
+            })
+            .filter(|(_, path)| names.contains(&name_on_disk(path)))
+            .collect::<Vec<_>>()
+    };
+    let recorded = recorded_at(kept.keys().cloned().collect());
+    let gone = recorded_at(left.clone());
     // Until its new hash is written, a restore takes one for missing instead of refusing it.
-    if !recorded.is_empty() {
-        for (id, _) in &recorded {
+    if !recorded.is_empty() || !gone.is_empty() {
+        for (id, _) in recorded.iter().chain(&gone) {
             snapshot.copied_files.remove(id);
             snapshot.missing_file_ids.insert(id.clone());
         }
         crate::util::io::write(&rollback_file, serde_json::to_vec(&snapshot)?)
             .await?;
     }
-    for file in &kept {
+    for file in kept.keys() {
         let target = backup_path.join(file);
         if symlink_metadata(&target)
             .await?
@@ -437,10 +446,20 @@ async fn keep_in_backup(
         {
             remove_path(&target).await?;
         }
-        if let Some(parent) = target.parent() {
-            crate::util::io::create_dir_all(parent).await?;
+        for (end, _) in file.match_indices('/') {
+            let folder = backup_path.join(&file[..end]);
+            if symlink_metadata(&folder).await?.is_none() {
+                create_directory_like(
+                    &instance_path.join(&file[..end]),
+                    &folder,
+                )
+                .await?;
+            }
         }
         tokio::fs::rename(incoming.join(file), &target).await?;
+    }
+    for file in &left {
+        remove_path(&backup_path.join(file)).await?;
     }
     if !recorded.is_empty() {
         for (id, path) in recorded {
@@ -1100,20 +1119,34 @@ mod tests {
             assert_eq!(read(), "mine", "{name}");
 
             std::fs::write(mods.join(name), "uploaded since").unwrap();
-            keep_in_backup(
-                &backup,
-                &engine.directories.instances_dir().join("changed"),
-                &[format!("mods/{name}").into()],
-                &engine,
-            )
-            .await
-            .unwrap();
+            let instance = engine.directories.instances_dir().join("changed");
+            let uploaded = [format!("mods/{name}").into()];
+            keep_in_backup(&backup, &instance, &uploaded, &engine)
+                .await
+                .unwrap();
             std::fs::write(mods.join(name), "half an update").unwrap();
             restore_instance_update(&backup, &metadata, &engine)
                 .await
                 .unwrap();
             assert_eq!(read(), "uploaded since", "{name}");
-            std::fs::remove_file(mods.join(name)).unwrap();
+
+            let renamed = mods.join("renamed.jar");
+            std::fs::rename(mods.join(name), &renamed).unwrap();
+            let moved = [Placed {
+                path: "mods/renamed.jar".into(),
+                moved_from: Some(format!("mods/{name}")),
+            }];
+            keep_in_backup(&backup, &instance, &moved, &engine)
+                .await
+                .unwrap();
+            std::fs::write(&renamed, "half an update").unwrap();
+            restore_instance_update(&backup, &metadata, &engine)
+                .await
+                .unwrap();
+            assert!(!mods.join(name).exists(), "{name}");
+            let read = std::fs::read_to_string(&renamed).unwrap();
+            assert_eq!(read, "uploaded since", "{name}");
+            std::fs::remove_file(renamed).unwrap();
         }
     }
 

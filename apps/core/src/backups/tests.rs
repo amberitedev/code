@@ -489,9 +489,10 @@ async fn a_backup_waits_for_an_install_to_end() {
     assert_eq!(copied, "whole");
 }
 
-/// An install lets go of its server once it is done, which can be before the copy is.
+/// An install lets go of its server once it is done, which can be before the copy is: a start
+/// waits for a server that is taken.
 #[tokio::test]
-async fn a_backup_of_a_server_an_install_holds_keeps_it_from_starting() {
+async fn a_backup_of_a_server_an_install_holds_takes_it_too() {
     let setup = setup().await;
     let (servers, server) = (&setup.backups.servers, &setup.server);
     let _hold = servers.hold(server).unwrap();

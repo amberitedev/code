@@ -13,7 +13,7 @@ use engine::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Servers, shim};
+use super::{Phase, ServerError, Servers, shim};
 use crate::util::if_present;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,7 +145,18 @@ async fn take_up_one(servers: &Arc<Servers>, id: &str) {
         }
     };
     // As the change held it, so nothing starts before the old version is back.
-    let _hold = servers.hold(id);
+    let _hold = loop {
+        match servers.hold(id) {
+            Err(ServerError::Installing) => {
+                servers
+                    .until(|servers| {
+                        servers.phase(id) != Some(Phase::Installing)
+                    })
+                    .await;
+            }
+            held => break held,
+        }
+    };
     let installed = match engine::install::installing_minecraft(engine, id) {
         Some(execution_id) => settle(engine, &execution_id).await.is_ok(),
         // It ended just as Core stopped, or never started.
