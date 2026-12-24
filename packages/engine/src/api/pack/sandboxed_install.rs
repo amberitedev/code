@@ -627,6 +627,17 @@ pub(crate) async fn repair_server_pack(
     instance_id: &str,
 ) -> crate::Result<()> {
     let metadata = instance_metadata(state, instance_id).await?;
+    // The pack stays kept after the server moved on from it, and would replace what it has now.
+    if matches!(
+        metadata.link,
+        InstanceLink::Unmanaged
+            | InstanceLink::SharedInstance {
+                modpack_version_id: None,
+                ..
+            }
+    ) {
+        return Err(crate::state::ContentProblem::NoPack.into());
+    }
     state
         .instance_locks
         .content(instance_id, async {

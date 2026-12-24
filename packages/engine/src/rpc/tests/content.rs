@@ -371,7 +371,7 @@ async fn only_a_server_has_sides_and_repairs_its_pack() {
 #[tokio::test]
 async fn an_addon_of_a_server_is_named_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, client, _) = modrinth_host(dir.path(), Side::Server).await;
+    let (engine, client, _) = modrinth_host(dir.path(), Side::Server).await;
 
     assert_eq!(failed(client.call(side("../a.jar")).await), "InvalidPath");
     assert_eq!(failed(client.call(side("notes.txt")).await), "NotAnAddon");
@@ -381,6 +381,10 @@ async fn an_addon_of_a_server_is_named_as_it_is() {
     let repair = RepairContent {
         instance_id: "mine".into(),
     };
+    // Left from a pack it had before.
+    let packs = engine.directories.config_dir.join("packs");
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.join("mine.mrpack"), "").unwrap();
     assert_eq!(failed(client.call(repair).await), "FollowsNoPack");
 }
 

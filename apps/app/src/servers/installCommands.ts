@@ -112,8 +112,8 @@ export class ChangeInstallation extends Command.Service<ChangeInstallation>()(
 }
 
 /**
- * Installs the loader of a stopped server again and then what its instance pushed last, which also
- * follows the instance again: a Core lets go of it when only the loader is installed.
+ * Installs the loader of a stopped server again, then what its instance pushed last. Without the
+ * second, a Core would treat the server as one that was set up without the instance.
  */
 const applyAgain = Effect.fn('RepairServer.applyAgain')(function* (
 	cores: Cores['Service'],
