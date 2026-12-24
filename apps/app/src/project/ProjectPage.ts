@@ -25,12 +25,6 @@ import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
-import { PageHeader } from '@amberite/ui/components/base/page-header/index'
-import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/metadata/index'
-import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
-import { getCategoryIcon, getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
-import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
-import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import { BackToParentLink } from '@amberite/ui/components/base/BackToParentLink'
 import { VersionPage } from '@amberite/ui/components/version/VersionPage'
 import { Card } from '@amberite/ui/components/base/Card'
@@ -44,7 +38,6 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { ProjectPageHeader } from '@amberite/ui/components/project/ProjectPageHeader'
 import {
 	ProjectSidebarCompatibility,
-	ProjectSidebarCreators,
 	ProjectSidebarDetails,
 	licenseHasText,
 	ProjectSidebarLinks,
@@ -82,6 +75,7 @@ import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
+import { InstallToPlayModal } from '../content/components/InstallToPlayModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
 	SwitchTarget,
@@ -92,10 +86,11 @@ import {
 	AlreadyInstalled,
 	InstallModpack,
 	InstallProject,
-	InstallServerProject,
+	ServerInstall,
 	serverInstallOf,
 } from '../content/install.ts'
 import { JoinServerProject, playsServerProject, StopInstance } from '../playing/commands.ts'
+import { BrowseHeader } from '../browse/BrowseHeader.ts'
 import { AddServerToInstanceModal, ServerToAdd } from '../browse/AddServerToInstance.ts'
 import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
@@ -103,6 +98,8 @@ import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToI
 import { CopyText } from '../CopyText.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
+import { InstallServer, NewInstance } from '../shell/new-instance.ts'
+import { ProjectCreators } from './ProjectCreators.ts'
 import {
 	type FilterType,
 	type Filters,
@@ -135,7 +132,6 @@ const messages = defineMessages({
 	files: { id: 'project.version.files', defaultMessage: 'Files' },
 	noChangelog: { id: 'project.version.no-changelog', defaultMessage: 'No changelog provided.' },
 	installFailed: { id: 'project.install-failed', defaultMessage: 'Could not install {project}' },
-	installed: { id: 'project.installed', defaultMessage: 'Installed {project}' },
 	allVersions: { id: 'app.project.version.all-versions', defaultMessage: 'All versions' },
 	installingVersion: { id: 'app.project.version.installing', defaultMessage: 'Installing' },
 	downloadInBrowser: {
@@ -166,6 +162,8 @@ export type ProjectTab = typeof ProjectTab.Type
 
 const Message = UiSchema.TaggedEnum({
 	ClickedInstall: { versionId: Schema.NullOr(Schema.String) },
+	ConfirmedInstallToPlay: {},
+	ClosedInstallToPlay: {},
 	ClosedPicker: {},
 	SetFilter: {
 		type: Schema.Literals(['channel', 'gameVersion', 'platform', 'environment']),
@@ -282,6 +280,8 @@ export const ProjectPage = Html.component({
 	model: Schema.Struct({
 		installing: Schema.Boolean,
 		picking: Schema.NullOr(Picking),
+		/** The server's modpack is not installed yet, while the user confirms its install. */
+		installToPlay: Schema.NullOr(ServerInstall),
 		duplicating: Schema.NullOr(AlreadyInstalled),
 		minecraftRequired: Schema.Boolean,
 		addingServer: Schema.NullOr(ServerToAdd),
@@ -312,7 +312,7 @@ export const ProjectPage = Html.component({
 		moreMenu: Schema.Boolean,
 	}),
 	message: Message,
-	reads: { intl: I18n },
+	reads: { intl: I18n, newInstance: NewInstance },
 	queries: {
 		project: { query: GetProject, args: ({ props }) => ({ id: props.id }) },
 		projectV3: { query: GetProjectV3, args: ({ props }) => ({ id: props.id }) },
@@ -417,6 +417,7 @@ export const ProjectPage = Html.component({
 		init: () => ({
 			installing: false,
 			picking: null,
+			installToPlay: null,
 			duplicating: null,
 			minecraftRequired: false,
 			addingServer: null,
@@ -536,8 +537,8 @@ export const ProjectPage = Html.component({
 				const server = AsyncResult.isSuccess($.queries.projectV3)
 					? serverInstallOf($.queries.projectV3.value)
 					: null
-				if (server !== null)
-					return $.evolve({ installing: true }).run(InstallServerProject.make(server))
+				if (server?.content.kind === 'modpack') return $.evolve({ installToPlay: server })
+				if (server !== null) return $.send(NewInstance, InstallServer({ server }))
 				if (projectType === 'modpack') {
 					const versions = $.queries.versions
 					const latest =
@@ -556,6 +557,11 @@ export const ProjectPage = Html.component({
 				}
 				return $.evolve({ picking: pickingOf(project.value, versionId) })
 			},
+			ConfirmedInstallToPlay: ($) =>
+				$.model.installToPlay === null
+					? $.model
+					: $.send(NewInstance, InstallServer({ server: $.model.installToPlay })),
+			ClosedInstallToPlay: ($) => $.evolve({ installToPlay: null }),
 			ClosedPicker: ($) => $.evolve({ picking: null }),
 			AlreadyInstalled: ($, found) => $.evolve({ installing: false, duplicating: found }),
 			ClickedDuplicate: ($) => {
@@ -569,7 +575,10 @@ export const ProjectPage = Html.component({
 			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
 			ClickedPlay: ($) =>
 				$.run(
-					JoinServerProject.make({ projectId: $.props.id }).pipe(
+					JoinServerProject.make({
+						// The page also opens by slug.
+						projectId: valueOf($.queries.project)?.id ?? $.props.id,
+					}).pipe(
 						Command.match({
 							onSuccess: () => Message.Played(),
 							onFailure: (error) =>
@@ -635,20 +644,7 @@ export const ProjectPage = Html.component({
 						},
 					}),
 				),
-			Installed: ($) => {
-				const project = $.queries.project
-				return $.evolve({ installing: false }).send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.installed, {
-								project: AsyncResult.isSuccess(project) ? project.value.title : '',
-							}),
-							type: 'success',
-						},
-					}),
-				)
-			},
+			Installed: ($) => $.evolve({ installing: false }),
 			InstallFailed: ($, { reason }) => {
 				const project = $.queries.project
 				return $.evolve({ installing: false }).send(
@@ -711,7 +707,10 @@ export const ProjectPage = Html.component({
 							: undefined
 					// An instance made but still installing plays nothing yet, and needs no second install.
 					const playable = serverInstance?.installStage === 'installed'
-					const installing = model.installing || (serverInstance !== undefined && !playable)
+					const installing =
+						model.installing ||
+						h.reads.newInstance.installingServers.includes(project.id) ||
+						(serverInstance !== undefined && !playable)
 					const hrefs = {
 						description: AppRoute.Description.href({ params: { id: project.id }, search }),
 						versions: AppRoute.Versions.href({ params: { id: project.id }, search }),
@@ -1008,7 +1007,18 @@ export const ProjectPage = Html.component({
 						// The old page's root div, so the page's own box sits as deep in the tree as it did.
 						main: h.div.children(
 							h.div.class('flex flex-col gap-4 p-6').children(
-								instance !== undefined && installHeader(h, intl, instance),
+								instance !== undefined &&
+									BrowseHeader(h, {
+										key: 'install-header',
+										props: {
+											instance,
+											server: h.props.coreId !== undefined,
+											addingServer: false,
+											glides: false,
+											backLabel: intl.formatMessage(messages.backToInstance),
+										},
+										onEmit: { Back: () => Message.ClickedBack() },
+									}),
 								ActionMenu(h, {
 									key: 'context',
 									label: intl.formatMessage(messages.projectActions),
@@ -1243,11 +1253,23 @@ export const ProjectPage = Html.component({
 									props: { picking: model.picking },
 									onEmit: { Closed: () => Message.ClosedPicker() },
 								}),
+								model.installToPlay !== null &&
+									InstallToPlayModal(h, {
+										key: 'install-to-play',
+										props: { install: model.installToPlay },
+										onEmit: {
+											Install: () => Message.ConfirmedInstallToPlay(),
+											Closed: () => Message.ClosedInstallToPlay(),
+										},
+									}),
 								instanceId !== undefined &&
 									SwitchVersionModal(h, {
 										key: 'switch-version-modal',
 										props: { where: whereOf(coreId), instanceId, target: model.switching },
-										onEmit: { Closed: () => Message.ClosedSwitchVersion() },
+										onEmit: {
+											Closed: () => Message.ClosedSwitchVersion(),
+											PickedPack: () => undefined,
+										},
 									}),
 								ModpackAlreadyInstalledModal(h, {
 									key: 'duplicate',
@@ -1281,7 +1303,7 @@ export const ProjectPage = Html.component({
 								AddServerToInstanceModal(h, {
 									key: 'add-server-modal',
 									props: { adding: model.addingServer },
-									onEmit: { Closed: () => Message.ClosedAddServer(), Added: () => undefined },
+									onEmit: { Closed: () => Message.ClosedAddServer() },
 								}),
 								MinecraftRequiredModal(h, {
 									key: 'minecraft-required',
@@ -1325,12 +1347,11 @@ export const ProjectPage = Html.component({
 							ProjectSidebarLinks(h, { intl, project, projectV3 }),
 							ProjectSidebarTags(h, { intl, project }),
 							team !== undefined &&
-								ProjectSidebarCreators(h, {
-									intl,
-									members: team,
-									organization: valueOf(h.queries.organization[0]?.result) ?? null,
-									orgLink: (slug) => `https://modrinth.com/organization/${slug}`,
-									userLink: (username) => AppRoute.User.href({ params: { user: username } }),
+								ProjectCreators(h, {
+									props: {
+										members: team,
+										organization: valueOf(h.queries.organization[0]?.result) ?? null,
+									},
 								}),
 							ProjectSidebarDetails(h, {
 								intl,
@@ -1373,7 +1394,6 @@ export const ProjectPage = Html.component({
 				SwitchVersion.layer,
 				RefreshVersions.layer,
 				InstallModpack.layer,
-				InstallServerProject.layer,
 				JoinServerProject.layer,
 				StopInstance.layer,
 				Processes.layer,
@@ -1405,58 +1425,6 @@ const licenseBody = (
 		: result !== undefined && (AsyncResult.isFailure(result) || AsyncResult.isSuccess(result))
 			? ProjectPageDescription(h, { html: renderString(intl.formatMessage(messages.licenseError)) })
 			: h.div.children(intl.formatMessage(messages.licenseLoading))
-
-/** The bar above a project opened for an instance: which instance it installs into, and the way back. */
-const installHeader = (
-	h: H,
-	intl: VIntl,
-	instance: { readonly name: string; readonly loader: string; readonly gameVersion: string },
-) =>
-	h.div
-		.key('install-header')
-		.class(
-			'sticky top-0 z-20 -mx-6 -mt-6 rounded-tl-[--radius-xl] border-0 border-b border-solid border-surface-5 bg-surface-1 px-6 py-4',
-		)
-		.children(
-			PageHeader(h, {
-				title: instance.name,
-				divider: false,
-				bottomPadding: false,
-				mainClass: 'items-center',
-				titleClass: 'leading-8',
-				truncateTitle: true,
-				leading: [
-					Tooltip(h, {
-						key: 'back',
-						text: intl.formatMessage(messages.backToInstance),
-						trigger: IconButton(h, {
-							label: intl.formatMessage(messages.backToInstance),
-							size: 'xl',
-						})
-							.on('click', Message.ClickedBack())
-							.children(LeftArrowIcon(h)),
-					}),
-				],
-				metadata: [
-					PageHeaderMetadata(h).children(
-						PageHeaderMetadataItem(h, {
-							key: 'heading',
-							children: [intl.formatMessage(commonMessages.installingContentLabel)],
-						}).class('!text-primary'),
-						PageHeaderMetadataItem(h, {
-							key: 'game-version',
-							icon: getCategoryIcon('gamepad-2'),
-							children: [`Minecraft ${instance.gameVersion}`],
-						}).class('!text-primary'),
-						PageHeaderMetadataItem(h, {
-							key: 'loader',
-							icon: getLoaderIcon(instance.loader),
-							children: [formatLoaderLabel(instance.loader)],
-						}).class('!text-primary'),
-					),
-				],
-			}),
-		)
 
 /** The version a version page names, by id or number. */
 const versionOf = (id: string | undefined, versions: ReadonlyArray<Version> | undefined) =>

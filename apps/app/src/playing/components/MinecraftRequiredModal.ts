@@ -13,6 +13,7 @@ import {
 	MinecraftSignInErrorModal,
 	SignInToMinecraft,
 } from '../../account/components/MinecraftAccounts.ts'
+import MicrosoftLogo from '../assets/microsoft.svg?view'
 import steveImage from '../assets/steve-look-up-left.webp'
 
 const messages = defineMessages({
@@ -112,17 +113,19 @@ const MinecraftRequiredModalNoDeps = Html.component({
 							),
 						h.div.class('flex flex-col gap-6 px-6 pb-6').children(
 							h.div.class('grid grid-cols-2 gap-2').children(
-								ButtonLink(h, { href: 'https://support.modrinth.com', target: '_blank' }).children(
-									MessagesSquareIcon(h),
-									intl.formatMessage(messages.getSupport),
-								),
+								ButtonLink(h, { href: 'https://support.modrinth.com', target: '_blank' })
+									.on('click', Message.RequestedHide())
+									.children(MessagesSquareIcon(h), intl.formatMessage(messages.getSupport)),
 								Button(h, {
 									type: 'colored',
 									color: 'brand',
 									loading: h.isRunning(SignInToMinecraft),
 								})
 									.on('click', Message.ClickedSignIn())
-									.children(intl.formatMessage(messages.signIn)),
+									.children(
+										MicrosoftLogo(h).attr('aria-hidden', 'true'),
+										intl.formatMessage(messages.signIn),
+									),
 							),
 							h.p.class('m-0 text-center text-sm text-secondary').children(
 								intl.formatMessage(messages.dontHaveAccount),

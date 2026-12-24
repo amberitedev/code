@@ -12,6 +12,7 @@ import {
 	type LibraryView,
 	moveCards,
 	noSelection,
+	reorderGroups,
 	tabEntries,
 	togglePick,
 	UNGROUPED,
@@ -217,6 +218,21 @@ describe('followHoldings', () => {
 	})
 })
 
+describe('reorderGroups', () => {
+	it('puts the ungrouped instances between groups and leaves hidden groups in place', () => {
+		const own = ['A', 'Hidden', 'B']
+		const moved = reorderGroups(own, undefined, [UNGROUPED, 'A', 'B'])
+		expect(moved).toEqual({ own: ['Hidden', 'A', 'B'], ungroupedAt: 0 })
+	})
+
+	it('keeps the ungrouped last without saving a place', () => {
+		expect(reorderGroups(['A', 'B'], 0, ['B', 'A', UNGROUPED])).toEqual({
+			own: ['B', 'A'],
+			ungroupedAt: undefined,
+		})
+	})
+})
+
 describe('togglePick', () => {
 	const cards = ['A', 'B', 'C', 'D'].map((id) => ({ groupId: 'none', id }))
 	const pick = (selection: typeof noSelection, id: string, range = false) =>
@@ -227,8 +243,8 @@ describe('togglePick', () => {
 		const ranged = pick(pick(noSelection, 'D'), 'B', true)
 		expect(ids(ranged)).toEqual(['B', 'C', 'D'])
 		const fromC = pick(ranged, 'C')
-		expect(ids(pick(fromC, 'D', true))).toEqual(['B'])
-		expect(ids(pick(fromC, 'A', true))).toEqual(['D', 'A', 'B', 'C'])
+		// Unpicking starts no range.
+		expect(ids(pick(fromC, 'A', true))).toEqual(['B', 'D', 'A'])
 	})
 
 	it('picks an instance once for each of its groups', () => {
@@ -257,6 +273,17 @@ describe('moveCards', () => {
 			{ instanceId: 'B', groupIds: ['farming'] },
 			{ instanceId: 'C', groupIds: [] },
 		])
+	})
+
+	it('copies a card into a group and leaves it in its own, but never out of its groups', () => {
+		const picks = [
+			{ groupId: 'building', id: 'A' },
+			{ groupId: 'building', id: 'B' },
+		]
+		expect(moveCards(memberships, picks, 'farming', true)).toEqual([
+			{ instanceId: 'A', groupIds: ['building', 'farming'] },
+		])
+		expect(moveCards(memberships, picks, UNGROUPED, true)).toEqual([])
 	})
 })
 

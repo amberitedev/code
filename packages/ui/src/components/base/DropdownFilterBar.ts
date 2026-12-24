@@ -14,6 +14,7 @@ import { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
 import { defineMessages } from '../../composables/i18n.ts'
+import { IconSchema } from '../../icons/Icon.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { menuItemClass, menuPopupClass, menuPositionerClass } from '../floating/ActionMenu.ts'
@@ -29,7 +30,24 @@ const messages = defineMessages({
 export const DropdownFilterCategory = Schema.Struct({
 	key: Schema.String,
 	label: Schema.String,
-	options: Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+	options: Schema.Array(
+		Schema.Struct({
+			value: Schema.String,
+			label: Schema.String,
+			/** The key of the one of `sections` it is listed under. */
+			section: Schema.optionalKey(Schema.String),
+		}),
+	),
+	/** Headings between the options. One shows while an option under it does. */
+	sections: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				key: Schema.String,
+				label: Schema.String,
+				icon: Schema.optional(IconSchema),
+			}),
+		),
+	),
 	/** One option, toggled straight from the add menu instead of opening a list. */
 	direct: Schema.optionalKey(Schema.Boolean),
 	/** A search field above the options, for a long list such as game versions. */
@@ -44,6 +62,7 @@ export const DropdownQuickFilter = Schema.Struct({
 	key: Schema.String,
 	value: Schema.String,
 	label: Schema.String,
+	icon: Schema.optional(IconSchema),
 })
 export type DropdownQuickFilter = typeof DropdownQuickFilter.Type
 
@@ -114,6 +133,10 @@ export const DropdownFilterBar = Html.component({
 		compact: Schema.optional(Schema.Boolean),
 		addLabel: Schema.optional(Schema.String),
 		clearLabel: Schema.optional(Schema.String),
+		/** Shown for a category with nothing to pick yet. */
+		emptyOptionsLabel: Schema.optional(Schema.String),
+		/** Shown when a search finds nothing. */
+		emptySearchLabel: Schema.optional(Schema.String),
 		/** False hides the button that clears every filter. */
 		showClear: Schema.optional(Schema.Boolean),
 		/** False hides the leading filter icon, for a bar that follows other filters. */
@@ -337,10 +360,18 @@ export const DropdownFilterBar = Html.component({
 													options.length === 0 &&
 														h.div
 															.class('px-3 py-2 text-base font-medium text-secondary')
-															.children(intl.formatMessage(commonMessages.noResultsFoundLabel)),
-													options.map((option) => {
+															.children(
+																(category.options.length === 0
+																	? h.props.emptyOptionsLabel
+																	: h.props.emptySearchLabel) ??
+																	intl.formatMessage(commonMessages.noResultsFoundLabel),
+															),
+													options.flatMap((option, index) => {
 														const checked = values.includes(option.value)
-														return menu
+														const section =
+															option.section !== options[index - 1]?.section &&
+															category.sections?.find(({ key }) => key === option.section)
+														const item = menu
 															.checkboxItem({
 																element: h.div.key(option.value),
 																value: OPTION + option.value,
@@ -350,6 +381,25 @@ export const DropdownFilterBar = Html.component({
 																h.span.class('min-w-0 truncate').children(option.label),
 																checkMark(h, checked),
 															)
+														return section
+															? [
+																	h.div
+																		.key(`section:${section.key}`)
+																		.class(
+																			'flex shrink-0 items-center gap-2 px-3 py-2.5 text-sm font-semibold text-secondary',
+																			index > 0 &&
+																				'mt-1 border-0 border-t border-solid border-surface-5',
+																		)
+																		.children(
+																			section
+																				.icon?.(h)
+																				.class('size-4 shrink-0')
+																				.attr('aria-hidden', 'true'),
+																			h.span.class('min-w-0 truncate').children(section.label),
+																		),
+																	item,
+																]
+															: [item]
 													}),
 												),
 											category.toggle !== undefined && [
@@ -534,9 +584,9 @@ export const DropdownFilterBar = Html.component({
 					return Button(h, { type: active ? 'base' : 'outlined' })
 						.key(`quick:${quick.key}:${quick.value}`)
 						.attr('aria-pressed', active ? 'true' : 'false')
-						.class(pillClass(compact), '!font-medium', !active && '!text-primary')
+						.class(pillClass(compact), '!gap-1.5 !font-medium', !active && '!text-primary')
 						.on('click', Message.Picked({ key: quick.key, item: OPTION + quick.value }))
-						.children(quick.label)
+						.children(quick.icon?.(h).attr('aria-hidden', 'true'), quick.label)
 				}),
 				shown.map(pill),
 				!inline && addable.length > 0 && addMenu(),

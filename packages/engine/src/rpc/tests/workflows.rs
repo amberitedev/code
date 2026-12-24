@@ -1859,3 +1859,23 @@ async fn an_owners_push_from_a_second_computer_holds_the_whole_share() {
 
     assert_eq!(pushed_ids(&engine, &fake, id).await, ["own", "v1"]);
 }
+
+#[tokio::test]
+async fn a_share_provides_the_files_of_the_modpack_it_was_made_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, _fake) = owners_app(dir.path(), 1, "v1").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:member";
+    stub::installs(id, [Install::Succeed]);
+    let joined = client.call(CreateSharedInstanceDiscard(join(id))).await;
+    watch_until(&client, gone(&joined.unwrap())).await;
+    place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
+    place(&engine, id, "q", "pack", ContentSourceKind::ModrinthModpack).await;
+    place(&engine, id, "r", "own", ContentSourceKind::Local).await;
+
+    let provided =
+        crate::api::instance::get_linked_modpack_content_counts(&engine, id)
+            .await
+            .unwrap();
+    assert_eq!(provided[&crate::state::ProjectType::Mod], 2);
+}

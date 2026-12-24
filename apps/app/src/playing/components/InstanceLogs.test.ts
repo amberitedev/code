@@ -16,10 +16,13 @@ it.effect('shows the live log of the instance, and offers no Share before it has
 			.expectMount(FocusInputOnClick({}))
 			.expectMount(
 				ShowLog({
+					where: { _tag: 'Local' },
 					instanceId: 'Survival',
 					source: { _tag: 'Live' },
 					search: '',
 					filters: ['all'],
+					clears: 0,
+					scrolls: 0,
 				}),
 			)
 			.expect(HtmlLocator.role('button', { name: 'Share' }))

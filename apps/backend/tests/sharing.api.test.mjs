@@ -74,6 +74,7 @@ NodeTest.test('a share from its first push to its last member', async () => {
 		)
 		const { notification } = await friend.next((event) => event._tag === 'Notified')
 		NodeAssert.equal(notification.body.shared_instance_name, 'Proof pack')
+		NodeAssert.equal(notification.body.invited_by_username, 'owner')
 
 		// An invite link previews the share without signing in. A new one can replace it.
 		const old = await call('CreateInvite', { id })

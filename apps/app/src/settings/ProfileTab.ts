@@ -232,11 +232,11 @@ export const ProfileTabNoDeps = Html.component({
 					messageId: messages.description,
 					tags: {
 						'profile-link': (chunks) =>
-							h.a.attr('href', profileHref).class('text-link').children(chunks),
+							h.a.attr('href', profileHref).class('text-link hover:underline').children(chunks),
 						'docs-link': (chunks) =>
 							h.a
 								.attrs({ href: 'https://docs.modrinth.com/', target: '_blank' })
-								.class('text-link')
+								.class('text-link hover:underline')
 								.children(chunks),
 					},
 				}),
@@ -294,6 +294,7 @@ export const ProfileTabNoDeps = Html.component({
 					heading(t(messages.bioTitle), 'bio-field'),
 					Textarea(h, {
 						id: 'bio-field',
+						wrapperClass: 'w-full max-w-xl',
 						value: bio,
 						error: bio.length > BIO_MAX_LENGTH,
 						onInput: (value) => Message.TypedBio({ value }),

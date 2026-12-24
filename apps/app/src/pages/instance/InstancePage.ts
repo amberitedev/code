@@ -1,17 +1,19 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { ContentList } from '../../content/components/ContentList.ts'
 import { FileList } from '../../files/FileList.ts'
 import { InstanceFrame, type InstanceTab } from '../../playing/components/InstanceFrame.ts'
 import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
 import { InstanceWorlds } from '../../playing/components/InstanceWorlds.ts'
 import { Screenshots } from '../../playing/components/Screenshots.ts'
+import { ProvideInstanceSettings } from '../../playing/openInstanceSettings.ts'
 import { AppRoute } from '../../routes.ts'
 import type { SettingsTab } from '../../settings/message.ts'
 import { ShareHistory } from '../../sharing/components/ShareHistory.ts'
 import { ShareTab } from '../../sharing/components/ShareTab.ts'
+import type { PageFallback } from '../../shell/CrashScreen.ts'
 import { PageLayout } from '../../shell/page-layout.ts'
+import { InstanceContentTab } from './InstanceContentTab.ts'
 
 type InstanceRoute = Extract<
 	typeof AppRoute.Type,
@@ -32,27 +34,32 @@ type InstanceRoute = Extract<
  * `/instance/:id` and its tabs: the instance frame, keyed by the instance so switching tabs keeps
  * it, around the tab the route names. Each tab's body is its owner's piece.
  */
-export const InstancePage = <M>(
+export const InstancePage = <M, F>(
 	h: Html.H<M>,
 	route: InstanceRoute,
 	onOpenSettings: (tab: SettingsTab) => M,
+	fallback: PageFallback<M, F>,
 ) => {
 	const id = route.params.id
 	const tab = <R>(tab: InstanceTab, body: View.Content<M, R>) =>
 		PageLayout(h, {
-			main: InstanceFrame(h, {
+			main: ProvideInstanceSettings(h, {
 				key: `instance:${id}`,
-				props: {
-					instanceId: id,
-					tab,
-					// A type's own address is still the Content tab.
-					path:
-						route._tag === 'InstanceContentFilter'
-							? AppRoute.InstanceContent.href({ params: { id } })
-							: AppRoute.print(route),
-				},
-				onEmit: { OpenAppSettings: ({ tab }) => onOpenSettings(tab) },
-				slots: { default: body },
+				view: () =>
+					InstanceFrame(h, {
+						fallback,
+						props: {
+							instanceId: id,
+							tab,
+							// A type's own address is still the Content tab.
+							path:
+								route._tag === 'InstanceContentFilter'
+									? AppRoute.InstanceContent.href({ params: { id } })
+									: AppRoute.print(route),
+						},
+						onEmit: { OpenAppSettings: ({ tab }) => onOpenSettings(tab) },
+						slots: { default: body },
+					}),
 			}),
 		})
 	switch (route._tag) {
@@ -60,10 +67,10 @@ export const InstancePage = <M>(
 		case 'InstanceContentFilter':
 			return tab(
 				'content',
-				ContentList(h, {
+				InstanceContentTab(h, {
 					key: `content:${id}`,
+					fallback,
 					props: {
-						where: { _tag: 'Local' },
 						instanceId: id,
 						...(route._tag === 'InstanceContentFilter' ? { projectType: route.params.type } : {}),
 					},
@@ -74,6 +81,7 @@ export const InstancePage = <M>(
 				'files',
 				FileList(h, {
 					key: `files:${id}`,
+					fallback,
 					props: {
 						where: { _tag: 'Local' },
 						instanceId: id,
@@ -83,23 +91,30 @@ export const InstancePage = <M>(
 				}),
 			)
 		case 'InstanceShare':
-			return tab('share', ShareTab(h, { key: `share:${id}`, props: { instanceId: id } }))
+			return tab('share', ShareTab(h, { key: `share:${id}`, fallback, props: { instanceId: id } }))
 		case 'InstanceHistory':
 			return tab(
 				'history',
 				ShareHistory(h, {
 					key: `history:${id}`,
+					fallback,
 					props: { where: { _tag: 'Local' }, instanceId: id },
 				}),
 			)
 		case 'InstanceScreenshots':
 			return tab(
 				'screenshots',
-				Screenshots(h, { key: `screenshots:${id}`, props: { instanceId: id } }),
+				Screenshots(h, { key: `screenshots:${id}`, fallback, props: { instanceId: id } }),
 			)
 		case 'InstanceWorlds':
-			return tab('worlds', InstanceWorlds(h, { key: `worlds:${id}`, props: { instanceId: id } }))
+			return tab(
+				'worlds',
+				InstanceWorlds(h, { key: `worlds:${id}`, fallback, props: { instanceId: id } }),
+			)
 		case 'InstanceLogs':
-			return tab('logs', InstanceLogs(h, { key: `logs:${id}`, props: { instanceId: id } }))
+			return tab(
+				'logs',
+				InstanceLogs(h, { key: `logs:${id}`, fallback, props: { instanceId: id } }),
+			)
 	}
 }

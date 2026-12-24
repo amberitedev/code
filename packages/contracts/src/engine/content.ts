@@ -161,6 +161,19 @@ export const LinkedModpackInfo = Schema.Struct({
 })
 export type LinkedModpackInfo = typeof LinkedModpackInfo.Type
 
+/**
+ * How an instance's content reads as text: `detailed` groups every file with its version and hash,
+ * the others are one line per project or file.
+ */
+export const ContentListFormat = Schema.Literals([
+	'detailed',
+	'names',
+	'fileNames',
+	'urls',
+	'markdown',
+])
+export type ContentListFormat = typeof ContentListFormat.Type
+
 export const InstanceInstallTarget = Schema.Struct({
 	game_version: Schema.String,
 	loader: Schema.String,
@@ -395,6 +408,12 @@ export const ContentRpcs = RpcGroup.make(
 		success: Schema.Array(ContentItem),
 		error: Schema.Union([...access]),
 	}).annotate(Remote, true),
+	/** Everything installed in the instance, its modpack's files included, as text to share. */
+	Rpc.make('GetContentList', {
+		payload: { ...Instance, format: ContentListFormat },
+		success: Schema.String,
+		error: Schema.Union([...access]),
+	}),
 	/** How many files of each project type the linked modpack holds. */
 	Rpc.make('CountLinkedModpackContent', {
 		payload: Instance,

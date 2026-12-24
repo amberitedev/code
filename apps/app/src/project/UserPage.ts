@@ -23,6 +23,7 @@ import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/met
 import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
 import { SmartClickable } from '@amberite/ui/components/base/SmartClickable'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { NormalPage } from '@amberite/ui/components/page/NormalPage'
 import { ProjectCard } from '@amberite/ui/components/project/card/ProjectCard'
@@ -309,7 +310,7 @@ const collectionCard = (
 			h.div
 				.key(collection.id)
 				.class(
-					'smart-clickable:outline-on-focus smart-clickable:highlight-on-hover flex h-full w-full flex-col gap-4 overflow-hidden rounded-2xl border-[1px] border-solid border-surface-4 bg-surface-3 p-4 text-left transition-all',
+					'card-shadow smart-clickable:outline-on-focus smart-clickable:highlight-on-hover flex h-full w-full flex-col gap-4 overflow-hidden rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 text-left transition-all',
 				)
 				.children(
 					h.div.class('grid grid-cols-[auto_1fr] gap-4').children(
@@ -490,7 +491,7 @@ export const UserPage = Html.component({
 					const full = (value: number) => new Intl.NumberFormat(intl.locale).format(value)
 					const others = user.id !== viewer
 					const sidebarSection =
-						'border-0 border-b-[1px] border-solid border-[--brand-gradient-border] p-4'
+						'border-0 border-b border-solid border-(--brand-gradient-border) p-4'
 					const showProjectsEmpty =
 						selected !== 'collection' &&
 						filtered.length === 0 &&
@@ -500,11 +501,58 @@ export const UserPage = Html.component({
 							DateTime.toEpochMillis(second.updated) - DateTime.toEpochMillis(first.updated) ||
 							DateTime.toEpochMillis(second.created) - DateTime.toEpochMillis(first.created),
 					)
+					const organizationSection =
+						organizations.length > 0 &&
+						h.div.class(sidebarSection, 'flex flex-col gap-3').children(
+							h.h2
+								.class('m-0 text-lg font-semibold leading-none text-contrast')
+								.children(intl.formatMessage(messages.organizations)),
+							h.div.class('flex flex-wrap gap-2').children(
+								organizations
+									.toSorted((a, b) => compare(a.name, b.name))
+									.map((organization) =>
+										Tooltip(h, {
+											key: organization.id,
+											text: organization.name,
+											trigger: h.a
+												.attrs({
+													href: `${SITE}/organization/${encodeURIComponent(organization.slug)}`,
+													target: '_blank',
+													rel: 'noopener noreferrer',
+												})
+												.class('inline-flex')
+												.children(
+													Avatar(h, {
+														key: `org:${organization.id}`,
+														props: {
+															src: organization.iconUrl ?? null,
+															alt: `Icon for ${organization.name}`,
+															size: '3rem',
+														},
+													}),
+												),
+										}),
+									),
+							),
+						)
+					const badges = UserBadges(h, {
+						intl,
+						class: sidebarSection,
+						facts: {
+							role: user.role,
+							badges: user.badges ?? 0,
+							hasMidas: ((user.badges ?? 0) & 1) !== 0,
+							downloads,
+							joinedAt: DateTime.toEpochMillis(user.created),
+							earliestProjectByType: earliest,
+						},
+					})
 					return PageLayout(h, {
+						// Friends stay beside a profile that has nothing to put there.
+						...(organizationSection || badges ? { sidebar: [organizationSection, badges] } : {}),
 						main: h.div.class('w-full p-2').children(
 							blockModal(h, intl, model.blocking, user),
 							NormalPage(h, {
-								sidebar: 'right',
 								fullWidth: true,
 								header: [
 									PageHeader(h, {
@@ -547,7 +595,7 @@ export const UserPage = Html.component({
 																		target: '_blank',
 																		rel: 'noopener noreferrer',
 																	})
-																	.class('text-link')
+																	.class('text-link hover:underline')
 																	.children('https://support.modrinth.com'),
 															email: () =>
 																h.a
@@ -556,7 +604,7 @@ export const UserPage = Html.component({
 																		target: '_blank',
 																		rel: 'noopener noreferrer',
 																	})
-																	.class('text-link')
+																	.class('text-link hover:underline')
 																	.children('support@modrinth.com'),
 														},
 													}),
@@ -761,50 +809,6 @@ export const UserPage = Html.component({
 														]
 													: undefined,
 											}),
-									),
-								],
-								sidebarContent: [
-									h.div.class('flex flex-col').children(
-										organizations.length > 0 &&
-											h.div.class(sidebarSection).children(
-												h.h2
-													.class('m-0 mb-2 text-lg font-semibold text-contrast')
-													.children(intl.formatMessage(messages.organizations)),
-												h.div.class('flex flex-wrap gap-2').children(
-													organizations
-														.toSorted((a, b) => compare(a.name, b.name))
-														.map((organization) =>
-															AutoLink(h, {
-																to: `${SITE}/organization/${encodeURIComponent(organization.slug)}`,
-																linkClass: 'inline-flex!',
-															})
-																.attr('title', organization.name)
-																.key(organization.id)
-																.children(
-																	Avatar(h, {
-																		key: `org:${organization.id}`,
-																		props: {
-																			src: organization.iconUrl ?? null,
-																			alt: `Icon for ${organization.name}`,
-																			size: '3rem',
-																		},
-																	}),
-																),
-														),
-												),
-											),
-										UserBadges(h, {
-											intl,
-											class: sidebarSection,
-											facts: {
-												role: user.role,
-												badges: user.badges ?? 0,
-												hasMidas: ((user.badges ?? 0) & 1) !== 0,
-												downloads,
-												joinedAt: DateTime.toEpochMillis(user.created),
-												earliestProjectByType: earliest,
-											},
-										}),
 									),
 								],
 							}),

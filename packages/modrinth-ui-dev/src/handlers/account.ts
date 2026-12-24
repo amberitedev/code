@@ -61,6 +61,9 @@ const NEW_PREFERENCES: Record<string, object> = {
 	dismissals: { discord_role_banner: false },
 }
 
+/** A real account, since the app reads names and pictures of others from Modrinth. */
+export const FRIEND = { id: 'TEZXhE2U', username: 'jellysquid3' }
+
 export function accountHandlers(app: App) {
 	const session = { session: 'ui-dev', expires: MANY_YEARS, user_id: USER.id, active: true }
 	const player = {
@@ -119,6 +122,18 @@ export function accountHandlers(app: App) {
 			listOr(userId, '/collections'),
 		'plugin:users|search_user': ({ query }: { query: string }) =>
 			app.publicApi.modrinth(`/v3/users/search?query=${encodeURIComponent(query)}`),
+		'plugin:friends|friends': () => [
+			{
+				id: USER.id,
+				friend_id: FRIEND.id,
+				accepted: true,
+				created: '2026-01-01T12:00:00Z',
+				last_seen: null,
+			},
+		],
+		'plugin:friends|friend_statuses': () => [
+			{ user_id: FRIEND.id, instance_name: null, last_update: new Date().toISOString() },
+		],
 		'plugin:users|get_user_preferences': () => preferences,
 		'plugin:users|patch_user_preferences': (args: { preferences: Record<string, object> }) =>
 			updatePreferences(args.preferences),

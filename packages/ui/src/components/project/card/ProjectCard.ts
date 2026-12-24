@@ -22,7 +22,7 @@ import { ProjectCardTags } from './ProjectCardTags.ts'
 import { ProjectCardTitle } from './ProjectCardTitle.ts'
 
 const cardClass =
-	'w-full h-full border-[1px] border-solid border-surface-4 overflow-hidden bg-surface-3 rounded-2xl transition-all smart-clickable:outline-on-focus smart-clickable:highlight-on-hover'
+	'card-shadow w-full h-full border border-solid border-surface-4 overflow-hidden bg-surface-3 rounded-2xl transition-all smart-clickable:outline-on-focus smart-clickable:highlight-on-hover'
 
 /**
  * A search result in the list layout: icon, title and author, summary, tags, stats and the date,

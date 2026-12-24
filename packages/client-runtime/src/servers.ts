@@ -3,6 +3,7 @@ import {
 	BackupsQueue,
 	Health,
 	Server,
+	SortOrder,
 	StorageStatus,
 	TICKET_HEADER,
 } from '@amberite/contracts/core'
@@ -19,17 +20,24 @@ import { Backend } from './backend.ts'
 import { coreKeys, Cores, Reach } from './core.ts'
 import { CoreOffline } from './instances.ts'
 
-/** The console lines shown, and the `seq` of the last. */
-type Shown = { readonly lines: ReadonlyArray<string>; readonly last: number }
-
-/** The most console lines a screen keeps. The Core replays its last 200 on subscribe. */
-const CONSOLE_LINES = 1000
-
-/** The backend did not answer with the account's Cores. */
 /** A server's feed ended or was refused, such as for a server deleted elsewhere. */
 export class ServerFeedLost extends Schema.TaggedError<ServerFeedLost>()('ServerFeedLost', {
 	message: Schema.String,
 }) {}
+
+/** What a Core says of an update whose failed install was dismissed (`Unfinished::Cancelled`). */
+const DISMISSED = 'The install was cancelled.'
+
+/**
+ * A Core keeps the instance whose update was dismissed listed after the server is set up as
+ * something else. The server runs nothing of that instance, so it does not follow it.
+ */
+export const withoutFailedLink = (server: Server): Server =>
+	server.linkedInstance?.error === DISMISSED &&
+	server.linkedInstance.version === null &&
+	!server.needsSetup
+		? { ...server, linkedInstance: null }
+		: server
 
 /**
  * A Core's servers, whole, after each change: power, players, renames and installs. Saved, so a
@@ -48,6 +56,7 @@ export class CoreServers extends Query.StreamService<CoreServers>()('servers/Cor
 			(cores) =>
 				({ coreId }: { readonly coreId: string }) =>
 					Stream.unwrap(Effect.map(cores.client(coreId), (core) => core.WatchServers())).pipe(
+						Stream.map((servers) => servers.map(withoutFailedLink)),
 						Stream.concat(Stream.fail(new CoreOffline({ coreId }))),
 						Stream.catchCause((cause): Stream.Stream<never, CoreOffline | SessionEnded> => {
 							const error = Cause.findError(cause)
@@ -114,38 +123,6 @@ export class ServerBackups extends Query.StreamService<ServerBackups>()('servers
 	)
 }
 
-/** A server's console: the lines it kept, then each new one, the newest last. */
-export class ServerConsole extends Query.StreamService<ServerConsole>()('servers/ServerConsole', {
-	args: { coreId: Schema.String, serverId: Schema.String },
-	reactivityKeys: ({ coreId }) => coreKeys(coreId),
-	success: Schema.Array(Schema.String),
-	error: ServerFeedLost,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId, serverId }: { readonly coreId: string; readonly serverId: string }) =>
-					Stream.unwrap(
-						Effect.map(cores.client(coreId), (core) => core.WatchConsole({ serverId })),
-					).pipe(
-						Stream.mapError(lost),
-						// Starts empty, so a server with nothing logged yet shows an empty console. A
-						// stream made again after a new sign-in replays lines already shown; `seq` skips them.
-						Stream.scan(
-							(): Shown => ({ lines: [], last: -1 }),
-							(shown, line): Shown =>
-								line.seq <= shown.last
-									? shown
-									: { lines: [...shown.lines, line.text].slice(-CONSOLE_LINES), last: line.seq },
-						),
-						Stream.changes,
-						Stream.map(({ lines }) => lines),
-					),
-		),
-	)
-}
-
 /** A server's installs that have not finished: running, or failed and waiting to be cancelled. */
 export class ServerInstalls extends Query.StreamService<ServerInstalls>()(
 	'servers/ServerInstalls',
@@ -175,9 +152,15 @@ const ActivityArgs = Schema.Struct({
 	serverId: Schema.String,
 	actions: Schema.NullOr(Schema.Array(Schema.String)),
 	users: Schema.NullOr(Schema.Array(Schema.String)),
+	from: Schema.NullOr(Schema.DateTimeUtc),
+	to: Schema.NullOr(Schema.DateTimeUtc),
+	order: SortOrder,
 })
 
-/** What people did on a server, newest first, 50 at a time. `actions` and `users` narrow it; null means all. */
+/** The most entries a Core answers with at once. */
+const ACTIVITY_PAGE = 100
+
+/** What people did on a server, by time, a page at a time. The rest narrow it; null means all. */
 export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 	'servers/ServerActivity',
 	{
@@ -202,11 +185,11 @@ export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 							serverId: args.serverId,
 							users: args.users,
 							actions: args.actions,
-							limit: null,
+							limit: ACTIVITY_PAGE,
 							offset: Option.getOrNull(offset),
-							order: null,
-							from: null,
-							to: null,
+							order: args.order,
+							from: args.from,
+							to: args.to,
 						}),
 					),
 				).pipe(Effect.mapError(lost)),

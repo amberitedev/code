@@ -296,7 +296,7 @@ export const IconEditorModal = Html.component({
 				open,
 				header: formatMessage(messages.title),
 				width: '928px',
-				maxWidth: 'calc(100vw - 2rem)',
+				maxWidth: '928px',
 				noPadding: true,
 				actionsDivider: true,
 				hasActions: true,
@@ -304,7 +304,7 @@ export const IconEditorModal = Html.component({
 			},
 			onEmit: { Hide: () => Message.Hid(), AfterHide: () => Message.AfterHid() },
 			slots: {
-				body: h.div.class('flex h-[552px] max-h-[calc(100vh-168px)] min-h-0').children(
+				body: h.div.class('flex h-[552px] max-h-[calc(100dvh-17rem)] min-h-0').children(
 					h.aside
 						.class(
 							'flex w-[244px] shrink-0 flex-col gap-4 overflow-y-auto border-0 border-r border-solid border-surface-5 p-6',

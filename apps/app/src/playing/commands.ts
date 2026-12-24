@@ -1,6 +1,7 @@
 import { Cores } from '@amberite/client-runtime/core'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
+import { Where } from '@amberite/client-runtime/instances'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
@@ -16,13 +17,18 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
+import { engines, onEngine } from '../content/engineCall.ts'
 import { joinAddress } from '../servers/servers.ts'
 import { GroupMembership } from './library.ts'
 
 /** Why an action on an instance did not happen, as the user reads it. */
 export class ActionFailed extends Schema.TaggedError<ActionFailed>()('ActionFailed', {
 	reason: Schema.String,
-}) {}
+}) {
+	override get message(): string {
+		return this.reason
+	}
+}
 
 const failed = (error: { readonly message: string }) => new ActionFailed({ reason: error.message })
 
@@ -125,9 +131,7 @@ export class JoinHostedServer extends Command.Service<JoinHostedServer>()(
 					Effect.orElseSucceed(Option.none),
 				)
 			return Effect.fn('JoinHostedServer')(function* ({ serverId }) {
-				const account = yield* desktop
-					.WatchAccount()
-					.pipe(Stream.runHead, Effect.mapError(failed))
+				const account = yield* desktop.WatchAccount().pipe(Stream.runHead, Effect.mapError(failed))
 				const listed = Option.match(account, {
 					onNone: () => [],
 					onSome: (state) => (state._tag === 'Known' ? state.cores : []),
@@ -173,11 +177,15 @@ export class StopInstance extends Command.Service<StopInstance>()('playing/StopI
 	)
 }
 
-/** Opens the instance's folder in the system's file manager, or copies its path. */
+/** Opens the instance's folder, or one of its worlds', in the system's file manager, or copies its path. */
 export class UseInstanceFolder extends Command.Service<UseInstanceFolder>()(
 	'playing/UseInstanceFolder',
 	{
-		args: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
+		args: {
+			instanceId: Schema.String,
+			use: Schema.Literals(['open', 'copy']),
+			world: Schema.optional(Schema.String),
+		},
 		error: ActionFailed,
 	},
 ) {
@@ -185,8 +193,9 @@ export class UseInstanceFolder extends Command.Service<UseInstanceFolder>()(
 		Effect.gen(function* () {
 			const desktop = yield* Desktop
 			const opener = yield* Opener.Opener
-			return ({ instanceId, use }) =>
+			return ({ instanceId, use, world }) =>
 				desktop.GetInstancePath({ instanceId }).pipe(
+					Effect.map((path) => (world === undefined ? path : `${path}/saves/${world}`)),
 					Effect.flatMap((path) =>
 						use === 'open'
 							? opener.openPath(path)
@@ -426,34 +435,37 @@ export class CreateShortcut extends Command.Service<CreateShortcut>()('playing/C
 export class ChangeInstanceIcon extends Command.Service<ChangeInstanceIcon>()(
 	'playing/ChangeInstanceIcon',
 	{
-		args: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
+		args: {
+			where: Schema.optional(Where),
+			instanceId: Schema.String,
+			change: Schema.Literals(['pick', 'remove']),
+		},
 		success: Schema.Boolean,
 		error: ActionFailed,
 	},
 ) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
-			const engine = yield* Engine
+			const context = yield* engines
 			const dialog = yield* Dialog.Dialog
 			const fs = yield* FileSystem.FileSystem
-			return ({ instanceId, change }) =>
+			return ({ where = Where.cases.Local.make({}), instanceId, change }) =>
 				change === 'remove'
-					? engine
-							.RemoveInstanceIcon({ instanceId })
-							.pipe(
-								Effect.as(true),
-								Effect.catchTags({ NoIcon: () => Effect.succeed(true) }),
-								Effect.mapError(failed),
-							)
+					? onEngine(where, (engine) => engine.RemoveInstanceIcon({ instanceId })).pipe(
+							Effect.as(true),
+							Effect.catchTags({ NoIcon: () => Effect.succeed(true) }),
+							Effect.mapError(failed),
+							Effect.provide(context),
+						)
 					: Effect.gen(function* () {
 							const path = yield* dialog.openFile({
 								filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
 							})
 							if (path === undefined) return false
 							const image = yield* fs.readFile(path)
-							yield* engine.SetInstanceIcon({ instanceId, image })
+							yield* onEngine(where, (engine) => engine.SetInstanceIcon({ instanceId, image }))
 							return true
-						}).pipe(Effect.mapError(failed))
+						}).pipe(Effect.mapError(failed), Effect.provide(context))
 		}),
 	)
 }

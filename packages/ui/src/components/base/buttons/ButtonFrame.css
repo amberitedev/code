@@ -5,10 +5,17 @@
 	box-shadow: var(--shadow-key);
 }
 
+/* In light mode a filled button stands out from the page by a solid, darker outline. */
 .button-frame--colored {
+	--button-outline: 0 0 transparent;
 	box-shadow:
+		var(--button-outline),
 		0 2px 0 color-mix(in srgb, var(--button-color) 60%, #000),
 		0 2px 6px rgba(0, 0, 0, 0.14);
+}
+
+html.light-mode .button-frame--colored {
+	--button-outline: 0 0 0 1px color-mix(in srgb, var(--button-color) 78%, #000);
 }
 
 :is(
@@ -17,7 +24,7 @@
 		.button-frame--colored,
 		.button-frame--outlined
 	):not(:disabled):not([aria-disabled='true']):active {
-	box-shadow: var(--shadow-key-pressed);
+	box-shadow: var(--button-outline, 0 0 transparent), var(--shadow-key-pressed);
 }
 
 /* A faded accent reads as broken, so a disabled filled button turns into a flat grey one. */

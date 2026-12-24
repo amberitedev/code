@@ -32,7 +32,7 @@ const typeClasses: Record<AdmonitionType, string> = {
 	critical: 'border-[color-mix(in_srgb,var(--color-red)_40%,transparent)] bg-bg-red',
 	success: 'border-[color-mix(in_srgb,var(--color-green)_40%,transparent)] bg-bg-green',
 	moderation: 'border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-bg-orange',
-	neutral: 'border-surface-4 bg-surface-3',
+	neutral: '',
 }
 
 const iconClasses: Record<AdmonitionType, string> = {
@@ -120,6 +120,8 @@ const AdmonitionTimestamp = Html.component({
 })
 
 export interface AdmonitionOptions<M, R> {
+	/** Needed when one component draws several admonitions with a timestamp. */
+	readonly key?: string | undefined
 	readonly type?: AdmonitionType
 	readonly header?: string
 	readonly body?: string
@@ -151,6 +153,7 @@ export interface AdmonitionOptions<M, R> {
 export const Admonition = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		type = 'info',
 		header = '',
 		body = '',
@@ -195,7 +198,7 @@ export const Admonition = <M, R = never>(
 
 	return h.div
 		.class(
-			'relative grid grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-x-2 rounded-2xl border border-solid p-4 text-contrast',
+			'card-surface relative grid grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-x-2 p-4 text-contrast',
 			centerContent ? 'items-center' : 'items-start',
 			progress != null && 'overflow-hidden pb-5',
 			typeClasses[type],
@@ -219,7 +222,10 @@ export const Admonition = <M, R = never>(
 									.children(
 										headerContent ?? header,
 										normalizedTimestamp &&
-											AdmonitionTimestamp(h, { props: { timestamp: normalizedTimestamp } }),
+											AdmonitionTimestamp(h, {
+												...(key === undefined ? {} : { key: `timestamp-${key}` }),
+												props: { timestamp: normalizedTimestamp },
+											}),
 									),
 							(children !== undefined || body) &&
 								h.div

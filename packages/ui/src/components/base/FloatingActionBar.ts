@@ -1,7 +1,8 @@
 import './FloatingActionBar.css'
 
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import type { View } from 'effect/ui'
+import * as Effect from 'effect/Effect'
+import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { defineMessages, type VIntlFormatters } from '../../composables/i18n.ts'
@@ -16,6 +17,46 @@ const messages = defineMessages({
 		defaultMessage: '{count, number} selected',
 	},
 })
+
+/** The width the bar has room for, from its `max-width` and what its parent leaves. */
+const roomFor = (bar: HTMLElement, parent: HTMLElement) => {
+	const { paddingLeft, paddingRight } = getComputedStyle(parent)
+	const room = parent.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight)
+	const { maxWidth } = getComputedStyle(bar)
+	return maxWidth.endsWith('%') ? (room * Number.parseFloat(maxWidth)) / 100 : room
+}
+
+/** Marks the bar `data-compact` while its buttons don't fit with their labels. */
+export const FitActionBar = Mount.make('FitActionBar', {}, (bar: HTMLElement) =>
+	Effect.acquireUseRelease(
+		Effect.sync(() => {
+			const parent = bar.parentElement ?? bar
+			const fit = () => {
+				const labelled = bar.cloneNode(true) as HTMLElement
+				labelled.removeAttribute('data-compact')
+				Object.assign(labelled.style, {
+					position: 'absolute',
+					visibility: 'hidden',
+					width: 'max-content',
+					minWidth: '0',
+					maxWidth: 'none',
+				})
+				parent.append(labelled)
+				// Unlike its rectangle, this leaves out how far the bar has scaled in.
+				const width = labelled.offsetWidth
+				labelled.remove()
+				bar.toggleAttribute('data-compact', width > roomFor(bar, parent))
+			}
+			const resizes = new ResizeObserver(fit)
+			resizes.observe(parent)
+			resizes.observe(bar)
+			fit()
+			return resizes
+		}),
+		() => Effect.never,
+		(resizes) => Effect.sync(() => resizes.disconnect()),
+	),
+)
 
 export const FloatingActionBarDivider = <M>(h: Html.H<M>) =>
 	h.div.class('mx-1 h-6 w-px shrink-0 bg-surface-5').attr('aria-hidden', 'true')
@@ -46,26 +87,26 @@ export const FloatingActionBar = <M, R = never>(
 		intl,
 		label,
 		count,
+		countLabel = intl.formatMessage(messages.selectedCount, { count }),
 		onClear,
 		clearDisabled = false,
-		long = false,
 		actions,
 	}: {
 		readonly intl: VIntlFormatters
 		/** Names the bar for a screen reader. */
 		readonly label: string
 		readonly count: number
+		/** In place of "3 selected", such as while a change runs on them. */
+		readonly countLabel?: string | undefined
 		readonly onClear: M
 		readonly clearDisabled?: boolean
-		/** Has so many actions that only a wide page has room for their labels. */
-		readonly long?: boolean
 		readonly actions: View.Children<M, R>
 	},
 ) =>
 	h.div
-		.attrs({ 'aria-live': 'polite', 'data-long': long ? '' : undefined })
+		.attr('aria-live', 'polite')
 		.class(
-			'floating-action-bar pointer-events-none fixed bottom-0 left-[var(--left-bar-width,0px)] right-[var(--right-bar-width,0px)] z-20 p-4 drop-shadow-2xl @container',
+			'floating-action-bar pointer-events-none fixed bottom-0 left-[var(--left-bar-width,0px)] right-[var(--right-bar-width,0px)] z-20 p-4 drop-shadow-2xl',
 		)
 		.children(
 			h.div
@@ -73,11 +114,12 @@ export const FloatingActionBar = <M, R = never>(
 				.class(
 					'pointer-events-auto relative mx-auto flex w-fit min-w-[min(560px,100%)] max-w-full items-center gap-1.5 overflow-clip rounded-[20px] border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)] md:max-w-[75%]',
 				)
+				.onMount(FitActionBar({}))
 				.children(
 					h.div.class('flex min-w-0 items-center gap-0.5').children(
 						h.span
 							.class('px-4 py-2.5 text-base font-semibold tabular-nums text-contrast')
-							.children(intl.formatMessage(messages.selectedCount, { count })),
+							.children(countLabel),
 						FloatingActionBarDivider(h),
 						Button(h, { type: 'quiet', disabled: clearDisabled })
 							.attr('aria-label', intl.formatMessage(commonMessages.clearButton))

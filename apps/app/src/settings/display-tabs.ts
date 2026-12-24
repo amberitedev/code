@@ -209,7 +209,7 @@ export const AppearanceTab = (h: Html.H<SettingsMessage>, context: DisplayContex
 			}).class('mt-6'),
 		),
 		h.div
-			.class('mt-8 border-0 border-t border-solid border-divider pt-6')
+			.class('mt-8 border-0 border-t border-solid border-surface-5 pt-6')
 			.children(
 				h.div
 					.class('flex flex-col gap-6')
@@ -443,7 +443,7 @@ const behaviorMessages = defineMessages({
 	skipWarningsDescription: {
 		id: 'app.appearance-settings.skip-non-essential-warnings.description',
 		defaultMessage:
-			'Skip confirmations for low-risk actions such as duplicate installs, normal content deletion, bulk updates, unlinking, and repairs. Warnings for dangerous actions will still appear.',
+			'Skip confirmations for low-risk actions such as duplicate installs, normal content deletion, bulk updates, unlinking, and repairs. Warnings for dangerous actions are always shown.',
 	},
 })
 

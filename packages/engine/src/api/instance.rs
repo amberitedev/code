@@ -2,6 +2,7 @@
 
 mod content;
 mod content_groups;
+mod content_list;
 mod export_mrpack;
 mod files;
 pub(crate) use files::{InstanceFileWriter, ManagedPaths};
@@ -32,6 +33,8 @@ pub use self::content_groups::{
     set_content_group_memberships, set_content_group_order,
     watch_content_groups,
 };
+pub(crate) use self::content_list::InstanceContentSnapshot;
+pub use self::content_list::get_content_list;
 pub(crate) use self::export_mrpack::get_mrpack_environment;
 pub use self::export_mrpack::{
     DEFAULT_SELECTED_EXPORT_PATH_PREFIXES, PackExportCandidate,

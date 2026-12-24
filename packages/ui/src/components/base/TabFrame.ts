@@ -18,6 +18,7 @@ export interface TabFrameTab<V extends string = string> {
 }
 
 export interface TabFrameOptions<M, V extends string> {
+	/** The label unless set. Rows in the same component must differ. */
 	readonly key?: string | undefined
 	readonly tabs: ReadonlyArray<TabFrameTab<V>>
 	/** The active tab. One that isn't in `tabs`, or null, shows no highlight. */
@@ -80,10 +81,10 @@ export const tabFrameSliderClass = (size: TabFrameSize) =>
 export const TabFrame = <M, V extends string>(
 	h: Html.H<M>,
 	{
-		key,
 		tabs,
 		value,
 		label,
+		key = label,
 		size = 'md',
 		color = 'brand',
 		layout = 'fit',
@@ -95,7 +96,7 @@ export const TabFrame = <M, V extends string>(
 ) => {
 	const active = tabs.some((tab) => tab.value === value) ? value : null
 	return Tabs(h, {
-		...(key === undefined ? {} : { key }),
+		key,
 		props: {
 			value: active,
 			tabs: tabs.map((tab) => ({ value: tab.value, disabled: disabled || tab.disabled === true })),
