@@ -25,10 +25,6 @@ const bob = {
 	bio: null,
 	created: '2026-01-01T00:00:00Z',
 	role: 'developer',
-	email: null,
-	emailVerified: null,
-	hasPassword: null,
-	hasTotp: null,
 	allowFriendRequests: null,
 } as const
 

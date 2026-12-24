@@ -694,10 +694,10 @@ impl Credentials {
         Ok(Some(credentials))
     }
 
-    /// Records the name the Amberite backend now knows the account by.
+    /// Records the name the Amberite backend now knows the account by. None once it is not linked.
     pub async fn set_proven_name(
         id: Uuid,
-        name: &str,
+        name: Option<&str>,
         db: &SqliteClient,
     ) -> engine::Result<()> {
         let id = id.as_hyphenated().to_string();

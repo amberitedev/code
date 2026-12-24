@@ -55,7 +55,8 @@ pub async fn sign_in(
         .await?;
     mr_auth::save_session(desktop, presence, signed_in.session).await?;
     let id = account.offline_profile.id;
-    Credentials::set_proven_name(id, &proven.name, desktop.pool()).await?;
+    Credentials::set_proven_name(id, Some(&proven.name), desktop.pool())
+        .await?;
     Ok(signed_in.created)
 }
 
@@ -104,8 +105,12 @@ pub async fn link(
                     error: None,
                 });
             } else {
-                Credentials::set_proven_name(*id, &one.name, desktop.pool())
-                    .await?;
+                Credentials::set_proven_name(
+                    *id,
+                    Some(&one.name),
+                    desktop.pool(),
+                )
+                .await?;
             }
         }
     }
@@ -118,7 +123,7 @@ pub async fn update_names(desktop: &Desktop) -> Result<(), LinkError> {
     let Ok(session) = session(desktop) else {
         return Ok(());
     };
-    let mut renamed = Credentials::renamed(desktop.pool()).await?;
+    let renamed = Credentials::renamed(desktop.pool()).await?;
     if renamed.is_empty() {
         return Ok(());
     }
@@ -127,10 +132,14 @@ pub async fn update_names(desktop: &Desktop) -> Result<(), LinkError> {
         .call(backend_rpcs::GetAccount)
         .await?
         .minecraft_accounts;
-    renamed.retain(|id| {
-        let id = id.to_string();
-        linked.iter().any(|account| account.id == id)
-    });
+    let (renamed, gone): (Vec<_>, Vec<_>) =
+        renamed.into_iter().partition(|id| {
+            let id = id.to_string();
+            linked.iter().any(|account| account.id == id)
+        });
+    for id in gone {
+        Credentials::set_proven_name(id, None, desktop.pool()).await?;
+    }
     for unlinked in link(desktop, renamed).await? {
         tracing::warn!(
             "Could not update the name of Minecraft account {}: {:?}",
