@@ -57,7 +57,7 @@ export const linkFailedNotification = (
 			failure._tag === 'TooManyMinecraftAccounts'
 				? intl.formatMessage(messages.tooMany, { limit: failure.limit })
 				: failure._tag === 'MinecraftAccountTaken'
-					? intl.formatMessage(messages.taken, { name: failure.name })
+					? intl.formatMessage(messages.taken, { name: failure.username })
 					: intl.formatMessage(messages[failure.reason]),
 		type: 'error',
 	}) as const

@@ -44,7 +44,7 @@ it.effect('makes another account the main one', () =>
 	),
 )
 
-const taken = new MinecraftAccountTaken({ name: 'Notch' })
+const taken = new MinecraftAccountTaken({ username: 'Notch' })
 
 it.effect("links with Microsoft's window, and says when the account is someone else's", () =>
 	Effect.map(tab, (scene) =>

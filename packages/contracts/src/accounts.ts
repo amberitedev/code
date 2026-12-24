@@ -83,7 +83,7 @@ export type MinecraftAccount = typeof MinecraftAccount.Type
 /** The Minecraft account is linked to someone else's Amberite account. */
 export class MinecraftAccountTaken extends Schema.TaggedError<MinecraftAccountTaken>()(
 	'MinecraftAccountTaken',
-	{ name: Schema.String },
+	{ username: Schema.String },
 ) {}
 
 /** The Amberite account has no room for another. */

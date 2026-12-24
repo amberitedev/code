@@ -168,9 +168,9 @@ pub fn handlers(
                         })?;
                     focus_main_window(&host.app).await;
                     if !linked {
-                        let name = account.offline_profile.name;
+                        let username = account.offline_profile.name;
                         return Err(Failure::Fail(
-                            MinecraftAccountTaken { name }.into(),
+                            MinecraftAccountTaken { username }.into(),
                         ));
                     }
                     Ok(())
