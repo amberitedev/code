@@ -43,7 +43,7 @@ pub(crate) use self::refresh_instances::*;
 
 mod sync_content_files;
 pub(crate) use self::sync_content_files::{
-    reconcile_instance_renames, sync_content_files,
+    project_type_for_file, reconcile_instance_renames, sync_content_files,
 };
 
 mod launch_context;

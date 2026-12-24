@@ -18,8 +18,10 @@ use crate::sharing::install::{
 };
 use crate::sharing::versions::RemovedFileRules;
 use crate::state::instances::adapters::sqlite::content_rows;
+use crate::state::instances::commands::project_type_for_file;
 use crate::state::{
-    ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink, ProjectType,
+    CachedEntry, ContentEntry, ContentRequirement, ContentSetSyncStatus,
+    ContentSourceKind, Engine, InstanceFile, InstanceLink, ProjectType,
     SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
@@ -526,17 +528,8 @@ async fn current_shared_instance_content(
     owner: Option<&OwnerSharedContent>,
     state: &Engine,
 ) -> crate::Result<CurrentSharedInstanceContent> {
-    let entries = content_rows::get_content_entries(
-        &metadata.applied_content_set.id,
-        &state.pool,
-    )
-    .await?;
-    let files =
-        content_rows::get_instance_files(&metadata.instance.id, &state.pool)
-            .await?
-            .into_iter()
-            .map(|file| (file.id.clone(), file))
-            .collect::<HashMap<_, _>>();
+    let (entries, files) =
+        content_for_update(metadata, owner.is_some(), state).await?;
     let version_ids_without_project = entries
         .iter()
         .filter(|entry| entry.source_kind == ContentSourceKind::SharedInstance)
@@ -764,11 +757,83 @@ pub(crate) async fn with_projects(
     Ok(content)
 }
 
+/// The instance's content entries, and its files by id. A file its owner put in a folder by hand
+/// has no entry, but a push shares it, so with `owned` it gets one here as their own.
+pub(crate) async fn content_for_update(
+    metadata: &crate::state::InstanceMetadata,
+    owned: bool,
+    state: &Engine,
+) -> crate::Result<(Vec<ContentEntry>, HashMap<String, InstanceFile>)> {
+    let mut entries = content_rows::get_content_entries(
+        &metadata.applied_content_set.id,
+        &state.pool,
+    )
+    .await?;
+    let files =
+        content_rows::get_instance_files(&metadata.instance.id, &state.pool)
+            .await?
+            .into_iter()
+            .map(|file| (file.id.clone(), file))
+            .collect::<HashMap<_, _>>();
+    if !owned {
+        return Ok((entries, files));
+    }
+    let tracked = entries
+        .iter()
+        .filter_map(|entry| entry.file_id.as_deref())
+        .collect::<HashSet<_>>();
+    let untracked = files
+        .values()
+        .filter(|file| !file.missing && !tracked.contains(file.id.as_str()))
+        .filter_map(|file| Some((file, project_type_for_file(file)?)))
+        .collect::<Vec<_>>();
+    let hashes = untracked
+        .iter()
+        .map(|(file, _)| file.sha1.as_str())
+        .collect::<Vec<_>>();
+    let known = CachedEntry::get_file_many(
+        &hashes,
+        None,
+        &state.pool,
+        &state.api_semaphore,
+        &state.sessions,
+    )
+    .await?
+    .into_iter()
+    .map(|known| (known.hash.clone(), known))
+    .collect::<HashMap<_, _>>();
+    let untracked = untracked
+        .into_iter()
+        .map(|(file, project_type)| {
+            let known = known.get(&file.sha1);
+            ContentEntry {
+                id: file.id.clone(),
+                instance_id: file.instance_id.clone(),
+                content_set_id: metadata.applied_content_set.id.clone(),
+                file_id: Some(file.id.clone()),
+                project_type,
+                project_id: known.map(|known| known.project_id.clone()),
+                version_id: known.map(|known| known.version_id.clone()),
+                source_kind: ContentSourceKind::Local,
+                server_requirement: ContentRequirement::Required,
+                client_requirement: ContentRequirement::Required,
+                enabled: file.enabled,
+                sides_unlocked: false,
+                server_override: false,
+                added_at: file.added_at,
+                modified_at: file.modified_at,
+            }
+        })
+        .collect::<Vec<_>>();
+    entries.extend(untracked);
+    Ok((entries, files))
+}
+
 /// Whether a shared update replaces `entry`, whose file is `file_name`, by the rule in
 /// `crate::sharing::history::restore`: a member keeps what they added themselves, and an owner
 /// keeps what they added since their last push (`owner`).
 pub(crate) fn replaced_by_shared_update(
-    entry: &crate::state::ContentEntry,
+    entry: &ContentEntry,
     file_name: &str,
     owner: Option<&OwnerSharedContent>,
 ) -> bool {
@@ -1080,17 +1145,9 @@ async fn remove_existing_shared_instance_content(
     )
     .await?
     .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let entries = content_rows::get_content_entries(
-        &metadata.applied_content_set.id,
-        &state.pool,
-    )
-    .await?;
     let owner = owner_shared_content(data, state).await?;
-    let files = content_rows::get_instance_files(instance_id, &state.pool)
-        .await?
-        .into_iter()
-        .map(|file| (file.id.clone(), file))
-        .collect::<HashMap<_, _>>();
+    let (entries, files) =
+        content_for_update(&metadata, owner.is_some(), state).await?;
     let managed_ids = entries
         .iter()
         .filter(|entry| {

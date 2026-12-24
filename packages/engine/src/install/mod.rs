@@ -30,6 +30,6 @@ pub use model::{
     SharedInstanceRemovedConfig,
 };
 pub(crate) use shared_instance::{
-    OwnerSharedContent, instance_has_shared_file, replaced_by_shared_update,
-    with_projects,
+    OwnerSharedContent, content_for_update, instance_has_shared_file,
+    replaced_by_shared_update, with_projects,
 };
