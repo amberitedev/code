@@ -13,15 +13,21 @@ const info = {
 	platform: 'windows',
 	osVersion: '11',
 	dev: false,
-	updatesEnabled: false,
+	updatesEnabled: true,
 } as const
 
-it.effect('an update found downloads from the pill, then restarts to install', () =>
+const found = (metered: boolean) =>
 	Effect.map(HtmlScene.make(UpdateButtonNoDeps, {}), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('info', info)
-			.loaded('update', { _tag: 'Available', version: '1.1.0', size: null })
+			.loaded('update', { _tag: 'Available', version: '1.1.0', size: 1024 })
+			.subscription('update-checks', { _tag: 'FoundNetwork', metered }),
+	)
+
+it.effect('on a metered network an update downloads from the pill, then restarts to install', () =>
+	Effect.map(found(true), (scene) =>
+		scene
 			.expectMount(HtmlLocator.role('button', { name: 'Update' }), AnimateWidth({}))
 			.click(HtmlLocator.role('button', { name: 'Update' }))
 			.expectExact(DownloadUpdate)
@@ -33,5 +39,18 @@ it.effect('an update found downloads from the pill, then restarts to install', (
 			.click(HtmlLocator.role('button', { name: 'Reload to update' }))
 			.expectExact(RestartApp)
 			.resolve(RestartApp, Component.noop),
+	),
+)
+
+it.effect('an update that downloads by itself shows once it is ready', () =>
+	Effect.map(found(false), (scene) =>
+		scene
+			.loaded('update', { _tag: 'Downloading', version: '1.1.0', progress: 0.42 })
+			.expect(HtmlLocator.role('button'))
+			.toBeAbsent()
+			.loaded('update', { _tag: 'Downloaded', version: '1.1.0' })
+			.expectMount(AnimateWidth({}))
+			.expect(HtmlLocator.role('button', { name: 'Reload to update' }))
+			.toExist(),
 	),
 )

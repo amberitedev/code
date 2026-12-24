@@ -20,7 +20,7 @@ import { ActionFailed } from '../playing/commands.ts'
 /** How many people one server can invite, as the backend's shares allow. */
 const MAX_PLAYERS = 50
 const LINK_USES = 10
-export const LINK_SECONDS = 7 * 24 * 60 * 60
+const LINK_SECONDS = 7 * 24 * 60 * 60
 
 export const playersLeft = (players: number) => Math.max(0, MAX_PLAYERS - players)
 

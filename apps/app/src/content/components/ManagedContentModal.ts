@@ -1,7 +1,9 @@
 import { Where } from '@amberite/client-runtime/instances'
-import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
-import { ShareContent } from '@amberite/client-runtime/queries/sharing'
-import type { ContentItem } from '@amberite/contracts/engine'
+import {
+	LinkedModpackContent,
+	type ManagedContentItem,
+} from '@amberite/client-runtime/queries/content/InstanceContent'
+import { JoinPreview, NotInstalledContent } from '@amberite/client-runtime/queries/sharing'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
@@ -55,27 +57,15 @@ const ManagedContentModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 const COLUMNS = 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 px-6'
 
-/** Whose content it lists: an instance's modpack, or a share or modpack that is not installed. */
 const Source = Schema.TaggedUnion({
+	/** The modpack this instance follows. */
 	Modpack: { where: Where, instanceId: Schema.String },
+	/** A share or modpack that is not installed here. */
 	NotInstalled: {
-		versionIds: Schema.Array(Schema.String),
-		externalFiles: Schema.Array(
-			Schema.Struct({ fileName: Schema.String, fileType: Schema.String }),
-		),
+		versionIds: JoinPreview.fields.contentVersionIds,
+		externalFiles: JoinPreview.fields.externalFiles,
 	},
 })
-
-interface ListedContent {
-	readonly id: string
-	readonly content: SummarizedContent
-}
-
-const isContentType = Schema.is(ContentType)
-
-/** A mod when it is a type this doesn't list. */
-const contentTypeOf = (projectType: string): ContentType =>
-	isContentType(projectType) ? projectType : 'mod'
 
 /** The files a modpack or a share brings, by type. The parent sets `open` false on `Closed`. */
 export const ManagedContentModal = Html.component({
@@ -92,17 +82,19 @@ export const ManagedContentModal = Html.component({
 	events: ManagedContentModalEvents,
 	reads: { intl: I18n },
 	queries: {
-		content: {
+		modpack: {
 			query: LinkedModpackContent,
 			args: ({ props: { open, source } }) =>
 				open && source._tag === 'Modpack'
 					? { where: source.where, instanceId: source.instanceId }
 					: undefined,
 		},
-		share: {
-			query: ShareContent,
+		notInstalled: {
+			query: NotInstalledContent,
 			args: ({ props: { open, source } }) =>
-				open && source._tag === 'NotInstalled' ? { versionIds: source.versionIds } : undefined,
+				open && source._tag === 'NotInstalled'
+					? { versionIds: source.versionIds, externalFiles: source.externalFiles }
+					: undefined,
 		},
 	},
 })
@@ -118,6 +110,10 @@ export const ManagedContentModal = Html.component({
 			const t = intl.formatMessage
 			const { props, queries } = h
 			const { source } = props
+			const content: AsyncResult.AsyncResult<
+				ReadonlyArray<ManagedContentItem>,
+				unknown
+			> = source._tag === 'Modpack' ? queries.modpack : queries.notInstalled
 			const search =
 				source._tag === 'NotInstalled'
 					? {}
@@ -130,7 +126,7 @@ export const ManagedContentModal = Html.component({
 				owner,
 				embedded_metadata: embedded,
 				...item
-			}: ContentItem): SummarizedContent => ({
+			}: ManagedContentItem): SummarizedContent => ({
 				type: item.project_type === 'shaderpack' ? 'shader' : item.project_type,
 				title: project?.title ?? embedded?.name ?? item.file_name,
 				iconUrl: project?.icon_url ?? null,
@@ -160,44 +156,10 @@ export const ManagedContentModal = Html.component({
 						: AppRoute.Version.href({ params: { id: project.id, version: version.id }, search }),
 				fileName: item.file_name,
 			})
-			const listed: AsyncResult.AsyncResult<ReadonlyArray<ListedContent>, unknown> = source._tag ===
-			'Modpack'
-				? AsyncResult.map(queries.content, (items) =>
-						items.map((item) => ({ id: item.id, content: summarize(item) })),
-					)
-				: AsyncResult.map(queries.share, (found) => [
-						...source.externalFiles.map(({ fileName, fileType }) => ({
-							id: `external:${fileType}:${fileName}`,
-							content: {
-								type: contentTypeOf(fileType),
-								title: fileName,
-								iconUrl: null,
-								tintBy: fileName,
-								uploaded: true,
-								enabled: true,
-								versionNumber: undefined,
-								fileName,
-							},
-						})),
-						...found.map(({ version, project }) => {
-							const fileName = version.files[0]?.filename ?? project?.title ?? version.name
-							return {
-								id: version.id,
-								content: {
-									type: contentTypeOf(project?.projectType ?? 'mod'),
-									title: project?.title ?? version.name,
-									iconUrl: project?.iconUrl ?? null,
-									tintBy: version.projectId,
-									uploaded: false,
-									enabled: true,
-									versionNumber: version.versionNumber,
-									fileName,
-								},
-							}
-						}),
-					])
-			const all = AsyncResult.isSuccess(listed)
-				? listed.value.toSorted((a, b) => a.content.title.localeCompare(b.content.title))
+			const all = AsyncResult.isSuccess(content)
+				? content.value
+						.map((item) => ({ id: item.id, content: summarize(item) }))
+						.toSorted((a, b) => a.content.title.localeCompare(b.content.title))
 				: []
 			const types = ContentType.literals.filter((type) =>
 				all.some(({ content }) => content.type === type),
@@ -255,9 +217,9 @@ export const ManagedContentModal = Html.component({
 									},
 								}),
 							),
-						AsyncResult.isFailure(listed)
-							? centered.key('failed').children(causeMessage(listed.cause))
-							: AsyncResult.isInitial(listed)
+						AsyncResult.isFailure(content)
+							? centered.key('failed').children(causeMessage(content.cause))
+							: AsyncResult.isInitial(content)
 								? centered.key('loading').children(t(messages.loading))
 								: all.length === 0
 									? centered
@@ -333,4 +295,4 @@ export const ManagedContentModal = Html.component({
 			})
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, ShareContent.layer)))
+	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, NotInstalledContent.layer)))

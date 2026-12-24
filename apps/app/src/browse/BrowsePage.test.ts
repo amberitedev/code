@@ -27,6 +27,7 @@ import { JoinServerProject } from '../playing/commands.ts'
 import { instance } from '../playing/testInstance.ts'
 import { RevealOpened } from './BrowseSidebar.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
+import { AddedPopup, Popups } from '../shell/popups.ts'
 
 const pack: SearchHit = {
 	projectId: 'pack',
@@ -121,6 +122,7 @@ it.effect('playing a modpack server no instance has asks first, then installs an
 	const smp = { ...pack, projectId: 'smp', projectTypes: ['minecraft_java_server'], title: 'SMP' }
 	const play = HtmlLocator.role('button', { name: 'Play' })
 	const modal = 'install-to-play:smp'
+	const installed = { projectId: 'smp', instanceId: 'smp-instance', name: 'SMP' }
 	return Effect.map(
 		openPage({ projectType: 'server' }, { ...smp, minecraftJavaServer: { address, content } }),
 		(scene) =>
@@ -143,9 +145,8 @@ it.effect('playing a modpack server no instance has asks first, then installs an
 						content,
 					}),
 				)
-				.resolve(InstallServerProject, { _tag: 'Installed', projectId: 'smp' })
-				.expectExact(JoinServerProject.make({ projectId: 'smp' }))
-				.resolve(JoinServerProject, 'smp-instance')
+				.resolve(InstallServerProject, { _tag: 'ServerInstalled', ...installed })
+				.sent(Popups, AddedPopup.ServerInstalled(installed))
 				.childEmit(InstallToPlayModal, modal, InstallToPlayModalEvents.Closed()),
 	)
 })

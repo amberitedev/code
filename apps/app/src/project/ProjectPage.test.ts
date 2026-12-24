@@ -3,7 +3,6 @@ import type { Project, ProjectV3, Version } from '@amberite/contracts/modrinth'
 import { TrackRows } from '@amberite/ui/components/base/page-header/metadata/index'
 import { InnerHtml } from '@amberite/ui/directives/html'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -21,6 +20,7 @@ import { englishIntl } from '../i18n.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { ProjectPage } from './ProjectPage.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
+import { AddedPopup, Popups } from '../shell/popups.ts'
 
 const published = DateTime.makeUnsafe(0)
 
@@ -171,6 +171,7 @@ it.effect('playing a modpack server no instance has asks before it installs', ()
 	scene({ id: 'aero', tab: 'description' }, (s) => {
 		const content = { kind: 'modpack' as const, projectId: 'pack', versionId: 'v1' }
 		const address = 'play.example.com'
+		const installed = { projectId: 'aero', instanceId: 'aero-instance', name: 'Aero SMP' }
 		quiet(
 			s
 				.keepPending('versions')
@@ -193,13 +194,8 @@ it.effect('playing a modpack server no instance has asks before it installs', ()
 					content,
 				}),
 			)
-			.resolve(InstallServerProject, { _tag: 'Installed', projectId: 'aero' })
-			.sent(
-				Notifications,
-				NotificationChange.Added({
-					notification: { title: 'Installed Aero SMP', type: 'success' },
-				}),
-			)
+			.resolve(InstallServerProject, { _tag: 'ServerInstalled', ...installed })
+			.sent(Popups, AddedPopup.ServerInstalled(installed))
 			.childEmit(InstallToPlayModal, 'install-to-play', InstallToPlayModalEvents.Closed())
 	}),
 )
@@ -307,9 +303,5 @@ it.effect('another version of an installed project replaces its file', () =>
 				}),
 			)
 			.resolve(SwitchVersion, { _tag: 'Switched' })
-			.sent(
-				Notifications,
-				NotificationChange.Added({ notification: { title: 'Installed Sodium', type: 'success' } }),
-			)
 	}),
 )

@@ -29,11 +29,11 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
+import { PushButton } from '../../sharing/components/PushButton.ts'
 import { CopyText } from '../../CopyText.ts'
 import { copiedAddress, copyAddressLabel } from '../copiedAddress.ts'
 import { answer, isUp, joinAddress, runs } from '../servers.ts'
 import { ServerIcon } from './ServerIcon.ts'
-import { ServerPush } from './ServerPush.ts'
 import { Uptime } from './Uptime.ts'
 
 const messages = defineMessages({
@@ -293,15 +293,14 @@ export const ServerHeader = Html.component({
 				actions: [
 					PageHeaderActions(h).children(
 						server.linkedInstance !== null &&
-							ServerPush(h, {
+							PushButton(h, {
 								key: 'push',
 								props: {
-									coreId,
-									serverId: server.serverId,
 									instanceId: server.linkedInstance.id,
 									instanceName: server.linkedInstance.name,
-									players: server.players?.length ?? 0,
+									owner: false,
 									disabled: !live,
+									size: 'xl',
 								},
 							}),
 						...powerButtons,

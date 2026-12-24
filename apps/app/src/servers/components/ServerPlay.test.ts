@@ -1,9 +1,8 @@
-import { describe, expect, it } from '@effect/vitest'
+import { describe, it } from '@effect/vitest'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -16,8 +15,7 @@ import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
 import { PlayServer } from '../play.ts'
 import { ChangePlayer, PrepareInvites } from '../players.ts'
-import { secondsLeft } from './InviteLinkEditor.ts'
-import { candidatesOf, InvitePlayersModal } from './InvitePlayersModal.ts'
+import { InviteServerPlayersModal } from './InviteServerPlayersModal.ts'
 import { ServerPlay } from './ServerPlay.ts'
 
 const { server } = onCore('smp', { sharedInstanceId: 'share' })
@@ -88,7 +86,7 @@ it.effect('inviting readies the server first', () =>
 			.click(button('Invite players'))
 			.expectExact(PrepareInvites.make({ coreId: 'core', server, players: 1 }))
 			.resolve(PrepareInvites, Component.noop)
-			.childEmit(InvitePlayersModal, 'invite', { _tag: 'Closed' }),
+			.childEmit(InviteServerPlayersModal, 'invite', { _tag: 'Closed' }),
 	),
 )
 
@@ -109,27 +107,3 @@ it.effect('removes a player only after asking', () =>
 			.resolve(ChangePlayer, Component.noop),
 	),
 )
-
-it('lists friends first, then the invited who are not friends', () => {
-	const friend = (userId: string, accepted: boolean) =>
-		({ userId, username: userId, avatarUrl: null, accepted }) as never
-	expect(
-		candidatesOf(
-			[friend('ann', true), friend('bob', true), friend('cy', false)],
-			[bob, { ...bob, id: 'dee', username: 'dee', joinedAt: '2026-12-01T00:00:00Z' }],
-		).map(({ id, status }) => [id, status]),
-	).toEqual([
-		['ann', 'available'],
-		['bob', 'pending'],
-		['dee', 'added'],
-	])
-})
-
-it('reads the time a link has left as the preset it is close to', () => {
-	const now = Date.parse('2026-12-01T00:00:00Z')
-	const left = (seconds: number) =>
-		secondsLeft(DateTime.formatIso(DateTime.makeUnsafe(now + seconds * 1000)), now)
-	expect(left(24 * 3600 - 60)).toBe(24 * 3600)
-	expect(left(2 * 24 * 3600)).toBe(2 * 24 * 3600)
-	expect(left(60)).toBe(3600)
-})

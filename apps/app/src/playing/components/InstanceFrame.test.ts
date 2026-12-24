@@ -8,7 +8,8 @@ import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { DismissCrash } from '../commands.ts'
+import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
+import { DismissCrash, PlayInstance } from '../commands.ts'
 import { instance } from '../testInstance.ts'
 import { GoHome, InstanceFrameNoDeps } from './InstanceFrame.ts'
 
@@ -77,5 +78,52 @@ it.effect('waits for a new instance to be listed, and goes home once it is delet
 				.loaded('instances', [])
 				.expectExact(GoHome)
 				.resolve(GoHome, Component.noop),
+	),
+)
+
+it.effect('a member plays an update the owner pushed once it is in, and not without it', () =>
+	Effect.map(
+		HtmlScene.make(InstanceFrameNoDeps, {
+			instanceId: 'Survival',
+			tab: 'content',
+			path: '/instance/Survival',
+		}),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('instances', [
+					instance('Survival', {
+						sharedInstance: {
+							id: 'share',
+							role: 'member',
+							managerId: 'friend',
+							serverManagerName: null,
+							serverManagerIconUrl: null,
+							linkedUserId: 'me',
+							status: 'updateAvailable',
+							appliedVersion: 1,
+							latestVersion: 2,
+							restoredFromRemote: false,
+						},
+					}),
+				])
+				.loaded('processes', [])
+				.loaded('launching', [])
+				.loaded('crashes', [])
+				.loaded('update', {
+					sharedInstanceId: 'share',
+					currentVersion: 1,
+					latestVersion: 2,
+					updateAvailable: true,
+					diffs: [],
+				})
+				.keepPending('settings')
+				.expectMount(TrackRows({}))
+				.click(HtmlLocator.role('button', { name: 'Play' }))
+				.childEmit(UpdateModal, 'update', { _tag: 'Closed', updated: false })
+				.click(HtmlLocator.role('button', { name: 'Play' }))
+				.childEmit(UpdateModal, 'update', { _tag: 'Closed', updated: true })
+				.expectExact(PlayInstance.make({ instanceId: 'Survival', quickPlay: { _tag: 'None' } }))
+				.resolve(PlayInstance, Component.noop),
 	),
 )

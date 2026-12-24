@@ -1,72 +1,40 @@
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import type { Instance, SharedInstanceRole } from '@amberite/contracts/engine'
+import type { SharedInstanceRole } from '@amberite/contracts/engine'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { englishIntl } from '../../i18n.ts'
+import { instance } from '../../playing/testInstance.ts'
+import { CreateInviteLink } from '../invite-links.ts'
+import { ShareFailed } from '../share-errors.ts'
+import { InviteFriendsModal } from './InviteFriendsModal.ts'
 import { ShareAction } from './ShareAction.ts'
 import { ShareTabNoDeps } from './ShareTab.ts'
 
-const instance = (role: SharedInstanceRole | null): Instance => ({
-	id: 'mine',
-	kind: { _tag: 'Client' },
-	path: 'mine',
-	installStage: 'installed',
-	name: 'Skyblock',
-	iconPath: null,
-	iconConfig: null,
-	gameVersion: '1.21.1',
-	protocolVersion: null,
-	loader: 'fabric',
-	loaderVersion: null,
-	link: null,
-	sharedInstance:
-		role === null
-			? null
-			: {
-					id: 'share',
-					role,
-					managerId: null,
-					serverManagerName: null,
-					serverManagerIconUrl: null,
-					linkedUserId: null,
-					status: 'upToDate',
-					appliedVersion: 1,
-					latestVersion: 1,
-					restoredFromRemote: false,
-				},
-	quarantined: false,
-	launchBlocked: false,
-	contentLocked: false,
-	updateChannel: 'release',
-	created: DateTime.makeUnsafe(0),
-	modified: DateTime.makeUnsafe(0),
-	lastPlayed: null,
-	submittedTimePlayed: 0,
-	recentTimePlayed: 0,
-	javaPath: null,
-	extraLaunchArgs: null,
-	customEnvVars: null,
-	memory: null,
-	forceFullscreen: null,
-	gameResolution: null,
-	hooks: { preLaunch: null, wrapper: null, postExit: null },
-	sandbox: {
-		mode: null,
-		allowNetwork: null,
-		allowDownloads: null,
-		allowDocuments: null,
-		extraPaths: null,
-	},
-	visibleTabs: { files: true, worlds: true, screenshots: true },
-})
+const shared = (role: SharedInstanceRole) =>
+	instance('Skyblock', {
+		sharedInstance: {
+			id: 'share',
+			role,
+			managerId: null,
+			serverManagerName: null,
+			serverManagerIconUrl: null,
+			linkedUserId: null,
+			status: 'upToDate',
+			appliedVersion: 1,
+			latestVersion: 1,
+			restoredFromRemote: false,
+		},
+	})
 
 const scene = (steps: (scene: HtmlScene.Steps<typeof ShareTabNoDeps>) => void) =>
-	Effect.map(HtmlScene.make(ShareTabNoDeps, { instanceId: 'mine' }), (scene) =>
+	Effect.map(HtmlScene.make(ShareTabNoDeps, { instanceId: 'Skyblock' }), (scene) =>
 		steps(
 			scene
 				.shared(I18n, englishIntl)
@@ -84,13 +52,60 @@ const ana = {
 }
 const bo = { ...ana, id: 'bo', username: 'bo', joinedAt: null }
 
-it.effect('offers to invite friends to an instance with no share', () =>
+const link = { inviteId: 'abc', expiresAt: DateTime.makeUnsafe(0), maxUses: 10 }
+
+it.effect('inviting makes a link first, which shares an instance that has no share', () =>
 	scene((s) =>
 		s
-			.loaded('instance', instance(null))
+			.loaded('instance', instance('Skyblock'))
 			.loaded('members', [])
-			.expect(HtmlLocator.role('button', { name: 'Invite friends' }))
-			.toExist(),
+			.click(HtmlLocator.role('button', { name: 'Invite friends' }))
+			.expectExact(
+				CreateInviteLink.make({
+					instanceId: 'Skyblock',
+					maxAgeSeconds: null,
+					maxUses: 10,
+					replaces: null,
+				}),
+			)
+			.resolve(CreateInviteLink, link)
+			.childEmit(InviteFriendsModal, 'invite', { _tag: 'Closed' }),
+	),
+)
+
+it.effect('an instance from a modpack file is unlinked before it is shared', () =>
+	scene((s) =>
+		s
+			.loaded(
+				'instance',
+				instance('Skyblock', {
+					link: {
+						_tag: 'ImportedModpack',
+						projectId: null,
+						versionId: null,
+						name: null,
+						versionNumber: null,
+						filename: 'pack.mrpack',
+					},
+				}),
+			)
+			.loaded('members', [])
+			.click(HtmlLocator.role('button', { name: 'Invite friends' }))
+			.click(HtmlLocator.role('button', { name: 'Unlink' }))
+			.expectExact(ShareAction.make({ instanceId: 'Skyblock', change: { _tag: 'UnlinkModpack' } }))
+			.resolve(ShareAction, Component.noop)
+			.expectExact(CreateInviteLink)
+			.fail(CreateInviteLink, new ShareFailed({ kind: 'network', reason: 'offline' }))
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Network error',
+						text: 'Unable to connect to shared instances API',
+						type: 'error',
+					},
+				}),
+			),
 	),
 )
 
@@ -99,25 +114,25 @@ it.effect(
 	() =>
 		scene((s) =>
 			s
-				.loaded('instance', instance('owner'))
+				.loaded('instance', shared('owner'))
 				.loaded('members', [ana, bo])
 				.expectMount(FocusInputOnClick({}))
 				.click(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
-				.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
+				.click(HtmlLocator.role('button', { name: 'Revoke access' }))
 				.expectExact(
 					ShareAction.make({
-						instanceId: 'mine',
+						instanceId: 'Skyblock',
 						change: { _tag: 'Remove', userId: 'ana', othersPending: true },
 					}),
 				)
-				.resolve(ShareAction, { _tag: 'Acted' }),
+				.resolve(ShareAction, Component.noop),
 		),
 )
 
 it.effect('a member leaves once they confirm', () =>
 	scene((s) =>
 		s
-			.loaded('instance', instance('member'))
+			.loaded('instance', shared('member'))
 			.loaded('members', [ana])
 			.expectMount(FocusInputOnClick({}))
 			.expect(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
@@ -126,10 +141,10 @@ it.effect('a member leaves once they confirm', () =>
 			.childEmit(ConfirmModal, 'leave', { _tag: 'Proceed' })
 			.expectExact(
 				ShareAction.make({
-					instanceId: 'mine',
+					instanceId: 'Skyblock',
 					change: { _tag: 'Leave', sharedInstanceId: 'share' },
 				}),
 			)
-			.resolve(ShareAction, { _tag: 'Acted' }),
+			.resolve(ShareAction, Component.noop),
 	),
 )

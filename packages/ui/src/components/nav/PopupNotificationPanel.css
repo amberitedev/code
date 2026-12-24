@@ -1,0 +1,48 @@
+.popup-notification-group {
+	position: fixed;
+	top: calc(var(--top-bar-height, 3rem) + 1.5rem);
+	right: calc(var(--right-bar-width, 300px) + 1.5rem);
+	z-index: 200;
+	width: min(440px, calc(100vw - 1.5rem));
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	transition:
+		opacity 0.2s ease-in-out,
+		transform 0.2s ease-in-out;
+}
+
+/* An open modal hides the popups until it closes. */
+:root:has(.modal-container) .popup-notification-group {
+	opacity: 0;
+	pointer-events: none;
+	transform: translateY(-0.5rem);
+}
+
+@media screen and (max-width: 500px) {
+	.popup-notification-group {
+		right: 0.75rem;
+	}
+}
+
+.popup-notification {
+	width: 100%;
+	transition: all 0.3s ease-in-out;
+
+	@starting-style {
+		opacity: 0;
+		transform: translateX(100%) scale(0.8);
+	}
+}
+
+.popup-notification-leaving {
+	pointer-events: none;
+	animation: popup-notification-leave 0.3s ease-in-out forwards;
+}
+
+@keyframes popup-notification-leave {
+	to {
+		opacity: 0;
+		transform: translateX(100%);
+	}
+}

@@ -9,15 +9,16 @@ import {
 	ModLoader,
 	NotShareOwner,
 	NotSignedIn,
+	ProjectType,
 	SessionEnded,
 	SharedInstanceHistoryEntry,
+	SharedInstanceInstallPreview,
 	SharedInstanceInvite,
 	SharedInstancePublishPreview,
 	SharedInstanceUpdatePreview,
 	SharedInstanceUnavailable,
 	SharingUnavailable,
 } from '@amberite/contracts/engine'
-import { Project, Version } from '@amberite/contracts/modrinth'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -31,7 +32,7 @@ import { Engine } from '../engine.ts'
 import { engineAt, feedKeys, Where } from '../instances.ts'
 import { Modrinth } from '../modrinth.ts'
 import { Session } from '../session.ts'
-import { Unreachable } from './modrinth.ts'
+import { ManagedContentItem } from './content/InstanceContent.ts'
 
 /** A share the account can install, and whether it owns it. */
 export const AccessibleShare = Schema.Struct({
@@ -84,7 +85,13 @@ export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
  */
 export const JoinSource = Schema.TaggedUnion({
 	Link: { inviteId: Schema.String },
-	Pending: { sharedInstanceId: Schema.String, name: Schema.String },
+	Pending: {
+		sharedInstanceId: Schema.String,
+		name: Schema.String,
+		managerId: Schema.NullOr(Schema.String),
+		icon: Schema.NullOr(Schema.String),
+		iconConfig: Schema.NullOr(IconConfig),
+	},
 	Joined: { share: AccessibleShare },
 })
 export type JoinSource = typeof JoinSource.Type
@@ -97,10 +104,9 @@ export const JoinPreview = Schema.Struct({
 	loader: ModLoader,
 	iconUrl: Schema.NullOr(Schema.String),
 	modCount: Schema.Number,
-	/** The Modrinth versions in it. */
 	contentVersionIds: Schema.Array(Schema.String),
 	/** The files Modrinth doesn't know. */
-	externalFiles: Schema.Array(Schema.Struct({ fileName: Schema.String, fileType: Schema.String })),
+	externalFiles: SharedInstanceInstallPreview.fields.externalFiles,
 	inviter: Schema.NullOr(
 		Schema.Struct({ name: Schema.String, avatar: Schema.NullOr(Schema.String) }),
 	),
@@ -125,8 +131,8 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Engine,
-			(engine) =>
+			Effect.all([Engine, Backend]),
+			([engine, backend]) =>
 				({ source }) =>
 					Effect.gen(function* () {
 						const unknown = {
@@ -148,20 +154,40 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 									instanceIconUrl: invite.instanceIconUrl,
 									instanceIconConfig: invite.instanceIconConfig,
 								})),
-							Pending: ({ sharedInstanceId, name }) =>
+							Pending: ({ sharedInstanceId, name, managerId, icon, iconConfig }) =>
 								Effect.map(
 									engine.GetSharedInstanceInstallPreview({ sharedInstanceId, name }),
-									(install) => ({ ...install, ...unknown }),
-								),
-							Joined: ({ share }) =>
-								Effect.map(
-									engine.GetSharedInstanceInstallPreview({
-										sharedInstanceId: share.id,
-										name: share.name,
-									}),
 									(install) => ({
 										...install,
 										...unknown,
+										managerId,
+										instanceIconUrl: icon,
+										instanceIconConfig: iconConfig,
+									}),
+								),
+							Joined: ({ share }) =>
+								Effect.map(
+									Effect.all(
+										[
+											engine.GetSharedInstanceInstallPreview({
+												sharedInstanceId: share.id,
+												name: share.name,
+											}),
+											share.owned
+												? Effect.succeed([])
+												: backend
+														.GetUsers({ ids: [share.ownerId] })
+														.pipe(Effect.orElseSucceed(() => [])),
+										],
+										{ concurrency: 2 },
+									),
+									([install, [owner]]) => ({
+										...install,
+										...unknown,
+										inviter:
+											owner === undefined
+												? null
+												: { name: owner.username, avatar: owner.avatarUrl ?? null },
 										// The engine installs a share with no manager as its owner's own.
 										managerId: share.owned ? null : share.ownerId,
 										instanceIconUrl: share.icon,
@@ -201,30 +227,70 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 	)
 }
 
-/** Modrinth's versions by id with their projects, without those Modrinth no longer has. */
-export class ShareContent extends Query.Service<ShareContent>()('sharing/ShareContent', {
-	args: { versionIds: Schema.Array(Schema.String) },
-	success: Schema.Array(Schema.Struct({ version: Version, project: Schema.NullOr(Project) })),
-	error: Unreachable,
-	staleTime: '5 minutes',
-}) {
+const isProjectType = Schema.is(ProjectType)
+
+/** What a share or modpack holds, named from Modrinth, for someone who has not installed it. */
+export class NotInstalledContent extends Query.Service<NotInstalledContent>()(
+	'sharing/NotInstalledContent',
+	{
+		args: {
+			versionIds: JoinPreview.fields.contentVersionIds,
+			externalFiles: JoinPreview.fields.externalFiles,
+		},
+		success: Schema.Array(ManagedContentItem),
+		error: Schema.String,
+		staleTime: '5 minutes',
+	},
+) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Modrinth,
 			(modrinth) =>
-				({ versionIds }) =>
-					Effect.forEach(
-						new Set(versionIds),
-						(id) =>
-							Effect.gen(function* () {
-								const version = yield* modrinth.getVersion(id)
-								const project = yield* modrinth
-									.getProject(version.projectId)
-									.pipe(Effect.catchTags({ ProjectNotFound: () => Effect.succeed(null) }))
-								return [{ version, project }]
-							}).pipe(Effect.catchTags({ VersionNotFound: () => Effect.succeed([]) })),
-						{ concurrency: 'unbounded' },
-					).pipe(Effect.map((found) => found.flat())),
+				({ versionIds, externalFiles }) =>
+					Effect.gen(function* () {
+						const known = yield* Effect.forEach(
+							new Set(versionIds),
+							(id) =>
+								Effect.gen(function* () {
+									const version = yield* modrinth.getVersion(id)
+									const project = yield* modrinth
+										.getProject(version.projectId)
+										.pipe(Effect.catchTags({ ProjectNotFound: () => Effect.succeed(null) }))
+									const type =
+										project?.projectType === 'shader' ? 'shaderpack' : project?.projectType
+									return [
+										{
+											id,
+											file_name: version.files[0]?.filename ?? project?.title ?? version.name,
+											project_type: isProjectType(type) ? type : ('mod' as const),
+											enabled: true,
+											project: {
+												id: version.projectId,
+												title: project?.title ?? version.name,
+												icon_url: project?.iconUrl ?? null,
+											},
+											version: { id, version_number: version.versionNumber },
+											owner: null,
+											embedded_metadata: null,
+										},
+									]
+								}).pipe(Effect.catchTags({ VersionNotFound: () => Effect.succeed([]) })),
+							{ concurrency: 'unbounded' },
+						)
+						return [
+							...externalFiles.map(({ fileName, fileType }) => ({
+								id: `external:${fileType}:${fileName}`,
+								file_name: fileName,
+								project_type: isProjectType(fileType) ? fileType : ('mod' as const),
+								enabled: true,
+								project: null,
+								version: null,
+								owner: null,
+								embedded_metadata: null,
+							})),
+							...known.flat(),
+						]
+					}).pipe(Effect.mapError((error) => error.message)),
 		),
 	)
 }

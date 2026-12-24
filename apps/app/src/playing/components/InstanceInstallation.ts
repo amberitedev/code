@@ -27,7 +27,6 @@ const messages = defineMessages({
 		id: 'instance.settings.tabs.installation.locked',
 		defaultMessage: 'Installation settings are unavailable while this instance is locked.',
 	},
-	repairing: { id: 'app.instance.settings.repairing', defaultMessage: 'Repairing {name}' },
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -140,17 +139,7 @@ export const InstanceInstallation = Html.component({
 							}),
 						),
 					),
-				Repairing: () =>
-					$.send(
-						Notifications,
-						NotificationChange.Added({
-							notification: {
-								title: $.reads.intl.formatMessage(messages.repairing, { name: instance.name }),
-								type: 'info',
-								autoCloseMs: 4000,
-							},
-						}),
-					).emit(InstanceInstallationEvents.Started()),
+				Repairing: () => $.emit(InstanceInstallationEvents.Started()),
 				ClickedReinstall: () => {
 					if (instance.link?._tag === 'ImportedModpack') return pickFile(true)
 					const location = modpack(packOf(instance)?.versionId ?? '')

@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { SettingsTab } from '../settings/message.ts'
+import { ShareFailed } from '../sharing/share-errors.ts'
 import {
 	LibraryDisplay,
 	LibraryFilter,
@@ -47,6 +48,7 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClosedDuplicate: {},
 	ClickedCreateShortcut: { instance: InstanceNamed },
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
+	FailedShortcut: { reason: Schema.String },
 	ClickedIcon: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
 	ClickedEditIcon: { instanceId: Schema.String },
 	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
@@ -96,7 +98,7 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	SkippedInstall: {},
 	ClosedInstall: {},
 	StartedInstall: { shareId: Schema.String, instanceId: Schema.String },
-	FailedInstall: { shareId: Schema.String, reason: Schema.String },
+	FailedInstall: { shareId: Schema.String, failed: ShareFailed },
 	ChangedRuns: {},
 	ChangedProcesses: {},
 	ClickedGiveUp: { shares: Schema.Array(AccessibleShare) },

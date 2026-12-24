@@ -44,7 +44,8 @@
 	grid-template-columns: 1fr var(--right-bar-width);
 }
 
-.app-contents:not(.sidebar-enabled) {
+.app-contents:not(.sidebar-enabled),
+:root:has(.app-contents:not(.sidebar-enabled)) {
 	--right-bar-width: 0px;
 }
 

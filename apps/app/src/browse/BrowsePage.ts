@@ -72,6 +72,7 @@ import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredM
 import { ServerPings } from '../playing/components/InstanceWorlds.ts'
 import { AppRoute } from '../routes.ts'
 import { PageLayout } from '../shell/page-layout.ts'
+import { AddedPopup, Popups } from '../shell/popups.ts'
 import { BrowseHeader } from './BrowseHeader.ts'
 import { BrowseSidebar } from './BrowseSidebar.ts'
 import { Choosing, ChooseVersionModal, InstallVersionAlone } from './ChooseVersionModal.ts'
@@ -313,6 +314,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ClosedPicker: {},
 	Installed: { projectId: Schema.String },
+	ServerInstalled: { projectId: Schema.String, instanceId: Schema.String, name: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
 	AlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
@@ -376,8 +378,6 @@ export const BrowsePage = Html.component({
 		addingServer: Schema.NullOr(ServerToAdd),
 		/** Servers added to an instance since the page opened. */
 		addedServers: Schema.Array(Schema.String),
-		/** Servers installed to be played, once the install finishes. */
-		playing: Schema.Record(Schema.String, Schema.Struct(ServerInstall.fields)),
 		/** A modpack server no instance has yet, while the user confirms its install. */
 		installToPlay: Schema.NullOr(ServerInstall),
 		/** The title of each project an install was asked for, to name it if the install fails. */
@@ -536,7 +536,6 @@ export const BrowsePage = Html.component({
 			installing: [],
 			justInstalled: [],
 			minecraftRequired: false,
-			playing: {},
 			installToPlay: null,
 			addingServer: null,
 			addedServers: [],
@@ -823,14 +822,13 @@ export const BrowsePage = Html.component({
 			InstallServerForPlay: ($, { server }) =>
 				server.content.kind === 'modpack'
 					? $.evolve(without(server.projectId)).evolve({ installToPlay: server })
-					: $.evolve(playingOnceInstalled(server)).run(InstallServerProject.make(server)),
+					: $.run(InstallServerProject.make(server)),
 			ConfirmedInstallToPlay: ($) => {
 				const server = $.model.installToPlay
 				if (server === null) return $.model
-				return $.evolve({
-					...playingOnceInstalled(server),
-					installing: (ids) => [...ids, server.projectId],
-				}).run(InstallServerProject.make(server))
+				return $.evolve({ installing: (ids) => [...ids, server.projectId] }).run(
+					InstallServerProject.make(server),
+				)
 			},
 			ClosedInstallToPlay: ($) => $.evolve({ installToPlay: null }),
 			Played: ($, { projectId }) => $.evolve(without(projectId)),
@@ -908,16 +906,13 @@ export const BrowsePage = Html.component({
 				)
 			},
 			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
-			Installed: ($, { projectId }) => {
-				const server = $.model.playing[projectId]
-				return server === undefined
-					? $.evolve({
-							installing: (ids) => ids.filter((id) => id !== projectId),
-							justInstalled: (ids) =>
-								$.props.instanceId === undefined ? ids : [...ids, projectId],
-						})
-					: $.run(join(server))
-			},
+			Installed: ($, { projectId }) =>
+				$.evolve({
+					installing: (ids) => ids.filter((id) => id !== projectId),
+					justInstalled: (ids) => ($.props.instanceId === undefined ? ids : [...ids, projectId]),
+				}),
+			ServerInstalled: ($, server) =>
+				$.evolve(without(server.projectId)).send(Popups, AddedPopup.ServerInstalled(server)),
 			InstallFailed: ($, { projectId, reason }) =>
 				$.evolve(without(projectId)).send(
 					Notifications,
@@ -1375,16 +1370,6 @@ type H = Html.H<typeof Message.Type>
 /** The changes that end a project's install or play: it is no longer pending. */
 const without = (projectId: string) => ({
 	installing: (ids: ReadonlyArray<string>) => ids.filter((id) => id !== projectId),
-	playing: (playing: Readonly<Record<string, ServerInstall>>) =>
-		Object.fromEntries(Object.entries(playing).filter(([id]) => id !== projectId)),
-})
-
-/** Remembers a server its install is for, so it is joined when that finishes. */
-const playingOnceInstalled = (server: ServerInstall) => ({
-	playing: (playing: Readonly<Record<string, ServerInstall>>) => ({
-		...playing,
-		[server.projectId]: server,
-	}),
 })
 
 /** Joins a server from the instance that plays it; `InstallServerForPlay` when none does. */

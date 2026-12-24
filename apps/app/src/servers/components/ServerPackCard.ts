@@ -15,7 +15,7 @@ import { ManagedContentModal } from '../../content/components/ManagedContentModa
 import { ConfirmInstallation } from '../../installation/ConfirmInstallation.ts'
 import { UnlinkModpack } from '../../installation/modpack.ts'
 import { AppRoute } from '../../routes.ts'
-import { FollowServer } from './ServerPush.ts'
+import { FollowServers, followProblemText } from '../../sharing/follow-servers.ts'
 
 const messages = defineMessages({
 	modpackContent: { id: 'content.managed-card.modpack-content', defaultMessage: 'Modpack content' },
@@ -102,20 +102,20 @@ export const ServerPackCard = Html.component({
 				const followed = server.linkedInstance
 				if (followed === null || followed.sharedInstanceId === null) return $.model
 				return $.run(
-					FollowServer.make({
-						serverId: server.serverId,
-						follow: {
-							coreId,
-							instanceId: followed.id,
-							instanceName: followed.name,
-							sharedInstanceId: followed.sharedInstanceId,
-						},
+					FollowServers.make({
+						servers: [{ coreId, serverId: server.serverId, name: server.name }],
+						instanceId: followed.id,
+						instanceName: followed.name,
+						sharedInstanceId: followed.sharedInstanceId,
 						restart: true,
 					}).pipe(
-						Command.map((outcome) =>
-							outcome._tag === 'Failed'
-								? Message.Failed({ action: 'apply', reason: outcome.message })
-								: Message.Done(),
+						Command.map(({ failed: [failed] }) =>
+							failed === undefined
+								? Message.Done()
+								: Message.Failed({
+										action: 'apply',
+										reason: followProblemText($.reads.intl, failed.problem),
+									}),
 						),
 					),
 				)
@@ -155,7 +155,7 @@ export const ServerPackCard = Html.component({
 			const t = intl.formatMessage
 			const { coreId, server, isOwner, busy } = h.props
 			const { linkedInstance: followed, uploadedModpack: uploaded } = server
-			const applying = h.isRunning(FollowServer)
+			const applying = h.isRunning(FollowServers)
 			const disabled = busy !== undefined || applying || h.isRunning(UnlinkModpack)
 			const name = followed?.name ?? uploaded?.name ?? server.name
 			const manager = {
@@ -256,6 +256,6 @@ export const ServerPackCard = Html.component({
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(LinkedModpackContent.layer, FollowServer.layer, UnlinkModpack.layer),
+			Layer.mergeAll(LinkedModpackContent.layer, FollowServers.layer, UnlinkModpack.layer),
 		),
 	)

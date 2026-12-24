@@ -32,15 +32,16 @@ import { Html } from 'effect/ui/html'
 
 import { MinecraftRequiredModal } from '../../playing/components/MinecraftRequiredModal.ts'
 import { AppRoute } from '../../routes.ts'
-import { failedShareInstall, InstallShare, JoinShare } from '../../sharing/components/JoinShare.ts'
+import { InstallShare, JoinShare } from '../../sharing/components/JoinShare.ts'
 import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import { MembersView } from '../../sharing/components/ShareTab.ts'
 import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
+import { ShareFailed, shareFailedNotification } from '../../sharing/share-errors.ts'
 import { DownloadFromCore, Transfer } from '../files.ts'
 import { PlayOutcome, PlayServer } from '../play.ts'
 import { ChangePlayer, playersLeft, PrepareInvites, ReloadPlayers } from '../players.ts'
 import { isUp, joinAddress } from '../servers.ts'
-import { InvitePlayersModal } from './InvitePlayersModal.ts'
+import { InviteServerPlayersModal } from './InviteServerPlayersModal.ts'
 
 const messages = defineMessages({
 	appTitle: { id: 'servers.play.amberite.title', defaultMessage: 'Play with Amberite' },
@@ -98,7 +99,7 @@ const Message = UiSchema.TaggedEnum({
 		sandbox: Schema.Boolean,
 	},
 	Installing: { instanceId: Schema.String },
-	FailedInstall: { reason: Schema.String },
+	FailedInstall: { failed: ShareFailed },
 	ClosedInstall: {},
 	ClosedUpdate: { updated: Schema.Boolean },
 	ClickedDownload: {},
@@ -214,14 +215,14 @@ export const ServerPlay = Html.component({
 					InstallShare.make({ source: { _tag: 'Joined', share }, preview, sandbox }).pipe(
 						Command.match({
 							onSuccess: (instanceId) => Message.Installing({ instanceId }),
-							onFailure: ({ reason }) => Message.FailedInstall({ reason }),
+							onFailure: (failed) => Message.FailedInstall({ failed }),
 						}),
 					),
 				),
 			Installing: ($, { instanceId }) =>
 				$.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)),
-			FailedInstall: ($, { reason }) =>
-				$.send(Notifications, failedShareInstall($.reads.intl, reason)),
+			FailedInstall: ($, { failed }) =>
+				$.send(Notifications, shareFailedNotification($.reads.intl, failed)),
 			ClosedInstall: ($) => $.evolve({ installing: null }),
 			ClosedUpdate: ($, { updated }) => {
 				const next = $.evolve({ updating: null })
@@ -413,7 +414,7 @@ export const ServerPlay = Html.component({
 								: table,
 					),
 				model.dialog === 'invite' &&
-					InvitePlayersModal(h, {
+					InviteServerPlayersModal(h, {
 						key: 'invite',
 						props: { coreId, server },
 						onEmit: { Closed: () => Message.ClosedDialog() },

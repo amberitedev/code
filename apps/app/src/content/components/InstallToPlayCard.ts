@@ -53,7 +53,7 @@ export const InstallToPlayCard = <M, R = never>(
 							),
 					),
 			h.div
-				.class('flex items-center gap-3 rounded-2xl bg-surface-2 p-3')
+				.class('card-surface flex items-center gap-3 border-0 bg-surface-2 p-3 shadow-none')
 				.children(
 					icon,
 					h.div

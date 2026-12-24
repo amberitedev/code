@@ -91,6 +91,26 @@ export class LinkedModpack extends Query.StreamService<LinkedModpack>()('content
 	)
 }
 
+/** A file someone else's list names, such as a modpack's or a share's. */
+export const ManagedContentItem = Schema.Struct({
+	id: ContentItem.fields.id,
+	file_name: ContentItem.fields.file_name,
+	project_type: ContentItem.fields.project_type,
+	enabled: ContentItem.fields.enabled,
+	/** Null for a file Modrinth does not know. */
+	project: Schema.NullOr(
+		Schema.Struct({
+			id: Schema.String,
+			title: Schema.String,
+			icon_url: Schema.NullOr(Schema.String),
+		}),
+	),
+	version: Schema.NullOr(Schema.Struct({ id: Schema.String, version_number: Schema.String })),
+	owner: ContentItem.fields.owner,
+	embedded_metadata: ContentItem.fields.embedded_metadata,
+})
+export type ManagedContentItem = typeof ManagedContentItem.Type
+
 /** The files the linked modpack provides. */
 export class LinkedModpackContent extends Query.Service<LinkedModpackContent>()(
 	'content/LinkedModpackContent',

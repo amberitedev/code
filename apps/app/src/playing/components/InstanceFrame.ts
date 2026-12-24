@@ -5,6 +5,7 @@ import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
+import { ShareUpdatePreview } from '@amberite/client-runtime/queries/sharing'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
@@ -44,7 +45,6 @@ import { FileUrls } from '@rsfx/platform-tauri'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, Head, Router, UiSchema } from 'effect/ui'
@@ -70,6 +70,9 @@ import { messages as libraryMessages } from '../libraryText.ts'
 import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { ExportModpackModal } from './ExportModpackModal.ts'
 import { SettingsTab } from '../../settings/message.ts'
+import { InstanceBanners } from '../../sharing/components/InstanceBanners.ts'
+import { coresOf } from '../../sharing/linked-servers.ts'
+import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
 import { instanceBadge, loaderItem, playedItems } from './instanceHeader.ts'
 import { folderOption, iconOptions } from './instanceMenu.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
@@ -153,12 +156,15 @@ const Message = UiSchema.TaggedEnum({
 	ClosedExport: {},
 	ClickedCreateShortcut: {},
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
+	FailedShortcut: { reason: Schema.String },
 	ClickedDelete: {},
 	DeletedFromSettings: {},
 	OpenedAppSettings: { tab: SettingsTab },
 	DismissedCrash: {},
 	ConfirmedDelete: {},
 	CancelledDelete: {},
+	ReviewedUpdate: {},
+	ClosedUpdate: { updated: Schema.Boolean },
 	ClosedMinecraftRequired: {},
 	NeededMinecraftAccount: {},
 	FailedPlay: { reason: Schema.String },
@@ -172,6 +178,17 @@ const finished = Command.match({
 	onSuccess: () => Message.FinishedAction(),
 	onFailure: (error: ActionFailed) => Message.FailedAction({ reason: error.reason }),
 })
+
+const play = (instanceId: string) =>
+	PlayInstance.make({ instanceId, quickPlay: { _tag: 'None' } }).pipe(
+		Command.match({
+			onSuccess: () => Message.FinishedAction(),
+			onFailure: (error) =>
+				error._tag === 'MinecraftAccountRequired'
+					? Message.NeededMinecraftAccount()
+					: Message.FailedPlay({ reason: error.reason }),
+		}),
+	)
 
 const InstanceFrameEvents = UiSchema.TaggedEnum({
 	/** The instance settings asked for the App settings, on the tab its section follows. */
@@ -189,10 +206,6 @@ export class GoHome extends Command.Service<GoHome>()('playing/GoHome', {}) {
 	)
 }
 
-/** The user's Cores, none while signed out or not known yet. */
-const coresOf = (cores: AsyncResult.AsyncResult<typeof AccountCores.success.Type, unknown>) =>
-	Option.getOrNull(AsyncResult.value(cores)) ?? []
-
 /**
  * The instance page around its tabs: the header with the play button and the instance's
  * actions, the tab bar, and the tab the route shows in the `default` slot. Keyed by the
@@ -208,6 +221,8 @@ export const InstanceFrameNoDeps = Html.component({
 	}),
 	model: Schema.Struct({
 		minecraftRequired: Schema.Boolean,
+		/** The share's update is open, on the way to playing or on its own. */
+		updating: Schema.NullOr(Schema.Literals(['play', 'download'])),
 		menu: Schema.NullOr(Schema.Literals(['more', 'context'])),
 		/** The menu beside "Edit icon" is open. */
 		iconMenu: Schema.Boolean,
@@ -242,6 +257,13 @@ export const InstanceFrameNoDeps = Html.component({
 		settings: { query: WatchClientSettings, args: () => ({}) },
 		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
 		crashes: { query: Crashes, args: () => ({}) },
+		update: {
+			query: ShareUpdatePreview,
+			args: ({ props, queries }) =>
+				findInstance(queries.instances, props.instanceId)?.sharedInstance?.role === 'member'
+					? { instanceId: props.instanceId }
+					: undefined,
+		},
 		// Only a Play instance needs them, to find its server for the History tab.
 		cores: {
 			query: AccountCores,
@@ -262,6 +284,7 @@ export const InstanceFrameNoDeps = Html.component({
 }).make({
 	init: () => ({
 		minecraftRequired: false,
+		updating: null,
 		menu: null,
 		iconMenu: false,
 		shift: false,
@@ -276,18 +299,18 @@ export const InstanceFrameNoDeps = Html.component({
 		listed: false,
 	}),
 	update: {
-		ClickedPlay: ($) =>
-			$.run(
-				PlayInstance.make({ instanceId: $.props.instanceId, quickPlay: { _tag: 'None' } }).pipe(
-					Command.match({
-						onSuccess: () => Message.FinishedAction(),
-						onFailure: (error) =>
-							error._tag === 'MinecraftAccountRequired'
-								? Message.NeededMinecraftAccount()
-								: Message.FailedPlay({ reason: error.reason }),
-					}),
-				),
-			),
+		// A member plays with what the share has now. When that can't be read they play what they have.
+		ClickedPlay: ($) => {
+			const { update } = $.queries
+			return AsyncResult.isSuccess(update) && update.value?.updateAvailable === true
+				? $.evolve({ updating: 'play' })
+				: $.run(play($.props.instanceId))
+		},
+		ReviewedUpdate: ($) => $.evolve({ updating: 'download' }),
+		ClosedUpdate: ($, { updated }) => {
+			const next = $.evolve({ updating: null })
+			return updated && $.model.updating === 'play' ? next.run(play($.props.instanceId)) : next
+		},
 		ClickedStop: ($) => $.run(StopInstance.make({ instanceId: $.props.instanceId }).pipe(finished)),
 		ClickedOpenSettings: ($) =>
 			$.evolve({ settingsOpen: true, settingsRun: $.model.settingsRun + 1 }),
@@ -331,7 +354,7 @@ export const InstanceFrameNoDeps = Html.component({
 				CreateShortcut.make({ instanceId: instance.id, instanceName: instance.name }).pipe(
 					Command.match({
 						onSuccess: (path) => Message.CreatedShortcut({ path }),
-						onFailure: (error) => Message.FailedAction({ reason: error.reason }),
+						onFailure: ({ reason }) => Message.FailedShortcut({ reason }),
 					}),
 				),
 			)
@@ -344,12 +367,21 @@ export const InstanceFrameNoDeps = Html.component({
 						NotificationChange.Added({
 							notification: {
 								title: $.reads.intl.formatMessage(messages.shortcutCreated),
-								text: path,
 								type: 'success',
-								autoCloseMs: 4000,
 							},
 						}),
 					),
+		FailedShortcut: ($, { reason }) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(libraryMessages.shortcutFailed),
+						text: reason,
+						type: 'error',
+					},
+				}),
+			),
 		ToggledMenu: ($, { menu }) => $.evolve({ menu, iconMenu: false, shift: false }),
 		ToggledIconMenu: ($, { open }) => $.evolve({ iconMenu: open }),
 		HeldShift: ($, { held }) => (held === $.model.shift ? $.model : $.evolve({ shift: held })),
@@ -546,8 +578,22 @@ export const InstanceFrameNoDeps = Html.component({
 							}).children(TerminalSquareIcon(h), intl.formatMessage(messages.viewLogs)),
 						],
 					}).class('mb-4'),
+				InstanceBanners(h, {
+					key: 'banners',
+					props: { instance },
+					onEmit: {
+						ReviewUpdate: () => Message.ReviewedUpdate(),
+						Delete: () => Message.ClickedDelete(),
+					},
+				}),
 			),
 			h.div.class('px-6 pb-6', fixed && 'min-h-0 flex-1 overflow-y-auto').children(h.slots.default),
+			model.updating !== null &&
+				UpdateModal(h, {
+					key: 'update',
+					props: { instanceId: instance.id },
+					onEmit: { Closed: ({ updated }) => Message.ClosedUpdate({ updated }) },
+				}),
 			MinecraftRequiredModal(h, {
 				props: { open: model.minecraftRequired },
 				onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
@@ -780,6 +826,7 @@ export const InstanceFrame = InstanceFrameNoDeps.pipe(
 			SaveEditedIcon.layer,
 			ChangeInstanceIcon.layer,
 			Crashes.layer,
+			ShareUpdatePreview.layer,
 			AccountCores.layer,
 			CoreServers.layer,
 			DismissCrash.layer,

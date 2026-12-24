@@ -117,11 +117,10 @@ export const ConfigPushPrompt = Html.component({
 						removedPaths: [],
 						restart: server.power === 'running',
 					}).pipe(
-						Command.map((done) =>
-							done._tag === 'FailedPush'
-								? Message.FailedPush({ reason: done.reason })
-								: Message.Pushed(),
-						),
+						Command.match({
+							onSuccess: () => Message.Pushed(),
+							onFailure: ({ reason }) => Message.FailedPush({ reason }),
+						}),
 					),
 				)
 			},
