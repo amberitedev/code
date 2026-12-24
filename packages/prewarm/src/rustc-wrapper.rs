@@ -15,7 +15,8 @@ fn main() {
         .iter()
         .any(|arg| arg.to_string_lossy().starts_with("incremental="));
     if incremental {
-        let folder = env::current_dir().expect("the folder Cargo runs rustc in");
+        let folder =
+            env::current_dir().expect("the folder Cargo runs rustc in");
         let mut previous = None;
         for arg in &args[1..] {
             let inside = Path::new(arg).strip_prefix(&folder);

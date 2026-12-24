@@ -923,7 +923,7 @@ export function resolveWorktreePaths(): WorktreePaths {
 }
 
 /**
- * `build`: compiles the App and Core for this checkout's current Rust without starting anything, so
+ * `build`: gets the App and Core for this checkout's current Rust without starting anything, so
  * a later `dev` finds them ready. `dev` runs it before it starts the Cores and Apps. `--artifact`
  * builds nothing and prints the name CI keeps this build's programs under.
  */
