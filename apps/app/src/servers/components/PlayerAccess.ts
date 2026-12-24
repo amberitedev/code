@@ -168,7 +168,10 @@ export const PlayerAccess = Html.component({
 					// What was typed since it was sent stays.
 					...(change._tag === 'Allow' && $.model.allow.trim() === change.name && { allow: '' }),
 					...(change._tag === 'Ban' &&
-						$.model.ban.trim() === change.name && { ban: '', reason: '' }),
+						$.model.ban.trim() === change.name && {
+							ban: '',
+							...(($.model.reason.trim() || null) === change.reason && { reason: '' }),
+						}),
 					failed: null,
 				}),
 			Failed: ($, { change, message }) => $.set({ ...$.model, failed: { change, message } }),

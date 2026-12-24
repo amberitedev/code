@@ -137,6 +137,11 @@ impl PlayerFiles {
         self.offline
     }
 
+    /// Whether its Minecraft makes ids from names.
+    pub fn makes_ids(&self) -> bool {
+        self.offline && !self.names
+    }
+
     /// Whether its Minecraft knows accounts by their own id.
     pub fn by_id(&self) -> bool {
         !self.names && !self.offline
@@ -156,6 +161,16 @@ impl PlayerFiles {
             .iter()
             .find(|joined| joined.name == name)
             .map(Entry::account)
+    }
+
+    /// `name` as whoever joined with it writes it. The game's own commands ignore capitals too.
+    pub fn as_joined(&self, name: &str) -> String {
+        let joined = self.joined();
+        joined
+            .iter()
+            .find(|joined| joined.name == name)
+            .or_else(|| joined.iter().find(|joined| joined.is_called(name)))
+            .map_or_else(|| name.to_owned(), |joined| joined.name.clone())
     }
 
     /// What `account` is called now, if it joined since it was renamed.
@@ -197,7 +212,7 @@ impl PlayerFiles {
         let mut all: Vec<Entry> = Vec::with_capacity(entries.len());
         for entry in entries {
             let mut entry = entry.clone();
-            if self.offline && !self.names {
+            if self.makes_ids() {
                 entry.uuid = offline_id(&entry.name);
             }
             if !all.iter().any(|other| other.has_id(&entry.uuid)) {

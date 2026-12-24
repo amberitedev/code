@@ -129,7 +129,7 @@ impl Servers {
         let _lists = self.lists.lock().await;
         let files = self.player_files(id).await?;
         if files.by_id() {
-            self.find_ids(id, &files).await?;
+            return self.find_ids(id, &files).await;
         }
         Ok(files.settle()?)
     }
@@ -295,7 +295,8 @@ impl Servers {
         let deadline = Instant::now() + SAVED_WITHIN;
         while Instant::now() < deadline {
             rsfx::clock::sleep(Duration::from_millis(100)).await;
-            if written()? != before {
+            // Two writes can come so close that the file has the same time after both.
+            if written()? != before || read_server_file(path)? != ours {
                 // It may still be writing.
                 rsfx::clock::sleep(Duration::from_millis(100)).await;
                 return Ok(write_server_file(path, ours.as_bytes())?);
@@ -343,6 +344,7 @@ impl Servers {
             let player = files.joined_as(&name);
             let may_stay = may_stay.iter().any(|entry| match &player {
                 Some(player) => files.is(entry, player),
+                None if files.makes_ids() => entry.name == name,
                 None => entry.is_called(&name),
             });
             if !may_stay {
@@ -361,13 +363,18 @@ impl Servers {
         let _lists = self.lists.lock().await;
         let files = self.player_files(id).await?;
         change_whitelist(&files, std::slice::from_ref(account), &[])?;
-        sqlx::query(
-            "UPDATE shared_players SET added = 0 WHERE server_id = ? AND minecraft_id = ?",
-        )
-        .bind(id)
-        .bind(&account.id)
-        .execute(&self.db)
-        .await?;
+        let entry = Entry::new(account);
+        for Known { player, .. } in self.known_players(id).await? {
+            if files.is(&entry, &player.account) {
+                sqlx::query(
+                    "UPDATE shared_players SET added = 0 WHERE server_id = ? AND minecraft_id = ?",
+                )
+                .bind(id)
+                .bind(&player.account.id)
+                .execute(&self.db)
+                .await?;
+            }
+        }
         self.reload_whitelist(id, &files, &[], &[]).await
     }
 
@@ -592,6 +599,11 @@ impl Servers {
             else {
                 continue;
             };
+            // Where names decide, the ban is on the old one. They stay known by it until it is
+            // lifted, or a new name would let them in.
+            if !files.by_id() && is_in(&bans, was) {
+                continue;
+            }
             sqlx::query(
                 "UPDATE shared_players SET name = ? WHERE server_id = ? AND minecraft_id = ?",
             )
@@ -631,7 +643,7 @@ impl Servers {
         let Some(command) = about(command, name, rest) else {
             return Ok(());
         };
-        if files.offline() {
+        if files.makes_ids() {
             let path = files.dir().join(list.json());
             return self.tell_keeping(id, &path, &command).await;
         }
@@ -690,9 +702,9 @@ fn change_whitelist(
 }
 
 /// The console command about the player called `name`. Mods write the lists too, so there is none
-/// for a name that is no name.
+/// for a name that is no name. Geyser puts a dot before the names of Bedrock players.
 fn about(command: &str, name: &str, rest: &str) -> Option<String> {
-    is_name(name)
+    is_name(name.strip_prefix('.').unwrap_or(name))
         .then(|| format!("{command} {name} {rest}").trim_end().to_owned())
 }
 
@@ -708,12 +720,14 @@ fn is_name(name: &str) -> bool {
 #[derive(Debug)]
 pub struct LookupFailed;
 
-/// Whoever joins as `name` a server that does not check who they are. `account` is the Minecraft
-/// account of that name, which such a server tells apart when its capitals differ.
-pub fn unchecked(name: &str, account: Option<Account>) -> Option<Account> {
-    is_name(name).then(|| Account {
-        id: account.map_or_else(|| offline_id(name), |account| account.id),
-        name: name.to_owned(),
+/// Whoever joins as `name` a server that does not check who they are.
+pub fn unchecked(files: &PlayerFiles, name: &str) -> Option<Account> {
+    is_name(name).then(|| {
+        let name = files.as_joined(name);
+        Account {
+            id: offline_id(&name),
+            name,
+        }
     })
 }
 
@@ -924,16 +938,41 @@ mod tests {
             .share_with(&id, std::slice::from_ref(&friend))
             .await
             .unwrap();
-        servers.share_with(&id, &[friend, alt]).await.unwrap();
+        servers
+            .share_with(&id, &[friend.clone(), alt])
+            .await
+            .unwrap();
         assert_eq!(
             allowed(&servers, &id).await,
             [on("Friend", true), on("FriendAlt", true)]
         );
+        // A new name gets nobody past their ban.
+        servers.ban(&id, &friend.account, None).await.unwrap();
+        servers
+            .share_with(&id, std::slice::from_ref(&renamed))
+            .await
+            .unwrap();
+        assert_eq!(allowed(&servers, &id).await, [on("Friend", true)]);
+        servers.unban(&id, &offline_id("Friend")).await.unwrap();
         // Whoever calls themselves by the old name now is someone else.
         servers.share_with(&id, &[renamed]).await.unwrap();
         assert_eq!(allowed(&servers, &id).await, [on("Renamed", true)]);
+
+        // Typed in small letters, it is still whom the game saw join.
+        std::fs::write(
+            servers.paths().server(&id).join("usercache.json"),
+            format!(
+                r#"[{{"uuid":"{}","name":"Renamed"}}]"#,
+                offline_id("Renamed")
+            ),
+        )
+        .unwrap();
+        let files = servers.player_files(&id).await.unwrap();
+        let typed = unchecked(&files, "renamed").unwrap();
+        assert_eq!(typed.name, "Renamed");
+        servers.allow(&id, &typed).await.unwrap();
         servers.share_with(&id, &[]).await.unwrap();
-        assert!(allowed(&servers, &id).await.is_empty());
+        assert_eq!(allowed(&servers, &id).await, [on("Renamed", false)]);
     }
 
     #[tokio::test]

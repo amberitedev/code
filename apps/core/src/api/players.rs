@@ -39,7 +39,7 @@ pub fn register(
 
 impl Core {
     /// Whoever joins the server as `name`: the Minecraft account, or on a server that does not
-    /// check who players are, anyone who calls themselves exactly that.
+    /// check who players are, anyone who calls themselves that.
     async fn named<E>(
         &self,
         id: &str,
@@ -49,14 +49,13 @@ impl Core {
         E: From<PlayerNotFound> + From<NameLookupFailed>,
     {
         let name = name.trim();
-        let account = players::look_up(name)
-            .await
-            .map_err(|_| fail(NameLookupFailed {}))?;
         let files = self.servers.player_files(id).await.map_err(die)?;
         let account = if files.offline() {
-            players::unchecked(name, account)
+            players::unchecked(&files, name)
         } else {
-            account
+            players::look_up(name)
+                .await
+                .map_err(|_| fail(NameLookupFailed {}))?
         };
         account.ok_or_else(|| {
             fail(PlayerNotFound {
