@@ -9,6 +9,8 @@ use native_dialog::{DialogBuilder, MessageLevel};
 use std::sync::Arc;
 use tauri::{Listener, Manager};
 
+rsfx::import!({ DesktopRpcs } from "@amberite/contracts/desktop");
+
 mod accounts;
 mod cores;
 mod data_dir;

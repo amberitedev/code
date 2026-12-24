@@ -3,6 +3,8 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import type { PreferencesUpdate, UserPreferences } from '@amberite/contracts/backend'
 import type { ClientSettings } from '@amberite/contracts/settings'
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Result from 'effect/Result'
 import * as Stream from 'effect/Stream'
 
 type Behavior = UserPreferences['behavior']
@@ -119,8 +121,8 @@ const changed = (a: ClientSettings, b: ClientSettings) =>
 	(Object.keys(a) as ReadonlyArray<keyof ClientSettings>).some((key) => a[key] !== b[key])
 
 /**
- * Keeps the signed-in account's preferences and this device's settings in step: one read when the
- * account signs in, then one write per change. It emits each write that failed.
+ * Keeps the signed-in account's preferences and this device's settings in step: the account's at
+ * sign-in, then one write per change. It emits each write that failed.
  */
 export const syncPreferences = (userId: string) =>
 	Stream.unwrap(
@@ -134,11 +136,20 @@ export const syncPreferences = (userId: string) =>
 					Effect.orElseSucceed(() => true),
 				)
 			const local = yield* desktop.GetClientSettings()
-			const account = yield* backend.GetChosenPreferences({ id: userId }).pipe(
-				Effect.map((chosen) => fromAccount(local, chosen)),
-				Effect.tapError((error) => Effect.logWarning('Could not read synced settings', error)),
-				Effect.orElseSucceed(() => ({ settings: local, unchosen: null })),
+			// The account as the backend had it at sign-in, or null when it was not reached.
+			const chosen = yield* desktop.WatchAccount().pipe(
+				Stream.filterMap((state) =>
+					state._tag === 'Unreachable' && state.userId === userId
+						? Result.succeed(null)
+						: state._tag === 'Known' && state.user.id === userId
+							? Result.succeed(state.preferences)
+							: Result.failVoid,
+				),
+				Stream.runHead,
+				Effect.map(Option.getOrNull),
 			)
+			const account =
+				chosen === null ? { settings: local, unchosen: null } : fromAccount(local, chosen)
 			const failed = account.unchosen === null ? false : yield* write(account.unchosen)
 			if (changed(local, account.settings))
 				yield* desktop.SetClientSettings({ settings: account.settings })

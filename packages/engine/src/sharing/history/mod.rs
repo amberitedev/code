@@ -120,8 +120,9 @@ pub async fn record<S: HistoryStore>(
     diffs: Vec<SharedInstanceUpdateDiff>,
     kept: Option<usize>,
 ) -> Result<HistoryEntry, S::Error> {
-    let mut files = Vec::with_capacity(pushed.external_files.len());
-    for (manifest, path) in pushed.external_files.iter().zip(&pushed.paths) {
+    let external_files = &pushed.manifest.external_files;
+    let mut files = Vec::with_capacity(external_files.len());
+    for (manifest, path) in external_files.iter().zip(&pushed.paths) {
         files.push(HistoryFile {
             manifest: manifest.clone(),
             blob: store.store_file(path).await?,
@@ -366,6 +367,8 @@ mod tests {
         }
     }
 
+    rsfx::import!({ VersionManifest } from "@amberite/contracts/backend");
+
     fn content() -> VersionContent {
         VersionContent {
             modrinth_ids: vec!["a".into()],
@@ -381,19 +384,23 @@ mod tests {
         Pushed {
             version,
             previous: None,
-            external_files: files
-                .iter()
-                .map(|name| ExternalFile {
-                    file_name: (*name).into(),
-                    file_type: "config".into(),
-                    file_size: 1,
-                    sha1: "5".repeat(40),
-                    sha256: Hash([1; 32]).into(),
-                    object: Hash([2; 32]).into(),
-                    object_size: 17,
-                    key: Some(Hash([3; 32]).into()),
-                })
-                .collect(),
+            manifest: VersionManifest {
+                content: content(),
+                version_hash: Hash([0; 32]).into(),
+                external_files: files
+                    .iter()
+                    .map(|name| ExternalFile {
+                        file_name: (*name).into(),
+                        file_type: "config".into(),
+                        file_size: 1,
+                        sha1: "5".repeat(40),
+                        sha256: Hash([1; 32]).into(),
+                        object: Hash([2; 32]).into(),
+                        object_size: 17,
+                        key: Some(Hash([3; 32]).into()),
+                    })
+                    .collect(),
+            },
             paths: files
                 .iter()
                 .map(|name| PathBuf::from(format!("/source/{version}/{name}")))
@@ -531,7 +538,7 @@ mod tests {
             created: 5,
             content: content(),
             files: vec![HistoryFile {
-                manifest: pushed.external_files[0].clone(),
+                manifest: pushed.manifest.external_files[0].clone(),
                 blob: "b".into(),
             }],
             diffs: Vec::new(),

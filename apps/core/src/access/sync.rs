@@ -1,6 +1,6 @@
 //! Backend sync. The backend is a phone book and a notifier: Core tells it where this Core is, on
 //! start and on change, never on a timer. Storage reports (see `storage`) are the exception: they
-//! also go hourly, so a replica learns of new versions within the hour.
+//! also go twice a day, so the backend knows which Cores still store files.
 //!
 //! A call that must reach the backend is owed: [`owe`] stores it in `backend_owed` in the same
 //! transaction as the change, and [`run`] sends it, retrying with backoff until the backend
@@ -169,6 +169,8 @@ pub async fn run(sync: Arc<Sync>) {
         let Ok(key) = rsfx::retry(read_key, backoff()).await else {
             continue;
         };
+        // A Core just paired is new to the backend.
+        sync.storage.owe_whole_report().await;
         // The link runs beside owed calls and retries on its own, so a call the backend keeps
         // failing does not keep the owner's devices from being introduced. Either one ending
         // means the backend removed this Core.
@@ -466,13 +468,16 @@ impl Sync {
                 self.call(key, backend_rpcs::ReportState(state)).await
             }
             OwedCall::ReportStorage => {
-                // A store that does not answer owes a report again once it runs.
-                let Some(report) = self.storage.report().await else {
-                    return Ok(());
-                };
-                let report = backend_rpcs::ReportStorage(report);
-                let answer = self.call(key, report).await?;
-                self.storage.answer(answer);
+                // A store that does not answer owes a report again once it runs. A report owed
+                // while one is on its way is this call still, so it goes here.
+                while let Some(report) = self.storage.report().await {
+                    let sent =
+                        backend_rpcs::ReportStorage(report.report.clone());
+                    let answer = self.call(key, sent).await?;
+                    if !self.storage.answered(report, answer) {
+                        break;
+                    }
+                }
                 Ok(())
             }
         }
@@ -565,7 +570,7 @@ mod tests {
             .handle(fake.handler::<DeleteServerShare>())
             .build()
             .unwrap();
-        FakeBackend::serve(server).await
+        fake.serve(server).await
     }
 
     async fn sync(url: String) -> Sync {

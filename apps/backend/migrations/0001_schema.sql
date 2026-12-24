@@ -21,6 +21,8 @@ CREATE TABLE auth_flows (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   payload TEXT, expires TEXT NOT NULL
 );
+CREATE INDEX auth_flows_user ON auth_flows(user_id);
+CREATE INDEX auth_flows_expires ON auth_flows(expires);
 CREATE TABLE backup_codes (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   code_hash TEXT NOT NULL, PRIMARY KEY(user_id, code_hash)
@@ -42,6 +44,7 @@ CREATE TABLE blocks (
   blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   PRIMARY KEY(user_id,blocked_id), CHECK(user_id != blocked_id)
 );
+CREATE INDEX blocks_blocked ON blocks(blocked_id);
 -- The accounts with an App open, as each one's `FriendsHub` keeps it.
 CREATE TABLE online_accounts (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
@@ -51,11 +54,13 @@ CREATE TABLE notifications (
   body TEXT NOT NULL, created TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX notifications_user ON notifications(user_id,created);
+CREATE INDEX notifications_unread ON notifications(user_id,created) WHERE read = 0;
 CREATE TABLE email_outbox (
   id TEXT PRIMARY KEY, recipient TEXT NOT NULL, kind TEXT NOT NULL,
   flow TEXT NOT NULL, created TEXT NOT NULL
 );
 CREATE TABLE auth_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE INDEX auth_attempts_expires ON auth_attempts(expires);
 -- Lock details are visible only to staff.
 CREATE TABLE user_locks (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -63,6 +68,7 @@ CREATE TABLE user_locks (
   reason TEXT NOT NULL,
   created TEXT NOT NULL
 );
+CREATE INDEX user_locks_locked_by ON user_locks(locked_by);
 
 -- A paired Core. `key_hash` is the SHA-256 of the key the Core uses for its own calls.
 -- `cert_fingerprint` is the SHA-256 of the certificate it serves its API with, the only one the
@@ -93,6 +99,7 @@ CREATE TABLE core_auth_codes (
   key_hash TEXT NOT NULL UNIQUE,
   expires TEXT NOT NULL
 );
+CREATE INDEX core_auth_codes_expires ON core_auth_codes(expires);
 
 -- Counted events since `window_start`: codes an account tried (`approve:<user>`), code requests
 -- per Core (`code:<core>`) and per caller address (`ip:<address>`). One UPSERT counts and reads.
@@ -101,6 +108,7 @@ CREATE TABLE core_auth_limits (
   count INTEGER NOT NULL,
   window_start TEXT NOT NULL
 );
+CREATE INDEX core_auth_limits_window ON core_auth_limits(window_start);
 
 -- Each Core's storage as it last reported it. `service` is whether it runs as a system service.
 CREATE TABLE core_storage (
@@ -114,8 +122,9 @@ CREATE TABLE core_storage (
   egress_today INTEGER NOT NULL,
   reported TEXT NOT NULL
 );
--- Placement reads only the Cores offering storage that reported lately.
-CREATE INDEX core_storage_offering ON core_storage(enabled, reported);
+-- Placement reads the Cores that have room and reported last, and none of the others.
+CREATE INDEX core_storage_open ON core_storage(reported)
+  WHERE enabled = 1 AND service = 1 AND cap > used;
 
 -- What each Core's store reported it holds, one row per version hash.
 CREATE TABLE core_holdings (
@@ -169,7 +178,9 @@ CREATE INDEX shared_instance_users_user ON shared_instance_users(user_id);
 -- name. `bytes` is the sum of its distinct object sizes, and `added` the bytes of objects the
 -- previous kept version did not have (NULL counts the whole version). A version is ready once its
 -- home Core has confirmed it holds `version_hash`, and a version with no files is ready at once.
--- `game_version` and `loader` copy the manifest's, so listing shares never reads R2.
+-- `game_version` and `loader` copy the manifest's, so listing shares never reads R2. `objects`
+-- counts its distinct objects and `preview` is its preview's length, which say where in R2 each
+-- part of what its push sent begins.
 CREATE TABLE shared_instance_versions (
   instance_id TEXT NOT NULL REFERENCES shared_instances(id) ON DELETE CASCADE,
   version INTEGER NOT NULL,
@@ -180,6 +191,8 @@ CREATE TABLE shared_instance_versions (
   created TEXT NOT NULL,
   game_version TEXT NOT NULL,
   loader TEXT NOT NULL,
+  objects INTEGER NOT NULL,
+  preview INTEGER NOT NULL,
   PRIMARY KEY(instance_id, version)
 );
 CREATE INDEX shared_instance_versions_version_hash ON shared_instance_versions(version_hash);
@@ -211,6 +224,7 @@ CREATE TABLE shared_instance_reports (
   PRIMARY KEY(instance_id, version, user_id, kind),
   FOREIGN KEY(instance_id, version) REFERENCES shared_instance_versions(instance_id, version) ON DELETE CASCADE
 );
+CREATE INDEX shared_instance_reports_user ON shared_instance_reports(user_id);
 CREATE TABLE sharing_blacklist (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
 );

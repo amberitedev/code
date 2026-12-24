@@ -6,6 +6,9 @@ use super::install::*;
 use super::publish::*;
 use super::types::*;
 use super::*;
+use crate::sharing::shares::{Age, ReadShare};
+
+rsfx::import!({ InstanceUsers } from "@amberite/contracts/backend");
 
 #[tracing::instrument(skip(state))]
 pub async fn get_shared_instance_users(
@@ -16,7 +19,28 @@ pub async fn get_shared_instance_users(
         return Ok(SharedInstanceUsers::empty());
     };
 
-    get_remote_users(&attachment.id, state).await
+    let users = share_users(&attachment, state).await?;
+    SharedInstanceUsers::of(users.as_ref())
+}
+
+/// Who the share is shared with, as far as the caller may know.
+async fn share_users(
+    attachment: &SharedInstanceAttachment,
+    state: &Engine,
+) -> crate::Result<Option<InstanceUsers>> {
+    if is_unpublished(attachment) {
+        return Ok(None);
+    }
+    let users = |read: std::sync::Arc<ReadShare>| {
+        read.share.as_ref().and_then(|share| share.users.clone())
+    };
+    let known = users(any_share(&attachment.id, Age::Current, state).await?);
+    if known.is_some() || attachment.role != SharedInstanceRole::Owner {
+        return Ok(known);
+    }
+    // Its first push made it here, which did not say who its owner is.
+    state.shares.forget(&attachment.id);
+    Ok(users(any_share(&attachment.id, Age::Current, state).await?))
 }
 
 #[tracing::instrument(skip(state))]
@@ -28,37 +52,26 @@ pub async fn invite_shared_instance_users(
     state
         .instance_locks
         .shared(instance_id, async {
-            let (metadata, attachment) =
-                shared_instance_for_invites(instance_id, user_ids.len(), state)
-                    .await?;
-
-            ensure_owner(&attachment)?;
-            if !user_ids.is_empty() {
-                ensure_ready_remote_version_for_invite(
-                    instance_id,
-                    &attachment,
-                    state,
-                )
-                .await?;
-                update_remote_instance(
-                    &attachment.id,
-                    shared_instance_name(metadata.instance.name.clone()),
-                    state,
-                )
-                .await?;
+            let attachment =
+                shared_instance_for_invites(instance_id, state).await?;
+            let users = if user_ids.is_empty() {
+                share_users(&attachment, state).await?
+            } else {
                 tracing::info!(
                     instance_id,
                     shared_instance_id = %attachment.id,
                     user_count = user_ids.len(),
                     "Adding users to shared instance"
                 );
-                add_remote_users(&attachment.id, user_ids.clone(), state)
-                    .await?;
-            }
+                Some(
+                    invite_remote_users(&attachment.id, user_ids, state)
+                        .await?,
+                )
+            };
             crate::changes::instance(state, instance_id);
             crate::changes::share(state, instance_id);
 
-            get_remote_users(&attachment.id, state).await
+            SharedInstanceUsers::of(users.as_ref())
         })
         .await
 }
@@ -71,19 +84,6 @@ pub async fn create_shared_instance_invite_link(
     max_uses: Option<i32>,
     replace_invite_id: Option<String>,
 ) -> crate::Result<SharedInstanceInviteLink> {
-    state.instance_locks.shared(instance_id, async {
-    let (metadata, attachment) =
-        shared_instance_for_invites(instance_id, 0, state).await?;
-    ensure_owner(&attachment)?;
-    ensure_ready_remote_version_for_invite(instance_id, &attachment, state)
-        .await?;
-    update_remote_instance(
-        &attachment.id,
-        shared_instance_name(metadata.instance.name),
-        state,
-    )
-    .await?;
-
     let max_age_seconds =
         max_age_seconds.unwrap_or(SHARED_INSTANCE_INVITE_MAX_AGE_SECONDS);
     let max_uses = max_uses.unwrap_or(SHARED_INSTANCE_INVITE_MAX_USES);
@@ -96,38 +96,32 @@ pub async fn create_shared_instance_invite_link(
         bail!(crate::state::SharingProblem::InviteUses);
     }
 
-    let created_at = Utc::now();
-
-    let invite_id =
-        create_remote_invite(&attachment.id, max_age_seconds, max_uses, state)
+    state
+        .instance_locks
+        .shared(instance_id, async {
+            let attachment =
+                shared_instance_for_invites(instance_id, state).await?;
+            let created_at = Utc::now();
+            let invite_id = create_remote_invite(
+                &attachment.id,
+                max_age_seconds,
+                max_uses,
+                replace_invite_id,
+                state,
+            )
             .await?;
 
-    // Amberite: the replaced link goes only once its replacement exists, and a failed delete takes
-    // the new one back, so a failure leaves the old link working, as Modrinth's server player
-    // links do.
-    if let Some(replaced) = replace_invite_id
-        && let Err(error) =
-            delete_remote_invite(&attachment.id, &replaced, state).await
-    {
-        if let Err(undo) =
-            delete_remote_invite(&attachment.id, &invite_id, state).await
-        {
-            tracing::warn!(%undo, "could not take back a replacement invite link");
-        }
-        return Err(error);
-    }
+            crate::changes::instance(state, instance_id);
+            crate::changes::share(state, instance_id);
 
-    crate::changes::instance(state, instance_id);
-    crate::changes::share(state, instance_id);
-
-    Ok(SharedInstanceInviteLink {
-        invite_id,
-        expires_at: created_at
-            + chrono::Duration::seconds(i64::from(max_age_seconds)),
-        max_uses,
-    })
-})
-.await
+            Ok(SharedInstanceInviteLink {
+                invite_id,
+                expires_at: created_at
+                    + chrono::Duration::seconds(i64::from(max_age_seconds)),
+                max_uses,
+            })
+        })
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -140,7 +134,13 @@ pub async fn get_shared_instance_invites(
     };
     ensure_owner(&attachment)?;
 
-    get_remote_invites(&attachment.id, state).await
+    let users = share_users(&attachment, state).await?;
+    users
+        .and_then(|users| users.links)
+        .unwrap_or_default()
+        .iter()
+        .map(SharedInstanceInvite::of)
+        .collect()
 }
 
 #[tracing::instrument(skip(state, invite_id))]
@@ -184,14 +184,11 @@ pub async fn remove_shared_instance_users(
             };
             ensure_owner(&attachment)?;
 
-            if !user_ids.is_empty() {
-                remove_remote_users(&attachment.id, user_ids, state).await?;
-            }
-
-            let remaining_users =
-                get_remote_users(&attachment.id, state).await?;
+            let users = share_users(&attachment, state).await?;
+            let mut remaining = SharedInstanceUsers::of(users.as_ref())?;
+            remaining.user_ids.retain(|id| !user_ids.contains(id));
             if !has_shared_instance_recipients(
-                &remaining_users,
+                &remaining,
                 &attachment,
                 has_pending_recipients,
                 state,
@@ -207,10 +204,18 @@ pub async fn remove_shared_instance_users(
                 return Ok(SharedInstanceUsers::empty());
             }
 
+            let users = if user_ids.is_empty() {
+                users
+            } else {
+                Some(
+                    remove_remote_users(&attachment.id, user_ids, state)
+                        .await?,
+                )
+            };
             crate::changes::instance(state, instance_id);
             crate::changes::share(state, instance_id);
 
-            Ok(remaining_users)
+            SharedInstanceUsers::of(users.as_ref())
         })
         .await
 }
@@ -220,28 +225,7 @@ pub async fn accept_pending_shared_instance_invite(
     state: &Engine,
     shared_instance_id: &str,
 ) -> crate::Result<()> {
-    // Read access doesn't imply membership: staff and server members can read
-    // an instance while their invite is still pending.
-    let has_access =
-        match get_remote_instance_access(shared_instance_id, state).await? {
-            SharedInstanceRemoteResponse::Available(_) => true,
-            SharedInstanceRemoteResponse::Unavailable(
-                SharedInstanceUnavailableReason::AccessRevoked,
-            ) => false,
-            SharedInstanceRemoteResponse::Unavailable(reason) => {
-                return Err(shared_instance_unavailable_error(reason));
-            }
-        };
-
-    if accept_pending_remote_invite(shared_instance_id, state).await?
-        || has_access
-    {
-        return Ok(());
-    }
-
-    bail!(crate::ErrorKind::InputError(
-        "no pending invite found for shared instance".to_string(),
-    ))
+    accept_pending_remote_invite(shared_instance_id, state).await
 }
 
 #[tracing::instrument(skip(state))]

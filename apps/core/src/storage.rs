@@ -10,16 +10,19 @@
 //! own, with a folder Core cannot read, is the install-time follow-up the design asks for.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     net::IpAddr,
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use axum::{
     Json,
-    body::Body,
+    body::{Body, Bytes},
     extract::Request,
     http::{HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
@@ -44,7 +47,7 @@ use tokio::{
 };
 use tracing::{info, warn};
 
-import!({ StoreApi } from "@amberite/contracts/store");
+import!({ HeldVersion, Sha256, StoreApi, UploadStatus } from "@amberite/contracts/store");
 use store_api::{PullVersionHeaders, PullVersionParams};
 
 rsfx::import!({
@@ -61,10 +64,17 @@ use crate::{
 const GIB: u64 = 1024 * 1024 * 1024;
 /// How long the store has to say where it listens.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
-/// Reports after uploads wait this long, so a burst of them makes one.
-const REPORT_DEBOUNCE: Duration = Duration::from_secs(2);
-/// Often enough that a replica learns of new versions within the hour.
-const REPORT_EVERY: Duration = Duration::from_secs(3600);
+/// Reports after uploads wait this long, so a burst of them makes one. Pushes wait it out too.
+const REPORT_DEBOUNCE: Duration = Duration::from_millis(500);
+/// How often everything is reported. Between those only changes are, and the backend sends what
+/// there is to pull over the link as it comes up.
+const REPORT_EVERY: Duration = Duration::from_secs(12 * 3600);
+/// How long after a failed pull the backend is asked what to pull again.
+const PULL_AGAIN_AFTER: Duration = Duration::from_secs(3600);
+/// How long an upload's answer waits for the backend to know of it.
+const CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
+/// The most a store's answer to an upload weighs: a version's object hashes.
+const MAX_UPLOAD_ANSWER: usize = 4 * 1024 * 1024;
 /// Headers about one connection, which a proxy must not pass on.
 const HOP_HEADERS: [&str; 8] = [
     "connection",
@@ -102,6 +112,71 @@ struct Running {
     local: Arc<Local>,
 }
 
+/// What the backend was told of the store.
+#[derive(Default)]
+struct Reports {
+    /// How many were made. Each is named by its number.
+    made: u64,
+    /// The last one somebody needs, which may not be made yet.
+    wanted: u64,
+    /// How often a report of everything was called for.
+    resets: u64,
+    /// `resets` as the last answered report of everything was made. The backend knows `held` while
+    /// they are the same, and a report is of the changes to that.
+    known: Option<u64>,
+    held: HashSet<String>,
+    /// Versions to name again though the backend knows they are held, as a new push may use one,
+    /// each up to the report of this number.
+    again: HashMap<String, u64>,
+}
+
+impl Reports {
+    /// What a report of a store holding `versions` names: those and no list of what is gone, or
+    /// only the changes once the backend knows the rest.
+    fn changes(
+        &self,
+        mut versions: Vec<HeldVersion>,
+    ) -> (Vec<HeldVersion>, Option<Vec<Sha256>>) {
+        if self.known != Some(self.resets) {
+            return (versions, None);
+        }
+        let held = roots(&versions);
+        versions.retain(|HeldVersion { root, .. }| {
+            !self.held.contains(&root.0) || self.again.contains_key(&root.0)
+        });
+        let gone = self.held.difference(&held).cloned().map(Sha256);
+        (versions, Some(gone.collect()))
+    }
+
+    /// The backend answered `report`, and to drop `dropped`. Whether somebody needs a later one.
+    fn answered(&mut self, report: Report, dropped: &[String]) -> bool {
+        if report.report.gone.is_none() {
+            self.known = Some(report.resets);
+        }
+        self.held = report.held;
+        for root in dropped {
+            self.held.remove(root);
+        }
+        self.again.retain(|_, number| *number > report.number);
+        self.wanted > report.number
+    }
+}
+
+fn roots(versions: &[HeldVersion]) -> HashSet<String> {
+    versions
+        .iter()
+        .map(|version| version.root.0.clone())
+        .collect()
+}
+
+/// A report on its way to the backend.
+pub struct Report {
+    pub report: StorageReport,
+    number: u64,
+    resets: u64,
+    held: HashSet<String>,
+}
+
 pub struct Storage {
     db: SqlitePool,
     paths: Paths,
@@ -116,6 +191,11 @@ pub struct Storage {
     /// Wakes backend sync (`CoreAccess::owed`).
     owed: Arc<Notify>,
     pulling: Mutex<HashSet<String>>,
+    /// A failed pull waits to ask the backend again, for all of them.
+    pulls_again: AtomicBool,
+    reports: Mutex<Reports>,
+    /// The number of the last report the backend answered.
+    answered: watch::Sender<u64>,
     forwarder: HttpClient<HttpConnector, Body>,
     pull: rsfx::http::HttpClient,
 }
@@ -143,6 +223,9 @@ impl Storage {
             stored: Notify::new(),
             owed,
             pulling: Mutex::default(),
+            pulls_again: AtomicBool::new(false),
+            reports: Mutex::default(),
+            answered: watch::channel(0).0,
             forwarder: HttpClient::builder(TokioExecutor::new()).build_http(),
             pull: rsfx::http::HttpClient::new(),
         }
@@ -153,7 +236,7 @@ impl Storage {
         self.backend_url.as_deref()
     }
 
-    /// Run the store, and report to the backend after uploads and hourly.
+    /// Run the store, and report to the backend after uploads and twice a day.
     pub fn start(self: &Arc<Self>) {
         tokio::spawn(Arc::clone(self).supervise());
         let storage = Arc::clone(self);
@@ -168,7 +251,7 @@ impl Storage {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(REPORT_EVERY).await;
-                storage.owe_report().await;
+                storage.owe_whole_report().await;
             }
         });
     }
@@ -229,7 +312,7 @@ impl Storage {
                 warn!(%error, "could not pass the new caps to the store");
             }
             if self.store_status().await.is_some() {
-                self.owe_report().await;
+                self.owe_whole_report().await;
             }
             let status = child.wait().await;
             warn!(?status, "the store stopped");
@@ -398,6 +481,16 @@ impl Storage {
         {
             warn!(%error, "could not pass the new caps to the store");
         }
+        self.owe_whole_report().await;
+    }
+
+    fn reports(&self) -> std::sync::MutexGuard<'_, Reports> {
+        self.reports.lock().expect("not poisoned")
+    }
+
+    /// Owe the backend a report of everything the store holds.
+    pub async fn owe_whole_report(&self) {
+        self.reports().resets += 1;
         self.owe_report().await;
     }
 
@@ -405,6 +498,10 @@ impl Storage {
     pub async fn owe_report(&self) {
         if self.backend_url.is_none() {
             return;
+        }
+        {
+            let mut reports = self.reports();
+            reports.wanted = reports.made + 1;
         }
         let owed = async {
             let mut conn = self.db.acquire().await?;
@@ -417,41 +514,99 @@ impl Storage {
     }
 
     /// What `ReportStorage` sends now: what the store holds, whether or not this Core offers
-    /// storage to others. `None` while the store does not answer: its next start owes a report
-    /// again.
-    pub async fn report(&self) -> Option<StorageReport> {
+    /// storage to others, or only what changed of it once the backend knows the rest. `None` while
+    /// the store does not answer: its next start owes a report again.
+    pub async fn report(&self) -> Option<Report> {
+        // Counted before the store is read: whoever waits for a later report finds what they
+        // stored before that in it.
+        let number = {
+            let mut reports = self.reports();
+            reports.made += 1;
+            reports.made
+        };
         let settings = self.settings().await.ok()?;
         let status = self.store_status().await?;
-        Some(StorageReport {
-            enabled: settings.enabled,
-            service: self.service,
-            cap: status.cap,
-            used: status.used,
-            free: status.free,
-            egress_cap: status.egress_cap,
-            egress_today: status.egress_today,
-            versions: status.versions,
+        let held = roots(&status.versions);
+        let reports = self.reports();
+        let (versions, gone) = reports.changes(status.versions);
+        let resets = reports.resets;
+        drop(reports);
+        Some(Report {
+            report: StorageReport {
+                enabled: settings.enabled,
+                service: self.service,
+                cap: status.cap,
+                used: status.used,
+                free: status.free,
+                egress_cap: status.egress_cap,
+                egress_today: status.egress_today,
+                versions,
+                gone,
+            },
+            number,
+            resets,
+            held,
         })
     }
 
-    /// Do what the backend answered a report with: drop versions and pull others, in the
-    /// background. A finished pull owes a report of its own.
-    pub fn answer(self: &Arc<Self>, answer: StorageAnswer) {
-        if answer.drop.is_empty() && answer.pull.is_empty() {
+    /// The backend answered `report`. Whether somebody still needs a later one.
+    pub fn answered(
+        self: &Arc<Self>,
+        report: Report,
+        answer: StorageAnswer,
+    ) -> bool {
+        let number = report.number;
+        let wanted = self.reports().answered(report, &answer.drop);
+        self.answered.send_replace(number);
+        self.follow_orders(answer.drop, answer.pull);
+        wanted
+    }
+
+    /// Wait until the backend knows the store holds the version `root`, which it now does. False
+    /// when it does not in time.
+    async fn confirm(&self, root: String) -> bool {
+        if self.backend_url.is_none() {
+            return false;
+        }
+        let number = {
+            let mut reports = self.reports();
+            let number = reports.made + 1;
+            reports.again.insert(root, number);
+            number
+        };
+        self.stored.notify_one();
+        let mut answered = self.answered.subscribe();
+        let told = answered.wait_for(|answered| *answered >= number);
+        matches!(tokio::time::timeout(CONFIRM_TIMEOUT, told).await, Ok(Ok(_)))
+    }
+
+    /// Do what the backend says: drop versions and pull others, in the background. A finished pull
+    /// owes a report of its own.
+    pub fn follow_orders(
+        self: &Arc<Self>,
+        drop: Vec<String>,
+        pull: Vec<PullOrder>,
+    ) {
+        if drop.is_empty() && pull.is_empty() {
             return;
         }
         let storage = Arc::clone(self);
+        let made = self.reports().made;
         tokio::spawn(async move {
-            if !answer.drop.is_empty() {
+            if !drop.is_empty() {
                 let dropped = match storage.local().await {
-                    Ok(local) => local.drop_versions(answer.drop).await,
+                    Ok(local) => local.drop_versions(drop).await,
                     Err(error) => Err(error),
                 };
                 if let Err(error) = dropped {
                     warn!(%error, "could not drop versions");
                 }
+                // A report made meanwhile may have named what is now dropped.
+                if storage.reports().made > made {
+                    storage.owe_report().await;
+                }
             }
-            for order in answer.pull {
+            for order in pull {
                 let new = storage
                     .pulling
                     .lock()
@@ -493,15 +648,22 @@ impl Storage {
         match result {
             Ok(true) => {
                 info!(root = %order.root, "pulled a version");
-                self.owe_report().await;
+                return self.owe_report().await;
             }
             Ok(false) => warn!(root = %order.root, "a pull ended incomplete"),
             Err(error) => warn!(root = %order.root, %error, "a pull failed"),
         }
+        if self.pulls_again.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        tokio::time::sleep(PULL_AGAIN_AFTER).await;
+        self.pulls_again.store(false, Ordering::Relaxed);
+        self.owe_whole_report().await;
     }
 
     /// Forward a request under `/store/` to the store as it is, with `caller` as
-    /// `X-Forwarded-For`, and stream the answer back. Core never reads either body.
+    /// `X-Forwarded-For`, and stream the answer back. Core reads only the answer to an upload, to
+    /// add whether the backend knows of the version.
     pub async fn forward(&self, request: Request, caller: IpAddr) -> Response {
         match self.port() {
             Some(port) => self.forward_to(port, request, caller).await,
@@ -509,6 +671,20 @@ impl Storage {
                 "This Core's storage is not running. Try again shortly.",
             ),
         }
+    }
+
+    /// The store's `answer` to an upload of the version `root`, once the backend knows the store
+    /// has it whole.
+    async fn upload_answer(&self, root: String, answer: Bytes) -> Bytes {
+        let Ok(mut status) = serde_json::from_slice::<UploadStatus>(&answer)
+        else {
+            return answer;
+        };
+        if !status.complete {
+            return answer;
+        }
+        status.confirmed = Some(self.confirm(root).await);
+        serde_json::to_vec(&status).map_or(answer, Bytes::from)
     }
 
     async fn forward_to(
@@ -522,8 +698,9 @@ impl Storage {
             .path_and_query()
             .map_or("/", |path| path.as_str())
             .to_owned();
-        let uploaded = request.method() == Method::POST
-            && !request.uri().path().ends_with("/have");
+        let uploading = (request.method() == Method::POST)
+            .then(|| uploading(request.uri().path()))
+            .flatten();
         *request.uri_mut() =
             Uri::try_from(format!("http://127.0.0.1:{port}{path}"))
                 .expect("a path Core received is a valid URI");
@@ -539,14 +716,30 @@ impl Storage {
         );
         match self.forwarder.request(request).await {
             Ok(response) => {
-                if uploaded && response.status().is_success() {
-                    self.stored.notify_one();
-                }
                 let (mut parts, body) = response.into_parts();
                 for name in HOP_HEADERS {
                     parts.headers.remove(name);
                 }
-                Response::from_parts(parts, Body::new(body))
+                let mut body = Body::new(body);
+                if let Some(root) =
+                    uploading.filter(|_| parts.status.is_success())
+                {
+                    match axum::body::to_bytes(body, MAX_UPLOAD_ANSWER).await {
+                        Ok(answer) => {
+                            parts.headers.remove(header::CONTENT_LENGTH);
+                            body = Body::from(
+                                self.upload_answer(root, answer).await,
+                            );
+                        }
+                        Err(error) => {
+                            warn!(%error, "the store's answer to an upload broke off");
+                            return unavailable(
+                                "This Core's storage did not answer. Try again shortly.",
+                            );
+                        }
+                    }
+                }
+                Response::from_parts(parts, body)
             }
             Err(error) => {
                 warn!(%error, "the store did not answer a forwarded request");
@@ -556,6 +749,13 @@ impl Storage {
             }
         }
     }
+}
+
+/// The version a `POST` to `path` sends objects of, or asks which are missing.
+fn uploading(path: &str) -> Option<String> {
+    let version = path.strip_prefix("/store/versions/")?;
+    let root = version.strip_suffix("/have").unwrap_or(version);
+    shared::Hash::parse(root).map(|root| root.to_string())
 }
 
 fn unavailable(description: &str) -> Response {
@@ -574,6 +774,8 @@ fn backoff(failures: u32) -> Duration {
 
 #[cfg(test)]
 pub mod tests {
+    use std::collections::BTreeSet;
+
     use axum::{Router, http::HeaderMap, routing::any};
     use http_body_util::BodyExt;
 
@@ -599,6 +801,70 @@ pub mod tests {
         assert_eq!(default_cap(0), 10 * GIB);
         assert_eq!(default_cap(150 * GIB), 15 * GIB);
         assert_eq!(default_cap(1000 * GIB), 20 * GIB);
+    }
+
+    #[test]
+    fn a_report_names_only_what_the_backend_does_not_know() {
+        let held = |names: &[&str]| {
+            let version = |name: &&str| HeldVersion {
+                root: Sha256((*name).into()),
+                bytes: 1,
+            };
+            names.iter().map(version).collect::<Vec<_>>()
+        };
+        let mut reports = Reports::default();
+        // Sends a report of a store holding `names`, and answers what it named.
+        let send = |reports: &mut Reports, names: &[&str]| {
+            reports.made += 1;
+            let (versions, gone) = reports.changes(held(names));
+            let report = Report {
+                report: StorageReport {
+                    enabled: true,
+                    service: true,
+                    cap: 0,
+                    used: 0,
+                    free: 0,
+                    egress_cap: 0,
+                    egress_today: 0,
+                    versions: versions.clone(),
+                    gone: gone.clone(),
+                },
+                number: reports.made,
+                resets: reports.resets,
+                held: roots(&held(names)),
+            };
+            let named = (
+                roots(&versions).into_iter().collect::<BTreeSet<_>>(),
+                gone.map(|gone| gone.into_iter().map(|root| root.0).collect()),
+            );
+            (report, named)
+        };
+        let set = |names: &[&str]| {
+            names
+                .iter()
+                .map(ToString::to_string)
+                .collect::<BTreeSet<_>>()
+        };
+        let list = |names: &[&str]| -> Option<Vec<String>> {
+            Some(names.iter().map(ToString::to_string).collect())
+        };
+
+        let (report, named) = send(&mut reports, &["a", "b"]);
+        assert_eq!(named, (set(&["a", "b"]), None), "the first is of it all");
+        reports.answered(report, &["b".into()]);
+
+        let (report, named) = send(&mut reports, &["c"]);
+        assert_eq!(named, (set(&["c"]), list(&["a"])), "then only changes");
+        // Another push of `c`'s files waits for a report made after it.
+        reports.again.insert("c".into(), reports.made + 1);
+        reports.answered(report, &[]);
+        let (report, named) = send(&mut reports, &["c"]);
+        assert_eq!(named, (set(&["c"]), list(&[])));
+        reports.answered(report, &[]);
+        assert_eq!(send(&mut reports, &["c"]).1, (set(&[]), list(&[])));
+
+        reports.resets += 1;
+        assert_eq!(send(&mut reports, &["c"]).1, (set(&["c"]), None));
     }
 
     #[tokio::test]

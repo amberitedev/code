@@ -70,21 +70,19 @@ await call('RemoveFriend', { id: recipient.id }, owner.token)
 await refused(call('AddFriend', { id: owner.id }, owner.token), 'Forbidden')
 await call('AddFriend', { id: recipient.id }, owner.token)
 await refused(call('AddFriend', { id: recipient.id }, owner.token), 'Conflict')
-const pending = await call('ListFriends', undefined, recipient.token)
+const friendsOf = async (account) => (await call('GetAccount', undefined, account.token)).friends
 NodeAssert.ok(
-	pending.some(
-		(friend) => friend.id === recipient.id && friend.friendId === owner.id && !friend.accepted,
+	(await friendsOf(recipient)).some(
+		(friend) => friend.user.id === owner.id && !friend.sent && !friend.accepted,
 	),
 )
 await call('AddFriend', { id: owner.id }, recipient.token)
 NodeAssert.ok(
-	(await call('ListFriends', undefined, owner.token)).some(
-		(friend) => friend.id === recipient.id && friend.accepted,
-	),
+	(await friendsOf(owner)).some((friend) => friend.user.id === recipient.id && friend.accepted),
 )
-NodeAssert.deepEqual(await call('ListFriends', undefined, stranger.token), [])
+NodeAssert.deepEqual(await friendsOf(stranger), [])
 await call('BlockUser', { id: owner.id }, recipient.token)
-NodeAssert.deepEqual(await call('ListFriends', undefined, owner.token), [])
+NodeAssert.deepEqual(await friendsOf(owner), [])
 await refused(call('AddFriend', { id: recipient.id }, owner.token), 'Forbidden')
 await call('UnblockUser', { id: owner.id }, recipient.token)
 await call('AddFriend', { id: recipient.id }, owner.token)
@@ -200,8 +198,7 @@ try {
 	const session = await call('LogInTwoFactor', { flow: login.flow, code: backup[0] })
 	NodeAssert.equal(session.userId, owner.id)
 	await refused(call('LogInTwoFactor', { flow: login.flow, code: backup[0] }), 'InvalidCredentials')
-	await refused(call('ListUserNotifications', { id: owner.id }, recipient.token), 'Forbidden')
-	const notifications = await call('ListUserNotifications', { id: owner.id }, owner.token)
+	const { notifications } = await call('GetAccount', undefined, owner.token)
 	NodeAssert.ok(
 		notifications.some((notification) => notification.body.type === 'two_factor_enabled'),
 	)

@@ -260,6 +260,6 @@ export class CoreStorage extends Query.Service<CoreStorage>()('servers/CoreStora
  */
 export const dangerous = Effect.fn('servers.dangerous')(function* (coreId: string) {
 	const backend = yield* Backend
-	const { ticket } = yield* backend.IssueTicket({ id: coreId })
+	const { ticket } = yield* backend.ReachCore({ id: coreId, dialer: null })
 	return { headers: { [TICKET_HEADER]: ticket } }
 })

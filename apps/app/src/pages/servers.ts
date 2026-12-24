@@ -1,3 +1,4 @@
+import { Desktop } from '@amberite/client-runtime/desktop'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
@@ -35,13 +36,17 @@ const ServersEvents = UiSchema.TaggedEnum({
 
 const navigation = Router.navigable(AppRoute)
 
-/** Reads the account's Cores again. */
+/** Asks the backend for the account now. Its Cores then list themselves. */
 class RetryCores extends Command.Service<RetryCores>()('servers/RetryCores', {
 	args: {},
 	success: Message,
-	invalidates: () => [AccountCores.entry({})],
 }) {
-	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Retried())))
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => () => desktop.RefreshAccount().pipe(Effect.ignore, Effect.as(Message.Retried())),
+		),
+	)
 }
 
 /** `/hosting/manage`: every server on the account's Cores, and where Cores and servers are added. */

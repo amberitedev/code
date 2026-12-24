@@ -40,6 +40,11 @@ export const UploadStatus = Schema.Struct({
 	missing: Schema.Array(Sha256),
 	/** The version is stored whole, so nothing is left to send. */
 	complete: Schema.Boolean,
+	/**
+	 * The backend knows it is, so members can install the version. The Core adds this on the way
+	 * out, once it told the backend: a store knows no backend.
+	 */
+	confirmed: Schema.optionalKey(Schema.Boolean),
 })
 export type UploadStatus = typeof UploadStatus.Type
 

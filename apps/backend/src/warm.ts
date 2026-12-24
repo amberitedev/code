@@ -1,18 +1,25 @@
+import type { InstanceUser, InviteLink } from '@amberite/contracts/backend'
 import { env } from 'cloudflare:workers'
 import * as Context from 'effect/Context'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
 
-import type { Account } from './common/auth'
+import type { AccountRow } from './common/auth'
+import type { NotificationRow } from './common/notifications'
 import { Origin } from './common/services'
 import type { Env } from './common/types'
+import type { ListedRow } from './cores'
 import { TicketKey } from './cores/tickets'
 import { answer, isolate, services } from './rpc'
 import type { InstanceRow } from './sharing/access'
-import { EMPTY_ROOT } from './sharing/pool'
-import type { VersionRow } from './sharing/versions'
+import { EMPTY_ROOT, ENTRY_BYTES, HASH_BYTES, type VersionRow } from './sharing/pool'
 
 /** What every query answers: an account, a share it owns and that share's one version, in one. */
-const ROW: Account & { locked: number } & InstanceRow & VersionRow = {
+const ROW: AccountRow &
+	InstanceRow &
+	VersionRow &
+	NotificationRow &
+	InstanceUser &
+	InviteLink & { locked: number; game_version: string; loader: string } = {
 	id: 'warm',
 	username: 'warm',
 	email: 'warm@local.invalid',
@@ -48,68 +55,94 @@ const ROW: Account & { locked: number } & InstanceRow & VersionRow = {
 	bytes: 0,
 	added: 0,
 	ready: 1,
+	objects: 0,
+	preview: 0,
+	game_version: '1.21.1',
+	loader: 'fabric',
+	avatarUrl: null,
+	joinedAt: '2026-01-01T00:00:00.000Z',
+	joinType: 'owner',
+	lastPlayed: null,
+	expiration: '9999-01-01T00:00:00.000Z',
+	maxUses: 0,
+	uses: 0,
+	user_id: 'warm',
+	body: '{"type":"warm"}',
+	read: 0,
 }
 
-const RESULT = { results: [ROW], success: true, meta: {} }
-
-const answering = (result: object) => {
-	const statement = { bind: () => statement, all: async () => result }
-	return statement
+const CORE: ListedRow = {
+	id: 'warm',
+	owner_id: 'warm',
+	name: 'warm',
+	address: 'https://192.0.2.1:16662',
+	public_address: null,
+	cert_fingerprint: null,
+	version: null,
+	created: '2026-01-01T00:00:00.000Z',
+	last_seen: '2026-01-01T00:00:00.000Z',
 }
-const found = answering(RESULT)
-const nothing = answering({ ...RESULT, results: [] })
+
+/** A statement that answers `results`, whatever it asks. */
+const answering = (...results: object[]) => {
+	const result = { results, success: true, meta: {} }
+	const bound = { result, bind: () => bound, all: async () => result }
+	return bound
+}
+const found = answering(ROW)
+const core = answering(CORE)
+const nothing = answering()
 
 const BINDINGS = {
 	DB: {
-		// Asks whether another push is still uploading, which would refuse this one.
-		prepare: (sql: string) =>
-			sql.startsWith('SELECT 1 FROM shared_instance_versions') ? nothing : found,
-		batch: async (statements: unknown[]) => statements.map(() => RESULT),
+		prepare: (sql: string) => {
+			if (sql.startsWith('SELECT * FROM cores')) return core
+			// Asks for a version still uploading, which would refuse this push.
+			const uploading = 'SELECT * FROM shared_instance_versions'
+			return sql.startsWith(uploading) && sql.includes('ready = 0') ? nothing : found
+		},
+		batch: async (statements: { result: object }[]) => statements.map(({ result }) => result),
 	} as unknown as D1Database,
 	FILES: {
-		get: async () => ({}),
+		get: async () => ({ body: null, size: 0 }),
 		put: async () => ({}),
 		delete: async () => {},
 	} as unknown as R2Bucket,
+	FRIENDS: { getByName: () => ({ relay: async () => {} }) } as unknown as Env['FRIENDS'],
 }
 
-const HASH = '0'.repeat(64)
-const FILES = Array.from({ length: 16 }, (_, index) => ({
-	fileName: `mods/warm-${index}.jar`,
-	fileType: 'mod',
-	fileSize: 1,
-	sha1: '0'.repeat(40),
-	sha256: HASH,
-	object: index.toString(16).padStart(64, '0'),
-	objectSize: 17,
-}))
+/** How many files the push has. */
+const OBJECTS = 16
 
-/** The calls that do the most: between them they sign in, read, push and sign a ticket. */
-const CALLS = [
-	['GetCurrentUser', null],
-	['GetLatestVersion', { id: 'warm' }],
-	['AddVersionFiles', { id: 'warm', versionHash: HASH, batch: 0, files: FILES }],
-	[
-		'CreateVersion',
-		{
-			id: 'warm',
-			versionHash: EMPTY_ROOT,
-			batches: 0,
-			content: {
-				modrinthIds: [],
-				modpackId: null,
-				removedFiles: [],
-				gameVersion: '1.21.1',
-				loader: 'fabric',
-				loaderVersion: '',
-			},
-		},
-	],
-	...((env as Env).TICKET_KEY ? [['IssueTicket', { id: 'warm' }] as const] : []),
-] as const
+/** A push's attachment: what `sharing/versions.ts` reads of it, and an empty preview and manifest. */
+const ATTACHMENT = new Uint8Array(OBJECTS * ENTRY_BYTES + 1).fill(1)
+
+/** The calls that do the most: between them they sign in, read, push and sign tickets. */
+const calls = async () => {
+	const hashes = ATTACHMENT.subarray(0, OBJECTS * HASH_BYTES)
+	const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', hashes))
+	const push = {
+		id: 'warm',
+		base: 1,
+		versionHash: Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+		objects: OBJECTS,
+		preview: 0,
+		gameVersion: '1.21.1',
+		loader: 'fabric',
+		name: 'warm',
+	}
+	return [
+		{ tag: 'GetCurrentUser', payload: null },
+		{ tag: 'GetShare', payload: { id: 'warm' } },
+		{ tag: 'CreateVersion', payload: push, attachment: ATTACHMENT },
+		...((env as Env).TICKET_KEY
+			? [{ tag: 'ReachCore', payload: { id: 'warm', dialer: null } }]
+			: []),
+	]
+}
 
 /**
- * Runs `CALLS` against bindings that are not there, as the isolate starts. Its first calls
+ * Runs `calls` against bindings that are not there, as the isolate starts. Its first calls
  * otherwise pay to compile the code they run, which about doubles their cost, and Workers don't
  * bill the start. Nothing here may do I/O, start a timer or draw a random number.
  */
@@ -123,11 +156,12 @@ export async function warmUp() {
 			SecureRandom.make((size) => new Uint8Array(size)),
 		),
 	)
+	const made = await calls()
 	for (let round = 0; round < 20; round++)
-		for (const [tag, payload] of CALLS) {
+		for (const { tag, payload, attachment } of made) {
 			const headers = [['authorization', 'Bearer mra_warm']]
 			const call = JSON.stringify({ _tag: 'Request', id: '0', tag, payload, headers })
-			const { text } = await answer(context, call, [])
+			const { text } = await answer(context, call, [], attachment)
 			if (!text.includes('"Success"')) throw new Error(`Warm-up call ${tag} failed: ${text}`)
 		}
 }

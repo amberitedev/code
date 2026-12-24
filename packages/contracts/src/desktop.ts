@@ -3,7 +3,7 @@ import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { AccountRpcs } from './accounts'
-import { Notification } from './backend'
+import { Account, Notification } from './backend'
 import { DesktopCoreRpcs } from './desktop-cores'
 import { hostPath, Num } from './engine/shared'
 import { BackendRefused, NotSignedIn, SharingUnavailable } from './engine/sharing'
@@ -88,12 +88,34 @@ export const Friends = Schema.Struct({
 })
 export type Friends = typeof Friends.Type
 
+/** The signed-in account as the backend keeps it, besides its friends and notifications. */
+export const AccountState = Schema.TaggedUnion({
+	SignedOut: {},
+	/** Signed in, and the backend has not answered since. It is asked again after growing delays. */
+	Unreachable: { userId: Schema.String },
+	/** As last known: it stays while the backend cannot be reached. */
+	Known: {
+		user: Account.fields.user,
+		preferences: Account.fields.preferences,
+		cores: Account.fields.cores,
+		shares: Account.fields.shares,
+	},
+})
+export type AccountState = typeof AccountState.Type
+
 /** What a call to the backend about friends fails with. */
 const social = Schema.Union([NotSignedIn, SharingUnavailable, BackendRefused])
 const User = { userId: Schema.String }
 
-/** Friends and notifications, which the App's Rust keeps live over the backend's friends socket. */
+/** What the App's Rust keeps live of the account over the backend's friends socket. */
 const SocialRpcs = RpcGroup.make(
+	/** The account once the backend answered or did not, then again after each change. */
+	Rpc.make('WatchAccount', { success: AccountState, stream: true }),
+	/**
+	 * After a call that changed the account, or to try an unreachable backend now. Connected, the
+	 * backend sends each change itself, so this asks nothing.
+	 */
+	Rpc.make('RefreshAccount', { error: social }),
 	/** The friends now, then again after each change. */
 	Rpc.make('WatchFriends', { success: Friends, stream: true }),
 	/** Sends a request to the account with this id or username, or accepts theirs. */

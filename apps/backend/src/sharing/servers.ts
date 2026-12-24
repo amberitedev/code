@@ -1,21 +1,21 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
 import { idList } from '../common/json'
-import { SqlSchema, Statement } from 'effect/sql'
+import { Statement } from 'effect/sql'
 import {
 	type FollowedShare,
 	Forbidden,
 	type InstanceUser,
-	InviteLink,
+	type InviteLink,
 	NotFound,
 } from '@amberite/contracts/backend'
 import * as Effect from 'effect/Effect'
-import * as Schema from 'effect/Schema'
 
-import { notifyMembers, notifyUsers } from '../common/notifications'
-import { all, first, run } from '../common/services'
+import { notifyMembers, type OnlineRow, tellRemoved } from '../common/notifications'
+import { first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { type InstanceRow, PLAYERS, instance, now, sharer } from './access'
+import { instance, now, sharer } from './access'
 import { createLink, inviteesOf, notifyReadyInvites } from './invites'
+import { usersFrom } from './read'
 
 // A Core server's players: the people its Core's owner shares it with. They read the share the
 // server follows without being its members, and join the game at the Core's address.
@@ -47,9 +47,9 @@ export const dropServers = (instanceId: string, ownerIds: string[]) =>
 
 /**
  * A Core's server was deleted or stopped following an instance (`ForgetPlayers`): its
- * players and links go, and the share's members are told. With `shareId`, only while the server
- * still follows that share, so a late call from the Core keeps the players of a share it follows
- * since.
+ * players and links go, and they and the share's members are told. With `shareId`, only while the
+ * server still follows that share, so a late call from the Core keeps the players of a share it
+ * follows since.
  */
 export const forgetServer = Effect.fn('sharing.servers.forgetServer')(function* (
 	coreId: string,
@@ -62,15 +62,20 @@ export const forgetServer = Effect.fn('sharing.servers.forgetServer')(function* 
 	}>`SELECT instance_id FROM hosted_servers WHERE core_id = ${coreId} AND server_id = ${serverId}`
 	if (!server || (shareId !== null && server.instance_id !== shareId)) return
 	// Keyed on the share read above, so a share followed in between keeps its players and links.
-	yield* Effect.orDie(
-		sql.batch(
-			['shared_instance_invites', 'hosted_servers'].map(
+	const [players] = yield* Effect.orDie(
+		sql.batch([
+			sql<OnlineRow>`SELECT p.user_id FROM hosted_server_players p JOIN online_accounts o ON o.user_id = p.user_id WHERE p.core_id = ${coreId} AND p.server_id = ${serverId} AND p.joined_at IS NOT NULL`,
+			...['shared_instance_invites', 'hosted_servers'].map(
 				(table) =>
 					sql`DELETE FROM ${Statement.literal(table)} WHERE core_id = ${coreId} AND server_id = ${serverId} AND instance_id = ${server.instance_id}`,
 			),
-		),
+		]),
 	)
-	yield* notifyMembers(server.instance_id, 'users')
+	yield* notifyMembers({ id: server.instance_id, list: 'users' })
+	yield* tellRemoved(
+		players.map((row) => row.user_id),
+		server.instance_id,
+	)
 })
 
 /**
@@ -132,17 +137,6 @@ export function joinAddress(
 	return server.outside ?? `${host(server.address)}:${server.port}`
 }
 
-/** The server a player reads the share through, with its Core's addresses; null for its owner and members. */
-export const cameThrough = Effect.fn('sharing.servers.cameThrough')(function* (
-	item: InstanceRow,
-	userId: string,
-) {
-	if (item.owner_id === userId) return null
-	return yield* first<
-		HostedServerRow & { address: string; public_address: string | null }
-	>`SELECT s.*, c.address, c.public_address FROM ${Statement.literal(PLAYERS)} JOIN cores c ON c.id = s.core_id WHERE s.instance_id = ${item.id} AND p.user_id = ${userId} AND NOT EXISTS (SELECT 1 FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${userId}) ORDER BY p.joined_at IS NULL, p.joined_at LIMIT 1`
-})
-
 /**
  * Who the caller is to a Core's server, for its players calls (the App's Play tab): the Core's
  * owner invites players, directly or by link, and removes them; so can the owner of the share the
@@ -164,25 +158,6 @@ const serverRoles = Effect.fn('sharing.servers.serverRoles')(function* (
 	}
 })
 
-/** A server's links that still work, as a query's `FROM`. */
-const playerLinks = (coreId: string, serverId: string) =>
-	Statement.literal(
-		'FROM shared_instance_invites WHERE core_id = ? AND server_id = ? AND expiration > ?',
-		[coreId, serverId, now()],
-	)
-
-/** A server's links that still work, soonest to expire first. */
-const serverLinks = SqlSchema.findAll({
-	Request: Schema.Struct({ coreId: Schema.String, serverId: Schema.String }),
-	Result: InviteLink,
-	execute: ({ coreId, serverId }) =>
-		Effect.flatMap(
-			D1Client,
-			(sql) =>
-				sql`SELECT id,expiration,max_uses AS maxUses,uses ${playerLinks(coreId, serverId)} ORDER BY expiration`,
-		),
-})
-
 /** The Core's owner, refused for anyone else. */
 const requireCoreOwner = Effect.fn('sharing.servers.requireCoreOwner')(function* (
 	userId: string,
@@ -198,12 +173,14 @@ export const playerHandlers = {
 		const user = yield* sharer
 		const roles = yield* serverRoles(user.id, coreId, serverId)
 		if (!roles.coreOwner && !roles.shareOwner) return yield* Forbidden.of('serverOwnerOnly')
-		const users =
-			yield* all<InstanceUser>`SELECT user_id AS id, joined_at AS joinedAt, join_type AS joinType, NULL AS lastPlayed FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} ORDER BY joined_at IS NULL, joined_at`
-		const tokens = yield* first<{
-			count: number
-		}>`SELECT COUNT(*) AS count ${playerLinks(coreId, serverId)} AND (max_uses = 0 OR uses < max_uses)`
-		return { users, tokens: tokens?.count ?? 0 }
+		const sql = yield* D1Client
+		const [users, links] = yield* Effect.orDie(
+			sql.batch([
+				sql<InstanceUser>`SELECT p.user_id AS id, u.username, u.avatar_url AS avatarUrl, p.joined_at AS joinedAt, p.join_type AS joinType, NULL AS lastPlayed FROM hosted_server_players p JOIN users u ON u.id = p.user_id WHERE p.core_id = ${coreId} AND p.server_id = ${serverId} ORDER BY p.joined_at IS NULL, p.joined_at`,
+				sql<InviteLink>`SELECT id, expiration, max_uses AS maxUses, uses FROM shared_instance_invites WHERE core_id = ${coreId} AND server_id = ${serverId} AND expiration > ${now()} ORDER BY expiration`,
+			]),
+		)
+		return usersFrom(users, links, roles.coreOwner)
 	}),
 	InvitePlayers: Effect.fn('sharing.servers.InvitePlayers')(function* ({
 		coreId,
@@ -219,7 +196,7 @@ export const playerHandlers = {
 		if (allowed.length)
 			yield* run`INSERT OR IGNORE INTO hosted_server_players (core_id,server_id,user_id,join_type) SELECT ${coreId}, ${serverId}, value, 'invite' FROM json_each(${idList(allowed)})`
 		yield* notifyReadyInvites(followed.instance_id)
-		yield* notifyMembers(followed.instance_id, 'users', user.id)
+		yield* notifyMembers({ id: followed.instance_id, list: 'users' }, user.id)
 		return { failed }
 	}),
 	RemovePlayers: Effect.fn('sharing.servers.RemovePlayers')(function* ({
@@ -237,18 +214,9 @@ export const playerHandlers = {
 			yield* run`DELETE FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`
 		if (roles.server) {
 			const share = roles.server.instance_id
-			yield* notifyMembers(share, 'users', user.id)
-			yield* notifyUsers(
-				ids.filter((id) => id !== user.id),
-				share,
-				'users',
-			)
+			yield* notifyMembers({ id: share, list: 'users' }, user.id)
+			yield* tellRemoved(ids, share)
 		}
-	}),
-	ListPlayerLinks: Effect.fn('sharing.servers.ListPlayerLinks')(function* ({ coreId, serverId }) {
-		const user = yield* sharer
-		yield* requireCoreOwner(user.id, coreId, serverId)
-		return yield* Effect.orDie(serverLinks({ coreId, serverId }))
 	}),
 	CreatePlayerLink: Effect.fn('sharing.servers.CreatePlayerLink')(function* ({
 		coreId,

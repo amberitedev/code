@@ -69,7 +69,7 @@ async fn diff(
 /// update does to their config files ([`unedited_configs`] of what left the share is removed).
 pub(super) async fn shared_instance_update_diffs(
     metadata: &crate::state::InstanceMetadata,
-    version: &InstanceVersion,
+    version: &SharedVersion,
     written: &[ExternalFile],
     removed: &[ExternalFile],
     state: &Engine,
@@ -189,8 +189,8 @@ async fn configs_on_disk<'a>(
 /// What `after` changed over `before`, two versions of the same share, for its version history,
 /// with what `after` holds. Without `before`, everything `after` holds is added.
 pub(super) async fn shared_version_diffs(
-    before: Option<&InstanceVersion>,
-    after: &InstanceVersion,
+    before: Option<&SharedVersion>,
+    after: &SharedVersion,
     state: &Engine,
 ) -> crate::Result<(Vec<SharedInstanceUpdateDiff>, ShareContent)> {
     let after = remote_shared_content(after, state).await?;
@@ -205,7 +205,7 @@ pub(super) async fn shared_version_diffs(
 /// An owner's push: `version`, the latest, then what a push of the instance sends now.
 pub(super) async fn shared_instance_publish_diffs(
     metadata: &crate::state::InstanceMetadata,
-    version: &InstanceVersion,
+    version: &SharedVersion,
     snapshot: &CurrentPublishSnapshot,
     state: &Engine,
 ) -> crate::Result<Vec<SharedInstanceUpdateDiff>> {
@@ -287,12 +287,10 @@ fn local_configuration(
 }
 
 /// What `version` was published with: its owner's own loader.
-fn published_configuration(
-    version: &InstanceVersion,
-) -> ContentSetConfiguration {
+fn published_configuration(version: &SharedVersion) -> ContentSetConfiguration {
     let content = &version.manifest.content;
     ContentSetConfiguration {
-        modpack_version_id: crate::sharing::versions::modpack_id(version)
+        modpack_version_id: crate::sharing::versions::modpack_id(content)
             .map(str::to_owned),
         game_version: content.game_version.clone(),
         loader: LoaderReference {
@@ -305,13 +303,13 @@ fn published_configuration(
 
 /// What a member installs `version` with: see [`instance_loader`].
 pub(super) fn remote_configuration(
-    version: &InstanceVersion,
+    content: &VersionContent,
 ) -> ContentSetConfiguration {
-    let (loader, loader_version) = instance_loader(version);
+    let (loader, loader_version) = instance_loader(content);
     ContentSetConfiguration {
-        modpack_version_id: crate::sharing::versions::modpack_id(version)
+        modpack_version_id: crate::sharing::versions::modpack_id(content)
             .map(str::to_owned),
-        game_version: version.manifest.content.game_version.clone(),
+        game_version: content.game_version.clone(),
         loader: LoaderReference {
             name: loader.as_str().to_string(),
             version: Some(loader_version),
@@ -338,8 +336,8 @@ mod tests {
     use super::*;
     use shared::Hash;
 
-    fn vanilla() -> InstanceVersion {
-        InstanceVersion {
+    fn vanilla() -> SharedVersion {
+        SharedVersion {
             manifest: VersionManifest {
                 content: VersionContent {
                     modrinth_ids: Vec::new(),
@@ -356,7 +354,6 @@ mod tests {
             version: 1,
             ready: true,
             download: None,
-            upload: None,
             reports: None,
         }
     }
@@ -371,6 +368,9 @@ mod tests {
             (published.name.as_str(), published.version),
             ("vanilla", None)
         );
-        assert_eq!(remote_configuration(&version).loader.name, "fabric");
+        assert_eq!(
+            remote_configuration(&version.manifest.content).loader.name,
+            "fabric"
+        );
     }
 }

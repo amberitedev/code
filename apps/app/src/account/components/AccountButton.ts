@@ -1,11 +1,11 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import {
 	GetUsers,
+	WatchAccount,
 	WatchAccounts,
 	WatchClientSettings,
 } from '@amberite/client-runtime/queries/desktop'
 import { SignInFailed, SignInFlow } from '@amberite/contracts/accounts'
-import type { User } from '@amberite/contracts/backend'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
@@ -96,7 +96,7 @@ export class SignIn extends Command.Service<SignIn>()('account/SignIn', {
 	)
 }
 
-export class SwitchAccount extends Command.Service<SwitchAccount>()('account/SwitchAccount', {
+class SwitchAccount extends Command.Service<SwitchAccount>()('account/SwitchAccount', {
 	args: { userId: Schema.String },
 	success: Message,
 }) {
@@ -146,7 +146,74 @@ export class SignOut extends Command.Service<SignOut>()('account/SignOut', { suc
 const ITEM =
 	'flex w-full cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent px-3 py-2 text-left text-sm font-semibold text-primary transition-colors hover:bg-button-bg hover:text-contrast [&>svg]:size-5 [&>svg]:shrink-0'
 
-const userOf = (users: ReadonlyArray<User>, id: string) => users.find((user) => user.id === id)
+const KeptMessage = UiSchema.TaggedEnum({
+	ClickedSwitch: { userId: Schema.String },
+	ClickedRemove: { userId: Schema.String },
+})
+
+/**
+ * The other accounts kept on this device, to switch to or remove. It asks for their names, so it
+ * lives inside the menu, which mounts it only while open.
+ */
+export const KeptAccounts = Html.component({
+	name: 'KeptAccounts',
+	props: Schema.Struct({ ids: Schema.Array(Schema.String) }),
+	model: Schema.Null,
+	message: KeptMessage,
+	events: UiSchema.TaggedEnum({
+		Switch: { userId: Schema.String },
+		Remove: { userId: Schema.String },
+	}),
+	reads: { intl: I18n },
+	queries: { users: { query: GetUsers, args: ({ props }) => ({ ids: props.ids }) } },
+}).make({
+	init: () => null,
+	update: {
+		ClickedSwitch: ($, { userId }) => $.emit({ _tag: 'Switch', userId }),
+		ClickedRemove: ($, { userId }) => $.emit({ _tag: 'Remove', userId }),
+	},
+	view: (h) => {
+		const intl = h.reads.intl
+		const users = AsyncResult.getOrElse(h.queries.users, () => [])
+		return h.div.class('contents').children(
+			h.props.ids.map((id) => {
+				const user = users.find((each) => each.id === id)
+				const name = user?.username ?? id
+				return h.div
+					.key(`account-${id}`)
+					.class('flex items-center gap-1')
+					.children(
+						h.button
+							.attr('type', 'button')
+							.class(ITEM, 'min-w-0 flex-1')
+							.on('click', KeptMessage.ClickedSwitch({ userId: id }))
+							.children(
+								Avatar(h, {
+									key: `avatar-${id}`,
+									props: { src: user?.avatarUrl ?? null, size: '1.25rem', circle: true },
+								}),
+								h.span.class('truncate').children(name),
+							),
+						Tooltip(h, {
+							key: `remove-${id}`,
+							text: intl.formatMessage(messages.removeAccount),
+							side: 'right',
+							trigger: h.button
+								.attrs({
+									type: 'button',
+									'aria-label': `${intl.formatMessage(messages.removeAccount)} ${name}`,
+								})
+								.class(
+									'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-none bg-transparent text-secondary hover:bg-button-bg hover:text-red',
+								)
+								.on('click', KeptMessage.ClickedRemove({ userId: id }))
+								.children(XIcon(h).class('size-4')),
+						}),
+					)
+			}),
+		)
+	},
+})
 
 /**
  * The account at the bottom of the nav rail: a sign-in button, or the signed-in account's avatar
@@ -164,12 +231,7 @@ export const AccountMenu = Html.component({
 	events: AccountButtonEvents,
 	reads: { intl: I18n },
 	queries: {
-		users: {
-			query: GetUsers,
-			args: ({ props }) => ({
-				ids: props.signedIn === null ? props.saved : [props.signedIn, ...props.saved],
-			}),
-		},
+		account: { query: WatchAccount, args: () => ({}) },
 	},
 }).make({
 	init: () => ({ addingFriend: false }),
@@ -212,8 +274,9 @@ export const AccountMenu = Html.component({
 	view: (h, model) => {
 		const { signedIn, saved, developerMode } = h.props
 		const intl = h.reads.intl
-		const users = AsyncResult.isSuccess(h.queries.users) ? h.queries.users.value : []
-		const me = signedIn === null ? undefined : userOf(users, signedIn)
+		const account = AsyncResult.getOrElse(h.queries.account, () => null)
+		const me =
+			account?._tag === 'Known' && account.user.id === signedIn ? account.user : undefined
 		const switcher = [
 			h.p
 				.key('switch-heading')
@@ -224,40 +287,13 @@ export const AccountMenu = Html.component({
 					ArrowLeftRightIcon(h).class('size-4'),
 					intl.formatMessage(messages.switchAccount),
 				),
-			...saved.map((id) => {
-				const user = userOf(users, id)
-				const name = user?.username ?? id
-				return h.div
-					.key(`account-${id}`)
-					.class('flex items-center gap-1')
-					.children(
-						h.button
-							.attr('type', 'button')
-							.class(ITEM, 'min-w-0 flex-1')
-							.on('click', Message.ClickedSwitch({ userId: id }))
-							.children(
-								Avatar(h, {
-									key: `avatar-${id}`,
-									props: { src: user?.avatarUrl ?? null, size: '1.25rem', circle: true },
-								}),
-								h.span.class('truncate').children(name),
-							),
-						Tooltip(h, {
-							key: `remove-${id}`,
-							text: intl.formatMessage(messages.removeAccount),
-							side: 'right',
-							trigger: h.button
-								.attrs({
-									type: 'button',
-									'aria-label': `${intl.formatMessage(messages.removeAccount)} ${name}`,
-								})
-								.class(
-									'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-none bg-transparent text-secondary hover:bg-button-bg hover:text-red',
-								)
-								.on('click', Message.ClickedRemove({ userId: id }))
-								.children(XIcon(h).class('size-4')),
-						}),
-					)
+			KeptAccounts(h, {
+				key: 'kept',
+				props: { ids: saved },
+				onEmit: {
+					Switch: ({ userId }) => Message.ClickedSwitch({ userId }),
+					Remove: ({ userId }) => Message.ClickedRemove({ userId }),
+				},
 			}),
 			h.button
 				.key('add-account')
@@ -301,7 +337,7 @@ export const AccountMenu = Html.component({
 									size: '32px',
 									circle: true,
 									noShadow: true,
-									pending: me === undefined && !AsyncResult.isFailure(h.queries.users),
+									pending: me === undefined && account?._tag !== 'Unreachable',
 									class: 'pointer-events-none !size-8',
 								},
 							}),
@@ -389,6 +425,7 @@ export const AccountButton = Html.component({
 	.pipe(
 		Component.provide(
 			Layer.mergeAll(
+				WatchAccount.layer,
 				WatchAccounts.layer,
 				WatchClientSettings.layer,
 				GetUsers.layer,
