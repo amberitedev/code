@@ -13,6 +13,7 @@ import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
 import { ContentChange } from '../installation/IncompatibleContentModal.ts'
 import { Installation } from '../installation/InstallationSettings.ts'
+import { outlivePage } from '../outlivePage.ts'
 import { ActionFailed } from '../playing/commands.ts'
 import { onCore } from './onCore.ts'
 
@@ -21,6 +22,8 @@ const At = { coreId: Schema.String, coreName: Schema.String, serverId: Schema.St
 const explain = Effect.catchCause((cause: Parameters<typeof causeMessage>[0]) =>
 	Effect.fail(new ActionFailed({ reason: causeMessage(cause) })),
 )
+
+const TRY_LATER = 'Please try again later.'
 
 /**
  * The addons to turn off before a change. One from outside Modrinth cannot be checked against the
@@ -66,7 +69,7 @@ export const makeChangeInstallation = Effect.gen(function* () {
 			core.InstallLoader({ serverId, ...installation }),
 		)
 		if (content === 'keep') return yield* install
-		const turnedOff = yield* onEngine({ _tag: 'Core', coreId, name: coreName }, (engine) =>
+		yield* onEngine({ _tag: 'Core', coreId, name: coreName }, (engine) =>
 			Effect.gen(function* () {
 				const rows = Option.getOrElse(
 					yield* engine.WatchContent({ instanceId: serverId }).pipe(Stream.runHead),
@@ -85,21 +88,11 @@ export const makeChangeInstallation = Effect.gen(function* () {
 				const addons = addonsToDisable(rows, content, compatible)
 				for (const addon of addons)
 					yield* engine.SetSide({ instanceId: serverId, ...addon, enabled: false })
-				return addons.length > 0
 			}),
 		).pipe(Effect.provideContext(context))
-		yield* turnedOff
-			? install.pipe(
-					Effect.catchCause((cause) =>
-						Effect.fail(new ActionFailed({ reason: `${causeMessage(cause)} ${STAYS_OFF}` })),
-					),
-				)
-			: install
+		yield* install
 	})
 })
-
-const STAYS_OFF =
-	'The content that was turned off for this stays off. Turn it back on in the Content tab.'
 
 /** Installs another loader or game version on a stopped server, once `content` is turned off. */
 export class ChangeInstallation extends Command.Service<ChangeInstallation>()(
@@ -107,7 +100,10 @@ export class ChangeInstallation extends Command.Service<ChangeInstallation>()(
 	{ args: { ...At, installation: Installation, content: ContentChange }, error: ActionFailed },
 ) {
 	static readonly layer = this.toLayer(
-		Effect.map(makeChangeInstallation, (change) => (args) => change(args).pipe(explain)),
+		Effect.map(
+			makeChangeInstallation,
+			(change) => (args) => change(args).pipe(outlivePage, explain),
+		),
 	)
 }
 
@@ -122,8 +118,7 @@ const applyAgain = Effect.fn('RepairServer.applyAgain')(function* (
 	{ id, name, sharedInstanceId }: LinkedInstance,
 	installation: Installation | null,
 ) {
-	if (sharedInstanceId === null)
-		return yield* new ActionFailed({ reason: `Push ${name} to this server again to repair it.` })
+	if (sharedInstanceId === null) return yield* new ActionFailed({ reason: TRY_LATER })
 	if (installation !== null)
 		yield* onCore(cores, coreId, (core) => core.InstallLoader({ serverId, ...installation }))
 	const applied = yield* onCore(cores, coreId, (core) =>
@@ -153,7 +148,7 @@ const applyAgain = Effect.fn('RepairServer.applyAgain')(function* (
 	)
 	const linked = Option.getOrNull(applied)
 	if (linked?.state !== 'upToDate')
-		return yield* new ActionFailed({ reason: linked?.error ?? `${name} was not installed again.` })
+		return yield* new ActionFailed({ reason: linked?.error ?? TRY_LATER })
 })
 
 /** What a repair installs again. */
@@ -189,7 +184,7 @@ export class RepairServer extends Command.Service<RepairServer>()('servers/Repai
 								FollowsNoPack: () => applyAgain(cores, coreId, serverId, linked, installation),
 							}),
 						),
-				}).pipe(explain, Effect.provideContext(context))
+				}).pipe(outlivePage, explain, Effect.provideContext(context))
 			}
 		}),
 	)
@@ -210,13 +205,8 @@ export class UnlinkInstance extends Command.Service<UnlinkInstance>()('servers/U
 				state === 'upToDate'
 					? onEngine({ _tag: 'Core', coreId, name: coreName }, (engine) =>
 							engine.UnlinkSharedInstance({ instanceId: serverId }),
-						).pipe(Effect.asVoid, explain, Effect.provideContext(context))
-					: Effect.fail(
-							new ActionFailed({
-								reason:
-									"The instance's last update is not installed on this server. Retry it or push again, then unlink.",
-							}),
-						)
+						).pipe(Effect.asVoid, outlivePage, explain, Effect.provideContext(context))
+					: Effect.fail(new ActionFailed({ reason: TRY_LATER }))
 		}),
 	)
 }

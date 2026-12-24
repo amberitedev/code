@@ -4,7 +4,6 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
-import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import CircleAlertIcon from '@modrinth/assets/icons/circle-alert.svg?view'
 import PowerOffIcon from '@modrinth/assets/icons/power-off.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
@@ -35,17 +34,13 @@ const messages = defineMessages({
 		defaultMessage: 'Incompatibility warning',
 	},
 	versionBody: {
-		id: 'installation-settings.incompatible-content.game-version-keep-body',
+		id: 'installation-settings.incompatible-content.game-version-disable-body',
 		defaultMessage:
-			'Some installed content may not work on the new game version. You can disable what is incompatible, or keep everything on and update it yourself in the Content tab.',
+			'When changing the game version, we can disable incompatible installed content.',
 	},
 	changeLoader: {
 		id: 'installation-settings.incompatible-content.change-loader-button',
 		defaultMessage: 'Change loader',
-	},
-	keep: {
-		id: 'installation-settings.incompatible-content.keep-button',
-		defaultMessage: 'Keep content on',
 	},
 	disableConflicts: {
 		id: 'installation-settings.incompatible-content.disable-conflicts-button',
@@ -137,7 +132,7 @@ export const IncompatibleContentModal = Html.component({
 										),
 								),
 						],
-					}),
+					}).class('shadow-none'),
 					InlineBackup(h, {
 						key: `backup:${model.opening}`,
 						props: {
@@ -160,22 +155,13 @@ export const IncompatibleContentModal = Html.component({
 									CircleAlertIcon(h).class('size-5').attr('aria-hidden', 'true'),
 									t(messages.changeLoader),
 								)
-						: [
-								Button(h, { disabled })
-									.key('disable')
-									.on('click', Message.Picked({ change: 'disableIncompatible' }))
-									.children(
-										PowerOffIcon(h).class('size-5').attr('aria-hidden', 'true'),
-										t(messages.disableConflicts),
-									),
-								Button(h, { type: 'colored', color: 'orange', disabled })
-									.key('keep')
-									.on('click', Message.Picked({ change: 'keep' }))
-									.children(
-										CheckIcon(h).class('size-5').attr('aria-hidden', 'true'),
-										t(messages.keep),
-									),
-							],
+						: Button(h, { disabled })
+								.key('disable')
+								.on('click', Message.Picked({ change: 'disableIncompatible' }))
+								.children(
+									PowerOffIcon(h).class('size-5').attr('aria-hidden', 'true'),
+									t(messages.disableConflicts),
+								),
 				),
 			},
 		})

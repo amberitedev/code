@@ -109,6 +109,11 @@ it.effect('an instance from a modpack file is unlinked before it is shared', () 
 	),
 )
 
+// Narrow windows draw the same people as cards, so a button is there twice.
+const removeAna = HtmlLocator.role('button', { name: 'Revoke access for ana' }).pipe(
+	Locator.inside(HtmlLocator.role('table')),
+)
+
 it.effect(
 	'an owner removes a member once they confirm, telling the backend someone invited is still pending',
 	() =>
@@ -118,7 +123,7 @@ it.effect(
 				.loaded('members', [ana, bo])
 				.loaded('links', [])
 				.expectMount(FocusInputOnClick({}))
-				.click(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
+				.click(removeAna)
 				.click(HtmlLocator.role('button', { name: 'Revoke access' }))
 				.expectExact(
 					ShareAction.make({
@@ -131,7 +136,6 @@ it.effect(
 )
 
 const lastUser = Locator.text('This is the last user', { exact: false })
-const removeAna = HtmlLocator.role('button', { name: 'Revoke access for ana' })
 
 it.effect('removing the last member ends sharing only while no invite link works', () =>
 	Effect.gen(function* () {

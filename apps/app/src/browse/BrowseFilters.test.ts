@@ -10,6 +10,7 @@ import {
 	parseDependencyOption,
 	providedBy,
 	serverClausesOf,
+	serverEnvironmentClauses,
 	settle,
 } from './BrowseFilters.ts'
 
@@ -152,4 +153,13 @@ it('a locked section searches by the instance, and an unlocked one by its picks'
 	const picks = [{ type: 'loader', option: 'forge' }]
 	expect(inForce(picks, provided, [])).toEqual(provided)
 	expect(inForce(picks, provided, ['loader'])).toEqual([provided[0], ...picks])
+})
+
+it('a search for a server leaves out only what is singleplayer, unless it is asked where it runs', () => {
+	const locked = [{ type: 'environment', option: 'server' }]
+	const all = ['environment NOT IN [`singleplayer_only`]']
+	expect(clausesOf(locked, 'modpack', serverEnvironmentClauses('modpack', null, true))).toEqual(all)
+	expect(serverEnvironmentClauses('mod', null, false)).toEqual(all)
+	expect(serverEnvironmentClauses('mod', 'player', false)).toEqual(['environment = `client_only`'])
+	expect(serverEnvironmentClauses('shader', 'player', false)).toBeUndefined()
 })

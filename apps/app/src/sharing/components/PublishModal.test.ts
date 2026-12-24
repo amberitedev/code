@@ -1,4 +1,3 @@
-import { ALLOWANCE_BYTES } from '@amberite/contracts/limits'
 import { FileTreeSelect } from '@amberite/ui/components/base/FileTreeSelect'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -41,7 +40,6 @@ it.effect('pushes the files the owner ticked and drops the ones they unticked', 
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('storage', { used: 0, allowance: ALLOWANCE_BYTES, shares: [] })
 				.loaded('preview', preview)
 				.expect(pushButton)
 				.toBeDisabled()
@@ -87,7 +85,6 @@ it.effect('asks before a restart disconnects players, and can leave the server r
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('storage', { used: 0, allowance: ALLOWANCE_BYTES, shares: [] })
 				.loaded('preview', preview)
 				.click(HtmlLocator.role('button', { name: 'Push and restart' }))
 				.expect(Locator.text('2 players are on the server', { exact: false }))
@@ -98,39 +95,17 @@ it.effect('asks before a restart disconnects players, and can leave the server r
 	),
 )
 
-it.effect('warns before a push goes over the account storage', () =>
-	Effect.map(
-		HtmlScene.make(PublishModalNoDeps, { instanceId: 'mine', serverCoreId: null }),
-		(scene) => {
-			const warning = Locator.text('This push may need more than your 3 GiB', { exact: false })
-			scene
-				.shared(I18n, englishIntl)
-				.loaded('storage', { used: ALLOWANCE_BYTES - 1, allowance: ALLOWANCE_BYTES, shares: [] })
-				.loaded('preview', {
-					...preview,
-					files: [{ ...file('world.zip', false), size: 1024 }],
-				})
-				.expect(warning)
-				.toBeAbsent()
-				.childEmit(FileTreeSelect, picks('world.zip'))
-				.expect(warning)
-				.toExist()
-		},
-	),
-)
-
 it.effect("a server's own share is pushed with nothing changed, and stays open until it is", () =>
 	Effect.map(
 		HtmlScene.make(PublishModalNoDeps, {
 			instanceId: 'smp',
 			serverCoreId: null,
-			server: { coreId: 'home', running: true, thenPlay: true },
+			server: { coreId: 'home', running: true, before: 'play' as const },
 		}),
 		(scene) => {
 			const push = HtmlLocator.role('button', { name: 'Push update and play' })
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('storage', { used: 0, allowance: ALLOWANCE_BYTES, shares: [] })
 				.loaded('preview', preview)
 				.click(push)
 				.expectExact(
@@ -156,12 +131,11 @@ it.effect("a server's own share is pushed with nothing changed, and stays open u
 
 it.effect('restarts a running server for changed content, and closes when the share is gone', () =>
 	Effect.gen(function* () {
-		const server = { coreId: 'home', running: true, thenPlay: false }
+		const server = { coreId: 'home', running: true, before: null }
 		const props = { instanceId: 'smp', serverCoreId: null, server }
 		const changed = yield* HtmlScene.make(PublishModalNoDeps, props)
 		changed
 			.shared(I18n, englishIntl)
-			.loaded('storage', { used: 0, allowance: ALLOWANCE_BYTES, shares: [] })
 			.loaded('preview', {
 				...preview,
 				diffs: [
@@ -190,7 +164,6 @@ it.effect('restarts a running server for changed content, and closes when the sh
 		const gone = yield* HtmlScene.make(PublishModalNoDeps, props)
 		gone
 			.shared(I18n, englishIntl)
-			.loaded('storage', { used: 0, allowance: ALLOWANCE_BYTES, shares: [] })
 			.loaded('preview', null)
 			.sent(
 				Notifications,

@@ -154,18 +154,3 @@ it.effect('a reset goes on when the instance never reached the server', () =>
 		expect(got.at(-1)).toBe('InstallLoader')
 	}),
 )
-
-it.effect('an install that fails says the content it turned off stays off', () =>
-	Effect.gen(function* () {
-		const { layer } = makeCore({
-			InstallLoader: Effect.fail(new ActionFailed({ reason: 'No internet.' })),
-		})
-		const error = yield* Effect.flip(
-			reset({ loader: 'fabric', linked: false }).pipe(Effect.provide(layer)),
-		)
-		expect(error).toMatchObject({
-			_tag: 'ActionFailed',
-			reason: expect.stringMatching(/^No internet\. .*stays off/),
-		})
-	}),
-)

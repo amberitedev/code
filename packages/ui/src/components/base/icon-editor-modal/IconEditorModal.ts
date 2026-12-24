@@ -312,7 +312,7 @@ export const IconEditorModal = Html.component({
 						.children(
 							h.div
 								.class(
-									'flex w-full flex-col items-center gap-3.5 rounded-xl border border-solid border-surface-4 bg-surface-2 p-5',
+									'flex w-full flex-col items-center gap-3.5 rounded-[20px] border border-solid border-surface-4 bg-surface-2 p-5',
 								)
 								.children(
 									preview('132px'),
@@ -384,7 +384,7 @@ export const IconEditorModal = Html.component({
 													'aria-pressed': isSelected ? 'true' : 'false',
 												})
 												.class(
-													'icon-option icon-outline relative aspect-square w-[calc((100%_-_3.125rem)/6)] shrink-0 cursor-pointer rounded-xl border-0 p-0',
+													'icon-option icon-outline relative aspect-square w-[calc((100%_-_3.125rem)/6)] shrink-0 cursor-pointer rounded-[20px] border-0 p-0',
 													isSelected && 'icon-outline-selected',
 												)
 												.style(iconBackgroundStyle(option.background))
@@ -417,7 +417,7 @@ export const IconEditorModal = Html.component({
 												'aria-pressed': isSelected ? 'true' : 'false',
 											})
 											.class(
-												'icon-option icon-outline relative aspect-square w-full cursor-pointer overflow-hidden rounded-xl border-0 bg-transparent p-0',
+												'icon-option icon-outline relative aspect-square w-full cursor-pointer overflow-hidden rounded-[20px] border-0 bg-transparent p-0',
 												isSelected && 'icon-outline-selected',
 											)
 											.on(

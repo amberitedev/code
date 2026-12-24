@@ -1,4 +1,4 @@
-import { Machine, Performance, Properties, Server, Startup } from '@amberite/contracts/core'
+import { Performance, Properties, Server, Startup } from '@amberite/contracts/core'
 import { Cores } from '@amberite/client-runtime/core'
 import { NotificationChange, type NotificationType } from '@amberite/ui/providers/notifications'
 import * as Effect from 'effect/Effect'
@@ -18,8 +18,6 @@ export const pageProps = {
 export const PageEvents = UiSchema.TaggedEnum({
 	/** The page left the settings, for something else it opened or started. */
 	Closed: {},
-	/** While it changes the server in steps, which the page going away would cut short. */
-	Busy: { busy: Schema.Boolean },
 	/** The user confirmed deleting the server. The server's own page does it, as this one goes with it. */
 	Deleting: {},
 })
@@ -93,23 +91,6 @@ export class ServerPerformance extends Query.Service<ServerPerformance>()(
 			(cores) =>
 				({ coreId, serverId }) =>
 					onCore(cores, coreId, (core) => core.GetPerformance({ serverId })).pipe(unread),
-		),
-	)
-}
-
-/** The computer a Core runs on. */
-export class CoreMachine extends Query.Service<CoreMachine>()('servers/CoreMachine', {
-	args: { coreId: Schema.String },
-	success: Machine,
-	error: SettingUnread,
-	staleTime: '1 minute',
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) =>
-				({ coreId }) =>
-					onCore(cores, coreId, (core) => core.GetMachine()).pipe(unread),
 		),
 	)
 }

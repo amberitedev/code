@@ -28,8 +28,8 @@ it.effect('the card opens the server, and its address is copied instead', () =>
 		s.shared(I18n, englishIntl)
 			.expect(HtmlLocator.role('link', { name: 'Survival' }))
 			.toHaveAttribute('href', '/hosting/manage/survival')
-			.click(HtmlLocator.role('button', { name: '192.168.1.5:25565' }))
-			.expectExact(CopyText.make({ text: '192.168.1.5:25565' }))
+			.click(HtmlLocator.role('button', { name: '192.168.1.5' }))
+			.expectExact(CopyText.make({ text: '192.168.1.5' }))
 			.resolve(CopyText, Component.noop)
 			.sent(Notifications, copiedAddress(englishIntl))
 	}),

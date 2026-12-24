@@ -3,19 +3,22 @@ import { Engine } from '@amberite/client-runtime/engine'
 import { engineAt, feedKeys, Where } from '@amberite/client-runtime/instances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { Log, LogType } from '@amberite/contracts/engine'
+import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { FilterPills } from '@amberite/ui/components/base/FilterPills'
+import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { ShareModal } from '@amberite/ui/components/modal/ShareModal'
 import { openTerminal, type TerminalHandle } from '@amberite/ui/composables/terminal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import {
 	buildConsoleFilterPredicate,
 	colorize,
 	ConsoleFilterLevel,
+	getHighlightVersion,
+	highlightAppendedRange,
 	rewriteTerminal,
 } from '@amberite/ui/layouts/shared/console/composables/console-filtering'
 import type { LogLine } from '@amberite/ui/layouts/shared/console/types'
@@ -32,7 +35,6 @@ import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import { HttpClient } from 'effect/http'
-import * as Option from 'effect/Option'
 import * as FiberHandle from 'effect/FiberHandle'
 import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
@@ -40,8 +42,8 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { Command, Component, Mount, Query, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Command, Component, Mount, Query, Subscription, UiSchema } from 'effect/ui'
+import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { CommandInput } from '../../servers/components/CommandInput.ts'
 import { engines, onEngine } from '../../content/engineCall.ts'
@@ -55,19 +57,24 @@ const messages = defineMessages({
 	liveLog: { id: 'app.instance.logs.live', defaultMessage: 'Live Log' },
 	expand: { id: 'app.instance.logs.expand', defaultMessage: 'Expand' },
 	share: { id: 'app.instance.logs.share', defaultMessage: 'Share' },
-	shared: { id: 'app.instance.logs.shared', defaultMessage: 'Link copied' },
-	couldNotShare: {
-		id: 'app.instance.logs.share-failed',
-		defaultMessage: 'Could not share the log',
-	},
+	shareTitle: { id: 'app.instance.logs.share-title', defaultMessage: 'Share Logs' },
+	shareFailed: { id: 'app.instance.logs.share-failed', defaultMessage: 'Failed to share logs' },
 	collapse: { id: 'app.instance.logs.collapse', defaultMessage: 'Collapse' },
-	all: { id: 'app.instance.logs.filter.all', defaultMessage: 'All' },
+	levels: { id: 'app.instance.logs.filter.label', defaultMessage: 'Log levels' },
 	error: { id: 'app.instance.logs.filter.error', defaultMessage: 'Error' },
 	warn: { id: 'app.instance.logs.filter.warn', defaultMessage: 'Warn' },
 	info: { id: 'app.instance.logs.filter.info', defaultMessage: 'Info' },
 	debug: { id: 'app.instance.logs.filter.debug', defaultMessage: 'Debug' },
 	trace: { id: 'app.instance.logs.filter.trace', defaultMessage: 'Trace' },
 	deleteTitle: { id: 'app.instance.logs.delete.title', defaultMessage: 'Delete log file' },
+	deleteWarning: {
+		id: 'app.instance.logs.delete.warning',
+		defaultMessage: 'This is irreversible',
+	},
+	deleteFailed: {
+		id: 'app.instance.logs.delete-failed',
+		defaultMessage: 'Failed to delete log file',
+	},
 	deleteDescription: {
 		id: 'app.instance.logs.delete.description',
 		defaultMessage: 'Deleting this log file cannot be undone. Are you sure you want to continue?',
@@ -80,16 +87,7 @@ const messages = defineMessages({
 		id: 'servers.console.empty',
 		defaultMessage: 'Start the server to see its console',
 	},
-	latestInUse: {
-		id: 'app.instance.logs.delete-latest',
-		defaultMessage: 'Cannot delete latest.log while the instance is running',
-	},
-	latestInUseServer: {
-		id: 'servers.console.delete-latest',
-		defaultMessage: 'Cannot delete latest.log while the server is running',
-	},
 	scrollToBottom: { id: 'ui.terminal.scroll-to-bottom', defaultMessage: 'Scroll to bottom' },
-	couldNotRead: { id: 'app.instance.logs.read-failed', defaultMessage: 'Could not read the log' },
 })
 
 /** What the console shows: the running game's output, or a saved log. */
@@ -171,55 +169,22 @@ class DeleteLog extends Command.Service<DeleteLog>()('playing/DeleteLog', {
 	)
 }
 
-/**
- * Uploads the log to mclo.gs, as Modrinth's App does, and copies the link. Answers the link.
- * mclo.gs hides IP addresses and access tokens in what it shows.
- */
+/** Uploads the lines to mclo.gs, which hides IP addresses and access tokens. Answers the link. */
 class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
-	args: { where: Where, instanceId: Schema.String, source: LogSource },
+	args: { content: Schema.String },
 	success: Schema.String,
 	error: Schema.String,
 }) {
 	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const context = yield* engines
-			const http = yield* HttpClient.HttpClient
-			return ({ where, instanceId, source }) =>
-				Effect.gen(function* () {
-					const engine = yield* engineAt(where)
-					// A Core has no live log to read at once, but its latest file holds the same lines.
-					const file =
-						source._tag === 'File'
-							? source
-							: where._tag === 'Core'
-								? { logType: 'infoLog' as const, filename: 'latest.log' }
-								: null
-					const content =
-						file === null
-							? yield* engine.WatchLiveLog({ instanceId }).pipe(
-									Stream.filter((event) => event._tag === 'Buffered'),
-									Stream.runHead,
-									Effect.map(Option.match({ onNone: () => '', onSome: (event) => event.output })),
-								)
-							: yield* engine.GetInstanceLogOutput({
-									instanceId,
-									logType: file.logType,
-									filename: file.filename,
-								})
-					const url = yield* createPaste(content).pipe(
+		Effect.map(
+			HttpClient.HttpClient,
+			(http) =>
+				({ content }) =>
+					createPaste(content).pipe(
 						Effect.provideService(HttpClient.HttpClient, http),
-					)
-					yield* Effect.tryPromise({
-						try: () => navigator.clipboard.writeText(url),
-						catch: () => 'The clipboard refused the link',
-					}).pipe(Effect.ignore)
-					return url
-				}).pipe(
-					Effect.scoped,
-					Effect.mapError((error) => error.message),
-					Effect.provideContext(context),
-				)
-		}),
+						Effect.mapError((error) => error.message),
+					),
+		),
 	)
 }
 
@@ -227,6 +192,8 @@ class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
 const ConsoleReport = UiSchema.TaggedEnum({
 	HasLines: { any: Schema.Boolean, debug: Schema.Boolean, trace: Schema.Boolean },
 	FailedRead: { reason: Schema.String },
+	/** The lines shown, as `shares` asked. */
+	Collected: { content: Schema.String },
 	/** Whether the view follows the output. */
 	Followed: { atBottom: Schema.Boolean },
 })
@@ -234,8 +201,15 @@ type ConsoleReport = typeof ConsoleReport.Type
 
 const MAX_LINES = 200_000
 
+const isShownLine = (filters: ReadonlyArray<ConsoleFilterLevel>, search: string) => {
+	const ofLevel = buildConsoleFilterPredicate(filters)
+	const query = search.trim().toLowerCase()
+	return (line: LogLine) =>
+		(ofLevel === null || ofLevel(line)) && line.text.toLowerCase().includes(query)
+}
+
 /**
- * The console: a terminal that shows `source`, filtered by level and with `search` highlighted.
+ * The console: a terminal that shows the lines of `source` that pass `filters` and match `search`.
  * A live source follows the game; changing the source loads the other one.
  */
 export const ShowLog = Mount.makeStream(
@@ -251,6 +225,8 @@ export const ShowLog = Mount.makeStream(
 			clears: Schema.Number,
 			/** One more goes to the newest line. */
 			scrolls: Schema.Number,
+			/** One more reports the lines shown. */
+			shares: Schema.Number,
 		},
 	},
 	(node: HTMLElement, first, changes) =>
@@ -271,13 +247,14 @@ export const ShowLog = Mount.makeStream(
 						debug: lines.some((line) => line.level === 'debug'),
 						trace: lines.some((line) => line.level === 'trace'),
 					})
-				const redraw = () =>
-					rewriteTerminal(
-						terminal.terminal,
-						lines,
-						buildConsoleFilterPredicate(args.filters),
-						args.search || undefined,
-					)
+				let written = false
+				const shownOf = (some: ReadonlyArray<LogLine>) =>
+					some.filter(isShownLine(args.filters, args.search))
+				const redraw = () => {
+					const shown = shownOf(lines)
+					written = shown.length > 0
+					rewriteTerminal(terminal.terminal, shown, null, args.search)
+				}
 				const replace = (next: Array<LogLine>) => {
 					lines = next.slice(-MAX_LINES)
 					report(hasLines())
@@ -294,9 +271,17 @@ export const ShowLog = Mount.makeStream(
 						after.trace !== before.trace
 					)
 						report(after)
-					const shown = buildConsoleFilterPredicate(args.filters)
-					for (const line of more)
-						if (shown === null || shown(line)) terminal.writeln(colorize(line))
+					const shown = shownOf(more)
+					if (shown.length === 0) return
+					const { terminal: xterm } = terminal
+					const buffer = xterm.buffer.active
+					const from = buffer.baseY + buffer.cursorY
+					const version = getHighlightVersion(xterm)
+					const text = shown.map((line) => colorize(line)).join('\r\n')
+					xterm.write(written ? `\r\n${text}` : text, () =>
+						highlightAppendedRange(xterm, from, version),
+					)
+					written = true
 				}
 				let seen = -1
 				const watchCore = (coreId: string) =>
@@ -349,6 +334,7 @@ export const ShowLog = Mount.makeStream(
 										}),
 									)
 				const loading = yield* FiberHandle.make()
+				const searching = yield* FiberHandle.make()
 				yield* FiberHandle.run(loading, load(args.source))
 				yield* Stream.runForEach(changes, (next) =>
 					Effect.gen(function* () {
@@ -362,8 +348,21 @@ export const ShowLog = Mount.makeStream(
 							replace([])
 						} else if (next.scrolls !== previous.scrolls) {
 							terminal.scrollToBottom()
-						} else if (next.search !== previous.search || next.filters !== previous.filters) {
+						} else if (next.shares !== previous.shares) {
+							report(
+								ConsoleReport.Collected({
+									content: shownOf(lines)
+										.map(({ text }) => text)
+										.join('\n'),
+								}),
+							)
+						} else if (next.filters !== previous.filters) {
 							redraw()
+						} else if (next.search !== previous.search) {
+							yield* FiberHandle.run(
+								searching,
+								Effect.sync(redraw).pipe(Effect.delay('200 millis')),
+							)
 						}
 					}),
 				).pipe(Effect.forkScoped)
@@ -382,6 +381,9 @@ const Message = UiSchema.TaggedEnum({
 	FailedShare: { reason: Schema.String },
 	ConfirmedDelete: {},
 	CancelledDelete: {},
+	ClosedShare: {},
+	/** The game or the server runs, so its `latest.log` is the live log. */
+	StartedRunning: {},
 	ToggledFullscreen: {},
 	ClickedScroll: {},
 	DeletedLog: {},
@@ -397,12 +399,17 @@ const Model = Schema.Struct({
 	hasDebug: Schema.Boolean,
 	hasTrace: Schema.Boolean,
 	confirmingDelete: Schema.Boolean,
+	sharing: Schema.Boolean,
+	/** The shared log's link, kept while its window closes. */
+	sharedUrl: Schema.String,
 	fullscreen: Schema.Boolean,
 	atBottom: Schema.Boolean,
 	clears: Schema.Number,
 	scrolls: Schema.Number,
+	shares: Schema.Number,
 })
 
+const FILTER = 'level'
 const filterLevels = ['error', 'warn', 'info', 'debug', 'trace'] as const
 
 const whereOf = (server: { readonly coreId: string } | undefined): Where =>
@@ -456,11 +463,27 @@ export const InstanceLogsNoDeps = Html.component({
 		hasDebug: false,
 		hasTrace: false,
 		confirmingDelete: false,
+		sharing: false,
+		sharedUrl: '',
 		fullscreen: false,
 		atBottom: true,
 		clears: 0,
 		scrolls: 0,
+		shares: 0,
 	}),
+	subscriptions: ({ props, model, queries }) => [
+		Subscription.make(
+			'running',
+			props.server?.running ??
+				(AsyncResult.isSuccess(queries.processes) &&
+					isPlaying(queries.processes.value, props.instanceId)),
+			(running) => (running ? Stream.make(Message.StartedRunning()) : Stream.empty),
+		),
+		model.fullscreen &&
+			HtmlSubscription.onDocument('keydown', ({ key, modal }) =>
+				key === 'Escape' && !modal ? Message.ToggledFullscreen() : undefined,
+			),
+	],
 	update: {
 		PickedSource: ($, { key }) => {
 			const log = shownLogs($).find((log) => sourceKey(fileSource(log)) === key)
@@ -480,36 +503,19 @@ export const InstanceLogsNoDeps = Html.component({
 				: $.evolve({ clears: $.model.clears + 1 }),
 		ClickedScroll: ($) => $.evolve({ scrolls: $.model.scrolls + 1 }),
 		ClickedDelete: ($) => $.evolve({ confirmingDelete: true }),
-		ClickedShare: ($) =>
-			$.run(
-				ShareLog.make({
-					where: whereOf($.props.server),
-					instanceId: $.props.instanceId,
-					source: $.model.source,
-				}).pipe(
-					Command.match({
-						onSuccess: (url) => Message.SharedLog({ url }),
-						onFailure: (reason) => Message.FailedShare({ reason }),
-					}),
-				),
-			),
-		SharedLog: ($, { url }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.shared),
-						text: url,
-						type: 'success',
-					},
-				}),
-			),
+		ClickedShare: ($) => $.evolve({ shares: $.model.shares + 1 }),
+		SharedLog: ($, { url }) => $.evolve({ sharing: true, sharedUrl: url }),
+		ClosedShare: ($) => $.evolve({ sharing: false }),
+		StartedRunning: ($) =>
+			$.model.source._tag === 'File' && $.model.source.filename === 'latest.log'
+				? $.evolve({ source: LogSource.cases.Live.make({}) })
+				: $.model,
 		FailedShare: ($, { reason }) =>
 			$.send(
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.couldNotShare),
+						title: $.reads.intl.formatMessage(messages.shareFailed),
 						text: reason,
 						type: 'error',
 					},
@@ -519,7 +525,7 @@ export const InstanceLogsNoDeps = Html.component({
 		ConfirmedDelete: ($) => {
 			const source = $.model.source
 			if (source._tag === 'Live') return $.evolve({ confirmingDelete: false })
-			return $.evolve({ confirmingDelete: false }).run(
+			return $.run(
 				DeleteLog.make({
 					where: whereOf($.props.server),
 					instanceId: $.props.instanceId,
@@ -533,13 +539,13 @@ export const InstanceLogsNoDeps = Html.component({
 				),
 			)
 		},
-		DeletedLog: ($) => $.evolve({ source: LogSource.cases.Live.make({}) }),
+		DeletedLog: ($) => $.evolve({ confirmingDelete: false, source: LogSource.cases.Live.make({}) }),
 		FailedDelete: ($, { reason }) =>
 			$.send(
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+						title: $.reads.intl.formatMessage(messages.deleteFailed),
 						text: reason,
 						type: 'error',
 					},
@@ -551,12 +557,21 @@ export const InstanceLogsNoDeps = Html.component({
 				HasLines: ({ any, debug, trace }) =>
 					$.evolve({ hasLines: any, hasDebug: debug, hasTrace: trace }),
 				Followed: ({ atBottom }) => $.evolve({ atBottom }),
+				Collected: ({ content }) =>
+					$.run(
+						ShareLog.make({ content }).pipe(
+							Command.match({
+								onSuccess: (url) => Message.SharedLog({ url }),
+								onFailure: (reason) => Message.FailedShare({ reason }),
+							}),
+						),
+					),
 				FailedRead: ({ reason }) =>
 					$.send(
 						Notifications,
 						NotificationChange.Added({
 							notification: {
-								title: $.reads.intl.formatMessage(messages.couldNotRead),
+								title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 								text: reason,
 								type: 'error',
 							},
@@ -579,15 +594,20 @@ export const InstanceLogsNoDeps = Html.component({
 			{ value: 'live', label: intl.formatMessage(messages.liveLog) },
 			...listed.map((log) => ({ value: sourceKey(fileSource(log)), label: log.filename })),
 		]
-		const quiet = (button: ReturnType<typeof Button<typeof Message.Type>>) =>
-			button.class('!text-sm !font-medium')
+		const disconnected = server?.connected === false
 		return h.div
 			.class(
 				'flex flex-1 flex-col gap-2',
 				server === undefined || model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
 				model.fullscreen && 'fixed inset-0 z-[15] bg-surface-1 p-6 py-8 pt-12',
 			)
+			.attr('data-console-fullscreen', model.fullscreen ? '' : undefined)
 			.children(
+				model.fullscreen &&
+					h.div
+						.key('drag')
+						.attr('data-tauri-drag-region', '')
+						.class('absolute inset-x-0 top-0 h-12'),
 				h.div.class('flex shrink-0 flex-col gap-2').children(
 					h.div.class('flex items-center gap-2').children(
 						Input(h, {
@@ -612,45 +632,53 @@ export const InstanceLogsNoDeps = Html.component({
 						}),
 					),
 					h.div.class('flex items-center justify-between').children(
-						FilterPills(h, {
-							value: model.filters.filter((level) => level !== 'all'),
-							options: filterLevels
-								.filter(
-									(level) =>
-										(level !== 'debug' || model.hasDebug) && (level !== 'trace' || model.hasTrace),
-								)
-								.map((level) => ({
-									id: level,
-									label: intl.formatMessage(messages[level]),
-								})),
-							all: intl.formatMessage(messages.all),
-							onInput: (filters) => Message.PickedFilters({ filters }),
+						DropdownFilterBar(h, {
+							key: 'levels',
+							props: {
+								label: intl.formatMessage(messages.levels),
+								categories: [],
+								value: { [FILTER]: model.filters.filter((level) => level !== 'all') },
+								quickFilters: filterLevels
+									.filter(
+										(level) =>
+											(level !== 'debug' || model.hasDebug) &&
+											(level !== 'trace' || model.hasTrace),
+									)
+									.map((level) => ({
+										key: FILTER,
+										value: level,
+										label: intl.formatMessage(messages[level]),
+									})),
+								compact: true,
+								showIcon: false,
+								showClear: false,
+							},
+							onEmit: {
+								Changed: ({ values }) => Message.PickedFilters({ filters: values }),
+								ClearedAll: () => undefined,
+								Toggled: () => undefined,
+								Hovered: () => undefined,
+							},
 						}),
-						h.div.class('flex items-center gap-1').children(
+						h.div.class('flex items-center gap-2').children(
 							live &&
 								model.hasLines &&
-								quiet(Button(h, { type: 'quiet' }))
+								Button(h, { type: 'quiet', size: 'lg' })
 									.on('click', Message.ClickedClear())
 									.children(XIcon(h), intl.formatMessage(commonMessages.clearButton)),
 							!live &&
-								(model.source._tag === 'File' && running && model.source.filename === 'latest.log'
-									? Tooltip(h, {
-											key: 'delete',
-											text: intl.formatMessage(
-												server === undefined ? messages.latestInUse : messages.latestInUseServer,
-											),
-											trigger: quiet(
-												Button(h, { type: 'quiet', color: 'red', disabled: true }),
-											).children(TrashIcon(h), intl.formatMessage(commonMessages.deleteLabel)),
-										})
-									: quiet(Button(h, { type: 'quiet', color: 'red', interaction: 'filled' }))
-											.on('click', Message.ClickedDelete())
-											.children(TrashIcon(h), intl.formatMessage(commonMessages.deleteLabel))),
+								Button(h, { type: 'quiet', size: 'lg', color: 'red', interaction: 'filled' })
+									.on('click', Message.ClickedDelete())
+									.children(TrashIcon(h), intl.formatMessage(commonMessages.deleteLabel)),
 							model.hasLines &&
-								quiet(Button(h, { type: 'quiet', disabled: h.isRunning(ShareLog) }))
+								Button(h, {
+									type: 'quiet',
+									size: 'lg',
+									disabled: disconnected || h.isRunning(ShareLog),
+								})
 									.on('click', Message.ClickedShare())
 									.children(ShareIcon(h), intl.formatMessage(messages.share)),
-							quiet(Button(h, { type: 'quiet' }))
+							Button(h, { type: 'quiet', size: 'lg' })
 								.on('click', Message.ToggledFullscreen())
 								.children(
 									model.fullscreen ? ContractIcon(h) : ExpandIcon(h),
@@ -662,7 +690,7 @@ export const InstanceLogsNoDeps = Html.component({
 				h.div
 					.class(
 						server === undefined || model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
-						'flex w-full flex-1 flex-col overflow-hidden rounded-xl border border-solid border-(--color-divider-dark) bg-surface-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.12)]',
+						'card-surface flex w-full flex-1 flex-col overflow-hidden rounded-[20px] bg-surface-2',
 					)
 					.children(
 						h.div
@@ -680,6 +708,7 @@ export const InstanceLogsNoDeps = Html.component({
 										filters: model.filters,
 										clears: model.clears,
 										scrolls: model.scrolls,
+										shares: model.shares,
 									}).pipe(Mount.map((report) => Message.Reported({ report }))),
 								),
 								live &&
@@ -698,6 +727,11 @@ export const InstanceLogsNoDeps = Html.component({
 													),
 												),
 										),
+								disconnected &&
+									h.div
+										.key('disconnected')
+										.attr('aria-hidden', 'true')
+										.class('pointer-events-none absolute inset-0 z-20 bg-surface-3'),
 								!model.atBottom &&
 									h.div.class('absolute bottom-4 right-4 z-10').children(
 										IconButton(h, {
@@ -717,23 +751,48 @@ export const InstanceLogsNoDeps = Html.component({
 									coreId: server.coreId,
 									serverId: instanceId,
 									running,
-									connected: server.connected,
 								},
 							}),
 					),
-				ConfirmModal(h, {
+				ShareModal(h, {
+					key: 'share',
+					props: {
+						open: model.sharing,
+						header: intl.formatMessage(messages.shareTitle),
+						url: model.sharedUrl,
+					},
+					onEmit: { Hide: () => Message.ClosedShare() },
+				}),
+				NewModal(h, {
 					key: 'delete',
 					props: {
 						open: model.confirmingDelete,
-						title: intl.formatMessage(messages.deleteTitle),
-						description: intl.formatMessage(messages.deleteDescription),
-						proceedLabel: intl.formatMessage(commonMessages.deleteLabel),
-						danger: true,
+						header: intl.formatMessage(messages.deleteTitle),
+						fade: 'danger',
+						maxWidth: '500px',
+						hasActions: true,
 					},
-					onEmit: {
-						Proceed: () => Message.ConfirmedDelete(),
-						Hide: () => Message.CancelledDelete(),
-						AfterHide: () => undefined,
+					onEmit: { Hide: () => Message.CancelledDelete(), AfterHide: () => undefined },
+					slots: {
+						body: Admonition(h, {
+							type: 'critical',
+							header: intl.formatMessage(messages.deleteWarning),
+							body: intl.formatMessage(messages.deleteDescription),
+						}).class('shadow-none'),
+						actions: h.div.class('flex justify-end gap-2').children(
+							Button(h, { type: 'outlined' })
+								.on('click', Message.CancelledDelete())
+								.children(
+									XIcon(h).attr('aria-hidden', 'true'),
+									intl.formatMessage(commonMessages.cancelButton),
+								),
+							Button(h, { type: 'colored', color: 'red', disabled: h.isRunning(DeleteLog) })
+								.on('click', Message.ConfirmedDelete())
+								.children(
+									TrashIcon(h).attr('aria-hidden', 'true'),
+									intl.formatMessage(commonMessages.deleteLabel),
+								),
+						),
 					},
 				}),
 			)

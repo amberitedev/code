@@ -166,14 +166,23 @@ it.effect('puts what failed in front, retries it, and dismisses all that ended',
 	),
 )
 
-it.effect('a failed restore has no Retry, as a Core only makes a backup again', () =>
+it.effect('a failed restore is made again once the server is stopped', () =>
 	scene(
 		{
 			installs: [],
 			backups: queue([backup('b1', 'Nightly', [{ ...failedOperation, operationType: 'restore' }])]),
 		},
 		(s) =>
-			s.expect(Locator.text('The disk is full.')).toExist().expect(button('Retry')).toBeAbsent(),
+			s
+				.click(button('Retry'))
+				.expectExact(
+					StepServerBackup.make({
+						...target,
+						step: { _tag: 'RetryRestore', backupId: 'b1', operationId: 7 },
+					}),
+				)
+				.resolve(StepServerBackup, { _tag: 'Succeeded' }),
+		{ power: 'stopped' },
 	),
 )
 

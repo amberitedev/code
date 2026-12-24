@@ -40,8 +40,8 @@ const messages = defineMessages({
 		defaultMessage: 'Choose version',
 	},
 	search: {
-		id: 'project.versions.search-placeholder',
-		defaultMessage: 'Search {count, number} versions...',
+		id: 'instances.updater-modal.search-placeholder',
+		defaultMessage: 'Search version...',
 	},
 	none: { id: 'instances.updater-modal.no-versions', defaultMessage: 'No versions found' },
 	loading: {
@@ -178,7 +178,8 @@ export const newestFor = (versions: ReadonlyArray<Version>, channel: ReleaseChan
 	return undefined
 }
 
-const matchesFilters = (version: Version, filters: NonNullable<Choosing['filters']>) => {
+/** Whether a version is for one of the picked game versions and loaders; none picked takes any. */
+export const matchesFilters = (version: Version, filters: NonNullable<Choosing['filters']>) => {
 	const loaders = new Set(
 		filters.loaders.flatMap((loader) => [...getCompatibleLoaderAliases(loader)]),
 	)
@@ -198,6 +199,7 @@ export const ChooseVersionModal = Html.component({
 	name: 'ChooseVersionModal',
 	props: Schema.Struct({
 		open: Schema.Boolean,
+		/** Without one, every version fits. */
 		target: Schema.optional(InstallTarget),
 		choosing: Schema.NullOr(Choosing),
 	}),
@@ -242,22 +244,21 @@ export const ChooseVersionModal = Html.component({
 				: []
 			const warned = choosing !== null && choosing.filters !== null
 			const compatible = (version: Version) =>
-				target !== undefined &&
+				target === undefined ||
 				versionMatchesCompatibilityTarget(
 					{ game_versions: version.gameVersions, loaders: version.loaders },
 					{ ...target, projectType: choosing?.projectType },
 				)
+			const channel = target?.channel ?? 'release'
 			const first =
-				target === undefined
-					? undefined
-					: ((choosing?.filters
-							? newestFor(
-									versions.filter((version) => matchesFilters(version, choosing.filters!)),
-									target.channel,
-								)
-							: undefined) ??
-						newestFor(versions.filter(compatible), target.channel) ??
-						versions[0])
+				(choosing?.filters
+					? newestFor(
+							versions.filter((version) => matchesFilters(version, choosing.filters!)),
+							channel,
+						)
+					: undefined) ??
+				newestFor(versions.filter(compatible), channel) ??
+				versions[0]
 			const selected = versions.find((version) => version.id === picked) ?? first
 			const query = search.trim().toLowerCase()
 			const shown = versions.filter(
@@ -361,7 +362,7 @@ export const ChooseVersionModal = Html.component({
 											value: search,
 											icon: SearchIcon,
 											wrapperClass: 'w-full',
-											placeholder: intl.formatMessage(messages.search, { count: versions.length }),
+											placeholder: intl.formatMessage(messages.search),
 											onInput: (value) => Message.Searched({ search: String(value ?? '') }),
 										}),
 									),
@@ -382,6 +383,7 @@ export const ChooseVersionModal = Html.component({
 													),
 										),
 									!warned &&
+										target !== undefined &&
 										h.div
 											.key('incompatible')
 											.class(

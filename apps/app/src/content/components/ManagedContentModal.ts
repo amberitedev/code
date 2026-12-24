@@ -8,21 +8,50 @@ import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { TypeTabs } from '@amberite/ui/components/base/TypeTabs'
+import { SortMenu } from '@amberite/ui/components/base/SortMenu'
+import { Toggle } from '@amberite/ui/components/base/Toggle'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
 import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
+import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component, UiSchema } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
-import { ContentType } from '../content.ts'
-import { ContentSummary, ContentVersion, type SummarizedContent } from './ContentSummary.ts'
+import { readPreferences } from '../../servers/preferences.ts'
+import { ChangeContent, SetSides } from '../commands.ts'
+import { DEFAULT_SORT } from '../content-view.ts'
+import {
+	type ContentEntry,
+	ContentFilters,
+	ContentSort,
+	ContentType,
+	heldFile,
+	isOn,
+	filterOptions,
+	offeredFilters,
+	passesFilters,
+	searchEntries,
+	sortEntries,
+	sortFields,
+	toManagedEntry,
+} from '../content.ts'
+import { ContentMessage, SideQuestion } from '../message.ts'
+import { messages as contentMessages, stateLabels } from '../messages.ts'
+import { type ContentSide, sidesOf, sidesToRestore, sideWarning } from '../sides.ts'
+import { SIDES_LAYOUT } from './ContentRow.ts'
+import { ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
+import { filterCategories, sortChoices } from './ContentToolbar.ts'
+import { ConfirmSide, EnabledFor, EnabledForHeader } from './EnabledFor.ts'
 
 const messages = defineMessages({
 	search: {
@@ -45,17 +74,37 @@ const messages = defineMessages({
 		id: 'instances.managed-content-modal.no-results',
 		defaultMessage: 'No projects match your search.',
 	},
+	failedOnServer: {
+		id: 'hosting.content.failed-to-load-modpack-content',
+		defaultMessage: 'Failed to load modpack content',
+	},
 })
 
 const Message = UiSchema.TaggedEnum({
 	Searched: { search: Schema.String },
 	SelectedType: { type: ContentType },
+	PickedSort: { sort: ContentSort },
+	ChangedFilter: { type: ContentType, key: Schema.String, values: Schema.Array(Schema.String) },
+	Toggled: { path: Schema.String, enabled: Schema.Boolean },
+	ClickedSide: { path: Schema.String, side: SideQuestion.fields.side, enabled: Schema.Boolean },
+	ConfirmedSide: {},
+	ClosedSide: {},
+	Changed: { path: Schema.String },
+	FailedChange: { path: Schema.String, sides: Schema.Boolean, reason: Schema.String },
+	FailedLoad: { reason: Schema.String },
 	Hid: {},
 })
 
 const ManagedContentModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
-const COLUMNS = 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 px-6'
+const failure = (title: string, text: string) =>
+	NotificationChange.Added({ notification: { title, text, type: 'error' } })
+
+const PLAIN_LAYOUT = {
+	columns: 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 px-6',
+	wideOnly: 'flex',
+	row: 'h-[74px]',
+}
 
 const Source = Schema.TaggedUnion({
 	/** The modpack this instance follows. */
@@ -67,6 +116,73 @@ const Source = Schema.TaggedUnion({
 	},
 })
 
+type Item = ManagedContentItem
+
+const itemsOf = (
+	queries: {
+		readonly modpack: AsyncResult.AsyncResult<ReadonlyArray<Item>, unknown>
+		readonly notInstalled: AsyncResult.AsyncResult<ReadonlyArray<Item>, unknown>
+	},
+	source: typeof Source.Type,
+) => (source._tag === 'Modpack' ? queries.modpack : queries.notInstalled)
+
+const entryAt = (items: AsyncResult.AsyncResult<ReadonlyArray<Item>, unknown>, path: string) =>
+	(AsyncResult.isSuccess(items) ? items.value : [])
+		.map(toManagedEntry)
+		.find((entry) => entry.row.path === path)
+
+type Pack = Extract<typeof Source.Type, { readonly _tag: 'Modpack' }>
+
+/** What came of a change, whose failure names the file by `title`. */
+const outcome = (path: string, title: string, sides: boolean, { where }: Pack) =>
+	Command.map((result: ContentMessage) =>
+		result._tag === 'FailedChange' || result._tag === 'FailedSides'
+			? Message.FailedChange({ path, sides, reason: result.reason })
+			: result._tag === 'FileInUse'
+				? Message.FailedChange({ path, sides, reason: heldFile(where, title) })
+				: Message.Changed({ path }),
+	)
+
+const setSides = (
+	pack: Pack,
+	{ row: { path }, title }: ContentEntry,
+	sides: ReadonlyArray<{ readonly side: ContentSide; readonly enabled: boolean }>,
+) =>
+	SetSides.make({ where: pack.where, instanceId: pack.instanceId, path, sides }).pipe(
+		outcome(path, title, true, pack),
+	)
+
+const Model = Schema.Struct({
+	search: Schema.String,
+	type: Schema.NullOr(ContentType),
+	sort: ContentSort,
+	/** The picked filters of each tab. */
+	filters: Schema.Record(Schema.String, ContentFilters),
+	/** The files being changed. */
+	busy: Schema.Array(Schema.String),
+	asking: Schema.Struct({ open: Schema.Boolean, question: SideQuestion }),
+})
+
+const fresh: typeof Model.Type = {
+	search: '',
+	type: null,
+	sort: DEFAULT_SORT,
+	filters: {},
+	busy: [],
+	asking: {
+		open: false,
+		question: { path: '', side: 'server', enabled: true, warning: 'incompatible', title: '' },
+	},
+}
+
+const changing = (path: string) => ({
+	busy: (busy: ReadonlyArray<string>) => [...busy, path],
+})
+
+const ended = (path: string) => ({
+	busy: (busy: ReadonlyArray<string>) => busy.filter((each) => each !== path),
+})
+
 /** The files a modpack or a share brings, by type. The parent sets `open` false on `Closed`. */
 export const ManagedContentModal = Html.component({
 	name: 'ManagedContentModal',
@@ -76,8 +192,12 @@ export const ManagedContentModal = Html.component({
 		title: Schema.String,
 		sourceName: Schema.String,
 		sourceIconUrl: Schema.NullOr(Schema.String),
+		/** Each file can be turned on or off for the server and for its players. */
+		sides: Schema.optional(Schema.Boolean),
+		/** Why nothing can change now. */
+		refused: Schema.optional(Schema.String),
 	}),
-	model: Schema.Struct({ search: Schema.String, type: Schema.NullOr(ContentType) }),
+	model: Model,
 	message: Message,
 	events: ManagedContentModalEvents,
 	reads: { intl: I18n },
@@ -99,96 +219,212 @@ export const ManagedContentModal = Html.component({
 	},
 })
 	.make({
-		init: () => ({ search: '', type: null }),
+		init: () => fresh,
+		subscriptions: ({ props, queries }) => {
+			const items = itemsOf(queries, props.source)
+			return [
+				props.open &&
+					AsyncResult.isFailure(items) &&
+					Subscription.make('failed-load', causeMessage(items.cause), (reason) =>
+						Stream.succeed(Message.FailedLoad({ reason })),
+					),
+			]
+		},
 		update: {
 			Searched: ($, { search }) => $.evolve({ search }),
 			SelectedType: ($, { type }) => $.evolve({ type }),
-			Hid: ($) => $.set({ search: '', type: null }).emit(ManagedContentModalEvents.Closed()),
+			PickedSort: ($, { sort }) => $.evolve({ sort }),
+			ChangedFilter: ($, { type, key, values }) =>
+				$.evolve({
+					filters: (filters) => {
+						const { [key]: _, ...others } = filters[type] ?? {}
+						return {
+							...filters,
+							[type]: values.length === 0 ? others : { ...others, [key]: values },
+						}
+					},
+				}),
+			Toggled: ($, { path, enabled }) => {
+				const { source } = $.props
+				const entry = entryAt(itemsOf($.queries, source), path)
+				if (entry === undefined || source._tag !== 'Modpack' || $.model.busy.includes(path))
+					return $.model
+				// A server's file shows its switch at once, so nothing waits for the Core.
+				const next = source.where._tag === 'Core' ? $ : $.evolve(changing(path))
+				// Its file is on already, only no side has it.
+				return entry.row.enabled && !isOn(entry)
+					? next.run(
+							setSides(
+								source,
+								entry,
+								sidesToRestore(entry).map((side) => ({ side, enabled: true })),
+							),
+						)
+					: next.run(
+							ChangeContent.make({
+								where: source.where,
+								instanceId: source.instanceId,
+								paths: [path],
+								change: enabled ? 'enable' : 'disable',
+							}).pipe(outcome(path, entry.title, false, source)),
+						)
+			},
+			ClickedSide: ($, { path, side, enabled }) => {
+				const { source } = $.props
+				const entry = entryAt(itemsOf($.queries, source), path)
+				if (entry === undefined || source._tag !== 'Modpack') return $.model
+				const warning = readPreferences(source.instanceId).warnOnIncompatibleContent
+					? sideWarning(entry, side, enabled)
+					: null
+				return warning === null
+					? $.run(setSides(source, entry, [{ side, enabled }]))
+					: $.evolve({
+							asking: {
+								open: true,
+								question: { path, side, enabled, warning, title: entry.title },
+							},
+						})
+			},
+			ConfirmedSide: ($) => {
+				const { source } = $.props
+				const { path, side, enabled } = $.model.asking.question
+				const entry = entryAt(itemsOf($.queries, source), path)
+				const next = $.evolve({ asking: (asking) => ({ ...asking, open: false }) })
+				return entry === undefined || source._tag !== 'Modpack'
+					? next
+					: next.run(setSides(source, entry, [{ side, enabled }]))
+			},
+			ClosedSide: ($) => $.evolve({ asking: (asking) => ({ ...asking, open: false }) }),
+			Changed: ($, { path }) => $.evolve(ended(path)),
+			FailedChange: ($, { path, sides, reason }) => {
+				const name = entryAt(itemsOf($.queries, $.props.source), path)?.title ?? path
+				return $.evolve(ended(path)).send(
+					Notifications,
+					failure(
+						$.reads.intl.formatMessage(
+							sides ? contentMessages.sidesFailed : contentMessages.toggleFailed,
+							{ name },
+						),
+						reason,
+					),
+				)
+			},
+			FailedLoad: ($, { reason }) => {
+				const { source } = $.props
+				return $.set(fresh)
+					.emit(ManagedContentModalEvents.Closed())
+					.send(
+						Notifications,
+						failure(
+							$.reads.intl.formatMessage(
+								source._tag === 'Modpack' && source.where._tag === 'Core'
+									? messages.failedOnServer
+									: commonMessages.errorNotificationTitle,
+							),
+							reason,
+						),
+					)
+			},
+			Hid: ($) => $.set(fresh).emit(ManagedContentModalEvents.Closed()),
 		},
 		view: (h, model) => {
 			const intl = h.reads.intl
 			const t = intl.formatMessage
-			const { props, queries } = h
-			const { source } = props
-			const content: AsyncResult.AsyncResult<
-				ReadonlyArray<ManagedContentItem>,
-				unknown
-			> = source._tag === 'Modpack' ? queries.modpack : queries.notInstalled
+			const { source, sides = false, refused, ...props } = h.props
+			const content = itemsOf(h.queries, source)
 			const search =
 				source._tag === 'NotInstalled'
 					? {}
 					: source.where._tag === 'Core'
 						? { i: source.instanceId, core: source.where.coreId }
 						: { i: source.instanceId }
-			const summarize = ({
-				project,
-				version,
-				owner,
-				embedded_metadata: embedded,
-				...item
-			}: ManagedContentItem): SummarizedContent => ({
-				type: item.project_type === 'shaderpack' ? 'shader' : item.project_type,
-				title: project?.title ?? embedded?.name ?? item.file_name,
-				iconUrl: project?.icon_url ?? null,
-				tintBy: project?.id ?? item.file_name,
-				projectHref:
-					project === null
-						? undefined
-						: AppRoute.Description.href({ params: { id: project.id }, search }),
-				owner:
-					owner === null
-						? undefined
-						: {
-								name: owner.name,
-								avatarUrl: owner.avatar_url,
-								isUser: owner.type === 'user',
-								href:
-									owner.type === 'user'
-										? AppRoute.User.href({ params: { user: owner.name } })
-										: `https://modrinth.com/organization/${owner.id}`,
-							},
-				uploaded: project === null,
-				enabled: item.enabled,
-				versionNumber: version?.version_number,
-				versionHref:
-					project === null || version === null
-						? undefined
-						: AppRoute.Version.href({ params: { id: project.id, version: version.id }, search }),
-				fileName: item.file_name,
-			})
-			const all = AsyncResult.isSuccess(content)
-				? content.value
-						.map((item) => ({ id: item.id, content: summarize(item) }))
-						.toSorted((a, b) => a.content.title.localeCompare(b.content.title))
-				: []
-			const types = ContentType.literals.filter((type) =>
-				all.some(({ content }) => content.type === type),
-			)
-			const type = types.find((each) => each === model.type) ?? types[0]
-			const ofType = all.filter(({ content }) => content.type === type)
-			const query = model.search.trim().toLowerCase()
-			const shown = ofType.filter(({ content }) =>
-				[content.title, content.owner?.name ?? '', content.fileName].some((text) =>
-					text.toLowerCase().includes(query),
-				),
-			)
+			const all = AsyncResult.isSuccess(content) ? content.value.map(toManagedEntry) : []
+			const types = ContentType.literals.filter((type) => all.some((entry) => entry.type === type))
+			const type = types.find((each) => each === model.type) ?? types[0] ?? 'mod'
+			const ofType = all.filter((entry) => entry.type === type)
+			const options = filterOptions(ofType, { member: false, sides })
+			const filters = offeredFilters(model.filters[type] ?? {}, options)
+			const searched = searchEntries(sortEntries(all, model.sort), model.search)
+			const shown = searched.filter((entry) => entry.type === type && passesFilters(entry, filters))
+			const layout = sides
+				? { ...SIDES_LAYOUT, columns: `${SIDES_LAYOUT.columns} !px-6` }
+				: PLAIN_LAYOUT
+			const width = sides ? '1080px' : '928px'
+			const column = (label: string) =>
+				h.span.attr('role', 'columnheader').class('font-semibold text-secondary').children(label)
+
+			const row = (entry: ContentEntry, index: number) => {
+				const { path } = entry.row
+				const { project, version } = entry
+				const on = sidesOf(entry)
+				const summary = {
+					...summarize(entry, intl),
+					projectHref: project && AppRoute.Description.href({ params: { id: project.id }, search }),
+					versionHref:
+						project &&
+						version &&
+						AppRoute.Version.href({ params: { id: project.id, version: version.id }, search }),
+				}
+				return h.div
+					.key(path)
+					.attr('role', 'row')
+					.class(
+						layout.columns,
+						layout.row,
+						'border-0 border-t border-solid border-surface-4',
+						index % 2 === 1 ? 'bg-surface-1.5' : 'bg-surface-2',
+						sides && refused !== undefined && 'opacity-50 grayscale',
+					)
+					.children(
+						ContentSummary(h, { key: path, intl, content: summary }),
+						sides &&
+							h.div.class('min-w-0').children(
+								on &&
+									EnabledFor(h, {
+										key: path,
+										intl,
+										sides: on,
+										refused,
+										onChange: (side, enabled) => Message.ClickedSide({ path, side, enabled }),
+									}),
+							),
+						h.div.class('min-w-0', layout.wideOnly).children(ContentVersion(h, summary)),
+						sides &&
+							h.div.class('flex justify-end').children(
+								HoverTip(h, {
+									key: `toggle-tip:${path}`,
+									text: refused,
+									labelled: false,
+									trigger: Toggle(h, {
+										key: `toggle:${path}`,
+										value: isOn(entry),
+										disabled: refused !== undefined,
+										label: entry.title,
+										onInput: (enabled) => Message.Toggled({ path, enabled }),
+									}),
+								}),
+							),
+					)
+			}
+
 			const centered = h.div.class(
 				'flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-secondary',
 			)
 			return NewModal(h, {
-				props: { open: props.open, width: '928px', maxWidth: '928px', noPadding: true },
+				props: { open: props.open, width, maxWidth: width, noPadding: true },
 				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 				slots: {
 					title: h.div.class('flex items-center gap-3').children(
-						Avatar(h, {
-							key: 'source',
-							props: {
-								src: props.sourceIconUrl,
-								alt: props.sourceName,
-								size: '3rem',
-								tintBy: props.sourceName,
-							},
-						}),
+						props.sourceIconUrl !== null &&
+							Avatar(h, {
+								key: 'source',
+								props: {
+									src: props.sourceIconUrl,
+									alt: props.sourceName,
+									size: '3rem',
+									tintBy: props.sourceName,
+								},
+							}),
 						h.span.class('text-2xl font-semibold text-contrast').children(props.title),
 					),
 					body: h.div.class('flex h-[min(600px,calc(100dvh-17rem))] flex-col').children(
@@ -197,8 +433,7 @@ export const ManagedContentModal = Html.component({
 								'flex shrink-0 flex-col gap-4 border-0 border-b border-solid border-surface-4 px-6 py-4',
 							)
 							.children(
-								type !== undefined &&
-									types.length > 1 &&
+								types.length > 1 &&
 									TypeTabs(h, {
 										key: 'types',
 										intl,
@@ -208,91 +443,117 @@ export const ManagedContentModal = Html.component({
 										class: 'self-start !shadow-none',
 									}),
 								ListToolbar(h, {
-									key: 'toolbar',
+									key: `toolbar:${type}`,
 									intl,
 									search: {
 										value: model.search,
 										onInput: (search) => Message.Searched({ search }),
-										placeholder: t(messages.search, { count: ofType.length }),
+										placeholder: t(messages.search, {
+											count: ofType.filter((entry) => passesFilters(entry, filters)).length,
+										}),
+									},
+									controls: [
+										SortMenu(h, {
+											key: 'sort',
+											intl,
+											fields: sortChoices(intl, sortFields(all)),
+											value: model.sort,
+											onSort: (sort) => Message.PickedSort({ sort }),
+										}),
+									],
+									filters: {
+										value: filters,
+										onChange: (key, values) => Message.ChangedFilter({ type, key, values }),
+										categories: filterCategories(intl, options),
+										quickFilters: [
+											{
+												key: 'state',
+												value: 'disabled',
+												label: t(stateLabels.disabled),
+												icon: HistoryIcon,
+											},
+										],
 									},
 								}),
 							),
-						AsyncResult.isFailure(content)
-							? centered.key('failed').children(causeMessage(content.cause))
-							: AsyncResult.isInitial(content)
-								? centered.key('loading').children(t(messages.loading))
-								: all.length === 0
-									? centered
-											.key('empty')
+						!AsyncResult.isSuccess(content)
+							? centered.key('loading').children(t(messages.loading))
+							: all.length === 0
+								? centered
+										.key('empty')
+										.children(
+											h.span
+												.class('text-xl font-semibold text-contrast')
+												.children(t(messages.emptyTitle)),
+											h.span.children(t(messages.emptyDescription)),
+										)
+								: shown.length === 0
+									? centered.key('none').children(t(messages.noResults))
+									: h.div
+											.key('content')
+											.attr('role', 'table')
+											.class('@container min-h-0 flex-1 overflow-y-auto')
 											.children(
-												h.span
-													.class('text-xl font-semibold text-contrast')
-													.children(t(messages.emptyTitle)),
-												h.span.children(t(messages.emptyDescription)),
-											)
-									: shown.length === 0
-										? centered.key('none').children(t(messages.noResults))
-										: h.div
-												.key('content')
-												.attr('role', 'table')
-												.class('min-h-0 flex-1 overflow-y-auto')
-												.children(
-													h.div
-														.attr('role', 'row')
-														.class(
-															COLUMNS,
-															'sticky top-0 z-10 h-12 bg-surface-3 font-semibold text-secondary',
-														)
-														.children(
-															h.span
-																.attr('role', 'columnheader')
-																.children(t(commonMessages.projectLabel)),
-															h.span
-																.attr('role', 'columnheader')
-																.children(t(commonMessages.versionLabel)),
-														),
-													shown.map(({ id, content }, index) =>
-														h.div
-															.key(id)
-															.attr('role', 'row')
-															.class(
-																COLUMNS,
-																'h-[74px] border-0 border-t border-solid border-surface-4',
-																index % 2 === 1 ? 'bg-surface-1.5' : 'bg-surface-2',
-															)
-															.children(
-																ContentSummary(h, { key: id, intl, content }),
-																ContentVersion(h, content),
-															),
+												h.div
+													.attr('role', 'row')
+													.class(layout.columns, 'sticky top-0 z-10 h-12 bg-surface-3')
+													.children(
+														column(t(commonMessages.projectLabel)),
+														sides && EnabledForHeader(h, intl),
+														column(t(commonMessages.versionLabel)).class(layout.wideOnly),
+														sides && column(t(commonMessages.actionsLabel)).class('text-right'),
 													),
-												),
+												shown.map(row),
+											),
 						all.length > 0 &&
 							h.div
 								.class(
 									'flex shrink-0 items-center gap-2 border-0 border-t border-solid border-surface-4 px-6 py-4',
 								)
 								.children(
-									types.map((each, index) => {
-										const count = all.filter(({ content }) => content.type === each).length
-										return h.div
-											.key(each)
-											.class('flex items-center gap-2')
-											.children(
-												index > 0 && BulletDivider(h),
-												h.div
-													.class('flex items-center gap-1.5 font-medium text-primary')
-													.children(
-														getProjectTypeIcon(each)(h)
-															.class('size-5 text-secondary')
-															.attr('aria-hidden', 'true'),
-														`${count} ${t(getProjectTypeTitleMessage(each), { count })}`,
-													),
-											)
-									}),
+									types
+										.map((each) => ({
+											type: each,
+											count: searched.filter((entry) => entry.type === each).length,
+										}))
+										.filter(({ count }) => count > 0)
+										.map(({ type, count }, index) =>
+											h.div
+												.key(type)
+												.class('flex items-center gap-2')
+												.children(
+													index > 0 && BulletDivider(h),
+													h.div
+														.class('flex items-center gap-1.5 font-medium text-primary')
+														.children(
+															getProjectTypeIcon(type)(h)
+																.class('size-5 text-secondary')
+																.attr('aria-hidden', 'true'),
+															`${count} ${t(getProjectTypeTitleMessage(type), { count })}`,
+														),
+												),
+										),
 								),
+						ConfirmSide(h, {
+							intl,
+							open: model.asking.open,
+							question: model.asking.question,
+							disabled: refused !== undefined,
+							onConfirm: Message.ConfirmedSide(),
+							onClose: Message.ClosedSide(),
+						}),
 					),
 				},
 			})
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, NotInstalledContent.layer)))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(
+				LinkedModpackContent.layer,
+				NotInstalledContent.layer,
+				ChangeContent.layer,
+				SetSides.layer,
+			),
+		),
+	)

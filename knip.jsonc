@@ -13,6 +13,10 @@
 			// service that tsconfig.effect.json names.
 			"ignoreDependencies": ["@rsfx/codegen", "@effect/language-service"],
 		},
+		"apps/app": {
+			// `states.html` loads the made-up states.
+			"entry": ["src/main.ts", "src/states/main.ts"],
+		},
 		"apps/desktop": {
 			// Tauri's `beforeBuildCommand` builds it.
 			"ignoreDependencies": ["@amberite/app"],

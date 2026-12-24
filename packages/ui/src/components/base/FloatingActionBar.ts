@@ -88,6 +88,7 @@ export const FloatingActionBar = <M, R = never>(
 		label,
 		count,
 		countLabel = intl.formatMessage(messages.selectedCount, { count }),
+		prefix,
 		onClear,
 		clearDisabled = false,
 		actions,
@@ -98,6 +99,8 @@ export const FloatingActionBar = <M, R = never>(
 		readonly count: number
 		/** In place of "3 selected", such as while a change runs on them. */
 		readonly countLabel?: string | undefined
+		/** Before the count, such as the icons of what is selected. */
+		readonly prefix?: View.Content<M> | undefined
 		readonly onClear: M
 		readonly clearDisabled?: boolean
 		readonly actions: View.Children<M, R>
@@ -117,6 +120,7 @@ export const FloatingActionBar = <M, R = never>(
 				.onMount(FitActionBar({}))
 				.children(
 					h.div.class('flex min-w-0 items-center gap-0.5').children(
+						prefix,
 						h.span
 							.class('px-4 py-2.5 text-base font-semibold tabular-nums text-contrast')
 							.children(countLabel),

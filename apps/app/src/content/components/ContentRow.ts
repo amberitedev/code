@@ -3,6 +3,7 @@ import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -16,8 +17,8 @@ import LockOpenIcon from '@modrinth/assets/icons/lock-open.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import type { Html } from 'effect/ui/html'
 
-import type { ContentEntry } from '../content.ts'
-import { type ContentSide, isOn, sidesOf } from '../sides.ts'
+import { type ContentEntry, isOn } from '../content.ts'
+import { type ContentSide, sidesOf } from '../sides.ts'
 import { CompactVersion, ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
 import { DeleteContentButton } from './DeleteContentButton.ts'
 import { EnabledFor } from './EnabledFor.ts'
@@ -46,28 +47,39 @@ export const CONTENT_LAYOUT = {
 	row: 'h-[74px]',
 }
 
+/** The same for a server's rows, which have no menu. */
+export const SERVER_LAYOUT: typeof CONTENT_LAYOUT = {
+	...CONTENT_LAYOUT,
+	columns:
+		'grid grid-cols-[minmax(0,1.2fr)_136px] @[720px]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_136px] items-center gap-x-4 px-3',
+	wideOnly: 'hidden @[720px]:flex',
+	narrowOnly: '@[720px]:hidden',
+}
+
 /** The same with Enabled for after the project. Too narrow for three columns, the project has a line to itself. */
 export const SIDES_LAYOUT: typeof CONTENT_LAYOUT = {
 	columns:
-		'grid grid-cols-[minmax(0,1fr)_auto] @[640px]:grid-cols-[minmax(0,1.2fr)_minmax(164px,0.4fr)_180px] @[944px]:grid-cols-[minmax(0,1.2fr)_minmax(164px,0.4fr)_minmax(0,1fr)_180px] items-center gap-x-4 px-3',
-	project: 'col-span-2 @[640px]:col-span-1',
-	wideOnly: 'hidden @[944px]:flex',
-	narrowOnly: '@[944px]:hidden',
-	row: 'gap-y-2 py-3 @[640px]:h-[74px] @[640px]:py-0',
+		'grid grid-cols-[minmax(0,1fr)_auto] @[596px]:grid-cols-[minmax(0,1.2fr)_minmax(164px,0.4fr)_136px] @[900px]:grid-cols-[minmax(0,1.2fr)_minmax(164px,0.4fr)_minmax(0,1fr)_136px] items-center gap-x-4 px-3',
+	project: 'col-span-2 @[596px]:col-span-1',
+	wideOnly: 'hidden @[900px]:flex',
+	narrowOnly: '@[900px]:hidden',
+	row: 'gap-y-2 py-3 @[596px]:h-[74px] @[596px]:py-0',
 }
 
 /**
- * One file of the content list. While the whole list is locked (`readOnly`) it can't be selected
- * or changed; a file a shared instance manages can be selected and grouped, but not changed.
+ * One file of the content list. While it is `disabled` it can't be selected or changed; a file a
+ * shared instance manages can be selected and grouped, but not changed.
  */
 export const ContentRow = <M>(
 	h: Html.H<M>,
 	{
 		entry,
 		intl,
+		layout,
 		selected,
-		busy,
-		readOnly,
+		disabled,
+		refused,
+		menu,
 		dragHandle,
 		projectHref,
 		versionHref,
@@ -83,9 +95,13 @@ export const ContentRow = <M>(
 	}: {
 		readonly entry: ContentEntry
 		readonly intl: VIntl
+		readonly layout: typeof CONTENT_LAYOUT
 		readonly selected: boolean
-		readonly busy: boolean
-		readonly readOnly: boolean
+		readonly disabled: boolean
+		/** Why it is disabled, when there is something to say. */
+		readonly refused: string | undefined
+		/** Whether the row ends in a menu, which only an instance's does. */
+		readonly menu: boolean
 		readonly dragHandle: boolean
 		/** Set when Modrinth knows the file, as is `versionHref`. */
 		readonly projectHref: string | undefined
@@ -94,7 +110,8 @@ export const ContentRow = <M>(
 		/** Answers a press that starts a selection, so the browser doesn't select text with it. */
 		readonly onPress: M
 		readonly onToggle: (enabled: boolean) => M
-		readonly onUpdate: M
+		/** Unset while what it can move to is not known yet, as is `onSwitchVersion`. */
+		readonly onUpdate: M | undefined
 		readonly onRemove: (immediately: boolean) => M
 		readonly onFreeze: (locked: boolean) => M
 		readonly onCopyLink: M
@@ -105,23 +122,26 @@ export const ContentRow = <M>(
 	},
 ) => {
 	const { row, title, project, version, managed } = entry
-	const summary = summarize(entry)
-	const layout = onSide === undefined ? CONTENT_LAYOUT : SIDES_LAYOUT
+	const summary = summarize(entry, intl)
 	const sides = sidesOf(entry)
 	const content = {
 		...summary,
+		// A disabled row is dimmed whole.
+		enabled: summary.enabled || disabled,
 		projectHref,
 		versionHref,
-		owner: summary.owner && {
-			...summary.owner,
-			href: `/user/${encodeURIComponent(summary.owner.name)}`,
-		},
 	}
 	const key = row.path
-	const disabled = busy || readOnly
-	const updateLabel = intl.formatMessage(commonMessages.updateButton)
-	const selects = ({ shift, ctrl, meta }: Modifiers) => !readOnly && (shift || ctrl || meta)
-	const switchLabel = intl.formatMessage(commonMessages.switchVersionButton)
+	const updateLabel = refused ?? intl.formatMessage(commonMessages.updateButton)
+	const selects = ({ shift, ctrl, meta }: Modifiers) => !disabled && (shift || ctrl || meta)
+	const switchLabel = refused ?? intl.formatMessage(commonMessages.switchVersionButton)
+	const toggle = Toggle(h, {
+		key: `toggle:${key}`,
+		value: isOn(entry),
+		disabled,
+		label: title,
+		onInput: onToggle,
+	})
 	return (
 		h.div
 			.key(key)
@@ -131,7 +151,7 @@ export const ContentRow = <M>(
 				layout.columns,
 				layout.row,
 				'[&_a]:[-webkit-user-drag:none] [&_img]:[-webkit-user-drag:none]',
-				busy && 'opacity-50',
+				disabled && 'opacity-50 grayscale',
 			)
 			.on('mousedown', (press) => (selects(press) ? onPress : undefined), { preventDefault: true })
 			.on('click', (press) => (selects(press) ? onSelect(press.shift) : undefined))
@@ -144,7 +164,7 @@ export const ContentRow = <M>(
 					Checkbox(h, {
 						key: `select:${key}`,
 						value: selected,
-						disabled: readOnly,
+						disabled,
 						class: 'shrink-0',
 						description: intl.formatMessage(messages.selectProject, { project: title }),
 						onClick: ({ shift }) => onSelect(shift),
@@ -154,7 +174,7 @@ export const ContentRow = <M>(
 						intl,
 						content,
 						below:
-							version === undefined
+							project === undefined || version === undefined
 								? undefined
 								: [
 										content.owner !== undefined &&
@@ -170,97 +190,97 @@ export const ContentRow = <M>(
 								key,
 								intl,
 								sides,
-								refused: disabled ? '' : undefined,
+								refused: disabled ? (refused ?? '') : undefined,
 								onChange: onSide,
 							}),
 					),
 				h.div.class('min-w-0', layout.wideOnly).children(ContentVersion(h, content)),
-				!readOnly &&
-					h.div.class('flex shrink-0 items-center justify-end gap-2').children(
-						h.div.class('flex w-9 shrink-0 items-center justify-center').children(
-							row.locked
+				h.div.class('flex shrink-0 items-center justify-end gap-2').children(
+					h.div.class('flex w-9 shrink-0 items-center justify-center').children(
+						row.locked
+							? Tooltip(h, {
+									key: `frozen:${key}`,
+									text: intl.formatMessage(messages.frozen),
+									trigger: IconButton(h, {
+										label: intl.formatMessage(messages.frozen),
+										type: 'quiet',
+										disabled: true,
+									}).children(LockIcon(h).class('size-5')),
+								})
+							: entry.update !== null
 								? Tooltip(h, {
-										key: `frozen:${key}`,
-										text: intl.formatMessage(messages.frozen),
+										key: `update:${key}`,
+										text: updateLabel,
 										trigger: IconButton(h, {
-											label: intl.formatMessage(messages.frozen),
+											label: updateLabel,
 											type: 'quiet',
+											color: 'green',
+											interaction: 'filled',
+											disabled: disabled || onUpdate === undefined,
 										})
-											.attr('aria-disabled', 'true')
-											.children(LockIcon(h).class('size-5')),
+											.on('click', () => onUpdate)
+											.children(DownloadIcon(h).class('size-5')),
 									})
-								: entry.update !== null
-									? Tooltip(h, {
-											key: `update:${key}`,
-											text: updateLabel,
-											trigger: IconButton(h, {
-												label: updateLabel,
-												type: 'quiet',
-												color: 'green',
-												interaction: 'filled',
-												disabled,
-											})
-												.on('click', onUpdate)
-												.children(DownloadIcon(h).class('size-5')),
-										})
-									: !managed &&
-										onSwitchVersion !== undefined &&
-										Tooltip(h, {
-											key: `switch:${key}`,
-											text: switchLabel,
-											trigger: IconButton(h, { label: switchLabel, type: 'quiet', disabled })
-												.on('click', onSwitchVersion)
-												.children(ArrowLeftRightIcon(h).class('size-5')),
-										}),
-						),
-						!managed &&
-							Toggle(h, {
-								key: `toggle:${key}`,
-								value: isOn(entry),
-								disabled,
-								label: title,
-								onInput: onToggle,
-							}),
-						!managed &&
-							DeleteContentButton(h, {
-								key: `remove:${key}`,
-								props: { disabled },
-								onEmit: { Clicked: ({ immediately }) => onRemove(immediately) },
-							}),
-						(!managed || project?.slug) &&
-							FloatingMenu(h, {
-								key: `more:${key}`,
-								props: {
-									label: intl.formatMessage(commonMessages.moreOptionsButton),
-									align: 'end',
-									closeOnClick: true,
-									disabled,
-									class:
-										'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent text-primary hover:bg-button-bg',
-								},
-								slots: {
-									default: MoreVerticalIcon(h).class('size-5'),
-									popper: h.div.class('flex flex-col gap-1 p-1').children(
-										project?.slug &&
-											MenuItem(h)
-												.on('click', onCopyLink)
-												.children(
-													ClipboardCopyIcon(h).class('size-5'),
-													intl.formatMessage(commonMessages.copyLinkButton),
-												),
-										!managed &&
-											MenuItem(h)
-												.on('click', onFreeze(!row.locked))
-												.children(
-													(row.locked ? LockOpenIcon : LockIcon)(h).class('size-5'),
-													intl.formatMessage(
-														row.locked ? messages.unfreezeContent : messages.freezeContent,
-													),
-												),
-									),
-								},
-							}),
+								: !managed &&
+									onSwitchVersion !== undefined &&
+									Tooltip(h, {
+										key: `switch:${key}`,
+										text: switchLabel,
+										trigger: IconButton(h, { label: switchLabel, type: 'quiet', disabled })
+											.on('click', onSwitchVersion)
+											.children(ArrowLeftRightIcon(h).class('size-5')),
+									}),
 					),
+					!managed &&
+						(refused === undefined
+							? toggle
+							: HoverTip(h, {
+									key: `refused:${key}`,
+									text: refused,
+									labelled: false,
+									trigger: toggle,
+								})),
+					!managed &&
+						DeleteContentButton(h, {
+							key: `remove:${key}`,
+							props: { disabled, refused },
+							onEmit: { Clicked: ({ immediately }) => onRemove(immediately) },
+						}),
+					menu &&
+						(!managed || project?.slug) &&
+						FloatingMenu(h, {
+							key: `more:${key}`,
+							props: {
+								label: intl.formatMessage(commonMessages.moreOptionsButton),
+								align: 'end',
+								closeOnClick: true,
+								disabled,
+								class:
+									'inline-flex size-9 items-center justify-center rounded-full border-0 bg-transparent text-primary hover:bg-button-bg',
+							},
+							slots: {
+								default: MoreVerticalIcon(h).class('size-5'),
+								popper: h.div.class('flex flex-col gap-1 p-1').children(
+									project?.slug &&
+										MenuItem(h)
+											.on('click', onCopyLink)
+											.children(
+												ClipboardCopyIcon(h).class('size-5'),
+												intl.formatMessage(commonMessages.copyLinkButton),
+											),
+									!managed &&
+										MenuItem(h)
+											.on('click', onFreeze(!row.locked))
+											.children(
+												(row.locked ? LockOpenIcon : LockIcon)(h).class('size-5'),
+												intl.formatMessage(
+													row.locked ? messages.unfreezeContent : messages.freezeContent,
+												),
+											),
+								),
+							},
+						}),
+				),
 			)
 	)
 }

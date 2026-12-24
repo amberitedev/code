@@ -640,7 +640,7 @@ impl ExportSides {
             |requirement| requirement == ContentRequirement::Unsupported;
         let disabled_server = !enabled
             && recorded
-                .is_some_and(|sides| unsupported(sides.server_requirement));
+                .is_some_and(|sides| sides.enabled && sides.off_for_server());
         let server_only = matches!(
             server_addon_type(path),
             Some(ProjectType::Plugin | ProjectType::DataPack)

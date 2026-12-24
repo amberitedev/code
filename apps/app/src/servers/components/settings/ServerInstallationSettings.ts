@@ -1,6 +1,8 @@
 import { LinkedModpack } from '@amberite/client-runtime/queries/content/InstanceContent'
+import { ServerBackups } from '@amberite/client-runtime/servers'
 import type { Server } from '@amberite/contracts/core'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
@@ -46,26 +48,13 @@ const messages = defineMessages({
 		defaultMessage:
 			'Sets your server up again with the loader, version or modpack you pick. Your worlds and files stay on the server, and invited players keep their access.',
 	},
-	packLocked: {
-		id: 'content.managed-card.update-on-core',
-		defaultMessage: "Update this server's modpack from the Core's own computer.",
-	},
 	unlinkFailed: {
 		id: 'hosting.loader.failed-to-unlink',
 		defaultMessage: 'Failed to unlink modpack',
 	},
-	unlinkInstanceFailed: {
-		id: 'server.settings.unlink-instance-failed',
-		defaultMessage: 'Failed to unlink instance',
-	},
 })
 
-const Failure = Schema.Literals([
-	'saveFailed',
-	'repairFailed',
-	'unlinkFailed',
-	'unlinkInstanceFailed',
-])
+const Failure = Schema.Literals(['saveFailed', 'repairFailed', 'unlinkFailed'])
 
 const Upload = Schema.NullOr(Schema.Literals(['change', 'reinstall']))
 
@@ -119,16 +108,18 @@ export const ServerInstallationSettings = Html.component({
 							instanceId: server.serverId,
 						},
 		},
+		backups: {
+			query: ServerBackups,
+			args: ({ props: { coreId, server } }) => ({ coreId, serverId: server.serverId }),
+		},
 	},
 })
 	.make({
 		init: () => ({ settingUp: false, upload: null }),
-		update: ($, message) => {
-			const busy = $.emit(PageEvents.Busy({ busy: true }))
-			const done = $.emit(PageEvents.Busy({ busy: false }))
-			return Message.match(message, {
+		update: ($, message) =>
+			Message.match(message, {
 				Saved: ({ installation, content }) =>
-					busy.run(
+					$.run(
 						ChangeInstallation.make({ ...serverArgs($.props), installation, content }).pipe(
 							Command.match({
 								onSuccess: () => Message.Installed(),
@@ -136,14 +127,14 @@ export const ServerInstallationSettings = Html.component({
 							}),
 						),
 					),
-				Installed: () => done.emit(PageEvents.Closed()),
+				Installed: () => $.emit(PageEvents.Closed()),
 				ClickedRepair: () => {
 					const { server } = $.props
 					const { linkedInstance: linked, loader, gameVersion, loaderVersion } = server
 					const pack = server.upstream !== null || server.uploadedModpack !== null
 					const installation =
 						loader === null || gameVersion === null ? null : { loader, gameVersion, loaderVersion }
-					return busy.run(
+					return $.run(
 						RepairServer.make({
 							...serverArgs($.props),
 							repair:
@@ -162,7 +153,7 @@ export const ServerInstallationSettings = Html.component({
 				},
 				Repaired: () => {
 					const t = $.reads.intl.formatMessage
-					return done.send(
+					return $.send(
 						Notifications,
 						toast('success', t(messages.repaired), t(messages.repairedText)),
 					)
@@ -171,7 +162,7 @@ export const ServerInstallationSettings = Html.component({
 					const { coreId, coreName, serverId } = serverArgs($.props)
 					const { linkedInstance } = $.props.server
 					return linkedInstance === null
-						? busy.run(
+						? $.run(
 								UnlinkModpack.make({
 									where: { _tag: 'Core', coreId, name: coreName } as const,
 									instanceId: serverId,
@@ -182,7 +173,7 @@ export const ServerInstallationSettings = Html.component({
 									}),
 								),
 							)
-						: busy.run(
+						: $.run(
 								UnlinkInstance.make({
 									coreId,
 									coreName,
@@ -191,22 +182,18 @@ export const ServerInstallationSettings = Html.component({
 								}).pipe(
 									Command.match({
 										onSuccess: () => Message.Unlinked(),
-										onFailure: failed('unlinkInstanceFailed'),
+										onFailure: failed('unlinkFailed'),
 									}),
 								),
 							)
 				},
-				Unlinked: () => done,
+				Unlinked: () => $.model,
 				OpenedSetup: ({ open }) => $.evolve({ settingUp: open }),
 				OpenedUpload: ({ upload }) => $.evolve({ upload }),
 				StartedInstall: () => $.emit(PageEvents.Closed()),
 				Failed: ({ what, reason }) =>
-					done.send(
-						Notifications,
-						toast('error', $.reads.intl.formatMessage(messages[what]), reason),
-					),
-			})
-		},
+					$.send(Notifications, toast('error', $.reads.intl.formatMessage(messages[what]), reason)),
+			}),
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
 			const { coreId, coreName, server } = h.props
@@ -253,7 +240,6 @@ export const ServerInstallationSettings = Html.component({
 						}
 			}
 			const up = isUp(server)
-			const installed = pack()
 			const running = h.isRunning(ChangeInstallation)
 				? 'save'
 				: h.isRunning(RepairServer)
@@ -261,7 +247,20 @@ export const ServerInstallationSettings = Html.component({
 					: h.isRunning(UnlinkModpack) || h.isRunning(UnlinkInstance)
 						? 'unlink'
 						: null
-			const why = up ? 'Stop the server first.' : null
+			const operations = AsyncResult.isSuccess(h.queries.backups)
+				? h.queries.backups.value.activeOperations
+				: []
+			const started = (type: (typeof operations)[number]['operationType']) =>
+				operations.some((each) => each.operationType === type && each.startedAt !== null)
+			const why = server.installing
+				? 'Server is installing'
+				: started('create')
+					? 'Backup creation in progress'
+					: started('restore')
+						? 'Backup restore in progress'
+						: up
+							? 'Stop the server first.'
+							: null
 			return InstallationSettings(h, {
 				props: {
 					of: { _tag: 'Server', coreId, serverId },
@@ -270,11 +269,11 @@ export const ServerInstallationSettings = Html.component({
 						gameVersion: server.gameVersion,
 						loaderVersion: server.loaderVersion,
 					},
-					pack: installed,
+					pack: pack(),
+					loading: server.upstream !== null && AsyncResult.isInitial(h.queries.modpack),
 					managed: false,
-					busy: server.installing || up,
+					busy: why !== null,
 					busyMessage: why,
-					packLocked: installed?.kind === 'modrinth' ? t(messages.packLocked) : null,
 					running,
 				},
 				onEmit: {
@@ -289,17 +288,21 @@ export const ServerInstallationSettings = Html.component({
 					extra: h.section.class('flex flex-col gap-2.5').children(
 						h.h2.class('m-0 text-lg font-semibold text-contrast').children(t(messages.resetTitle)),
 						h.div.children(
-							Button(h, {
-								type: 'colored',
-								color: 'red',
-								disabled: server.installing || up || running !== null,
-							})
-								.attr('title', why ?? undefined)
-								.on('click', Message.OpenedSetup({ open: true }))
-								.children(
-									RotateCounterClockwiseIcon(h).class('size-5').attr('aria-hidden', 'true'),
-									t(commonMessages.resetServerButton),
-								),
+							HoverTip(h, {
+								key: 'reset',
+								text: why ?? undefined,
+								labelled: false,
+								trigger: Button(h, {
+									type: 'colored',
+									color: 'red',
+									disabled: why !== null || running !== null,
+								})
+									.on('click', Message.OpenedSetup({ open: true }))
+									.children(
+										RotateCounterClockwiseIcon(h).class('size-5').attr('aria-hidden', 'true'),
+										t(commonMessages.resetServerButton),
+									),
+							}),
 						),
 						h.span.class('text-primary').children(t(messages.resetDescription)),
 						ServerSetupModal(h, {
@@ -327,6 +330,7 @@ export const ServerInstallationSettings = Html.component({
 		Component.provide(
 			Layer.mergeAll(
 				LinkedModpack.layer,
+				ServerBackups.layer,
 				ChangeInstallation.layer,
 				RepairServer.layer,
 				UnlinkModpack.layer,

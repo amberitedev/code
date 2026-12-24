@@ -86,65 +86,73 @@ export const FileImage = Html.component({
 			Button(h, { type: 'quiet' }).attr('aria-label', label).on('click', message)
 		return h.div
 			.class(
-				'relative flex h-[750px] items-center justify-center overflow-hidden rounded-[20px] bg-black',
+				'relative flex flex-col overflow-hidden rounded-[20px] border border-solid border-surface-4 shadow-sm',
 			)
 			.children(
-				(loaded === 'failed' || loaded === 'tooLarge') &&
-					h.div
-						.class('flex flex-col items-center justify-center gap-4')
-						.children(
-							TriangleAlertIcon(h).class('size-8 text-red').attr('aria-hidden', 'true'),
-							h.p
-								.class('m-0 text-secondary')
-								.children(
-									loaded === 'failed'
-										? t(messages.loadFailed)
-										: t(messages.imageTooLarge, { maxDimension: MAX_IMAGE_DIMENSION }),
-								),
-						),
-				h.img
-					.attr('alt', t(messages.viewedImageAlt))
+				h.div
 					.class(
-						'max-h-full max-w-full rounded-lg object-contain',
-						scale > 1 ? 'cursor-zoom-out' : 'cursor-zoom-in',
-						!ready && 'hidden',
+						'relative flex h-[750px] items-center justify-center overflow-hidden rounded-[20px] bg-black',
 					)
-					.style({ transform: `scale(${scale})`, transition: 'transform 0.2s ease-out' })
-					.on('click', Message.ClickedImage())
-					.onMount(
-						ShowBlob({ blob: h.props.blob }).pipe(
-							Mount.map((loaded) => Message.Settled({ loaded })),
-						),
+					.children(
+						(loaded === 'failed' || loaded === 'tooLarge') &&
+							h.div
+								.class('flex flex-col items-center justify-center gap-4')
+								.children(
+									TriangleAlertIcon(h).class('size-8 text-red').attr('aria-hidden', 'true'),
+									h.p
+										.class('m-0 text-secondary')
+										.children(
+											loaded === 'failed'
+												? t(messages.loadFailed)
+												: t(messages.imageTooLarge, { maxDimension: MAX_IMAGE_DIMENSION }),
+										),
+								),
+						h.img
+							.attr('alt', t(messages.viewedImageAlt))
+							.class(
+								'max-h-full max-w-full rounded-lg object-contain',
+								scale > 1 ? 'cursor-zoom-out' : 'cursor-zoom-in',
+								!ready && 'hidden',
+							)
+							.style({ transform: `scale(${scale})`, transition: 'transform 0.2s ease-out' })
+							.on('click', Message.ClickedImage())
+							.onMount(
+								ShowBlob({ blob: h.props.blob }).pipe(
+									Mount.map((loaded) => Message.Settled({ loaded })),
+								),
+							),
+						ready &&
+							h.div
+								.class(
+									'absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-2xl bg-surface-3/80 p-1.5 backdrop-blur-sm',
+								)
+								.children(
+									Tooltip(h, {
+										key: 'in',
+										text: t(messages.zoomIn),
+										trigger: action(t(messages.zoomIn), Message.Zoomed({ by: 1.25 })).children(
+											ZoomInIcon(h).attr('aria-hidden', 'true'),
+										),
+									}),
+									Tooltip(h, {
+										key: 'out',
+										text: t(messages.zoomOut),
+										trigger: action(t(messages.zoomOut), Message.Zoomed({ by: 0.8 })).children(
+											ZoomOutIcon(h).attr('aria-hidden', 'true'),
+										),
+									}),
+									h.div.class('mx-1 h-6 w-px bg-surface-5'),
+									Tooltip(h, {
+										key: 'reset',
+										text: t(messages.resetZoom),
+										trigger: action(t(messages.resetZoom), Message.Reset()).children(
+											h.span
+												.class('px-1 text-sm tabular-nums')
+												.children(`${Math.round(scale * 100)}%`),
+										),
+									}),
+								),
 					),
-				ready &&
-					h.div
-						.class(
-							'absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-2xl bg-surface-3/80 p-1.5 backdrop-blur-sm',
-						)
-						.children(
-							Tooltip(h, {
-								key: 'in',
-								text: t(messages.zoomIn),
-								trigger: action(t(messages.zoomIn), Message.Zoomed({ by: 1.25 })).children(
-									ZoomInIcon(h).attr('aria-hidden', 'true'),
-								),
-							}),
-							Tooltip(h, {
-								key: 'out',
-								text: t(messages.zoomOut),
-								trigger: action(t(messages.zoomOut), Message.Zoomed({ by: 0.8 })).children(
-									ZoomOutIcon(h).attr('aria-hidden', 'true'),
-								),
-							}),
-							h.div.class('mx-1 h-6 w-px bg-surface-5'),
-							Tooltip(h, {
-								key: 'reset',
-								text: t(messages.resetZoom),
-								trigger: action(t(messages.resetZoom), Message.Reset()).children(
-									h.span.class('px-1 text-sm tabular-nums').children(`${Math.round(scale * 100)}%`),
-								),
-							}),
-						),
 			)
 	},
 })

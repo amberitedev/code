@@ -3,9 +3,25 @@ import { Route } from 'effect/ui'
 
 const id = { params: { id: Schema.String } }
 
-/** The instance a page installs to, as the old `?i=` links named it; `core` when it is a server's. */
-const target = { i: Schema.optional(Schema.String), core: Schema.optional(Schema.String) }
-const project = { params: { id: Schema.String }, search: target }
+/** What sent a server to Browse: its first setup, or starting over. */
+export const SetupFrom = Schema.Literals(['onboarding', 'reset-server'])
+export type SetupFrom = typeof SetupFrom.Type
+
+/**
+ * The instance a page installs to, as the old `?i=` links named it; `core` when it is a server's,
+ * and `from` when that server is set up with the project picked.
+ */
+const target = {
+	i: Schema.optional(Schema.String),
+	core: Schema.optional(Schema.String),
+	from: Schema.optional(SetupFrom),
+}
+const projectSearch = {
+	...target,
+	/** The history entry of the Browse page that led here, for the way back to it. */
+	b: Schema.optional(Schema.NumberFromString),
+}
+const project = { params: { id: Schema.String }, search: projectSearch }
 
 /**
  * Browse's filters, as the old App's links wrote them: `f` picks categories (`categories:fabric`,
@@ -18,7 +34,13 @@ const browseFilters = {
 	dep: Schema.optional(Schema.Array(Schema.String)),
 	/** `true` hides what the instance already has, as the old App kept it in the link. */
 	ai: Schema.optional(Schema.String),
+	/** Where a server's content runs, kept from one tab to the next. */
+	env: Schema.optional(Schema.Literals(['server_and_player', 'server', 'player'])),
 }
+
+/** What a server's page opens with, once: its setup, its settings, or a link to invite friends. */
+export const ServerOpens = Schema.Literals(['setup', 'installation', 'invite'])
+export type ServerOpens = typeof ServerOpens.Type
 
 /** The open folder and file of a Files tab, so Back goes up a folder or closes the file. */
 const files = {
@@ -35,7 +57,10 @@ export const AppRoute = Route.union(
 	{
 		Home: Route.make('/'),
 		Servers: Route.make('/hosting/manage'),
-		ServerManageOverview: Route.make('/hosting/manage/:id', id),
+		ServerManageOverview: Route.make('/hosting/manage/:id', {
+			...id,
+			search: { open: Schema.optional(ServerOpens) },
+		}),
 		ServerManagePlay: Route.make('/hosting/manage/:id/play', id),
 		ServerManageContent: Route.make('/hosting/manage/:id/content', id),
 		ServerManageContentFilter: Route.make('/hosting/manage/:id/content/:type', {
@@ -60,7 +85,7 @@ export const AppRoute = Route.union(
 		Versions: Route.make('/project/:id/versions', project),
 		Version: Route.make('/project/:id/version/:version', {
 			params: { id: Schema.String, version: Schema.String },
-			search: target,
+			search: projectSearch,
 		}),
 		Gallery: Route.make('/project/:id/gallery', project),
 		InstanceContent: Route.make('/instance/:id', id),

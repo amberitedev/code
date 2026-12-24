@@ -2,7 +2,7 @@ import type { ServerOnCore } from '@amberite/client-runtime/instanceList'
 import type { Server } from '@amberite/contracts/core'
 import { describe, expect, it } from 'vitest'
 
-import { joinAddress, listed, powerLabel } from './servers.ts'
+import { joinAddress, listed } from './servers.ts'
 
 const server = (overrides: Partial<Server>): Server =>
 	({
@@ -10,6 +10,7 @@ const server = (overrides: Partial<Server>): Server =>
 		name: 'Survival',
 		power: 'stopped',
 		installing: false,
+		needsSetup: false,
 		net: { ip: null, port: 25565, outside: null, gamePort: 25565 },
 		...overrides,
 	}) as Server
@@ -22,19 +23,14 @@ const on = (overrides: Partial<Server>): ServerOnCore => ({
 })
 
 describe('servers', () => {
-	it('lists running servers first, then by name, matching the search', () => {
+	it('lists servers to set up first, then by name, matching the search', () => {
 		const rows = [
 			on({ serverId: 'b', name: 'Beta' }),
-			on({ serverId: 'c', name: 'Creative', power: 'running' }),
+			on({ serverId: 'c', name: 'Creative', needsSetup: true }),
 			on({ serverId: 'a', name: 'Alpha' }),
 		]
 		expect(listed(rows, '').map((row) => row.server.serverId)).toEqual(['c', 'a', 'b'])
 		expect(listed(rows, ' al ').map((row) => row.server.serverId)).toEqual(['a'])
-	})
-
-	it('reads an install over the power', () => {
-		expect(powerLabel(server({ power: 'running' }))).toBe('Online')
-		expect(powerLabel(server({ installing: true }))).toBe('Installing')
 	})
 
 	it('joins at the outside address when the Core has one', () => {

@@ -1431,6 +1431,23 @@ pub(crate) struct EntrySides {
     pub server_override: bool,
 }
 
+impl EntrySides {
+    pub fn off_for_server(&self) -> bool {
+        self.server_requirement == ContentRequirement::Unsupported
+    }
+
+    /// These sides for a file whose name on disk says whether the server runs it.
+    pub fn as_on_disk(mut self, runs: bool) -> Self {
+        if runs {
+            self.server_requirement = ContentRequirement::Required;
+        }
+        if runs || !self.off_for_server() {
+            self.enabled = runs;
+        }
+        self
+    }
+}
+
 impl Default for EntrySides {
     fn default() -> Self {
         Self {
@@ -1691,8 +1708,7 @@ pub(crate) async fn set_entry_sides(
     // The file runs on the server unless it is off for both or for the server alone.
     sqlx::query("UPDATE instance_files SET enabled = ? WHERE id = ?")
         .bind(
-            sides.enabled
-                && sides.server_requirement != ContentRequirement::Unsupported,
+            sides.enabled && !sides.off_for_server(),
         )
         .bind(&file_id)
         .execute(&mut *tx)

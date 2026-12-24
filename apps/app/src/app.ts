@@ -40,6 +40,7 @@ import { NewInstanceModal } from './playing/components/NewInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from './content/components/ModpackAlreadyInstalledModal.ts'
 import type { FilesPlace } from './files/FileList.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
+import { WaitForInstall } from './servers/play.ts'
 import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
@@ -48,7 +49,7 @@ import { ShareFailed, shareFailedNotification } from './sharing/share-errors.ts'
 import { AppPushes } from './sharing/components/AppPushes.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
 import { ProvidePushes } from './sharing/pushes.ts'
-import { AppRoute } from './routes.ts'
+import { AppRoute, type ServerOpens, type SetupFrom } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
 import { crashOf, CrashScreen, type PageFallback } from './shell/CrashScreen.ts'
 import { pageOf, PageReady, PENDING_PAGE } from './shell/page-hold.ts'
@@ -293,7 +294,8 @@ const ShellView = Html.component({
 						props: {},
 						onEmit: { CoreSettings: () => ShellMessage.OpenedSettings({ tab: 'cores' }) },
 					}),
-				ServerManageOverview: ({ params }) => server(h, fallback, params.id, 'overview'),
+				ServerManageOverview: ({ params, search }) =>
+					server(h, fallback, params.id, 'overview', search),
 				ServerManagePlay: ({ params }) => server(h, fallback, params.id, 'play'),
 				ServerManageContent: ({ params }) => server(h, fallback, params.id, 'content'),
 				ServerManageContentFilter: ({ params }) =>
@@ -311,9 +313,12 @@ const ShellView = Html.component({
 							projectType: route.params.projectType,
 							...(route.search.i === undefined ? {} : { instanceId: route.search.i }),
 							...(route.search.core === undefined ? {} : { coreId: route.search.core }),
+							from: route.search.from,
+							historyIndex: model.historyIndex,
 							filters: [...(route.search.f ?? []), ...(route.search.g ?? [])],
 							dependencies: route.search.dep ?? [],
 							hideInstalled: route.search.ai === 'true',
+							environment: route.search.env,
 							fromTarget: 'id' in model.shown.params && model.shown.params.id === route.search.i,
 						},
 					}),
@@ -459,7 +464,11 @@ const server = <M, R>(
 	fallback: PageFallback<M, R>,
 	id: string,
 	tab: ServerTab,
-	at: { readonly files?: FilesPlace; readonly projectType?: string } = {},
+	at: {
+		readonly files?: FilesPlace
+		readonly projectType?: string
+		readonly open?: ServerOpens | undefined
+	} = {},
 ) => ServerPage(h, { key: `server/${id}`, fallback, props: { files: {}, ...at, id, tab } })
 
 // One page per project and target, so switching its tabs keeps what it loaded.
@@ -469,7 +478,12 @@ const projectPage = <M, R>(
 	tab: ProjectTab,
 	route: {
 		readonly params: { readonly id: string }
-		readonly search: { readonly i?: string | undefined; readonly core?: string | undefined }
+		readonly search: {
+			readonly i?: string | undefined
+			readonly core?: string | undefined
+			readonly from?: SetupFrom | undefined
+			readonly b?: number | undefined
+		}
 	},
 	versionId?: string,
 ) =>
@@ -482,6 +496,8 @@ const projectPage = <M, R>(
 			...(versionId === undefined ? {} : { versionId }),
 			...(route.search.i === undefined ? {} : { instanceId: route.search.i }),
 			...(route.search.core === undefined ? {} : { coreId: route.search.core }),
+			from: route.search.from,
+			browseIndex: route.search.b,
 		},
 	})
 
@@ -658,6 +674,7 @@ export const App = Html.component({
 				SetDecorations.layer,
 				Toaster.layer,
 				NewInstanceLayer,
+				WaitForInstall.layer,
 				DebugExportsLayer,
 			),
 		),

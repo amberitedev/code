@@ -83,12 +83,6 @@ export const sidesOf = (entry: ContentEntry): Sides | undefined => {
 	}
 }
 
-/** Whether a file is on, which a server's file is only while some side has it. */
-export const isOn = (entry: ContentEntry) => {
-	const sides = enabledSides(entry)
-	return entry.row.enabled && (sides === undefined || sides.server || sides.player)
-}
-
 /** The sides to turn on again for a file that is on and that no side has. */
 export const sidesToRestore = (entry: ContentEntry): ReadonlyArray<ContentSide> => {
 	const fitting = (['server', 'player'] as const).filter(

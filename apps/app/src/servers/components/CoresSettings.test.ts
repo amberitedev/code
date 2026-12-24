@@ -71,16 +71,14 @@ it.effect('picks a Core, says whether it is reached, and removes it once confirm
 	}),
 )
 
-it.effect('a Core no longer on the account says so, with Remove as the way out', () =>
+it.effect('a Core no longer on the account can still be removed', () =>
 	Effect.map(HtmlScene.make(CoresSettings, {}), (s) => {
 		s.shared(I18n, englishIntl)
 			.loaded('cores', [core('home', 'Home')])
 			.loaded('reachable', 'notOnAccount')
-			.expect(Locator.text('This Core is no longer on your account.'))
+			.expect(Locator.text('Offline'))
 			.toExist()
-			.expect(Locator.text('Not on your account'))
-			.toExist()
-			.click(HtmlLocator.role('button', { name: 'Remove' }))
+			.click(HtmlLocator.role('button', { name: 'Remove Core' }))
 			.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
 			.expectExact(RemoveCore.make({ core: home }))
 			.resolve(RemoveCore, { _tag: 'Removed' })

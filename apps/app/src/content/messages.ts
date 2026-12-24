@@ -10,7 +10,6 @@ export const messages = defineMessages({
 		id: 'content.page-layout.failed-to-load',
 		defaultMessage: 'Failed to load content',
 	},
-	loading: { id: 'content.page-layout.loading', defaultMessage: 'Loading content...' },
 	additionalContent: {
 		id: 'content.page-layout.additional-content',
 		defaultMessage: 'Additional content',
@@ -87,30 +86,41 @@ export const messages = defineMessages({
 		defaultMessage: 'Delete {count, number} {itemType}',
 	},
 	uploaded: {
+		id: 'app.instance.mods.successfully-uploaded',
+		defaultMessage: 'Successfully uploaded',
+	},
+	uploadedOne: {
+		id: 'app.instance.mods.project-was-added',
+		defaultMessage: '"{name}" was added',
+	},
+	uploadedMany: {
 		id: 'app.instance.mods.projects-were-added',
-		defaultMessage: '{count} projects were added',
+		defaultMessage: '{count, plural, one {# project was added} other {# projects were added}}',
+	},
+	pleaseWait: { id: 'content.page-layout.please-wait', defaultMessage: 'Please wait' },
+	locked: {
+		id: 'app.instance.mods.locked-content',
+		defaultMessage: 'Content in locked instances cannot be changed.',
 	},
 	sidesFailed: {
 		id: 'hosting.content.failed-to-set-enabled-for',
 		defaultMessage: 'Failed to change where {name} is enabled',
 	},
-	changeFailed: {
-		id: 'content.page-layout.change-failed',
-		defaultMessage: 'Could not change content',
+	toggleFailed: {
+		id: 'hosting.content.failed-to-toggle',
+		defaultMessage: 'Failed to enable or disable {name}',
 	},
-	readOnly: { id: 'content.read-only.header', defaultMessage: 'Content cannot be changed' },
-	quarantined: {
-		id: 'content.read-only.quarantined',
-		defaultMessage: 'This instance is quarantined, so its content cannot be changed.',
+	removeFailed: {
+		id: 'hosting.content.failed-to-remove',
+		defaultMessage: 'Failed to remove content',
 	},
-	installing: {
-		id: 'content.read-only.installing',
-		defaultMessage: 'Content cannot be changed while the instance is installing or updating.',
+	bulkRemoveFailed: {
+		id: 'hosting.content.failed-to-bulk-delete',
+		defaultMessage: 'Failed to delete content',
 	},
-	managed: {
-		id: 'content.read-only.managed',
-		defaultMessage:
-			'Content from the shared instance is managed by its owner. You can still add your own on top.',
+	uploadFailed: {
+		id: 'hosting.content.failed-to-upload',
+		defaultMessage: 'Failed to upload file',
 	},
 })
 
