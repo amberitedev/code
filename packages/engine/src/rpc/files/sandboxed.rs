@@ -606,7 +606,8 @@ fn zip_tree(
     Ok(())
 }
 
-/// Zip a folder into `<folder>.zip`, or paths inside `parent` into `target`.
+/// Zip a folder into `<folder>.zip`, or paths inside `parent` into `target`. Never over something
+/// that exists.
 pub(super) async fn zip(
     engine: &Arc<Engine>,
     id: &str,
@@ -649,6 +650,9 @@ pub(super) async fn zip(
         move |files| {
             let folder = &files.folder;
             files.place(&target)?;
+            if folder.exists(&target) {
+                return Err(fail(FileExists { path: target }));
+            }
             let mut zip = zip::ZipWriter::new(
                 std::fs::File::create(&staged).map_err(die)?,
             );

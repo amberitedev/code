@@ -136,11 +136,22 @@ async fn each_kind_answers_for_its_own_instances() {
         "ServerOwnedFile"
     );
     player.call(write("notes.txt", false)).await.unwrap();
-    player
-        .call(write("server.properties", false))
-        .await
-        .unwrap();
     player.call(zip("server.properties")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_zip_never_replaces_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, client) = host(dir.path(), Side::Client).await;
+    client.call(write("config/a.txt", false)).await.unwrap();
+    client.call(write("config.zip", false)).await.unwrap();
+    let zip = ZipInstanceFiles {
+        instance_id: "mine".into(),
+        request: InstanceZipRequest::Directory {
+            path: "config".into(),
+        },
+    };
+    assert_eq!(failed(client.call(zip).await), "FileExists");
 }
 
 #[tokio::test]

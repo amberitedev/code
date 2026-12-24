@@ -386,6 +386,22 @@ const samePick = (a: LibraryPick | null, b: LibraryPick) =>
 export const isPicked = ({ picks }: LibrarySelection, pick: LibraryPick) =>
 	picks.some((other) => samePick(other, pick))
 
+/** The cards of `groups` a click can pick, in order: a folded group shows none. */
+export const pickableCards = (
+	groups: ReadonlyArray<LibraryGroup>,
+	view: Pick<LibraryView, 'search' | 'tab' | 'displays'>,
+): ReadonlyArray<LibraryPick> => {
+	const { groupBy, collapsed } = view.displays[view.tab]
+	const folded = groupBy === 'none' || isSearching(view) ? [] : collapsed
+	return groups
+		.filter(({ id }) => !folded.includes(id))
+		.flatMap((group) =>
+			group.entries
+				.filter((entry) => entry._tag !== 'Server')
+				.map(({ id }) => ({ groupId: group.id, id })),
+		)
+}
+
 /**
  * The selection after a click on `pick`, which turns it around. With `range` every one of `cards`,
  * the pickable cards in order, from the anchor to it goes the same way.
