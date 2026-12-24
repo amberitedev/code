@@ -5,50 +5,59 @@ mod waiting;
 
 use std::{env, fs, path::PathBuf, time::Duration};
 
-use mcrun::{End, Error, Output, Server, Start, State};
+use mcrun::{End, Output, RemoteError, Server, Start, State};
 
-fn wait(what: &str, done: impl FnMut() -> bool) {
-    assert!(waiting::until(Duration::from_mins(3), done), "never {what}");
+async fn wait(what: &str, done: impl AsyncFnMut() -> bool) {
+    let limit = Duration::from_mins(3);
+    assert!(waiting::until(limit, done).await, "never {what}");
 }
 
-#[test]
-fn runs_a_game() {
+#[tokio::test]
+async fn runs_a_game() {
     let folder =
         PathBuf::from(env::var_os("MCRUN_GAME").expect("MCRUN_GAME is set"));
     let run_folder = folder.join("run");
     let launch = fs::read_to_string(folder.join("launch.txt")).unwrap();
-    let start = || {
+    let start = async || {
         let mut lines = launch.lines();
         let game = Start::game(lines.next().unwrap(), &folder, &run_folder)
             .args(lines);
-        let mut game = game.start().unwrap();
-        let mut output = Output::last(&run_folder, 0).unwrap();
+        let mut game = game.start().await.unwrap();
+        let mut output = Output::last(&run_folder, 0).await.unwrap();
         let mut printed = String::new();
-        wait("in the menu", || {
-            printed.extend(
-                output
-                    .read()
-                    .unwrap()
-                    .iter()
-                    .map(|line| format!("{line}\n")),
-            );
+        wait("in the menu", async || {
+            let lines = output.read().await.unwrap();
+            printed.extend(lines.iter().map(|line| format!("{line}\n")));
             assert!(game.is_running(), "{printed}");
             printed.contains("textures/atlas/")
-        });
+        })
+        .await;
     };
 
-    start();
+    start().await;
     // As the launcher would after an update.
-    let mut game = Server::find(&run_folder).unwrap().expect("still running");
-    assert!(matches!(game.state().unwrap(), State::Misfit(_)));
-    assert!(matches!(game.run("list"), Err(Error::Refused(_))));
-    game.stop().unwrap();
-    wait("stopped", || !game.is_running());
-    assert_eq!(Server::ended(&run_folder).unwrap(), Some(End::Stopped));
+    let mut game = Server::find(&run_folder)
+        .await
+        .unwrap()
+        .expect("still running");
+    assert!(matches!(game.state().await.unwrap(), State::Misfit(_)));
+    assert!(matches!(
+        game.run("list").await,
+        Err(RemoteError::Refused(_))
+    ));
+    game.stop().await.unwrap();
+    wait("stopped", async || !game.is_running()).await;
+    assert_eq!(
+        Server::ended(&run_folder).await.unwrap(),
+        Some(End::Stopped)
+    );
 
-    start();
-    let mut game = Server::find(&run_folder).unwrap().expect("still running");
-    game.kill().unwrap();
-    wait("killed", || !game.is_running());
-    assert_eq!(Server::ended(&run_folder).unwrap(), Some(End::Killed));
+    start().await;
+    let mut game = Server::find(&run_folder)
+        .await
+        .unwrap()
+        .expect("still running");
+    game.kill().await.unwrap();
+    wait("killed", async || !game.is_running()).await;
+    assert_eq!(Server::ended(&run_folder).await.unwrap(), Some(End::Killed));
 }

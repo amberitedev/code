@@ -149,10 +149,10 @@ final class Remote {
                 answerWhenReady(request, out, Minecraft::stats);
                 break;
             case PAUSE_SAVING:
-                answerWhenReady(
-                        request,
-                        out,
-                        () -> Saving.pause(Long.parseLong(new String(request.body, StandardCharsets.UTF_8))));
+                answerWhenReady(request, out, () -> {
+                    String[] pause = new String(request.body, StandardCharsets.UTF_8).split(" ", 2);
+                    return Saving.pause(Long.parseLong(pause[0]), pause[1]);
+                });
                 break;
             case RESUME_SAVING:
                 answerWhenReady(

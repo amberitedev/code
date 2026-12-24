@@ -9,8 +9,9 @@ use std::{
 };
 
 use crate::{
-    End, Error, Result, State, Stats,
+    End, RemoteError, State, Stats,
     end::{JAVA_CRASH, LEFTOVERS},
+    files::{blocking, found, lock},
     output::OUTPUT,
     process::Process,
     remote::{Remote, most},
@@ -28,9 +29,22 @@ const UTF_8: [&str; 5] = [
     "-Dsun.stderr.encoding=UTF-8",
 ];
 
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("this server is already running")]
+    AlreadyRunning,
+    #[error(
+        "Java cannot use {}: it has a `=`, or letters that the language of this computer does not have",
+        .0.display()
+    )]
+    UnreadableFolder(PathBuf),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
 /// How to start a server or a game. Its run folder is where mcrun keeps what it needs to find it
 /// again, and `output.log`, everything it prints. Give each its own. Its path can only have
-/// letters of the computer's language, and no `=`, or it is an [`Error::UnreadableFolder`].
+/// letters of the computer's language, and no `=`, or it is a [`StartError::UnreadableFolder`].
 pub struct Start {
     java: PathBuf,
     folder: PathBuf,
@@ -107,28 +121,32 @@ impl Start {
         self
     }
 
-    pub fn start(self) -> Result<Server> {
-        let mut started = None;
-        let mut server = self.start_with(|launch| {
-            let mut command = Command::new(launch.java);
-            command
-                .args(launch.args)
-                .current_dir(launch.folder)
-                .stdin(Stdio::null())
-                .stdout(launch.output.try_clone()?)
-                .stderr(launch.output);
-            Ok(started.insert(spawn_detached(&mut command)?).id())
-        });
-        match &mut server {
-            Ok(server) => server.child = started,
-            // It has ended, and on Unix stays listed until somebody asks.
-            Err(_) => {
-                if let Some(mut child) = started {
-                    child.wait()?;
+    pub async fn start(mut self) -> Result<Server, StartError> {
+        let lock = self.lock().await?;
+        blocking(move || {
+            let mut started = None;
+            let mut server = self.start_locked(&lock, |launch| {
+                let mut command = Command::new(launch.java);
+                command
+                    .args(launch.args)
+                    .current_dir(launch.folder)
+                    .stdin(Stdio::null())
+                    .stdout(launch.output.try_clone()?)
+                    .stderr(launch.output);
+                Ok(started.insert(spawn_detached(&mut command)?).id())
+            });
+            match &mut server {
+                Ok(server) => server.child = started,
+                // It has ended, and on Unix stays listed until somebody asks.
+                Err(_) => {
+                    if let Some(mut child) = started {
+                        child.wait()?;
+                    }
                 }
             }
-        }
-        server
+            server
+        })
+        .await
     }
 
     /// Like [`start`](Self::start), but you start Java yourself: in a sandbox or as another user.
@@ -138,20 +156,33 @@ impl Start {
     /// allowed to see and end it, which on Windows takes more than a normal user when it runs as
     /// another one.
     /// `exit_code` stays `None`, as only you can know.
-    pub fn start_with(
-        self,
-        spawn: impl FnOnce(Launch) -> io::Result<u32>,
-    ) -> Result<Server> {
-        fs::create_dir_all(&self.run_folder)?;
-        let run_folder = std::path::absolute(&self.run_folder)?;
-        if !java_can_read(&run_folder) {
-            return Err(Error::UnreadableFolder(run_folder));
+    pub async fn start_with(
+        mut self,
+        spawn: impl FnOnce(Launch) -> io::Result<u32> + Send + 'static,
+    ) -> Result<Server, StartError> {
+        let lock = self.lock().await?;
+        blocking(move || self.start_locked(&lock, spawn)).await
+    }
+
+    /// Held until the process is recorded, so two starts at once cannot both see nothing running.
+    async fn lock(&mut self) -> Result<File, StartError> {
+        tokio::fs::create_dir_all(&self.run_folder).await?;
+        self.run_folder = std::path::absolute(&self.run_folder)?;
+        if !java_can_read(&self.run_folder) {
+            return Err(StartError::UnreadableFolder(self.run_folder.clone()));
         }
-        // Held until the process is recorded, so two starts at once cannot both see nothing running.
-        let lock = File::create(run_folder.join("lock"))?;
-        lock.lock()?;
-        if Server::find(&run_folder)?.is_some() {
-            return Err(Error::AlreadyRunning);
+        Ok(lock(&self.run_folder.join("lock")).await?)
+    }
+
+    /// All in one go: a server that has started but is not recorded could never be found.
+    fn start_locked(
+        self,
+        _lock: &File,
+        spawn: impl FnOnce(Launch) -> io::Result<u32>,
+    ) -> Result<Server, StartError> {
+        let run_folder = self.run_folder;
+        if Server::find_now(&run_folder)?.is_some() {
+            return Err(StartError::AlreadyRunning);
         }
         for stale in LEFTOVERS {
             remove(&run_folder.join(stale))?;
@@ -161,7 +192,7 @@ impl Start {
         let _ = write!(
             settings,
             "password={}\nidle-stop-millis={}\nforce-stop-millis={}\noutput-limit={}\ngame={}\n",
-            random_password()?,
+            random()?,
             most(self.idle_stop.as_millis()),
             most(self.force_stop.as_millis()),
             most(self.output_limit.into()),
@@ -219,7 +250,7 @@ impl Start {
             run_folder,
             process,
             remote: None,
-            pause: String::new(),
+            pauses_as: String::new(),
             child: None,
         })
     }
@@ -241,40 +272,47 @@ pub struct Launch {
 
 /// A running server, started by this program or an earlier one. Dropping it leaves the server
 /// running. The first call that asks the server something, such as `state` or `stats`, opens the
-/// connection that holds off the idle stop. It stays open until you drop this or a call fails, so
-/// ask now and then while you need the server.
+/// connection that holds off the idle stop. It stays open until you drop this, or a call fails or is
+/// dropped before its answer, so ask now and then while you need the server.
 pub struct Server {
     run_folder: PathBuf,
     process: Process,
     remote: Option<Remote>,
-    /// The last one we asked for.
-    pause: String,
+    /// Our name for pauses, once we have asked for one. Nobody else has it.
+    pauses_as: String,
     child: Option<Child>,
 }
 
 impl Server {
     /// The server running in `run_folder`, if there is one.
-    pub fn find(run_folder: &Path) -> Result<Option<Self>> {
-        let recorded = match fs::read_to_string(run_folder.join("process")) {
-            Ok(text) => Process::from_text(&text),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
-        };
+    pub async fn find(run_folder: &Path) -> io::Result<Option<Self>> {
+        let run_folder = run_folder.to_owned();
+        blocking(move || Self::find_now(&run_folder)).await
+    }
+
+    fn find_now(run_folder: &Path) -> io::Result<Option<Self>> {
+        let recorded = found(fs::read_to_string(run_folder.join("process")))?;
+        let recorded = recorded.and_then(|text| Process::from_text(&text));
         Ok(recorded.filter(Process::is_running).map(|process| Self {
             run_folder: run_folder.to_owned(),
             process,
             remote: None,
-            pause: String::new(),
+            pauses_as: String::new(),
             child: None,
         }))
     }
 
     /// How the last server in `run_folder` ended, no matter which program started it. `None` while
     /// it runs, and when there never was one.
-    pub fn ended(run_folder: &Path) -> Result<Option<End>> {
+    pub async fn ended(run_folder: &Path) -> io::Result<Option<End>> {
+        let run_folder = run_folder.to_owned();
+        blocking(move || Self::ended_now(&run_folder)).await
+    }
+
+    fn ended_now(run_folder: &Path) -> io::Result<Option<End>> {
         let recorded = || fs::read_to_string(run_folder.join("process")).ok();
         let before = recorded();
-        if before.is_none() || Self::find(run_folder)?.is_some() {
+        if before.is_none() || Self::find_now(run_folder)?.is_some() {
             return Ok(None);
         }
         let end = End::read(run_folder)?;
@@ -306,33 +344,43 @@ impl Server {
     }
 
     /// Runs a console command, without the `/`, and returns Minecraft's answer.
-    pub fn run(&mut self, command: &str) -> Result<String> {
-        self.with_remote(|remote| remote.run(command, None))
+    pub async fn run(&mut self, command: &str) -> Result<String, RemoteError> {
+        let mut remote = self.remote().await?;
+        let answer = remote.run(command, None).await;
+        self.answered(remote, answer)
     }
 
     /// Like [`run`](Self::run), giving up after `timeout`. A frozen server never answers.
-    pub fn run_within(
+    pub async fn run_within(
         &mut self,
         command: &str,
         timeout: Duration,
-    ) -> Result<String> {
-        self.with_remote(|remote| remote.run(command, Some(timeout)))
+    ) -> Result<String, RemoteError> {
+        let mut remote = self.remote().await?;
+        let answer = remote.run(command, Some(timeout)).await;
+        self.answered(remote, answer)
     }
 
-    pub fn state(&mut self) -> Result<State> {
-        self.with_remote(Remote::state)
+    pub async fn state(&mut self) -> Result<State, RemoteError> {
+        let mut remote = self.remote().await?;
+        let answer = remote.state().await;
+        self.answered(remote, answer)
     }
 
     /// Who is online and how well the server keeps up. Also answers while the server is frozen, and
     /// asking costs it next to nothing, so ask as often as you like.
-    pub fn stats(&mut self) -> Result<Stats> {
-        self.with_remote(Remote::stats)
+    pub async fn stats(&mut self) -> Result<Stats, RemoteError> {
+        let mut remote = self.remote().await?;
+        let answer = remote.stats().await;
+        self.answered(remote, answer)
     }
 
     /// What the server's main thread is doing right now, as a Java stack trace. When the server is
     /// frozen, this names what it is stuck on. Also works while it starts.
-    pub fn stack_trace(&mut self) -> Result<String> {
-        self.with_remote(Remote::stack_trace)
+    pub async fn stack_trace(&mut self) -> Result<String, RemoteError> {
+        let mut remote = self.remote().await?;
+        let answer = remote.stack_trace().await;
+        self.answered(remote, answer)
     }
 
     /// Writes everything to disk and leaves everything in the world's chunks alone from then on, so
@@ -340,57 +388,79 @@ impl Server {
     /// every 5 minutes: `level.dat`, players, maps and scores. A player in the copy may so have
     /// things that they picked up during the pause. Call [`resume_saving`](Self::resume_saving) when
     /// done. Should your program never get to that, the server saves again by itself after `at_most`.
-    pub fn pause_saving(&mut self, at_most: Duration) -> Result<()> {
-        self.pause = self.with_remote(|remote| remote.pause_saving(at_most))?;
-        Ok(())
+    pub async fn pause_saving(
+        &mut self,
+        at_most: Duration,
+    ) -> Result<(), RemoteError> {
+        let mut remote = self.remote().await?;
+        let earlier = self.pauses_as.clone();
+        // Known before asking, so we can also end a pause whose answer never came.
+        if earlier.is_empty() {
+            self.pauses_as = random()?;
+        }
+        let answer = remote.pause_saving(at_most, &self.pauses_as).await;
+        if matches!(answer, Err(RemoteError::Refused(_))) {
+            self.pauses_as = earlier;
+        }
+        self.answered(remote, answer)
     }
 
-    /// Lets the server save again. [`Error::Refused`] when it already did: then the world may have
-    /// changed while you copied it, and the copy may not load. Also when somebody else has paused it
-    /// since. A [`Server`] that you found again and did not pause yourself ends any pause.
-    pub fn resume_saving(&mut self) -> Result<()> {
-        let pause = self.pause.clone();
-        self.with_remote(|remote| remote.resume_saving(&pause))
+    /// Lets the server save again. [`RemoteError::Refused`] when it already did: then the world may
+    /// have changed while you copied it, and the copy may not load. Also when somebody else has
+    /// paused it since. A [`Server`] that you found again and did not pause yourself ends any pause.
+    pub async fn resume_saving(&mut self) -> Result<(), RemoteError> {
+        let mut remote = self.remote().await?;
+        let answer = remote.resume_saving(&self.pauses_as).await;
+        self.answered(remote, answer)
     }
 
     /// Asks the server to save and stop, and returns before it has. A server that is loading its
     /// world finishes that first.
-    pub fn stop(&mut self) -> Result<()> {
-        self.with_remote(Remote::stop)
+    pub async fn stop(&mut self) -> Result<(), RemoteError> {
+        let mut remote = self.remote().await?;
+        let answer = remote.stop().await;
+        self.answered(remote, answer)
     }
 
     /// Ends the server and everything it started at once, without saving.
-    pub fn kill(&self) -> Result<()> {
-        Ok(self.process.kill()?)
+    pub async fn kill(&self) -> io::Result<()> {
+        let process = self.process.clone();
+        blocking(move || process.kill()).await
     }
 
-    fn with_remote<T>(
+    /// The connection, for one question. [`answered`](Self::answered) puts it back.
+    async fn remote(&mut self) -> Result<Remote, RemoteError> {
+        match self.remote.take() {
+            Some(remote) => Ok(remote),
+            None => self.connect().await,
+        }
+    }
+
+    /// Only a connection with nothing left to come is used again: an answer that is late, or that
+    /// nobody waits for any more, would be taken for the next command's.
+    fn answered<T>(
         &mut self,
-        ask: impl FnOnce(&mut Remote) -> Result<T>,
-    ) -> Result<T> {
-        if self.remote.is_none() {
-            self.remote = Some(self.connect()?);
+        remote: Remote,
+        answer: Result<T, RemoteError>,
+    ) -> Result<T, RemoteError> {
+        if matches!(answer, Ok(_) | Err(RemoteError::Refused(_))) {
+            self.remote = Some(remote);
         }
-        let result = ask(self.remote.as_mut().unwrap());
-        // An answer may still be on its way, and would be taken for the next command's.
-        if matches!(result, Err(Error::Io(_))) {
-            self.remote = None;
-        }
-        result
+        answer
     }
 
-    /// [`Error::Unreachable`] until Java has loaded, which takes about a second.
-    fn connect(&self) -> Result<Remote> {
-        let read = |name| fs::read_to_string(self.run_folder.join(name)).ok();
-        let port = read("port")
-            .and_then(|port| port.parse().ok())
-            .ok_or(Error::Unreachable)?;
-        let settings = read("agent.properties").ok_or(Error::Unreachable)?;
+    /// [`RemoteError::Unreachable`] until Java has loaded, which takes about a second.
+    async fn connect(&self) -> Result<Remote, RemoteError> {
+        let read = |name| tokio::fs::read_to_string(self.run_folder.join(name));
+        let port = read("port").await.ok().and_then(|port| port.parse().ok());
+        let settings = read("agent.properties").await.unwrap_or_default();
         let password = settings
             .lines()
-            .find_map(|line| line.strip_prefix("password="))
-            .ok_or(Error::Unreachable)?;
-        Remote::connect(port, password)
+            .find_map(|line| line.strip_prefix("password="));
+        let (Some(port), Some(password)) = (port, password) else {
+            return Err(RemoteError::Unreachable);
+        };
+        Remote::connect(port, password).await
     }
 }
 
@@ -464,13 +534,10 @@ fn language_has(_path: &Path) -> bool {
 }
 
 fn remove(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
+    found(fs::remove_file(path)).map(drop)
 }
 
-fn random_password() -> Result<String> {
+fn random() -> io::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(bytes.iter().fold(String::new(), |mut text, byte| {
@@ -547,29 +614,116 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
 
 #[cfg(test)]
 mod tests {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+    };
+
     use super::*;
 
-    #[test]
-    fn paths_mean_to_java_what_they_mean_to_us() {
+    /// A server, whose other end gives each request it gets to the receiver, and answers it with its
+    /// own text. It never answers `1`, nor a pause that long.
+    async fn echo(folder: &Path) -> (Server, mpsc::UnboundedReceiver<String>) {
+        fs::create_dir_all(folder).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        fs::write(folder.join("port"), port.to_string()).unwrap();
+        fs::write(folder.join("agent.properties"), "password=x").unwrap();
+        let (sender, asked) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let sender = sender.clone();
+                tokio::spawn(async move {
+                    while let Ok(length) = stream.read_i32_le().await {
+                        let mut packet = vec![0; length.try_into().unwrap()];
+                        stream.read_exact(&mut packet).await.unwrap();
+                        let text = &packet[8..packet.len() - 2];
+                        // Not the login, nor what marks the end of an answer.
+                        if packet[0] == 2 {
+                            let text = String::from_utf8_lossy(text);
+                            sender.send(text.into_owned()).unwrap();
+                        }
+                        if text == b"1" || text.starts_with(b"1 ") {
+                            return std::future::pending().await;
+                        }
+                        stream.write_i32_le(length).await.unwrap();
+                        stream.write_all(&packet).await.unwrap();
+                    }
+                });
+            }
+        });
+        let server = Server {
+            run_folder: folder.to_owned(),
+            process: Process::running(std::process::id()).unwrap(),
+            remote: None,
+            pauses_as: String::new(),
+            child: None,
+        };
+        (server, asked)
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_does_not_mix_up_the_next_answer() {
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-dropped-{}", std::process::id()));
+        let (mut server, mut asked) = echo(&folder).await;
+        assert_eq!(server.run("first").await.unwrap(), "first");
+        assert_eq!(asked.recv().await.unwrap(), "first");
+        tokio::select! {
+            answer = server.run("1") => panic!("{answer:?}"),
+            command = asked.recv() => assert_eq!(command.unwrap(), "1"),
+        }
+        // On another task, which every call has to allow.
+        let next = tokio::spawn(async move { server.run("next").await });
+        assert_eq!(next.await.unwrap().unwrap(), "next");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dropped_pause_can_be_ended() {
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-pause-{}", std::process::id()));
+        let (mut server, mut asked) = echo(&folder).await;
+        let pause = tokio::select! {
+            answer = server.pause_saving(Duration::from_millis(1)) => {
+                panic!("{answer:?}")
+            }
+            pause = asked.recv() => pause.unwrap(),
+        };
+        // Only ours: with no name it would end the pause of somebody else too.
+        server.resume_saving().await.unwrap();
+        let resumed = asked.recv().await.unwrap();
+        assert!(!resumed.is_empty());
+        assert_eq!(pause, format!("1 {resumed}"));
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn paths_mean_to_java_what_they_mean_to_us() {
         let folder = std::env::temp_dir()
             .join(format!("mcrun-start-{}", std::process::id()));
-        let asked_to_run = |java: &str| {
-            let mut asked = None;
+        let asked_to_run = async |java: &str| {
+            let (sender, mut asked) = mpsc::unbounded_channel();
             let run_folder = folder.join("100%pure");
-            let _ =
-                Start::new(java, &folder, &run_folder).start_with(|launch| {
-                    let crash_file = launch.args[1].to_str().unwrap();
-                    assert!(crash_file.contains("100%%pure"), "{crash_file}");
-                    asked = Some(launch.java);
+            let start = Start::new(java, &folder, &run_folder);
+            let _ = start
+                .start_with(move |launch| {
+                    sender.send(launch).unwrap();
                     Err(io::Error::other("not this time"))
-                });
-            asked.unwrap()
+                })
+                .await;
+            let launch = asked.recv().await.unwrap();
+            let crash_file = launch.args[1].to_str().unwrap();
+            assert!(crash_file.contains("100%%pure"), "{crash_file}");
+            launch.java
         };
         assert_eq!(
-            asked_to_run("java/bin/java"),
+            asked_to_run("java/bin/java").await,
             std::env::current_dir().unwrap().join("java/bin/java")
         );
-        assert_eq!(asked_to_run("java"), Path::new("java"));
+        assert_eq!(asked_to_run("java").await, Path::new("java"));
         fs::remove_dir_all(&folder).unwrap();
     }
 

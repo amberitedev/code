@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths: &paths
       - packages/mcrun/**
+      # rsfx, which mcrun is built on.
+      - packages/effect-rs
       - Cargo.toml
       - Cargo.lock
       - clippy.toml
@@ -59,7 +61,7 @@ jobs:
             cargo tree --locked -p mcrun --target all -e normal,build,dev --prefix none -f '{p} {f}' | sort -u
           }
           changed=true
-          if git diff --quiet HEAD^1 HEAD -- packages/mcrun clippy.toml rust-toolchain.toml .github/workflows/mcrun.yml; then
+          if git diff --quiet HEAD^1 HEAD -- packages/mcrun packages/effect-rs clippy.toml rust-toolchain.toml .github/workflows/mcrun.yml; then
             after=$(crates)
             git checkout --quiet HEAD^1
             git submodule --quiet update --init
@@ -107,14 +109,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      # Outside the repository, so a file or a crate of ours that it uses is not there.
+      # Outside the repository, so a file or a crate of ours that it uses is not there. rsfx is the
+      # one it may use, and it is not on crates.io yet.
       - name: Build and test the packed crate by itself
         run: |
-          cargo package -p mcrun --locked --no-verify
+          rsfx="patch.crates-io.rsfx.path='$GITHUB_WORKSPACE/packages/effect-rs/packages/effect'"
+          cargo package -p mcrun --locked --no-verify --config "$rsfx"
           tar -xzf target/package/mcrun-*.crate -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"/mcrun-*/
-          cargo test --locked
-          cargo check --test '*' --locked
+          cargo test --locked --config "$rsfx"
+          cargo check --test '*' --locked --config "$rsfx"
       - name: The committed agent is what its source builds
         run: |
           cp -r packages/mcrun/agent "$RUNNER_TEMP/agent"

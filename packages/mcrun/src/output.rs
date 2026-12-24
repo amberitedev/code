@@ -1,12 +1,17 @@
 //! What a server prints. Java writes it to a file by itself; `Output.java` keeps that file small.
 
 use std::{
-    fs::File,
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, SeekFrom},
+    mem,
     path::{Path, PathBuf},
 };
 
-use crate::Result;
+use tokio::{
+    fs::File,
+    io::{AsyncReadExt, AsyncSeekExt},
+};
+
+use crate::files::found;
 
 pub const OUTPUT: &str = "output.log";
 /// What `OUTPUT` held before it started over.
@@ -28,11 +33,13 @@ pub struct Output {
     /// The bytes before `offset`. When others are there now, the file has started over.
     mark: Vec<u8>,
     unfinished: Vec<u8>,
+    /// Read, but not given to anybody yet.
+    lines: Vec<String>,
 }
 
 impl Output {
     /// Starts `lines` lines before the end of what the server in `run_folder` printed so far.
-    pub fn last(run_folder: &Path, lines: usize) -> Result<Self> {
+    pub async fn last(run_folder: &Path, lines: usize) -> io::Result<Self> {
         let mut output = Self {
             current: run_folder.join(OUTPUT),
             earlier: run_folder.join(EARLIER),
@@ -40,35 +47,35 @@ impl Output {
             offset: 0,
             mark: Vec::new(),
             unfinished: Vec::new(),
+            lines: Vec::new(),
         };
-        let Some(mut file) = open(&output.current)? else {
+        let Some(mut file) = open(&output.current).await? else {
             return Ok(output);
         };
         let mut wanted = lines;
-        let mut offset = start_of_last(&mut file, &mut wanted)?;
+        let mut offset = start_of_last(&mut file, &mut wanted).await?;
         if offset == 0
             && lines > 0
-            && let Some(mut earlier) = open(&output.earlier)?
+            && let Some(mut earlier) = open(&output.earlier).await?
         {
-            offset = start_of_last(&mut earlier, &mut wanted)?;
+            offset = start_of_last(&mut earlier, &mut wanted).await?;
             output.in_earlier = true;
             file = earlier;
         }
-        output.move_to(&mut file, offset)?;
+        output.move_to(&mut file, offset).await?;
         Ok(output)
     }
 
     /// The lines printed since the last call, or the next part of them when there are many. Does not
     /// wait: none means that nothing is new right now.
-    pub fn read(&mut self) -> Result<Vec<String>> {
-        let mut lines = Vec::new();
-        while lines.is_empty() {
+    pub async fn read(&mut self) -> io::Result<Vec<String>> {
+        while self.lines.is_empty() {
             if self.in_earlier {
                 // Gone when this is another run.
-                if let Some(mut earlier) = open(&self.earlier)?
-                    && self.is_here(&mut earlier)?
+                if let Some(mut earlier) = open(&self.earlier).await?
+                    && self.is_here(&mut earlier).await?
                 {
-                    while self.read_part(&mut earlier, &mut lines)? {}
+                    while self.read_part(&mut earlier).await? {}
                 } else {
                     self.unfinished.clear();
                 }
@@ -77,27 +84,24 @@ impl Output {
                 self.mark.clear();
                 continue;
             }
-            let Some(mut file) = open(&self.current)? else {
+            let Some(mut file) = open(&self.current).await? else {
                 break;
             };
-            if !self.is_here(&mut file)? {
+            if !self.is_here(&mut file).await? {
                 self.in_earlier = true;
-            } else if !self.read_part(&mut file, &mut lines)? {
+            } else if !self.read_part(&mut file).await? {
                 break;
             }
         }
-        Ok(lines)
+        Ok(mem::take(&mut self.lines))
     }
 
-    /// Whether there may be more.
-    fn read_part(
-        &mut self,
-        file: &mut File,
-        lines: &mut Vec<String>,
-    ) -> io::Result<bool> {
-        let part = read_at(file, self.offset, PART_BYTES)?;
+    /// Whether there may be more. Nothing waits once our place has moved, so when this is dropped
+    /// halfway, the next one reads the same part again.
+    async fn read_part(&mut self, file: &mut File) -> io::Result<bool> {
+        let part = read_at(file, self.offset, PART_BYTES).await?;
         // It may have started over just before that, and the part is from somewhere else then.
-        if !self.is_here(file)? {
+        if !self.is_here(file).await? {
             return Ok(false);
         }
         for piece in part.split_inclusive(|byte| *byte == b'\n') {
@@ -106,7 +110,8 @@ impl Output {
                 .extend_from_slice(&piece[..piece.len().min(room)]);
             if piece.ends_with(b"\n") {
                 let line = String::from_utf8_lossy(&self.unfinished);
-                lines.push(line.trim_end_matches(['\r', '\n']).to_owned());
+                self.lines
+                    .push(line.trim_end_matches(['\r', '\n']).to_owned());
                 self.unfinished.clear();
             }
         }
@@ -117,26 +122,30 @@ impl Output {
         Ok(!part.is_empty())
     }
 
-    fn is_here(&self, file: &mut File) -> io::Result<bool> {
+    async fn is_here(&self, file: &mut File) -> io::Result<bool> {
         let length = self.offset.min(MARK_BYTES as u64);
         Ok(self.mark.len() as u64 == length
-            && read_at(file, self.offset - length, length)? == self.mark)
+            && read_at(file, self.offset - length, length).await? == self.mark)
     }
 
-    fn move_to(&mut self, file: &mut File, offset: u64) -> io::Result<()> {
+    async fn move_to(
+        &mut self,
+        file: &mut File,
+        offset: u64,
+    ) -> io::Result<()> {
         let length = offset.min(MARK_BYTES as u64);
-        self.mark = read_at(file, offset - length, length)?;
+        self.mark = read_at(file, offset - length, length).await?;
         self.offset = offset;
         Ok(())
     }
 }
 
 /// Where the last `wanted` lines start, and in `wanted` how many more there should have been.
-fn start_of_last(file: &mut File, wanted: &mut usize) -> io::Result<u64> {
-    let mut offset = file.metadata()?.len();
+async fn start_of_last(file: &mut File, wanted: &mut usize) -> io::Result<u64> {
+    let mut offset = file.metadata().await?.len();
     while offset > 0 {
         let length = offset.min(PART_BYTES);
-        let part = read_at(file, offset - length, length)?;
+        let part = read_at(file, offset - length, length).await?;
         for (index, byte) in part.iter().enumerate().rev() {
             if *byte != b'\n' {
                 continue;
@@ -151,19 +160,19 @@ fn start_of_last(file: &mut File, wanted: &mut usize) -> io::Result<u64> {
     Ok(0)
 }
 
-pub fn open(path: &Path) -> io::Result<Option<File>> {
-    match File::open(path) {
-        Ok(file) => Ok(Some(file)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
+async fn open(path: &Path) -> io::Result<Option<File>> {
+    found(File::open(path).await)
 }
 
 /// At most `length` bytes, fewer at the end of the file.
-fn read_at(file: &mut File, offset: u64, length: u64) -> io::Result<Vec<u8>> {
-    file.seek(SeekFrom::Start(offset))?;
+async fn read_at(
+    file: &mut File,
+    offset: u64,
+    length: u64,
+) -> io::Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(offset)).await?;
     let mut bytes = Vec::new();
-    file.take(length).read_to_end(&mut bytes)?;
+    file.take(length).read_to_end(&mut bytes).await?;
     Ok(bytes)
 }
 
@@ -184,33 +193,33 @@ mod tests {
         file.write_all(text.as_bytes()).unwrap();
     }
 
-    #[test]
-    fn follows_a_file_that_starts_over_without_losing_a_line() {
+    #[tokio::test]
+    async fn follows_a_file_that_starts_over_without_losing_a_line() {
         let folder = std::env::temp_dir()
             .join(format!("mcrun-output-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         print(&folder, "one\ntwo\r\nthree\nhal");
 
-        let mut output = Output::last(&folder, 2).unwrap();
-        assert_eq!(output.read().unwrap(), ["two", "three"]);
-        assert!(output.read().unwrap().is_empty());
+        let mut output = Output::last(&folder, 2).await.unwrap();
+        assert_eq!(output.read().await.unwrap(), ["two", "three"]);
+        assert!(output.read().await.unwrap().is_empty());
         print(&folder, "f\nunread\n");
         fs::copy(folder.join(OUTPUT), folder.join(EARLIER)).unwrap();
         // Longer than the place we stopped at, so its length does not give it away.
         fs::write(folder.join(OUTPUT), "a new file, longer than the old one\n")
             .unwrap();
-        let mut last = Output::last(&folder, 3).unwrap();
-        assert_eq!(last.read().unwrap(), ["half", "unread"]);
-        let mut all = Output::last(&folder, usize::MAX).unwrap();
+        let mut last = Output::last(&folder, 3).await.unwrap();
+        assert_eq!(last.read().await.unwrap(), ["half", "unread"]);
+        let mut all = Output::last(&folder, usize::MAX).await.unwrap();
         let earlier = ["one", "two", "three", "half", "unread"];
-        assert_eq!(all.read().unwrap(), earlier);
+        assert_eq!(all.read().await.unwrap(), earlier);
         assert_eq!(
-            last.read().unwrap(),
+            last.read().await.unwrap(),
             ["a new file, longer than the old one"]
         );
-        assert_eq!(output.read().unwrap(), ["half", "unread"]);
+        assert_eq!(output.read().await.unwrap(), ["half", "unread"]);
         assert_eq!(
-            output.read().unwrap(),
+            output.read().await.unwrap(),
             ["a new file, longer than the old one"]
         );
 
@@ -220,23 +229,31 @@ mod tests {
         {
             fs::write(folder.join(EARLIER), earlier).unwrap();
             fs::write(folder.join(OUTPUT), current).unwrap();
-            let mut last = Output::last(&folder, 2).unwrap();
-            assert_eq!(last.read().unwrap(), ["three", "four"]);
+            let mut last = Output::last(&folder, 2).await.unwrap();
+            assert_eq!(last.read().await.unwrap(), ["three", "four"]);
         }
 
         // Another run, which has nothing to do with the earlier part.
         fs::remove_file(folder.join(EARLIER)).unwrap();
         fs::write(folder.join(OUTPUT), "another run\n").unwrap();
-        assert_eq!(output.read().unwrap(), ["another run"]);
+        assert_eq!(output.read().await.unwrap(), ["another run"]);
 
-        let mut all = Output::last(&folder, usize::MAX).unwrap();
-        assert_eq!(all.read().unwrap(), ["another run"]);
-        assert!(Output::last(&folder, 0).unwrap().read().unwrap().is_empty());
+        let mut all = Output::last(&folder, usize::MAX).await.unwrap();
+        assert_eq!(all.read().await.unwrap(), ["another run"]);
+        assert!(
+            Output::last(&folder, 0)
+                .await
+                .unwrap()
+                .read()
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         // The file started over while we looked for our place in it.
         all.offset = 1000;
         all.mark.clear();
-        assert_eq!(all.read().unwrap(), ["another run"]);
+        assert_eq!(all.read().await.unwrap(), ["another run"]);
         fs::remove_dir_all(&folder).unwrap();
     }
 }
