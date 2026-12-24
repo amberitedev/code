@@ -241,10 +241,10 @@ export const ManagedCard = <M>(
 										),
 								),
 							),
-							status !== undefined && divider().class('hidden @[700px]:inline-block'),
+							status !== undefined && divider().class('@max-[700px]:hidden'),
 							status !== undefined && h.span.children(status),
 							(version !== undefined || updated !== undefined) &&
-								divider().class('hidden @[700px]:inline-block'),
+								divider().class('@max-[700px]:hidden'),
 							(version !== undefined || updated !== undefined) &&
 								h.div.class('flex items-center gap-2').children(
 									version !== undefined &&
