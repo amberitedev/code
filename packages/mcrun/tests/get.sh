@@ -11,8 +11,11 @@ shift
 get() { curl -fsSL --retry 3 -A mcrun-tests "$@"; }
 
 java_for() {
-  local x64=JAVA_HOME_$1_X64 arm=JAVA_HOME_$1_ARM64
-  echo "${!x64:-${!arm:?no Java $1}}/bin/java"
+  local home
+  # It ends in X64, ARM64 or AARCH64, depending on the computer and on setup-java's version.
+  home=$(compgen -v "JAVA_HOME_$1_" | head -n 1) || true
+  [ -n "$home" ] || { echo "no Java $1" >&2; exit 1; }
+  echo "${!home}/bin/java"
 }
 
 details() {
