@@ -137,7 +137,6 @@ export const InvitedPlayersTable = <M, R = never>(
 		inviteLabel,
 		inviteDisabled = false,
 		pushUpdate,
-		userHref,
 		onView,
 		onInvite,
 		onRemove,
@@ -151,7 +150,6 @@ export const InvitedPlayersTable = <M, R = never>(
 		readonly inviteDisabled?: boolean
 		/** Stands before the invite button. */
 		readonly pushUpdate?: View.Content<M, R>
-		readonly userHref: (row: InvitedPlayerRow) => string | undefined
 		readonly onView: (view: InvitedPlayersView) => M
 		readonly onInvite: M
 		readonly onRemove: (row: InvitedPlayerRow) => M
@@ -286,32 +284,22 @@ export const InvitedPlayersTable = <M, R = never>(
 					.children(t(rows.length === 0 ? messages.noUsersJoined : messages.noUsersMatchFilters)),
 			],
 			cells: {
-				username: ({ row }) => {
-					const href = userHref(row)
-					return [
-						h.div.class('flex min-w-0 max-w-full items-center gap-2').children(
-							(href === undefined ? h.span : h.a.attr('href', href))
-								.class(
-									'inline-flex min-w-0 max-w-full items-center gap-2 text-primary',
-									href !== undefined && 'hover:underline',
-								)
-								.children(
-									Avatar(h, {
-										key: `avatar-${row.id}`,
-										props: {
-											src: row.avatarUrl,
-											alt: t(messages.avatarAlt, { username: row.username }),
-											tintBy: row.username,
-											size: '24px',
-											circle: true,
-											noShadow: true,
-										},
-									}),
-									h.span.class('min-w-0 truncate font-medium').children(row.username),
-								),
-						),
-					]
-				},
+				username: ({ row }) => [
+					h.div.class('flex min-w-0 max-w-full items-center gap-2 text-primary').children(
+						Avatar(h, {
+							key: `avatar-${row.id}`,
+							props: {
+								src: row.avatarUrl,
+								alt: t(messages.avatarAlt, { username: row.username }),
+								tintBy: row.username,
+								size: '24px',
+								circle: true,
+								noShadow: true,
+							},
+						}),
+						h.span.class('min-w-0 truncate font-medium').children(row.username),
+					),
+				],
 				joined: ({ row }) => [
 					row.joinedAt === null
 						? h.span.class(pill).children(t(messages.pending))

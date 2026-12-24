@@ -1,9 +1,8 @@
 import { GetUsers } from '@amberite/client-runtime/queries/desktop'
 import { Friend } from '@amberite/contracts/desktop'
-import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
-import { IconButton, type IconButtonProps } from '@amberite/ui/components/base/buttons/IconButton'
+import { Button } from '@amberite/ui/components/base/buttons/Button'
+import type { ButtonProps } from '@amberite/ui/components/base/buttons/types'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
-import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
@@ -13,7 +12,6 @@ import CalendarIcon from '@modrinth/assets/icons/calendar.svg?view'
 import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import UserMinusIcon from '@modrinth/assets/icons/user-minus.svg?view'
-import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Schema from 'effect/Schema'
@@ -22,7 +20,6 @@ import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
-import { AppRoute } from '../../routes.ts'
 import { friendMessages } from './friend-messages.ts'
 
 const messages = defineMessages({
@@ -37,8 +34,6 @@ const messages = defineMessages({
 	},
 	label: { id: 'friends.profile-card.label', defaultMessage: "{username}'s profile" },
 })
-
-export const profileHref = (username: string) => AppRoute.User.href({ params: { user: username } })
 
 /** What a friend is doing now, or where the request between them stands. */
 export const friendStatus = <M>(h: Html.H<M>, intl: VIntl, friend: Friend) => {
@@ -56,13 +51,12 @@ export const friendStatus = <M>(h: Html.H<M>, intl: VIntl, friend: Friend) => {
 			})
 }
 
-const Message = UiSchema.TaggedEnum({ ClickedAccept: {}, ClickedRemove: {}, ClickedProfile: {} })
+const Message = UiSchema.TaggedEnum({ ClickedAccept: {}, ClickedRemove: {} })
 
 const FriendCardEvents = UiSchema.TaggedEnum({
 	Accepted: {},
 	/** Remove the friend, or ignore or cancel the request. */
 	Removed: {},
-	OpenedProfile: {},
 })
 
 /**
@@ -83,7 +77,6 @@ const FriendCardNoDeps = Html.component({
 	update: {
 		ClickedAccept: ($) => $.emit(FriendCardEvents.Accepted()),
 		ClickedRemove: ($) => $.emit(FriendCardEvents.Removed()),
-		ClickedProfile: ($) => $.emit(FriendCardEvents.OpenedProfile()),
 	},
 	view: (h) => {
 		const { friend } = h.props
@@ -98,15 +91,12 @@ const FriendCardNoDeps = Html.component({
 			label: string,
 			icon: Icon,
 			message: typeof Message.Type,
-			look: Pick<IconButtonProps, 'color' | 'interaction'> = {},
+			look: Pick<ButtonProps, 'type' | 'color' | 'interaction'> = {},
 		) =>
-			Tooltip(h, {
-				key: label,
-				text: label,
-				trigger: IconButton(h, { label, type: 'outlined', ...look })
-					.on('click', message)
-					.children(icon(h)),
-			})
+			Button(h, { type: 'outlined', ...look })
+				.class('flex-1')
+				.on('click', message)
+				.children(icon(h).attr('aria-hidden', 'true'), label)
 		const row = (icon: Icon, text: string) =>
 			h.span
 				.class('flex items-center gap-2')
@@ -149,10 +139,6 @@ const FriendCardNoDeps = Html.component({
 								row(CalendarIcon, t(messages.joined, { date: date(user.created) })),
 						),
 				h.div.class('mt-4 flex items-center gap-2').children(
-					ButtonLink(h, { href: profileHref(friend.username), type: 'colored', color: 'brand' })
-						.class('flex-1')
-						.on('click', Message.ClickedProfile())
-						.children(UserIcon(h), t(friendMessages.viewProfile)),
 					friend.accepted
 						? action(t(friendMessages.removeFriend), UserMinusIcon, Message.ClickedRemove(), {
 								color: 'red',
@@ -161,6 +147,7 @@ const FriendCardNoDeps = Html.component({
 						: friend.incoming
 							? [
 									action(t(friendMessages.accept), CheckIcon, Message.ClickedAccept(), {
+										type: 'colored',
 										color: 'brand',
 									}),
 									action(t(friendMessages.ignore), XIcon, Message.ClickedRemove()),

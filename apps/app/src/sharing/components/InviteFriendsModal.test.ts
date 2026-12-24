@@ -78,7 +78,6 @@ it.effect('a friend who goes by another name shows their Minecraft name too', ()
 					avatarUrl: null,
 					online: false,
 					status: 'available',
-					href: '/user/ana',
 				},
 			],
 			found: [],

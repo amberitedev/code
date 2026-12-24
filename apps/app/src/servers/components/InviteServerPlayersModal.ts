@@ -18,7 +18,6 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
-import { AppRoute } from '../../routes.ts'
 import { inviteUrl } from '../../sharing/invite-url.ts'
 import { ChangePlayer, EditPlayerLink, playersLeft } from '../players.ts'
 
@@ -60,7 +59,6 @@ export const candidatesOf = (
 		avatarUrl,
 		online,
 		status: player === undefined ? 'available' : player.joinedAt === null ? 'pending' : 'added',
-		href: AppRoute.User.href({ params: { user: username } }),
 	})
 	return [
 		...accepted.map(({ userId, username, displayName, avatarUrl, presence }) =>

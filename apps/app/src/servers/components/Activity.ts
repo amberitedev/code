@@ -2,7 +2,6 @@ import './Activity.css'
 
 import type { Action, ActionEntry, ActivityUser } from '@amberite/contracts/core'
 import { ServerActivity, ServerBackups } from '@amberite/client-runtime/servers'
-import { AutoLink } from '@amberite/ui/components/base/AutoLink'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import {
@@ -28,7 +27,6 @@ import * as Schema from 'effect/Schema'
 import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { AppRoute } from '../../routes.ts'
 import { inOrder, timeFrameBounds } from '../activity.ts'
 import { activityEvent } from './ActivityEvent.ts'
 
@@ -243,12 +241,11 @@ export const NearEnd = Mount.make('ActivityNearEnd', {}, (element: HTMLElement) 
 
 /** Who did it. Only people and the `copal` CLI are in the log. */
 const actorOf = (entry: ActionEntry, users: Readonly<Record<string, ActivityUser>>) => {
-	if (entry.actor._tag !== 'User') return { name: 'Core CLI', avatarUrl: null, href: undefined }
+	if (entry.actor._tag !== 'User') return { name: 'Core CLI', avatarUrl: null }
 	const user = users[entry.actor.userId]
 	return {
 		name: user?.username ?? entry.actor.userId,
 		avatarUrl: user?.avatarUrl ?? null,
-		href: user && AppRoute.User.href({ params: { user: user.username } }),
 	}
 }
 
@@ -387,13 +384,10 @@ export const Activity = Html.component({
 			]
 
 			const user = (entry: ActionEntry, key: string, size: string) => {
-				const { name, avatarUrl, href } = actorOf(entry, users)
-				return AutoLink(h, { to: href })
+				const { name, avatarUrl } = actorOf(entry, users)
+				return h.span
 					.attr('title', name)
-					.class(
-						'inline-flex min-w-0 max-w-full items-center gap-2 text-primary',
-						href !== undefined && 'hover:underline',
-					)
+					.class('inline-flex min-w-0 max-w-full items-center gap-2 text-primary')
 					.children(
 						Avatar(h, {
 							key,
