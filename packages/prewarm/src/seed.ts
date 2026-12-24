@@ -25,7 +25,8 @@ const CLOSER_WAIT_MS = 3 * 60_000
 const ONLY_WAIT_MS = 45 * 60_000
 // A checkout that built the App and Core compiled every crate they use, build-time ones such as
 // tauri-codegen included. One that only ran a crate's tests leaves those to compile.
-const PROGRAMS = ['amberite-app', 'copal'].map(programFile)
+// Found in `deps`, which a copy brings: one that then only ran tests still has them all.
+const PROGRAMS = ['amberite_app', 'copal']
 const SEED_LOCK = 'seed.lock'
 
 /**
@@ -40,6 +41,7 @@ export async function seedBuildOutput(
 	label: string,
 	/** What `rustc -vV` prints here. Another version reuses nothing of what this one compiled. */
 	rust?: string,
+	stopped: () => boolean = () => false,
 ): Promise<void> {
 	const checkout = NodeFS.realpathSync.native(worktree)
 	// Through the same links as `checkout`, which Cargo may report unresolved.
@@ -107,12 +109,18 @@ export async function seedBuildOutput(
 			.flatMap((source) => {
 				try {
 					const at = NodeFS.statSync(NodePath.join(source, CARGO_STARTED)).mtimeMs
-					const built = PROGRAMS.every((program) =>
-						NodeFS.existsSync(NodePath.join(source, 'debug', program)),
-					)
 					const from = NodePath.resolve(source, '..', '..')
 					const ranked = ranking(from, at, checkoutState(from, inputs))
-					return [{ source, at, built, busy: cargoRunning(source), from, ...ranked }]
+					return [
+						{
+							source,
+							at,
+							built: builtPrograms(source),
+							busy: cargoRunning(source),
+							from,
+							...ranked,
+						},
+					]
 				} catch {
 					// Never ran Cargo, or removed meanwhile.
 					return []
@@ -122,13 +130,16 @@ export async function seedBuildOutput(
 				(left, right) =>
 					Number(right.built) - Number(left.built) ||
 					left.compiles - right.compiles ||
-					Number(left.busy) - Number(right.busy) ||
 					left.differing - right.differing ||
+					Number(left.busy) - Number(right.busy) ||
 					right.at - left.at,
 			)
+		const waiting = Date.now()
 		for (const [index, { from, source }] of sources.entries()) {
 			const other = sources.slice(index + 1).some(({ busy }) => !busy)
-			await cargoFinished(source, label, other ? CLOSER_WAIT_MS : ONLY_WAIT_MS)
+			const until = waiting + (other ? CLOSER_WAIT_MS : ONLY_WAIT_MS)
+			await cargoFinished(source, label, () => stopped() || Date.now() > until)
+			if (stopped()) return
 			// Placed by a runner that took over a killed one's lock.
 			if (NodeFS.existsSync(debug)) return
 			const seeding = NodePath.join(targetDir, `seeding.${process.pid}.${NodeCrypto.randomUUID()}`)
@@ -277,6 +288,8 @@ export function dropOtherRust(targetDir: string, label: string, rust: string | u
 		)
 		return
 	}
+	// So a checkout copying it at this moment drops the copy.
+	NodeFS.rmSync(NodePath.join(targetDir, CARGO_STARTED), { force: true })
 	log('info', `${label} starts its build output again: another Rust version compiled the last one`)
 	// Takes a while, so beside the build.
 	void NodeFS.promises.rm(old, { force: true, recursive: true }).catch(() => undefined)
@@ -299,15 +312,30 @@ function builtByOtherRust(targetDir: string, rust: string | undefined): boolean 
 	}
 }
 
-/** Waits until no Cargo runs in a build output, for at most `limit` milliseconds. */
-async function cargoFinished(targetDir: string, label: string, limit: number): Promise<void> {
-	const started = Date.now()
+/** Waits until no Cargo runs in a build output, or `gaveUp`. */
+async function cargoFinished(
+	targetDir: string,
+	label: string,
+	gaveUp: () => boolean,
+): Promise<void> {
 	let told = false
-	while (NodeFS.existsSync(targetDir) && cargoRunning(targetDir) && Date.now() - started < limit) {
+	while (!gaveUp() && NodeFS.existsSync(targetDir) && cargoRunning(targetDir)) {
 		if (!told) log('info', `${label} waits for Cargo in ${targetDir}, the closest build to copy`)
 		told = true
 		await new Promise((resolve) => setTimeout(resolve, 500))
 	}
+}
+
+/** Whether both programs were compiled there, or where it was copied from. */
+function builtPrograms(targetDir: string): boolean {
+	const deps = NodePath.join(targetDir, 'debug', 'deps')
+	const files = NodeFS.existsSync(deps) ? NodeFS.readdirSync(deps) : []
+	// Only Windows leaves out the hash. With one, it is a program's tests there.
+	const hash = process.platform === 'win32' ? '' : '-[0-9a-f]{16}'
+	return PROGRAMS.every((program) => {
+		const name = new RegExp(`^${programFile(`${program}${hash}`)}$`)
+		return files.some((file) => name.test(file))
+	})
 }
 
 /** The latest Cargo run in a build output, while none runs there. */

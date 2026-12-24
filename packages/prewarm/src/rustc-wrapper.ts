@@ -61,7 +61,11 @@ export function rustcWrapper(
 		)
 		return undefined
 	} finally {
-		if (scratch) NodeFS.rmSync(scratch, { force: true, recursive: true })
+		try {
+			if (scratch) NodeFS.rmSync(scratch, { force: true, recursive: true })
+		} catch {
+			// Held open for a moment, as Windows does.
+		}
 	}
 }
 

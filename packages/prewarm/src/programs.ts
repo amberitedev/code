@@ -343,7 +343,13 @@ async function buildProgram(
 			while (!complete(key)) {
 				if (stopped()) return undefined
 				log('info', `${spec.label} building ${build.programs.join(', ')} (${key})`)
-				const built = await runCargo(spec, build, builds, [...build.cargoArgs, '--timings'])
+				const built = await runCargo(
+					spec,
+					build,
+					builds,
+					[...build.cargoArgs, '--timings'],
+					stopped,
+				)
 				const report = takeCargoTimings(build.targetDir)
 				if (report) timings.push(report)
 				if (!built) return undefined

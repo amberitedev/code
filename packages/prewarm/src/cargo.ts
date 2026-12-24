@@ -22,12 +22,14 @@ export async function runCargo(
 	build: Pick<ProgramBuild, 'cwd' | 'env' | 'targetDir'>,
 	builds: Set<NodeChildProcess.ChildProcess>,
 	args: ReadonlyArray<string>,
+	stopped: () => boolean = () => false,
 ): Promise<boolean> {
 	const env = cargoEnv({ ...spec.env, ...build.env, CARGO_TARGET_DIR: build.targetDir })
 	const rust = rustcVersion(build.cwd, env)
 	dropOtherRust(build.targetDir, spec.label, rust)
 	if (!NodeFS.existsSync(NodePath.join(build.targetDir, 'debug'))) {
-		await seedBuildOutput(build.cwd, build.targetDir, spec.label, rust)
+		await seedBuildOutput(build.cwd, build.targetDir, spec.label, rust, stopped)
+		if (stopped()) return false
 	}
 	NodeFS.mkdirSync(build.targetDir, { recursive: true })
 	cargoRunning(build.targetDir)
