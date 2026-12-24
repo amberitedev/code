@@ -149,6 +149,10 @@ impl Java {
         // A few at a time, as each starts a Java.
         for programs in programs.chunks(8) {
             thread::scope(|scope| {
+                #[expect(
+                    clippy::needless_collect,
+                    reason = "it starts them all before waiting for the first"
+                )]
                 let checks: Vec<_> = programs
                     .iter()
                     .map(|program| scope.spawn(|| Self::check(program)))
