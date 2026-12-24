@@ -57,15 +57,6 @@ impl<S> VersionFiles<S> {
         ids.dedup();
         ids
     }
-
-    /// The modpack's files Modrinth does not know, which come from the modpack itself.
-    pub fn unknown_modpack_files(
-        &self,
-    ) -> impl Iterator<Item = &ModpackFile<S>> {
-        self.modpack_files
-            .iter()
-            .filter(|file| file.version_id.is_none())
-    }
 }
 
 /// Where a manifest entry goes in an instance or server folder: a config file at its path, a
@@ -210,7 +201,9 @@ mod tests {
         assert_eq!(files.modrinth_ids, ["extra"]);
         assert_eq!(files.all_modrinth_ids(), ["a", "extra"]);
         let unknown = files
-            .unknown_modpack_files()
+            .modpack_files
+            .iter()
+            .filter(|file| file.version_id.is_none())
             .map(|file| file.path.as_str())
             .collect::<Vec<_>>();
         assert_eq!(unknown, ["mods/cdn.jar", "config/pack.toml"]);

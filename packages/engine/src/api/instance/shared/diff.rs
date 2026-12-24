@@ -217,7 +217,7 @@ pub(super) async fn shared_instance_publish_diffs(
         .directories
         .instances_dir()
         .join(&metadata.instance.path);
-    let mut external_files = BTreeMap::new();
+    let mut external_files = snapshot.modpack_external_files.clone();
     for file in &snapshot.external_files {
         let key = shared_external_file_key(&file.file_type, &file.file_name)?;
         let sha1 = match &file.source {

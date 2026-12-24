@@ -282,7 +282,8 @@ pub(super) async fn content_scope(
     .await?;
     let imported_modpack_scope = is_imported_modpack_scope(&link);
     let shared_instance_scope =
-        matches!(link, InstanceLink::SharedInstance { .. });
+        is_shared_instance_scope(&link, &resolved.instance.id, &state.pool)
+            .await?;
     let linked_modpack_source_kind = linked_modpack_source_kind(&link);
     let modpack_ids = if imported_modpack_scope || shared_instance_scope {
         None
@@ -480,7 +481,8 @@ async fn linked_modpack_selection(
     )
     .await?;
     let shared_instance_scope =
-        matches!(link, InstanceLink::SharedInstance { .. });
+        is_shared_instance_scope(&link, &resolved.instance.id, &state.pool)
+            .await?;
     if shared_instance_scope || is_imported_modpack_scope(&link) {
         return Ok(Some(LinkedModpackSelection::SourceKind {
             source_kind: if shared_instance_scope {
@@ -1311,6 +1313,24 @@ fn file_metadata_from_entry_or_cache(
         project_id,
         version_id,
     })
+}
+
+/// Whether a share provides the instance's content. An owner's install of their own share is
+/// theirs to change, so its content lists like any other.
+async fn is_shared_instance_scope(
+    link: &InstanceLink,
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> crate::Result<bool> {
+    if !matches!(link, InstanceLink::SharedInstance { .. }) {
+        return Ok(false);
+    }
+    let metadata =
+        sqlite::instance_rows::get_instance_metadata_by_id(instance_id, pool)
+            .await?;
+    Ok(metadata
+        .and_then(|metadata| metadata.shared_instance)
+        .is_none_or(|attachment| attachment.role.is_member()))
 }
 
 fn is_imported_modpack_scope(link: &InstanceLink) -> bool {
