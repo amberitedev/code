@@ -55,7 +55,7 @@ The most common defect in this repo is a change that works on the path you teste
 - Setup runs in the background. While `.data/setup.json` says `running` and its PID is alive, wait for it and do not run `vp i`. It ends as `done` or `failed` (with the error). After a failure, or with no file, run `vp run setup` yourself.
 - Whoever starts a stack holds it, and it stops when they do. Start yours as a background task with `vp run dev --hide-windows`, or `vp run dev <fixture> --hide-windows` to seed it, then run `vp run status --wait`: it returns once the stack is ready and prints each App's `tab:` URL, or fails saying why. The first build takes minutes.
 - `vp run fixture <name>` replaces the running stack's data and waits until it is ready. Tab URLs stay the same across fixtures and restarts.
-- Nothing rebuilds Rust for you. After a Rust edit, run `vp run rs <name>`.
+- GitHub compiles the Rust, not this computer. After a Rust edit, commit, push your branch, then run `vp run rs <name>`: it waits for GitHub's build and downloads it, about 5 minutes after the push. Compile here, with `node scripts/dev-runner.ts build --local`, only when the developer asks or GitHub cannot build it.
 - Stop your stack when you finish by stopping its task, or with `vp run down`. Never kill a process by name or path: other worktrees run stacks too.
 - Do not leave your own stack running for the developer. Tell them which fixture shows the change, as `vp run dev <fixture>`.
 - When the developer asks you to start the stack for them, run `vp run dev:open [fixture]`, not a background task of yours. It opens a terminal window they own running `vp run dev [fixture]`, which shows the output and outlives your session. Modes and options such as `core` and `--apps 2` pass through.
@@ -64,8 +64,8 @@ Every command, the log, and ports: [scripts](docs/internals/scripts.md).
 
 ## Verifying
 
-- Before you push, run `vp run check:changed`. It runs CI's fast checks for changed files: lint, typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `rustfmt`, the test rules and `cargo check`. CI alone builds the Rust programs and runs Clippy and the Rust tests. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked. CI owns the full suite.
-- Iterate with only the tests that cover what you changed: `vp test run <files>`, and for Rust `node scripts/dev-runner.ts test <crate>`. A plain `cargo test` rebuilds everything in a separate folder.
+- Before you push, run `vp run check:changed`. It runs CI's fast checks for changed files: lint, typos, TOML, knip, typecheck and tests of the affected packages, and for Rust `rustfmt` and the test rules. CI alone compiles the Rust and runs Clippy and the Rust tests. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked. CI owns the full suite.
+- Iterate with only the tests that cover what you changed: `vp test run <files>`, and for Rust, commit, push, then `node scripts/dev-runner.ts test <crate>`, which waits for CI's Rust job and prints what failed. Do not run `cargo` yourself: it compiles everything here, in a separate folder.
 - After changing a query or a migration, `vp run sqlx:prepare` writes the `.sqlx` files.
 - Follow [testing](docs/internals/testing.md) for what to test, bug-fix proof, waiting for work (no sleeps or polling), and real-app [Scenarios](docs/internals/testing.md#scenarios) (`vp run scenarios:prove`).
 - Give user-visible App changes one integrated pass in the real App, on a [fixture](docs/internals/fixtures.md) that describes the state the change needs: [test-app](.agents/skills/test-app/SKILL.md) (primary agent only, once after integrating; subagents do not start dev stacks). Inspect the rendered result and walk the flow as a user would, checking layout, visual hierarchy and ergonomics, and fix anything rough before handing back.
