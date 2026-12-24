@@ -1497,10 +1497,6 @@ async fn get_cached_modpack_identifiers(
         return Ok(None);
     };
 
-    if cached.project_ids.is_empty() {
-        return Ok(None);
-    }
-
     Ok(Some(ModpackIdentifiers {
         hashes: cached.file_hashes.into_iter().collect(),
         project_ids: cached.project_ids.into_iter().collect(),

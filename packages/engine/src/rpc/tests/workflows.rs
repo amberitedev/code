@@ -1975,7 +1975,7 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
             .unwrap()
             .unwrap();
         let files = preview.diffs.into_iter().filter_map(|diff| diff.file_name);
-        files.collect::<Vec<_>>()
+        files.collect::<std::collections::BTreeSet<_>>()
     };
     assert!(changed_files().await.is_empty());
 
@@ -1986,5 +1986,8 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
     )
     .await
     .unwrap();
-    assert_eq!(changed_files().await, ["helper.jar"]);
+    let mods = engine.directories.instances_dir().join("packed/mods");
+    std::fs::write(mods.join("by-hand.jar"), "by hand").unwrap();
+    let changed = changed_files().await;
+    assert_eq!(Vec::from_iter(changed), ["by-hand.jar", "helper.jar"]);
 }
