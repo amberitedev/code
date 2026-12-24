@@ -181,7 +181,10 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 										inviter:
 											owner === undefined
 												? null
-												: { name: owner.username, avatar: owner.avatarUrl ?? null },
+												: {
+														name: owner.displayName ?? owner.username,
+														avatar: owner.avatarUrl ?? null,
+													},
 										// The engine installs a share with no manager as its owner's own.
 										managerId: share.owned ? null : share.ownerId,
 										instanceIconUrl: share.icon,
@@ -357,6 +360,7 @@ export class InstalledShares extends Query.StreamService<InstalledShares>()(
 export const ShareMember = Schema.Struct({
 	id: Schema.String,
 	username: Schema.String,
+	displayName: Schema.NullOr(Schema.String),
 	avatarUrl: Schema.NullOr(Schema.String),
 	/** Null while the invite is pending. */
 	joinedAt: Schema.NullOr(Schema.String),
@@ -383,6 +387,7 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 							users.map((user) => ({
 								id: user.id,
 								username: user.username,
+								displayName: user.displayName,
 								avatarUrl: user.avatarUrl,
 								joinedAt: user.joinedAt,
 								lastPlayed: user.lastPlayed,

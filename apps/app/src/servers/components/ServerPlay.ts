@@ -18,6 +18,7 @@ import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { nameOf } from '@amberite/ui/utils/names'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
@@ -376,7 +377,7 @@ export const ServerPlay = Html.component({
 				intl,
 				rows: invited.map((player) => ({
 					id: player.id,
-					username: player.username,
+					username: nameOf(player),
 					avatarUrl: player.avatarUrl,
 					joinedAt: player.joinedAt === null ? null : Date.parse(player.joinedAt),
 					lastPlayedAt: player.lastPlayed === null ? null : Date.parse(player.lastPlayed),
@@ -393,11 +394,14 @@ export const ServerPlay = Html.component({
 								.children(UploadIcon(h).attr('aria-hidden', 'true'), t(messages.pushUpdate)),
 						}
 					: {}),
-				userHref: (row) => AppRoute.User.href({ params: { user: row.username } }),
+				userHref: ({ id }) =>
+					AppRoute.User.href({
+						params: { user: invited.find((player) => player.id === id)?.username ?? id },
+					}),
 				onView: (view) => Message.ChangedView({ view }),
 				onInvite: Message.ClickedInvite(),
 				onRemove: ({ id, username, avatarUrl }) =>
-					Message.ClickedRemove({ user: { id, username, avatarUrl } }),
+					Message.ClickedRemove({ user: { id, username, displayName: username, avatarUrl } }),
 			})
 
 			const pushing = model.dialog === 'push' || model.dialog === 'pushAndPlay'
@@ -459,7 +463,7 @@ export const ServerPlay = Html.component({
 						open: model.removing !== null,
 						title: t(messages.removePlayer),
 						description: t(messages.removeDescription, {
-							username: model.removing?.username ?? '',
+							username: model.removing === null ? '' : nameOf(model.removing),
 						}),
 						proceedLabel: t(messages.removePlayer),
 						markdown: false,

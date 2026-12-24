@@ -45,6 +45,7 @@ impl SharedInstanceUsers {
 pub struct SharedInstanceUser {
     pub id: String,
     pub username: String,
+    pub display_name: Option<String>,
     pub avatar_url: Option<String>,
     pub joined_at: Option<DateTime<Utc>>,
     pub join_type: SharedInstanceJoinType,
@@ -56,6 +57,7 @@ impl SharedInstanceUser {
         Ok(Self {
             id: user.id.clone(),
             username: user.username.clone(),
+            display_name: user.display_name.clone(),
             avatar_url: user.avatar_url.clone(),
             joined_at: user.joined_at.as_deref().map(date).transpose()?,
             join_type: match user.join_type {

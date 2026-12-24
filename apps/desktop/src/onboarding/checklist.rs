@@ -30,10 +30,6 @@ pub async fn mark_logged_into_minecraft(state: &Desktop) -> engine::Result<()> {
     mark(state, OnboardingChecklistItem::LoggedIntoMinecraft).await
 }
 
-pub async fn mark_logged_into_modrinth(state: &Desktop) -> engine::Result<()> {
-    mark(state, OnboardingChecklistItem::LoggedIntoModrinth).await
-}
-
 async fn mark(
     state: &Desktop,
     item: OnboardingChecklistItem,

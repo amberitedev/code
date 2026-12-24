@@ -32,17 +32,12 @@ pub fn prepare() {
     let _ = CONFIG.set(config);
 }
 
-/// The account service the engine sends Modrinth account calls to, when one is configured.
+/// The account service the engine sends Amberite account calls to, when one is configured.
 pub fn accounts() -> engine::Result<Option<AccountEndpoints>> {
     config()
         .and_then(|config| config.backend_url.clone())
         .or_else(|| env::var("ACCOUNT_API_URL").ok())
-        .map(|backend_url| {
-            AccountEndpoints::new(
-                &backend_url,
-                env::var("ACCOUNT_WEB_URL").ok().as_deref(),
-            )
-        })
+        .map(|backend_url| AccountEndpoints::new(&backend_url))
         .transpose()
 }
 
@@ -63,7 +58,7 @@ pub fn may_take_focus() -> bool {
 }
 
 /// Sign a dev App in to its scenario account, so every App the dev runner starts is signed in
-/// without going through the website. Does nothing when an account is already active. The backend
+/// without a Minecraft account. Does nothing when an account is already active. The backend
 /// opens the session only for the runner's secret, which arrives in the environment.
 #[cfg(debug_assertions)]
 pub async fn sign_in(state: &Desktop, presence: &crate::presence::Presence) {
@@ -109,12 +104,7 @@ async fn open_session(
             .timeout(std::time::Duration::from_secs(10));
     let username = username.to_owned();
     let session = backend.call(backend_rpcs::Session { username }).await?;
-    crate::accounts::mr_auth::authenticate_finish_flow(
-        state,
-        presence,
-        &session.session,
-    )
-    .await?;
+    crate::accounts::mr_auth::save_session(state, presence, session).await?;
     Ok(())
 }
 

@@ -4,7 +4,16 @@
 
 const HASH = "printf('%064x', i * 7 + v)"
 const ROWS = {
-	users: ['', "'crowd' || i, 'crowd' || i, 'crowd' || i || '@local.invalid', $now", 'id,username,email,created'],
+	users: [
+		'',
+		"'crowd' || i, 'crowd' || i, 'crowd' || i, $now",
+		'id,username,main_minecraft,created',
+	],
+	minecraft_accounts: [
+		'',
+		"'crowd' || i, 'crowd' || i, 'crowd' || i, $now",
+		'id,user_id,name,named',
+	],
 	sessions: [
 		'',
 		"'crowd' || i, printf('%064x', i), 'crowd' || i, $now, $now, '2099-01-01', '2099-01-01', 'test', '127.0.0.1'",
@@ -47,7 +56,11 @@ const ROWS = {
 		`'crowd' || i, v + 1, ${HASH}, 1000, 1000, 1, $now, '1.21.1', 'fabric', 1, 1`,
 		'instance_id,version,version_hash,bytes,added,ready,created,game_version,loader,objects,preview',
 	],
-	core_holdings: ['JOIN three', `'crowd' || i, ${HASH}, 1000, $now`, 'core_id,version_hash,bytes,confirmed'],
+	core_holdings: [
+		'JOIN three',
+		`'crowd' || i, ${HASH}, 1000, $now`,
+		'core_id,version_hash,bytes,confirmed',
+	],
 	shared_instance_invites: [
 		'',
 		"'crowd' || i, 'crowd' || i, '2099-01-01', 0",
@@ -68,7 +81,6 @@ const ROWS = {
 		"'crowd' || i, 'crowd' || i, 'Core', 'https://192.168.1.2:16662', printf('%064x', i), '2099-01-01'",
 		'code,core_id,name,address,key_hash,expires',
 	],
-	auth_flows: ['', "'crowd' || i, 'verify_email', 'crowd' || i, '2099-01-01'", 'id,kind,user_id,expires'],
 }
 
 /** SQL adding the people numbered `from` up to `to`, a multiple of ten each, one per table. */

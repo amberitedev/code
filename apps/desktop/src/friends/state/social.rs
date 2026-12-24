@@ -97,6 +97,7 @@ impl Social {
                 }
                 take!(
                     user,
+                    minecraft_accounts,
                     preferences,
                     friends,
                     blocked,
@@ -108,6 +109,7 @@ impl Social {
             None => {
                 let AccountChange {
                     user: Some(user),
+                    minecraft_accounts: Some(minecraft_accounts),
                     preferences: Some(preferences),
                     friends: Some(friends),
                     blocked: Some(blocked),
@@ -121,6 +123,7 @@ impl Social {
                 };
                 known.account = Some(WholeAccount {
                     user,
+                    minecraft_accounts,
                     preferences,
                     friends,
                     blocked,
@@ -256,6 +259,7 @@ impl Social {
             (None, _) => Some(AccountState::SignedOut {}),
             (Some(_), Some(account)) => Some(AccountState::Known {
                 user: account.user.clone(),
+                minecraft_accounts: account.minecraft_accounts.clone(),
                 preferences: account.preferences.clone(),
                 cores: account.cores.clone(),
                 shares: account.shares.clone(),
@@ -327,6 +331,7 @@ fn friend(
     Friend {
         user_id: user.id.clone(),
         username: user.username.clone(),
+        display_name: user.display_name.clone(),
         avatar_url: user.avatar_url.clone(),
         accepted: friendship.accepted,
         incoming: !friendship.sent,
@@ -341,6 +346,7 @@ fn person(user: &SearchUser) -> Person {
     Person {
         user_id: user.id.clone(),
         username: user.username.clone(),
+        display_name: user.display_name.clone(),
         avatar_url: user.avatar_url.clone(),
     }
 }

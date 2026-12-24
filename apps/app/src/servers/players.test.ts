@@ -35,7 +35,7 @@ const Inviter = Html.component({
 			$.run(
 				ChangePlayer.make({
 					...at,
-					user: { id: 'bob', username: 'Bob', avatarUrl: null },
+					user: { id: 'bob', username: 'Bob', displayName: null, avatarUrl: null },
 					remove: false,
 				}).pipe(Command.match(answer)),
 			),

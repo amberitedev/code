@@ -4,6 +4,7 @@ import { ShareUpdatePreview } from '@amberite/client-runtime/queries/sharing'
 import { SharedInstanceAttachment } from '@amberite/contracts/engine'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { nameOf } from '@amberite/ui/utils/names'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import * as DateTime from 'effect/DateTime'
 import * as Layer from 'effect/Layer'
@@ -90,7 +91,7 @@ export const SharedContentCard = Html.component({
 			const server = share.serverManagerName !== null
 			const manager = server
 				? { name: share.serverManagerName, iconUrl: share.serverManagerIconUrl }
-				: { name: user?.username ?? name, iconUrl: user?.avatarUrl ?? iconPath }
+				: { name: user === undefined ? name : nameOf(user), iconUrl: user?.avatarUrl ?? iconPath }
 			const disabled = updating || share.status === 'applying'
 			const checked = AsyncResult.isSuccess(preview) ? preview : null
 			return h.div.class('contents').children(

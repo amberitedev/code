@@ -26,7 +26,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { SignInRequiredModal } from '../../account/components/SignInRequiredModal.ts'
+import { nameOf } from '@amberite/ui/utils/names'
+import { AccountWindows, OpenedSignIn } from '../../account/windows.ts'
 import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import { CreateInviteLink, newLinkUses, SHARE_MEMBER_LIMIT } from '../invite-links.ts'
@@ -74,7 +75,7 @@ const messages = defineMessages({
 	inviteFriendsTable: { id: 'app.instance.share.invite-friends', defaultMessage: 'Invite friends' },
 })
 
-const Modal = Schema.Literals(['invite', 'unlink', 'remove', 'signIn'])
+const Modal = Schema.Literals(['invite', 'unlink', 'remove'])
 
 /** What the members table shows: its search, sort and invite-method filter. */
 export const MembersView = Schema.Struct({
@@ -202,7 +203,7 @@ export const ShareTabNoDeps = Html.component({
 				act($.props.instanceId, { _tag: 'Remove', userId, othersPending }),
 			)
 		},
-		ClickedSignIn: ($) => $.evolve({ modal: 'signIn' }),
+		ClickedSignIn: ($) => $.send(AccountWindows, OpenedSignIn({ required: true })),
 		Acted: ($) => $.model,
 		Failed: ($, { error }) =>
 			$.send(Notifications, shareFailedNotification($.reads.intl, error, true)),
@@ -241,11 +242,6 @@ export const ShareTabNoDeps = Html.component({
 					open: model.modal === 'unlink',
 					onHide: Message.ClosedModal(),
 					onConfirm: Message.ConfirmedUnlink(),
-				}),
-				SignInRequiredModal(h, {
-					key: 'signIn',
-					props: { open: model.modal === 'signIn' },
-					onEmit: { Hide: () => Message.ClosedModal(), SignedIn: () => Message.ClosedModal() },
 				}),
 				RemoveMemberModal(h, {
 					intl: h.reads.intl,
@@ -317,7 +313,7 @@ export const ShareTabNoDeps = Html.component({
 					intl: h.reads.intl,
 					rows: reached.map((member) => ({
 						id: member.id,
-						username: member.username,
+						username: nameOf(member),
 						avatarUrl: member.avatarUrl,
 						joinedAt: member.joinedAt === null ? null : Date.parse(member.joinedAt),
 						lastPlayedAt: member.lastPlayed === null ? null : Date.parse(member.lastPlayed),
@@ -337,7 +333,10 @@ export const ShareTabNoDeps = Html.component({
 							disabled: instance.installStage !== 'installed',
 						},
 					}),
-					userHref: (row) => AppRoute.User.href({ params: { user: row.username } }),
+					userHref: (row) =>
+						AppRoute.User.href({
+							params: { user: value.find(({ id }) => id === row.id)?.username ?? row.id },
+						}),
 					onView: (view) => Message.ChangedMembersView({ view }),
 					onInvite: Message.ClickedInvite({ members: reached.length, unlinkFirst: false }),
 					onRemove: (row) =>

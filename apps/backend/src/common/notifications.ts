@@ -1,12 +1,8 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
 import type { FriendsServerMessage, Notification } from '@amberite/contracts/backend'
-import { notificationBodyJson } from './json'
 import * as Effect from 'effect/Effect'
-import { nowIso } from '../common/time'
 
 import { accountChanged, send } from '../social/socket'
-import { randomId } from './crypto'
-import { run } from './services'
 
 export interface NotificationRow {
 	id: string
@@ -42,19 +38,6 @@ export const pushNotifications = (rows: readonly NotificationRow[]) =>
 			messages: [{ _tag: 'Notified', notification: notificationResponse(row) }],
 		})),
 	)
-
-export const addNotification = Effect.fn('common.notifications.addNotification')(function* (
-	userId: string,
-	body: Notification['body'],
-) {
-	const id = yield* randomId()
-	const created = yield* nowIso
-	yield* run`INSERT INTO notifications (id,user_id,body,created) VALUES (${id},${userId},${notificationBodyJson(body)},${created})`
-	yield* pushNotifications([
-		{ id, user_id: userId, body: notificationBodyJson(body), created, read: 0 },
-	])
-	return id
-})
 
 /** An account with an App open. */
 export type OnlineRow = { user_id: string }

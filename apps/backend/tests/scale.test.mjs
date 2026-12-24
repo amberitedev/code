@@ -2,13 +2,15 @@ import * as NodeAssert from 'node:assert/strict'
 import * as NodeTest from 'node:test'
 
 import { crowd } from './crowd.mjs'
+import { fakeMojang, minecraftId } from './mojang.mjs'
 import { bytesOf, file, root, startSharing } from './sharing.mjs'
 
 // D1 bills the rows a query reads, so a query without its index costs more with every account. Each
 // call here reads as many rows among 2,000 other people as among 200.
 
 NodeTest.test('no call reads more as other people join', async () => {
-	const sharing = await startSharing('scale', { LOCAL_DEV: 'false' })
+	const mojang = fakeMojang()
+	const sharing = await startSharing('scale', { LOCAL_DEV: 'false', TEST_MOJANG_KEY: mojang.key })
 	const { backend, db, call, share, push, newShare, report, listen } = sharing
 	// Only a Core that reported lately takes a share, so the crowd's have.
 	const { now } = await db.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now') AS now").first()
@@ -75,6 +77,21 @@ NodeTest.test('no call reads more as other people join', async () => {
 					certFingerprint: null,
 				}),
 			)
+			const proof = (player) => mojang.prove({ id: minecraftId(player), name: player })
+			await rows('first sign-in', () =>
+				backend.call('SignInWithMinecraft', { proof: proof(`${name}first`) }),
+			)
+			await rows('sign-in', () => backend.call('SignInWithMinecraft', { proof: proof(name) }))
+			const alt = { id: minecraftId(`${name}alt`) }
+			const mine = `mra_${name}`
+			await rows('LinkMinecraftAccounts', () =>
+				call('LinkMinecraftAccounts', { proofs: [proof(`${name}alt`)] }, mine),
+			)
+			await rows('SetMainMinecraftAccount', () => call('SetMainMinecraftAccount', alt, mine))
+			await rows('UnlinkMinecraftAccount', () =>
+				call('UnlinkMinecraftAccount', { id: minecraftId(name) }, mine),
+			)
+			await rows('ListPlayerAccounts', () => call('ListPlayerAccounts', undefined, 'amc_core'))
 			await rows('LogOut', () => call('LogOut', undefined, `mra_${name}`))
 			await backend.session(name)
 			await rows('DeleteUser', () => call('DeleteUser', { id: name }, `mra_${name}`))

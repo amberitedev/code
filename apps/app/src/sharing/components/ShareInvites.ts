@@ -8,6 +8,7 @@ import { PopupNotification } from '@amberite/ui/components/nav/PopupNotification
 import { InstanceInviteToast } from '@amberite/ui/components/notifications/NotificationToast'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
+import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -30,6 +31,7 @@ const InviteBody = Schema.Struct({
 	shared_instance_icon_config: Schema.optional(Schema.NullOr(IconConfig)),
 	invited_by: Schema.optional(Schema.NullOr(Schema.String)),
 	invited_by_username: Schema.optional(Schema.NullOr(Schema.String)),
+	invited_by_display_name: Schema.optional(Schema.NullOr(Schema.String)),
 	invited_by_avatar_url: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
@@ -40,7 +42,7 @@ const Invite = Schema.Struct({
 	icon: Schema.NullOr(Schema.String),
 	iconConfig: Schema.NullOr(IconConfig),
 	inviterId: Schema.NullOr(Schema.String),
-	inviter: Schema.NullOr(Schema.String),
+	inviter: Schema.NullOr(Schema.Struct({ username: Schema.String, name: Schema.String })),
 	avatar: Schema.NullOr(Schema.String),
 })
 type Invite = typeof Invite.Type
@@ -54,6 +56,18 @@ const pendingSource = ({ sharedInstanceId, name, inviterId, icon, iconConfig }: 
 		icon,
 		iconConfig,
 	}) as const
+
+/** Whom an invite is from, by both names: anyone can go by a friend's name. */
+const inviterOf = (body: typeof InviteBody.Type) => {
+	const username = body.invited_by_username ?? null
+	if (username === null) return null
+	const named = { username, displayName: body.invited_by_display_name ?? null }
+	const minecraftName = minecraftNameOf(named)
+	return {
+		username,
+		name: minecraftName === null ? username : `${nameOf(named)} (${minecraftName})`,
+	}
+}
 
 const decodeInviteBody = Schema.decodeUnknownOption(InviteBody)
 
@@ -70,7 +84,7 @@ export const invites = (notifications: ReadonlyArray<Notification>): ReadonlyArr
 					icon: body.shared_instance_icon ?? null,
 					iconConfig: body.shared_instance_icon_config ?? null,
 					inviterId: body.invited_by ?? null,
-					inviter: body.invited_by_username ?? null,
+					inviter: inviterOf(body),
 					avatar: body.invited_by_avatar_url ?? null,
 				},
 			],
@@ -91,7 +105,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedReview: { invite: Invite },
 	ClickedDecline: { invite: Invite },
 	ClickedDismiss: { notificationId: Schema.String },
-	ClickedInviter: { name: Schema.String },
+	ClickedInviter: { username: Schema.String },
 	ClosedReview: { deleted: Schema.Boolean },
 	AcceptedShare: { invite: Invite, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	JoinedShare: { invite: Invite },
@@ -138,9 +152,9 @@ export const ShareInvitesNoDeps = Html.component({
 		ClickedDecline: ($, { invite }) => $.run(AnswerInvite.make({ invite, outcome: 'declined' })),
 		ClickedDismiss: ($, { notificationId }) =>
 			$.evolve({ dismissed: (dismissed) => [...dismissed, notificationId] }),
-		ClickedInviter: ($, { name }) =>
+		ClickedInviter: ($, { username }) =>
 			$.run(
-				Router.push(AppRoute, { _tag: 'User', params: { user: name }, search: {} }).pipe(
+				Router.push(AppRoute, { _tag: 'User', params: { user: username }, search: {} }).pipe(
 					Command.asNoop,
 				),
 			),
@@ -192,7 +206,7 @@ export const ShareInvitesNoDeps = Html.component({
 						InstanceInviteToast(h, {
 							key: notificationId,
 							intl: h.reads.intl,
-							inviter: inviter === null ? null : { name: inviter, avatarUrl: avatar },
+							inviter: inviter === null ? null : { name: inviter.name, avatarUrl: avatar },
 							name,
 							icon:
 								drawn === undefined
@@ -214,7 +228,10 @@ export const ShareInvitesNoDeps = Html.component({
 							onReview: Message.ClickedReview({ invite }),
 							onDecline: Message.ClickedDecline({ invite }),
 							onDismiss: Message.ClickedDismiss({ notificationId }),
-							onOpenInviter: (name) => Message.ClickedInviter({ name }),
+							onOpenInviter:
+								inviter === null
+									? undefined
+									: Message.ClickedInviter({ username: inviter.username }),
 						}),
 					)
 			}),
@@ -225,7 +242,7 @@ export const ShareInvitesNoDeps = Html.component({
 						source: pendingSource(reviewing),
 						...(reviewing.inviter === null
 							? {}
-							: { inviter: { name: reviewing.inviter, avatar: reviewing.avatar } }),
+							: { inviter: { name: reviewing.inviter.name, avatar: reviewing.avatar } }),
 					},
 					onEmit: {
 						Closed: ({ deleted }) => Message.ClosedReview({ deleted }),

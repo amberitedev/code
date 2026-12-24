@@ -3,48 +3,21 @@ use crate::presence::Presence;
 use crate::state::Desktop;
 use anyhow::bail;
 
-const LOCALHOST_LOGIN_URL: &str = "http://localhost:3000/auth/sign-in";
-const LOCALHOST_SIGNUP_URL: &str = "http://localhost:3000/auth/sign-up";
+rsfx::import!({ AuthSession } from "@amberite/contracts/backend");
 
-#[tracing::instrument(skip(state))]
-pub async fn authenticate_begin_flow(
-    state: &Desktop,
-    sign_up: bool,
-) -> engine::Result<String> {
-    if let Some(url) =
-        engine::self_hosted::accounts::login_url(&state.sessions, sign_up)
-    {
-        return Ok(url);
-    }
-    let settings = crate::settings::client(state.engine().pool()).await?;
-    let use_localhost = settings
-        .feature_flags
-        .get("localhost_sign_in")
-        .copied()
-        .unwrap_or(false);
-
-    Ok(match (use_localhost, sign_up) {
-        (true, false) => LOCALHOST_LOGIN_URL,
-        (true, true) => LOCALHOST_SIGNUP_URL,
-        (false, false) => crate::accounts::state::get_login_url(),
-        (false, true) => crate::accounts::state::get_signup_url(),
-    }
-    .to_owned())
-}
-
-#[tracing::instrument(skip(state, presence, code))]
-pub async fn authenticate_finish_flow(
+/// Saves a session the backend just made, as the signed-in account.
+#[tracing::instrument(skip_all)]
+pub async fn save_session(
     state: &Desktop,
     presence: &Presence,
-    code: &str,
-) -> engine::Result<ModrinthCredentials> {
-    let creds = crate::accounts::state::finish_login_flow(
-        code,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-
+    session: AuthSession,
+) -> engine::Result<()> {
+    let creds = ModrinthCredentials {
+        session: session.session,
+        expires: chrono::Utc::now() + chrono::Duration::weeks(2),
+        user_id: session.user_id,
+        active: true,
+    };
     creds.upsert(state.pool()).await?;
     // The account lists read the origin too, so they hear of this write as well.
     sqlx::query("INSERT INTO self_hosted_account_origins (user_id,origin) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET origin=excluded.origin")
@@ -52,17 +25,7 @@ pub async fn authenticate_finish_flow(
     crate::accounts::self_hosted::set_sessions(&state.sessions, Some(&creds));
     crate::accounts::accounts_changed(state);
 
-    if let Err(error) =
-        crate::onboarding::mark_logged_into_modrinth(state).await
-    {
-        tracing::warn!(
-            "Failed to mark Modrinth login in onboarding checklist: {error}"
-        );
-    }
-
-    reconnect_friends(state, presence).await?;
-
-    Ok(creds)
+    reconnect_friends(state, presence).await
 }
 
 #[tracing::instrument(skip(state, presence))]
@@ -145,12 +108,9 @@ pub async fn get_credentials(
     state: &Desktop,
     presence: &Presence,
 ) -> engine::Result<Option<ModrinthCredentials>> {
-    let current = ModrinthCredentials::get_and_refresh(
-        state.pool(),
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let current =
+        ModrinthCredentials::get_and_refresh(state.pool(), &state.sessions)
+            .await?;
     if current.is_none() {
         presence.friends_socket.disconnect().await?;
     }
@@ -171,8 +131,7 @@ mod tests {
         engine::install_crypto_provider();
         let dir = tempfile::tempdir().unwrap();
         let accounts =
-            engine::AccountEndpoints::new("https://accounts.example/", None)
-                .unwrap();
+            engine::AccountEndpoints::new("https://accounts.example/").unwrap();
         let state = crate::data_dir::tests::open(dir.path(), Some(accounts))
             .await
             .unwrap();

@@ -2,6 +2,7 @@ import type { InstanceUser, InviteLink } from '@amberite/contracts/backend'
 import { env } from 'cloudflare:workers'
 import * as Context from 'effect/Context'
 import * as SecureRandom from 'effect/crypto/SecureRandom'
+import * as Effect from 'effect/Effect'
 
 import type { AccountRow } from './common/auth'
 import type { NotificationRow } from './common/notifications'
@@ -9,6 +10,7 @@ import { Origin } from './common/services'
 import type { Env } from './common/types'
 import type { ListedRow } from './cores'
 import { TicketKey } from './cores/tickets'
+import { MojangKeys } from './accounts/proof'
 import { answer, isolate, services } from './rpc'
 import type { InstanceRow } from './sharing/access'
 import { EMPTY_ROOT, ENTRY_BYTES, HASH_BYTES, type VersionRow } from './sharing/pool'
@@ -22,10 +24,8 @@ const ROW: AccountRow &
 	InviteLink & { locked: number; game_version: string; loader: string } = {
 	id: 'warm',
 	username: 'warm',
-	email: 'warm@local.invalid',
-	password_hash: null,
-	email_verified: 0,
-	totp_secret: null,
+	main_minecraft: 'warm',
+	display_name: null,
 	avatar_url: null,
 	bio: null,
 	created: '2026-01-01T00:00:00.000Z',
@@ -59,6 +59,7 @@ const ROW: AccountRow &
 	preview: 0,
 	game_version: '1.21.1',
 	loader: 'fabric',
+	displayName: null,
 	avatarUrl: null,
 	joinedAt: '2026-01-01T00:00:00.000Z',
 	joinType: 'owner',
@@ -147,6 +148,7 @@ const calls = async () => {
  * bill the start. Nothing here may do I/O, start a timer or draw a random number.
  */
 export async function warmUp() {
+	await Effect.runPromise(Context.get(services, MojangKeys))
 	const context = isolate({ ...(env as Env), ...BINDINGS }).pipe(
 		Context.add(Origin, 'https://warm.invalid'),
 		// The one requests use, so the key is imported once and here.

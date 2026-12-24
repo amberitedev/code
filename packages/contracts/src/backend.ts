@@ -11,7 +11,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { IconConfig } from '@modrinth/content-management'
 
-import { MAX_VERSION_FILES } from './limits'
+import { MAX_PROOFS, MAX_VERSION_FILES } from './limits'
 import { HeldVersion, Sha256 } from './store'
 import { StoreHost } from './tickets'
 
@@ -25,7 +25,7 @@ export class InvalidInput extends Schema.TaggedError<InvalidInput>()('InvalidInp
 export const NotFoundResource = Schema.Literals([
 	'user',
 	'userLock',
-	'twoFactor',
+	'minecraftAccount',
 	'core',
 	'serverCore',
 	'share',
@@ -41,7 +41,7 @@ export const NotFoundResource = Schema.Literals([
 const NotFoundText: Record<typeof NotFoundResource.Type, string> = {
 	user: 'User not found',
 	userLock: 'User is not locked',
-	twoFactor: 'User does not have 2FA enabled',
+	minecraftAccount: 'That Minecraft account is not linked to yours',
 	core: 'Core not found',
 	serverCore: 'Core was not found',
 	share: 'Shared instance was not found',
@@ -89,7 +89,7 @@ export const ForbiddenReason = Schema.Literals([
 ])
 const ForbiddenText: Record<typeof ForbiddenReason.Type, string> = {
 	notAdmin: 'You must be an admin to manage user access',
-	staffAccount: 'Cannot lock or reset credentials of a staff account',
+	staffAccount: 'Cannot lock a staff account',
 	notModerator: 'Moderator access is required',
 	scenarioLogin: 'Scenario login cannot access a real account',
 	accountLocked: 'Your account is locked and cannot perform this action',
@@ -121,9 +121,7 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()('Forbidden', {
 
 /** The request clashes with what is there, such as a friend request to a friend. */
 export const ConflictReason = Schema.Literals([
-	'twoFactorOn',
-	'emailTaken',
-	'emailTakenSignIn',
+	'mainMinecraftAccount',
 	'alreadyFriends',
 	'friendAcceptOwn',
 	'friendRequestExists',
@@ -133,10 +131,7 @@ export const ConflictReason = Schema.Literals([
 	'newerVersion',
 ])
 const ConflictText: Record<typeof ConflictReason.Type, string> = {
-	twoFactorOn: 'User already has 2FA enabled on their account!',
-	emailTaken: 'Email is already registered on Modrinth.',
-	emailTakenSignIn:
-		"Email is already registered on Modrinth. Try 'Forgot password' to access your account.",
+	mainMinecraftAccount: 'Your main Minecraft account cannot be unlinked. Pick another one first.',
 	alreadyFriends: 'You are already friends with this user!',
 	friendAcceptOwn: 'You cannot accept your own friend request!',
 	friendRequestExists: 'A friend request already exists. Please try again.',
@@ -157,16 +152,10 @@ export class Conflict extends Schema.TaggedError<Conflict>()('Conflict', {
 
 /** Too many tries. `minutes` is how long to wait, for the reasons that say so. */
 export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited', {
-	reason: Schema.Literals(['attempts', 'wrongCodes', 'codeRequests']),
+	reason: Schema.Literals(['wrongCodes', 'codeRequests']),
 	minutes: Schema.optional(Count),
 	message: Schema.String,
 }) {
-	static attempts() {
-		return new RateLimited({
-			reason: 'attempts',
-			message: 'Too many authentication attempts. Try again in a minute.',
-		})
-	}
 	static wrongCodes(minutes: number) {
 		return new RateLimited({
 			reason: 'wrongCodes',
@@ -182,16 +171,9 @@ export class RateLimited extends Schema.TaggedError<RateLimited>()('RateLimited'
 	}
 }
 
-/** Something the backend relies on is down or not set up, such as mail or a Core. */
-export const UnavailableReason = Schema.Literals([
-	'noMail',
-	'noCaptcha',
-	'coreOffline',
-	'noTicketKey',
-])
+/** Something the backend relies on is down or not set up, such as a Core. */
+export const UnavailableReason = Schema.Literals(['coreOffline', 'noTicketKey'])
 const UnavailableText: Record<typeof UnavailableReason.Type, string> = {
-	noMail: 'Email delivery is not configured',
-	noCaptcha: 'Captcha verification is not configured',
 	coreOffline: 'This Core is not connected to Amberite right now.',
 	noTicketKey: 'This backend has no ticket key configured',
 }
@@ -207,7 +189,7 @@ export class Unavailable extends Schema.TaggedError<Unavailable>()('Unavailable'
 
 /** Over a limit, such as a share's size or the account's storage. `limit` is in the unit of `reason`. */
 export class LimitReached extends Schema.TaggedError<LimitReached>()('LimitReached', {
-	reason: Schema.Literals(['shareGigabytes', 'storageGigabytes']),
+	reason: Schema.Literals(['shareGigabytes', 'storageGigabytes', 'minecraftAccounts']),
 	limit: Count,
 	message: Schema.String,
 }) {
@@ -223,6 +205,13 @@ export class LimitReached extends Schema.TaggedError<LimitReached>()('LimitReach
 			reason: 'storageGigabytes',
 			limit,
 			message: `This push needs more than your ${limit} GB of shared storage. Delete old versions to free space.`,
+		})
+	}
+	static minecraftAccounts(limit: number) {
+		return new LimitReached({
+			reason: 'minecraftAccounts',
+			limit,
+			message: `At most ${limit} Minecraft accounts can be linked`,
 		})
 	}
 }
@@ -242,7 +231,8 @@ export class CoreRemoved extends Schema.TaggedError<CoreRemoved>()('CoreRemoved'
 	message: Schema.String,
 }) {}
 
-export class UsernameTaken extends Schema.TaggedError<UsernameTaken>()('UsernameTaken', {
+/** Mojang did not sign this `MinecraftProof`, or it is too old. */
+export class ProofRefused extends Schema.TaggedError<ProofRefused>()('ProofRefused', {
 	message: Schema.String,
 }) {}
 
@@ -288,7 +278,7 @@ export const BackendError = Schema.Union([
 	InvalidCredentials,
 	AccountLocked,
 	CoreRemoved,
-	UsernameTaken,
+	ProofRefused,
 	WrongCode,
 	CodeExpired,
 	AlreadySignedIn,
@@ -328,18 +318,17 @@ export const UserLock = Schema.Struct({
 })
 export type UserLock = typeof UserLock.Type
 
-/** A profile. The fields from `email` on are the account's own, null for anyone else. */
+/** A profile. `allowFriendRequests` is the account's own, null for anyone else. */
 export const User = Schema.Struct({
 	id: Schema.String,
+	/** The name of its main Minecraft account. */
 	username: Schema.String,
+	/** The name it chose to go by, shown first. Never unique. */
+	displayName: Nullable(Schema.String),
 	avatarUrl: Nullable(Schema.String),
 	bio: Nullable(Schema.String),
 	created: Schema.String,
 	role: Role,
-	email: Nullable(Schema.String),
-	emailVerified: Nullable(Schema.Boolean),
-	hasPassword: Nullable(Schema.Boolean),
-	hasTotp: Nullable(Schema.Boolean),
 	allowFriendRequests: Nullable(Schema.Boolean),
 	/** For a moderator, when the account is locked. */
 	lock: Schema.optionalKey(Schema.NullOr(UserLock)),
@@ -348,55 +337,87 @@ export type User = typeof User.Type
 
 export const SearchUser = Schema.Struct({
 	id: Schema.String,
+	/** The linked Minecraft account's name that matched, which need not be the main one's. */
 	username: Schema.String,
+	displayName: Nullable(Schema.String),
 	avatarUrl: Nullable(Schema.String),
 })
 export type SearchUser = typeof SearchUser.Type
 
-/** A name an account can have. The backend decodes it and refuses with the check's message. */
-export const Username = Schema.String.check(
-	Schema.isPattern(/^[a-zA-Z0-9._-]{1,39}$/, {
-		message: 'Username must contain 1 to 39 letters, numbers, dots, underscores, or hyphens',
+/** A name to go by. The backend decodes it and refuses with the check's message. */
+export const DisplayName = Schema.String.check(
+	Schema.isPattern(/^[^\s\p{C}]([^\p{C}]{0,30}[^\s\p{C}])?$/u, {
+		message: 'A display name has 1 to 32 characters and no space at either end',
 	}),
 )
 
-/** An address an account can use. */
-export const Email = Schema.String.check(
-	Schema.isMaxLength(254, { message: 'Invalid email address!' }),
-	Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, { message: 'Invalid email address!' }),
+/** The most Minecraft accounts one Amberite account can link. */
+export const MAX_MINECRAFT_ACCOUNTS = 10
+
+const MinecraftId = Schema.String.check(
+	Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
 )
 
-/** A password of a length the backend takes. */
-export const Password = Schema.String.check(
-	Schema.isMinLength(8, { message: 'Password must be at least 8 characters' }),
-	Schema.isMaxLength(256, { message: 'Password must be at most 256 characters' }),
+/** The chat key Mojang certified for a player, from its `/player/certificates`. */
+export const PlayerCertificate = Schema.Struct({
+	/** SPKI DER. */
+	publicKey: Schema.Uint8Array.check(Schema.isMaxLength(1024)),
+	/** Epoch milliseconds. */
+	expiresAt: Count,
+	/** Its `publicKeySignatureV2`. */
+	signature: Schema.Uint8Array.check(Schema.isMaxLength(1024)),
+})
+
+/** The `textures` property of a player's signed profile, which holds the account's current name. */
+export const SignedTextures = Schema.Struct({
+	value: Schema.String.check(Schema.isMaxLength(8192)),
+	signature: Schema.Uint8Array.check(Schema.isMaxLength(1024)),
+})
+
+/**
+ * That the caller owns a Minecraft account, checked without its token: `signature` is by the chat
+ * key Mojang certified for that player, over `amberite sign-in`, the backend's origin, `id`,
+ * `signedAt` and `end of amberite sign-in`, joined with `\n`.
+ */
+export const MinecraftProof = Schema.Struct({
+	id: MinecraftId,
+	/** Epoch milliseconds by Mojang's clock, not the computer's own. */
+	signedAt: Count,
+	/** RSA PKCS#1 v1.5 with SHA-256. */
+	signature: Schema.Uint8Array.check(Schema.isMaxLength(1024)),
+	certificate: PlayerCertificate,
+	profile: SignedTextures,
+})
+export type MinecraftProof = typeof MinecraftProof.Type
+
+/** A Minecraft account linked to an Amberite account. */
+export const LinkedMinecraftAccount = Schema.Struct({
+	id: Schema.String,
+	/** As of the last time the App proved it. */
+	name: Schema.String,
+	/** Its name is the Amberite account's username. */
+	main: Schema.Boolean,
+})
+export type LinkedMinecraftAccount = typeof LinkedMinecraftAccount.Type
+
+const PlayerMinecraftAccounts = Schema.Array(
+	Schema.Struct({ id: Schema.String, name: Schema.String }),
 )
 
-export const NewAccount = Schema.Struct({
-	username: Schema.String.check(Schema.isBetweenLength(1, 39)),
-	/** Its length is the backend's to check. */
-	password: Schema.String,
-	email: Schema.String.check(Schema.isBetweenLength(1, 254)),
-	accountConsent: Schema.optionalKey(Schema.Boolean),
-	/** Also issue the App a session of its own. */
-	appSession: Schema.optionalKey(Schema.Boolean),
+/** Everyone who may play on a Core's servers, by their Minecraft accounts. */
+export const PlayerAccounts = Schema.Struct({
+	/** The Core's owner, who plays on all of them. */
+	owner: PlayerMinecraftAccounts,
+	/** Those a server is shared with, invited or joined. */
+	players: Schema.Array(
+		Schema.Struct({
+			serverId: Schema.String,
+			userId: Schema.String,
+			accounts: PlayerMinecraftAccounts,
+		}),
+	),
 })
-export type NewAccount = typeof NewAccount.Type
-
-export const LoginCredentials = Schema.Struct({
-	/** The username or the email. */
-	username: Schema.String.check(Schema.isBetweenLength(1, 254)),
-	password: Schema.String.check(Schema.isBetweenLength(1, 256)),
-	appSession: Schema.optionalKey(Schema.Boolean),
-})
-export type LoginCredentials = typeof LoginCredentials.Type
-
-export const TwoFactorLogin = Schema.Struct({
-	code: Schema.String.check(Schema.isBetweenLength(1, 1024)),
-	flow: Schema.String.check(Schema.isBetweenLength(1, 1024)),
-	appSession: Schema.optionalKey(Schema.Boolean),
-})
-export type TwoFactorLogin = typeof TwoFactorLogin.Type
+export type PlayerAccounts = typeof PlayerAccounts.Type
 
 /** A session as its account lists it. */
 export const UserSession = Schema.Struct({
@@ -418,48 +439,12 @@ export type UserSession = typeof UserSession.Type
 export const AuthSession = Schema.Struct({
 	...UserSession.fields,
 	session: Schema.String,
-	/** The App's own session, when it asked for one. */
-	appSession: Schema.optionalKey(Schema.String),
 })
 export type AuthSession = typeof AuthSession.Type
 
-/** The account has two-factor on: `LogInTwoFactor` finishes the sign-in with `flow`. */
-export const TwoFactorChallenge = Schema.TaggedStruct('TwoFactorChallenge', {
-	flow: Schema.String,
-})
-export type TwoFactorChallenge = typeof TwoFactorChallenge.Type
-
-export const LoginAnswer = Schema.Union([
-	Schema.TaggedStruct('SignedIn', { session: AuthSession }),
-	TwoFactorChallenge,
-])
-export type LoginAnswer = typeof LoginAnswer.Type
-
-export const PasswordUpdate = Schema.Struct({
-	/** A reset email's flow, for a caller signed out. */
-	flow: Schema.optionalKey(Schema.String),
-	oldPassword: Schema.optionalKey(Schema.String.check(Schema.isBetweenLength(1, 256))),
-	/** Absent removes the password. */
-	newPassword: Schema.optionalKey(Schema.String),
-})
-export type PasswordUpdate = typeof PasswordUpdate.Type
-
-export const TwoFactorSecret = Schema.Struct({
-	/** Base32, for the authenticator. */
-	secret: Schema.String,
-	flow: Schema.String,
-})
-export type TwoFactorSecret = typeof TwoFactorSecret.Type
-
-export const BackupCodes = Schema.Struct({
-	backupCodes: Schema.Array(Schema.String),
-})
-export type BackupCodes = typeof BackupCodes.Type
-
-const Code = Schema.String.check(Schema.isBetweenLength(1, 1024))
-
 export const UserUpdate = Schema.Struct({
-	username: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9._-]{1,39}$/))),
+	/** Null goes back to the username. */
+	displayName: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	bio: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(160)))),
 	allowFriendRequests: Schema.optionalKey(Schema.Boolean),
 })
@@ -1099,21 +1084,11 @@ export type FollowedShare = typeof FollowedShare.Type
 
 const ServerRef = { coreId: Schema.String, serverId: Schema.String }
 
-export const EmailKind = Schema.Literals(['verify_email', 'reset_password'])
-export type EmailKind = typeof EmailKind.Type
-
-export const OutboxEmail = Schema.Struct({
-	id: Schema.String,
-	recipient: Schema.String,
-	kind: EmailKind,
-	flow: Schema.String,
-	created: Schema.String,
-})
-export type OutboxEmail = typeof OutboxEmail.Type
-
 /** Everything an App shows of the account before anyone opens a page. */
 export const Account = Schema.Struct({
 	user: User,
+	/** The main one first. */
+	minecraftAccounts: Schema.Array(LinkedMinecraftAccount),
 	/** Only what the account chose, without the defaults. */
 	preferences: PreferencesUpdate,
 	friends: Schema.Array(Friendship),
@@ -1221,38 +1196,18 @@ export const PublicRpcs = RpcGroup.make(
 	}),
 	/** Anyone may see a profile. */
 	Rpc.make('GetUsers', { payload: { ids: IdList }, success: Schema.Array(User) }),
-	/** By id or username. */
+	/** By id or a linked Minecraft account's name. */
 	Rpc.make('GetUser', { payload: { id: Schema.String }, success: User, error: NotFound }),
-	Rpc.make('CreateAccount', {
-		payload: NewAccount,
-		success: AuthSession,
-		error: Schema.Union([InvalidInput, UsernameTaken, Conflict, Unavailable, RateLimited]),
+	/** Signs in to the account the Minecraft account is linked to, or makes one for it. */
+	Rpc.make('SignInWithMinecraft', {
+		payload: { proof: MinecraftProof },
+		success: Schema.Struct({
+			session: AuthSession,
+			/** The account was made just now. */
+			created: Schema.Boolean,
+		}),
+		error: Schema.Union([ProofRefused, AccountLocked]),
 	}),
-	/** Checks a sign-up without making the account. */
-	Rpc.make('ValidateNewAccount', {
-		payload: NewAccount,
-		error: Schema.Union([InvalidInput, UsernameTaken, Conflict]),
-	}),
-	Rpc.make('LogIn', {
-		payload: LoginCredentials,
-		success: LoginAnswer,
-		error: Schema.Union([InvalidCredentials, AccountLocked, RateLimited, Unavailable]),
-	}),
-	Rpc.make('LogInTwoFactor', {
-		payload: TwoFactorLogin,
-		success: AuthSession,
-		error: Schema.Union([InvalidCredentials, AccountLocked, RateLimited]),
-	}),
-	Rpc.make('RequestPasswordReset', {
-		payload: { username: Schema.String.check(Schema.isBetweenLength(1, 254)) },
-		error: Schema.Union([Unavailable, RateLimited]),
-	}),
-	/** Sent with a session, or signed out with a reset email's `flow`. */
-	Rpc.make('ChangePassword', {
-		payload: PasswordUpdate,
-		error: Schema.Union([InvalidInput, InvalidCredentials, AccountLocked, RateLimited]),
-	}),
-	Rpc.make('VerifyEmail', { payload: { flow: Code }, error: InvalidInput }),
 )
 
 /** Calls made with an account's session. */
@@ -1405,7 +1360,7 @@ export const AccountRpcs = RpcGroup.make(
 		payload: { ...ServerRef, inviteId: Schema.String },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	/** Sends a request to the user with this id or username, or accepts theirs. */
+	/** Sends a request to a user, by id or a linked Minecraft account's name, or accepts theirs. */
 	Rpc.make('AddFriend', {
 		payload: { id: Schema.String },
 		error: Schema.Union([NotFound, Forbidden, Conflict]),
@@ -1420,7 +1375,7 @@ export const AccountRpcs = RpcGroup.make(
 	/** The caller's own profile. */
 	Rpc.make('EditUser', {
 		payload: { id: Schema.String, ...UserUpdate.fields },
-		error: Schema.Union([NotFound, Forbidden, UsernameTaken]),
+		error: Schema.Union([NotFound, Forbidden, InvalidInput]),
 	}),
 	Rpc.make('DeleteUser', {
 		payload: { id: Schema.String },
@@ -1454,21 +1409,24 @@ export const AccountRpcs = RpcGroup.make(
 	Rpc.make('LogOut'),
 	Rpc.make('ListSessions', { success: Schema.Array(UserSession) }),
 	Rpc.make('DeleteSession', { payload: { id: Schema.String }, error: NotFound }),
-	Rpc.make('StartTwoFactorSetup', { success: TwoFactorSecret, error: Conflict }),
-	Rpc.make('EnableTwoFactor', {
-		payload: { code: Code, flow: Code },
-		success: BackupCodes,
-		error: Schema.Union([InvalidInput, InvalidCredentials, RateLimited]),
+	/**
+	 * Links Minecraft accounts, or brings the names of linked ones up to date. Answers the ids
+	 * that belong to someone else's Amberite account, which stay there.
+	 */
+	Rpc.make('LinkMinecraftAccounts', {
+		payload: {
+			proofs: Schema.Array(MinecraftProof).check(Schema.isMaxLength(MAX_PROOFS)),
+		},
+		success: Schema.Struct({ taken: Schema.Array(Schema.String) }),
+		error: Schema.Union([ProofRefused, LimitReached]),
 	}),
-	Rpc.make('DisableTwoFactor', {
-		payload: { code: Code },
-		error: Schema.Union([InvalidInput, InvalidCredentials, RateLimited]),
+	/** Not the main one. The Minecraft account can then sign in to an account of its own. */
+	Rpc.make('UnlinkMinecraftAccount', {
+		payload: { id: MinecraftId },
+		error: Schema.Union([NotFound, Conflict]),
 	}),
-	Rpc.make('ResendVerifyEmail', { error: Schema.Union([Conflict, Unavailable, RateLimited]) }),
-	Rpc.make('ChangeEmail', {
-		payload: { email: Schema.String.check(Schema.isBetweenLength(1, 254)) },
-		error: Schema.Union([InvalidInput, Conflict, Unavailable]),
-	}),
+	/** Its name becomes the username. */
+	Rpc.make('SetMainMinecraftAccount', { payload: { id: MinecraftId }, error: NotFound }),
 	Rpc.make('GetCurrentUser', { success: User }),
 	/** Admins only, for the rest of this group. */
 	Rpc.make('LockUser', {
@@ -1483,15 +1441,6 @@ export const AccountRpcs = RpcGroup.make(
 		payload: { id: Schema.String },
 		error: Schema.Union([NotFound, Forbidden]),
 	}),
-	/** Mails a reset link, to `email` when given. */
-	Rpc.make('ForcePasswordReset', {
-		payload: { id: Schema.String, email: Schema.optionalKey(Schema.String) },
-		error: Schema.Union([NotFound, Forbidden, Unavailable, InvalidInput]),
-	}),
-	Rpc.make('ResetUserTwoFactor', {
-		payload: { id: Schema.String },
-		error: Schema.Union([NotFound, Forbidden]),
-	}),
 ).middleware(AccountAuth)
 
 /** Calls a paired Core makes with its key. A Core acts for its owner on shares of its servers. */
@@ -1499,6 +1448,8 @@ const CoreRpcs = RpcGroup.make(
 	Rpc.make('ReportState', { payload: StateReport, error: InvalidInput }),
 	/** Answers what to drop and what to pull. */
 	Rpc.make('ReportStorage', { payload: StorageReport, success: StorageAnswer }),
+	/** For the servers' whitelists. */
+	Rpc.make('ListPlayerAccounts', { success: PlayerAccounts }),
 	/** The server is gone: its players and links go too, and with `shareId` its share. */
 	Rpc.make('ForgetPlayers', {
 		payload: { serverId: Text(64), shareId: Nullable(Text(64)) },
@@ -1534,14 +1485,15 @@ const CoreRpcs = RpcGroup.make(
 
 /** The dev runner's calls, on a local dev backend only. */
 const DevRpcs = RpcGroup.make(
-	/** Signs in a scenario account, making it on first use. Never a real account. */
+	/**
+	 * Signs in a scenario account, making it on first use with a Minecraft account of that name.
+	 * Never a real account.
+	 */
 	Rpc.make('Session', {
-		payload: { username: Schema.String.check(Schema.isBetweenLength(1, 39)) },
+		payload: { username: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9._-]{1,39}$/)) },
 		success: AuthSession,
-		error: Schema.Union([InvalidInput, Forbidden]),
+		error: Forbidden,
 	}),
-	/** The emails the backend would have sent, newest first. */
-	Rpc.make('Outbox', { success: Schema.Array(OutboxEmail) }),
 	/** Runs one statement on the backend's database. */
 	Rpc.make('Sql', {
 		payload: {

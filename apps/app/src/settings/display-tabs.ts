@@ -58,7 +58,7 @@ const flagRow = (
 	})
 
 /**
- * "Sync ... across devices", which needs a Modrinth account: signed out, it is off and disabled,
+ * "Sync ... across devices", which needs an Amberite account: signed out, it is off and disabled,
  * and a tooltip says why.
  */
 const syncToggle = (
@@ -122,8 +122,8 @@ const appearanceMessages = defineMessages({
 			"Use this theme everywhere you're signed in. Turn this off to keep a separate theme on this device.",
 	},
 	syncSignedOut: {
-		id: 'settings.display.theme.sync-across-devices.sign-in-tooltip',
-		defaultMessage: 'Sign into Modrinth to sync theme',
+		id: 'settings.display.theme.sync-across-devices.amberite-sign-in-tooltip',
+		defaultMessage: 'Sign in to Amberite to sync theme',
 	},
 	advancedRenderingTitle: {
 		id: 'settings.display.sidebar.advanced-rendering.title',
@@ -244,8 +244,8 @@ const featuresMessages = defineMessages({
 			"Use these feature settings everywhere you're signed in. Turn this off to keep separate settings on this device.",
 	},
 	syncSignedOut: {
-		id: 'app.features-settings.sync-across-devices.signed-out-tooltip',
-		defaultMessage: 'Sign into a Modrinth account to sync settings.',
+		id: 'app.features-settings.sync-across-devices.amberite-signed-out-tooltip',
+		defaultMessage: 'Sign in to Amberite to sync settings.',
 	},
 	instancePages: { id: 'app.features-settings.instance-pages.title', defaultMessage: 'Instances' },
 	showWorldsTab: {
@@ -373,8 +373,8 @@ const behaviorMessages = defineMessages({
 			"Use these behavior settings everywhere you're signed in. Turn this off to keep separate settings on this device.",
 	},
 	syncSignedOut: {
-		id: 'app.behavior-settings.sync-across-devices.signed-out-tooltip',
-		defaultMessage: 'Sign into a Modrinth account to sync settings.',
+		id: 'app.behavior-settings.sync-across-devices.amberite-signed-out-tooltip',
+		defaultMessage: 'Sign in to Amberite to sync settings.',
 	},
 	startupAndNavigation: {
 		id: 'app.behavior-settings.startup-and-navigation.title',
@@ -529,7 +529,6 @@ const FEATURE_FLAGS: Readonly<Record<string, boolean>> = {
 	always_show_app_controls: false,
 	pride_fundraiser: true,
 	i18n_debug: false,
-	localhost_sign_in: false,
 	connected_submenus: false,
 	sandbox_install_ctas: false,
 }

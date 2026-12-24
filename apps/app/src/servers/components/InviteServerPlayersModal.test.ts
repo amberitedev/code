@@ -28,12 +28,13 @@ const { server } = onCore('smp', { sharedInstanceId: 'share' })
 const bob = {
 	id: 'bob',
 	username: 'Bob',
+	displayName: null,
 	avatarUrl: null,
 	joinedAt: null,
 	lastPlayed: null,
 	method: 'direct' as const,
 }
-const bobUser = { id: 'bob', username: 'Bob', avatarUrl: null }
+const bobUser = { id: 'bob', username: 'Bob', displayName: null, avatarUrl: null }
 
 const scene = Effect.map(
 	HtmlScene.make(InviteServerPlayersModalNoDeps, { coreId: 'core', server }),

@@ -21,9 +21,9 @@ import { SetInstanceHidden } from '../commands.ts'
 const messages = defineMessages({
 	title: { id: 'app.behavior-settings.hidden-instances.title', defaultMessage: 'Hidden instances' },
 	description: {
-		id: 'app.behavior-settings.hidden-instances.description',
+		id: 'app.behavior-settings.hidden-instances.amberite-description',
 		defaultMessage:
-			"Instances you've hidden from your library on this device. Hidden instances aren't synced with your Modrinth account.",
+			"Instances you've hidden from your library on this device. Hidden instances aren't synced with your Amberite account.",
 	},
 	empty: {
 		id: 'app.behavior-settings.hidden-instances.empty',

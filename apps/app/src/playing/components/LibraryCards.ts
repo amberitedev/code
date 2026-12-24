@@ -33,6 +33,7 @@ import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { nameOf } from '@amberite/ui/utils/names'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
 import { ServerIcon } from '../../servers/components/ServerIcon.ts'
@@ -239,7 +240,7 @@ const sharedBy = (
 	if (owned) return { owner: null }
 	if (server !== null) return { owner: { ...server, server: true } }
 	const person = people.find(({ userId }) => userId === ownerId)
-	return person && { owner: { name: person.username, avatarUrl: person.avatarUrl, server: false } }
+	return person && { owner: { name: nameOf(person), avatarUrl: person.avatarUrl, server: false } }
 }
 
 // The spinner stands still: a turning one on every waiting card would repaint the whole time.

@@ -5,21 +5,19 @@ import type { AccountState } from '@amberite/contracts/desktop'
 export const knownAccount = (
 	id: string,
 	shares: ReadonlyArray<SharedInstanceSummary> = [],
-): AccountState => ({
+): Extract<AccountState, { _tag: 'Known' }> => ({
 	_tag: 'Known',
 	user: {
 		id,
 		username: id,
+		displayName: null,
 		avatarUrl: null,
 		bio: null,
 		created: '2026-01-01T00:00:00Z',
 		role: 'developer',
-		email: null,
-		emailVerified: null,
-		hasPassword: null,
-		hasTotp: null,
 		allowFriendRequests: null,
 	},
+	minecraftAccounts: [],
 	preferences: {},
 	cores: [],
 	shares,

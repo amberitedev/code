@@ -50,21 +50,22 @@ export const candidatesOf = (
 ): ReadonlyArray<InviteFriend> => {
 	const accepted = friends.filter((friend) => friend.accepted)
 	const candidate = (
-		{ id, username, avatarUrl }: SearchUser,
+		{ id, username, displayName, avatarUrl }: SearchUser,
 		online: boolean,
 		player: ShareMember | undefined,
 	): InviteFriend => ({
 		id,
 		username,
+		displayName,
 		avatarUrl,
 		online,
 		status: player === undefined ? 'available' : player.joinedAt === null ? 'pending' : 'added',
 		href: AppRoute.User.href({ params: { user: username } }),
 	})
 	return [
-		...accepted.map(({ userId, username, avatarUrl, presence }) =>
+		...accepted.map(({ userId, username, displayName, avatarUrl, presence }) =>
 			candidate(
-				{ id: userId, username, avatarUrl },
+				{ id: userId, username, displayName, avatarUrl },
 				presence !== null,
 				players.find((player) => player.id === userId),
 			),
@@ -208,13 +209,12 @@ export const InviteServerPlayersModalNoDeps = Html.component({
 				Invited: ({ user }) => Message.ChangedPlayer({ user, remove: false }),
 				Cancelled: ({ userId }) => {
 					const user = players.find((player) => player.id === userId)
-					return (
-						user &&
-						Message.ChangedPlayer({
-							user: { id: user.id, username: user.username, avatarUrl: user.avatarUrl },
-							remove: true,
-						})
-					)
+					if (user === undefined) return undefined
+					const { id, username, displayName, avatarUrl } = user
+					return Message.ChangedPlayer({
+						user: { id, username, displayName, avatarUrl },
+						remove: true,
+					})
 				},
 				ToggledLinkEditor: ({ open }) => Message.ToggledLinkEditor({ open }),
 				SavedLink: ({ maxAgeSeconds, maxUses }) =>

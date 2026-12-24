@@ -14,6 +14,7 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { nameOf } from '@amberite/ui/utils/names'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import * as Effect from 'effect/Effect'
@@ -311,14 +312,14 @@ export const InstanceBannersNoDeps = Html.component({
 												key: 'account',
 												props: {
 													src: user.avatarUrl,
-													alt: user.username,
+													alt: nameOf(user),
 													tintBy: user.id,
 													size: '20px',
 													circle: true,
 													noShadow: true,
 												},
 											}),
-											h.span.class('min-w-0 truncate').children(user.username),
+											h.span.class('min-w-0 truncate').children(nameOf(user)),
 										),
 							h.span.children(t(owner ? messages.ownerAccountBody : messages.memberAccountBody)),
 						),

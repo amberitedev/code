@@ -9,12 +9,12 @@ import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { BrowserSignIn, StartedBrowserSignIn } from '../account/browser-sign-in.ts'
+import { AccountWindows, OpenedSignIn } from '../account/windows.ts'
 
 const messages = defineMessages({
 	heading: {
-		id: 'settings.profile.sign-in-required.title',
-		defaultMessage: 'Modrinth account required',
+		id: 'settings.account-required.title',
+		defaultMessage: 'Sign in to Amberite',
 	},
 })
 
@@ -33,7 +33,7 @@ export const AccountRequired = Html.component({
 }).make({
 	init: () => null,
 	update: {
-		ClickedSignIn: ($) => $.send(BrowserSignIn, StartedBrowserSignIn({ addAccount: false })),
+		ClickedSignIn: ($) => $.send(AccountWindows, OpenedSignIn({ required: false })),
 	},
 	view: (h) =>
 		EmptyState(h, {

@@ -73,6 +73,8 @@ CREATE TABLE minecraft_users (
     access_token TEXT NOT NULL,
     refresh_token TEXT NOT NULL,
     expires INTEGER NOT NULL,
+    -- The name the Amberite backend was last shown, once it was.
+    proven_name TEXT,
 
     PRIMARY KEY (uuid)
 );
@@ -133,9 +135,6 @@ CREATE TABLE onboarding_checklist (
 	has_created_instance INTEGER NOT NULL DEFAULT FALSE CHECK (has_created_instance IN (FALSE, TRUE)),
 	has_logged_into_minecraft INTEGER NOT NULL DEFAULT FALSE CHECK (
 		has_logged_into_minecraft IN (FALSE, TRUE)
-	),
-	has_logged_into_modrinth INTEGER NOT NULL DEFAULT FALSE CHECK (
-		has_logged_into_modrinth IN (FALSE, TRUE)
 	),
 	show_checklist INTEGER NOT NULL DEFAULT TRUE CHECK (show_checklist IN (FALSE, TRUE)),
 	PRIMARY KEY (id)

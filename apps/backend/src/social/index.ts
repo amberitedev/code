@@ -4,13 +4,13 @@ import { idList, preferencesJson } from '../common/json'
 import {
 	Conflict,
 	CurrentAccount,
+	DisplayName,
 	Forbidden,
 	type FriendsServerMessage,
 	InvalidInput,
 	NotFound,
 	SearchUser,
 	type UserLock,
-	UsernameTaken,
 	type UserStatus,
 	type UserUpdate,
 } from '@amberite/contracts/backend'
@@ -19,6 +19,7 @@ import * as Schema from 'effect/Schema'
 import { SqlSchema } from 'effect/sql'
 import type { Headers } from 'effect/http'
 
+import { valid } from '../accounts'
 import { accountFor, accountLock, findUser, publicUser, tokenOf } from '../common/auth'
 import { randomId } from '../common/crypto'
 import { IMAGE_HEADERS, imageType } from '../common/images'
@@ -180,11 +181,11 @@ const setAvatar = Effect.fn('social.setAvatar')(function* (
 })
 
 const editUser = Effect.fn('social.editUser')(function* (target: UserRow, update: UserUpdate) {
-	const username = update.username ?? target.username
-	const existing = yield* findUser(username)
-	if (existing && existing.id !== target.id)
-		return yield* new UsernameTaken({ message: 'Username is already taken on Modrinth.' })
-	yield* run`UPDATE users SET username = ${username}, bio = ${update.bio === undefined ? target.bio : update.bio}, allow_friend_requests = ${
+	const name =
+		typeof update.displayName === 'string'
+			? yield* valid(DisplayName, update.displayName.trim())
+			: update.displayName
+	yield* run`UPDATE users SET display_name = ${name === undefined ? target.display_name : name}, bio = ${update.bio === undefined ? target.bio : update.bio}, allow_friend_requests = ${
 		update.allowFriendRequests === undefined
 			? target.allow_friend_requests
 			: Number(update.allowFriendRequests)
@@ -220,10 +221,13 @@ const changeNotifications = Effect.fn('social.changeNotifications')(function* (
 		: run`DELETE FROM notifications WHERE user_id = ${user.id} AND id IN (SELECT value FROM json_each(${list}))`
 })
 
-/** Above every character a username can have. */
+/** Above every character a name can have. */
 const LAST_CHARACTER = '\x7f'
 
-/** Up to 20 accounts whose username starts with `prefix`, as a range of the usernames' index. */
+/**
+ * Up to 20 accounts with a linked Minecraft account whose name starts with `prefix`, as a range of
+ * the names' index.
+ */
 const usersNamed = SqlSchema.findAll({
 	Request: Schema.String,
 	Result: SearchUser,
@@ -231,7 +235,9 @@ const usersNamed = SqlSchema.findAll({
 		Effect.flatMap(
 			D1Client,
 			(sql) =>
-				sql`SELECT id,username,avatar_url AS avatarUrl FROM users WHERE username >= ${prefix} AND username < ${prefix + LAST_CHARACTER} ORDER BY username LIMIT 20`,
+				// Someone with several matching names comes once, by the first of them. Written so, D1 stops
+				// reading at the 20th person.
+				sql`SELECT u.id, a.name AS username, u.display_name AS displayName, u.avatar_url AS avatarUrl FROM minecraft_accounts a JOIN users u ON u.id = a.user_id WHERE a.name >= ${prefix} AND a.name < ${prefix + LAST_CHARACTER} AND NOT EXISTS (SELECT 1 FROM minecraft_accounts b WHERE b.user_id = a.user_id AND b.name >= ${prefix} AND (b.name, b.id) < (a.name, a.id)) ORDER BY a.name LIMIT 20`,
 		),
 })
 
@@ -246,7 +252,7 @@ export const socialHandlers = {
 		const viewer = yield* viewerOf(headers)
 		// Each App asks for every user it shows here, so this is one query whatever the count.
 		const users =
-			yield* all<UserRow>`SELECT * FROM users WHERE id IN (SELECT value FROM json_each(${idList(ids)})) OR username IN (SELECT value FROM json_each(${idList(ids)}))`
+			yield* all<UserRow>`SELECT * FROM users WHERE id IN (SELECT value FROM json_each(${idList(ids)})) OR id IN (SELECT user_id FROM (SELECT user_id, MAX(named) FROM minecraft_accounts WHERE name IN (SELECT value FROM json_each(${idList(ids)})) GROUP BY name))`
 		// Staff also see locks: one more query, whatever the count.
 		const locks = isStaff(viewer)
 			? yield* all<
