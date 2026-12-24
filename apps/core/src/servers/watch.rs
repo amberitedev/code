@@ -536,6 +536,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_update_ends_the_crash_restart_that_waited_for_it() {
+        use engine::install::{self, stub};
+
+        let (_dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        let run = crashed(&servers.db, &server, now()).await;
+        stub::installs(&server, [stub::Install::Fail]);
+        let update =
+            install::install_existing_instance(&servers.engine, &server, false)
+                .await
+                .unwrap();
+        assert!(install::settled(&servers.engine, &update).await.is_err());
+        servers
+            .after_crash(&server, &run, servers.generation(&server))
+            .await;
+        assert_eq!(servers.retries().len(), 1);
+
+        assert!(matches!(
+            servers.retry(&server, &run).await,
+            Some(Err(ServerError::Installing))
+        ));
+        // One left queued would keep Core from updating itself.
+        assert!(!servers.unsettled());
+    }
+
+    #[tokio::test]
     async fn a_queued_crash_restart_is_bound_to_its_run() {
         let (_dir, servers) = servers().await;
         let db = servers.db.clone();

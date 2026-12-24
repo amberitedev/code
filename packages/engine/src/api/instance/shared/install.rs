@@ -318,9 +318,11 @@ async fn get_shared_instance_update_preview_inner(
     }
     check_removed_files(&version)?;
 
+    let is_owner = !attachment.role.is_member();
     let newer = attachment
         .applied_version
-        .is_none_or(|current| current < version.version);
+        .is_none_or(|current| current < version.version)
+        && !(is_owner && pushed_here(instance_id, &version, state).await?);
     let diffs = if newer {
         let configs = remote_config_update(
             Some(&metadata.instance.id),
@@ -345,12 +347,13 @@ async fn get_shared_instance_update_preview_inner(
     };
 
     // A newer version with nothing a player runs, such as one that only changed server-only
-    // mods, is not offered. The member takes it with the next update that matters to them.
+    // mods, is not offered. The member takes it with the next update that matters to them. Its
+    // owner cannot push while behind it, so they are offered every one.
     Ok(Some(SharedInstanceUpdatePreview {
         shared_instance_id: attachment.id,
         current_version: attachment.applied_version,
         latest_version: version.version,
-        update_available: !diffs.is_empty(),
+        update_available: !diffs.is_empty() || (is_owner && newer),
         diffs,
     }))
 }
@@ -472,6 +475,14 @@ pub(crate) async fn shared_instance_update_data(
         state,
     )
     .await?;
+    let replaces = if attachment.role.is_member() {
+        None
+    } else {
+        Some(
+            super::history::update_replaces(&attachment.id, &version, state)
+                .await?,
+        )
+    };
     let mut data = shared_instance_install_data(
         &attachment.id,
         attachment.manager_id.clone(),
@@ -488,6 +499,7 @@ pub(crate) async fn shared_instance_update_data(
     .await?;
     data.role = attachment.role;
     data.restored_from_remote = attachment.restored_from_remote;
+    data.replaces = replaces;
     Ok(data)
 }
 
@@ -836,7 +848,7 @@ pub(super) async fn shared_instance_install_data(
         game_version: content.game_version,
         loader,
         loader_version: shared_instance_loader_version(loader_version),
-        restore: None,
+        replaces: None,
         applied_files,
     })
 }

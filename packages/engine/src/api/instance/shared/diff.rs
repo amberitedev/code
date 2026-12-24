@@ -65,7 +65,7 @@ async fn diff(
         })
 }
 
-/// A member's update: their instance's shared content, then `version`. `configs` is what the
+/// An update: the instance's shared content, then `version`. `configs` is what the
 /// update does to their config files ([`unedited_configs`] of what left the share is removed).
 pub(super) async fn shared_instance_update_diffs(
     metadata: &crate::state::InstanceMetadata,
@@ -74,23 +74,33 @@ pub(super) async fn shared_instance_update_diffs(
     removed: &[ExternalFile],
     state: &Engine,
 ) -> crate::Result<Vec<SharedInstanceUpdateDiff>> {
-    // An owner's local files are part of their share, so their update compares them too.
-    let is_owner = metadata
+    let owned = metadata
         .shared_instance
         .as_ref()
-        .is_some_and(|attachment| !attachment.role.is_member());
+        .filter(|attachment| !attachment.role.is_member());
+    let owner = match owned {
+        Some(attachment) => {
+            let replaces =
+                super::history::update_replaces(&attachment.id, version, state)
+                    .await?;
+            Some(crate::install::with_projects(replaces, state).await?)
+        }
+        None => None,
+    };
     let (mut before_ids, mut external_files) =
-        current_shared_content(metadata, is_owner, state).await?;
+        current_shared_content(metadata, owner.as_ref(), state).await?;
     let mut after = remote_shared_content(version, state).await?;
     // Players never run server-only mods, so a change to one is for the instance's servers and
-    // prompts no member.
-    let server_only = super::server::server_only_versions(
-        before_ids.iter().chain(&after.version_ids),
-        state,
-    )
-    .await?;
-    before_ids.retain(|id| !server_only.contains(id));
-    after.version_ids.retain(|id| !server_only.contains(id));
+    // prompts no member. Their owner keeps them in the instance.
+    if owner.is_none() {
+        let server_only = super::server::server_only_versions(
+            before_ids.iter().chain(&after.version_ids),
+            state,
+        )
+        .await?;
+        before_ids.retain(|id| !server_only.contains(id));
+        after.version_ids.retain(|id| !server_only.contains(id));
+    }
     // Upstream shows every external file in both as updated. Amberite's manifest carries each
     // file's SHA-1, so a file the member already has is left out.
     if !crate::self_hosted::accounts::enabled(&state.sessions) {

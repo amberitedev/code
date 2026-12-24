@@ -678,20 +678,30 @@ async fn share_backend() -> String {
 }
 
 fn answer_share(fake: &FakeBackend) {
+    let content = serde_json::json!({
+        "modrinthIds": [],
+        "modpackId": null,
+        "removedFiles": [],
+        "gameVersion": "1.20.1",
+        "loader": "vanilla",
+        "loaderVersion": "",
+    });
+    answer_share_with(fake, 3, content);
+}
+
+/// The share's latest is `version`, which holds `content`.
+fn answer_share_with(
+    fake: &FakeBackend,
+    version: i32,
+    content: serde_json::Value,
+) {
     fake.succeed::<GetLatestVersion>(serde_json::json!({
         "manifest": {
-            "content": {
-                "modrinthIds": [],
-                "modpackId": null,
-                "removedFiles": [],
-                "gameVersion": "1.20.1",
-                "loader": "vanilla",
-                "loaderVersion": "",
-            },
+            "content": content,
             "versionHash": "0".repeat(64),
             "externalFiles": [],
         },
-        "version": 3,
+        "version": version,
         "ready": true,
     }))
     .succeed::<GetSharedInstance>(serde_json::json!({
@@ -1677,4 +1687,183 @@ async fn an_update_whose_download_failed_installs_on_retry() {
         std::fs::read_to_string(mods.join("a-v2.jar")).unwrap(),
         "version 2"
     );
+}
+
+/// The bugs this guards: an owner's update kept their old copy of a mod beside the new one, and
+/// left them behind the version it applied, so every push was refused.
+#[tokio::test]
+async fn an_owners_update_replaces_what_they_pushed_and_keeps_what_they_did_not()
+ {
+    use sha1::Digest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    modrinth.answer(
+        "/v2/versions",
+        200,
+        serde_json::json!([
+            modrinth_version(&api, "v1", "version 1", "2026-01-01T00:00:00Z"),
+            modrinth_version(&api, "v2", "version 2", "2026-02-01T00:00:00Z"),
+        ]),
+    );
+    modrinth.answer("/v2/version_files", 200, "{}");
+    modrinth.answer("/v2/files/v2.jar", 200, "version 2");
+
+    let content = |id: &str| {
+        serde_json::json!({
+            "modrinthIds": [id],
+            "modpackId": null,
+            "removedFiles": [],
+            "gameVersion": "1.21.1",
+            "loader": "fabric",
+            "loaderVersion": "",
+        })
+    };
+    let fake = FakeBackend::default();
+    for _ in 0..4 {
+        answer_share_with(&fake, 2, content("v2"));
+    }
+    let server = fake
+        .server::<Join>()
+        .handle(fake.handler::<GetLatestVersion>())
+        .handle(fake.handler::<GetSharedInstance>())
+        .handle(fake.handler::<ListInstanceUsers>())
+        .build()
+        .unwrap();
+    let url = FakeBackend::serve(server).await;
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.side = shared::Side::Client;
+    config.accounts = Some(AccountEndpoints::new(&url, None).unwrap());
+    config.modrinth_api = Some(api);
+    let engine = Engine::new(config).await.unwrap();
+    engine.sessions.set_backend_session(Some(BackendSession {
+        base_url: url.parse().unwrap(),
+        bearer: "token".into(),
+        kind: BackendSessionKind::User {
+            user_id: "me".into(),
+        },
+    }));
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+
+    // The owner pushed `a-1.jar` and `pushed.jar` as version 1, then added `added.jar`.
+    let id = "local:owner";
+    add_instance(&engine, id, "owner").await;
+    let mods = engine.directories.instances_dir().join("owner/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("a-1.jar"), "version 1").unwrap();
+    std::fs::write(mods.join("pushed.jar"), "pushed").unwrap();
+    std::fs::write(mods.join("added.jar"), "added").unwrap();
+    let known = CacheValue::File(CachedFile {
+        hash: hex::encode(sha1::Sha1::digest("version 1")),
+        project_id: "p".into(),
+        version_id: "v1".into(),
+    });
+    CachedEntry::upsert_many(&[known.get_entry()], &engine.pool)
+        .await
+        .unwrap();
+    client
+        .call(SyncContentFiles {
+            instance_id: id.into(),
+        })
+        .await
+        .unwrap();
+    engine
+        .pool
+        .with_transaction(async |tx| {
+            // One with the same game and loader, so the update installs no Minecraft.
+            instance_rows::upsert_instance_link(
+                id,
+                &crate::state::InstanceLink::SharedInstance {
+                    modpack_project_id: None,
+                    modpack_version_id: None,
+                },
+                tx,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    crate::state::attach_shared_instance(
+        id,
+        crate::state::SharedInstanceAttachmentInput {
+            id: "share".into(),
+            role: crate::state::SharedInstanceRole::Owner,
+            restored_from_remote: false,
+            manager_id: None,
+            server_manager_name: None,
+            server_manager_icon_url: None,
+            linked_user_id: Some("me".into()),
+            status: crate::state::ContentSetSyncStatus::UpToDate,
+            applied_version: Some(1),
+            applied_backtrack_version: None,
+            latest_version: Some(1),
+        },
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+    let pushed = serde_json::json!({
+        "version": 1,
+        "created": 0,
+        "content": content("v1"),
+        "files": [{
+            "fileName": "pushed.jar",
+            "fileType": "mod",
+            "fileSize": 6,
+            "sha1": hex::encode(sha1::Sha1::digest("pushed")),
+            "sha256": "0".repeat(64),
+            "object": "0".repeat(64),
+            "objectSize": 6,
+            "key": null,
+            "blob": "blob",
+        }],
+        "diffs": [],
+    });
+    sqlx::query(
+        "INSERT INTO share_history (share_id, version, entry)
+         VALUES ('share', 1, ?)",
+    )
+    .bind(pushed.to_string())
+    .execute(&engine.pool)
+    .await
+    .unwrap();
+
+    let preview =
+        crate::api::instance::get_shared_instance_update_preview(&engine, id)
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(preview.update_available);
+    let mut changed = preview
+        .diffs
+        .iter()
+        .map(|diff| diff.project_id.as_deref().or(diff.file_name.as_deref()))
+        .collect::<Vec<_>>();
+    changed.sort_unstable();
+    assert_eq!(changed, [Some("p"), Some("pushed.jar")]);
+
+    let apply = ApplyShare {
+        run_id: "owner".into(),
+        instance_id: id.into(),
+        share: ShareVersion::Latest {},
+    };
+    let execution_id = client.call(ApplyShareDiscard(apply)).await.unwrap();
+    let rows = watch_until(&client, |rows| {
+        !rows.contains_key(&execution_id)
+            || failed_with(rows, &execution_id).is_some()
+    })
+    .await;
+    let failed = failed_with(&rows, &execution_id);
+    assert!(failed.is_none(), "{failed:?}");
+    assert_eq!(file_names(&mods), ["a-v2.jar", "added.jar"]);
+    let attachment = crate::state::get_instance(id, &engine.pool)
+        .await
+        .unwrap()
+        .unwrap()
+        .shared_instance
+        .unwrap();
+    // A push is refused while the applied version is older than the latest.
+    assert_eq!(attachment.applied_version, Some(2));
+    assert_eq!(attachment.latest_version, Some(2));
 }

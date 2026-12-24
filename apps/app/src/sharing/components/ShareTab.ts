@@ -79,7 +79,7 @@ const messages = defineMessages({
 	stopSharingDescription: {
 		id: 'sharing.tab.stop-sharing-description',
 		defaultMessage:
-			'Everyone you shared this instance with loses access to its updates. Your instance stays as it is.',
+			'Friends and servers that use this share stop getting its updates, people invited to those servers lose access, and its version history is deleted. Your instance and its files stay as they are.',
 	},
 	leave: { id: 'sharing.tab.leave', defaultMessage: 'Leave' },
 	leaveTitle: { id: 'sharing.tab.leave-title', defaultMessage: 'Leave shared instance' },
@@ -210,7 +210,7 @@ export const ShareTabNoDeps = Html.component({
 			model.modal === 'update' &&
 				UpdateModal(h, {
 					key: 'update',
-					props: { instanceId: instance.id },
+					props: { instanceId: instance.id, owner },
 					onEmit: { Closed: () => Message.ClosedModal() },
 				}),
 			SignInRequiredModal(h, {

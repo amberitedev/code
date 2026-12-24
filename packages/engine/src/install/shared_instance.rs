@@ -93,30 +93,41 @@ pub(crate) async fn finalize_shared_instance_attachment(
     data: &SharedInstanceInstallData,
     state: &Engine,
 ) -> crate::Result<()> {
-    // An owner who restored a kept version stays its owner, with changes to push unless the
-    // version is the latest.
+    // An owner stays its owner. One who restored a kept version has changes to push, unless it is
+    // the latest.
     if let Some(owner) = crate::state::get_instance(instance_id, &state.pool)
         .await?
         .and_then(|metadata| metadata.shared_instance)
         .filter(|attachment| attachment.role == SharedInstanceRole::Owner)
     {
-        let latest = owner.latest_version == Some(data.version);
-        return crate::state::set_shared_instance_sync_status(
+        let version = Some(data.version);
+        let applied = owner.applied_version.max(version);
+        let latest = owner.latest_version.max(version);
+        let status = if version == latest {
+            ContentSetSyncStatus::UpToDate
+        } else if version == applied {
+            ContentSetSyncStatus::UpdateAvailable
+        } else {
+            ContentSetSyncStatus::Stale
+        };
+        crate::state::set_shared_instance_sync_status(
             instance_id,
-            if latest {
-                ContentSetSyncStatus::UpToDate
-            } else {
-                ContentSetSyncStatus::Stale
-            },
-            if latest {
-                Some(data.version)
-            } else {
-                owner.applied_version
-            },
-            owner.latest_version,
+            status,
+            applied,
+            latest,
             &state.pool,
         )
-        .await;
+        .await?;
+        if version == applied {
+            crate::api::instance::set_applied_files(
+                instance_id,
+                data.version,
+                &data.applied_files,
+                &state.pool,
+            )
+            .await?;
+        }
+        return Ok(());
     }
     if let Some(server) = &data.linked_server {
         let icon = linked_server_icon(data, state).await?;
@@ -716,20 +727,28 @@ async fn ensure_shared_instance_additions_enabled(
     Ok(())
 }
 
-/// The owner's own content a restore may replace (`crate::sharing::history::restore`): what the
-/// share carried at its last push (the newest entry of the owner's history) or carries in the
-/// restored version.
-type OwnerSharedContent = Carried<SharedInstanceExternalFileKey>;
+/// The owner's own content a restore or an update may replace
+/// (`crate::sharing::history::restore`): what the share carried at its last push (the newest entry
+/// of the owner's history) or carries in the version applied.
+pub(crate) type OwnerSharedContent = Carried<SharedInstanceExternalFileKey>;
 
-/// The owner's [`OwnerSharedContent`] for a restore, with the projects of its versions, or `None`
-/// for a member's update.
+/// The owner's [`OwnerSharedContent`] with the projects of its versions, or `None` for a member's
+/// update.
 async fn owner_shared_content(
     data: &SharedInstanceInstallData,
     state: &Engine,
 ) -> crate::Result<Option<OwnerSharedContent>> {
-    let Some(mut content) = data.restore.clone() else {
-        return Ok(None);
-    };
+    match data.replaces.clone() {
+        Some(content) => with_projects(content, state).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// `content` with the projects of its versions, which only Modrinth knows.
+pub(crate) async fn with_projects(
+    mut content: OwnerSharedContent,
+    state: &Engine,
+) -> crate::Result<OwnerSharedContent> {
     let ids = content
         .version_ids
         .iter()
@@ -742,13 +761,13 @@ async fn owner_shared_content(
         .into_iter()
         .map(|version| version.project_id)
         .collect();
-    Ok(Some(content))
+    Ok(content)
 }
 
 /// Whether a shared update replaces `entry`, whose file is `file_name`, by the rule in
 /// `crate::sharing::history::restore`: a member keeps what they added themselves, and an owner
-/// restoring a version keeps what they added since their last push (`owner`).
-fn replaced_by_shared_update(
+/// keeps what they added since their last push (`owner`).
+pub(crate) fn replaced_by_shared_update(
     entry: &crate::state::ContentEntry,
     file_name: &str,
     owner: Option<&OwnerSharedContent>,

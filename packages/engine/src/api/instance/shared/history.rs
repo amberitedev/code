@@ -152,6 +152,32 @@ fn entry_version(entry: &HistoryEntry) -> InstanceVersion {
     }
 }
 
+/// A carried file as the App keys its content, or `None` for a config.
+fn carried_file(file: &ExternalFile) -> Option<(ProjectType, String)> {
+    ProjectType::from_name(&file.file_type)
+        .map(|project_type| (project_type, file.file_name.clone()))
+}
+
+/// What updating the owner's instance to `version`, pushed from another computer, may replace of
+/// their own content, without projects.
+pub(super) async fn update_replaces(
+    share_id: &str,
+    version: &InstanceVersion,
+    state: &Engine,
+) -> crate::Result<Carried<(ProjectType, String)>> {
+    let last = history::latest(&AppHistory(state), share_id).await?;
+    let manifest = &version.manifest;
+    let ids = last
+        .iter()
+        .flat_map(|last| &last.content.modrinth_ids)
+        .chain(&manifest.content.modrinth_ids);
+    let files = last
+        .iter()
+        .flat_map(HistoryEntry::manifest)
+        .chain(&manifest.external_files);
+    Ok(Carried::new(ids.cloned(), files.filter_map(carried_file)))
+}
+
 /// What putting the owner's instance back to `version` applies.
 pub(crate) async fn restore_data(
     state: &Engine,
@@ -167,10 +193,7 @@ pub(crate) async fn restore_data(
             .await
             .map_err(history_error)?;
     let restored = entry_version(&plan.entry);
-    let carried = Carried::of(&plan, |file| {
-        ProjectType::from_name(&file.file_type)
-            .map(|project_type| (project_type, file.file_name.clone()))
-    });
+    let carried = Carried::of(&plan, carried_file);
     let mut data = shared_instance_install_data(
         &attachment.id,
         attachment.manager_id.clone(),
@@ -185,7 +208,7 @@ pub(crate) async fn restore_data(
         state,
     )
     .await?;
-    data.restore = Some(carried);
+    data.replaces = Some(carried);
     Ok(data)
 }
 

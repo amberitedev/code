@@ -23,6 +23,11 @@ const messages = defineMessages({
 		id: 'sharing.update.description',
 		defaultMessage: 'The owner pushed version {version}. Updating makes these changes.',
 	},
+	ownerDescription: {
+		id: 'sharing.update.owner-description',
+		defaultMessage:
+			'Version {version} was pushed from another computer. Updating makes these changes. Mods and files you added here since your last push stay. Your other changes that you have not pushed are replaced.',
+	},
 	loading: { id: 'sharing.update.loading', defaultMessage: 'Checking for updates…' },
 	upToDate: { id: 'sharing.update.up-to-date', defaultMessage: 'This instance is up to date.' },
 	update: { id: 'sharing.update.update', defaultMessage: 'Update' },
@@ -69,12 +74,12 @@ const Message = UiSchema.TaggedEnum({
 const UpdateModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 /**
- * What updating a member's instance to the share's latest version changes, and the update. The
- * parent draws it while it is wanted and drops it on `Closed`.
+ * What updating an instance to its share's latest version changes, and the update. `owner` is
+ * whether the share is theirs. The parent draws it while it is wanted and drops it on `Closed`.
  */
 const UpdateModalNoDeps = Html.component({
 	name: 'UpdateModal',
-	props: Schema.Struct({ instanceId: Schema.String }),
+	props: Schema.Struct({ instanceId: Schema.String, owner: Schema.Boolean }),
 	model: Schema.Struct({ closing: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
 	message: Message,
 	events: UpdateModalEvents,
@@ -107,9 +112,11 @@ const UpdateModalNoDeps = Html.component({
 					value === null || !value.updateAvailable
 						? h.p.class('m-0 text-secondary').children(t(messages.upToDate))
 						: [
-								h.p
-									.class('m-0 text-secondary')
-									.children(t(messages.description, { version: value.latestVersion })),
+								h.p.class('m-0 text-secondary').children(
+									t(h.props.owner ? messages.ownerDescription : messages.description, {
+										version: value.latestVersion,
+									}),
+								),
 								DiffList(h, { diffs: value.diffs, intl: h.reads.intl }),
 							],
 					model.error !== null &&

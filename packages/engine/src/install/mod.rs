@@ -29,4 +29,7 @@ pub use model::{
     SharedInstanceInstallData, SharedInstanceInstallModpack,
     SharedInstanceRemovedConfig,
 };
-pub(crate) use shared_instance::instance_has_shared_file;
+pub(crate) use shared_instance::{
+    OwnerSharedContent, instance_has_shared_file, replaced_by_shared_update,
+    with_projects,
+};

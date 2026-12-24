@@ -298,10 +298,11 @@ pub(super) fn shared_instance_loader_version(
 }
 
 /// The shared content installed now: Modrinth version ids, and the external files with the
-/// SHA-1 of each.
+/// SHA-1 of each. `owner` is what an owner's update may replace, so what they added and have not
+/// pushed is left out.
 pub(super) async fn current_shared_content(
     metadata: &crate::state::InstanceMetadata,
-    include_local_content: bool,
+    owner: Option<&crate::install::OwnerSharedContent>,
     state: &Engine,
 ) -> crate::Result<(Vec<String>, BTreeMap<ExternalFileKey, Option<String>>)> {
     let entries = crate::state::instances::adapters::sqlite::content_rows::get_content_entries(
@@ -334,11 +335,7 @@ pub(super) async fn current_shared_content(
     let mut version_ids = Vec::new();
     let mut external_files = BTreeMap::new();
     for entry in entries {
-        let include_entry = entry.source_kind.is_shared_instance_managed()
-            || (include_local_content
-                && entry.source_kind == ContentSourceKind::Local);
-        if !include_entry
-            || !entry.enabled
+        if !entry.enabled
             || !crate::sharing::rules::shares_content(entry.project_type.into())
             || (state.side == shared::Side::Server
                 && entry.client_requirement
@@ -350,7 +347,13 @@ pub(super) async fn current_shared_content(
         else {
             continue;
         };
-        if !file.enabled || file.missing {
+        let shared = entry.source_kind.is_shared_instance_managed()
+            || crate::install::replaced_by_shared_update(
+                &entry,
+                &file.file_name,
+                owner,
+            );
+        if !shared || !file.enabled || file.missing {
             continue;
         }
         let version_id = entry.version_id.or_else(|| {
@@ -1348,8 +1351,25 @@ pub(super) async fn attach_new_shared_instance(
     Ok(())
 }
 
-/// Fails when the instance is behind `latest`. A version this computer made counts as applied, even
-/// when its push stopped waiting before the Core confirmed it.
+/// Whether this computer made `version`, even when its push stopped waiting before the Core
+/// confirmed it.
+pub(super) async fn pushed_here(
+    instance_id: &str,
+    version: &InstanceVersion,
+    state: &Engine,
+) -> crate::Result<bool> {
+    let pushed =
+        crate::state::shared_instance_pushed_version(instance_id, &state.pool)
+            .await?;
+    Ok(pushed
+        == Some(pushed_version(
+            version.version,
+            &version.manifest.content,
+            &version.manifest.external_files,
+        )))
+}
+
+/// Fails when the instance is behind `latest`. A version this computer made counts as applied.
 async fn ensure_owner_up_to_date(
     instance_id: &str,
     attachment: &mut SharedInstanceAttachment,
@@ -1363,14 +1383,7 @@ async fn ensure_owner_up_to_date(
     {
         return Ok(());
     }
-    if crate::state::shared_instance_pushed_version(instance_id, &state.pool)
-        .await?
-        == Some(pushed_version(
-            latest_version,
-            &latest.manifest.content,
-            &latest.manifest.external_files,
-        ))
-    {
+    if pushed_here(instance_id, latest, state).await? {
         attachment.applied_version = Some(latest_version);
         attachment.latest_version = Some(latest_version);
         crate::state::set_shared_instance_sync_status(
