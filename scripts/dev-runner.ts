@@ -619,7 +619,7 @@ function launcherLayer(setup: {
 						if (input.hideWindows) return
 						runnerLog('info', `Type here: ${COCKPIT_COMMANDS}. help for more.`)
 						// The Core's CLI, in a terminal of its own: a key like Ctrl+C there must not reach this one.
-						// Without a terminal here an agent started the stack, and no window is wanted.
+						// A stack started without a terminal, as an agent does, opens none.
 						if (process.stdin.isTTY && input.mode !== 'app' && status.cores.length > 0) {
 							await openShell(paths).catch((error: unknown) =>
 								runnerLog('warning', error instanceof Error ? error.message : String(error)),
