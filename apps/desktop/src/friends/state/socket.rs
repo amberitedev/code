@@ -10,11 +10,12 @@ use bytes::Bytes;
 use chrono::Utc;
 use engine::changes::ShareChange;
 use futures::{SinkExt, StreamExt};
+use rand::RngExt;
 use reqwest::StatusCode;
-use reqwest::header::HeaderValue;
-use std::sync::Arc;
+use reqwest::header::{AUTHORIZATION, HeaderValue, USER_AGENT};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex as SyncMutex};
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 
 rsfx::import!({
@@ -29,6 +30,8 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The socket is pinged every 10 seconds and the backend answers each, so one this quiet is lost.
 /// A network that just went away closes nothing.
 const SILENCE: Duration = Duration::from_secs(35);
+/// How old what the backend sent may be when the person comes back to the App.
+const STALE: Duration = Duration::from_secs(15 * 60);
 
 async fn open(
     request: impl IntoClientRequest + Unpin,
@@ -57,6 +60,8 @@ pub struct MainSocket {
     write: WriteSocket,
     connection_lock: Mutex<()>,
     connection_generation: Arc<AtomicU64>,
+    /// When the backend last sent the whole account, or was asked to.
+    read: SyncMutex<Option<Instant>>,
     social: Social,
 }
 
@@ -72,6 +77,7 @@ impl MainSocket {
             write: Arc::new(RwLock::new(None)),
             connection_lock: Mutex::new(()),
             connection_generation: Arc::new(AtomicU64::new(0)),
+            read: SyncMutex::new(None),
             social: Social::default(),
         }
     }
@@ -97,16 +103,28 @@ impl MainSocket {
             && let Some(account) = super::account(sessions).ok().flatten()
         {
             self.social.connecting(&account.user_id);
+            let playing = playing(state);
+            // Sent as it opens, so friends hear once of an App that comes back to a running game.
+            let query = playing.as_ref().map_or_else(String::new, |name| {
+                format!("?playing={}", urlencoding::encode(name))
+            });
             let mut request = format!(
-                "{}{}?code={}",
+                "{}{}{query}",
                 socket_base.trim_end_matches('/'),
                 Paths.main_socket,
-                credentials.session
             )
             .into_client_request()?;
 
-            request.headers_mut().insert(
-                "User-Agent",
+            let headers = request.headers_mut();
+            headers.insert(
+                AUTHORIZATION,
+                HeaderValue::from_str(&format!(
+                    "Bearer {}",
+                    credentials.session
+                ))?,
+            );
+            headers.insert(
+                USER_AGENT,
                 HeaderValue::from_str(&crate::user_agent()).unwrap(),
             );
 
@@ -124,15 +142,15 @@ impl MainSocket {
                         *write_lock = Some(write);
                     }
 
+                    let opened = Instant::now();
+                    *self.read.lock().expect("not poisoned") = Some(opened);
                     self.social.connected(true);
                     // Changes to shares made while the socket was closed were never told.
                     engine::changes::shares(state.engine());
-                    if let Some(process) =
-                        state.process_manager.get_all().first()
-                    {
-                        let _ = self
-                            .update_status(Some(process.instance_name.clone()))
-                            .await;
+                    // A game that started or ended while it opened.
+                    let now_playing = self::playing(state);
+                    if now_playing != playing {
+                        let _ = self.update_status(now_playing).await;
                     }
 
                     let write_handle = self.write.clone();
@@ -201,7 +219,9 @@ impl MainSocket {
                                             social.set_online(statuses);
                                         }
                                         MainServerMessage::AccountChanged { account } => {
-                                            social.changed(account);
+                                            for (share, change) in social.changed(account) {
+                                                tell(&engine, &share, change).await;
+                                            }
                                         }
                                         // The changed friends come beside these.
                                         MainServerMessage::FriendRequest { .. }
@@ -215,9 +235,7 @@ impl MainSocket {
                                                 social.share_changed(&shared_instance_id, summary.clone());
                                             }
                                             let change = ShareChange::of(&list, summary.flatten());
-                                            if let Err(error) = engine::changes::shared(&engine, &shared_instance_id, change).await {
-                                                tracing::warn!("Could not tell the share's pages it changed: {error:#}");
-                                            }
+                                            tell(&engine, &shared_instance_id, change).await;
                                         }
                                     }
                                 }
@@ -239,7 +257,11 @@ impl MainSocket {
                                 == connection_generation
                             {
                                 *write = None;
-                                social.connected(false);
+                                if opened.elapsed() > HELD {
+                                    social.lost();
+                                } else {
+                                    social.connected(false);
+                                }
                                 engine::changes::shares_untold(&engine);
                             }
                         }
@@ -281,34 +303,45 @@ impl MainSocket {
         presence: Arc<Presence>,
     ) -> engine::Result<()> {
         tokio::task::spawn(async move {
-            let mut last_connection = Utc::now();
+            let mut last_try = Utc::now();
             let mut last_ping = Utc::now();
-            let mut failures = 0;
+            let mut tries = 0;
+            let mut next_try = None;
 
             loop {
                 let connected = presence.main_socket.is_connected().await;
 
-                if !connected
-                    && Utc::now().signed_duration_since(last_connection)
-                        > retry_delay(failures)
-                {
-                    last_connection = Utc::now();
-                    last_ping = Utc::now();
-                    let _ = presence.main_socket.connect(&state).await;
-                    let open = presence.main_socket.is_connected().await;
-                    failures = if open { 0 } else { failures + 1 };
-                } else if connected
-                    && Utc::now().signed_duration_since(last_ping)
+                if !connected {
+                    let at = *next_try
+                        .get_or_insert_with(|| Utc::now() + retry_delay(tries));
+                    if Utc::now() >= at {
+                        let _ = presence.main_socket.connect(&state).await;
+                        next_try = None;
+                        tries += 1;
+                        last_try = Utc::now();
+                        last_ping = Utc::now();
+                    }
+                } else {
+                    next_try = None;
+                    // One that drops at once counts as a failure, or it would open forever.
+                    let held = Utc::now().signed_duration_since(last_try);
+                    if held.num_seconds() > HELD.as_secs() as i64 {
+                        tries = 0;
+                    }
+                    if Utc::now().signed_duration_since(last_ping)
                         > chrono::Duration::seconds(10)
-                {
-                    last_ping = Utc::now();
-                    let mut write = presence.main_socket.write.write().await;
-                    if let Some(write) = write.as_mut() {
-                        let _ = write.send(Message::Ping(Bytes::new())).await;
+                    {
+                        last_ping = Utc::now();
+                        let mut write =
+                            presence.main_socket.write.write().await;
+                        if let Some(write) = write.as_mut() {
+                            let _ =
+                                write.send(Message::Ping(Bytes::new())).await;
+                        }
                     }
                 }
 
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
 
@@ -361,6 +394,20 @@ impl MainSocket {
         .await
     }
 
+    /// The person came back to the App: asks for the whole account again if it is old, in case a
+    /// message was lost.
+    pub async fn refresh(&self) {
+        {
+            let mut read = self.read.lock().expect("not poisoned");
+            if !read.is_some_and(|at| at.elapsed() > STALE) {
+                return;
+            }
+            *read = Some(Instant::now());
+        }
+        let _ = Self::send_message(&self.write, MainClientMessage::Refresh {})
+            .await;
+    }
+
     /// The friends list and unread notifications, live.
     pub fn social(&self) -> &Social {
         &self.social
@@ -386,10 +433,36 @@ impl MainSocket {
     }
 }
 
-/// The wait before opening the socket again after `failures` tries in a row: 30 seconds, doubling,
-/// at most 5 minutes, so a backend that is down hears little from each App.
-fn retry_delay(failures: u32) -> chrono::Duration {
-    chrono::Duration::seconds((30 << failures.min(4)).min(300))
+/// The game friends see this App play: the first of those running.
+fn playing(state: &Desktop) -> Option<String> {
+    let games = state.process_manager.get_all();
+    games.first().map(|game| game.instance_name.clone())
+}
+
+/// Tells the pages of `share` what the backend said changed of it.
+async fn tell(engine: &engine::Engine, share: &str, change: ShareChange) {
+    if let Err(error) = engine::changes::shared(engine, share, change).await {
+        tracing::warn!(
+            "Could not tell the share's pages it changed: {error:#}"
+        );
+    }
+}
+
+/// A socket open for this long is a good one.
+const HELD: Duration = Duration::from_secs(30);
+
+/// The wait before opening a lost socket again: up to 5 seconds at first, then up to 30 after a try
+/// that did not hold, doubling, at most 5 minutes, so a backend that is down hears little from each
+/// App. Partly random, so Apps that all lost the backend at once do not all come back at once.
+fn retry_delay(tries: u32) -> chrono::Duration {
+    let millis = match tries {
+        0 => rand::rng().random_range(0..=5_000),
+        tries => {
+            let most = (30_000 << (tries - 1).min(4)).min(300_000);
+            rand::rng().random_range(most / 2..=most)
+        }
+    };
+    chrono::Duration::milliseconds(millis)
 }
 
 #[cfg(test)]

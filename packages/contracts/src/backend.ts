@@ -1550,6 +1550,8 @@ export type MainServerMessage = typeof MainServerMessage.Type
 export const MainClientMessage = Schema.Union([
 	/** What the account plays now, or null. */
 	Schema.TaggedStruct('StatusUpdate', { profileName: Schema.NullOr(Schema.String) }),
+	/** Asks for the whole account again, in case a message was lost. At most once a minute. */
+	Schema.TaggedStruct('Refresh', {}),
 ])
 export type MainClientMessage = typeof MainClientMessage.Type
 
@@ -1563,6 +1565,9 @@ export const Paths = {
 	waitForSignIn: '/core/auth/wait',
 	/** A paired Core keeps this socket open: `CoreMessage`s in, `Introduced`s out. */
 	linkCore: '/core/link',
-	/** The App's one socket to the backend, `?code=<session>`: `MainServerMessage`s in, `MainClientMessage`s out. */
+	/**
+	 * The App's one socket to the backend, opened with its session as a bearer token and
+	 * `?playing=<instance>` in a game: `MainServerMessage`s in, `MainClientMessage`s out.
+	 */
 	mainSocket: '/_internal/launcher_socket',
 } as const

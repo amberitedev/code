@@ -152,10 +152,9 @@ export async function startSharing(name, bindings = {}) {
 		)
 	/** `user`'s main socket, and a wait for a message that `match` accepts. */
 	const listen = async (user) => {
-		const { webSocket: live } = await backend.fetch(
-			`http://local.test/_internal/launcher_socket?code=mra_${user}`,
-			{ headers: { upgrade: 'websocket' } },
-		)
+		const { webSocket: live } = await backend.fetch('http://local.test/_internal/launcher_socket', {
+			headers: { upgrade: 'websocket', authorization: `Bearer mra_${user}` },
+		})
 		const { close, next } = inbox(live)
 		// Connecting sends the whole account and who is online.
 		await next((event) => event._tag === 'AccountChanged')

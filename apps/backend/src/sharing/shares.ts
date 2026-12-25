@@ -1,11 +1,5 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
-import {
-	CurrentAccount,
-	InvalidInput,
-	NotFound,
-	type ShareIcon,
-	type ShareList,
-} from '@amberite/contracts/backend'
+import { CurrentAccount, InvalidInput, NotFound, type ShareIcon } from '@amberite/contracts/backend'
 import { ALLOWANCE_BYTES } from '@amberite/contracts/limits'
 import * as Arr from 'effect/Array'
 import { SecureRandom } from 'effect/crypto'
@@ -14,14 +8,14 @@ import type { Statement } from 'effect/sql'
 
 import { IMAGE_HEADERS, imageType } from '../common/images'
 import { iconConfigJson } from '../common/json'
-import { onlineReaders, type OnlineRow, onlineMembers, tellMembers } from '../common/notifications'
+import { onlineMembers, onlineReaders, tellListed } from '../common/notifications'
 import { writeR2 } from '../common/r2'
 import { Bindings, Origin, run } from '../common/services'
 import { holdingsOf, orderDrops } from '../cores/orders'
 import type { Handlers } from '../served'
 import { type InstanceRow, owned, sharer } from './access'
 import { shareReads, sharesFrom, versionKey } from './pool'
-import { readShare, type SummaryRow, summary, summaryRow } from './read'
+import { readShare } from './read'
 
 // A share itself: naming and deleting it, its icon, and what it stores. Its first push makes it.
 
@@ -82,27 +76,8 @@ export const deleteShare = Effect.fn('sharing.shares.deleteShare')(function* (id
 		sql`i.id = ${id}`,
 		sql`DELETE FROM shared_instances WHERE id = ${id}`,
 	)
-	yield* tellMembers(leaving.readers, { id, list: 'users', summary: null })
+	yield* tellListed(leaving.readers, { id, list: 'users' })
 	yield* dropStored(leaving)
-})
-
-/**
- * Tells `people` how their list shows the share `id` now, `row` of `summaryRow`: not at all while
- * there is nothing to install. A Core's own share is never in its owner's list, so they are told
- * without.
- */
-export const tellListed = Effect.fn('sharing.shares.tellListed')(function* (
-	id: string,
-	list: ShareList,
-	people: readonly OnlineRow[],
-	row: SummaryRow | undefined,
-) {
-	const listed = (person: OnlineRow) => !row?.core_id || person.user_id !== row.owner_id
-	yield* tellMembers(people.filter(listed), { id, list, summary: row ? summary(row) : null })
-	yield* tellMembers(
-		people.filter((person) => !listed(person)),
-		{ id, list },
-	)
 })
 
 /** Where an uploaded icon is kept in R2. */
@@ -176,10 +151,8 @@ export const shareHandlers = {
 		const user = yield* sharer
 		yield* updateShare(yield* owned(id, user.id), update)
 		const sql = yield* D1Client
-		const [people, [row]] = yield* Effect.orDie(
-			sql.batch([onlineMembers(sql, id, null), summaryRow(sql, id)]),
-		)
-		yield* tellListed(id, 'users', people, row)
+		const people = yield* Effect.orDie(onlineMembers(sql, id, null))
+		yield* tellListed(people, { id, list: 'users' })
 	}),
 	DeleteSharedInstance: Effect.fn('sharing.shares.DeleteSharedInstance')(function* ({ id }) {
 		// An owner may always delete their share, barred from sharing or not.

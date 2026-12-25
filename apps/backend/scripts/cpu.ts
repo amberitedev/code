@@ -379,7 +379,9 @@ const send =
 const connect = async (token: string) => {
 	requests++
 	const socket = new WebSocket(
-		`${url.replace(/^http/, 'ws').replace(/\/rpc$/, client.Paths.mainSocket)}?code=${token}`,
+		url.replace(/^http/, 'ws').replace(/\/rpc$/, client.Paths.mainSocket),
+		// Node's WebSocket takes headers, which the DOM's type does not know.
+		{ headers: { authorization: `Bearer ${token}` } } as unknown as string[],
 	)
 	const outcome = await new Promise<string>((resolve) => {
 		socket.addEventListener('message', () => resolve('ok'), { once: true })

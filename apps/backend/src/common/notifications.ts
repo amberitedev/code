@@ -1,5 +1,5 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
-import type { MainServerMessage, Notification } from '@amberite/contracts/backend'
+import type { Notification } from '@amberite/contracts/backend'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import type { Statement } from 'effect/sql'
@@ -75,17 +75,14 @@ export const onlineReaders = (sql: D1Client, which: Statement.Fragment) => {
 		UNION ${onlinePlayers(sql, sql`s.instance_id IN (${shares})`)}`
 }
 
-type SharedInstanceChanged = Extract<MainServerMessage, { _tag: 'SharedInstanceChanged' }>
-type Change = { id: string } & Pick<SharedInstanceChanged, 'list' | 'summary'>
+type Change = NonNullable<Letter['listed']>
 
 /**
- * Tells the Apps of `users` that a shared instance changed, so an open page reads it again instead
- * of polling. Everyone in a deleted share is told too, with a null `summary`.
+ * Tells `people` that a share changed in a way their list of shares may show: its name, icon or
+ * version, or that it is gone.
  */
-const notifyUsers = (users: readonly string[], { id, ...change }: Change) => {
-	const messages = [{ _tag: 'SharedInstanceChanged' as const, sharedInstanceId: id, ...change }]
-	return send(users.map((to) => ({ to, messages })))
-}
+export const tellListed = (people: readonly OnlineRow[], listed: Change) =>
+	send(people.map((row) => ({ to: row.user_id, listed })))
 
 /**
  * Tells accounts that each lost a way into a share. Each gets its whole list of shares, as it may
@@ -105,14 +102,16 @@ export const removedLetters = (readers: readonly OnlineReader[]): Letter[] =>
 /** Sends {@link removedLetters} to `readers`. */
 export const tellRemoved = (readers: readonly OnlineReader[]) => send(removedLetters(readers))
 
-/** {@link notifyUsers} for what `onlineMembers` read. */
-export const tellMembers = (members: readonly OnlineRow[], change: Change) =>
-	notifyUsers(
-		members.map((row) => row.user_id),
-		change,
-	)
+/**
+ * Tells `members` that who is in a share changed, which their list of shares does not show, so an
+ * open page reads it again instead of polling.
+ */
+export const tellMembers = (members: readonly OnlineRow[], { id, list }: Change) => {
+	const messages = [{ _tag: 'SharedInstanceChanged' as const, sharedInstanceId: id, list }]
+	return send(members.map((row) => ({ to: row.user_id, messages })))
+}
 
-/** {@link notifyUsers} for the share's members. `except` already knows: it was their action. */
+/** {@link tellMembers} for all of the share's members. `except` already knows: it was their action. */
 export const notifyMembers = Effect.fn('common.notifications.notifyMembers')(function* (
 	change: Change,
 	except: string | null = null,

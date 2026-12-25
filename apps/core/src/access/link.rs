@@ -44,10 +44,13 @@ pub enum Link {
     Down(String),
 }
 
-/// Wait before opening the link again after `failures` failures in a row: 5 seconds, doubling, at
-/// most 5 minutes. A Core without a link cannot be reached from outside its own network.
+/// Wait before opening the link again after `failures` failures in a row: up to 5 seconds,
+/// doubling, at most 5 minutes. Partly random, so Cores that all lost the backend at once do not
+/// all come back at once. A Core without a link cannot be reached from outside its own network.
 fn backoff(failures: u32) -> Duration {
-    Duration::from_secs((5u64 << failures.saturating_sub(1).min(6)).min(300))
+    let most = (5u64 << failures.saturating_sub(1).min(6)).min(300);
+    let least = if failures == 0 { 0.0 } else { 0.5 };
+    Duration::from_secs(most).mul_f64(rand::random_range(least..=1.0))
 }
 
 /// Hold the link, opening it again whenever it drops. Returns once the backend says this Core

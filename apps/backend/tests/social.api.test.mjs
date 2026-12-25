@@ -78,7 +78,7 @@ NodeTest.test(
 			NodeAssert.deepEqual(await stored(), [])
 
 			// The App reaches the main socket under labrinth's internal prefix.
-			const plain = await backend.fetch('http://localhost/_internal/launcher_socket?code=mra_alice')
+			const plain = await backend.fetch('http://localhost/_internal/launcher_socket')
 			NodeAssert.equal(plain.status, 426)
 		} finally {
 			await backend.dispose()
@@ -87,13 +87,10 @@ NodeTest.test(
 )
 
 /** Opens `user`'s main socket; `next` waits for the next message that `match` accepts. */
-async function connect(backend, user) {
-	const response = await backend.fetch(
-		`http://localhost/_internal/launcher_socket?code=mra_${user}`,
-		{
-			headers: { upgrade: 'websocket' },
-		},
-	)
+async function connect(backend, user, query = '') {
+	const response = await backend.fetch(`http://localhost/_internal/launcher_socket${query}`, {
+		headers: { upgrade: 'websocket', authorization: `Bearer mra_${user}` },
+	})
 	const socket = response.webSocket
 	NodeAssert.ok(socket, `${user}'s socket did not open`)
 	const queue = []
@@ -105,6 +102,8 @@ async function connect(backend, user) {
 	socket.accept()
 	return {
 		socket,
+		/** Whether a message that `match` accepts came and was not taken. */
+		heard: (match) => queue.some(match),
 		async next(match) {
 			for (;;) {
 				const index = queue.findIndex(match)
@@ -155,8 +154,16 @@ NodeTest.test(
 			await bob.next(playing('alice'))
 			bob.socket.send(JSON.stringify({ _tag: 'StatusUpdate', profileName: 'Survival' }))
 			await alice.next(playing('bob'))
+			// Back within seconds, Bob never left: Alice only hears what he plays now.
+			const offline = (message) => message._tag === 'UserOffline' && message.id === 'bob'
 			bob.socket.close()
-			await alice.next((message) => message._tag === 'UserOffline' && message.id === 'bob')
+			const back = await connect(backend, 'bob', '?playing=Sky%20Block')
+			await alice.next(
+				({ status }) => status?.userId === 'bob' && status.profileName === 'Sky Block',
+			)
+			NodeAssert.equal(alice.heard(offline), false)
+			back.socket.close()
+			await alice.next(offline)
 			NodeAssert.deepEqual(await online(), ['alice'])
 			alice.socket.close()
 		} finally {
@@ -263,6 +270,23 @@ NodeTest.test(
 		}
 	},
 )
+
+NodeTest.test('an App that missed a message gets the whole account when it asks', async () => {
+	const backend = await startBackend('refresh')
+	try {
+		await backend.account('alice')
+		const alice = await connect(backend, 'alice')
+		const named = (name) => (message) => message.account?.user?.displayName === name
+		await alice.next(named(null))
+		// Nobody is told of this change.
+		await backend.db.prepare("UPDATE users SET display_name = 'Missed' WHERE id = 'alice'").run()
+		alice.socket.send(JSON.stringify({ _tag: 'Refresh' }))
+		await alice.next(named('Missed'))
+		alice.socket.close()
+	} finally {
+		await backend.dispose()
+	}
+})
 
 NodeTest.test('preferences keep only what the account chose', async () => {
 	const backend = await startBackend('social-preferences')
