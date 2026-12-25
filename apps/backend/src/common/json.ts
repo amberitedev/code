@@ -1,5 +1,4 @@
 import { PreferencesUpdate, Share } from '@amberite/contracts/backend'
-import type { HeldVersion } from '@amberite/contracts/store'
 import * as Schema from 'effect/Schema'
 
 /** A JSON array of ids, the form SQL's `json_each` reads. */
@@ -9,8 +8,8 @@ export const iconConfigJson = Schema.encodeSync(Schema.fromJsonString(Share.fiel
 
 export const preferencesJson = Schema.encodeSync(Schema.fromJsonString(PreferencesUpdate))
 
-/** What a Core holds, for SQL's `json_each`: each a `root` and its `bytes`. */
-export const heldJson = (versions: readonly HeldVersion[]) => JSON.stringify(versions)
+/** Flat rows, for SQL's `json_each`. */
+export const rowsJson = (rows: readonly object[]) => JSON.stringify(rows)
 
 /** Where shares go, for SQL's `json_each`. */
 export const movesJson = Schema.encodeSync(

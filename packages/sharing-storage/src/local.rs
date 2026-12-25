@@ -5,8 +5,8 @@
 //! - The store's first line says where its HTTP listener is: `{"listening": <port>}`.
 //! - Copal calls with `{"id": n, "call": "status"}`, `{"id": n, "call": "drop", "roots": [version hash…]}`,
 //!   or `{"id": n, "call": "config", "cap": bytes, "egress_cap": bytes}`.
-//! - The store answers each with `{"id": n, "ok": …}` ([`Status`] for `status`, `null` for the
-//!   others) or `{"id": n, "error": "…"}`.
+//! - The store answers each with `{"id": n, "ok": …}` ([`Status`] for `status`, [`Dropped`] for
+//!   `drop`, `null` for `config`) or `{"id": n, "error": "…"}`.
 //!
 //! Copal's side is [`Client`]; the store's is [`serve`].
 
@@ -58,6 +58,13 @@ struct Request {
     id: u64,
     #[serde(flatten)]
     call: Call,
+}
+
+/// The answer to a drop.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Dropped {
+    /// Some just came, so they are still held.
+    pub spared: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -140,11 +147,12 @@ where
         self.call(Call::Status).await
     }
 
-    /// Stop holding `roots`. Fetch tickets already out keep working through the grace period.
+    /// Stop holding `roots`, except those that just came. Fetch tickets already out keep working
+    /// through the grace period.
     pub async fn drop_versions(
         &self,
         roots: Vec<String>,
-    ) -> Result<(), String> {
+    ) -> Result<Dropped, String> {
         self.call(Call::Drop { roots }).await
     }
 
@@ -243,10 +251,9 @@ async fn answer(store: &Store, call: Call) -> Outcome {
         Call::Drop { roots } => {
             let roots: Vec<_> =
                 roots.iter().filter_map(|root| Hash::parse(root)).collect();
-            store
-                .drop_versions(&roots)
-                .await
-                .map(|()| serde_json::Value::Null)
+            store.drop_versions(&roots).map(|dropped| {
+                serde_json::to_value(dropped).expect("an answer serializes")
+            })
         }
         Call::Config(caps) => {
             store.set_caps(caps);
@@ -324,6 +331,7 @@ mod tests {
             })
             .await
             .unwrap();
+        f.store.index().came.clear();
         client
             .drop_versions(vec![list.root().to_string(), "nonsense".into()])
             .await

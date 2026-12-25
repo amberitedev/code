@@ -188,7 +188,7 @@ fn changed(db: &SqliteClient) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::friends::state::FriendsSocket;
+    use crate::friends::state::MainSocket;
     use backend_rpcs::RefreshSession;
     use engine::sharing::backend::fake::FakeBackend;
 
@@ -235,7 +235,7 @@ mod tests {
             set_sessions(&desktop.sessions, Some(&account));
 
             // The backend that is off fails this.
-            let _ = FriendsSocket::new().connect(&desktop).await;
+            let _ = MainSocket::new().connect(&desktop).await;
 
             assert_eq!(desktop.sessions.backend().is_some(), stays);
             let saved = ModrinthCredentials::get_active(desktop.db()).await;

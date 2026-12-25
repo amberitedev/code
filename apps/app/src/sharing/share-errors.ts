@@ -75,6 +75,15 @@ const messages = defineMessages({
 		id: 'instance.shared-instance.too-large.title',
 		defaultMessage: 'Over the sharing limit',
 	},
+	unknownFilesTitle: {
+		id: 'instance.shared-instance.unknown-files.title',
+		defaultMessage: 'Not installed: it has unknown files',
+	},
+	unknownFilesText: {
+		id: 'instance.shared-instance.unknown-files.text',
+		defaultMessage:
+			"This instance has unknown files that weren't shown to you: {files}. Install it from your library to review them first.",
+	},
 	limitReachedTitle: {
 		id: 'instance.shared-instance.limit-reached.title',
 		defaultMessage: 'Shared instance limit reached',
@@ -96,11 +105,14 @@ export class ShareFailed extends Schema.TaggedError<ShareFailed>()('ShareFailed'
 		'fileNotAllowed',
 		'tooLarge',
 		'limitReached',
+		/** It has unknown files its preview did not show, which `reason` names. */
+		'unknownFiles',
 		'other',
 	]),
 	reason: Schema.String,
 }) {}
 
+const isShareFailed = Schema.is(ShareFailed)
 const isUnavailable = Schema.is(SharedInstanceUnavailable)
 const isUnreachable = Schema.is(SharingUnavailable)
 const isPublishFailed = Schema.is(PublishFailed)
@@ -142,7 +154,7 @@ const kindOf = (error: Error): ShareFailed['kind'] => {
 
 /** A failed call on a share, for a command to fail with. */
 export const shareFailed = (error: Error) =>
-	new ShareFailed({ kind: kindOf(error), reason: error.message })
+	isShareFailed(error) ? error : new ShareFailed({ kind: kindOf(error), reason: error.message })
 
 /** Why a share stopped working for its instance, as a heading and a sentence. */
 export const shareUnavailable = (
@@ -182,6 +194,11 @@ export const shareFailedText = (
 			return { title: t(messages.ownerBehindTitle), text: t(messages.ownerBehindText) }
 		case 'limitReached':
 			return { title: t(messages.limitReachedTitle), text: t(messages.limitReachedText) }
+		case 'unknownFiles':
+			return {
+				title: t(messages.unknownFilesTitle),
+				text: t(messages.unknownFilesText, { files: reason }),
+			}
 		case 'fileNotAllowed':
 			return { title: t(messages.fileNotAllowedTitle), text: reason }
 		case 'tooLarge':

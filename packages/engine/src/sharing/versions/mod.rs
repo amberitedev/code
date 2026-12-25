@@ -77,7 +77,9 @@ pub fn check(manifest: &VersionManifest) -> Result<(), InvalidManifest> {
         {
             return Err(invalid("is not a path in an instance"));
         }
-        if file.object_size != crypto::object_size(file.file_size) {
+        if file.object_size != crypto::object_size(file.file_size)
+            || u32::try_from(file.object_size).is_err()
+        {
             return Err(invalid("has the wrong size"));
         }
         if file.key.is_some() == crypto::is_content_type(&file.file_type) {
@@ -87,14 +89,25 @@ pub fn check(manifest: &VersionManifest) -> Result<(), InvalidManifest> {
             return Err(invalid("is listed twice"));
         }
     }
-    let objects = manifest
-        .external_files
-        .iter()
-        .filter_map(|file| Hash::try_from(&file.object).ok());
-    if Hash::version_root(objects).to_string() != manifest.version_hash.0 {
+    let root = Hash::version_root(objects_of(&manifest.external_files));
+    if root.to_string() != manifest.version_hash.0 {
         return Err(InvalidManifest("its files are not the ones named".into()));
     }
     Ok(())
+}
+
+/// The distinct objects of `files`, sorted by hash, each with its size.
+pub fn objects_of(files: &[ExternalFile]) -> Vec<(Hash, u32)> {
+    let mut objects = files
+        .iter()
+        .filter_map(|file| {
+            let object = Hash::try_from(&file.object).ok()?;
+            Some((object, u32::try_from(file.object_size).ok()?))
+        })
+        .collect::<Vec<_>>();
+    objects.sort_unstable();
+    objects.dedup();
+    objects
 }
 
 /// The manifest's config files: single files the owner picked, by their path.
@@ -172,7 +185,7 @@ mod tests {
                 "loader": "fabric",
                 "loaderVersion": "",
             },
-            "versionHash": Hash::version_root([Hash([0xcc; 32])]).to_string(),
+            "versionHash": Hash::version_root([(Hash([0xcc; 32]), 21)]).to_string(),
             "externalFiles": [whole],
         })
     }

@@ -122,8 +122,11 @@ NodeTest.test("a server's players read the share it follows", async () => {
 		await refused(share(id, 'mra_friend'), 'NotMember')
 		await setJoined(JOINED_AT)
 		await share(id, 'mra_friend')
-		// Kicking the member drops their server, its players, and its links.
+		// Kicking the member drops their server, its players, and its links, and the players are told.
+		const player = await listen('friend')
 		await call('RemoveInstanceUsers', { id, userIds: ['other'] })
+		await player.next((event) => event.account?.shares?.length === 0)
+		player.close()
 		await refused(share(id, 'mra_friend'), 'NotMember')
 		await refused(backend.call('GetInvite', { id: memberLink.id }), 'NotFound')
 
@@ -242,8 +245,12 @@ NodeTest.test('a Core shares its own server, and follows what its owner may read
 		NodeAssert.equal((await read(followed.id)).version.version, 1)
 		await refused(read(followed.id, 'core2'), 'NotMember')
 
-		// Removing the Core from the account deletes its server-first shares.
+		// Removing the Core from the account deletes its server-first shares, and tells who read them.
+		await join('friend')
+		const reader = await listen('friend')
 		await call('RemoveCore', { id: 'core' })
+		await reader.told(id)
+		reader.close()
 		await refused(share(id), 'NotFound')
 	} finally {
 		await sharing.dispose()
@@ -308,6 +315,22 @@ NodeTest.test('who may be invited, and who may share', async () => {
 		await call('UnblacklistUsers', barred, 'mra_stranger')
 		await call('AcceptPendingInvite', { id }, 'mra_open')
 		NodeAssert.equal((await share(id, 'mra_open')).joined, true)
+
+		// Whoever is in a share hears of what a moderator does to it, and of its owner leaving.
+		const open = await sharing.listen('open')
+		const shares = async () =>
+			(await open.next((event) => event.account?.shares)).account.shares.map((entry) => entry.id)
+		await call('BlacklistUsers', barred, 'mra_stranger')
+		NodeAssert.deepEqual(await shares(), [])
+		await call('UnblacklistUsers', barred, 'mra_stranger')
+		NodeAssert.deepEqual(await shares(), [id])
+		await call('DeleteModeratedFile', { id, version: 1, file: 'mod.jar' }, 'mra_stranger')
+		NodeAssert.equal((await open.told(id)).summary, null)
+		const friend = await sharing.listen('friend')
+		await call('DeleteUser', { id: 'owner' })
+		await open.told(id)
+		await friend.next((event) => event.account?.friends?.length === 0)
+		for (const live of [open, friend]) live.close()
 	} finally {
 		await sharing.dispose()
 	}

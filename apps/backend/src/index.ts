@@ -1,22 +1,23 @@
 import { Paths } from '@amberite/contracts/backend'
-import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { Headers, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 
 import { tokenOf } from './common/auth'
-import { CallerIp, Origin, WaitUntil } from './common/services'
+import { requestContext } from './common/services'
 import type { Env } from './common/types'
 import { linkCore } from './cores/link'
 import { waitForSignIn } from './cores/sign-in'
-import { answerRpc, services } from './rpc'
+import { callPushDesk } from './push-desk'
+import { answerRpc, isPush, services } from './rpc'
 import { getIcon } from './sharing/shares'
 import { getAvatar } from './social'
-import { friendsSocket } from './social/socket'
+import { mainSocket } from './social/socket'
 import { warmUp } from './warm'
 export { CoreLink } from './cores/link'
 export { CoreSignIn } from './cores/sign-in'
-export { FriendsHub } from './social/socket'
+export { PushDesk } from './push-desk'
+export { AccountHub } from './social/socket'
 
 // Only slower without it. A start that throws takes every call down, and one bad secret is enough.
 await warmUp().catch((error: unknown) => Effect.runSync(Effect.logError('Warm-up failed', error)))
@@ -63,7 +64,7 @@ const routes = Layer.mergeAll(
 		),
 	),
 	HttpRouter.add('GET', Paths.linkCore, plain(Effect.flatMap(webRequest, linkCore))),
-	HttpRouter.add('GET', Paths.friends, plain(Effect.flatMap(webRequest, friendsSocket))),
+	HttpRouter.add('GET', Paths.mainSocket, plain(Effect.flatMap(webRequest, mainSocket))),
 	HttpRouter.add(
 		'GET',
 		'/v1/icons/:id/:upload',
@@ -128,26 +129,12 @@ export default {
 		if (request.method === 'OPTIONS')
 			return new Response(null, { status: 204, headers: { ...cors, ...PREFLIGHT } })
 		const waitUntil = (promise: Promise<unknown>) => ctx.waitUntil(promise)
-		const own = Context.make(Origin, url.origin).pipe(
-			Context.add(CallerIp, request.headers.get('cf-connecting-ip')),
-			Context.add(WaitUntil, waitUntil),
-		)
-		const response =
-			request.method === 'POST' && isRpc(url.pathname)
-				? await answerRpc(
-						request,
-						Context.merge(
-							services,
-							// What an error report reads the method of.
-							Context.add(
-								own,
-								HttpServerRequest.HttpServerRequest,
-								HttpServerRequest.fromWeb(request),
-							),
-						),
-						waitUntil,
-					)
-				: await handler(request, own)
+		const respond = async () => {
+			if (request.method !== 'POST' || !isRpc(url.pathname))
+				return handler(request, requestContext(request, waitUntil))
+			return isPush(request) ? callPushDesk(request, env) : answerRpc(request, waitUntil)
+		}
+		const response = await respond()
 		// A copy of an upgrade answer has no socket.
 		if (response.webSocket) return response
 		const answered = new Response(response.body, response)

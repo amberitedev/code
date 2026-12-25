@@ -95,9 +95,10 @@ export const meter = (env: Env): Env => ({
 	...env,
 	DB: database(env.DB),
 	FILES: counted(env.FILES, 'r2'),
-	FRIENDS: namespace(env.FRIENDS),
+	ACCOUNT_HUB: namespace(env.ACCOUNT_HUB),
 	CORE_LINK: namespace(env.CORE_LINK),
 	CORE_SIGN_IN: namespace(env.CORE_SIGN_IN),
+	PUSH_DESK: namespace(env.PUSH_DESK),
 })
 
 Object.assign(env, meter(env as Env))

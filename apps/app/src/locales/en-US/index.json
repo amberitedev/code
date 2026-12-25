@@ -4559,6 +4559,12 @@
   "instance.shared-instance.unavailable.title": {
     "message": "Shared instance no longer available"
   },
+  "instance.shared-instance.unknown-files.text": {
+    "message": "This instance has unknown files that weren't shown to you: {files}. Install it from your library to review them first."
+  },
+  "instance.shared-instance.unknown-files.title": {
+    "message": "Not installed: it has unknown files"
+  },
   "instance.shared-instance.wrong-account.text": {
     "message": "Sign in as the account that shared this instance to manage sharing."
   },

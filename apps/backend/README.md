@@ -22,7 +22,7 @@ D1 goes through `@effect/sql-d1`. There is no Effect tracer: `@effect/platform-c
 `CloudflareTracer` costs CPU on every Effect step whether traces are on or not, about 30 ms of a
 4,096-file push against the Free plan's 10 ms.
 
-A request should stay under the Free plan's 10 ms of CPU, which shapes the code in four ways:
+A request should stay under the Free plan's 10 ms of CPU, which shapes the code in five ways:
 
 - `src/rpc.ts` runs calls itself instead of through Effect's `RpcServer`, whose queues and fibers
   cost more than most calls do. It speaks the same protocol.
@@ -34,17 +34,22 @@ A request should stay under the Free plan's 10 ms of CPU, which shapes the code 
 - No request goes through a version's files one by one. A push is one call whatever its size: the
   lists come beside it as bytes the backend stores without parsing, and it only hashes the object
   hashes and adds up their sizes. A read streams the stored manifest beside its answer the same way.
+- A push still costs the most, so the Worker passes it on unread to a `PushDesk` object
+  (`src/push-desk.ts`), whose CPU counts apart from the Worker's. Cloudflare's docs do not say
+  whether the 10 ms holds in an object, so it was tried on our Free account: an object that spent
+  over a second on each request was never stopped, and a Worker doing the same nearly always was.
 
 One thing a person does is one request, whatever it needs from the backend: a call answers with
-everything the App or Core asks next, and the friends socket sends the whole account on connecting
+everything the App or Core asks next, and the main socket sends the whole account on connecting
 and then each part that changes. Requests are what the Free plan runs out of first. The rows a call
 reads must not grow with the number of accounts, which `tests/scale.test.mjs` checks.
 
 `vp run backend:cpu` checks the budget before a deploy: it deploys `dev`, calls each RPC alone in a
 few seconds of its own, the largest pushes included, and reads each window's CPU p50, p90 and max
 from the Workers analytics, the numbers Cloudflare bills by. It fails if any p50 is over 8 ms or p90
-over 10 ms, and removes its test data afterwards. Cloudflare tolerates a request that is over now
-and then, so the first calls after the deploy are reported on their own and never fail it. It takes
+over 10 ms, and removes its test data afterwards. For a push that is the Worker's share alone: what
+`PushDesk` spends is on the dashboard, under Durable Objects. Cloudflare tolerates a request that is
+over now and then, so the first calls after the deploy are reported on their own and never fail it. It takes
 about 35 minutes and spends about 2,000 of the account's daily requests, so it is not in CI.
 Production's numbers are on the dashboard, under Workers & Pages, `amberite-backend`, Metrics, CPU
 time.
@@ -72,7 +77,7 @@ could read one could also read the session it answers with, which lasts longer.
 
 The admin calls support locks and session revocation. Only admins may call them, and moderators and
 admins cannot be locked. Lock details are only exposed to staff. Locked accounts cannot sign in.
-Revocation closes native friends sockets as well as HTTP sessions. `RevokeUserSessions` revokes all
+Revocation closes the App's main sockets as well as HTTP sessions. `RevokeUserSessions` revokes all
 supported sessions; this backend does not issue PATs.
 Preferences include the upstream launcher behavior settings, and avatars accept up to 512 KiB.
 Account features the backend does not serve, such as PATs, OAuth apps and payouts, go to Modrinth

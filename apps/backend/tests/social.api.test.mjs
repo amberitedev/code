@@ -77,7 +77,7 @@ NodeTest.test(
 			await call('DeleteUser', { id: 'bob' }, as('bob'))
 			NodeAssert.deepEqual(await stored(), [])
 
-			// The App reaches the friends socket under labrinth's internal prefix.
+			// The App reaches the main socket under labrinth's internal prefix.
 			const plain = await backend.fetch('http://localhost/_internal/launcher_socket?code=mra_alice')
 			NodeAssert.equal(plain.status, 426)
 		} finally {
@@ -86,7 +86,7 @@ NodeTest.test(
 	},
 )
 
-/** Opens `user`'s friends socket; `next` waits for the next message that `match` accepts. */
+/** Opens `user`'s main socket; `next` waits for the next message that `match` accepts. */
 async function connect(backend, user) {
 	const response = await backend.fetch(
 		`http://localhost/_internal/launcher_socket?code=mra_${user}`,
@@ -221,9 +221,7 @@ NodeTest.test(
 			const bob = await connect(backend, 'bob')
 			const from = (tag, user) => (message) => message._tag === tag && message.from === user
 			const listed = (match) => (message) =>
-				message._tag === 'AccountChanged' &&
-				!message.account.user &&
-				match(message.account)
+				message._tag === 'AccountChanged' && !message.account.user && match(message.account)
 			const friends = (expected) =>
 				listed((account) =>
 					NodeUtil.isDeepStrictEqual(

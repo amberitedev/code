@@ -273,8 +273,10 @@ export const memberHandlers = {
 		if (ids.includes(item.owner_id)) return yield* Forbidden.of('ownerCannotLeave')
 		const answer = () => (item.owner_id === user.id ? shareUsers(item.id) : Effect.succeed(null))
 		if (!ids.length) return yield* answer()
-		yield* Effect.orDie(
+		const [players] = yield* Effect.orDie(
 			sql.batch([
+				// A member who leaves or is kicked can no longer pass the share on through their servers.
+				...(yield* dropServers(item.id, ids)),
 				sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`,
 				// Leaving a share a player reads also leaves the servers it came through.
 				...(ids.includes(user.id)
@@ -282,15 +284,14 @@ export const memberHandlers = {
 							sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id})`,
 						]
 					: []),
-				// A member who leaves or is kicked can no longer pass the share on through their servers.
-				...(yield* dropServers(item.id, ids)),
 			]),
 		)
 		yield* notifyMembers({ id: item.id, list: 'users' }, user.id)
-		yield* tellRemoved(
-			ids.filter((other) => other !== user.id),
-			item.id,
-		)
+		const removed = ids.filter((other) => other !== user.id)
+		yield* tellRemoved([
+			...players,
+			...removed.map((user_id) => ({ user_id, instance_id: item.id })),
+		])
 		if (ids.includes(user.id)) yield* accountChanged(user.id, ['shares'])
 		return yield* answer()
 	}),

@@ -437,7 +437,7 @@ pub mod fake {
             }
         }
 
-        /// Serves `server` on a free local port, and answers the backend's URL. Its friends socket
+        /// Serves `server` on a free local port, and answers the backend's URL. Its main socket
         /// refuses every session.
         pub async fn serve(&self, server: RpcServer) -> String {
             let router = HttpRouter::new()
@@ -445,7 +445,7 @@ pub mod fake {
                 .and_then(|router| {
                     router.add(
                         Method::GET,
-                        Paths.friends,
+                        Paths.main_socket,
                         |_: Request<Body>| async {
                             Response::builder()
                                 .status(StatusCode::UNAUTHORIZED)

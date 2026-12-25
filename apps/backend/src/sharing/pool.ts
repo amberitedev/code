@@ -95,10 +95,12 @@ export const objectsOf = Effect.fn('sharing.pool.objectsOf')(
 	Effect.catchTags({ NotFound: () => Effect.succeed(null) }),
 )
 
-/** Orders the hash at `a` in `left` and the one at `b` in `right`. */
-const compareHashes = (left: Uint8Array, a: number, right: Uint8Array, b: number) => {
-	for (let index = 0; index < HASH_BYTES; index++) {
-		const difference = left[a + index]! - right[b + index]!
+const viewOf = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
+/** Orders the hash at `a` in `left` and the one at `b` in `right`, four bytes at a time. */
+const compareHashes = (left: DataView, a: number, right: DataView, b: number) => {
+	for (let index = 0; index < HASH_BYTES; index += 4) {
+		const difference = left.getUint32(a + index) - right.getUint32(b + index)
 		if (difference) return difference
 	}
 	return 0
@@ -109,12 +111,18 @@ export function addedBytes(
 	{ hashes, sizes }: Objects,
 	before: Uint8Array = new Uint8Array(),
 ): number {
+	const next = viewOf(hashes)
+	const last = viewOf(before)
 	let added = 0
 	let old = 0
 	for (let index = 0; index < sizes.length; index++) {
-		const at = index * HASH_BYTES
-		while (old < before.length && compareHashes(before, old, hashes, at) < 0) old += HASH_BYTES
-		if (old >= before.length || compareHashes(before, old, hashes, at)) added += sizes[index]!
+		let order = 1
+		while (old < before.length) {
+			order = compareHashes(last, old, next, index * HASH_BYTES)
+			if (order >= 0) break
+			old += HASH_BYTES
+		}
+		if (order) added += sizes[index]!
 	}
 	return added
 }
@@ -170,7 +178,7 @@ function draw(cores: Candidate[], exclude: string[], roll: number): string | nul
 }
 
 /** What `placeFrom` decides from, for a caller to read with whatever else it needs. */
-export const placementReads = (sql: D1Client, ownerId: string, { home, replica }: Placement) =>
+export const placementReads = (sql: D1Client, ownerId: string, shareId: string) =>
 	[
 		sql<{
 			id: string
@@ -178,7 +186,7 @@ export const placementReads = (sql: D1Client, ownerId: string, { home, replica }
 		}>`SELECT c.id, s.enabled FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE c.owner_id = ${ownerId} AND s.reported > ${iso(nowMillis() - REPORT_FRESH_MS)} AND c.cert_fingerprint IS NOT NULL`,
 		sql<{
 			id: string
-		}>`SELECT c.id FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND c.owner_id != ${ownerId} AND c.id IN (${home}, ${replica})`,
+		}>`SELECT c.id FROM cores c JOIN core_storage s ON s.core_id = c.id WHERE s.enabled = 1 AND c.owner_id != ${ownerId} AND c.id IN (SELECT home FROM shared_instances WHERE id = ${shareId} UNION ALL SELECT replica FROM shared_instances WHERE id = ${shareId})`,
 	] as const
 
 /**

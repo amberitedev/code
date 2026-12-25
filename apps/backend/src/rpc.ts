@@ -5,7 +5,7 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as ErrorReporter from 'effect/ErrorReporter'
 import * as Exit from 'effect/Exit'
-import { Headers } from 'effect/http'
+import { Headers, HttpServerRequest } from 'effect/http'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as References from 'effect/References'
@@ -19,7 +19,7 @@ import { authLayer } from './common/auth'
 import { type Attachment, Attachments, type CallAttachments } from './common/attachments'
 import { followedBy } from './common/r2'
 import { ReportedPath, sentryReporter } from './common/sentry'
-import { first, isolateServices } from './common/services'
+import { first, isolateServices, requestContext } from './common/services'
 import type { Env } from './common/types'
 import { coreHandlers } from './cores'
 import { TicketKey } from './cores/tickets'
@@ -207,18 +207,30 @@ async function readBody(request: Request) {
 
 const NEWLINE = 10
 const ATTACHED = 'application/octet-stream'
+
+/** Whether a call came with bytes beside it, which only a push does. */
+export const isPush = (request: Request) => request.headers.get('content-type') === ATTACHED
+
 const decoder = new TextDecoder()
 
-/** `POST` to `Paths.rpc`. `context` holds what this request set (`Origin`, `CallerIp`, `WaitUntil`). */
+/** `POST` to `Paths.rpc`. */
 export async function answerRpc(
 	request: Request,
-	context: Isolate,
 	waitUntil: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
+	const context = Context.merge(
+		services,
+		// What an error report reads the method of.
+		Context.add(
+			requestContext(request, waitUntil),
+			HttpServerRequest.HttpServerRequest,
+			HttpServerRequest.fromWeb(request),
+		),
+	)
 	const body = await readBody(request)
 	if (body === undefined) return new Response(null, { status: 413 })
 	// JSON has no raw newline inside it, so the first one ends it.
-	const end = request.headers.get('content-type') === ATTACHED ? body.indexOf(NEWLINE) : -1
+	const end = isPush(request) ? body.indexOf(NEWLINE) : -1
 	const { text, attachment } =
 		end === -1
 			? await answer(context, decoder.decode(body), request.headers)
