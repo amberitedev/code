@@ -30,17 +30,17 @@ const lists: PlayerLists = {
 	banned: [{ id: 's', name: 'Steve', reason: 'griefing' }],
 }
 
-it('lists everyone once: the owner by any of their accounts, then the operators', () => {
+it('lists everyone once: the owner first, by any of their accounts', () => {
 	assert.deepStrictEqual(
 		playersOf(lists, [{ id: 'AA11', name: 'old name', main: true }], ['maya']).map(
 			({ name, section, owner }) => [name, section, owner],
 		),
 		[
 			['Sam', 'offline', true],
-			['Zuri', 'offline', false],
 			['Kai', 'offline', false],
 			['Maya', 'online', false],
 			['Steve', 'banned', false],
+			['Zuri', 'offline', false],
 		],
 	)
 })

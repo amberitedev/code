@@ -173,23 +173,26 @@ type Player = Named & {
 	readonly reason: string | null
 }
 
+const plainId = (id: string) => id.replaceAll('-', '').toLowerCase()
+
+/** A server that does not check accounts makes ids of version 3 from the names. */
+const isFromName = (id: string) => plainId(id)[12] === '3'
+
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-const rank = ({ owner, operator }: Player) => (owner ? 0 : operator ? 1 : 2)
-
-/** Everyone a server's lists name, once: the owner first, then the operators. */
+/**
+ * Everyone a server's lists name, once, with the owner first. Operators have no place of their own:
+ * the row would go from under the pointer that made them one.
+ */
 export const playersOf = (
 	{ allowed, banned }: PlayerLists,
 	owner: ReadonlyArray<LinkedMinecraftAccount>,
 	online: ReadonlyArray<string>,
 ): ReadonlyArray<Player> => {
-	const plain = (id: string) => id.replaceAll('-', '').toLowerCase()
 	const isOwner = (player: Named) =>
 		owner.some(
 			({ id, name }) =>
-				plain(id) === plain(player.id) ||
-				// A server that does not check accounts makes ids of version 3 from the names.
-				(name === player.name && plain(player.id)[12] === '3'),
+				plainId(id) === plainId(player.id) || (name === player.name && isFromName(player.id)),
 		)
 	const isBanned = new Set(banned.map(({ id }) => id))
 	return [
@@ -210,7 +213,7 @@ export const playersOf = (
 			operator: false,
 			shared: false,
 		})),
-	].toSorted((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
+	].toSorted((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name))
 }
 
 /** The filters under the search, by the key they share when either will do. */
@@ -466,7 +469,8 @@ export const PlayerAccess = Html.component({
 								Avatar(h, {
 									key: `head-${player.id}`,
 									props: {
-										src: minecraftHead(player.id),
+										// Nobody has a skin under an id made from a name.
+										src: minecraftHead(isFromName(player.id) ? player.name : player.id),
 										size: '32px',
 										class: isBanned ? 'player-head grayscale opacity-60' : 'player-head',
 									},
@@ -607,22 +611,23 @@ export const PlayerAccess = Html.component({
 								.attr('role', 'status')
 								.class('m-0 text-secondary')
 								.children(t(messages.loadFailed))
-					: h.div
-							.attrs({ role: 'table', 'aria-label': t(messages.heading) })
-							.class(
-								'overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm [&>:first-child>:first-child]:border-t-0',
-							)
-							.children(
-								shown.length === 0
-									? h.div
-											.class(
-												'flex h-24 items-center justify-center bg-surface-2 px-4 text-center text-secondary',
-											)
-											.children(
-												query === '' ? t(messages.noneLeft) : t(messages.noMatch, { query }),
-											)
-									: Section.literals.map(section),
-							),
+					: (players.length > 0 || query !== '') &&
+							h.div
+								.attrs({ role: 'table', 'aria-label': t(messages.heading) })
+								.class(
+									'overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm [&>:first-child>:first-child]:border-t-0',
+								)
+								.children(
+									shown.length === 0
+										? h.div
+												.class(
+													'flex h-24 items-center justify-center bg-surface-2 px-4 text-center text-secondary',
+												)
+												.children(
+													query === '' ? t(messages.noneLeft) : t(messages.noMatch, { query }),
+												)
+										: Section.literals.map(section),
+								),
 				ConfirmModal(h, {
 					key: 'confirm',
 					props: {

@@ -674,17 +674,13 @@ impl Servers {
             )
             .await?;
         } else {
+            self.take_rights(id, &files, &account).await?;
             // Being an operator may be all that let them in.
             if !is_in(&whitelist) {
-                self.change_whitelist(
-                    id,
-                    &files,
-                    std::slice::from_ref(&account),
-                    &[],
-                )
-                .await?;
+                let account = std::slice::from_ref(&account);
+                self.write_whitelist(id, &files, account, &[])?;
+                self.whitelist_changed(id, &files, &[]).await;
             }
-            self.take_rights(id, &files, &account).await?;
         }
         Ok(Some(account.name))
     }
