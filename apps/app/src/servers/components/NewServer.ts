@@ -6,9 +6,11 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { FollowProblem, followProblemText } from '../../sharing/follow-servers.ts'
 import { CreateServer, Creation, SetupPlan } from '../setUpServer.ts'
 import { WorldChanges } from '../world.ts'
 import { ChooseCore } from './setup/ChooseCore.ts'
+import { browseForServer } from './ServerSetupModal.ts'
 import { EulaModal } from './setup/EulaModal.ts'
 import { ServerSetup } from './setup/ServerSetup.ts'
 
@@ -23,7 +25,8 @@ const messages = defineMessages({
 	},
 	instanceNotSentText: {
 		id: 'instance.linked-servers.create.upload-failed-text',
-		defaultMessage: 'The instance could not be sent to it. Push an update to try again.',
+		defaultMessage:
+			'The instance could not be sent to it. Push an update from the instance to try again.',
 	},
 	notSetUpText: {
 		id: 'servers.new-server.content-failed',
@@ -32,7 +35,8 @@ const messages = defineMessages({
 	name: { id: 'servers.new-server.default-name', defaultMessage: 'New server' },
 })
 
-const Setup = Schema.Struct({ plan: SetupPlan, world: WorldChanges })
+/** Without a plan the server is made empty, for Browse to pick what goes on it. */
+const Setup = Schema.Struct({ plan: Schema.NullOr(SetupPlan), world: WorldChanges })
 
 const Message = UiSchema.TaggedEnum({
 	Opened: {},
@@ -41,7 +45,7 @@ const Message = UiSchema.TaggedEnum({
 	AcceptedEula: {},
 	ClosedEula: {},
 	Answered: { creation: Creation },
-	Failed: { reason: Schema.String },
+	Failed: { problem: FollowProblem },
 	RequestedClose: {},
 })
 
@@ -68,7 +72,8 @@ const serverName = (plan: SetupPlan, fallback: string) =>
 /**
  * Makes a server on one of the account's Cores: which Core when there are several, the server's
  * setup, then Minecraft's EULA when the Core asks for it. The server is only made once the setup is
- * confirmed. With `instance`, it is made from that one, which leaves only its world to set.
+ * confirmed, or empty when the user goes to Browse, which installs onto a server. With `instance`,
+ * it is made from that one, which leaves only its world to set.
  */
 export const NewServer = Html.component({
 	name: 'NewServer',
@@ -109,14 +114,14 @@ export const NewServer = Html.component({
 							CreateServer.make({
 								coreId: core.id,
 								coreName: core.name,
-								name: serverName(plan, t(messages.name)),
+								name: plan === null ? t(messages.name) : serverName(plan, t(messages.name)),
 								acceptEula,
 								plan,
 								world,
 							}).pipe(
 								Command.match({
 									onSuccess: (creation) => Message.Answered({ creation }),
-									onFailure: ({ reason }) => Message.Failed({ reason }),
+									onFailure: ({ problem }) => Message.Failed({ problem }),
 								}),
 							),
 						)
@@ -130,21 +135,29 @@ export const NewServer = Html.component({
 					Creation.match(creation, {
 						NeedsEula: ({ url }) => $.evolve({ eula: url }),
 						Created: ({ serverId }) =>
-							$.emit(NewServerEvents.Created({ coreId: core?.id ?? '', serverId })),
-						NotSetUp: ({ serverId, reason }) =>
+							$.model.setup?.plan === null
+								? $.emit(NewServerEvents.Hide()).run(
+										browseForServer(core?.id ?? '', serverId, 'onboarding'),
+									)
+								: $.emit(NewServerEvents.Created({ coreId: core?.id ?? '', serverId })),
+						NotSetUp: ({ serverId }) =>
 							$.send(
 								Notifications,
 								toast(
 									t(messages.notSetUpTitle),
-									`${reason} ${t(
-										$.model.setup?.plan._tag === 'Instance'
+									t(
+										$.model.setup?.plan?._tag === 'Instance'
 											? messages.instanceNotSentText
 											: messages.notSetUpText,
-									)}`,
+									),
 								),
 							).emit(NewServerEvents.Created({ coreId: core?.id ?? '', serverId })),
 					}),
-				Failed: ({ reason }) => $.send(Notifications, toast(t(messages.failedTitle), reason)),
+				Failed: ({ problem }) =>
+					$.send(
+						Notifications,
+						toast(t(messages.failedTitle), followProblemText($.reads.intl, problem)),
+					),
 				RequestedClose: () => $.emit(NewServerEvents.Hide()),
 			})
 		},
@@ -171,6 +184,7 @@ export const NewServer = Html.component({
 					},
 					onEmit: {
 						Finished: ({ plan, world }) => Message.Finished({ setup: { plan, world } }),
+						Browse: () => Message.Finished({ setup: { plan: null, world: {} } }),
 						Closed: () => Message.RequestedClose(),
 					},
 				}),

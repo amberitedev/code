@@ -1,6 +1,7 @@
 import type { Where } from '@amberite/client-runtime/instances'
-import type { ContentRow } from '@amberite/contracts/engine'
-import type { Project, TeamMember, Version } from '@amberite/contracts/modrinth'
+import type { ManagedContentItem } from '@amberite/client-runtime/queries/content/InstanceContent'
+import type { ContentItem, ContentRow } from '@amberite/contracts/engine'
+import type { Organization, Project, TeamMember, Version } from '@amberite/contracts/modrinth'
 import { loaderMessages } from '@amberite/ui/utils/tag-messages'
 import * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
@@ -9,16 +10,37 @@ import * as Schema from 'effect/Schema'
 export const ContentType = Schema.Literals(['mod', 'plugin', 'resourcepack', 'datapack', 'shader'])
 export type ContentType = typeof ContentType.Type
 
+/** Who a project belongs to: its organization, else the person who owns its team. */
+interface ContentOwner {
+	readonly name: string
+	readonly avatarUrl: string | null
+	readonly isUser: boolean
+	readonly href: string
+}
+
+type ListedProject = Pick<
+	Project,
+	| 'id'
+	| 'slug'
+	| 'projectType'
+	| 'title'
+	| 'iconUrl'
+	| 'categories'
+	| 'additionalCategories'
+	| 'license'
+	| 'clientSide'
+	| 'serverSide'
+>
+
 /** A row of the content list, named from Modrinth when Modrinth knows its file. */
 export interface ContentEntry {
 	readonly row: ContentRow
 	readonly title: string
-	readonly project: Project | undefined
-	readonly version: Version | undefined
-	/** The project's owner: its organization's name is not fetched, so a team's owner stands in. */
-	readonly owner: TeamMember | undefined
+	readonly project: ListedProject | undefined
+	readonly version: Pick<Version, 'id' | 'versionNumber' | 'datePublished'> | undefined
+	readonly owner: ContentOwner | undefined
 	readonly type: ContentType
-	/** Set by the shared instance this one follows, so only its owner can change it. */
+	/** Not the user's to change: the shared instance it came from is, or the instance is locked. */
 	readonly managed: boolean
 	/** The version it can update to. A frozen or managed file is not offered one. */
 	readonly update: string | null
@@ -29,11 +51,29 @@ export interface Names {
 	readonly projects: ReadonlyMap<string, Project>
 	readonly versions: ReadonlyMap<string, Version>
 	readonly teams: ReadonlyMap<string, ReadonlyArray<TeamMember>>
+	readonly organizations: ReadonlyMap<string, Organization | null>
 }
 
-/** The member who owns a team, else its first member. */
-const ownerOf = (members: ReadonlyArray<TeamMember> | undefined) =>
-	members?.find((member) => member.isOwner === true) ?? members?.[0]
+const ownerOf = (project: Project, names: Names): ContentOwner | undefined => {
+	const organization = project.organization && names.organizations.get(project.organization)
+	if (organization)
+		return {
+			name: organization.name,
+			avatarUrl: organization.iconUrl ?? null,
+			isUser: false,
+			href: `https://modrinth.com/organization/${organization.id}`,
+		}
+	const members = names.teams.get(project.team)
+	const owner = members?.find((member) => member.isOwner === true) ?? members?.[0]
+	return (
+		owner && {
+			name: owner.user.username,
+			avatarUrl: owner.user.avatarUrl ?? null,
+			isUser: true,
+			href: `/user/${encodeURIComponent(owner.user.username)}`,
+		}
+	)
+}
 
 /** Content a shared instance's member cannot change, as the engine refuses it. */
 const MANAGED_SOURCES: ReadonlyArray<string> = [
@@ -42,19 +82,103 @@ const MANAGED_SOURCES: ReadonlyArray<string> = [
 	'imported_modpack',
 ]
 
-/** `member` is whether the instance follows someone else's shared instance. */
-export const toEntry = (row: ContentRow, names: Names, member: boolean): ContentEntry => {
-	const managed = member && row.source_kind !== null && MANAGED_SOURCES.includes(row.source_kind)
+/** `member` is whether the instance follows someone else's shared instance, `locked` whether none of its content can change. */
+export const toEntry = (
+	row: ContentRow,
+	names: Names,
+	{ member, locked }: { readonly member: boolean; readonly locked: boolean },
+): ContentEntry => {
+	const managed =
+		locked || (member && row.source_kind !== null && MANAGED_SOURCES.includes(row.source_kind))
 	const project = row.project_id === null ? undefined : names.projects.get(row.project_id)
 	return {
 		row,
-		title: project?.title ?? row.embedded_metadata?.name ?? row.file_name,
+		title: project?.title ?? row.embedded_metadata?.name ?? row.file_name.replace('.disabled', ''),
 		project,
 		version: row.version_id === null ? undefined : names.versions.get(row.version_id),
-		owner: project === undefined ? undefined : ownerOf(names.teams.get(project.team)),
+		owner: project === undefined ? undefined : ownerOf(project, names),
 		type: row.project_type === 'shaderpack' ? 'shader' : row.project_type,
 		managed,
 		update: row.locked || managed ? null : row.update_version_id,
+	}
+}
+
+type SideSupport = readonly [client: Project['clientSide'], server: Project['serverSide']]
+
+const sideSupport: Record<NonNullable<ContentItem['environment']>, SideSupport> = {
+	client_and_server: ['required', 'required'],
+	client_only: ['required', 'unsupported'],
+	client_only_server_optional: ['required', 'optional'],
+	singleplayer_only: ['required', 'unsupported'],
+	server_only: ['unsupported', 'required'],
+	server_only_client_optional: ['optional', 'required'],
+	dedicated_server_only: ['unsupported', 'required'],
+	client_or_server: ['optional', 'optional'],
+	client_or_server_prefers_both: ['optional', 'optional'],
+	unknown: ['unknown', 'unknown'],
+}
+
+/** A file a modpack or a share brings, which comes with its names. */
+export const toManagedEntry = (item: ManagedContentItem | ContentItem): ContentEntry => {
+	const { project, version, owner } = item
+	const full = 'file_path' in item ? item : undefined
+	const [clientSide, serverSide] = sideSupport[full?.environment ?? 'unknown']
+	return {
+		row: {
+			path: full?.file_path ?? item.id,
+			file_name: item.file_name,
+			hash: '',
+			size: full?.size ?? 0,
+			enabled: item.enabled,
+			locked: full?.locked ?? false,
+			project_type: item.project_type,
+			project_id: project?.id ?? null,
+			version_id: version?.id ?? null,
+			update_version_id: null,
+			modified: full?.date_added ?? null,
+			source_kind: full?.source_kind ?? null,
+			embedded_metadata: item.embedded_metadata,
+			...(full?.server === undefined ? {} : { server: full.server }),
+		},
+		title: project?.title ?? item.embedded_metadata?.name ?? item.file_name,
+		project:
+			project === null
+				? undefined
+				: {
+						id: project.id,
+						slug: full?.project?.slug ?? null,
+						projectType: 'mod',
+						title: project.title,
+						iconUrl: project.icon_url,
+						categories: full?.project?.categories ?? [],
+						additionalCategories: full?.project?.additional_categories ?? [],
+						license: full?.project?.license ?? { id: '', name: '' },
+						clientSide,
+						serverSide,
+					},
+		version:
+			version === null
+				? undefined
+				: {
+						id: version.id,
+						versionNumber: version.version_number,
+						datePublished: DateTime.makeUnsafe(full?.version?.date_published ?? 0),
+					},
+		owner:
+			owner === null
+				? undefined
+				: {
+						name: owner.name,
+						avatarUrl: owner.avatar_url,
+						isUser: owner.type === 'user',
+						href:
+							owner.type === 'user'
+								? `/user/${encodeURIComponent(owner.name)}`
+								: `https://modrinth.com/organization/${owner.id}`,
+					},
+		type: item.project_type === 'shaderpack' ? 'shader' : item.project_type,
+		managed: true,
+		update: null,
 	}
 }
 
@@ -75,7 +199,7 @@ export type ContentSort = typeof ContentSort.Type
 /** What each field sorts by. `added` is the file's last change on disk, the closest a row has. */
 const sortKeys: Record<ContentSortField, (entry: ContentEntry) => string | undefined> = {
 	name: nameOf,
-	author: ({ owner }) => owner?.user.username.toLowerCase(),
+	author: ({ owner }) => owner?.name.toLowerCase(),
 	updated: ({ version }) => version && DateTime.formatIso(version.datePublished),
 	added: ({ row }) => row.modified ?? undefined,
 }
@@ -108,7 +232,7 @@ export const searchEntries = (entries: ReadonlyArray<ContentEntry>, search: stri
 	return query === ''
 		? entries
 		: entries.filter((entry) =>
-				[entry.title, entry.owner?.user.username, entry.row.file_name].some((text) =>
+				[entry.title, entry.owner?.name, entry.row.file_name].some((text) =>
 					text?.toLowerCase().includes(query),
 				),
 			)
@@ -160,6 +284,12 @@ export const enabledSides = (entry: ContentEntry) =>
 		server: !isPlayerOnly(entry) && !entry.row.server.disabled_server,
 		player: !entry.row.server.disabled_player,
 	}
+
+/** Whether a file is on, which a server's file is only while some side has it. */
+export const isOn = (entry: ContentEntry) => {
+	const sides = enabledSides(entry)
+	return entry.row.enabled && (sides === undefined || sides.server || sides.player)
+}
 
 /** The sides a server's content can be filtered by, in the menu's order. */
 const ENABLED_FOR = ['server_only', 'player_only', 'server_and_player'] as const
@@ -231,7 +361,7 @@ const filterValues: Record<FilterKey, (entry: ContentEntry) => ReadonlyArray<str
 			: [...new Set([...project.categories, ...project.additionalCategories])].filter(
 					(category) => !Object.hasOwn(loaderMessages, category),
 				),
-	state: ({ row }) => [row.enabled ? 'enabled' : 'disabled'],
+	state: (entry) => [isOn(entry) ? 'enabled' : 'disabled'],
 	updates: ({ update }) => (update === null ? [] : ['available']),
 	open_source: ({ project }) =>
 		project !== undefined && OPEN_SOURCE.has(project.license.id.replace(/-(?:only|or-later)$/, ''))

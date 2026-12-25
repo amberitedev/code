@@ -292,6 +292,7 @@ export const ProjectVersions = <M>(
 		versionHref,
 		installed,
 		installedVersion,
+		pickedVersion,
 		installing,
 		on,
 	}: {
@@ -317,6 +318,8 @@ export const ProjectVersions = <M>(
 		readonly versionHref: (version: Version) => string
 		readonly installed: boolean
 		readonly installedVersion: string | null
+		/** The version picked for a server and not installed yet, which keeps the others from it. */
+		readonly pickedVersion: string | null
 		readonly installing: boolean
 		readonly on: VersionsEvents<M>
 	},
@@ -487,12 +490,16 @@ export const ProjectVersions = <M>(
 						? platformOptions.length
 						: environmentOptions.length) > 1 || filters[category.key].length > 0,
 	)
-	const installLabel = !installed
-		? intl.formatMessage(commonMessages.installButton)
-		: (version: Version) =>
-				version.id !== installedVersion
-					? intl.formatMessage(commonMessages.switchToVersionButton)
-					: intl.formatMessage(messages.alreadyInstalled)
+	const installLabel = (version: Version) =>
+		intl.formatMessage(
+			version.id === pickedVersion
+				? commonMessages.selectedLabel
+				: !installed
+					? commonMessages.installButton
+					: version.id !== installedVersion
+						? commonMessages.switchToVersionButton
+						: messages.alreadyInstalled,
+		)
 
 	const refreshLabel = intl.formatMessage(
 		refreshing ? messages.refreshing : commonMessages.refreshButton,
@@ -772,8 +779,8 @@ export const ProjectVersions = <M>(
 								.children(formatCompactNumber(row.version.downloads)),
 						],
 						actions: ({ row }) => {
-							const label =
-								typeof installLabel === 'string' ? installLabel : installLabel(row.version)
+							const label = installLabel(row.version)
+							const picked = row.version.id === pickedVersion
 							const current = installed && row.version.id === installedVersion
 							return [
 								h.div
@@ -789,15 +796,15 @@ export const ProjectVersions = <M>(
 												label,
 												type: 'quiet',
 												...(current ? {} : { color: 'brand' as const }),
-												disabled: installing || current,
+												disabled: installing || current || (pickedVersion !== null && !picked),
 											})
 												.on('click', on.install(row.version))
 												.children(
-													!installed
-														? DownloadIcon(h)
-														: current
-															? CheckIcon(h)
-															: ArrowLeftRightIcon(h),
+													current || picked
+														? CheckIcon(h)
+														: installed
+															? ArrowLeftRightIcon(h)
+															: DownloadIcon(h),
 												),
 										}),
 										Tooltip(h, {

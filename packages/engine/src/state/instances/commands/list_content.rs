@@ -1114,6 +1114,7 @@ async fn content_files_to_content_items(
     if let Some(sides) = server_sides(&instance.id, state).await? {
         for item in &mut items {
             item.server = Some(sides.of(&item.file_path, item.enabled));
+            item.enabled = sides.enabled(&item.file_path, item.enabled);
         }
     }
     sort_content_items(&mut items);
@@ -1176,20 +1177,27 @@ pub(super) async fn server_sides(
 }
 
 impl Sides {
+    /// Whether the addon is on for any side. One off for the server alone is `.disabled` on
+    /// disk, though it is on.
+    pub(super) fn enabled(&self, path: &str, on_disk: bool) -> bool {
+        on_disk
+            || self
+                .recorded
+                .get(path)
+                .is_some_and(|sides| sides.enabled && sides.off_for_server())
+    }
+
     pub(super) fn of(&self, path: &str, enabled: bool) -> ServerSides {
         let recorded = self.recorded.get(path);
-        let unsupported = |requirement| {
-            requirement == crate::state::ContentRequirement::Unsupported
-        };
         let installed = !self.skipped.contains(path);
         ServerSides {
             disabled_server: !installed
                 || (!enabled
-                    && recorded.is_some_and(|sides| {
-                        unsupported(sides.server_requirement)
-                    })),
-            disabled_player: recorded
-                .is_some_and(|sides| unsupported(sides.client_requirement)),
+                    && recorded.is_some_and(EntrySides::off_for_server)),
+            disabled_player: recorded.is_some_and(|sides| {
+                sides.client_requirement
+                    == crate::state::ContentRequirement::Unsupported
+            }),
             sides_unlocked: recorded.is_some_and(|sides| sides.unlocked),
             server_override: recorded
                 .is_some_and(|sides| sides.server_override),

@@ -1,22 +1,10 @@
-import { SearchUsers, WatchFriends } from '@amberite/client-runtime/queries/friends'
-import { ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
 import { InvitePlayersModal } from '@amberite/ui/components/sharing/invite-players-modal/InvitePlayersModal'
-import { I18n, ProvideI18n } from '@amberite/ui/providers/i18n'
-import {
-	NotificationChange,
-	Notifications,
-	ProvideNotifications,
-} from '@amberite/ui/providers/notifications'
+import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import * as Layer from 'effect/Layer'
-import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
-import { Component, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
-import { HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
-import { ToastProvider } from 'effect/ui/kit'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { Component } from 'effect/ui'
+import { HtmlScene } from 'effect/ui/html/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { ActionFailed } from '../../playing/commands.ts'
@@ -105,43 +93,3 @@ it('lists friends first, then the invited who are not friends', () => {
 		['dee', 'added'],
 	])
 })
-
-it.effect('says why instead of listing nobody when the invited players did not load', () =>
-	Effect.gen(function* () {
-		const Invite = InviteServerPlayersModalNoDeps.pipe(
-			Component.provide(
-				Layer.mergeAll(
-					WatchFriends.toLayer(() => Stream.never),
-					SearchUsers.toLayer(() => Effect.never),
-					ServerPlayers.toLayer(() => Effect.fail('No connection.')),
-					ChangePlayer.toLayer(() => Effect.never),
-					EditPlayerLink.toLayer(() => Effect.never),
-				),
-			),
-		)
-		const Host = Html.component({
-			name: 'Host',
-			model: Schema.Null,
-			message: UiSchema.TaggedEnum({}),
-		}).make({
-			init: () => null,
-			update: ($) => $.model,
-			view: (h) =>
-				ProvideI18n(h, {
-					props: { intl: englishIntl },
-					view: () =>
-						ToastProvider(h, {
-							view: () =>
-								ProvideNotifications(h, {
-									props: { open: [] },
-									view: () => Invite(h, { props: { coreId: 'core', server } }),
-								}),
-						}),
-				}),
-		})
-		const play = yield* HtmlPlay.make(Host, {})
-		yield* play.expect(Locator.text('Could not load invited players')).toExist()
-		yield* play.expect(Locator.text('No connection.')).toExist()
-		yield* play.expect(Locator.text('No friends found.')).toBeAbsent()
-	}).pipe(Effect.provide(TestHost.layer())),
-)

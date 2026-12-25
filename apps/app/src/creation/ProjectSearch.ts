@@ -3,7 +3,10 @@ import type { SearchHit } from '@amberite/contracts/modrinth'
 import { ProjectCombobox } from '@amberite/ui/components/project/ProjectCombobox'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
+import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -11,9 +14,10 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { anyOf } from '../browse/BrowseFilters.ts'
-import { newInstanceLoaders, serverLoaders } from '../playing/newInstance.ts'
+import { anyOf, ENVIRONMENTS } from '../browse/BrowseFilters.ts'
+import { newInstanceLoaders } from '../playing/newInstance.ts'
 import { PickedProject } from '../shell/new-instance.ts'
+import { couldNotSetUp, PrepareServerProject, serverLoadersFor } from './serverProject.ts'
 
 const messages = defineMessages({
 	knownProject: {
@@ -28,53 +32,64 @@ const messages = defineMessages({
 		id: 'creation-flow.modal.project.search.no-results',
 		defaultMessage: 'No results found',
 	},
+	installModpack: {
+		id: 'creation-flow.modal.project.search.install-modpack',
+		defaultMessage: 'Install modpack',
+	},
+	createInstance: {
+		id: 'creation-flow.modal.project.search.create-instance',
+		defaultMessage: 'Create instance',
+	},
 })
 
 const INSTANCE_FILTERS = [
 	anyOf('project_types', ['mod', 'modpack', 'resourcepack', 'shader', 'datapack']),
 ]
 
-const SERVER_FILTERS = [
-	anyOf('project_types', ['modpack', 'mod', 'plugin', 'datapack']),
-	anyOf('environment', [
-		'client_and_server',
-		'server_only',
-		'server_only_client_optional',
-		'dedicated_server_only',
-		'client_or_server',
-		'client_or_server_prefers_both',
-		'client_only_server_optional',
-	]),
-]
+/** The project types a server can be set up with. */
+export const SERVER_SETUP_TYPES = ['modpack', 'mod', 'plugin', 'datapack'] as const
 
-const PLUGIN_LOADERS = ['paper', 'purpur', 'spigot', 'bukkit']
+/** Finds only what runs on a server. */
+const RUNS_ON_SERVER = anyOf('environment', ENVIRONMENTS.anyServer)
 
-/** The loaders of a server that the project runs on. A data pack needs none. */
-export const serverLoadersFor = (projectType: string, loaders: ReadonlyArray<string>) =>
-	serverLoaders.filter((loader) =>
-		projectType === 'datapack'
-			? loader === 'vanilla'
-			: loaders.includes(loader) ||
-				(loader === 'paper' && PLUGIN_LOADERS.some((each) => loaders.includes(each))),
-	)
+const SERVER_FILTERS = [anyOf('project_types', SERVER_SETUP_TYPES), RUNS_ON_SERVER]
 
-const projectOf = (hit: SearchHit, server: boolean): PickedProject => {
-	const projectType = server
-		? (['modpack', 'plugin', 'datapack', 'mod'].find((type) => hit.projectTypes.includes(type)) ??
-			'mod')
-		: (hit.projectTypes[0] ?? 'mod')
-	return {
-		projectId: hit.projectId,
-		versionId: hit.versionId ?? null,
-		title: hit.title,
-		iconUrl: hit.iconUrl ?? null,
-		projectType,
-		loaders: server
-			? serverLoadersFor(projectType, hit.loaders)
-			: newInstanceLoaders.filter((loader) => loader !== 'vanilla' && hit.loaders.includes(loader)),
-		gameVersions: hit.projectLoaderFields?.gameVersions ?? [],
-	}
-}
+const pickedFrom = (
+	hit: SearchHit,
+	projectType: string,
+	loaders: PickedProject['loaders'],
+): PickedProject => ({
+	projectId: hit.projectId,
+	versionId: hit.versionId ?? null,
+	title: hit.title,
+	iconUrl: hit.iconUrl ?? null,
+	owner: hit.organization ?? hit.author,
+	projectType,
+	loaders,
+	gameVersions: hit.projectLoaderFields?.gameVersions ?? [],
+})
+
+/**
+ * A search result as what a server is set up with. Only a modpack names its version;
+ * `PrepareServerProject` settles it for the rest.
+ */
+export const serverProjectOf = (hit: SearchHit, projectType: string): PickedProject => ({
+	...pickedFrom(hit, projectType, serverLoadersFor(projectType, hit.loaders)),
+	versionId: projectType === 'modpack' ? (hit.versionId ?? null) : null,
+})
+
+const projectOf = (hit: SearchHit, server: boolean) =>
+	server
+		? serverProjectOf(
+				hit,
+				['modpack', 'plugin', 'datapack', 'mod'].find((type) => hit.projectTypes.includes(type)) ??
+					'mod',
+			)
+		: pickedFrom(
+				hit,
+				hit.projectTypes[0] ?? 'mod',
+				newInstanceLoaders.filter((loader) => loader !== 'vanilla' && hit.loaders.includes(loader)),
+			)
 
 /** Waits for typing to pause; a newer keystroke cancels the wait. */
 class ProjectSearchDebounce extends Command.Service<ProjectSearchDebounce>()(
@@ -89,6 +104,8 @@ const Message = UiSchema.TaggedEnum({
 	Typed: { text: Schema.String },
 	Settled: { text: Schema.String },
 	Picked: { id: Schema.String },
+	Prepared: { project: PickedProject },
+	NotPrepared: { projectId: Schema.String, title: Schema.String, reason: Schema.String },
 })
 
 const ProjectSearchEvents = UiSchema.TaggedEnum({
@@ -139,28 +156,33 @@ export const ProjectSearch = Html.component({
 				const hit = AsyncResult.isSuccess($.queries.matches)
 					? $.queries.matches.value.hits.find(({ projectId }) => projectId === id)
 					: undefined
-				return hit === undefined
-					? $.model
-					: $.set({ open: false, text: '', query: '' }).emit(
-							ProjectSearchEvents.Picked({ project: projectOf(hit, $.props.server) }),
-						)
+				if (hit === undefined) return $.model
+				const project = projectOf(hit, $.props.server)
+				const closed = $.set({ open: false, text: '', query: '' })
+				return $.props.server && project.projectType !== 'modpack'
+					? closed.run(PrepareServerProject.make({ project, channel: 'alpha' }))
+					: closed.emit(ProjectSearchEvents.Picked({ project }))
 			},
+			Prepared: ($, { project }) => $.emit(ProjectSearchEvents.Picked({ project })),
+			NotPrepared: ($, failure) => $.send(Notifications, couldNotSetUp($.reads.intl, failure)),
 		},
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
+			const { server } = h.props
+			const hits = AsyncResult.isSuccess(h.queries.matches)
+				? h.queries.matches.value.hits
+				: undefined
 			return h.div.class('flex flex-col gap-4').children(
 				h.span.class('font-semibold text-contrast').children(t(messages.knownProject)),
 				ProjectCombobox(h, {
 					key: 'project',
 					open: model.open,
 					value: model.text,
-					results: AsyncResult.isSuccess(h.queries.matches)
-						? h.queries.matches.value.hits.map(({ projectId, title, iconUrl }) => ({
-								id: projectId,
-								title,
-								iconUrl,
-							}))
-						: undefined,
+					results: hits?.map(({ projectId, title, iconUrl }) => ({
+						id: projectId,
+						title,
+						iconUrl,
+					})),
 					placeholder: t(messages.search),
 					loadingLabel: t(commonMessages.loadingLabel),
 					noResultsLabel: t(messages.noResults),
@@ -168,8 +190,21 @@ export const ProjectSearch = Html.component({
 					onOpenChange: (open) => Message.ChangedOpen({ open }),
 					onPick: (id) => Message.Picked({ id }),
 					autofocus: true,
+					hint: (id) => {
+						const hit = hits?.find(({ projectId }) => projectId === id)
+						return hit !== undefined && projectOf(hit, server).projectType === 'modpack'
+							? [t(messages.installModpack), DownloadIcon(h)]
+							: [
+									t(server ? commonMessages.continueButton : messages.createInstance),
+									RightArrowIcon(h),
+								]
+					},
 				}),
 			)
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(SearchProjects.layer, ProjectSearchDebounce.layer)))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(SearchProjects.layer, ProjectSearchDebounce.layer, PrepareServerProject.layer),
+		),
+	)

@@ -9,22 +9,29 @@ import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { instance, onCore } from '../../playing/testInstance.ts'
+import type { ServerOpens } from '../../routes.ts'
 import { DeleteServer } from '../deleteServer.ts'
 import { historyOf, RetryServers, type ServerTab, ServerManage } from './ServerManage.ts'
 import { ServerSettingsModal } from './ServerSettingsModal.ts'
+import { ServerSetupModal } from './ServerSetupModal.ts'
 
 const core = { coreId: 'core' }
 const testServer = (fields: Partial<Server> = {}) => onCore('survival', fields).server
 
 const target = { coreId: 'core', serverId: 'survival' }
 
-const scene = (tab: ServerTab, steps: (scene: HtmlScene.Steps<typeof ServerManage>) => void) =>
+const scene = (
+	tab: ServerTab,
+	steps: (scene: HtmlScene.Steps<typeof ServerManage>) => void,
+	open?: ServerOpens,
+) =>
 	Effect.map(
 		HtmlScene.make(ServerManage, {
 			cores: [{ id: 'core', name: 'Home' }],
 			serverId: 'survival',
 			tab,
 			files: {},
+			open,
 		}),
 		(scene) =>
 			steps(
@@ -88,5 +95,20 @@ it.effect('deleting a server goes to the list, without calling it missing on the
 			.toBeAbsent()
 			.resolve(DeleteServer, Component.noop)
 			.resolve(Router.Replace, 'navigated'),
+	),
+)
+
+it.effect('coming back from Browse opens the setup again, once', () =>
+	scene(
+		'overview',
+		(s) =>
+			s
+				.loaded('servers', core, [testServer({ needsSetup: true })])
+				.keepPending('installs')
+				.keepPending('backups')
+				.subscription('arrived:"setup"', { _tag: 'Arrived', open: 'setup' })
+				.resolve(Router.Replace, 'navigated')
+				.childEmit(ServerSetupModal, 'setup', { _tag: 'Closed' }),
+		'setup',
 	),
 )

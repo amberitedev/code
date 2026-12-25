@@ -1,5 +1,7 @@
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
 import PackageIcon from '@modrinth/assets/icons/package.svg?view'
 import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
@@ -19,10 +21,6 @@ const messages = defineMessages({
 	setUp: {
 		id: 'servers.setup.onboarding.setup-server.button',
 		defaultMessage: 'Setup server',
-	},
-	ownerOnly: {
-		id: 'servers.setup.onboarding.owner-only',
-		defaultMessage: "Only the server's owner can set it up.",
 	},
 	choose: {
 		id: 'servers.setup.onboarding.step.choose.title',
@@ -112,11 +110,14 @@ export const ServerOnboarding = <M>(
 				),
 			),
 			h.div.class('w-full').children(
-				Button(h, { type: 'colored', color: 'brand', size: 'xl', disabled: !isOwner })
-					.class('ml-auto')
-					.attr('title', isOwner ? undefined : t(messages.ownerOnly))
-					.on('click', onSetUp)
-					.children(t(messages.setUp), RightArrowIcon(h).attr('aria-hidden', 'true')),
+				Tooltip(h, {
+					key: 'set-up',
+					text: isOwner ? undefined : t(commonMessages.noPermissionAction),
+					trigger: Button(h, { type: 'colored', color: 'brand', size: 'xl', disabled: !isOwner })
+						.class('ml-auto')
+						.on('click', onSetUp)
+						.children(t(messages.setUp), RightArrowIcon(h).attr('aria-hidden', 'true')),
+				}),
 			),
 		)
 }

@@ -1,4 +1,4 @@
-import type { Backup } from '@amberite/contracts/core'
+import type { Backup, OperationType } from '@amberite/contracts/core'
 import { Backend } from '@amberite/client-runtime/backend'
 import { Cores } from '@amberite/client-runtime/core'
 import { dangerous, ServerBackups } from '@amberite/client-runtime/servers'
@@ -11,6 +11,8 @@ import {
 	FloatingActionBarButton,
 } from '@amberite/ui/components/base/FloatingActionBar'
 import { Table } from '@amberite/ui/components/base/Table'
+import { Collapsible } from '@amberite/ui/components/base/Collapsible'
+import { ReadyTransition } from '@amberite/ui/components/base/ReadyTransition'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
@@ -27,7 +29,7 @@ import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
-import Settings2Icon from '@modrinth/assets/icons/settings-2.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
@@ -35,7 +37,7 @@ import { SplitButton } from '@amberite/ui/components/base/buttons/SplitButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { ErrorInformationCard } from '@amberite/ui/components/base/ErrorInformationCard'
-import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
@@ -52,7 +54,7 @@ import { Html } from 'effect/ui/html'
 import { causeMessage } from '../../causeMessage.ts'
 import { DownloadFromCore, Transfer } from '../files.ts'
 import { answer } from '../servers.ts'
-import { BackupPreviewList } from './BackupPreviewList.ts'
+import { AutoBadge, BackupPreviewList } from './BackupPreviewList.ts'
 import { BackupSlots } from './BackupSlots.ts'
 
 /** The question that is open. `backupIds` stays while it closes, so its text does not change. */
@@ -80,22 +82,20 @@ const Message = UiSchema.TaggedEnum({
 	ConfirmedRestore: {},
 	ConfirmedDelete: {},
 	ClickedRetry: {},
-	ClickedSettings: {},
 	ClickedDownloadWorld: {},
 	ClickedDownload: { backupId: Schema.String, name: Schema.String },
 	Downloaded: { transfer: Transfer },
-	Succeeded: {},
-	Failed: { title: Schema.String, message: Schema.String },
+	Reloaded: {},
+	Finished: { kind: Dialog.fields.kind },
+	Failed: { kind: Dialog.fields.kind, title: Schema.String, message: Schema.String },
 })
-
-const BackupsEvents = UiSchema.TaggedEnum({ OpenedSettings: {} })
 
 const target = { coreId: Schema.String, serverId: Schema.String }
 
-const match = (title: string) =>
+const match = (kind: typeof Dialog.Type.kind, title: string) =>
 	answer(
-		() => Message.Succeeded(),
-		(message) => Message.Failed({ title, message }),
+		() => Message.Finished({ kind }),
+		(message) => Message.Failed({ kind, title, message }),
 	)
 
 /** Reads the server's backups again. */
@@ -104,13 +104,16 @@ class ReloadBackups extends Command.Service<ReloadBackups>()('servers/ReloadBack
 	success: Message,
 	invalidates: (args) => [ServerBackups.entry(args)],
 }) {
-	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Succeeded())))
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Message.Reloaded())))
 }
 
-class CreateServerBackup extends Command.Service<CreateServerBackup>()('servers/CreateBackup', {
-	args: { ...target, name: Schema.String },
-	success: Message,
-}) {
+export class CreateServerBackup extends Command.Service<CreateServerBackup>()(
+	'servers/CreateBackup',
+	{
+		args: { ...target, name: Schema.String },
+		success: Message,
+	},
+) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Cores,
@@ -118,7 +121,7 @@ class CreateServerBackup extends Command.Service<CreateServerBackup>()('servers/
 				({ coreId, serverId, name }) =>
 					Effect.scoped(
 						Effect.flatMap(cores.client(coreId), (core) => core.CreateBackup({ serverId, name })),
-					).pipe(match('Could not back up the server')),
+					).pipe(match('create', 'Error creating backup')),
 		),
 	)
 }
@@ -134,7 +137,7 @@ class RenameServerBackup extends Command.Service<RenameServerBackup>()('servers/
 				({ coreId, ...args }) =>
 					Effect.scoped(
 						Effect.flatMap(cores.client(coreId), (core) => core.RenameBackup(args)),
-					).pipe(match('Could not rename the backup')),
+					).pipe(match('rename', 'Error renaming backup')),
 		),
 	)
 }
@@ -153,13 +156,16 @@ export class RestoreServerBackup extends Command.Service<RestoreServerBackup>()(
 						const core = yield* cores.client(coreId)
 						return yield* core.RestoreBackup({ serverId, backupId }, yield* dangerous(coreId))
 					}),
-				).pipe(Effect.provideService(Backend, backend), match('Could not restore the backup'))
+				).pipe(
+					Effect.provideService(Backend, backend),
+					match('restore', 'Failed to restore backup'),
+				)
 		}),
 	)
 }
 
 const couldNotDelete = (count: number) =>
-	count === 1 ? 'Could not delete the backup' : `Could not delete ${count} backups`
+	count === 1 ? 'Failed to delete backup' : `Failed to delete ${count} backups`
 
 /** Deletes backups; when it fails, says how many are still there. */
 export const deleteBackups = Effect.fn('servers.deleteBackups')(
@@ -176,13 +182,13 @@ export const deleteBackups = Effect.fn('servers.deleteBackups')(
 					backupIds.filter((id) => backups.some((backup) => backup.id === id)),
 			}).length
 			return left === 0
-				? Message.Succeeded()
-				: Message.Failed({ title: couldNotDelete(left), message })
+				? Message.Finished({ kind: 'delete' })
+				: Message.Failed({ kind: 'delete', title: couldNotDelete(left), message })
 		})
 		return yield* core
 			.DeleteBackups({ serverId, backupIds }, yield* dangerous(coreId))
 			.pipe(
-				Effect.as(Message.Succeeded()),
+				Effect.as(Message.Finished({ kind: 'delete' })),
 				Effect.catchTags({ NotFound: failed, ServerBusy: failed }),
 			)
 	},
@@ -190,7 +196,11 @@ export const deleteBackups = Effect.fn('servers.deleteBackups')(
 	(effect, _coreId, _serverId, backupIds) =>
 		Effect.catchCause(effect, (cause) =>
 			Effect.succeed(
-				Message.Failed({ title: couldNotDelete(backupIds.length), message: causeMessage(cause) }),
+				Message.Failed({
+					kind: 'delete',
+					title: couldNotDelete(backupIds.length),
+					message: causeMessage(cause),
+				}),
 			),
 		),
 )
@@ -250,11 +260,10 @@ const History = (
 	const isId = Schema.is(Schema.String)
 	const created = (key: string, { id, createdAt }: Backup) => {
 		const date = DateTime.toDateUtc(createdAt)
-		return HoverTip(h, {
+		return Tooltip(h, {
 			key: `${key}:${id}`,
-			labelled: false,
 			text: formatDate(date),
-			trigger: h.span.class('shrink-0 whitespace-nowrap').children(ago(date)),
+			trigger: h.a.attr('tabindex', '0').class('shrink-0 whitespace-nowrap').children(ago(date)),
 		})
 	}
 	const person = (key: string, { username, avatarUrl }: Person, size: string) => [
@@ -285,7 +294,6 @@ const History = (
 					id: 'download',
 					label: 'Download',
 					icon: DownloadIcon,
-					disabled: h.isRunning(DownloadFromCore),
 					onPick: Message.ClickedDownload({ backupId: row.id, name: row.name }),
 				},
 				{
@@ -356,21 +364,20 @@ const History = (
 								)
 								.children(...person(`avatar:${row.id}`, user, '22px'))
 						: row.automated
-							? h.span
-									.class(
-										'inline-flex h-7 items-center rounded-full border border-solid border-blue bg-highlight-blue px-2.5 text-sm font-semibold text-blue',
-									)
-									.children('Auto')
+							? AutoBadge(h)
 							: null,
 				]
 			},
 			actions: ({ row }) => [
 				h.div.class('flex items-center justify-end gap-1').children(
-					Button(h, { disabled: blocked !== undefined })
-						.class('!text-secondary [&>svg]:!text-secondary')
-						.attr('title', blocked)
-						.on('click', restore(row))
-						.children(RefreshCwIcon(h).attr('aria-hidden', 'true'), 'Restore'),
+					Tooltip(h, {
+						key: `restore:${row.id}`,
+						text: blocked,
+						trigger: Button(h, { disabled: blocked !== undefined })
+							.class('!text-secondary [&>svg]:!text-secondary')
+							.on('click', restore(row))
+							.children(RefreshCwIcon(h).attr('aria-hidden', 'true'), 'Restore'),
+					}),
 					more('table', row),
 				),
 			],
@@ -419,15 +426,18 @@ const History = (
 								),
 						),
 					h.div.class('flex shrink-0 items-center gap-1').children(
-						IconButton(h, {
-							label: 'Restore',
-							circular: false,
-							disabled: blocked !== undefined,
-						})
-							.class('[&>svg]:!text-secondary')
-							.attr('title', blocked ?? 'Restore')
-							.on('click', restore(row))
-							.children(RefreshCwIcon(h).attr('aria-hidden', 'true')),
+						Tooltip(h, {
+							key: `narrow-restore:${row.id}`,
+							text: blocked ?? 'Restore',
+							trigger: IconButton(h, {
+								label: 'Restore',
+								circular: false,
+								disabled: blocked !== undefined,
+							})
+								.class('[&>svg]:!text-secondary')
+								.on('click', restore(row))
+								.children(RefreshCwIcon(h).attr('aria-hidden', 'true')),
+						}),
 						more('narrow', row),
 					),
 				),
@@ -455,68 +465,95 @@ const CancelButton = (h: Html.H<typeof Message.Type>) =>
 /** Asks for the name of a new backup, or a new name for one. */
 const NameDialog = (
 	h: Html.H<typeof Message.Type>,
-	{ model, kept }: { readonly model: Model; readonly kept: ReadonlyArray<Backup> },
+	{
+		model,
+		kept,
+		saving,
+	}: {
+		readonly model: Model
+		readonly kept: ReadonlyArray<Backup>
+		readonly saving: boolean
+	},
 ) => {
 	const { kind, open, backupIds } = model.dialog
 	const renaming = kind === 'rename'
 	const typed = model.name.trim()
-	const taken = kept.some(
-		({ id, name }) => !backupIds.includes(id) && name.trim().toLowerCase() === typed.toLowerCase(),
-	)
+	const taken =
+		!saving &&
+		kept.some(
+			({ id, name }) =>
+				!backupIds.includes(id) && name.trim().toLowerCase() === typed.toLowerCase(),
+		)
 	const current = kept.findIndex(({ id }) => backupIds.includes(id))
-	const fallback = `Backup #${renaming ? kept.length - current : kept.length + 1}`
-	const submit = renaming
-		? Message.SubmittedRename({ fallback })
-		: Message.SubmittedBackup({ fallback })
+	const fallback = `Backup #${(renaming ? current : kept.length) + 1}`
+	const submit = !renaming
+		? Message.SubmittedBackup({ fallback })
+		: typed === kept[current]?.name
+			? Message.ClosedDialog()
+			: Message.SubmittedRename({ fallback })
+	const warning = h.div
+		.class('flex items-center gap-1 pt-2 text-orange')
+		.children(
+			IssuesIcon(h).class('hidden sm:block').attr('aria-hidden', 'true'),
+			h.span
+				.class('text-sm')
+				.children(
+					"You already have a backup named '",
+					h.span.class('font-semibold').children(typed),
+					"'",
+				),
+		)
 	return NewModal(h, {
 		key: 'name-dialog',
 		props: {
 			open: open && (kind === 'create' || renaming),
 			header: renaming ? 'Renaming backup' : 'Create backup',
-			maxWidth: '500px',
+			width: '500px',
 			hasActions: true,
 		},
 		onEmit: { Hide: () => Message.ClosedDialog(), AfterHide: () => undefined },
 		slots: {
 			body: h.form
 				.class('flex flex-col gap-2')
-				.on('submit', taken ? Message.UpdatedName({ name: model.name }) : submit)
+				.on('submit', taken || saving ? Message.UpdatedName({ name: model.name }) : submit)
 				.children(
 					h.label
 						.attr('for', 'backup-name')
 						.class('text-lg font-semibold text-contrast')
 						.children('Name'),
-					Input(h, {
-						key: 'name',
-						id: 'backup-name',
-						value: model.name,
-						placeholder: fallback,
-						maxlength: 48,
-						wrapperClass: 'w-full',
-						inputAttrs: { autofocus: '' },
-						onInput: (value) => Message.UpdatedName({ name: String(value ?? '') }),
-					}),
-					taken &&
-						h.div
-							.class('flex items-center gap-1 text-orange')
-							.children(
-								IssuesIcon(h).attr('aria-hidden', 'true'),
-								h.span
-									.class('text-sm')
-									.children(
-										"You already have a backup named '",
-										h.span.class('font-semibold').children(typed),
-										"'",
-									),
-							),
+					h.div.children(
+						Input(h, {
+							key: 'name',
+							id: 'backup-name',
+							value: model.name,
+							placeholder: fallback,
+							maxlength: 48,
+							wrapperClass: 'w-full',
+							inputAttrs: { autofocus: '' },
+							onInput: (value) => Message.UpdatedName({ name: String(value ?? '') }),
+						}),
+						renaming
+							? taken && warning
+							: Collapsible(h, {
+									key: 'taken',
+									props: {
+										collapsed: !taken,
+										fade: true,
+										durationMs: taken ? 300 : 200,
+										unmountFolded: true,
+										class: 'pt-2',
+									},
+									slots: { body: warning },
+								}),
+					),
 				),
 			actions: h.div.class('flex justify-end gap-2').children(
 				CancelButton(h),
-				Button(h, { type: 'colored', color: 'brand', disabled: taken })
+				Button(h, { type: 'colored', color: 'brand', disabled: taken || saving })
 					.on('click', submit)
 					.children(
-						(renaming ? SaveIcon : PlusIcon)(h).attr('aria-hidden', 'true'),
-						renaming ? 'Save changes' : 'Create backup',
+						(!renaming ? PlusIcon : saving ? SpinnerIcon : SaveIcon)(h).attr('aria-hidden', 'true'),
+						!renaming ? 'Create backup' : saving ? 'Renaming...' : 'Save changes',
 					),
 			),
 		},
@@ -530,11 +567,14 @@ const WarningDialog = (
 		model: { dialog },
 		kept,
 		running,
+		sending,
 		formatDate,
 	}: {
 		readonly model: Model
 		readonly kept: ReadonlyArray<Backup>
 		readonly running: boolean
+		/** The restore was asked for and the Core has not answered yet. */
+		readonly sending: boolean
 		readonly formatDate: (date: Date) => string
 	},
 ) => {
@@ -546,7 +586,7 @@ const WarningDialog = (
 		props: {
 			open: dialog.open && (restoring || dialog.kind === 'delete'),
 			header: restoring ? 'Restore backup' : count === 1 ? 'Delete backup' : 'Delete backups',
-			maxWidth: '500px',
+			width: '500px',
 			hasActions: true,
 			fade: 'danger',
 		},
@@ -579,11 +619,14 @@ const WarningDialog = (
 			),
 			actions: h.div.class('flex justify-end gap-2').children(
 				CancelButton(h),
-				Button(h, { type: 'colored', color: 'red', disabled: restoring && running })
+				Button(h, { type: 'colored', color: 'red', disabled: restoring && (running || sending) })
 					.on('click', restoring ? Message.ConfirmedRestore() : Message.ConfirmedDelete())
 					.children(
-						(restoring ? RotateCounterClockwiseIcon : TrashIcon)(h).attr('aria-hidden', 'true'),
-						restoring ? 'Restore backup' : `Delete ${many(count)}`,
+						(!restoring ? TrashIcon : sending ? SpinnerIcon : RotateCounterClockwiseIcon)(h).attr(
+							'aria-hidden',
+							'true',
+						),
+						!restoring ? `Delete ${many(count)}` : sending ? 'Restoring...' : 'Restore backup',
 					),
 			),
 		},
@@ -614,7 +657,6 @@ export const Backups = Html.component({
 	restore: (model) => ({ ...model, menu: null, dialog: { ...model.dialog, open: false } }),
 	reads: { intl: I18n },
 	message: Message,
-	events: BackupsEvents,
 	queries: {
 		backups: {
 			query: ServerBackups,
@@ -642,7 +684,7 @@ export const Backups = Html.component({
 			ClosedDialog: ($) => $.evolve({ dialog: { ...$.model.dialog, open: false } }),
 			UpdatedName: ($, { name }) => $.evolve({ name }),
 			SubmittedBackup: ($, { fallback }) =>
-				$.evolve({ dialog: { ...$.model.dialog, open: false } }).run(
+				$.run(
 					CreateServerBackup.make({
 						coreId: $.props.coreId,
 						serverId: $.props.serverId,
@@ -650,7 +692,7 @@ export const Backups = Html.component({
 					}),
 				),
 			SubmittedRename: ($, { fallback }) =>
-				$.evolve({ dialog: { ...$.model.dialog, open: false } }).run(
+				$.run(
 					...$.model.dialog.backupIds.map((backupId) =>
 						RenameServerBackup.make({
 							coreId: $.props.coreId,
@@ -661,7 +703,7 @@ export const Backups = Html.component({
 					),
 				),
 			ConfirmedRestore: ($) =>
-				$.evolve({ dialog: { ...$.model.dialog, open: false } }).run(
+				$.run(
 					...$.model.dialog.backupIds.map((backupId) =>
 						RestoreServerBackup.make({
 							coreId: $.props.coreId,
@@ -671,10 +713,7 @@ export const Backups = Html.component({
 					),
 				),
 			ConfirmedDelete: ($) =>
-				$.evolve({
-					dialog: { ...$.model.dialog, open: false },
-					selected: { ids: [], anchor: null },
-				}).run(
+				$.evolve({ dialog: { ...$.model.dialog, open: false } }).run(
 					DeleteServerBackups.make({
 						coreId: $.props.coreId,
 						serverId: $.props.serverId,
@@ -683,7 +722,6 @@ export const Backups = Html.component({
 				),
 			ClickedRetry: ($) =>
 				$.run(ReloadBackups.make({ coreId: $.props.coreId, serverId: $.props.serverId })),
-			ClickedSettings: ($) => $.emit(BackupsEvents.OpenedSettings()),
 			ClickedDownloadWorld: ($) =>
 				$.run(
 					DownloadFromCore.make({
@@ -715,158 +753,202 @@ export const Backups = Html.component({
 							}),
 						)
 					: $.model,
-			Succeeded: ($) => $.model,
-			Failed: ($, { title, message }) =>
-				$.send(
+			Reloaded: ($) => $.model,
+			// The dialog may be another one by now: it can be closed before the Core answers.
+			Finished: ($, { kind }) =>
+				$.model.dialog.kind === kind
+					? $.evolve({ dialog: { ...$.model.dialog, open: false } })
+					: $.model,
+			Failed: ($, { kind, title, message }) =>
+				$.evolve(
+					kind === 'rename' && $.model.dialog.kind === 'rename'
+						? { dialog: { ...$.model.dialog, open: false } }
+						: {},
+				).send(
 					Notifications,
 					NotificationChange.Added({ notification: { title, text: message, type: 'error' } }),
 				),
 		},
 		view: (h, model) =>
-			h.div.children(
+			ReadyTransition(h, {
+				key: 'ready',
+				pending: AsyncResult.isInitial(h.queries.backups),
 				// A Core that drops keeps its last list, as the page does.
-				Option.match(AsyncResult.value(h.queries.backups), {
-					onNone: () =>
-						AsyncResult.isFailure(h.queries.backups) &&
-						h.div.class('flex w-full justify-center p-4').children(
-							ErrorInformationCard(h, {
-								icon: IssuesIcon,
-								title: 'Failed to load backups',
-								description: "We couldn't load your server's backups.",
-								action: Button(h, { type: 'colored', color: 'brand', size: 'xl' })
-									.on('click', Message.ClickedRetry())
-									.children(h.reads.intl.formatMessage(commonMessages.retryButton)),
-							}),
-						),
-					onSome: (value) => {
-						const { intl } = h.reads
-						const kept = value.backups.filter(({ status }) => status === 'done')
-						const term = model.search.trim().toLowerCase()
-						const order = model.order.direction === 'asc' ? 1 : -1
-						const rows = kept
-							.filter((backup) => backup.name.toLowerCase().includes(term))
-							.toSorted(
-								(a, b) =>
-									order *
-									(model.order.column === 'name'
-										? a.name.localeCompare(b.name, undefined, {
-												numeric: true,
-												sensitivity: 'base',
-											})
-										: DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt)),
-							)
-						const selected = kept.filter(({ id }) => model.selected.ids.includes(id))
-						const full =
-							value.manualCount >= value.options.splitManual
-								? value.options.splitManual === 1
-									? 'All 1 manual backup slot is in use'
-									: `All ${value.options.splitManual} manual backup slots are in use`
-								: undefined
-						const { running, installing } = h.props
-						const [active] = value.activeOperations
-						const busy = installing
-							? 'Server is installing'
-							: active === undefined
-								? undefined
-								: active.operationType === 'create'
+				content: h.div.children(
+					Option.match(AsyncResult.value(h.queries.backups), {
+						onNone: () =>
+							AsyncResult.isFailure(h.queries.backups) &&
+							h.div.class('flex w-full justify-center p-4').children(
+								ErrorInformationCard(h, {
+									icon: IssuesIcon,
+									title: 'Failed to load backups',
+									description: "We couldn't load your server's backups.",
+									error: {
+										label: h.reads.intl.formatMessage(commonMessages.errorLabel),
+										message: causeMessage(h.queries.backups.cause),
+									},
+									action: Button(h, { type: 'colored', color: 'brand', size: 'xl' })
+										.on('click', Message.ClickedRetry())
+										.children(h.reads.intl.formatMessage(commonMessages.retryButton)),
+								}),
+							),
+						onSome: (value) => {
+							const { intl } = h.reads
+							const kept = value.backups.filter(({ status }) => status === 'done')
+							const term = model.search.trim().toLowerCase()
+							const order = model.order.direction === 'asc' ? 1 : -1
+							const rows = kept
+								.filter((backup) => backup.name.toLowerCase().includes(term))
+								.toSorted(
+									(a, b) =>
+										order *
+										(model.order.column === 'name'
+											? a.name.localeCompare(b.name, undefined, {
+													numeric: true,
+													sensitivity: 'base',
+												})
+											: DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt)),
+								)
+							const selected = kept.filter(({ id }) => model.selected.ids.includes(id))
+							const full =
+								value.manualCount >= value.options.splitManual
+									? value.options.splitManual === 1
+										? 'All 1 manual backup slot is in use'
+										: `All ${value.options.splitManual} manual backup slots are in use`
+									: undefined
+							const { running, installing } = h.props
+							const operations = value.activeOperations
+							const started = (type: OperationType) =>
+								operations.some(
+									({ operationType, startedAt }) => operationType === type && startedAt !== null,
+								)
+							const busy = installing
+								? 'Server is installing'
+								: started('create')
 									? 'Backup creation in progress'
-									: 'Backup restore in progress'
-						const cannotCreate = full ?? busy
-						const blocked = running ? 'Stop your server before restoring a backup' : busy
-						const brand = { type: 'colored', color: 'brand', size: 'lg' } as const
-						return h.div.class('flex flex-col gap-6').children(
-							BackupSlots(h, value),
-							h.section.class('flex flex-col gap-4').children(
-								h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Backup history'),
-								h.div.class('flex flex-col gap-2 md:flex-row').children(
-									Input(h, {
-										key: 'search',
-										value: model.search,
-										icon: SearchIcon,
-										type: 'search',
-										size: 'medium',
-										wrapperClass: 'min-w-0 md:flex-1',
-										placeholder: `Search ${kept.length} ${kept.length === 1 ? 'backup' : 'backups'}...`,
-										inputAttrs: { 'aria-label': 'Search backups' },
-										clearable: true,
-										onInput: (search) => Message.UpdatedSearch({ search: String(search ?? '') }),
-										onClear: Message.UpdatedSearch({ search: '' }),
-									}),
-									h.div.class('flex shrink-0 flex-col gap-2 md:flex-row').children(
-										Button(h, { size: 'lg' })
-											.on('click', Message.ClickedSettings())
-											.children(Settings2Icon(h).attr('aria-hidden', 'true'), 'Settings'),
-										SplitButton(h, {
-											key: 'create',
-											...brand,
-											primary: Button(h, {
-												...brand,
-												disabled: cannotCreate !== undefined,
-												loading: h.isRunning(CreateServerBackup),
-											})
-												.class('flex-1')
-												.attr('title', cannotCreate)
-												.on('click', Message.Asked({ kind: 'create', backupIds: [], name: '' }))
-												.children(PlusIcon(h).attr('aria-hidden', 'true'), 'Create backup'),
-											menuLabel: 'More backup options',
-											open: model.menu === 'create',
-											onOpenChange: (open) => Message.ToggledMenu({ menu: 'create', open }),
-											options: [
-												{
-													id: 'download-files',
-													label: intl.formatMessage(commonMessages.downloadFilesButton),
-													icon: DownloadIcon,
-													disabled: h.isRunning(DownloadFromCore),
-													onPick: Message.ClickedDownloadWorld(),
-												},
-											],
+									: started('restore')
+										? 'Backup restore in progress'
+										: undefined
+							const cannotCreate =
+								full ??
+								busy ??
+								(operations.some(({ operationType }) => operationType === 'create')
+									? 'A backup is already queued or in progress'
+									: undefined)
+							const blocked = running
+								? 'Stop your server before restoring a backup'
+								: (busy ??
+									(operations.length > 0
+										? 'A backup operation is already queued or in progress'
+										: undefined))
+							const deleting = h.isRunning(DeleteServerBackups)
+							const countLabel = `${selected.length} ${selected.length === 1 ? 'backup' : 'backups'} selected`
+							const brand = { type: 'colored', color: 'brand', size: 'lg' } as const
+							return h.div.class('flex flex-col gap-6').children(
+								BackupSlots(h, value),
+								h.section.class('flex flex-col gap-4').children(
+									h.h2.class('m-0 text-2xl font-semibold text-contrast').children('Backup history'),
+									h.div.class('flex flex-col gap-2 md:flex-row').children(
+										Input(h, {
+											key: 'search',
+											value: model.search,
+											icon: SearchIcon,
+											type: 'search',
+											size: 'medium',
+											wrapperClass: 'min-w-0 md:flex-1',
+											placeholder: `Search ${kept.length} ${kept.length === 1 ? 'backup' : 'backups'}...`,
+											inputAttrs: { 'aria-label': 'Search backups' },
+											clearable: true,
+											onInput: (search) => Message.UpdatedSearch({ search: String(search ?? '') }),
+											onClear: Message.UpdatedSearch({ search: '' }),
+										}),
+										Tooltip(h, {
+											key: 'cannot-create',
+											text: cannotCreate,
+											trigger: h.a
+												.attr('tabindex', cannotCreate === undefined ? undefined : '0')
+												.class('flex shrink-0')
+												.children(
+													SplitButton(h, {
+														key: 'create',
+														...brand,
+														primary: Button(h, { ...brand, disabled: cannotCreate !== undefined })
+															.class('flex-1')
+															.on(
+																'click',
+																Message.Asked({ kind: 'create', backupIds: [], name: '' }),
+															)
+															.children(PlusIcon(h).attr('aria-hidden', 'true'), 'Create backup'),
+														menuLabel: 'More backup options',
+														open: model.menu === 'create',
+														onOpenChange: (open) => Message.ToggledMenu({ menu: 'create', open }),
+														options: [
+															{
+																id: 'download-files',
+																label: intl.formatMessage(commonMessages.downloadFilesButton),
+																icon: DownloadIcon,
+																disabled: h.isRunning(DownloadFromCore),
+																onPick: Message.ClickedDownloadWorld(),
+															},
+														],
+													}),
+												),
 										}),
 									),
+									kept.length === 0
+										? EmptyState(h, {
+												icon: DatabaseBackupIcon,
+												heading: 'No backups yet',
+												description: 'Create your first backup',
+											})
+										: History(h, { intl, rows, model, blocked }),
 								),
-								kept.length === 0
-									? EmptyState(h, {
-											icon: DatabaseBackupIcon,
-											heading: 'No backups yet',
-											description: 'Create your first backup',
-										})
-									: History(h, { intl, rows, model, blocked }),
-							),
-							selected.length > 0 &&
-								FloatingActionBar(h, {
-									intl,
-									label: 'Selected backups',
-									count: selected.length,
-									countLabel: `${selected.length} ${selected.length === 1 ? 'backup' : 'backups'} selected`,
-									onClear: Message.Selected({ ids: [], anchor: null }),
-									actions: [
-										FloatingActionBarButton(h, {
-											label: 'Delete',
-											icon: TrashIcon,
-											color: 'red',
-											interaction: 'filled',
-										})
-											.class('ml-auto')
-											.on(
-												'click',
-												Message.Asked({
-													kind: 'delete',
-													backupIds: selected.map(({ id }) => id),
-													name: '',
-												}),
-											),
-									],
+								selected.length > 0 &&
+									FloatingActionBar(h, {
+										intl,
+										label: countLabel,
+										count: selected.length,
+										countLabel,
+										clearDisabled: deleting,
+										onClear: Message.Selected({ ids: [], anchor: null }),
+										actions: [
+											FloatingActionBarButton(h, {
+												label: 'Delete',
+												icon: TrashIcon,
+												color: 'red',
+												interaction: 'filled',
+												loading: deleting,
+											})
+												.class('ml-auto')
+												.on(
+													'click',
+													Message.Asked({
+														kind: 'delete',
+														backupIds: selected.map(({ id }) => id),
+														name: '',
+													}),
+												),
+										],
+									}),
+								NameDialog(h, {
+									model,
+									kept,
+									saving: h.isRunning(
+										model.dialog.kind === 'rename' ? RenameServerBackup : CreateServerBackup,
+									),
 								}),
-							NameDialog(h, { model, kept }),
-							WarningDialog(h, {
-								model,
-								kept,
-								running,
-								formatDate: useFormatDateTime(intl, LONG_DATE),
-							}),
-						)
-					},
-				}),
-			),
+								WarningDialog(h, {
+									model,
+									kept,
+									running,
+									sending: h.isRunning(RestoreServerBackup),
+									formatDate: useFormatDateTime(intl, LONG_DATE),
+								}),
+							)
+						},
+					}),
+				),
+			}),
 	})
 	.pipe(
 		Component.provide(

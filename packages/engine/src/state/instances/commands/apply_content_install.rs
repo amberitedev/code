@@ -19,6 +19,7 @@ use modrinth_content_management::{
     ResolvedContent,
 };
 use rsfx::sql_sqlite::SqliteClient;
+use shared::Side;
 use std::path::{Path, PathBuf};
 
 use super::content_mutation::{
@@ -506,7 +507,14 @@ pub(crate) async fn add_downloaded_project_version_with_enabled(
         ));
     }
     let stored_file = downloaded.file.store_file(&state.content_store).await?;
-    install_stored_file(
+    let replaced = match replace_path {
+        Some(path) if state.side == Side::Server => {
+            let path = path.trim_end_matches(".disabled");
+            content_rows::tracked_file(&state.pool, instance_id, path).await?
+        }
+        _ => None,
+    };
+    let new_path = install_stored_file(
         instance_id,
         InstallContent {
             requested_path: &format!(
@@ -527,7 +535,25 @@ pub(crate) async fn add_downloaded_project_version_with_enabled(
         },
         state,
     )
-    .await
+    .await?;
+    // Another version is on for the same sides as the one it replaces.
+    if let Some((_, sides)) = replaced {
+        let runs = content_rows::get_instance_file_by_relative_path(
+            instance_id,
+            &new_path,
+            &state.pool,
+        )
+        .await?
+        .is_some_and(|file| file.enabled);
+        content_rows::set_entry_sides(
+            &state.pool,
+            instance_id,
+            &new_path,
+            &sides.as_on_disk(runs),
+        )
+        .await?;
+    }
+    Ok(new_path)
 }
 
 pub(crate) async fn add_project_from_path(

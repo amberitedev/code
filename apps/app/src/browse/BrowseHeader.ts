@@ -1,4 +1,7 @@
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
+import { GetProject } from '@amberite/client-runtime/queries/modrinth'
+import { CoreServers } from '@amberite/client-runtime/servers'
+import type { Server } from '@amberite/contracts/core'
 import { Instance } from '@amberite/contracts/engine'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { PageHeader } from '@amberite/ui/components/base/page-header/index'
@@ -8,22 +11,36 @@ import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import LeftArrowIcon from '@modrinth/assets/icons/left-arrow.svg?view'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component, Mount, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../components/InstanceIcon.ts'
+import { CopyText } from '../CopyText.ts'
 import { instanceBadge, loaderItem, playedItems } from '../playing/components/instanceHeader.ts'
+import { SetupFrom } from '../routes.ts'
+import { serverFacts } from '../servers/components/ServerHeader.ts'
+import { ServerIcon } from '../servers/components/ServerIcon.ts'
+import { copiedAddress } from '../servers/copiedAddress.ts'
 import { PENDING_PAGE } from '../shell/page-hold.ts'
 
 const messages = defineMessages({
 	addingServer: {
 		id: 'app.browse.add-servers-to-instance',
 		defaultMessage: 'Adding server to instance',
+	},
+	backToSetup: { id: 'browse.install.back-to-setup', defaultMessage: 'Back to setup' },
+	cancelReset: { id: 'browse.install.cancel-reset', defaultMessage: 'Cancel reset' },
+	backToServer: { id: 'browse.install.back-to-server', defaultMessage: 'Back to server' },
+	afterReset: {
+		id: 'browse.install.heading.reset-modpack',
+		defaultMessage: 'Selecting content to install after reset',
 	},
 })
 
@@ -59,7 +76,12 @@ const GlideIn = Mount.make('GlideInBrowseHeader', {}, (header: HTMLElement) =>
 const Message = UiSchema.TaggedEnum({
 	Stuck: { stuck: Schema.Boolean },
 	ClickedBack: {},
+	ClickedCopyAddress: { address: Schema.String },
+	CopiedAddress: {},
 })
+
+const serverOf = (servers: AsyncResult.AsyncResult<ReadonlyArray<Server>, unknown>, id: string) =>
+	AsyncResult.getOrElse(servers, () => []).find(({ serverId }) => serverId === id)
 
 const BrowseHeaderEvents = UiSchema.TaggedEnum({ Back: {} })
 
@@ -71,8 +93,10 @@ export const BrowseHeader = Html.component({
 	name: 'BrowseHeader',
 	props: Schema.Struct({
 		instance: Instance,
-		/** It is a server on a Core. */
-		server: Schema.Boolean,
+		/** The Core it is a server on. */
+		coreId: Schema.optional(Schema.String),
+		/** The server is set up with what is picked. */
+		from: Schema.optional(SetupFrom),
 		addingServer: Schema.Boolean,
 		/** It was opened from that page, so it glides in from its header. */
 		glides: Schema.Boolean,
@@ -83,60 +107,113 @@ export const BrowseHeader = Html.component({
 	message: Message,
 	events: BrowseHeaderEvents,
 	reads: { intl: I18n },
-	queries: { settings: { query: WatchClientSettings, args: () => ({}) } },
+	queries: {
+		settings: { query: WatchClientSettings, args: () => ({}) },
+		servers: {
+			query: CoreServers,
+			args: ({ props: { coreId } }) => (coreId === undefined ? undefined : { coreId }),
+		},
+		project: {
+			query: GetProject,
+			args: ({ props, queries }) => {
+				const upstream = serverOf(queries.servers, props.instance.id)?.upstream
+				return upstream ? { id: upstream.projectId } : undefined
+			},
+		},
+	},
 })
 	.make({
 		init: () => ({ stuck: false }),
 		update: {
 			Stuck: ($, { stuck }) => $.evolve({ stuck }),
 			ClickedBack: ($) => $.emit(BrowseHeaderEvents.Back()),
+			ClickedCopyAddress: ($, { address }) =>
+				$.run(CopyText.make({ text: address }).pipe(Command.map(() => Message.CopiedAddress()))),
+			CopiedAddress: ($) => $.send(Notifications, copiedAddress($.reads.intl)),
 		},
 		view: (h, { stuck }) => {
 			const intl = h.reads.intl
-			const { instance, server, addingServer, glides } = h.props
+			const { instance, coreId, from, addingServer, glides } = h.props
+			const server = serverOf(h.queries.servers, instance.id)
 			const showPlayTime =
 				AsyncResult.isSuccess(h.queries.settings) && h.queries.settings.value.showPlayTime
-			const back = h.props.backLabel ?? intl.formatMessage(commonMessages.backButton)
+			const back =
+				h.props.backLabel ??
+				intl.formatMessage(
+					from === 'onboarding'
+						? messages.backToSetup
+						: from === 'reset-server'
+							? messages.cancelReset
+							: coreId === undefined
+								? commonMessages.backButton
+								: messages.backToServer,
+				)
 			const header = PageHeader(h, {
 				title: instance.name,
 				divider: false,
 				bottomPadding: false,
 				rowClass: 'md:items-center',
 				leading: [
-					h.div
-						.key('back')
-						.class('relative size-12 shrink-0')
-						.attr('data-glide', 'back')
-						.children(
-							Tooltip(h, {
-								key: 'back',
-								text: back,
-								trigger: IconButton(h, { label: back, size: 'xl' })
-									.on('click', Message.ClickedBack())
-									.children(LeftArrowIcon(h).attr('aria-hidden', 'true')),
+					h.div.class('contents').children(
+						h.div
+							.key('back')
+							.class('relative size-12 shrink-0')
+							.attr('data-glide', 'back')
+							.children(
+								Tooltip(h, {
+									key: 'back',
+									text: back,
+									trigger: IconButton(h, { label: back, size: 'xl' })
+										.on('click', Message.ClickedBack())
+										.children(LeftArrowIcon(h).attr('aria-hidden', 'true')),
+								}),
+							),
+						coreId === undefined &&
+							InstanceIcon(h, {
+								key: 'icon',
+								props: {
+									instanceId: instance.id,
+									name: instance.name,
+									iconPath: instance.iconPath,
+									size: '64px',
+								},
 							}),
-						),
-					!server &&
-						InstanceIcon(h, {
-							key: 'icon',
-							props: {
-								instanceId: instance.id,
-								name: instance.name,
-								iconPath: instance.iconPath,
-								size: '64px',
-							},
-						}),
+						coreId !== undefined &&
+							ServerIcon(h, {
+								key: 'icon',
+								props: {
+									coreId,
+									coreName: coreId,
+									serverId: instance.id,
+									icon: server?.icon ?? null,
+									size: 'header',
+								},
+							}),
+					),
 				],
-				badges: server ? [] : [instanceBadge(h, intl, instance)],
+				badges: coreId === undefined ? [instanceBadge(h, intl, instance)] : [],
 				metadata: [
 					PageHeaderMetadata(h).children(
-						loaderItem(h, intl, instance),
-						!server && playedItems(h, intl, instance, { showPlayTime }),
+						coreId === undefined && loaderItem(h, intl, instance),
+						coreId === undefined && playedItems(h, intl, instance, { showPlayTime }),
+						...(coreId === undefined || server === undefined
+							? []
+							: serverFacts(h, {
+									intl,
+									coreId,
+									server,
+									project: AsyncResult.getOrElse(h.queries.project, () => null),
+									onCopy: (address) => Message.ClickedCopyAddress({ address }),
+								})),
 						PageHeaderMetadataItem(h, {
 							key: 'heading',
 							children: [
 								intl.formatMessage(
-									addingServer ? messages.addingServer : commonMessages.installingContentLabel,
+									addingServer
+										? messages.addingServer
+										: from === 'reset-server'
+											? messages.afterReset
+											: commonMessages.installingContentLabel,
 								),
 							],
 						}).attr('data-glide', 'heading'),
@@ -163,4 +240,13 @@ export const BrowseHeader = Html.component({
 				)
 		},
 	})
-	.pipe(Component.provide(WatchClientSettings.layer))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(
+				WatchClientSettings.layer,
+				CoreServers.layer,
+				GetProject.layer,
+				CopyText.layer,
+			),
+		),
+	)

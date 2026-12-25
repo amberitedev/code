@@ -528,6 +528,10 @@ export const commonMessages = defineMessages({
 		id: 'label.update-available',
 		defaultMessage: 'Update available',
 	},
+	failedToLoadVersionsLabel: {
+		id: 'label.failed-to-load-versions',
+		defaultMessage: 'Failed to load versions',
+	},
 	installingLabel: {
 		id: 'label.installing',
 		defaultMessage: 'Installing...',

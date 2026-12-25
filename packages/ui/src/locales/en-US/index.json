@@ -5982,7 +5982,7 @@
     "defaultMessage": "Revoke access for {username}"
   },
   "servers.play.players.search-users": {
-    "defaultMessage": "Search {count} {count, plural, one {user} other {users}}..."
+    "defaultMessage": "Search {count} users..."
   },
   "servers.play.players.title": {
     "defaultMessage": "Invited players"
@@ -6057,19 +6057,13 @@
     "defaultMessage": "United Kingdom (Coventry)"
   },
   "servers.settings.backups.auto.description": {
-    "defaultMessage": "Back up your server on a schedule."
+    "defaultMessage": "Automatically back up your server at regular intervals."
   },
   "servers.settings.backups.auto.title": {
     "defaultMessage": "Auto backups"
   },
   "servers.settings.backups.interval.title": {
-    "defaultMessage": "Back up every"
-  },
-  "servers.settings.backups.keep.description": {
-    "defaultMessage": "Older automatic backups are deleted. The other {manual} of {limit} slots hold backups you make yourself."
-  },
-  "servers.settings.backups.keep.title": {
-    "defaultMessage": "Automatic backups kept"
+    "defaultMessage": "Backup interval"
   },
   "servers.settings.backups.save.error-title": {
     "defaultMessage": "Failed to update backup settings"

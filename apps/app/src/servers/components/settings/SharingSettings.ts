@@ -6,7 +6,10 @@ import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { CopyCode } from '@amberite/ui/components/base/CopyCode'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
+import { LoadingIndicator } from '@amberite/ui/components/base/LoadingIndicator'
 import { Table } from '@amberite/ui/components/base/Table'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
@@ -20,7 +23,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { engines, onEngine } from '../../../content/engineCall.ts'
@@ -158,6 +161,9 @@ class UnpublishServer extends Command.Service<UnpublishServer>()('servers/Unpubl
 	)
 }
 
+/** An invite is there twice: as a card on a narrow window, else in the table. */
+type Place = 'card' | 'table'
+
 /** The invite links of the share a server made for its players, and the way to unpublish it. */
 export const SharingSettings = Html.component({
 	name: 'ServerSharingSettings',
@@ -215,10 +221,45 @@ export const SharingSettings = Html.component({
 			const busy = h.props.server.installing || unpublishing || h.isRunning(RevokeInvite)
 			const heading = (text: string) =>
 				h.h3.class('m-0 text-lg font-semibold text-contrast').children(text)
+			const fact = <R = never>(name: string, value: View.Content<Message, R>) =>
+				h.div
+					.class('flex flex-col gap-1')
+					.children(h.span.class('text-sm font-semibold text-secondary').children(name), value)
 			const cancel = (message: Message) =>
 				Button(h, { type: 'outlined' })
 					.on('click', message)
 					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton))
+			const links = AsyncResult.isSuccess(invited) ? invited.value.links : []
+			const linkCode = ({ id }: InviteLink, place: Place) =>
+				CopyCode(h, {
+					key: `${place}:${id}`,
+					props: { text: inviteUrl(id), displayText: `/${id}` },
+				})
+			const usesOf = ({ uses, maxUses }: InviteLink) =>
+				h.span.children(
+					h.span.class('font-medium text-primary').children(String(uses)),
+					maxUses > 0 && ` / ${maxUses}`,
+				)
+			const expiry = ({ id, expiration }: InviteLink, place: Place) =>
+				HoverTip(h, {
+					key: `expiry:${place}:${id}`,
+					text: formatDate(expiration),
+					labelled: false,
+					trigger: h.span.class('whitespace-nowrap').children(ago(expiration)),
+				})
+			const revokeButton = ({ id }: InviteLink, place: Place) =>
+				Tooltip(h, {
+					key: `revoke:${place}:${id}`,
+					text: t(messages.revoke),
+					trigger: IconButton(h, {
+						type: 'quiet',
+						label: t(messages.revokeWithCode, { code: id }),
+						disabled: busy,
+					})
+						.class('text-secondary hover:!filter-none hover:text-red')
+						.on('click', Message.ClickedRevoke({ inviteId: id }))
+						.children(XIcon(h).attr('aria-hidden', 'true')),
+				})
 			// Written inside the windows' slots, the requirements of these would infer as `any`.
 			const revokeBody = IntlFormatted(h, {
 				intl,
@@ -244,57 +285,64 @@ export const SharingSettings = Html.component({
 										.children(t(commonMessages.retryButton)),
 								],
 							})
-						: Table(h, {
-								columns: [
-									{ key: 'id', label: t(messages.inviteLink), width: '34%' },
-									{ key: 'uses', label: t(messages.uses), width: '18%' },
-									{ key: 'expiration', label: t(messages.expires), width: '28%' },
-									{ key: 'actions', label: t(messages.actions), align: 'right', width: '5.5rem' },
-								],
-								data: AsyncResult.isSuccess(invited) ? invited.value.links : [],
-								tableMinWidth: '36rem',
-								emptyState: [
-									h.div
-										.class('flex h-40 items-center justify-center text-secondary')
-										.children(
-											t(
-												AsyncResult.isSuccess(invited)
-													? messages.noInvites
-													: commonMessages.loadingLabel,
-											),
+						: [
+								links.length > 0 &&
+									h.div.class('flex flex-col gap-3 sm:hidden').children(
+										links.map((link) =>
+											h.div
+												.key(link.id)
+												.class(
+													'card-surface flex flex-col gap-3 rounded-[20px] border-surface-5 p-4 shadow-none',
+												)
+												.children(
+													h.div
+														.class('flex items-center justify-between gap-2')
+														.children(linkCode(link, 'card'), revokeButton(link, 'card')),
+													h.div
+														.class('grid grid-cols-2 gap-3')
+														.children(
+															fact(t(messages.uses), usesOf(link)),
+															fact(t(messages.expires), expiry(link, 'card')),
+														),
+												),
 										),
-								],
-								cells: {
-									id: ({ row }: { readonly row: InviteLink }) => [
-										CopyCode(h, {
-											key: row.id,
-											props: { text: inviteUrl(row.id), displayText: `/${row.id}` },
-										}),
-									],
-									uses: ({ row }: { readonly row: InviteLink }) => [
-										h.span.class('font-medium text-primary').children(String(row.uses)),
-										row.maxUses > 0 && h.span.children(` / ${row.maxUses}`),
-									],
-									expiration: ({ row }: { readonly row: InviteLink }) => [
-										h.span
-											.class('whitespace-nowrap')
-											.attr('title', formatDate(row.expiration))
-											.children(ago(row.expiration)),
-									],
-									actions: ({ row }: { readonly row: InviteLink }) => [
-										h.div.class('flex justify-end').children(
-											IconButton(h, {
-												type: 'quiet',
-												label: t(messages.revokeWithCode, { code: row.id }),
-												disabled: busy,
-											})
-												.class('text-secondary hover:!filter-none hover:text-red')
-												.on('click', Message.ClickedRevoke({ inviteId: row.id }))
-												.children(XIcon(h).attr('aria-hidden', 'true')),
-										),
-									],
-								},
-							}),
+									),
+								h.div.class(links.length > 0 && 'hidden sm:block').children(
+									Table(h, {
+										columns: [
+											{ key: 'id', label: t(messages.inviteLink), width: '34%' },
+											{ key: 'uses', label: t(messages.uses), width: '18%' },
+											{ key: 'expiration', label: t(messages.expires), width: '28%' },
+											{
+												key: 'actions',
+												label: t(messages.actions),
+												align: 'right',
+												width: '5.5rem',
+											},
+										],
+										data: links,
+										noShadow: true,
+										tableMinWidth: '36rem',
+										emptyState: [
+											h.div
+												.class('flex h-40 items-center justify-center text-secondary')
+												.children(
+													AsyncResult.isSuccess(invited)
+														? t(messages.noInvites)
+														: LoadingIndicator(h),
+												),
+										],
+										cells: {
+											id: ({ row }: { readonly row: InviteLink }) => [linkCode(row, 'table')],
+											uses: ({ row }: { readonly row: InviteLink }) => [usesOf(row)],
+											expiration: ({ row }: { readonly row: InviteLink }) => [expiry(row, 'table')],
+											actions: ({ row }: { readonly row: InviteLink }) => [
+												h.div.class('flex justify-end').children(revokeButton(row, 'table')),
+											],
+										},
+									}),
+								),
+							],
 				),
 				h.section.class('flex flex-col gap-2.5').children(
 					heading(t(messages.unpublishTitle)),

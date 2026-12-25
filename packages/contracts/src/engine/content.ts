@@ -58,7 +58,7 @@ export const ContentItemOwner = Schema.Struct({
 
 /** Where an addon of a server runs. */
 export const ServerSides = Schema.Struct({
-	/** Off for the server alone: its file is `.disabled`, and players still get it. */
+	/** Off for the server: its file is `.disabled`, and players get it while the addon is on. */
 	disabled_server: Schema.Boolean,
 	/** Off for players: the server runs it, and its share leaves it out. */
 	disabled_player: Schema.Boolean,

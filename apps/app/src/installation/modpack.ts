@@ -11,6 +11,7 @@ import { Command } from 'effect/ui'
 
 import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
+import { outlivePage } from '../outlivePage.ts'
 import { ActionFailed } from '../playing/commands.ts'
 
 const At = { where: Where, instanceId: Schema.String }
@@ -32,6 +33,7 @@ export class UnlinkModpack extends Command.Service<UnlinkModpack>()('installatio
 				({ where, instanceId }) =>
 					onEngine(where, (engine) => engine.UnlinkModpack({ instanceId })).pipe(
 						Effect.asVoid,
+						outlivePage,
 						explain,
 						Effect.provideContext(context),
 					),

@@ -1,3 +1,5 @@
+import '../base/FloatingActionBar.css'
+
 import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import type { Html } from 'effect/ui/html'
@@ -30,7 +32,9 @@ export const SaveBanner = <M>(
 ) =>
 	h.div
 		.key('save-banner')
-		.class('sticky bottom-3 z-20 -mx-2 -mb-3 mt-auto pt-6 drop-shadow-2xl sm:mx-0')
+		.class(
+			'floating-action-bar sticky bottom-3 z-20 -mx-2 -mb-3 mt-auto pt-6 drop-shadow-2xl sm:mx-0',
+		)
 		.children(
 			h.div
 				.attrs({ role: 'toolbar', 'aria-label': 'Unsaved changes' })
@@ -38,10 +42,8 @@ export const SaveBanner = <M>(
 					'relative flex w-full items-center gap-1.5 overflow-clip rounded-[20px] border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)]',
 				)
 				.children(
-					h.p
-						.class('m-0 pl-2 text-sm font-semibold md:text-base')
-						.children('You have unsaved changes.'),
-					h.div.class('ml-auto flex flex-wrap justify-end gap-2').children(
+					h.p.class('m-0 text-sm font-semibold md:text-base').children('You have unsaved changes.'),
+					h.div.class('ml-auto flex gap-2').children(
 						Button(h, { type: 'quiet', disabled: saving })
 							.on('click', onReset)
 							.children(HistoryIcon(h).attr('aria-hidden', 'true'), 'Reset'),

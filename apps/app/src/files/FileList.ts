@@ -18,7 +18,9 @@ import {
 	FloatingActionBarDivider,
 } from '@amberite/ui/components/base/FloatingActionBar'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
+import { formatDateTime } from '@amberite/ui/composables/format-date-time'
 import { StickyObserverMount } from '@amberite/ui/composables/sticky-observer'
 import { AceEditorEvent } from '@amberite/ui/composables/ace-editor'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
@@ -50,6 +52,7 @@ import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
 import ChevronUpIcon from '@modrinth/assets/icons/chevron-up.svg?view'
 import FolderArchiveIcon from '@modrinth/assets/icons/folder-archive.svg?view'
+import FileIcon from '@modrinth/assets/icons/file.svg?view'
 import FolderIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import HomeIcon from '@modrinth/assets/icons/home.svg?view'
 import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
@@ -57,6 +60,7 @@ import MoreHorizontalIcon from '@modrinth/assets/icons/more-horizontal.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
+import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
@@ -140,6 +144,10 @@ const messages = defineMessages({
 		defaultMessage:
 			'This folder and all its contents will be permanently deleted. This action cannot be undone.',
 	},
+	dropToUpload: {
+		id: 'files.upload.drag-and-drop.drop-to-upload',
+		defaultMessage: 'Drop {type} here to upload',
+	},
 	emptyTitle: { id: 'files.layout.empty-folder-title', defaultMessage: 'This folder is empty' },
 	emptyDescription: {
 		id: 'files.layout.empty-folder-description',
@@ -166,7 +174,15 @@ const messages = defineMessages({
 		defaultMessage: 'Your file has been saved.',
 	},
 	saveFailed: { id: 'files.editor.save-failed-title', defaultMessage: 'Save failed' },
+	saveFailedText: {
+		id: 'files.editor.save-failed-text',
+		defaultMessage: 'Could not save the file.',
+	},
 	openFailed: { id: 'files.editor.failed-to-open-title', defaultMessage: 'Failed to open file' },
+	openFailedText: {
+		id: 'files.editor.failed-to-open-text',
+		defaultMessage: 'Could not load file contents.',
+	},
 	copyFailed: { id: 'files.row.copy-failed', defaultMessage: 'Copy failed' },
 	logShared: { id: 'files.editor.log-url-copied-title', defaultMessage: 'Log URL copied' },
 	logSharedText: {
@@ -198,14 +214,30 @@ const messages = defineMessages({
 		id: 'files.undo.redone-text',
 		defaultMessage: '{name} has been {kind, select, move {moved} other {renamed}} again',
 	},
+	revertFailed: {
+		id: 'files.undo.failed',
+		defaultMessage: '{by, select, undo {Undo} other {Redo}} failed',
+	},
+	revertFailedText: {
+		id: 'files.undo.failed-text',
+		defaultMessage: 'Failed to {by} the last {kind} operation',
+	},
+	deleted: { id: 'servers.files.deleted', defaultMessage: 'File deleted' },
+	deletedText: {
+		id: 'servers.files.deleted-text',
+		defaultMessage: 'Your file has been deleted.',
+	},
+	renamed: { id: 'servers.files.renamed', defaultMessage: 'Renamed' },
+	renamedText: { id: 'servers.files.renamed-text', defaultMessage: 'Renamed to {name}' },
+	moved: { id: 'servers.files.moved', defaultMessage: 'Moved' },
+	movedText: { id: 'servers.files.moved-text', defaultMessage: 'Moved to {destination}' },
+	fileCreated: { id: 'servers.files.file-created', defaultMessage: 'File created' },
+	folderCreated: { id: 'servers.files.folder-created', defaultMessage: 'Folder created' },
+	createdText: { id: 'servers.files.created', defaultMessage: 'Created {name}' },
 	zipCreated: { id: 'servers.files.zip-created', defaultMessage: 'ZIP created' },
 	extractionStarted: {
 		id: 'files.layout.extraction-started-title',
 		defaultMessage: 'Extraction started',
-	},
-	notUtf8: {
-		id: 'files.editor.not-utf8',
-		defaultMessage: "This file isn't UTF-8 text, so it can be read here but not changed.",
 	},
 	unsaved: { id: 'files.layout.unsaved-changes', defaultMessage: 'You have unsaved changes.' },
 	file: { id: 'files.type.file', defaultMessage: 'file' },
@@ -235,7 +267,6 @@ const messages = defineMessages({
 		defaultMessage:
 			'These files and folders, and everything in them, will be permanently deleted. This action cannot be undone.',
 	},
-	extracted: { id: 'files.layout.extracted', defaultMessage: 'Extracted {name}' },
 	conflictHeader: { id: 'files.conflict-modal.header', defaultMessage: 'Extract summary' },
 	conflictWarningHeader: {
 		id: 'files.conflict-modal.warning-header',
@@ -290,7 +321,7 @@ const FileAction = Schema.TaggedUnion({
 		/** The move takes back the last one, or makes it again. */
 		by: Schema.optional(Schema.Literals(['undo', 'redo'])),
 	},
-	Extract: { path: Schema.String, name: Schema.String },
+	Extract: { path: Schema.String },
 	Zip: { request: InstanceZipRequest },
 	Write: { path: Schema.String, text: Schema.String },
 	Upload: { folder: Schema.String, files: Schema.Array(Schema.instanceOf(File)) },
@@ -319,6 +350,12 @@ const failureTitles = {
 	Reveal: messages.openFailed,
 	Copy: messages.copyFailed,
 	Share: messages.shareFailed,
+}
+/** Said in place of the reason. */
+const failureTexts: Partial<Record<Failure, MessageDescriptor>> = {
+	Write: messages.saveFailedText,
+	Read: messages.openFailedText,
+	Share: messages.shareFailedText,
 }
 type Failure = keyof typeof failureTitles
 
@@ -402,6 +439,7 @@ const Message = UiSchema.TaggedEnum({
 	ConfirmedOverwrite: {},
 	ClickedItem: { item: InstanceFileItem },
 	PressedRow: { item: InstanceFileItem, x: Schema.Number, y: Schema.Number },
+	RightClickedRow: { path: Schema.String },
 	MovedPointer: { x: Schema.Number, y: Schema.Number, target: Schema.NullOr(Schema.String) },
 	ReleasedPointer: {},
 	CanceledPointer: {},
@@ -421,7 +459,6 @@ const Message = UiSchema.TaggedEnum({
 	ClickedShare: {},
 	SharedLog: {},
 	Saved: { path: Schema.String, text: Schema.String },
-	Extracted: { name: Schema.String },
 	Edited: { text: Schema.String },
 	ClickedSave: {},
 	ClickedReset: {},
@@ -429,7 +466,12 @@ const Message = UiSchema.TaggedEnum({
 	CheckedUpload: { ...Uploading.fields, conflicts: Schema.Array(Schema.String) },
 	/** `left` is what a bulk delete could not take, picked again for another try. */
 	FailedDelete: { left: Schema.Array(Schema.String), reason: Schema.String },
-	Done: { action: Schema.String },
+	Deleted: {},
+	Done: { action: FileAction },
+	RevertFailed: {
+		by: Schema.Literals(['undo', 'redo']),
+		kind: Schema.Literals(['move', 'rename']),
+	},
 	Copied: { title: Schema.String },
 	SettledRefresh: {},
 	Failed: {
@@ -663,20 +705,24 @@ export class ChangeFiles extends Command.Service<ChangeFiles>()('files/ChangeFil
 							onSuccess: () =>
 								action._tag === 'Write'
 									? Message.Saved({ path: action.path, text: action.text })
-									: action._tag === 'Extract'
-										? Message.Extracted({ name: action.name })
-										: action._tag === 'Move'
-											? Message.Moved({
-													source: action.source,
-													destination: action.destination,
-													by: action.by,
-												})
-											: Message.Done({ action: action._tag }),
-							onFailure: (error) =>
-								Message.Failed({
-									failure: action._tag === 'Move' && isRename(action) ? 'Rename' : action._tag,
-									reason: error.message,
-								}),
+									: action._tag === 'Move'
+										? Message.Moved({
+												source: action.source,
+												destination: action.destination,
+												by: action.by,
+											})
+										: Message.Done({ action }),
+							onFailure: (error) => {
+								if (action._tag !== 'Move')
+									return Message.Failed({ failure: action._tag, reason: error.message })
+								const rename = isRename(action)
+								return action.by === undefined
+									? Message.Failed({
+											failure: rename ? 'Rename' : 'Move',
+											reason: error.message,
+										})
+									: Message.RevertFailed({ by: action.by, kind: rename ? 'rename' : 'move' })
+							},
 						}),
 						Effect.provideContext(context),
 					),
@@ -704,7 +750,7 @@ export class DeleteFiles extends Command.Service<DeleteFiles>()('files/DeleteFil
 					).pipe(
 						Effect.map(([first, ...others]) =>
 							first === undefined
-								? Message.Done({ action: 'Delete' })
+								? Message.Deleted()
 								: Message.FailedDelete({
 										left: items.length > 1 ? [first, ...others].map(({ item }) => item.path) : [],
 										reason: causeMessage(first.cause),
@@ -749,6 +795,12 @@ export class CheckUpload extends Command.Service<CheckUpload>()('files/CheckUplo
 	)
 }
 
+/** Says a change worked. The source says so for a server only; an instance's list just changes. */
+const succeeded = (title: string, text?: string) =>
+	NotificationChange.Added({
+		notification: { title, ...(text === undefined ? {} : { text }), type: 'success' },
+	})
+
 const isUnsaved = (editing: typeof Editing.Type | null) =>
 	editing !== null && editing.text !== editing.original
 
@@ -774,7 +826,7 @@ const extract = (
 	ChangeFiles.make({
 		where,
 		instanceId,
-		action: { _tag: 'Extract', path: item.path, name: item.name },
+		action: { _tag: 'Extract', path: item.path },
 	})
 
 /** Which files extracting the zip `item` would replace, before it replaces any. */
@@ -923,14 +975,14 @@ class RootFolder extends Query.Service<RootFolder>()('files/RootFolder', {
 	)
 }
 
-const formatDate = (seconds: number) =>
-	new Intl.DateTimeFormat(undefined, {
+const formatDate = (intl: VIntl, seconds: number) =>
+	formatDateTime(intl, seconds * 1000, {
 		year: '2-digit',
 		month: '2-digit',
 		day: '2-digit',
 		hour: 'numeric',
 		minute: 'numeric',
-	}).format(seconds * 1000)
+	})
 
 // The old table's columns: size shows from 640px of table width, modified from 500px, created
 // from 900px.
@@ -976,6 +1028,8 @@ export const FileList = Html.component({
 		leaving: Schema.NullOr(Leaving),
 		/** The one open menu: a row's by its path, or the upload button's. */
 		menu: Schema.NullOr(Schema.String),
+		/** The row a right click is on, whose menu opens to the right of the pointer. */
+		rightClicked: Schema.NullOr(Schema.String),
 		stuck: Schema.Boolean,
 		/** Paths of the open folder's items picked for the selection bar. */
 		selected: Schema.Array(Schema.String),
@@ -1024,6 +1078,7 @@ export const FileList = Html.component({
 				undone: [],
 				leaving: null,
 				menu: null,
+				rightClicked: null,
 				stuck: false,
 				selected: [],
 				refreshing: false,
@@ -1063,7 +1118,15 @@ export const FileList = Html.component({
 					: next.run(ReadTextFile.make({ where, instanceId, path: editing }))
 			},
 			ToggledMenu: ($, { id, open }) =>
-				open ? $.evolve({ menu: id }) : $.model.menu === id ? $.evolve({ menu: null }) : $.model,
+				open
+					? $.evolve({ menu: id })
+					: $.model.menu === id
+						? $.evolve({
+								menu: null,
+								rightClicked: (path) => (path === id ? null : path),
+							})
+						: $.model,
+			RightClickedRow: ($, { path }) => $.evolve({ rightClicked: path }),
 			StuckHeader: ($, { stuck }) => $.evolve({ stuck }),
 			TriedToLeave: ($, { attempt }) => $.evolve({ leaving: { attempt, saving: false } }),
 			CanceledLeave: ($) => $.evolve({ leaving: null }),
@@ -1195,31 +1258,53 @@ export const FileList = Html.component({
 						)
 			},
 			Moved: ($, { source, destination, by }) => {
-				if (by === undefined)
-					return $.evolve({
+				const t = $.reads.intl.formatMessage
+				if (by === undefined) {
+					const next = $.evolve({
 						moves: [...$.model.moves, { source, destination }],
 						undone: [],
 					})
+					if ($.props.where._tag === 'Local') return next
+					return next.send(
+						Notifications,
+						isRename({ source, destination })
+							? succeeded(
+									t(messages.renamed),
+									t(messages.renamedText, { name: nameOf(destination) }),
+								)
+							: succeeded(
+									t(messages.moved),
+									t(messages.movedText, { destination: `/${destination}` }),
+								),
+					)
+				}
 				const move =
 					by === 'undo' ? { source: destination, destination: source } : { source, destination }
 				const kind = isRename(move) ? 'rename' : 'move'
 				const name = nameOf(move.source)
-				const t = $.reads.intl.formatMessage
 				return $.evolve(
 					by === 'undo'
 						? { undone: [...$.model.undone, move] }
 						: { moves: [...$.model.moves, move] },
 				).send(
 					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: t(by === 'undo' ? messages.undone : messages.redone, { kind }),
-							text: t(by === 'undo' ? messages.undoneText : messages.redoneText, { kind, name }),
-							type: 'success',
-						},
-					}),
+					succeeded(
+						t(by === 'undo' ? messages.undone : messages.redone, { kind }),
+						t(by === 'undo' ? messages.undoneText : messages.redoneText, { kind, name }),
+					),
 				)
 			},
+			RevertFailed: ($, { by, kind }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(messages.revertFailed, { by }),
+							text: $.reads.intl.formatMessage(messages.revertFailedText, { by, kind }),
+							type: 'error',
+						},
+					}),
+				),
 			PressedRow: ($, { item, x, y }) =>
 				$.evolve({
 					drag: { item, startX: x, startY: y, x, y, started: false, target: null },
@@ -1369,16 +1454,6 @@ export const FileList = Html.component({
 					? saved.run(Router.Retry.make({ attempt: leaving.attempt }).pipe(Command.asNoop))
 					: saved
 			},
-			Extracted: ($, { name }) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.extracted, { name }),
-							type: 'success',
-						},
-					}),
-				),
 			ChoseFiles: ($, { files }) =>
 				files.length === 0
 					? $.model
@@ -1407,25 +1482,49 @@ export const FileList = Html.component({
 						},
 					}),
 				),
-			Done: ($, { action }) =>
-				action === 'Zip'
-					? $.send(
+			Deleted: ($) =>
+				$.props.where._tag === 'Local'
+					? $.model
+					: $.send(
 							Notifications,
-							NotificationChange.Added({
-								notification: {
-									title: $.reads.intl.formatMessage(messages.zipCreated),
-									type: 'success',
-								},
-							}),
-						)
-					: $.model,
+							succeeded(
+								$.reads.intl.formatMessage(messages.deleted),
+								$.reads.intl.formatMessage(messages.deletedText),
+							),
+						),
+			Done: ($, { action }) => {
+				const t = $.reads.intl.formatMessage
+				if (action._tag === 'Zip')
+					return $.send(
+						Notifications,
+						succeeded(
+							t(messages.zipCreated),
+							action.request.target_type === 'ManyPaths'
+								? t(messages.createdText, { name: `/${action.request.target}` })
+								: undefined,
+						),
+					)
+				if (
+					$.props.where._tag === 'Local' ||
+					(action._tag !== 'CreateFile' && action._tag !== 'CreateFolder')
+				)
+					return $.model
+				return $.send(
+					Notifications,
+					succeeded(
+						t(action._tag === 'CreateFile' ? messages.fileCreated : messages.folderCreated),
+						t(messages.createdText, { name: nameOf(action.path) }),
+					),
+				)
+			},
 			Failed: ($, { failure, reason }) => {
+				const text = failureTexts[failure]
 				const told = $.evolve({ leaving: null }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
 							title: $.reads.intl.formatMessage(failureTitles[failure]),
-							text: reason,
+							text: text === undefined ? reason : $.reads.intl.formatMessage(text),
 							type: 'error',
 						},
 					}),
@@ -1523,6 +1622,7 @@ export const FileList = Html.component({
 			const selected = shown.filter((item) => model.selected.includes(item.path))
 			const allSelected = shown.length > 0 && selected.length === shown.length
 			const { dialog } = model
+			const problem = nameProblem(dialog, model.name, items)
 			return h.div.class('flex flex-col gap-4 pb-6').children(
 				// The old App fades the whole tab in, its bar too, not only the rows.
 				ReadyTransition(h, {
@@ -1560,8 +1660,6 @@ export const FileList = Html.component({
 							},
 							onOpen: (path) => Message.Opened({ path }),
 						}),
-						model.editing?.lossy === true &&
-							Admonition(h, { type: 'info', body: intl.formatMessage(messages.notUtf8) }),
 						opened !== null
 							? model.image !== null
 								? FileImage(h, { key: `image:${opened}`, props: { blob: model.image } })
@@ -1590,7 +1688,7 @@ export const FileList = Html.component({
 										drop
 											.root(
 												h.div.class(
-													'@container relative flex flex-col overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm data-[drag-over]:border-brand',
+													'@container relative flex flex-col overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm',
 													model.stuck && 'border-t-0',
 												),
 											)
@@ -1673,16 +1771,37 @@ export const FileList = Html.component({
 																			refused,
 																			drag: model.drag,
 																			menuOpen: model.menu === item.path,
+																			rightClicked: model.rightClicked === item.path,
 																		}),
 																	),
 																),
 												}),
+												drop.dragOver &&
+													h.div
+														.key('drop-overlay')
+														.class(
+															'absolute inset-0 flex items-center justify-center rounded-2xl bg-black/60 text-contrast shadow',
+														)
+														.children(
+															h.div
+																.class('text-center')
+																.children(
+																	UploadIcon(h)
+																		.class('mx-auto h-16 w-16 shadow-2xl')
+																		.attr('aria-hidden', 'true'),
+																	h.p
+																		.class('mt-2 text-xl')
+																		.children(
+																			intl.formatMessage(messages.dropToUpload, { type: 'files' }),
+																		),
+																),
+														),
 											),
 								}),
 					),
 				}),
 				opened === null && selected.length > 0 && SelectionBar(h, intl, selected, refused),
-				isUnsaved(model.editing) && UnsavedBar(h, intl, openedReadOnly),
+				isUnsaved(model.editing) && UnsavedBar(h, intl, openedReadOnly, refused),
 				UnsavedModal(h, intl, model.leaving?.saving === false, h.props.busy),
 				model.drag !== null &&
 					model.drag.started &&
@@ -1699,10 +1818,8 @@ export const FileList = Html.component({
 						.children(model.drag.item.name),
 				NameModal(h, intl, dialog, model.name, {
 					folder: model.path,
-					problem:
-						model.submitted || dialog._tag === 'Zip'
-							? nameProblem(dialog, model.name, items)
-							: undefined,
+					// A taken archive name says so at once, anything else once it was submitted.
+					problem: model.submitted || problem === messages.zipNameTaken ? problem : undefined,
 				}),
 				DeleteModal(h, intl, dialog._tag === 'Delete' ? dialog.items : []),
 				Conflicts(
@@ -1747,14 +1864,12 @@ const ListFailed = (
 ) => {
 	const title = intl.formatMessage(messages.errorTitle)
 	const error = Option.getOrUndefined(Cause.findErrorOption(cause))
-	if (error?._tag === 'InstanceNotFound') return LoadFailed(h, intl, where, title, cause)
+	if (where._tag === 'Local' && error?._tag === 'InstanceNotFound')
+		return LoadFailed(h, intl, where, title, cause)
 	return EmptyState(h, {
-		type: 'error',
+		icon: FileIcon,
 		heading: title,
-		description:
-			error?._tag === 'FileNotFound'
-				? intl.formatMessage(messages.errorMessage)
-				: causeMessage(cause),
+		description: intl.formatMessage(messages.errorMessage),
 		hidePattern: true,
 		actions: [
 			Button(h, { type: 'outlined', size: 'lg' })
@@ -1781,8 +1896,8 @@ const SortHeader = (
 			sort.sortField === field ? (sort.sortDesc ? 'descending' : 'ascending') : 'none',
 		)
 		.class(
-			'cursor-pointer appearance-none items-center justify-start gap-1 truncate border-0 bg-transparent p-0 text-left font-semibold text-secondary hover:text-primary',
-			cell ?? 'flex',
+			'cursor-pointer appearance-none items-center justify-start truncate border-0 bg-transparent p-0 text-left font-semibold text-secondary hover:text-primary',
+			cell === undefined ? 'flex gap-1.5' : `${cell} gap-1`,
 			sort.sortField === field && '!text-contrast',
 		)
 		.on('click', Message.Sorted({ field }))
@@ -1821,6 +1936,7 @@ const Row = (
 		refused,
 		drag,
 		menuOpen,
+		rightClicked,
 	}: {
 		readonly selected: boolean
 		readonly index: number
@@ -1830,6 +1946,7 @@ const Row = (
 		readonly refused: string | undefined
 		readonly drag: Drag | null
 		readonly menuOpen: boolean
+		readonly rightClicked: boolean
 	},
 ) => {
 	const t = intl.formatMessage
@@ -1942,7 +2059,11 @@ const Row = (
 		.on(
 			'pointerdown',
 			({ button, x, y }) =>
-				button === 0 && !readOnly ? Message.PressedRow({ item, x, y }) : undefined,
+				button === 2
+					? Message.RightClickedRow({ path: item.path })
+					: button === 0 && !readOnly
+						? Message.PressedRow({ item, x, y })
+						: undefined,
 			{ capturePointer: true },
 		)
 		.on('pointermove', ({ x, y }) =>
@@ -1954,6 +2075,7 @@ const Row = (
 		key: item.path,
 		label: t(commonMessages.actionsLabel),
 		open: menuOpen,
+		atPointer: rightClicked,
 		onOpenChange: (open) => Message.ToggledMenu({ id: item.path, open }),
 		options,
 		view: (menu) =>
@@ -1989,10 +2111,10 @@ const Row = (
 					),
 				h.span
 					.class(CREATED_CELL, 'text-nowrap text-sm text-secondary')
-					.children(formatDate(item.created)),
+					.children(formatDate(intl, item.created)),
 				h.span
 					.class(MODIFIED_CELL, 'text-nowrap text-sm text-secondary')
-					.children(formatDate(item.modified)),
+					.children(formatDate(intl, item.modified)),
 				guard('grid min-w-[51px] shrink-0 items-center justify-items-end @[900px]:ml-8').children(
 					h.span
 						.attr('aria-hidden', 'true')
@@ -2019,6 +2141,7 @@ const NameModal = (
 	{ folder, problem }: { readonly folder: string; readonly problem: MessageDescriptor | undefined },
 ) => {
 	const t = intl.formatMessage
+	const zip = dialog._tag === 'Zip'
 	const typeOf = (type: InstanceFileItem['type']) =>
 		t(type === 'directory' ? messages.folder : messages.file)
 	const shown =
@@ -2063,13 +2186,14 @@ const NameModal = (
 			open: shown !== undefined,
 			header: shown?.header,
 			maxWidth: '500px',
+			noPadding: zip,
 			hasActions: true,
 		},
 		onEmit: { Hide: () => Message.ClosedDialog(), AfterHide: () => undefined },
 		slots: {
 			body: h.form
 				.attr('id', 'file-name')
-				.class('flex flex-col gap-6 md:min-w-[400px]')
+				.class('flex flex-col gap-6 md:min-w-[400px]', zip && 'px-6 pt-6')
 				.on('submit', Message.Submitted())
 				.children(
 					dialog._tag === 'Move' &&
@@ -2089,8 +2213,12 @@ const NameModal = (
 							inputAttrs: { autofocus: '' },
 							onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
 						}),
-						problem !== undefined &&
-							h.div.attr('aria-live', 'polite').class('text-sm text-red').children(t(problem)),
+						// A zip's line is always there, so the popup keeps its height as the name is typed.
+						(zip || problem !== undefined) &&
+							h.div
+								.attr('aria-live', 'polite')
+								.class('text-sm text-red', zip && 'min-h-5')
+								.children(problem === undefined ? '' : t(problem)),
 					),
 				),
 			actions: h.div.class('flex justify-end gap-2').children(
@@ -2166,7 +2294,7 @@ const DeleteModal = (h: H, intl: VIntl, items: ReadonlyArray<InstanceFileItem>) 
 }
 
 /** The bar over an edited file, in the look of `FloatingActionBar`, which counts a selection. */
-const UnsavedBar = (h: H, intl: VIntl, readOnly: boolean) =>
+const UnsavedBar = (h: H, intl: VIntl, readOnly: boolean, refused: string | undefined) =>
 	h.div
 		.key('unsaved')
 		.attr('aria-live', 'polite')
@@ -2176,22 +2304,24 @@ const UnsavedBar = (h: H, intl: VIntl, readOnly: boolean) =>
 		.children(
 			h.div
 				.class(
-					'pointer-events-auto mx-auto flex w-fit min-w-[min(560px,100%)] max-w-full items-center gap-1.5 rounded-[20px] border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 md:max-w-[75%]',
+					'pointer-events-auto mx-auto flex w-fit min-w-[min(560px,100%)] max-w-full items-center gap-1.5 rounded-[20px] border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)] md:max-w-[75%]',
 				)
 				.children(
 					h.p
-						.class('m-0 px-1 text-sm font-semibold md:text-base')
+						.class('m-0 text-sm font-semibold md:text-base')
 						.children(intl.formatMessage(messages.unsaved)),
-					h.div
-						.class('ml-auto flex gap-2')
-						.children(
-							Button(h, { type: 'quiet' })
-								.on('click', Message.ClickedReset())
-								.children(HistoryIcon(h), intl.formatMessage(commonMessages.resetButton)),
-							Button(h, { type: 'colored', color: 'brand', disabled: readOnly })
+					h.div.class('ml-auto flex gap-2').children(
+						Button(h, { type: 'quiet' })
+							.on('click', Message.ClickedReset())
+							.children(HistoryIcon(h), intl.formatMessage(commonMessages.resetButton)),
+						Tooltip(h, {
+							key: 'save',
+							text: refused,
+							trigger: Button(h, { type: 'colored', color: 'brand', disabled: readOnly })
 								.on('click', Message.ClickedSave())
 								.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
-						),
+						}),
+					),
 				),
 		)
 
@@ -2216,10 +2346,13 @@ const UnsavedModal = (h: H, intl: VIntl, open: boolean, busy: string | undefined
 				Button(h, { type: 'colored', color: 'red' })
 					.on('click', Message.DiscardedChanges())
 					.children(TrashIcon(h), intl.formatMessage(messages.discard)),
-				Button(h, { type: 'colored', color: 'green', disabled: busy !== undefined })
-					.attr('title', busy)
-					.on('click', Message.SavedBeforeLeaving())
-					.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
+				Tooltip(h, {
+					key: 'save',
+					text: busy,
+					trigger: Button(h, { type: 'colored', color: 'green', disabled: busy !== undefined })
+						.on('click', Message.SavedBeforeLeaving())
+						.children(SaveIcon(h), intl.formatMessage(commonMessages.saveButton)),
+				}),
 			),
 		},
 	})
@@ -2237,19 +2370,27 @@ const SelectionBar = (
 		count: selected.length,
 		onClear: Message.ClearedSelection(),
 		actions: [
-			FloatingActionBarButton(h, {
-				label: intl.formatMessage(messages.createZip),
-				icon: FolderArchiveIcon,
-				disabled: refused !== undefined,
-			}).on('click', Message.OpenedDialog({ dialog: { _tag: 'Zip' } })),
+			Tooltip(h, {
+				key: 'zip',
+				text: refused,
+				trigger: FloatingActionBarButton(h, {
+					label: intl.formatMessage(messages.createZip),
+					icon: FolderArchiveIcon,
+					disabled: refused !== undefined,
+				}).on('click', Message.OpenedDialog({ dialog: { _tag: 'Zip' } })),
+			}),
 			FloatingActionBarDivider(h),
-			FloatingActionBarButton(h, {
-				label: intl.formatMessage(commonMessages.deleteLabel),
-				icon: TrashIcon,
-				color: 'red',
-				interaction: 'filled',
-				disabled: refused !== undefined || selected.some((item) => item.readOnly),
-			}).on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: selected } })),
+			Tooltip(h, {
+				key: 'delete',
+				text: refused,
+				trigger: FloatingActionBarButton(h, {
+					label: intl.formatMessage(commonMessages.deleteLabel),
+					icon: TrashIcon,
+					color: 'red',
+					interaction: 'filled',
+					disabled: refused !== undefined || selected.some((item) => item.readOnly),
+				}).on('click', Message.OpenedDialog({ dialog: { _tag: 'Delete', items: selected } })),
+			}),
 		],
 	})
 
@@ -2325,12 +2466,15 @@ const Conflicts = (
 															index === count - 1 ? 'bg-transparent' : 'bg-surface-5',
 														),
 													),
-												h.span
-													.class(
-														'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium text-contrast',
-													)
-													.attr('title', file)
-													.children(t(messages.overwriteFile, { path: file })),
+												Tooltip(h, {
+													key: `path:${file}`,
+													text: file,
+													trigger: h.a
+														.class(
+															'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium text-contrast',
+														)
+														.children(t(messages.overwriteFile, { path: file })),
+												}),
 											),
 									),
 								),

@@ -4,8 +4,10 @@ import { AutoLink } from '@amberite/ui/components/base/AutoLink'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { LoadingIndicator } from '@amberite/ui/components/base/LoadingIndicator'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -21,7 +23,8 @@ import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component, UiSchema, type View } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Component, Subscription, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../routes.ts'
@@ -116,10 +119,7 @@ const messages = defineMessages({
 	servers: { id: 'installation-settings.type.server-possessive', defaultMessage: "server's" },
 	instances: { id: 'installation-settings.type.instance-possessive', defaultMessage: "instance's" },
 	loaderVersion: { id: 'installation-settings.loader-version', defaultMessage: '{loader} version' },
-	searchGameVersion: {
-		id: 'installation-settings.search-game-version',
-		defaultMessage: 'Search game version...',
-	},
+	saving: { id: 'installation-settings.saving', defaultMessage: 'Saving...' },
 	reinstalling: {
 		id: 'installation-settings.reinstalling-modpack',
 		defaultMessage: 'Reinstalling modpack',
@@ -147,7 +147,7 @@ export const InstalledPack = Schema.Struct({
 	 * else owns. The last two may have a modpack to show.
 	 */
 	kind: Schema.Literals(['modrinth', 'file', 'instance', 'project', 'shared']),
-	/** Null while it loads, or without a modpack to show. */
+	/** Null without a modpack to show. */
 	title: Schema.NullOr(Schema.String),
 	iconUrl: Schema.NullOr(Schema.String),
 	link: Schema.NullOr(Schema.String),
@@ -168,12 +168,12 @@ export type InstalledPack = typeof InstalledPack.Type
 export const Installation = Schema.Struct({
 	loader: ModLoader,
 	gameVersion: Schema.String,
-	/** Null for vanilla, and for the newest stable one while it loads. */
+	/** Null for vanilla, and for the newest one while it loads. */
 	loaderVersion: Schema.NullOr(Schema.String),
 })
 export type Installation = typeof Installation.Type
 
-/** The installation an edit picks, before it saves. A null loader version is the newest stable. */
+/** The installation an edit picks, before it saves. A null loader version is the newest. */
 const Draft = Schema.Struct({ ...Installation.fields, snapshots: Schema.Boolean })
 
 const Message = UiSchema.TaggedEnum({
@@ -217,13 +217,13 @@ export const InstallationSettings = Html.component({
 			loaderVersion: Schema.NullOr(Schema.String),
 		}),
 		pack: Schema.NullOr(InstalledPack),
+		/** The pack is still looked up. */
+		loading: Schema.Boolean,
 		/** A member's copy of a shared instance, which its owner's updates change. */
 		managed: Schema.Boolean,
 		/** Something else is changing it. */
 		busy: Schema.Boolean,
 		busyMessage: Schema.NullOr(Schema.String),
-		/** Why a pack cannot be changed or reinstalled from here, or null when it can. */
-		packLocked: Schema.NullOr(Schema.String),
 		/** The change the parent is making now. */
 		running: Schema.NullOr(Schema.Literals(['save', 'repair', 'reinstall', 'unlink'])),
 	}),
@@ -263,6 +263,14 @@ export const InstallationSettings = Html.component({
 })
 	.make({
 		init: () => ({ draft: null, pending: null, asking: null }),
+		// The form stays while it saves, and closes once what is installed changed.
+		subscriptions: ({ props: { installed } }) => [
+			Subscription.make(
+				'installed',
+				`${installed.loader} ${installed.gameVersion} ${installed.loaderVersion}`,
+				() => Stream.make(Message.Edited({ draft: null })),
+			),
+		],
 		update: ($, message) => {
 			const act = (action: InstallationAction) =>
 				$.evolve({ asking: null, draft: null }).emit(
@@ -287,15 +295,13 @@ export const InstallationSettings = Html.component({
 									? 'game-version-change'
 									: null
 					return variant === null
-						? $.evolve({ draft: null }).emit(
-								InstallationSettingsEvents.Saved({ installation, content: 'keep' }),
-							)
+						? $.emit(InstallationSettingsEvents.Saved({ installation, content: 'keep' }))
 						: $.evolve({ pending: { installation, variant } })
 				},
 				PickedContentChange: ({ change }) =>
 					$.model.pending === null
 						? $.model
-						: $.evolve({ pending: null, draft: null }).emit(
+						: $.evolve({ pending: null }).emit(
 								InstallationSettingsEvents.Saved({
 									installation: $.model.pending.installation,
 									content: change,
@@ -313,10 +319,15 @@ export const InstallationSettings = Html.component({
 		},
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
-			const { of, installed, pack, managed, busyMessage, packLocked, running } = h.props
+			const { of, installed, pack, managed, busyMessage, running } = h.props
 			const isServer = of._tag === 'Server'
 			const busy = h.props.busy || running !== null
 			const why = busyMessage ?? undefined
+			const explained = <R>(key: string, trigger: View.Content<Message, R>) =>
+				HoverTip(h, { key, text: why, labelled: false, trigger })
+			// A Core installs a Modrinth modpack from a file only, so it has no version to change to.
+			const reinstallable =
+				pack !== null && (pack.kind === 'file' || (pack.kind === 'modrinth' && !isServer))
 			const heading = (text: string) =>
 				h.h2.class('m-0 text-lg font-semibold text-contrast').children(text)
 			const section = <R = never>(...children: ReadonlyArray<View.Content<Message, R> | false>) =>
@@ -344,7 +355,7 @@ export const InstallationSettings = Html.component({
 								.class('flex items-center justify-between')
 								.children(
 									h.span.class('text-primary').children(label),
-									h.span.class('font-semibold text-contrast').children(value ?? '-'),
+									h.span.class('font-semibold text-contrast').children(value),
 								),
 						),
 					)
@@ -354,17 +365,19 @@ export const InstallationSettings = Html.component({
 				section(
 					heading(t(isServer ? messages.repairServer : messages.repairInstance)),
 					h.div.children(
-						Button(h, { disabled: busy })
-							.attr('title', why)
-							.on('click', Message.Asked({ action: 'repair', shift: false }))
-							.children(
-								HammerIcon(h).class('size-5').attr('aria-hidden', 'true'),
-								t(
-									running === 'repair'
-										? commonMessages.repairingButton
-										: commonMessages.repairButton,
+						explained(
+							'repair',
+							Button(h, { disabled: busy })
+								.on('click', Message.Asked({ action: 'repair', shift: false }))
+								.children(
+									HammerIcon(h).class('size-5').attr('aria-hidden', 'true'),
+									t(
+										running === 'repair'
+											? commonMessages.repairingButton
+											: commonMessages.repairButton,
+									),
 								),
-							),
+						),
 					),
 					h.span
 						.class('text-primary')
@@ -373,9 +386,8 @@ export const InstallationSettings = Html.component({
 						),
 				)
 
-			const packCard = (pack: InstalledPack) => {
+			const packCard = (pack: InstalledPack, title: string) => {
 				const { owner, versionNumber, filename } = pack
-				const title = pack.title ?? t(commonMessages.loadingLabel)
 				const link = pack.link ?? undefined
 				const bottomVersion = filename === null ? versionNumber : null
 				return section(
@@ -450,17 +462,21 @@ export const InstallationSettings = Html.component({
 									),
 							),
 						),
-					...(pack.kind === 'modrinth' || pack.kind === 'file'
+					...(reinstallable
 						? [
-								h.div.class('flex flex-wrap gap-2').children(
-									Button(h, { disabled: busy || packLocked !== null || pack.title === null })
-										.attr('title', packLocked ?? why)
-										.on('click', Message.ClickedChangeVersion())
-										.children(
-											ArrowLeftRightIcon(h).class('size-5').attr('aria-hidden', 'true'),
-											t(commonMessages.changeVersionButton),
+								h.div
+									.class('flex flex-wrap gap-2')
+									.children(
+										explained(
+											'change-version',
+											Button(h, { disabled: busy })
+												.on('click', Message.ClickedChangeVersion())
+												.children(
+													ArrowLeftRightIcon(h).class('size-5').attr('aria-hidden', 'true'),
+													t(commonMessages.changeVersionButton),
+												),
 										),
-								),
+									),
 								managed &&
 									Admonition(h, {
 										type: 'warning',
@@ -484,19 +500,21 @@ export const InstallationSettings = Html.component({
 								}),
 					),
 					h.div.children(
-						Button(h, { type: 'colored', color: 'orange', disabled: busy })
-							.attr('title', why)
-							.on('click', ({ shift }) => Message.Asked({ action: 'unlink', shift }))
-							.children(
-								UnlinkIcon(h).class('size-5').attr('aria-hidden', 'true'),
-								t(
-									pack.kind === 'instance'
-										? messages.unlinkInstanceButton
-										: pack.kind === 'project'
-											? messages.unlink
-											: commonMessages.unlinkModpackButton,
+						explained(
+							'unlink',
+							Button(h, { type: 'colored', color: 'orange', disabled: busy })
+								.on('click', ({ shift }) => Message.Asked({ action: 'unlink', shift }))
+								.children(
+									UnlinkIcon(h).class('size-5').attr('aria-hidden', 'true'),
+									t(
+										pack.kind === 'instance'
+											? messages.unlinkInstanceButton
+											: pack.kind === 'project'
+												? messages.unlink
+												: commonMessages.unlinkModpackButton,
+									),
 								),
-							),
+						),
 					),
 					h.span.class('text-primary').children(
 						pack.kind === 'instance'
@@ -512,17 +530,19 @@ export const InstallationSettings = Html.component({
 				section(
 					heading(t(messages.reinstallTitle)),
 					h.div.children(
-						Button(h, { type: 'colored', color: 'red', disabled: busy || packLocked !== null })
-							.attr('title', packLocked ?? why)
-							.on('click', ({ shift }) => Message.Asked({ action: 'reinstall', shift }))
-							.children(
-								DownloadIcon(h).class('size-5').attr('aria-hidden', 'true'),
-								t(
-									running === 'reinstall'
-										? messages.reinstalling
-										: commonMessages.reinstallModpackButton,
+						explained(
+							'reinstall',
+							Button(h, { type: 'colored', color: 'red', disabled: busy })
+								.on('click', ({ shift }) => Message.Asked({ action: 'reinstall', shift }))
+								.children(
+									DownloadIcon(h).class('size-5').attr('aria-hidden', 'true'),
+									t(
+										running === 'reinstall'
+											? messages.reinstalling
+											: commonMessages.reinstallModpackButton,
+									),
 								),
-							),
+						),
 					),
 					h.span.class('text-primary').children(
 						t(messages.reinstallDescription, {
@@ -538,23 +558,25 @@ export const InstallationSettings = Html.component({
 					...(pack === null
 						? [
 								h.div.class('flex flex-wrap gap-2').children(
-									Button(h, { type: 'colored', color: 'orange', disabled: busy })
-										.attr('title', why)
-										.on(
-											'click',
-											Message.Edited({
-												draft: {
-													loader: installed.loader ?? 'vanilla',
-													gameVersion: installed.gameVersion ?? '',
-													loaderVersion: installed.loaderVersion,
-													snapshots: false,
-												},
-											}),
-										)
-										.children(
-											PencilIcon(h).class('size-5').attr('aria-hidden', 'true'),
-											t(commonMessages.editButton),
-										),
+									explained(
+										'edit',
+										Button(h, { type: 'colored', color: 'orange', disabled: busy })
+											.on(
+												'click',
+												Message.Edited({
+													draft: {
+														loader: installed.loader ?? 'vanilla',
+														gameVersion: installed.gameVersion ?? '',
+														loaderVersion: installed.loaderVersion,
+														snapshots: false,
+													},
+												}),
+											)
+											.children(
+												PencilIcon(h).class('size-5').attr('aria-hidden', 'true'),
+												t(commonMessages.editButton),
+											),
+									),
 								),
 								h.div
 									.class('flex items-start gap-2')
@@ -596,11 +618,12 @@ export const InstallationSettings = Html.component({
 				const loaderVersion =
 					draft.loader === 'vanilla'
 						? null
-						: ((
-								loaderVersions.find((each) => each.id === draft.loaderVersion) ??
-								loaderVersions.find((each) => each.stable) ??
-								loaderVersions[0]
-							)?.id ?? null)
+						: ((loaderVersions.find((each) => each.id === draft.loaderVersion) ?? loaderVersions[0])
+								?.id ?? null)
+				const hasSnapshots = all.some(
+					({ version, versionType }) =>
+						versionType !== 'release' && (supported === 'any' || supported?.has(version) === true),
+				)
 				const changed =
 					draft.loader !== installed.loader ||
 					draft.gameVersion !== installed.gameVersion ||
@@ -625,6 +648,8 @@ export const InstallationSettings = Html.component({
 									items: (isServer ? serverLoaders : newInstanceLoaders).map((value) => ({
 										value,
 										label: formatLoaderLabel(value),
+										disabled: busy,
+										tooltip: busy ? why : undefined,
 									})),
 									value: draft.loader,
 									onSelect: (loader) => edit({ loader, loaderVersion: null }),
@@ -638,17 +663,24 @@ export const InstallationSettings = Html.component({
 										options: gameVersions.map((id) => ({ value: id, label: id })),
 										value: draft.gameVersion === '' ? null : draft.gameVersion,
 										placeholder: t(commonMessages.selectVersionPlaceholder),
-										searchPlaceholder: t(messages.searchGameVersion),
-										emptyLabel: t(commonMessages.loadingLabel),
+										emptyLabel: t(
+											AsyncResult.isInitial(h.queries.gameVersions) || supported === undefined
+												? commonMessages.loadingLabel
+												: commonMessages.noResultsFoundLabel,
+										),
 										disabled: busy,
-										footer: {
-											label: t(
-												draft.snapshots
-													? commonMessages.hideSnapshotsButton
-													: commonMessages.showAllVersionsButton,
-											),
-											on: draft.snapshots,
-										},
+										...(hasSnapshots
+											? {
+													footer: {
+														label: t(
+															draft.snapshots
+																? commonMessages.hideSnapshotsButton
+																: commonMessages.showAllVersionsButton,
+														),
+														on: draft.snapshots,
+													},
+												}
+											: {}),
 									},
 									onEmit: {
 										Selected: ({ value }) => edit({ gameVersion: value, loaderVersion: null }),
@@ -669,8 +701,11 @@ export const InstallationSettings = Html.component({
 											})),
 											value: loaderVersion,
 											placeholder: t(commonMessages.selectVersionPlaceholder),
-											searchPlaceholder: t(commonMessages.searchVersionPlaceholder),
-											emptyLabel: t(commonMessages.loadingLabel),
+											emptyLabel: t(
+												AsyncResult.isInitial(h.queries.loaderVersions)
+													? commonMessages.loadingLabel
+													: commonMessages.noResultsFoundLabel,
+											),
 											disabled: busy,
 										},
 										onEmit: {
@@ -680,23 +715,28 @@ export const InstallationSettings = Html.component({
 									}),
 								),
 							h.div.class('flex flex-wrap gap-2').children(
-								Button(h, {
-									type: 'colored',
-									color: 'brand',
-									disabled: !valid || !changed || busy,
-								})
-									.attr('title', why)
-									.on(
-										'click',
-										Message.ClickedSave({
-											installation: {
-												loader: draft.loader,
-												gameVersion: draft.gameVersion,
-												loaderVersion,
-											},
-										}),
-									)
-									.children(SaveIcon(h).attr('aria-hidden', 'true'), t(commonMessages.saveButton)),
+								explained(
+									'save',
+									Button(h, {
+										type: 'colored',
+										color: 'brand',
+										disabled: !valid || !changed || busy,
+									})
+										.on(
+											'click',
+											Message.ClickedSave({
+												installation: {
+													loader: draft.loader,
+													gameVersion: draft.gameVersion,
+													loaderVersion,
+												},
+											}),
+										)
+										.children(
+											SaveIcon(h).attr('aria-hidden', 'true'),
+											t(running === 'save' ? messages.saving : commonMessages.saveButton),
+										),
+								),
 								Button(h, { type: 'outlined' })
 									.on('click', Message.Edited({ draft: null }))
 									.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
@@ -705,12 +745,14 @@ export const InstallationSettings = Html.component({
 				)
 			}
 
+			if (h.props.loading)
+				return h.div.class('flex items-center justify-center py-12').children(LoadingIndicator(h))
 			return h.div.class('flex flex-col gap-6').children(
 				pack === null && model.draft !== null ? form(model.draft) : shown(),
 				pack !== null && [
-					(pack.title !== null || pack.kind === 'modrinth') && packCard(pack),
+					pack.title !== null && packCard(pack, pack.title),
 					!managed && unlink(pack),
-					(pack.kind === 'modrinth' || pack.kind === 'file') && reinstall(),
+					reinstallable && reinstall(),
 				],
 				(pack === null
 					? installed.loader !== 'vanilla' && installed.loader !== null

@@ -23,6 +23,7 @@ it.effect('shows the live log of the instance, and offers no Share before it has
 					filters: ['all'],
 					clears: 0,
 					scrolls: 0,
+					shares: 0,
 				}),
 			)
 			.expect(HtmlLocator.role('button', { name: 'Share' }))

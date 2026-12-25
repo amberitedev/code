@@ -160,7 +160,7 @@ export const Input = <M, R = never>(
 		.attr('value', value === undefined ? undefined : String(value))
 		.attr('readonly', readonly ? '' : undefined)
 		.class(
-			'min-w-0 appearance-none !min-h-0 !border-0 !bg-transparent !p-0 font-medium text-primary !shadow-none !outline-hidden placeholder:text-secondary focus:ring-0',
+			'min-w-0 appearance-none !min-h-0 !border-0 !bg-transparent !p-0 font-medium text-primary !shadow-none !outline-hidden placeholder:text-secondary focus:text-contrast focus:ring-0',
 			hasSuffix ? 'col-start-1 row-start-1 w-0 !min-w-full' : 'w-full flex-1',
 			inputClass,
 			controlClass,
@@ -179,7 +179,7 @@ export const Input = <M, R = never>(
 			(icon !== undefined || leading !== undefined) &&
 				h.span
 					.class(
-						'flex size-5 shrink-0 items-center justify-center text-secondary transition-colors [&>svg]:size-5',
+						'flex size-5 shrink-0 items-center justify-center text-secondary opacity-60 transition-colors group-focus-within/input:text-contrast group-focus-within/input:opacity-100 [&>svg]:size-5',
 					)
 					.attr('aria-hidden', 'true')
 					.children(leading ?? (icon && icon(h))),
@@ -192,7 +192,10 @@ export const Input = <M, R = never>(
 					h.div.class('flex min-w-0 flex-1 items-baseline').children(
 						prefix !== undefined &&
 							h.span
-								.class('shrink-0 font-medium text-secondary transition-colors', textSize)
+								.class(
+									'shrink-0 font-medium text-secondary opacity-60 transition-colors group-focus-within/input:text-contrast group-focus-within/input:opacity-100',
+									textSize,
+								)
 								.children(prefix),
 						h.div.class(hasSuffix ? 'grid min-w-0' : 'contents').children(
 							hasSuffix &&

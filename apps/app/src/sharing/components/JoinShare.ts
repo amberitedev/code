@@ -148,10 +148,10 @@ export const JoinShareEvents = UiSchema.TaggedEnum({
 })
 
 /**
- * The file of an icon its owner made in the icon editor, which a share carries as its settings
- * alone. A share still installs when it can't be drawn, without an icon.
+ * Draws the icon its owner made in the icon editor, which a share carries as its settings alone, to
+ * a file. Null when it can't be drawn, as the share still installs without one.
  */
-const drawShareIcon = (fs: FileSystem.FileSystem, config: IconConfig) => {
+export const drawShareIcon = (fs: FileSystem.FileSystem, config: IconConfig) => {
 	const symbol = getIconSymbolAsset(config.symbol)
 	if (symbol === undefined) return Effect.succeed(null)
 	return drawIconFile(fs, config, symbol).pipe(

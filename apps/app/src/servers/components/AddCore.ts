@@ -48,6 +48,8 @@ const refusal = (error: unknown) => {
 			return 'Too many wrong codes. Wait a few minutes and try again.'
 		case 'Forbidden':
 			return 'That Core is already signed in to another account.'
+		case 'InvalidCredentials':
+			return 'Sign in to add a Core.'
 		default:
 			return 'Could not add the Core. Please try again.'
 	}

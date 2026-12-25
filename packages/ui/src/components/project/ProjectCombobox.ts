@@ -1,5 +1,6 @@
 import PackageIcon from '@modrinth/assets/icons/package.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Combobox } from 'effect/ui/kit'
 
@@ -33,6 +34,7 @@ export const ProjectCombobox = <M>(
 		autofocus = false,
 		side = 'bottom',
 		size = 'standard',
+		hint,
 	}: {
 		readonly key: string
 		readonly open: boolean
@@ -48,6 +50,8 @@ export const ProjectCombobox = <M>(
 		/** Where the list opens while there is room for it. */
 		readonly side?: 'top' | 'bottom'
 		readonly size?: InputSize
+		/** Says at the end of the highlighted row what picking it does, as the creation flow's search. */
+		readonly hint?: (id: string) => View.Children<M, never>
 	},
 ) =>
 	Combobox(h, {
@@ -61,7 +65,7 @@ export const ProjectCombobox = <M>(
 			autoHighlight: true,
 			side,
 			align: 'start',
-			sideOffset: 4,
+			sideOffset: hint === undefined ? 4 : 8,
 		},
 		onEmit: {
 			RequestedOpen: () => onOpenChange(true),
@@ -90,7 +94,7 @@ export const ProjectCombobox = <M>(
 							placeholder,
 							autocomplete: 'off',
 							clearable: true,
-							appearance: 'button',
+							appearance: hint === undefined ? 'button' : 'surface',
 							size,
 							wrapperClass: 'w-full',
 							input: (input) => combobox.input(input).attr('autofocus', autofocus ? '' : undefined),
@@ -103,7 +107,10 @@ export const ProjectCombobox = <M>(
 								.popup(
 									h.div
 										.class(
-											'floating-menu flex max-h-72 flex-col gap-0.5 overflow-y-auto rounded-xl bg-surface-3 p-1 shadow-lg ring-1 ring-surface-5',
+											'floating-menu flex flex-col overflow-y-auto',
+											hint === undefined
+												? 'max-h-72 gap-0.5 rounded-xl bg-surface-3 p-1 shadow-lg ring-1 ring-surface-5'
+												: 'max-h-[300px] rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl',
 										)
 										.style({ width: 'var(--anchor-width)' }),
 								)
@@ -111,26 +118,37 @@ export const ProjectCombobox = <M>(
 									combobox
 										.empty(h.div.class('px-3 py-2 text-center text-sm text-secondary'))
 										.children(results === undefined ? loadingLabel : noResultsLabel),
-									combobox.list(h.div.class('flex flex-col gap-0.5')).children(
-										combobox.items.map((item) => {
-											const project = results?.find((result) => result.id === item.value)
-											return combobox
-												.item({ element: h.div.key(item.value), value: item.value })
-												.class(
-													'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left font-medium text-contrast data-[highlighted]:bg-surface-4',
-												)
-												.children(
-													project?.iconUrl
-														? h.img
-																.attr('src', project.iconUrl)
-																.attr('alt', '')
-																.class('size-6 shrink-0 rounded-md object-cover')
-																.key('icon')
-														: PackageIcon(h).class('size-6 shrink-0 text-secondary'),
-													h.span.class('min-w-0 truncate').children(item.label),
-												)
-										}),
-									),
+									combobox
+										.list(h.div.class('flex flex-col', hint === undefined && 'gap-0.5'))
+										.children(
+											combobox.items.map((item) => {
+												const project = results?.find((result) => result.id === item.value)
+												return combobox
+													.item({ element: h.div.key(item.value), value: item.value })
+													.class(
+														'group/option flex w-full cursor-pointer items-center gap-2 text-left text-contrast',
+														hint === undefined
+															? 'rounded-lg px-2 py-1.5 font-medium data-[highlighted]:bg-surface-4'
+															: 'bg-surface-4 px-4 py-3 font-semibold data-[highlighted]:brightness-115',
+													)
+													.children(
+														project?.iconUrl
+															? h.img
+																	.attr('src', project.iconUrl)
+																	.attr('alt', '')
+																	.class('size-6 shrink-0 rounded-md object-cover')
+																	.key('icon')
+															: PackageIcon(h).class('size-6 shrink-0 text-secondary'),
+														h.span.class('min-w-0 truncate').children(item.label),
+														hint !== undefined &&
+															h.span
+																.class(
+																	'ml-auto flex shrink-0 items-center gap-1.5 text-sm font-semibold text-secondary opacity-0 transition-opacity group-data-[highlighted]/option:opacity-100 [&>svg]:size-5 [&>svg]:shrink-0',
+																)
+																.children(hint(item.value)),
+													)
+											}),
+										),
 								),
 						),
 				),

@@ -24,7 +24,11 @@ const DeleteContentButtonEvents = UiSchema.TaggedEnum({
 /** A row's delete button, which says while Shift is held over it that it won't ask first. */
 export const DeleteContentButton = Html.component({
 	name: 'DeleteContentButton',
-	props: Schema.Struct({ disabled: Schema.Boolean }),
+	props: Schema.Struct({
+		disabled: Schema.Boolean,
+		/** Why it is disabled, in place of its name. */
+		refused: Schema.optional(Schema.String),
+	}),
 	model: Schema.Struct({ hovered: Schema.Boolean, shift: Schema.Boolean }),
 	message: Message,
 	events: DeleteContentButtonEvents,
@@ -52,9 +56,11 @@ export const DeleteContentButton = Html.component({
 	],
 	view: (h, { hovered, shift }) => {
 		const immediately = hovered && shift
-		const label = h.reads.intl.formatMessage(
-			immediately ? commonMessages.deleteImmediatelyLabel : commonMessages.deleteLabel,
-		)
+		const label =
+			h.props.refused ??
+			h.reads.intl.formatMessage(
+				immediately ? commonMessages.deleteImmediatelyLabel : commonMessages.deleteLabel,
+			)
 		const icon = 'absolute inset-0 size-5 transition-opacity duration-200'
 		return Tooltip(h, {
 			text: label,

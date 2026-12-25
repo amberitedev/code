@@ -1,6 +1,9 @@
 import { Cores } from '@amberite/client-runtime/core'
 import { GetProject } from '@amberite/client-runtime/queries/modrinth'
+import { ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
+import { PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import { Server } from '@amberite/contracts/core'
+import type { Project } from '@amberite/contracts/modrinth'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -11,10 +14,11 @@ import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header
 import { PageHeaderActions } from '@amberite/ui/components/base/page-header/page-header-actions'
 import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
-import { defineMessages } from '@amberite/ui/composables/i18n'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import LinkIcon from '@modrinth/assets/icons/link.svg?view'
+import LoaderCircleIcon from '@modrinth/assets/icons/loader-circle.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import SlashIcon from '@modrinth/assets/icons/slash.svg?view'
@@ -30,8 +34,10 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
 import { CopyText } from '../../CopyText.ts'
+import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import { copiedAddress, copyAddressLabel } from '../copiedAddress.ts'
-import { answer, isUp, joinAddress, powerLabel, runs } from '../servers.ts'
+import { answer, isUp, joinAddress, runs } from '../servers.ts'
+import { isUnshared, unsharedQueries } from '../unshared.ts'
 import { ServerIcon } from './ServerIcon.ts'
 import { Uptime } from './Uptime.ts'
 
@@ -62,6 +68,7 @@ const Action = Schema.Literals(['start', 'stop', 'restart', 'kill'])
 
 const Message = UiSchema.TaggedEnum({
 	ClickedPower: { action: Action },
+	ClosedPush: { pushed: Schema.Boolean },
 	ToggledPowerMenu: { open: Schema.Boolean },
 	ChangedPower: {},
 	FailedPower: { action: Action, message: Schema.String },
@@ -93,6 +100,78 @@ export class SetServerPower extends Command.Service<SetServerPower>()('servers/S
 	)
 }
 
+const setPower = (
+	{ coreId, server }: { readonly coreId: string; readonly server: Server },
+	action: typeof Action.Type,
+) => SetServerPower.make({ coreId, serverId: server.serverId, action })
+
+/** What a server runs, its address, how long it is up and the `project` it follows. */
+export const serverFacts = <M>(
+	h: Html.H<M>,
+	{
+		intl,
+		coreId,
+		server,
+		project,
+		onCopy,
+	}: {
+		readonly intl: VIntl
+		readonly coreId: string
+		readonly server: Server
+		readonly project: Project | null
+		readonly onCopy: (address: string) => M
+	},
+) => {
+	const t = intl.formatMessage
+	const address = joinAddress(server)
+	return [
+		runs(server) !== null &&
+			PageHeaderMetadataItem(h, {
+				key: 'runs',
+				icon: getLoaderIcon(server.loader ?? 'vanilla'),
+				children: [runs(server)],
+			}),
+		address !== null &&
+			PageHeaderMetadataItem(h, {
+				key: 'address',
+				icon: LinkIcon,
+				tooltip: t(copyAddressLabel),
+				action: onCopy(address),
+				children: [address],
+			}),
+		server.power === 'running' &&
+			server.runningSince !== null &&
+			PageHeaderMetadataItem(h, {
+				key: 'uptime',
+				icon: TimerIcon,
+				class: 'tabular-nums',
+				children: [
+					Uptime(h, {
+						key: 'uptime',
+						props: { since: server.runningSince.epochMilliseconds },
+					}),
+				],
+			}),
+		project !== null &&
+			PageHeaderMetadataItem(h, {
+				key: 'project',
+				to: AppRoute.Description.href({
+					params: { id: project.id },
+					search: { i: server.serverId, core: coreId },
+				}),
+				class: '!text-primary',
+				children: [
+					t(messages.linkedTo),
+					Avatar(h, {
+						key: 'project',
+						props: { src: project.iconUrl ?? null, alt: project.title, size: '24px' },
+					}),
+					project.title,
+				],
+			}),
+	]
+}
+
 /** A server's icon, name and what it runs, with its power buttons and settings. */
 export const ServerHeader = Html.component({
 	name: 'ServerHeader',
@@ -100,6 +179,7 @@ export const ServerHeader = Html.component({
 		coreId: Schema.String,
 		coreName: Schema.String,
 		server: Server,
+		isOwner: Schema.Boolean,
 		/** Whether the server's Core answers now. */
 		live: Schema.Boolean,
 		/** Why power can't change now, such as while a backup is made. */
@@ -109,8 +189,10 @@ export const ServerHeader = Html.component({
 		/** What was asked of the server and not answered yet. */
 		pending: Schema.NullOr(Action),
 		powerMenuOpen: Schema.Boolean,
+		/** What the server does once its unshared changes are pushed, while the user reviews them. */
+		pushing: Schema.NullOr(Schema.Literals(['start', 'restart'])),
 	}),
-	restore: (model) => ({ ...model, pending: null, powerMenuOpen: false }),
+	restore: (model) => ({ ...model, pending: null, powerMenuOpen: false, pushing: null }),
 	message: Message,
 	events: ServerHeaderEvents,
 	reads: { intl: I18n },
@@ -120,19 +202,22 @@ export const ServerHeader = Html.component({
 			args: ({ props }) =>
 				props.server.upstream === null ? undefined : { id: props.server.upstream.projectId },
 		},
+		...unsharedQueries,
 	},
 })
 	.make({
-		init: () => ({ pending: null, powerMenuOpen: false }),
+		init: () => ({ pending: null, powerMenuOpen: false, pushing: null }),
 		update: {
 			ClickedPower: ($, { action }) =>
-				$.evolve({ pending: action }).run(
-					SetServerPower.make({
-						coreId: $.props.coreId,
-						serverId: $.props.server.serverId,
-						action,
-					}),
-				),
+				(action === 'start' || action === 'restart') && isUnshared($.queries.preview)
+					? $.evolve({ pushing: action })
+					: $.evolve({ pending: action }).run(setPower($.props, action)),
+			ClosedPush: ($, { pushed }) => {
+				const { pushing } = $.model
+				return pushed && pushing !== null
+					? $.evolve({ pushing: null, pending: pushing }).run(setPower($.props, pushing))
+					: $.evolve({ pushing: null })
+			},
 			ToggledPowerMenu: ($, { open }) => $.evolve({ powerMenuOpen: open }),
 			ChangedPower: ($) => $.evolve({ pending: null }),
 			FailedPower: ($, { action, message }) =>
@@ -155,12 +240,11 @@ export const ServerHeader = Html.component({
 			const t = h.reads.intl.formatMessage
 			const { coreId, coreName, server, live, busy } = h.props
 			const { power } = server
-			const address = joinAddress(server)
 			const project = AsyncResult.isSuccess(h.queries.project) ? h.queries.project.value : null
 			const unavailable = !live || busy !== null
 			const blocked = unavailable || model.pending !== null
 			const starting = power === 'starting'
-			const why = starting ? t(messages.isStarting) : (busy ?? undefined)
+			const why = starting ? t(messages.isStarting) : busy
 			const red = { type: 'colored', color: 'red', size: 'xl' } as const
 
 			const stop = (stopping: boolean) =>
@@ -170,7 +254,6 @@ export const ServerHeader = Html.component({
 					// A restart waits for the server to stop, so one that hangs has to be killed.
 					disabled: unavailable || (model.pending !== null && model.pending !== 'restart'),
 					primary: Button(h, { ...red, disabled: blocked || stopping })
-						.class(stopping && 'opacity-60')
 						.attr('title', busy ?? undefined)
 						.on('click', Message.ClickedPower({ action: 'stop' }))
 						.children(
@@ -192,7 +275,7 @@ export const ServerHeader = Html.component({
 			const waiting = (label: string) =>
 				Button(h, { type: 'colored', color: 'brand', size: 'xl', disabled: true })
 					.class('shrink-0')
-					.children(label)
+					.children(LoaderCircleIcon(h).class('size-5').attr('aria-hidden', 'true'), label)
 
 			const powerButtons =
 				model.pending === 'start'
@@ -201,29 +284,35 @@ export const ServerHeader = Html.component({
 						? [waiting(t(messages.installing))]
 						: isUp(power)
 							? [
-									Button(h, {
-										type: 'colored',
-										color: 'orange',
-										size: 'xl',
-										disabled: blocked || starting,
-									})
-										.attr('title', why)
-										.on('click', Message.ClickedPower({ action: 'restart' }))
-										.children(UpdatedIcon(h).attr('aria-hidden', 'true'), t(messages.restart)),
+									Tooltip(h, {
+										key: 'restart',
+										text: why,
+										trigger: Button(h, {
+											type: 'colored',
+											color: 'orange',
+											size: 'xl',
+											disabled: blocked || starting,
+										})
+											.on('click', Message.ClickedPower({ action: 'restart' }))
+											.children(UpdatedIcon(h).attr('aria-hidden', 'true'), t(messages.restart)),
+									}),
 									stop(false),
 								]
 							: power === 'stopping'
 								? [stop(true)]
 								: [
-										Button(h, {
-											type: 'colored',
-											color: 'brand',
-											size: 'xl',
-											disabled: blocked || server.needsSetup,
-										})
-											.attr('title', why)
-											.on('click', Message.ClickedPower({ action: 'start' }))
-											.children(PlayIcon(h).attr('aria-hidden', 'true'), t(messages.start)),
+										Tooltip(h, {
+											key: 'start',
+											text: why,
+											trigger: Button(h, {
+												type: 'colored',
+												color: 'brand',
+												size: 'xl',
+												disabled: blocked || server.needsSetup,
+											})
+												.on('click', Message.ClickedPower({ action: 'start' }))
+												.children(PlayIcon(h).attr('aria-hidden', 'true'), t(messages.start)),
+										}),
 									]
 
 			const settings = t(messages.settings)
@@ -233,7 +322,13 @@ export const ServerHeader = Html.component({
 				leading: [
 					ServerIcon(h, {
 						key: 'icon',
-						props: { coreId, coreName, serverId: server.serverId, icon: server.icon },
+						props: {
+							coreId,
+							coreName,
+							serverId: server.serverId,
+							icon: server.icon,
+							size: 'header',
+						},
 					}),
 				],
 				metadata: [
@@ -246,56 +341,13 @@ export const ServerHeader = Html.component({
 								}),
 							)
 						: PageHeaderMetadata(h).children(
-								power === 'crashed' &&
-									!server.installing &&
-									PageHeaderMetadataItem(h, {
-										key: 'power',
-										children: [h.span.class('font-semibold text-red').children(powerLabel(server))],
-									}),
-								runs(server) !== null &&
-									PageHeaderMetadataItem(h, {
-										key: 'runs',
-										icon: getLoaderIcon(server.loader ?? 'vanilla'),
-										children: [runs(server)],
-									}),
-								address !== null &&
-									PageHeaderMetadataItem(h, {
-										key: 'address',
-										icon: LinkIcon,
-										tooltip: t(copyAddressLabel),
-										action: Message.ClickedCopyAddress({ address }),
-										children: [address],
-									}),
-								power === 'running' &&
-									server.runningSince !== null &&
-									PageHeaderMetadataItem(h, {
-										key: 'uptime',
-										icon: TimerIcon,
-										class: 'tabular-nums',
-										children: [
-											Uptime(h, {
-												key: 'uptime',
-												props: { since: server.runningSince.epochMilliseconds },
-											}),
-										],
-									}),
-								project !== null &&
-									PageHeaderMetadataItem(h, {
-										key: 'project',
-										to: AppRoute.Description.href({
-											params: { id: project.id },
-											search: { i: server.serverId, core: coreId },
-										}),
-										class: '!text-primary',
-										children: [
-											t(messages.linkedTo),
-											Avatar(h, {
-												key: 'project',
-												props: { src: project.iconUrl ?? null, alt: project.title, size: '24px' },
-											}),
-											project.title,
-										],
-									}),
+								serverFacts(h, {
+									intl: h.reads.intl,
+									coreId,
+									server,
+									project,
+									onCopy: (address) => Message.ClickedCopyAddress({ address }),
+								}),
 							),
 				],
 				actions: [
@@ -308,9 +360,31 @@ export const ServerHeader = Html.component({
 								.on('click', Message.ClickedSettings())
 								.children(SettingsIcon(h)),
 						}),
+						model.pushing !== null &&
+							PublishModal(h, {
+								key: 'push',
+								props: {
+									instanceId: server.serverId,
+									serverCoreId: null,
+									server: { coreId, running: isUp(power), before: model.pushing },
+								},
+								onEmit: {
+									Closed: ({ pushed }) => Message.ClosedPush({ pushed: pushed !== null }),
+								},
+							}),
 					),
 				],
 			})
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(GetProject.layer, SetServerPower.layer, CopyText.layer)))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(
+				GetProject.layer,
+				ServerPlayers.layer,
+				PublishPreview.layer,
+				SetServerPower.layer,
+				CopyText.layer,
+			),
+		),
+	)

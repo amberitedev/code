@@ -10,7 +10,12 @@ import {
 	LinkedModpack,
 	LinkedModpackContent,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
-import { GetProject, GetTeamMembers, GetVersion } from '@amberite/client-runtime/queries/modrinth'
+import {
+	GetOrganization,
+	GetProject,
+	GetTeamMembers,
+	GetVersion,
+} from '@amberite/client-runtime/queries/modrinth'
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { type ContentGroup, type ContentRow, InstanceNotFound } from '@amberite/contracts/engine'
 import { ProvideI18n } from '@amberite/ui/providers/i18n'
@@ -35,10 +40,13 @@ import { englishIntl } from '../../i18n.ts'
 import {
 	ChangeContent,
 	ChangeContentGroups,
+	CheckFiles,
 	SetSides,
 	GroupChangeFailed,
 	RefreshUpdates,
+	RetryContent,
 	ShowTab,
+	StopWarning,
 	UploadContent,
 } from '../commands.ts'
 import { defaultContentView, type GroupBy } from '../content-view.ts'
@@ -95,12 +103,16 @@ const makeHost = (
 				GetProject.toLayer(() => Effect.never),
 				GetVersion.toLayer(() => Effect.never),
 				GetTeamMembers.toLayer(() => Effect.never),
+				GetOrganization.toLayer(() => Effect.never),
 				ShowTab.toLayer(() => Effect.void),
 				ChangeContent.layer,
 				SetSides.toLayer(() => Effect.never),
 				ChangeContentGroups.toLayer(() => answer),
 				RefreshUpdates.layer,
 				UploadContent.layer,
+				CheckFiles.layer,
+				StopWarning.layer,
+				RetryContent.layer,
 			),
 		),
 	)

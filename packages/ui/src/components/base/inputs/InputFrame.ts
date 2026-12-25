@@ -4,10 +4,10 @@ import type { Html } from 'effect/ui/html'
 import type { InputAppearance, InputSize } from './types.ts'
 
 const SIZE_CLASSES: Record<InputSize, string> = {
-	small: 'inline-flex h-8 items-center gap-1.5 rounded-lg px-3',
-	standard: 'inline-flex h-9 items-center gap-2 rounded-lg px-3',
-	medium: 'inline-flex h-10 items-center gap-2 rounded-lg px-4',
-	large: 'inline-flex h-12 items-center gap-2 rounded-lg px-4',
+	small: 'inline-flex h-8 items-center gap-1.5 rounded-xl px-3',
+	standard: 'inline-flex h-9 items-center gap-2 rounded-xl px-3',
+	medium: 'inline-flex h-10 items-center gap-2 rounded-[14px] px-4',
+	large: 'inline-flex h-12 items-center gap-2 rounded-[14px] px-4',
 }
 
 /**
@@ -40,11 +40,13 @@ export const InputFrame = <M, R = never>(
 		? 'border-red bg-highlight-red shadow-none'
 		: appearance === 'transparent'
 			? 'border-transparent bg-transparent shadow-none'
-			: 'border-transparent bg-(--color-input-bg) shadow-[0_1px_1px_rgba(0,0,0,0.12)]'
+			: appearance === 'button'
+				? 'border-transparent bg-button-bg shadow-[0_1px_1px_rgba(0,0,0,0.12)]'
+				: 'border-surface-5 bg-surface-4 shadow-[0_1px_1px_rgba(0,0,0,0.12)]'
 
 	return h.div
 		.class(
-			'group/input min-w-0 touch-manipulation [&_input]:rounded-none border border-solid font-medium text-primary transition-[background-color,border-color,box-shadow,color]',
+			'group/input min-w-0 touch-manipulation [&_input]:rounded-none border border-solid font-medium text-primary transition-[background-color,border-color,box-shadow,color] focus-within:text-contrast focus-within:ring-4 focus-within:ring-brand-shadow',
 			multiline ? 'flex w-full items-start gap-2 rounded-xl px-3 py-2' : SIZE_CLASSES[size],
 			appearanceClass,
 			disabled && 'cursor-not-allowed opacity-50',

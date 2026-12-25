@@ -91,7 +91,7 @@ export const EnabledForHeader = <M>(h: Html.H<M>, intl: VIntl) =>
 	h.div
 		.attr('role', 'columnheader')
 		.class(
-			'hidden min-w-0 items-center gap-1.5 whitespace-nowrap font-semibold text-secondary @[640px]:flex',
+			'hidden min-w-0 items-center gap-1.5 whitespace-nowrap font-semibold text-secondary @[596px]:flex',
 		)
 		.children(
 			h.span.children(intl.formatMessage(messages.enabledFor)),
@@ -117,7 +117,7 @@ export const EnabledFor = <M>(
 		readonly key: string
 		readonly intl: VIntl
 		readonly sides: Sides
-		/** Why neither side can change now; an empty text while a change runs. */
+		/** Why neither side can change now; an empty text when there is nothing to say. */
 		readonly refused: string | undefined
 		readonly onChange: (side: ContentSide, enabled: boolean) => M
 	},
@@ -132,6 +132,7 @@ export const EnabledFor = <M>(
 			text:
 				(refused || locked) ??
 				t(side === 'server' ? messages.serverTooltip : messages.playerTooltip),
+			class: 'max-w-80 !leading-snug',
 			trigger: h.button
 				.attrs({
 					type: 'button',
@@ -152,14 +153,15 @@ export const EnabledFor = <M>(
 	return h.div.class('flex w-max shrink-0 items-center gap-1.5').children(
 		toggle('server'),
 		toggle('player'),
-		sides.warning !== null &&
-			HoverTip(h, {
-				key: `warning:${key}`,
-				text: t(sides.warning),
-				trigger: h.span
-					.class('inline-flex size-5 shrink-0 cursor-help items-center justify-center')
-					.children(TriangleAlertIcon(h).attr('aria-hidden', 'true').class('size-5 text-orange')),
-			}),
+		sides.warning === null
+			? h.span.class('size-5 shrink-0').attr('aria-hidden', 'true')
+			: HoverTip(h, {
+					key: `warning:${key}`,
+					text: t(sides.warning),
+					trigger: h.span
+						.class('inline-flex size-5 shrink-0 cursor-help items-center justify-center')
+						.children(TriangleAlertIcon(h).attr('aria-hidden', 'true').class('size-5 text-orange')),
+				}),
 	)
 }
 

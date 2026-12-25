@@ -62,7 +62,7 @@ describe('Play server', () => {
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: 'Could not play the server',
+							title: 'An error occurred',
 							text: 'The server stopped.',
 							type: 'error',
 						},
@@ -94,7 +94,7 @@ it.effect('inviting readies the server first', () =>
 it.effect('removes a player only after asking', () =>
 	scene(false, (s) =>
 		s
-			.click(button('Revoke access for Bob'))
+			.click(button('Revoke access for Bob').pipe(Locator.inside(Locator.tag('table'))))
 			.expectNone()
 			.childEmit(ConfirmModal, 'remove', { _tag: 'Proceed' })
 			.expectExact(

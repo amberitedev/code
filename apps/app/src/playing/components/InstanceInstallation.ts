@@ -30,6 +30,12 @@ const messages = defineMessages({
 	},
 })
 
+const Picked = Schema.Struct({
+	versionId: Schema.String,
+	/** What to ask before it installs, if anything. */
+	ask: Schema.NullOr(Schema.Literals(['update', 'downgrade'])),
+})
+
 const Message = UiSchema.TaggedEnum({
 	Saved: { installation: Installation },
 	ClickedRepair: {},
@@ -39,7 +45,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedChangeVersion: {},
 	PickedFile: { path: Schema.NullOr(Schema.String), reset: Schema.Boolean },
 	ClosedVersions: {},
-	PickedVersion: { versionId: Schema.String, older: Schema.Boolean },
+	PickedVersion: Picked.fields,
 	ConfirmedVersion: {},
 	CancelledVersion: {},
 	Done: {},
@@ -76,7 +82,7 @@ export const InstanceInstallation = Html.component({
 	props: Schema.Struct({ instance: Instance }),
 	model: Schema.Struct({
 		choosing: Schema.Boolean,
-		chosen: Schema.NullOr(Schema.Struct({ versionId: Schema.String, older: Schema.Boolean })),
+		chosen: Schema.NullOr(Picked),
 	}),
 	message: Message,
 	events: InstanceInstallationEvents,
@@ -157,11 +163,12 @@ export const InstanceInstallation = Html.component({
 						? $.model
 						: $.run(install(PackLocation.cases.FromFile.make({ path }), reset)),
 				ClosedVersions: () => $.evolve({ choosing: false }),
-				PickedVersion: (chosen) =>
-					$.evolve({
-						choosing: false,
-						chosen: { versionId: chosen.versionId, older: chosen.older },
-					}),
+				PickedVersion: ({ versionId, ask }) => {
+					if (ask !== null) return $.evolve({ choosing: false, chosen: { versionId, ask } })
+					const location = modpack(versionId)
+					const next = $.evolve({ choosing: false })
+					return location === null ? next : next.run(install(location, false))
+				},
 				ConfirmedVersion: () => {
 					const location = $.model.chosen === null ? null : modpack($.model.chosen.versionId)
 					const next = $.evolve({ chosen: null })
@@ -228,12 +235,12 @@ export const InstanceInstallation = Html.component({
 							loaderVersion: instance.loaderVersion,
 						},
 						pack: pack(),
+						loading: packOf(instance) !== null && AsyncResult.isInitial(h.queries.modpack),
 						managed: member,
 						busy,
 						busyMessage: instance.contentLocked
 							? h.reads.intl.formatMessage(messages.locked)
 							: null,
-						packLocked: null,
 						running: h.isRunning(RepairInstance)
 							? 'repair'
 							: h.isRunning(InstallModpackOver)
@@ -277,19 +284,21 @@ export const InstanceInstallation = Html.component({
 										versionId: linked.version?.id ?? '',
 										title: linked.project.title,
 										iconUrl: linked.project.iconUrl ?? null,
+										projectType: 'modpack',
 										gameVersion: instance.gameVersion,
-										loader: null,
+										loader: instance.loader,
 									},
+						locked: false,
 					},
 					onEmit: {
 						Closed: () => Message.ClosedVersions(),
-						PickedPack: ({ versionId, older }) => Message.PickedVersion({ versionId, older }),
+						PickedPack: (picked) => Message.PickedVersion(picked),
 					},
 				}),
 				ConfirmInstallation(h, {
 					key: 'confirm-version',
 					props: {
-						action: chosen === null ? null : chosen.older ? 'downgrade' : 'update',
+						action: chosen?.ask ?? null,
 						of,
 						packTitle: linked?.project.title ?? null,
 						followsInstance: false,
