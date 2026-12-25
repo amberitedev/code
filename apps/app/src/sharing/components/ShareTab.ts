@@ -1,5 +1,6 @@
 import { WatchFriends } from '@amberite/client-runtime/queries/friends'
 import {
+	ShareInviteLinks,
 	type ShareMember,
 	ShareMembers,
 	WatchInstance,
@@ -14,10 +15,10 @@ import {
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
-import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import * as Cause from 'effect/Cause'
+import * as DateTime from 'effect/DateTime'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -38,7 +39,7 @@ import {
 import { InviteFriendsModal } from './InviteFriendsModal.ts'
 import { InviteLinks } from './InviteLinks.ts'
 import { PushButton } from './PushButton.ts'
-import { RemoveMemberModal, StopSharingModal, UnlinkToShareModal } from './share-modals.ts'
+import { RemoveMemberModal, UnlinkToShareModal } from './share-modals.ts'
 import { ShareAction } from './ShareAction.ts'
 
 const messages = defineMessages({
@@ -70,11 +71,10 @@ const messages = defineMessages({
 		defaultMessage:
 			'The shared instances service is not accessible at the moment, please try again later',
 	},
-	stopSharing: { id: 'sharing.tab.stop-sharing', defaultMessage: 'Stop sharing' },
 	inviteFriendsTable: { id: 'app.instance.share.invite-friends', defaultMessage: 'Invite friends' },
 })
 
-const Modal = Schema.Literals(['invite', 'unlink', 'remove', 'stop'])
+const Modal = Schema.Literals(['invite', 'unlink', 'remove'])
 
 /** What the members table shows: its search, sort and invite-method filter. */
 export const MembersView = Schema.Struct({
@@ -90,6 +90,9 @@ const Removing = Schema.Struct({
 	username: Schema.String,
 	avatarUrl: Schema.NullOr(Schema.String),
 	method: Schema.Literals(['direct', 'link']),
+	/** No one else is invited and no link works, so sharing ends with them. */
+	last: Schema.Boolean,
+	othersPending: Schema.Boolean,
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -103,12 +106,20 @@ const Message = UiSchema.TaggedEnum({
 	ChangedMembersView: { view: MembersView },
 	ClickedRemove: { member: Removing },
 	ConfirmedRemove: {},
-	ClickedStop: {},
-	ConfirmedStop: {},
 	ClickedSignIn: {},
 	Acted: {},
 	Failed: { error: ShareFailed },
 })
+
+/** Whether every invite link is known to be used up or expired. */
+const noLinkWorks = (
+	links: AsyncResult.AsyncResult<typeof ShareInviteLinks.success.Type, unknown>,
+) =>
+	AsyncResult.isSuccess(links) &&
+	!links.value.some(
+		({ expiration, maxUses, uses }) =>
+			DateTime.isGreaterThan(expiration, DateTime.nowUnsafe()) && (maxUses === 0 || uses < maxUses),
+	)
 
 const makeLink = (instanceId: string, members: number) =>
 	CreateInviteLink.make({
@@ -136,8 +147,8 @@ const act = (
 	)
 
 /**
- * An instance's Share tab: who its share reaches and the owner's invite links, with pushing,
- * inviting and stopping for its owner. A member unlinks in the Installation settings instead.
+ * An instance's Share tab: who its share reaches and the owner's invite links, with pushing and
+ * inviting for its owner. A member unlinks in the Installation settings instead.
  */
 export const ShareTabNoDeps = Html.component({
 	name: 'ShareTab',
@@ -155,6 +166,13 @@ export const ShareTabNoDeps = Html.component({
 		instance: { query: WatchInstance, args: ({ props }) => ({ instanceId: props.instanceId }) },
 		friends: { query: WatchFriends, args: () => ({}) },
 		members: { query: ShareMembers, args: ({ props }) => ({ instanceId: props.instanceId }) },
+		links: {
+			query: ShareInviteLinks,
+			args: ({ props, queries: { instance } }) =>
+				AsyncResult.isSuccess(instance) && instance.value?.sharedInstance?.role === 'owner'
+					? { instanceId: props.instanceId }
+					: undefined,
+		},
 	},
 }).make({
 	init: () => ({ modal: null, removing: null, membersView: initialInvitedPlayersView, link: null }),
@@ -179,12 +197,11 @@ export const ShareTabNoDeps = Html.component({
 		ConfirmedRemove: ($) => {
 			const removing = $.model.removing
 			if (removing === null) return $.model
-			const { userId } = removing
-			return $.evolve({ modal: null }).run(act($.props.instanceId, { _tag: 'Remove', userId }))
+			const { userId, othersPending } = removing
+			return $.evolve({ modal: null }).run(
+				act($.props.instanceId, { _tag: 'Remove', userId, othersPending }),
+			)
 		},
-		ClickedStop: ($) => $.evolve({ modal: 'stop' }),
-		ConfirmedStop: ($) =>
-			$.evolve({ modal: null }).run(act($.props.instanceId, { _tag: 'StopSharing' })),
 		ClickedSignIn: ($) => $.send(AccountWindows, OpenedSignIn({ required: true })),
 		Acted: ($) => $.model,
 		Failed: ($, { error }) =>
@@ -229,14 +246,9 @@ export const ShareTabNoDeps = Html.component({
 					intl: h.reads.intl,
 					open: model.modal === 'remove',
 					member: model.removing,
+					last: model.removing?.last ?? false,
 					onHide: Message.ClosedModal(),
 					onConfirm: Message.ConfirmedRemove(),
-				}),
-				StopSharingModal(h, {
-					intl: h.reads.intl,
-					open: model.modal === 'stop',
-					onHide: Message.ClosedModal(),
-					onConfirm: Message.ConfirmedStop(),
 				}),
 			)
 
@@ -329,6 +341,10 @@ export const ShareTabNoDeps = Html.component({
 								username: row.username,
 								avatarUrl: row.avatarUrl,
 								method: row.method,
+								last: reached.length === 1 && noLinkWorks(h.queries.links),
+								othersPending: reached.some(
+									(other) => other.id !== row.id && other.joinedAt === null,
+								),
 							},
 						}),
 				})
@@ -336,14 +352,6 @@ export const ShareTabNoDeps = Html.component({
 		})
 
 		return h.div.class('flex flex-col gap-4').children(
-			owner &&
-				h.div
-					.class('flex justify-end')
-					.children(
-						Button(h, { disabled: busy })
-							.on('click', Message.ClickedStop())
-							.children(UnlinkIcon(h).attr('aria-hidden', 'true'), t(messages.stopSharing)),
-					),
 			members,
 			owner &&
 				InviteLinks(h, {
@@ -362,6 +370,7 @@ export const ShareTab = ShareTabNoDeps.pipe(
 			WatchInstance.layer,
 			WatchFriends.layer,
 			ShareMembers.layer,
+			ShareInviteLinks.layer,
 			ShareAction.layer,
 			CreateInviteLink.layer,
 		),

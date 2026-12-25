@@ -45,7 +45,7 @@ const Message = UiSchema.TaggedEnum({
 	SawFriends: { userIds: Schema.Array(Schema.String) },
 	Searched: { query: Schema.String },
 	Invited: { user: SearchUser, befriend: Schema.Boolean },
-	Cancelled: { userId: Schema.String },
+	Cancelled: { userId: Schema.String, othersPending: Schema.Boolean },
 	Acted: {},
 	Failed: { error: ShareFailed },
 	FailedInvite: { username: Schema.String, error: ShareFailed },
@@ -130,11 +130,11 @@ export const InviteFriendsModalNoDeps = Html.component({
 					)
 				: invited
 		},
-		Cancelled: ($, { userId }) =>
+		Cancelled: ($, { userId, othersPending }) =>
 			$.run(
 				ShareAction.make({
 					instanceId: $.props.instanceId,
-					change: { _tag: 'Remove', userId },
+					change: { _tag: 'Remove', userId, othersPending },
 				}).pipe(
 					Command.match({
 						onSuccess: () => Message.Acted(),
@@ -249,7 +249,11 @@ export const InviteFriendsModalNoDeps = Html.component({
 						user,
 						befriend: searched && !friends.some((friend) => friend.userId === user.id),
 					}),
-				Cancelled: ({ userId }) => Message.Cancelled({ userId }),
+				Cancelled: ({ userId }) =>
+					Message.Cancelled({
+						userId,
+						othersPending: members.some((each) => each.id !== userId && each.joinedAt === null),
+					}),
 				ToggledLinkEditor: ({ open }) => Message.ToggledLinkEditor({ open }),
 				SavedLink: ({ maxAgeSeconds, maxUses }) => Message.SavedLink({ maxAgeSeconds, maxUses }),
 				Hide: () => Message.Hid(),

@@ -2,6 +2,7 @@ const SHARED_INSTANCE_INVITE_MAX_AGE_SECONDS: i32 = 604800;
 const SHARED_INSTANCE_INVITE_MAX_USES: i32 = 10;
 
 use super::client::*;
+use super::install::*;
 use super::publish::*;
 use super::types::*;
 use super::*;
@@ -171,6 +172,7 @@ pub async fn remove_shared_instance_users(
     state: &Engine,
     instance_id: &str,
     user_ids: Vec<String>,
+    has_pending_recipients: bool,
 ) -> crate::Result<SharedInstanceUsers> {
     state
         .instance_locks
@@ -182,8 +184,28 @@ pub async fn remove_shared_instance_users(
             };
             ensure_owner(&attachment)?;
 
+            let users = share_users(&attachment, state).await?;
+            let mut remaining = SharedInstanceUsers::of(users.as_ref())?;
+            remaining.user_ids.retain(|id| !user_ids.contains(id));
+            if !has_shared_instance_recipients(
+                &remaining,
+                &attachment,
+                has_pending_recipients,
+                state,
+            )
+            .await?
+            {
+                delete_remote_instance(&attachment.id, state).await?;
+                crate::state::clear_shared_instance(instance_id, &state.pool)
+                    .await?;
+                crate::changes::instance(state, instance_id);
+                crate::changes::share(state, instance_id);
+
+                return Ok(SharedInstanceUsers::empty());
+            }
+
             let users = if user_ids.is_empty() {
-                share_users(&attachment, state).await?
+                users
             } else {
                 Some(
                     remove_remote_users(&attachment.id, user_ids, state)
