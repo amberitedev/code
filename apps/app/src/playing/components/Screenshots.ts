@@ -64,7 +64,6 @@ import {
 	ScreenshotGroupBy,
 	type ScreenshotSection,
 	screenshotSections,
-	searchScreenshots,
 	ScreenshotSort,
 	ScreenshotsView,
 	type SectionTitle,
@@ -432,20 +431,6 @@ const viewOf = (
 	kept: AsyncResult.AsyncResult<ScreenshotsView>,
 ): ScreenshotsView => view ?? (AsyncResult.isSuccess(kept) ? kept.value : defaultScreenshotsView)
 
-/** The picks the search still shows. Bulk actions leave the others alone. */
-const shownPicks = ({
-	props,
-	model,
-	queries,
-}: {
-	readonly props: Parameters<typeof ownShots>[0]
-	readonly model: { readonly search: string; readonly selected: ReadonlyArray<string> }
-	readonly queries: { readonly screenshots: Parameters<typeof ownShots>[1] }
-}) =>
-	searchScreenshots(ownShots(props, queries.screenshots), model.search).filter((shot) =>
-		model.selected.includes(shot.id),
-	)
-
 /**
  * The screenshots of one instance (its Screenshots tab) or of every instance (the Screenshots
  * page), searched, sorted and grouped. A screenshot opens in the viewer, which edits it; selected
@@ -515,7 +500,7 @@ export const ScreenshotsNoDeps = Html.component({
 		ClickedCard: ($, { id, shift }) =>
 			shift ||
 			// A selected screenshot can be deleted outside the App.
-			shownPicks($).length > 0
+			ownShots($.props, $.queries.screenshots).some((shot) => $.model.selected.includes(shot.id))
 				? $.evolve({ selected: toggled($.model.selected, id) })
 				: $.evolve({ viewing: id, editing: false, menu: null }),
 		ShowedInViewer: ($, { id }) => $.evolve({ viewing: id, editing: false }),
@@ -598,8 +583,11 @@ export const ScreenshotsNoDeps = Html.component({
 		ToggledSelected: ($, { id }) => $.evolve({ selected: toggled($.model.selected, id) }),
 		ClearedSelection: ($) => $.evolve({ selected: [] }),
 		ClickedExport: ($) => {
+			const { selected } = $.model
 			const { formatMessage } = $.reads.intl
-			const shots = shownPicks($)
+			const shots = ownShots($.props, $.queries.screenshots).filter((shot) =>
+				selected.includes(shot.id),
+			)
 			const [first] = shots
 			if (first === undefined) return $.model
 			return $.run(
@@ -660,8 +648,8 @@ export const ScreenshotsNoDeps = Html.component({
 				change(
 					{
 						_tag: 'SetGroup',
-						screenshotIds: shownPicks($)
-							.filter((shot) => shot.groupId !== null)
+						screenshotIds: ownShots($.props, $.queries.screenshots)
+							.filter((shot) => shot.groupId !== null && $.model.selected.includes(shot.id))
 							.map((shot) => shot.id),
 						groupId: null,
 					},
@@ -675,7 +663,9 @@ export const ScreenshotsNoDeps = Html.component({
 			return $.run(
 				CreateScreenshotGroup.make({
 					name: nameOf(nextGroupNumber(valueOf($.queries.groups), nameOf)),
-					screenshotIds: shownPicks($).map((shot) => shot.id),
+					screenshotIds: ownShots($.props, $.queries.screenshots)
+						.filter((shot) => $.model.selected.includes(shot.id))
+						.map((shot) => shot.id),
 				}).pipe(
 					Command.match({
 						onSuccess: (id) => Message.CreatedGroup({ id }),
@@ -742,7 +732,7 @@ export const ScreenshotsNoDeps = Html.component({
 		})
 		const shown = sections.flatMap((section) => section.screenshots)
 		const viewed = shown.find((shot) => shot.id === model.viewing)
-		const selected = shown.filter((shot) => model.selected.includes(shot.id))
+		const selected = all.filter((shot) => model.selected.includes(shot.id))
 		const busy =
 			h.isRunning(ChangeScreenshots) ||
 			h.isRunning(CreateScreenshotGroup) ||

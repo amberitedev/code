@@ -10,10 +10,9 @@ import { shareFailed, ShareFailed } from '../share-errors.ts'
 /** A change to an instance's share. */
 const ShareChange = Schema.TaggedUnion({
 	Invite: { userId: Schema.String },
-	Remove: { userId: Schema.String },
+	/** `othersPending` tells the backend friends invited but not joined still keep the share. */
+	Remove: { userId: Schema.String, othersPending: Schema.Boolean },
 	RevokeLink: { inviteId: Schema.String },
-	/** Everyone loses access; the instance stays as it is. */
-	StopSharing: {},
 	/** Stops following a share the instance is a member of; the instance keeps its files. */
 	Unlink: {},
 	/** Stops following a modpack from a file, which an instance cannot be shared with. */
@@ -32,13 +31,13 @@ export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAc
 		Effect.map(Engine, (engine) => ({ instanceId, change }) => {
 			const run = ShareChange.match(change, {
 				Invite: ({ userId }) => engine.InviteSharedInstanceUsers({ instanceId, userIds: [userId] }),
-				Remove: ({ userId }) =>
+				Remove: ({ userId, othersPending }) =>
 					engine.RemoveSharedInstanceUsers({
 						instanceId,
 						userIds: [userId],
+						hasPendingRecipients: othersPending,
 					}),
 				RevokeLink: ({ inviteId }) => engine.RevokeSharedInstanceInvite({ instanceId, inviteId }),
-				StopSharing: () => engine.UnpublishSharedInstance({ instanceId }),
 				Unlink: () => engine.UnlinkSharedInstance({ instanceId }),
 				UnlinkModpack: () => engine.UnlinkModpack({ instanceId }),
 			})

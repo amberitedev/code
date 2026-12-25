@@ -171,25 +171,6 @@ it.effect('takes the selection out of its group, and confirms before deleting it
 	),
 )
 
-it.effect('a new group leaves out selected screenshots a search hides', () =>
-	scene({}, (s) =>
-		s
-			.click(select('a.png'))
-			.expectMount(FitActionBar({}))
-			.click(select('b.png'))
-			.type(HtmlLocator.role('textbox'), 'b.png')
-			.expect(Locator.text('1 selected'))
-			.toExist()
-			.click(HtmlLocator.role('button', { name: 'Group' }))
-			.expectExact(
-				CreateScreenshotGroup.make({ name: 'Group 2', screenshotIds: ['b.png'] }).pipe(settled),
-			)
-			.resolve(CreateScreenshotGroup, 'new')
-			.expectExact(SaveScreenshotsView)
-			.resolve(SaveScreenshotsView, Component.noop),
-	),
-)
-
 it.effect('a new group takes the selection, and shows with its name ready to type over', () =>
 	scene({}, (s) =>
 		s

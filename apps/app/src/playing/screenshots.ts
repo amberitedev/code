@@ -88,18 +88,6 @@ const titleKey = (title: SectionTitle) => {
 	}
 }
 
-/** The screenshots whose file or instance name holds `search`. */
-export const searchScreenshots = <S extends Screenshot>(
-	screenshots: ReadonlyArray<S>,
-	search: string,
-) => {
-	const query = search.trim().toLowerCase()
-	return screenshots.filter(
-		({ fileName, instanceName }) =>
-			fileName.toLowerCase().includes(query) || instanceName.toLowerCase().includes(query),
-	)
-}
-
 /**
  * The screenshots whose file or instance name holds `search`, sorted, then in sections. Instances
  * go by name. Dates go newest first, or oldest first when the screenshots do. Custom groups keep
@@ -118,12 +106,19 @@ export const screenshotSections = <S extends Screenshot>(
 	},
 ): ReadonlyArray<ScreenshotSection<S>> => {
 	const { sort, groupBy, groups } = options
+	const query = options.search.trim().toLowerCase()
 	const sign = sort.direction === 'asc' ? 1 : -1
-	const shown = searchScreenshots(screenshots, options.search).toSorted(
-		(a, b) =>
-			sign *
-			(sort.field === 'name' ? a.fileName.localeCompare(b.fileName) : takenAt(a) - takenAt(b)),
-	)
+	const shown = screenshots
+		.filter(
+			(screenshot) =>
+				screenshot.fileName.toLowerCase().includes(query) ||
+				screenshot.instanceName.toLowerCase().includes(query),
+		)
+		.toSorted(
+			(a, b) =>
+				sign *
+				(sort.field === 'name' ? a.fileName.localeCompare(b.fileName) : takenAt(a) - takenAt(b)),
+		)
 	if (groupBy === 'custom') {
 		const known = new Set(groups.map((group) => group.id))
 		const byGroup = Map.groupBy(shown, ({ groupId }) =>
@@ -136,7 +131,7 @@ export const screenshotSections = <S extends Screenshot>(
 			})
 			.filter(
 				({ title, screenshots }) =>
-					options.search.trim() === '' ||
+					query === '' ||
 					screenshots.length > 0 ||
 					(title.group !== null && title.group.id === options.renaming),
 			)
