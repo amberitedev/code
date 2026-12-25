@@ -1,4 +1,4 @@
-//! The two OS accounts `copal setup` creates. Core and its shims run as `copal`; Java and
+//! The two OS accounts `copal setup` creates. Core runs as `copal`; Java and
 //! anything else that runs a server's code runs as `copal-servers`, which reaches only the
 //! folders `paths::FOLDERS` grants it. Neither can log on interactively.
 
@@ -30,7 +30,7 @@ pub struct Id {
 }
 
 /// What `create` made. Windows also returns the passwords: `copal`'s goes to the service
-/// manager only, `copal-servers`' to the install record so the shim can log on as it.
+/// manager only, `copal-servers`' to the install record so Core can log on as it.
 pub struct Created {
     pub accounts: Accounts,
     #[cfg(windows)]
@@ -308,7 +308,7 @@ mod platform {
         "SeAssignPrimaryTokenPrivilege",
         "SeIncreaseQuotaPrivilege",
     ];
-    /// The shim logs on as `copal-servers` with a batch logon.
+    /// Core logs on as `copal-servers` with a batch logon.
     const SERVERS_RIGHTS: [&str; 1] = ["SeBatchLogonRight"];
 
     pub fn find() -> Result<Option<Accounts>> {

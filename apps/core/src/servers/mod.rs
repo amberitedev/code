@@ -1,69 +1,62 @@
-//! Server records, lifecycle, the shim, console, and restarts.
+//! Server records, lifecycle and restarts.
 //!
-//! Core never starts Java itself. It writes a launch to `runs/<server>/` and starts a detached
-//! shim (see `shim`), which runs Java and outlives Core. [`Servers`] keeps track of which servers
-//! have a shim, adopts the shims it finds when Core starts, and records how every run ended.
-//! While a server runs, Core reads its console for players and freezes (see `watch`), restarts
-//! it after a crash, and tells [`Servers::events`] subscribers, such as port forwarding. Every
-//! change to where servers are in their runs wakes [`Servers::changes`] receivers, so power is
-//! announced and waited on without polling.
+//! mcrun starts Java, talks to it and finds it again, and Java outlives Core. [`Servers`] keeps
+//! track of which servers run, takes over those that run already when Core starts, and records how
+//! every run ended. While a server runs, Core asks it who is online and whether it is frozen (see
+//! `watch`), restarts it after a crash, and tells [`Servers::events`] subscribers, such as port
+//! forwarding. Every change to where servers are in their runs wakes [`Servers::changes`]
+//! receivers, so power is announced and waited on without polling.
 
-pub mod console;
-pub mod insight;
+pub mod java;
 pub mod launch;
 pub mod memory;
 pub mod platform;
-pub mod process;
 pub mod properties;
 pub mod restarts;
 pub mod server_rows;
-pub mod shim;
 pub mod usage;
 mod watch;
+
+pub use watch::Insight;
 
 use std::{
     collections::{HashMap, HashSet},
     io,
     net::IpAddr,
     ops::{Deref, DerefMut},
-    path::Path,
-    process::Child,
     sync::{Arc, Mutex, MutexGuard, Weak},
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use color_eyre::eyre::Result;
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
-use engine::{Engine, sandbox::Folder};
+use engine::Engine;
+use mcrun::{End, Output, RemoteError, Server, State};
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch as notify};
 use tracing::{info, warn};
 
-use self::server_rows::{Ended, Outcome};
-use crate::{
-    access::activity::Recorder, daemon::paths::Paths, util::if_present,
+use self::{
+    java::RunAs,
+    server_rows::{Ended, Outcome},
 };
-use shim::{Connection, EndedBy, ExitStatus, Message, RunRecord, ShimError};
+use crate::{
+    access::{activity::Recorder, now},
+    daemon::paths::Paths,
+    util::if_present,
+};
 
-/// Where a server with a shim is in its run.
+/// Where a server is in its run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
-    /// The shim is starting Java.
+    /// Core gets everything ready for Java.
     Starting,
+    /// Java runs. Its world may still be loading.
     Running,
     /// Core sent `stop` and waits, with no time limit, for Java to exit.
     Stopping,
-    /// A shim Core cannot talk to, left running: another Copal version started it (its shim
-    /// protocol, when known). Stopping it from the game console, then starting it, upgrades it.
-    Unmanaged(Option<u32>),
     /// Held while its loader or pack installs (see [`Hold`]). It cannot start until that ends.
     Installing,
-}
-
-/// A shim answered with something else than the answer asked for.
-fn unexpected(message: Message) -> ServerError {
-    ShimError::Invalid(format!("{message:?} is not the answer asked for"))
-        .into()
 }
 
 /// Why a server action failed.
@@ -83,10 +76,6 @@ pub enum ServerError {
         "a backup is copying the server's world; stop or restart it once the backup is done"
     )]
     BackingUp,
-    #[error(
-        "Core cannot reach this server's shim, so the server keeps running on its own. Stop it from the game, then start it again"
-    )]
-    Unmanaged,
     #[error("Core is out of server ports")]
     NoPorts,
     #[error(
@@ -98,7 +87,7 @@ pub enum ServerError {
     #[error("{0}")]
     StartFailed(String),
     #[error(transparent)]
-    Shim(#[from] ShimError),
+    Minecraft(#[from] RemoteError),
     #[error(transparent)]
     Other(#[from] color_eyre::Report),
 }
@@ -113,13 +102,6 @@ impl From<std::io::Error> for ServerError {
     fn from(error: std::io::Error) -> Self {
         Self::Other(error.into())
     }
-}
-
-/// A server with a shim.
-struct Live {
-    phase: Phase,
-    /// The shim, when this Core started it. Kept to reap it once it exits.
-    child: Option<Child>,
 }
 
 /// A lock on one of [`Servers`]' maps that wakes [`Servers::changes`] receivers once it drops,
@@ -161,10 +143,10 @@ pub struct Servers {
     engine: Arc<Engine>,
     /// See `Config::local_only`.
     local_only: Option<IpAddr>,
-    live: Mutex<HashMap<String, Live>>,
+    live: Mutex<HashMap<String, Phase>>,
     /// Servers held for deletion, which never start again. Only taken while `live` is held.
     deleted: Mutex<HashSet<String>>,
-    /// Servers killed while a restart waited for them to stop. The kill wins: they stay off.
+    /// Servers killed since they started. A restart that waits for one to stop leaves it off.
     killed: Mutex<HashSet<String>>,
     /// Servers a backup copies without holding them stopped (see [`Servers::copying`]).
     copying: Mutex<HashSet<String>>,
@@ -172,7 +154,7 @@ pub struct Servers {
     me: Weak<Servers>,
     /// Servers starting to run and runs ending.
     pub events: broadcast::Sender<Lifecycle>,
-    /// What each running server's console said. See `watch`.
+    /// What Core knows about each running server. See `watch`.
     insight: Mutex<HashMap<String, watch::Watched>>,
     /// Servers that crashed too often to start again. Cleared by the next start.
     gave_up: Mutex<HashSet<String>>,
@@ -218,15 +200,17 @@ impl Drop for Copying {
 /// The Reactivity key `WatchServers` reads on, besides the engine's instance list.
 pub const LIST: &str = "core:servers";
 
-/// How long a new shim may take to start Java.
-const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long Java may take to load before it can be asked to stop.
+const REACHABLE_WITHIN: Duration = Duration::from_secs(20);
+
+/// What mcrun calls the file with everything a server prints, in its run folder.
+const OUTPUT: &str = "output.log";
 
 /// How many console lines a crash keeps.
 const CRASH_LINES: usize = 50;
 
 impl Servers {
-    /// Adopt every server whose shim still runs, record how the others' runs ended, and start
-    /// watching for runs that end and shims that appear.
+    /// Take over every server that still runs, and record how the others' runs ended.
     pub async fn open(
         paths: Paths,
         db: SqlitePool,
@@ -254,8 +238,7 @@ impl Servers {
             recorder,
         });
         servers.remove_orphans().await?;
-        servers.scan().await?;
-        tokio::spawn(Arc::clone(&servers).watch());
+        servers.take_over().await?;
         tokio::spawn(Self::sample_usage(Arc::downgrade(&servers)));
         tokio::spawn(Self::forward_changes(
             Arc::downgrade(&servers),
@@ -284,7 +267,7 @@ impl Servers {
             );
         }
         for id in ids.difference(&rows) {
-            if shim::is_running(&self.paths, id) {
+            if Server::find(&self.paths.minecraft(id)).await?.is_some() {
                 continue;
             }
             match self.delete_folders(id).await {
@@ -299,7 +282,7 @@ impl Servers {
         Ok(())
     }
 
-    fn live(&self) -> Tracked<'_, HashMap<String, Live>> {
+    fn live(&self) -> Tracked<'_, HashMap<String, Phase>> {
         Tracked {
             guard: self.live.lock().expect("not poisoned"),
             changed: &self.changed,
@@ -307,8 +290,8 @@ impl Servers {
         }
     }
 
-    /// A receiver woken whenever a server gets or loses a shim, moves on in its run, or a crash
-    /// restart or a backup's copy starts or ends.
+    /// A receiver woken whenever a server moves on in its run, or a crash restart or a backup's
+    /// copy starts or ends.
     pub fn changes(&self) -> notify::Receiver<()> {
         self.changed.subscribe()
     }
@@ -346,244 +329,110 @@ impl Servers {
         &self.engine
     }
 
-    /// Where the server is in its run, or `None` without a shim.
+    /// Where the server is in its run, or `None` while it is off.
     pub fn phase(&self, id: &str) -> Option<Phase> {
-        self.live().get(id).map(|live| live.phase)
-    }
-
-    /// Every server with a shim, and where it is in its run.
-    pub fn phases(&self) -> HashMap<String, Phase> {
-        self.live()
-            .iter()
-            .map(|(id, live)| (id.clone(), live.phase))
-            .collect()
+        self.live().get(id).copied()
     }
 
     fn set_phase(&self, id: &str, phase: Phase) {
-        if let Some(live) = self.live().get_mut(id) {
-            live.phase = phase;
+        if let Some(this) = self.live().get_mut(id) {
+            *this = phase;
         }
     }
 
-    /// Take over every shim that runs for a server Core does not track, instead of starting a
-    /// second copy, and record the end of runs whose shim is gone. Runs at start and every second:
-    /// a Core that died right after starting a shim leaves a run whose shim has not taken its lock
-    /// yet, and that shim is adopted once it appears.
-    async fn scan(&self) -> Result<()> {
-        let boot_id = process::boot_id()?;
-        for id in shim::running(&self.paths) {
-            if self.live().contains_key(&id) {
-                continue;
-            }
-            let Some(phase) = self.identify(&id, &boot_id).await else {
-                continue;
-            };
-            match phase {
-                Phase::Running => {
-                    info!(server = %id, "adopted a running server")
+    /// Take over every server that runs since before this Core started, instead of starting a second
+    /// copy, record how the runs ended that are over, and queue the crash restarts an earlier Core
+    /// never got to.
+    async fn take_over(&self) -> Result<()> {
+        for id in server_rows::ids(&self.db).await? {
+            let run_folder = self.paths.minecraft(&id);
+            let open = server_rows::open_runs(&self.db, &id).await?;
+            let found = match Server::find(&run_folder).await {
+                Ok(found) => found,
+                // One server must not keep Core from starting, and mcrun never starts it twice.
+                Err(error) => {
+                    warn!(server = %id, %error, "could not tell whether the server runs");
+                    continue;
                 }
-                _ => warn!(
-                    server = %id,
-                    "a server runs under a shim this Core cannot use; it is left running"
-                ),
+            };
+            if let Some(server) = found {
+                info!(server = %id, "took over a running server");
+                let run_id = match open.into_iter().next_back() {
+                    Some(run_id) => run_id,
+                    // A rollback of Core put back a database from before this run.
+                    None => {
+                        let run_id = uuid::Uuid::new_v4().to_string();
+                        server_rows::start_run(&self.db, &id, &run_id, now())
+                            .await?;
+                        run_id
+                    }
+                };
+                self.live().insert(id.clone(), Phase::Running);
+                self.on_running(&id, run_id, server, true);
+                continue;
             }
-            let running = phase == Phase::Running;
-            self.live()
-                .entry(id.clone())
-                .or_insert(Live { phase, child: None });
-            if running {
-                self.on_running(&id, true);
+            for run_id in open {
+                // Without a run it did not get as far as starting Java.
+                let end = Server::ended(&run_folder)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or(End::NeverReady { report: None });
+                let at = last_printed(&self.paths, &id).unwrap_or_else(now);
+                self.finish(&id, &run_id, &end, at, None).await;
             }
-        }
-        // A run younger than START_TIMEOUT may belong to a shim still starting. The cutoff also
-        // keeps this from closing a run a start in progress has just recorded.
-        let cutoff =
-            chrono::Utc::now().timestamp() - START_TIMEOUT.as_secs() as i64;
-        for id in server_rows::servers_with_open_runs(&self.db).await? {
-            if !self.live().contains_key(&id)
-                && !shim::is_running(&self.paths, &id)
-            {
-                self.finish(&id, cutoff, None).await;
-            }
+            self.resume_crash_restart(&id).await;
         }
         Ok(())
     }
 
-    /// What the shim holding a server's lock is. A shim is trusted only when its run id, pid,
-    /// start time, and boot all match. `None` while it has not written `run.json` yet, which it
-    /// does within START_TIMEOUT of its launch; after that it is a shim Core cannot use.
-    async fn identify(&self, id: &str, boot_id: &str) -> Option<Phase> {
-        match shim::read_versioned::<RunRecord>(&self.paths.run_record(id)) {
-            Ok(record)
-                if record
-                    .is_alive(boot_id, process::start_time(record.pid)) =>
-            {
-                Some(match Connection::open(&self.paths, id).await {
-                    Ok(connection) if connection.run_id == record.run_id => {
-                        Phase::Running
-                    }
-                    Err(ShimError::Incompatible(version)) => {
-                        Phase::Unmanaged(Some(version))
-                    }
-                    _ => Phase::Unmanaged(None),
-                })
-            }
-            Err(ShimError::Incompatible(version)) => {
-                Some(Phase::Unmanaged(Some(version)))
-            }
-            _ if self.launch_is_recent(id) => None,
-            _ => Some(Phase::Unmanaged(None)),
-        }
-    }
-
-    /// Whether `launch.json` was written less than START_TIMEOUT ago, so its shim may still be
-    /// starting.
-    fn launch_is_recent(&self, id: &str) -> bool {
-        std::fs::metadata(self.paths.launch_spec(id))
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|written| written.elapsed().ok())
-            .is_some_and(|age| age < START_TIMEOUT)
-    }
-
-    /// Check every second for shims that exited, record how their runs ended, and adopt shims
-    /// that appeared.
-    async fn watch(self: Arc<Self>) {
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
-        loop {
-            tick.tick().await;
-            let ids: Vec<String> = self
-                .live()
-                .iter()
-                .filter(|(_, live)| {
-                    !matches!(live.phase, Phase::Starting | Phase::Installing)
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in ids {
-                if shim::is_running(&self.paths, &id) {
-                    continue;
-                }
-                let child =
-                    self.live().get_mut(&id).and_then(|live| live.child.take());
-                if let Some(mut child) = child {
-                    // The shim released its lock as it exited; this returns at once.
-                    let _ =
-                        tokio::task::spawn_blocking(move || child.wait()).await;
-                }
-                // Recorded before the server leaves `live`, so a restart waiting on it cannot
-                // start the next run first.
-                self.finish(&id, i64::MAX, None).await;
-                let generation = {
-                    let mut live = self.live();
-                    live.remove(&id);
-                    self.generation(&id)
-                };
-                self.ended(&id, generation).await;
-            }
-            if let Err(error) = self.scan().await {
-                warn!(%error, "could not look for running servers");
-            }
-        }
-    }
-
-    /// Whether Minecraft wrote a crash report since run `run_id` of a server started.
-    async fn crash_reported(&self, id: &str, run_id: &str) -> bool {
-        let reported = async {
-            let since = server_rows::started_at(&self.db, run_id).await?;
-            let folder = self.paths.server(id);
-            let found = tokio::task::spawn_blocking(move || {
-                crash_report_since(&folder, since)
-            });
-            Ok::<_, color_eyre::Report>(found.await??)
+    /// Record how run `run_id` of a server ended, at unix seconds `at`. `error` is why Java could
+    /// not start.
+    async fn finish(
+        &self,
+        id: &str,
+        run_id: &str,
+        end: &End,
+        at: i64,
+        error: Option<String>,
+    ) {
+        let killed = self.killed.lock().expect("not poisoned").contains(id);
+        let (outcome, cause) = server_rows::outcome(end, killed);
+        let last_lines = if outcome == Outcome::Crashed {
+            let mut lines = last_lines(&self.paths, id).await;
+            lines.extend(error);
+            Some(lines.join("\n"))
+        } else {
+            None
         };
-        reported.await.unwrap_or_else(|error| {
-            warn!(server = %id, %error, "could not look for a crash report");
-            false
-        })
-    }
-
-    /// Record the end of every open run of a server whose shim is gone, among those started
-    /// before `started_before`, or only run `only`.
-    async fn finish(&self, id: &str, started_before: i64, only: Option<&str>) {
-        let status: Option<ExitStatus> =
-            shim::read_versioned(&self.paths.run_status(id)).ok();
-        let runs =
-            match server_rows::open_runs(&self.db, id, started_before).await {
-                Ok(runs) => runs,
-                Err(error) => {
-                    warn!(server = %id, %error, "could not read open runs");
-                    return;
-                }
-            };
-        for run_id in runs
-            .into_iter()
-            .filter(|run| only.is_none_or(|only| run == only))
-        {
-            let status =
-                status.as_ref().filter(|status| status.run_id == run_id);
-            let (mut outcome, exit_code) = server_rows::outcome(status);
-            // Minecraft can exit with 0 after a crash.
-            if outcome == Outcome::Stopped
-                && status.is_some_and(|status| status.ended_by == EndedBy::Exit)
-                && self.crash_reported(id, &run_id).await
-            {
-                outcome = Outcome::Crashed;
+        let ended = Ended {
+            at,
+            outcome,
+            last_lines,
+        };
+        info!(server = %id, run = %run_id, ?end, ?outcome, "run ended");
+        match server_rows::end_run(&self.db, run_id, &ended).await {
+            Ok(true) if outcome == Outcome::Crashed => {
+                let memory_mb = server_rows::get(&self.db, &self.engine, id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|server| u32::try_from(server.memory_mb).ok());
+                self.recorder.note_at(
+                    at,
+                    ActionUser::Core {},
+                    Some(id),
+                    Action::ServerCrashed { cause, memory_mb },
+                );
             }
-            let last_lines = (outcome == Outcome::Crashed).then(|| {
-                let mut lines: Vec<String> =
-                    console::tail(&self.paths.console_log(id), CRASH_LINES)
-                        .map(|(lines, _)| lines)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|line| console::for_people(line))
-                        .collect();
-                lines.extend(status.and_then(|status| status.error.clone()));
-                lines.join("\n")
-            });
-            let ended = Ended {
-                at: status.map_or_else(
-                    || chrono::Utc::now().timestamp(),
-                    |status| status.ended_at,
-                ),
-                outcome,
-                exit_code,
-                last_lines,
-            };
-            info!(server = %id, run = %run_id, ?outcome, ?exit_code, "run ended");
-            match server_rows::end_run(&self.db, &run_id, &ended).await {
-                Ok(true) if outcome == Outcome::Crashed => {
-                    let memory_mb =
-                        server_rows::get(&self.db, &self.engine, id)
-                            .await
-                            .ok()
-                            .flatten()
-                            .and_then(|server| {
-                                u32::try_from(server.memory_mb).ok()
-                            });
-                    self.recorder.note_at(
-                        ended.at,
-                        ActionUser::Core {},
-                        Some(id),
-                        Action::ServerCrashed {
-                            exit_code,
-                            cause: server_rows::crash_cause(
-                                status,
-                                ended.last_lines.as_deref().unwrap_or_default(),
-                            ),
-                            memory_mb,
-                        },
-                    );
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    warn!(server = %id, %error, "could not record the end of a run");
-                }
+            Ok(_) => {}
+            Err(error) => {
+                warn!(server = %id, %error, "could not record the end of a run");
             }
         }
     }
 
-    /// Start a server and wait until its shim runs Java. Replaces a pending crash restart.
+    /// Start a server and wait until its Java runs. Replaces a pending crash restart.
     pub async fn start(&self, id: &str) -> Result<(), ServerError> {
         self.start_inner(id, None).await
     }
@@ -612,18 +461,20 @@ impl Servers {
                 .ok_or_else(|| ServerError::NotFound(id.into()))?;
             if self.engine_installing(id) {
                 if crashed.is_some() {
-                    // An update Core holds the server for came first: wait for how it ends.
-                    if self.phase(id) == Some(Phase::Installing) {
+                    // An update came first: wait for how it ends. One that an earlier Core began
+                    // does not hold the server.
+                    engine::install::idle(&self.engine, id).await;
+                    if self.phase(id) == Some(Phase::Installing)
+                        || !self.engine_installing(id)
+                    {
                         continue;
                     }
-                    self.retries().remove(id);
+                    self.take_retry(id);
                 }
                 return Err(ServerError::Installing);
             }
             let mut live = self.live();
-            let installing = live
-                .get(id)
-                .is_some_and(|live| live.phase == Phase::Installing);
+            let installing = live.get(id) == Some(&Phase::Installing);
             if installing && crashed.is_some()
                 || !installing && self.is_copying(id)
             {
@@ -635,7 +486,7 @@ impl Servers {
                 }
                 // Taken under the lock owner actions take, so one that came first wins.
                 Some(run) => {
-                    let retry = self.retries().remove(id);
+                    let retry = self.take_retry(id);
                     if retry != Some((run.to_owned(), self.generation(id))) {
                         return Ok(());
                     }
@@ -644,27 +495,19 @@ impl Servers {
             if installing {
                 return Err(ServerError::Installing);
             }
-            // The lock also covers a shim this Core does not know, such as one a crashed Core
-            // started a moment before it died.
-            if live.contains_key(id) || shim::is_running(&self.paths, id) {
+            if live.contains_key(id) {
                 return Err(ServerError::AlreadyRunning);
             }
             if self.deleted.lock().expect("not poisoned").contains(id) {
                 return Err(ServerError::NotFound(id.into()));
             }
-            live.insert(
-                id.into(),
-                Live {
-                    phase: Phase::Starting,
-                    child: None,
-                },
-            );
+            live.insert(id.into(), Phase::Starting);
+            self.killed.lock().expect("not poisoned").remove(id);
             break server;
         };
         let run_id = uuid::Uuid::new_v4().to_string();
-        let result = self.launch(&server, &run_id).await;
-        match result {
-            Ok(()) => {
+        match self.launch(&server, &run_id).await {
+            Ok(java) => {
                 self.set_phase(id, Phase::Running);
                 info!(server = %id, "started");
                 // The caller records an owner's start; a crash restart has no caller.
@@ -676,51 +519,28 @@ impl Servers {
                     );
                 }
                 self.gave_up.lock().expect("not poisoned").remove(id);
-                self.on_running(id, false);
+                self.on_running(id, run_id, java, false);
                 Ok(())
             }
-            // A shim that holds the lock but never answered keeps its server running. The
-            // watcher sees it end like any run.
-            Err(error) if shim::is_running(&self.paths, id) => {
-                self.set_phase(id, Phase::Unmanaged(None));
-                Err(error)
-            }
             Err(error) => {
-                self.start_failed(id, &run_id).await;
+                self.start_failed(id, &run_id, &error).await;
                 Err(error)
             }
         }
     }
 
-    /// A start that failed with no shim left: record how run `run_id` ended, if it got that
-    /// far, let go of the server, and handle a crash as any other. The watcher skips starting
-    /// servers, so this is the one place a crash while starting is seen. The end is recorded
-    /// while the start still holds the server, and only for this run, so it cannot close a run
-    /// a later start recorded.
-    async fn start_failed(&self, id: &str, run_id: &str) {
-        self.finish(id, i64::MAX, Some(run_id)).await;
-        let (child, generation) = {
-            let mut live = self.live();
-            (
-                live.remove(id).and_then(|live| live.child),
-                self.generation(id),
-            )
+    /// A start that failed: record how run `run_id` ended, if it got that far, let go of the
+    /// server, and handle a crash as any other. The end is recorded while the start still holds
+    /// the server.
+    async fn start_failed(&self, id: &str, run_id: &str, error: &ServerError) {
+        let end = End::NeverReady { report: None };
+        self.finish(id, run_id, &end, now(), Some(error.to_string()))
+            .await;
+        let generation = {
+            self.live().remove(id);
+            self.generation(id)
         };
-        if let Some(mut child) = child {
-            let _ = child.try_wait();
-        }
         self.after_crash(id, run_id, generation).await;
-    }
-
-    /// How the shim this Core started for a server exited, once it has.
-    fn reap(
-        &self,
-        id: &str,
-    ) -> std::io::Result<Option<std::process::ExitStatus>> {
-        match self.live().get_mut(id).and_then(|live| live.child.as_mut()) {
-            Some(child) => child.try_wait(),
-            None => Ok(None),
-        }
     }
 
     /// Whether an install works on the server, such as one the engine took up again after Core
@@ -733,7 +553,7 @@ impl Servers {
         &self,
         server: &server_rows::ServerRow,
         run_id: &str,
-    ) -> Result<(), ServerError> {
+    ) -> Result<Server, ServerError> {
         let id = server.id.as_str();
         if crate::api::eula::accepted_at(&self.db).await?.is_none() {
             return Err(ServerError::Eula);
@@ -749,7 +569,6 @@ impl Servers {
             &self.engine,
             server,
             platform.as_ref(),
-            run_id,
             self.local_only,
         )
         .await
@@ -760,94 +579,65 @@ impl Servers {
             }
         })?;
         self.open_meta().await?;
-        std::fs::create_dir_all(self.paths.run(id))?;
-        // What an earlier run left must not be mistaken for this one's.
-        for stale in [self.paths.run_record(id), self.paths.run_status(id)] {
-            if_present(std::fs::remove_file(stale))?;
-        }
-        shim::write_json(&self.paths.launch_spec(id), &launch)?;
-        server_rows::start_run(
-            &self.db,
-            id,
-            run_id,
-            chrono::Utc::now().timestamp(),
-        )
-        .await?;
-        let child = match shim::spawn(&self.paths, id) {
-            Ok(child) => child,
+        let run_as = RunAs::load(&self.paths)?;
+        let run_folder = self.paths.minecraft(id);
+        // What an earlier run printed must not be mistaken for why this one fails.
+        if_present(std::fs::remove_file(run_folder.join(OUTPUT)))?;
+        server_rows::start_run(&self.db, id, run_id, now()).await?;
+        match java::start(launch, &run_folder, run_as).await {
+            Ok(java) => Ok(java),
             Err(error) => {
-                self.finish(id, i64::MAX, Some(run_id)).await;
-                return Err(error.into());
+                let said = last_lines(&self.paths, id).await.pop();
+                Err(ServerError::StartFailed(match said {
+                    Some(said) => format!("{said} ({error})"),
+                    None => error.to_string(),
+                }))
             }
-        };
-        if let Some(live) = self.live().get_mut(id) {
-            live.child = Some(child);
-        }
-        let deadline = Instant::now() + START_TIMEOUT;
-        loop {
-            // Checked first: a Java that already exited is not a successful start, whatever
-            // run.json says.
-            if let Some(exit) = self.reap(id)? {
-                self.finish(id, i64::MAX, Some(run_id)).await;
-                let status: Option<ExitStatus> =
-                    shim::read_versioned(&self.paths.run_status(id)).ok();
-                let shim_log = std::fs::read_to_string(self.paths.shim_log(id))
-                    .unwrap_or_default();
-                let reason = status
-                    .and_then(|status| status.error)
-                    .or_else(|| shim_log.lines().last().map(str::to_owned))
-                    .unwrap_or_else(|| format!("the shim exited ({exit})"));
-                return Err(ServerError::StartFailed(reason));
-            }
-            // The shim writes run.json once Java runs, after its socket is open.
-            if let Ok(record) =
-                shim::read_versioned::<RunRecord>(&self.paths.run_record(id))
-                && record.run_id == run_id
-            {
-                return Ok(());
-            }
-            if Instant::now() > deadline {
-                return Err(ServerError::StartFailed(
-                    "the shim did not answer within a minute".into(),
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
-    /// Send a message to a running server's shim.
-    async fn tell(
-        &self,
-        id: &str,
-        message: Message,
-    ) -> Result<(), ServerError> {
+    /// The running server. Every caller gets a connection of its own, so one that waits for a
+    /// frozen server holds up nobody else.
+    pub async fn minecraft(&self, id: &str) -> Result<Server, ServerError> {
         match self.phase(id) {
             None => Err(ServerError::NotRunning),
             Some(Phase::Starting) => Err(ServerError::Starting),
             Some(Phase::Installing) => Err(ServerError::Installing),
-            Some(Phase::Unmanaged(Some(version))) => {
-                Err(ShimError::Incompatible(version).into())
-            }
-            Some(Phase::Unmanaged(None)) => Err(ServerError::Unmanaged),
             Some(Phase::Running | Phase::Stopping) => {
-                Connection::open(&self.paths, id)
+                Server::find(&self.paths.minecraft(id))
                     .await?
-                    .send(message)
-                    .await?;
-                Ok(())
+                    .ok_or(ServerError::NotRunning)
+            }
+        }
+    }
+
+    /// Ask a running server to save and stop. It finishes loading its world first.
+    async fn ask_to_stop(&self, id: &str) -> Result<(), ServerError> {
+        let mut java = self.minecraft(id).await?;
+        let deadline = Instant::now() + REACHABLE_WITHIN;
+        loop {
+            match java.stop().await {
+                // Java has only just started, and cannot be asked yet.
+                Err(RemoteError::Unreachable)
+                    if java.is_running() && Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                Err(_) if !java.is_running() => return Ok(()),
+                asked => return Ok(asked?),
             }
         }
     }
 
     /// Let Core read every file the server's account wrote in its folder, such as the 0600
-    /// `level.dat` Minecraft writes (see `shim::java::share_with_core`). Nothing to do in
+    /// `level.dat` Minecraft writes (see `java::share_with_core`). Nothing to do in
     /// development, where servers run as Core's own account.
     pub async fn share_with_core(&self, id: &str) -> Result<(), ServerError> {
         if crate::daemon::install::InstallRecord::load(&self.paths)?.is_none() {
             return Ok(());
         }
         let dir = self.paths.server(id);
-        tokio::task::spawn_blocking(move || shim::java::share_with_core(&dir))
+        tokio::task::spawn_blocking(move || java::share_with_core(&dir))
             .await
             .map_err(std::io::Error::other)??;
         Ok(())
@@ -891,7 +681,7 @@ impl Servers {
         if !cancelled && self.is_copying(id) {
             return Err(ServerError::BackingUp);
         }
-        match self.tell(id, Message::Stop).await {
+        match self.ask_to_stop(id).await {
             Err(ServerError::NotRunning | ServerError::Installing)
                 if cancelled =>
             {
@@ -906,10 +696,13 @@ impl Servers {
     /// Kill the server's Java now. A server waiting to start again after a crash stays stopped.
     pub async fn kill(&self, id: &str) -> Result<(), ServerError> {
         let cancelled = self.owner_acted(id);
-        // Recorded first: a restart waiting on this server checks it the moment the shim exits.
+        // Recorded first: the end of the run is recorded by it the moment Java is gone.
         self.killed.lock().expect("not poisoned").insert(id.into());
-        match self.tell(id, Message::Kill).await {
-            Ok(()) => Ok(()),
+        let killed = async {
+            let java = self.minecraft(id).await?;
+            Ok(java::kill(&java, RunAs::load(&self.paths)?).await?)
+        };
+        match killed.await {
             Err(error) => {
                 self.killed.lock().expect("not poisoned").remove(id);
                 match error {
@@ -921,58 +714,31 @@ impl Servers {
                     error => Err(error),
                 }
             }
+            killed => killed,
         }
     }
 
-    /// A line for the server's console.
+    /// Run a line in the server's console, and return Minecraft's answer. A frozen server answers
+    /// once it goes on.
     pub async fn command(
         &self,
         id: &str,
         line: &str,
-    ) -> Result<(), ServerError> {
-        self.tell(
-            id,
-            Message::Command {
-                line: line.to_owned(),
-            },
-        )
-        .await
-    }
-
-    /// Turn autosave off for a backup for at most `seconds`, once the shim confirms it; the shim
-    /// turns it back on then if [`Servers::release_saves`] never comes. Returns how long the
-    /// shim holds it, timed from before it was asked.
-    pub async fn hold_saves(
-        &self,
-        id: &str,
-        seconds: u64,
-    ) -> Result<Duration, ServerError> {
-        match self.ask(id, Message::HoldSaves { seconds }).await? {
-            Message::SavesHeld { seconds } => Ok(Duration::from_secs(seconds)),
-            other => Err(unexpected(other)),
+    ) -> Result<String, ServerError> {
+        let mut java = self.minecraft(id).await?;
+        match java.run(line).await {
+            Err(RemoteError::Unreachable) if java.is_running() => {
+                Err(ServerError::Starting)
+            }
+            Err(RemoteError::Refused(_))
+                if matches!(java.state().await, Ok(State::Starting)) =>
+            {
+                Err(ServerError::Starting)
+            }
+            // Such as after `stop`, which can end the server before its answer is out.
+            Err(RemoteError::Io(_)) if !java.is_running() => Ok(String::new()),
+            answer => Ok(answer?),
         }
-    }
-
-    /// Turn autosave back on after [`Servers::hold_saves`], once the shim confirms it.
-    pub async fn release_saves(&self, id: &str) -> Result<(), ServerError> {
-        match self.ask(id, Message::ReleaseSaves).await? {
-            Message::SavesReleased => Ok(()),
-            other => Err(unexpected(other)),
-        }
-    }
-
-    /// Send a running server's shim a message and wait for its answer.
-    async fn ask(
-        &self,
-        id: &str,
-        message: Message,
-    ) -> Result<Message, ServerError> {
-        if self.phase(id) != Some(Phase::Running) {
-            return Err(ServerError::NotRunning);
-        }
-        let mut connection = Connection::open(&self.paths, id).await?;
-        connection.send(message).await?;
-        Ok(connection.recv(Duration::from_secs(10)).await?)
     }
 
     /// Wait, at most `timeout`, until no server is starting, stopping, or waiting to start
@@ -988,12 +754,13 @@ impl Servers {
 
     fn unsettled(&self) -> bool {
         !self.retries().is_empty()
-            || self.live().values().any(|live| {
-                matches!(live.phase, Phase::Starting | Phase::Stopping)
-            })
+            || self
+                .live()
+                .values()
+                .any(|phase| matches!(phase, Phase::Starting | Phase::Stopping))
     }
 
-    /// Stop the server, wait for its shim to exit, and start it again.
+    /// Stop the server, wait until it has, and start it again.
     /// A kill while it waits cancels the start.
     pub async fn restart(&self, id: &str) -> Result<(), ServerError> {
         self.killed.lock().expect("not poisoned").remove(id);
@@ -1014,25 +781,25 @@ impl Servers {
         }
         {
             let mut live = self.live();
-            let Some(this) =
-                live.get_mut(id).filter(|this| this.phase == Phase::Running)
+            let Some(phase) =
+                live.get_mut(id).filter(|phase| **phase == Phase::Running)
             else {
                 return Ok(());
             };
             if self.run_of(id) != Some(run) {
                 return Ok(());
             }
-            this.phase = Phase::Stopping;
+            *phase = Phase::Stopping;
         }
         self.killed.lock().expect("not poisoned").remove(id);
-        if let Err(error) = self.tell(id, Message::Stop).await {
+        if let Err(error) = self.ask_to_stop(id).await {
             self.set_phase(id, Phase::Running);
             return Err(error);
         }
         self.start_once_stopped(id).await
     }
 
-    /// Wait for a stopping server's shim to exit, then start it, unless it was killed.
+    /// Wait until a stopping server has stopped, then start it, unless it was killed.
     async fn start_once_stopped(&self, id: &str) -> Result<(), ServerError> {
         self.until(|servers| servers.phase(id).is_none()).await;
         if self.killed.lock().expect("not poisoned").remove(id) {
@@ -1080,7 +847,7 @@ impl Servers {
     pub fn hold_for_deletion(&self, id: &str) -> Result<(), ServerError> {
         let live = self.live();
         self.owner_acted_locked(id);
-        if live.contains_key(id) || shim::is_running(&self.paths, id) {
+        if live.contains_key(id) {
             return Err(ServerError::AlreadyRunning);
         }
         self.deleted.lock().expect("not poisoned").insert(id.into());
@@ -1131,27 +898,18 @@ impl Servers {
 
     fn hold_locked(
         self: &Arc<Self>,
-        mut live: Tracked<'_, HashMap<String, Live>>,
+        mut live: Tracked<'_, HashMap<String, Phase>>,
         id: &str,
     ) -> Result<Hold, ServerError> {
-        match live.get(id).map(|live| live.phase) {
+        match live.get(id) {
             Some(Phase::Installing) => return Err(ServerError::Installing),
             Some(_) => return Err(ServerError::AlreadyRunning),
-            None if shim::is_running(&self.paths, id) => {
-                return Err(ServerError::AlreadyRunning);
-            }
             None => {}
         }
         if self.deleted.lock().expect("not poisoned").contains(id) {
             return Err(ServerError::NotFound(id.into()));
         }
-        live.insert(
-            id.into(),
-            Live {
-                phase: Phase::Installing,
-                child: None,
-            },
-        );
+        live.insert(id.into(), Phase::Installing);
         Ok(Hold {
             servers: Arc::clone(self),
             id: id.into(),
@@ -1194,36 +952,58 @@ impl Hold {
 impl Drop for Hold {
     fn drop(&mut self) {
         let mut live = self.servers.live();
-        if live
-            .get(&self.id)
-            .is_some_and(|live| live.phase == Phase::Installing)
-        {
+        if live.get(&self.id) == Some(&Phase::Installing) {
             live.remove(&self.id);
         }
     }
 }
 
-/// Whether the server in `folder` has a crash report written at `since` or later, in Unix seconds.
-fn crash_report_since(folder: &Path, since: i64) -> io::Result<bool> {
-    let reports = Folder::open(folder)
-        .and_then(|folder| folder.open_dir(Some("crash-reports")));
-    let reports = match reports {
+/// The servers of a data folder that run, whether its Core does or not.
+pub async fn running(paths: &Paths) -> io::Result<Vec<String>> {
+    let mut running = Vec::new();
+    let mut runs = match tokio::fs::read_dir(paths.root().join("runs")).await {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(false);
+            return Ok(running);
         }
-        reports => reports?,
+        runs => runs?,
     };
-    let since = UNIX_EPOCH + Duration::from_secs(since.unsigned_abs());
-    // A file that cannot be read, such as one just removed, must not hide the others.
-    Ok(reports.entries()?.flatten().any(|entry| {
-        entry.file_name().to_string_lossy().starts_with("crash-")
-            && entry.metadata().is_ok_and(|metadata| {
-                metadata.is_file()
-                    && metadata
-                        .modified()
-                        .is_ok_and(|written| written.into_std() >= since)
-            })
-    }))
+    while let Some(run) = runs.next_entry().await? {
+        let Ok(id) = run.file_name().into_string() else {
+            continue;
+        };
+        if Server::find(&paths.minecraft(&id)).await?.is_some() {
+            running.push(id);
+        }
+    }
+    Ok(running)
+}
+
+/// The last lines a server printed in its last run.
+async fn last_lines(paths: &Paths, id: &str) -> Vec<String> {
+    let read = async {
+        let mut output =
+            Output::last(&paths.minecraft(id), CRASH_LINES).await?;
+        let mut lines = Vec::new();
+        loop {
+            let more = output.read().await?;
+            if more.is_empty() || lines.len() > CRASH_LINES {
+                return Ok::<_, io::Error>(lines);
+            }
+            lines.extend(more);
+        }
+    };
+    read.await.unwrap_or_else(|error| {
+        warn!(server = %id, %error, "could not read what the server printed");
+        Vec::new()
+    })
+}
+
+/// When a server last printed something, in unix seconds.
+fn last_printed(paths: &Paths, id: &str) -> Option<i64> {
+    let output = paths.minecraft(id).join(OUTPUT);
+    let printed = std::fs::symlink_metadata(output).ok()?.modified().ok()?;
+    let since = printed.duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_secs()).ok()
 }
 
 #[cfg(test)]
@@ -1247,7 +1027,6 @@ mod tests {
         let hold = servers.hold(&id).unwrap();
         assert!(changes.has_changed().unwrap());
         changes.mark_unchanged();
-        servers.phases();
         assert_eq!(servers.phase(&id), Some(Phase::Installing));
         assert!(!changes.has_changed().unwrap());
 
@@ -1355,8 +1134,8 @@ mod tests {
         assert!(servers.paths.server(&kept.id).exists());
     }
 
-    #[tokio::test]
-    async fn a_shim_started_by_a_core_that_died_is_adopted_when_it_appears() {
+    /// A database with server `a`, which has an open run `run`, and folders for it.
+    async fn left_running() -> (tempfile::TempDir, Paths, SqlitePool) {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         crate::daemon::folders::create(&paths, None).unwrap();
@@ -1365,75 +1144,29 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let server = "a";
-        // The dead Core recorded the run and wrote the launch; its shim has not started yet.
-        let now = chrono::Utc::now().timestamp();
-        server_rows::start_run(&db, server, "late", now)
-            .await
-            .unwrap();
-        std::fs::create_dir_all(paths.run(server)).unwrap();
-        shim::write_json(
-            &paths.launch_spec(server),
-            &shim::Launch {
-                v: shim::PROTOCOL,
-                run_id: "late".into(),
-                java: "java".into(),
-                args: Vec::new(),
-                dir: paths.server(server),
-                memory_limit_mb: 1024,
-            },
-        )
-        .unwrap();
-
-        let servers = Servers::open_for_test(paths.clone(), db.clone()).await;
-        platform::create(&servers.engine, server, "A")
-            .await
-            .unwrap();
-        assert_eq!(servers.phase(server), None);
-        assert_eq!(
-            server_rows::open_runs(&db, server, i64::MAX).await.unwrap(),
-            ["late"]
-        );
-
-        // The shim takes its lock and records itself, as this test process.
-        let _lock = shim::try_lock(&paths, server).unwrap().unwrap();
-        let pid = std::process::id();
-        shim::write_json(
-            &paths.run_record(server),
-            &RunRecord {
-                v: shim::PROTOCOL,
-                run_id: "late".into(),
-                pid,
-                start_time: process::start_time(pid).unwrap(),
-                boot_id: process::boot_id().unwrap(),
-                java_pid: pid,
-            },
-        )
-        .unwrap();
-        servers
-            .until(|servers| servers.phase(server).is_some())
-            .await;
-        assert!(matches!(
-            servers.start(server).await,
-            Err(ServerError::AlreadyRunning)
-        ));
-        assert_eq!(
-            server_rows::open_runs(&db, server, i64::MAX).await.unwrap(),
-            ["late"]
-        );
+        server_rows::start_run(&db, "a", "run", 1).await.unwrap();
+        (dir, paths, db)
     }
 
     #[tokio::test]
-    async fn a_held_lock_means_running_and_no_second_start() {
-        let (_dir, servers) = servers().await;
-        let server = servers.create("A").await.unwrap();
-        let _shim = shim::try_lock(servers.paths(), &server.id)
-            .unwrap()
+    async fn a_server_that_outlived_its_core_is_taken_over() {
+        let (_dir, paths, db) = left_running().await;
+        // This test stands in for Java: it runs, and mcrun only looks at that.
+        let java = std::process::id();
+        mcrun::Start::new("java", paths.server("a"), paths.minecraft("a"))
+            .start_with(move |_| Ok(java))
+            .await
             .unwrap();
+
+        let servers = Servers::open_for_test(paths, db.clone()).await;
+        platform::create(&servers.engine, "a", "A").await.unwrap();
+        assert_eq!(servers.phase("a"), Some(Phase::Running));
+        assert_eq!(server_rows::open_runs(&db, "a").await.unwrap(), ["run"]);
         assert!(matches!(
-            servers.start(&server.id).await,
+            servers.start("a").await,
             Err(ServerError::AlreadyRunning)
         ));
+        assert_eq!(running(servers.paths()).await.unwrap(), ["a"]);
     }
 
     #[tokio::test]
@@ -1462,70 +1195,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_shim_of_an_older_protocol_is_left_running() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path());
-        let db = db::memory().await;
-        server_rows::create(&db, "a", |_| true)
-            .await
-            .unwrap()
+    async fn a_run_that_ended_without_core_is_recorded_when_it_starts() {
+        let (_dir, paths, db) = left_running().await;
+        std::fs::create_dir_all(paths.minecraft("a")).unwrap();
+        std::fs::write(paths.minecraft("a").join(OUTPUT), "booting\nboom\n")
             .unwrap();
-        let server = "a";
-        let _shim = shim::try_lock(&paths, server).unwrap().unwrap();
-        std::fs::write(
-            paths.run_record(server),
-            r#"{"v":1,"run_id":"older","pid":1}"#,
-        )
-        .unwrap();
-
-        let servers = Servers::open_for_test(paths, db).await;
-        platform::create(&servers.engine, server, "A")
-            .await
-            .unwrap();
-        assert_eq!(servers.phase(server), Some(Phase::Unmanaged(Some(1))));
-        assert!(matches!(
-            servers.stop(server).await,
-            Err(ServerError::Shim(ShimError::Incompatible(1)))
-        ));
-        assert!(matches!(
-            servers.start(server).await,
-            Err(ServerError::AlreadyRunning)
-        ));
-    }
-
-    #[tokio::test]
-    async fn runs_left_open_by_a_dead_shim_are_recorded_on_start() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path());
-        let db = db::memory().await;
-        server_rows::create(&db, "a", |_| true)
-            .await
-            .unwrap()
-            .unwrap();
-        let server = "a";
-        server_rows::start_run(&db, server, "killed", 1)
-            .await
-            .unwrap();
-        server_rows::start_run(&db, server, "vanished", 2)
-            .await
-            .unwrap();
-        std::fs::create_dir_all(paths.run(server)).unwrap();
-        std::fs::write(paths.console_log(server), "booting\nboom\n").unwrap();
-        shim::write_json(
-            &paths.run_status(server),
-            &ExitStatus {
-                v: shim::PROTOCOL,
-                run_id: "killed".into(),
-                exit_code: Some(1),
-                ended_at: 5,
-                ended_by: shim::EndedBy::Kill,
-                error: None,
-            },
-        )
-        .unwrap();
 
         let servers = Servers::open_for_test(paths, db.clone()).await;
-        assert_eq!(servers.phase(server), None);
+        assert_eq!(servers.phase("a"), None);
         servers.recorder.flush().await;
         let events = crate::access::activity::events(
             &db,
@@ -1546,11 +1223,11 @@ mod tests {
         assert!(
             matches!(
                 &events[..],
-                [entry] if matches!(entry.action, Action::ServerCrashed { exit_code: None, .. })
+                [entry] if matches!(entry.action, Action::ServerCrashed { .. })
                     && matches!(entry.actor, ActionUser::Core {})
-                    && entry.server_id.as_ref().is_some_and(|id| id == server)
+                    && entry.server_id.as_deref() == Some("a")
             ),
-            "only the crash is an event: {events:?}"
+            "{events:?}"
         );
         let runs: Vec<(String, Outcome, Option<String>)> = sqlx::query_as(
             "SELECT id, outcome, last_lines FROM runs ORDER BY started_at",
@@ -1558,62 +1235,7 @@ mod tests {
         .fetch_all(&db)
         .await
         .unwrap();
-        assert_eq!(
-            runs,
-            [
-                ("killed".into(), Outcome::Killed, None),
-                (
-                    "vanished".into(),
-                    Outcome::Crashed,
-                    Some("booting\nboom".into())
-                ),
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_clean_exit_after_a_crash_report_is_a_crash() {
-        let (_dir, servers) = servers().await;
-        let id = servers.create("A").await.unwrap().id;
-        // The watcher leaves runs this new alone.
-        let now = chrono::Utc::now().timestamp();
-        let reports = servers.paths().server(&id).join("crash-reports");
-        std::fs::create_dir_all(&reports).unwrap();
-        std::fs::File::create(reports.join("crash-server.txt"))
-            .unwrap()
-            .set_modified(
-                UNIX_EPOCH + Duration::from_secs(now.unsigned_abs() + 10),
-            )
-            .unwrap();
-        std::fs::create_dir_all(servers.paths().run(&id)).unwrap();
-
-        for (run, started_at, ended_by, outcome) in [
-            ("crashed", now, EndedBy::Exit, Outcome::Crashed),
-            ("asked to stop", now, EndedBy::Stop, Outcome::Stopped),
-            // The report is an earlier run's.
-            ("stopped in game", now + 20, EndedBy::Exit, Outcome::Stopped),
-        ] {
-            shim::write_json(
-                &servers.paths().run_status(&id),
-                &ExitStatus {
-                    v: shim::PROTOCOL,
-                    run_id: run.into(),
-                    exit_code: Some(0),
-                    ended_at: now + 30,
-                    ended_by,
-                    error: None,
-                },
-            )
-            .unwrap();
-            server_rows::start_run(&servers.db, &id, run, started_at)
-                .await
-                .unwrap();
-            servers.finish(&id, i64::MAX, None).await;
-            assert_eq!(
-                server_rows::run_outcome(&servers.db, run).await.unwrap(),
-                Some(outcome),
-                "{run}"
-            );
-        }
+        let lines = Some("booting\nboom".into());
+        assert_eq!(runs, [("run".into(), Outcome::Crashed, lines)]);
     }
 }

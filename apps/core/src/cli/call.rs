@@ -95,11 +95,8 @@ fn describe(error: &Value) -> String {
             "notRunning" => "the server is not running",
             "starting" => "the server is still starting",
             "installing" => "the server is installing; it can start once that is done",
-            "backingUp" => {
-                "a backup is copying the server's world; stop or restart it once the backup is done"
-            }
             _ => {
-                "Core cannot reach this server's shim, so the server keeps running on its own. Stop it from the game, then start it again"
+                "a backup is copying the server's world; stop or restart it once the backup is done"
             }
         }
         .to_owned(),

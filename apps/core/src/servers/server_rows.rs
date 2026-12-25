@@ -8,10 +8,10 @@ use std::{
 use color_eyre::eyre::{Result, eyre};
 rsfx::import!({ CrashCause } from "@amberite/contracts/core");
 use engine::{Engine, state::InstanceMetadata};
+use mcrun::End;
 use sqlx::SqlitePool;
 
 use crate::network::firewall::SERVER_PORTS;
-use crate::servers::shim::{EndedBy, ExitStatus};
 
 /// A server: its row of `servers`, with the name, creation time and launch settings its engine
 /// instance keeps. What it runs is its engine instance's too (see `servers::platform`).
@@ -70,7 +70,6 @@ pub enum Outcome {
 pub struct Ended {
     pub at: i64,
     pub outcome: Outcome,
-    pub exit_code: Option<i32>,
     /// The last console lines of a crashed run.
     pub last_lines: Option<String>,
 }
@@ -251,29 +250,16 @@ pub async fn start_run(
     Ok(())
 }
 
-/// Runs of a server that have no end yet and started before `started_before`.
+/// Runs of a server that have no end yet, oldest first.
 pub async fn open_runs(
     db: &SqlitePool,
     server_id: &str,
-    started_before: i64,
 ) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar(
-        "SELECT id FROM runs WHERE server_id = ? AND ended_at IS NULL AND started_at < ? \
+        "SELECT id FROM runs WHERE server_id = ? AND ended_at IS NULL \
          ORDER BY started_at",
     )
     .bind(server_id)
-    .bind(started_before)
-    .fetch_all(db)
-    .await
-}
-
-/// Servers with a run that has no end yet.
-pub async fn servers_with_open_runs(
-    db: &SqlitePool,
-) -> sqlx::Result<Vec<String>> {
-    sqlx::query_scalar(
-        "SELECT DISTINCT server_id FROM runs WHERE ended_at IS NULL",
-    )
     .fetch_all(db)
     .await
 }
@@ -285,12 +271,11 @@ pub async fn end_run(
     ended: &Ended,
 ) -> sqlx::Result<bool> {
     let result = sqlx::query(
-        "UPDATE runs SET ended_at = ?, outcome = ?, exit_code = ?, last_lines = ? \
+        "UPDATE runs SET ended_at = MAX(started_at, ?), outcome = ?, last_lines = ? \
          WHERE id = ? AND ended_at IS NULL",
     )
     .bind(ended.at)
     .bind(ended.outcome)
-    .bind(ended.exit_code)
     .bind(&ended.last_lines)
     .bind(run_id)
     .execute(db)
@@ -312,18 +297,33 @@ pub async fn last_outcome(
     .await
 }
 
-/// The server's last finished run.
-pub async fn last_ended(
+/// Record whether the server is still to start again after run `run_id` crashed.
+pub async fn set_start_again(
+    db: &SqlitePool,
+    run_id: &str,
+    start_again: bool,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE runs SET start_again = ? WHERE id = ?")
+        .bind(start_again)
+        .bind(run_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The run the server is still to start again after, when none came after it.
+pub async fn to_start_again(
     db: &SqlitePool,
     server_id: &str,
 ) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar(
-        "SELECT id FROM runs WHERE server_id = ? AND ended_at IS NOT NULL \
-         ORDER BY ended_at DESC, started_at DESC LIMIT 1",
+    let last: Option<(String, bool)> = sqlx::query_as(
+        "SELECT id, start_again FROM runs WHERE server_id = ? \
+         ORDER BY started_at DESC, rowid DESC LIMIT 1",
     )
     .bind(server_id)
     .fetch_optional(db)
-    .await
+    .await?;
+    Ok(last.and_then(|(run, start_again)| start_again.then_some(run)))
 }
 
 /// How run `run_id` ended, `None` while it runs or when there is no such run.
@@ -340,114 +340,25 @@ pub async fn run_outcome(
     .flatten())
 }
 
-/// When run `run_id` started.
-pub async fn started_at(db: &SqlitePool, run_id: &str) -> sqlx::Result<i64> {
-    sqlx::query_scalar("SELECT started_at FROM runs WHERE id = ?")
-        .bind(run_id)
-        .fetch_one(db)
-        .await
-}
-
-/// How a run ended, from the status file the shim wrote for it. Without one the shim died
-/// with Java, or the machine went down: a crash.
-pub fn outcome(status: Option<&ExitStatus>) -> (Outcome, Option<i32>) {
-    let Some(status) = status else {
-        return (Outcome::Crashed, None);
-    };
-    let outcome = match (status.ended_by, status.exit_code) {
-        (EndedBy::Kill, _) => Outcome::Killed,
-        // Asked to stop, or stopped from the console or in game.
-        (EndedBy::Stop, _) | (EndedBy::Exit, Some(0)) => Outcome::Stopped,
-        (EndedBy::Exit, _) => Outcome::Crashed,
-    };
-    (outcome, status.exit_code)
-}
-
-/// Why a run crashed, from its status and its last console lines. `None` when they do not say.
-pub fn crash_cause(
-    status: Option<&ExitStatus>,
-    last_lines: &str,
-) -> Option<CrashCause> {
-    if status.is_some_and(|status| status.exit_code.is_none()) {
-        return Some(CrashCause::DidNotStart);
+/// How a run counts, and why it crashed when that is known. `killed` when Core killed it.
+pub fn outcome(end: &End, killed: bool) -> (Outcome, Option<CrashCause>) {
+    match end {
+        _ if killed => (Outcome::Killed, None),
+        End::Stopped => (Outcome::Stopped, None),
+        End::NeverReady { .. } => {
+            (Outcome::Crashed, Some(CrashCause::DidNotStart))
+        }
+        End::Crashed { .. } => (Outcome::Crashed, None),
+        End::OutOfMemory => (Outcome::Crashed, Some(CrashCause::OutOfMemory)),
+        // By something else, such as Linux when the computer runs out of memory.
+        End::Killed => (Outcome::Crashed, Some(CrashCause::Killed)),
     }
-    if last_lines.contains("java.lang.OutOfMemoryError") {
-        return Some(CrashCause::OutOfMemory);
-    }
-    // 128 + SIGKILL, which Core did not send: on Linux, most often the OOM killer.
-    status
-        .is_some_and(|status| {
-            status.ended_by == EndedBy::Exit && status.exit_code == Some(137)
-        })
-        .then_some(CrashCause::Killed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{db, servers::shim::PROTOCOL};
-
-    fn status(ended_by: EndedBy, exit_code: Option<i32>) -> ExitStatus {
-        ExitStatus {
-            v: PROTOCOL,
-            run_id: "run".into(),
-            exit_code,
-            ended_at: 100,
-            ended_by,
-            error: None,
-        }
-    }
-
-    #[test]
-    fn outcomes_follow_who_ended_the_run() {
-        assert_eq!(outcome(None), (Outcome::Crashed, None));
-        assert_eq!(
-            outcome(Some(&status(EndedBy::Exit, Some(0)))),
-            (Outcome::Stopped, Some(0))
-        );
-        assert_eq!(
-            outcome(Some(&status(EndedBy::Exit, Some(1)))),
-            (Outcome::Crashed, Some(1))
-        );
-        assert_eq!(
-            outcome(Some(&status(EndedBy::Stop, Some(130)))),
-            (Outcome::Stopped, Some(130))
-        );
-        assert_eq!(
-            outcome(Some(&status(EndedBy::Kill, Some(137)))),
-            (Outcome::Killed, Some(137))
-        );
-        // Java never started.
-        assert_eq!(
-            outcome(Some(&status(EndedBy::Exit, None))),
-            (Outcome::Crashed, None)
-        );
-    }
-
-    #[test]
-    fn a_crash_names_its_cause_when_it_can() {
-        let crashed = status(EndedBy::Exit, Some(1));
-        assert_eq!(
-            crash_cause(Some(&crashed), "[Server thread/ERROR]: boom"),
-            None
-        );
-        assert_eq!(crash_cause(None, ""), None);
-        assert_eq!(
-            crash_cause(
-                Some(&crashed),
-                "Exception in thread \"Server thread\" java.lang.OutOfMemoryError: Java heap space"
-            ),
-            Some(CrashCause::OutOfMemory)
-        );
-        assert_eq!(
-            crash_cause(Some(&status(EndedBy::Exit, Some(137))), ""),
-            Some(CrashCause::Killed)
-        );
-        assert_eq!(
-            crash_cause(Some(&status(EndedBy::Exit, None)), "no Java"),
-            Some(CrashCause::DidNotStart)
-        );
-    }
+    use crate::db;
 
     #[tokio::test]
     async fn a_run_is_recorded_once_with_its_crash_lines() {
@@ -455,13 +366,11 @@ mod tests {
         let port = create(&db, "a", |_| true).await.unwrap().unwrap();
         assert_eq!(port, i64::from(*SERVER_PORTS.start()));
         start_run(&db, "a", "run", 1).await.unwrap();
-        assert_eq!(open_runs(&db, "a", i64::MAX).await.unwrap(), ["run"]);
-        assert_eq!(servers_with_open_runs(&db).await.unwrap(), ["a"]);
+        assert_eq!(open_runs(&db, "a").await.unwrap(), ["run"]);
 
         let crashed = Ended {
             at: 2,
             outcome: Outcome::Crashed,
-            exit_code: Some(1),
             last_lines: Some("Exception in server tick loop".into()),
         };
         end_run(&db, "run", &crashed).await.unwrap();
@@ -471,8 +380,8 @@ mod tests {
         };
         end_run(&db, "run", &stopped).await.unwrap();
 
-        let row: (i64, Outcome, Option<i32>, Option<String>) = sqlx::query_as(
-            "SELECT ended_at, outcome, exit_code, last_lines FROM runs WHERE id = 'run'",
+        let row: (i64, Outcome, Option<String>) = sqlx::query_as(
+            "SELECT ended_at, outcome, last_lines FROM runs WHERE id = 'run'",
         )
         .fetch_one(&db)
         .await
@@ -482,11 +391,10 @@ mod tests {
             (
                 2,
                 Outcome::Crashed,
-                Some(1),
                 Some("Exception in server tick loop".into())
             )
         );
-        assert!(open_runs(&db, "a", i64::MAX).await.unwrap().is_empty());
+        assert!(open_runs(&db, "a").await.unwrap().is_empty());
         assert_eq!(
             last_outcome(&db, "a").await.unwrap(),
             Some(Outcome::Crashed)

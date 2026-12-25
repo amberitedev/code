@@ -1,6 +1,15 @@
 //! Small helpers every part of Core uses.
 
-use std::io;
+use std::{io, path::Path};
+
+use serde::Serialize;
+
+/// Write a JSON file whole: readers see the old file or the new one, never half of one.
+pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let staged = path.with_extension("json.new");
+    std::fs::write(&staged, serde_json::to_vec_pretty(value)?)?;
+    std::fs::rename(&staged, path)
+}
 
 /// A remove whose target was already gone counts as done: wrap `std::fs::remove_file`,
 /// `remove_dir_all` and the like in it.
@@ -12,7 +21,7 @@ pub fn if_present(removed: io::Result<()>) -> io::Result<()> {
 }
 
 /// A new id for a server or a backup: 8 lowercase Crockford base32 characters, short enough to
-/// type, and short in `sockets/<id>.sock`, which must fit the Unix socket path limit.
+/// type.
 pub fn new_id() -> String {
     const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
     let mut bits = uuid::Uuid::new_v4().as_u128();

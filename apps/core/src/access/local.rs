@@ -2,8 +2,6 @@
 //! a named pipe on Windows. The OS tells who connects, so there is no token to steal, and
 //! browsers cannot reach it. Only `copal` and the owner recorded at install get in, and a request
 //! that arrives this way is the owner's. The same Axum router serves it and HTTPS.
-//!
-//! [`Listener`] is also what a shim listens on for Core's commands.
 
 use std::{io, path::Path};
 
@@ -20,7 +18,7 @@ use crate::daemon::paths::Paths;
 #[derive(Debug, Clone, Copy)]
 pub struct Local;
 
-/// A connection the local socket or a shim accepted.
+/// A connection the local socket accepted.
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Stream for T {}
 
@@ -33,10 +31,8 @@ pub async fn serve(paths: &Paths, owner: &str, router: Router) -> Result<()> {
     let mut listener = {
         let owner: u32 =
             owner.parse().wrap_err("the recorded owner is not a uid")?;
-        // Anyone may connect; `accept` drops everyone but `copal` and the owner.
-        let listener = Listener::bind(&path, 0o666)?;
         let me = nix::unistd::geteuid().as_raw();
-        listener.allow(move |uid| peer_allowed(uid, me, owner))
+        Listener::bind(&path, move |uid| peer_allowed(uid, me, owner))?
     };
     #[cfg(windows)]
     let mut listener = {
@@ -76,12 +72,12 @@ pub async fn connect(paths: &Paths) -> io::Result<Box<dyn Stream>> {
 }
 
 #[cfg(unix)]
-pub async fn connect_to(path: &Path) -> io::Result<Box<dyn Stream>> {
+async fn connect_to(path: &Path) -> io::Result<Box<dyn Stream>> {
     Ok(Box::new(tokio::net::UnixStream::connect(path).await?))
 }
 
 #[cfg(windows)]
-pub async fn connect_to(path: &Path) -> io::Result<Box<dyn Stream>> {
+async fn connect_to(path: &Path) -> io::Result<Box<dyn Stream>> {
     use tokio::net::windows::named_pipe::ClientOptions;
     use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
 
@@ -99,41 +95,36 @@ pub async fn connect_to(path: &Path) -> io::Result<Box<dyn Stream>> {
     Err(io::Error::from(io::ErrorKind::TimedOut))
 }
 
-/// A Unix socket listener. The folder it is in, or its mode, decides who reaches it.
+/// A Unix socket listener. Anyone may connect; it drops connections from uids `allow` refuses.
 #[cfg(unix)]
-pub struct Listener {
+struct Listener {
     listener: tokio::net::UnixListener,
-    allow: Option<Box<dyn Fn(u32) -> bool + Send>>,
+    allow: Box<dyn Fn(u32) -> bool + Send>,
 }
 
 #[cfg(unix)]
 impl Listener {
     /// Listen at `path`, replacing a socket left by an earlier process. The caller holds the
     /// lock that makes it the only one listening there.
-    pub fn bind(path: &Path, mode: u32) -> io::Result<Self> {
+    fn bind(
+        path: &Path,
+        allow: impl Fn(u32) -> bool + Send + 'static,
+    ) -> io::Result<Self> {
         use std::os::unix::fs::PermissionsExt;
         crate::util::if_present(std::fs::remove_file(path))?;
         let listener = tokio::net::UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
         Ok(Self {
             listener,
-            allow: None,
+            allow: Box::new(allow),
         })
     }
 
-    /// Drop connections from uids `allow` refuses.
-    pub fn allow(self, allow: impl Fn(u32) -> bool + Send + 'static) -> Self {
-        Self {
-            allow: Some(Box::new(allow)),
-            ..self
-        }
-    }
-
-    pub async fn accept(&mut self) -> io::Result<Box<dyn Stream>> {
+    async fn accept(&mut self) -> io::Result<Box<dyn Stream>> {
         loop {
             let (stream, _) = self.listener.accept().await?;
             let uid = stream.peer_cred()?.uid();
-            if self.allow.as_ref().is_none_or(|allow| allow(uid)) {
+            if (self.allow)(uid) {
                 return Ok(Box::new(stream));
             }
             debug!(uid, "refused a local connection");
@@ -143,7 +134,7 @@ impl Listener {
 
 /// A named pipe listener. Its DACL decides who may open it; remote clients never can.
 #[cfg(windows)]
-pub struct Listener {
+struct Listener {
     name: std::path::PathBuf,
     security: crate::daemon::win::SecurityDescriptor,
     next: tokio::net::windows::named_pipe::NamedPipeServer,
@@ -153,7 +144,7 @@ pub struct Listener {
 impl Listener {
     /// Create the pipe with the permissions in `sddl`. Being its first instance proves no
     /// other process squats the name.
-    pub fn bind(name: &Path, sddl: &str) -> io::Result<Self> {
+    fn bind(name: &Path, sddl: &str) -> io::Result<Self> {
         let security = crate::daemon::win::SecurityDescriptor::from_sddl(sddl)?;
         let next = Self::instance(name, &security, true)?;
         Ok(Self {
@@ -181,7 +172,7 @@ impl Listener {
         }
     }
 
-    pub async fn accept(&mut self) -> io::Result<Box<dyn Stream>> {
+    async fn accept(&mut self) -> io::Result<Box<dyn Stream>> {
         self.next.connect().await?;
         let next = Self::instance(&self.name, &self.security, false)?;
         Ok(Box::new(std::mem::replace(&mut self.next, next)))
@@ -207,9 +198,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.sock");
         let me = nix::unistd::geteuid().as_raw();
-        let mut listener = Listener::bind(&path, 0o666)
-            .unwrap()
-            .allow(move |uid| uid != me);
+        let mut listener = Listener::bind(&path, move |uid| uid != me).unwrap();
         let _client = connect_to(&path).await.unwrap();
         let accepted = tokio::time::timeout(
             std::time::Duration::from_millis(200),

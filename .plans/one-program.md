@@ -1,7 +1,7 @@
 # Hosting in the App: one program that plays and hosts
 
-Status: ilai approved the design on 2026-12-24. Only step 1 may be built. Every later step goes to
-ilai as its own plan first. The UI is #408 and waits for ilai's design.
+Status: ilai approved the design on 2026-12-24 and steps 1 to 6 on 2026-12-25, step 6 as a plain
+switch in the App's settings. Step 7 waits.
 
 ## Decided
 
@@ -9,8 +9,9 @@ ilai as its own plan first. The UI is #408 and waits for ilai's design.
   does both, in one process.
 - **The App has hosting built in, off until it is set up.** While it is off, nothing for it starts,
   listens or runs.
-- **"Set up hosting"** downloads what hosting needs, and feels like adding a feature. After that
-  it is a switch.
+- **Turning hosting on downloads nothing.** It is a switch. Creating a server downloads that
+  server's files, and the Java its Minecraft version needs if the App does not have it yet. Whether the
+  first time is called "set up" or "enable" is for the design (#408).
 - **Turning it off never deletes anything.** Worlds, backups, settings and history stay. Only
   deleting a server removes it.
 - **The Core stays, for a VPS or a spare machine.** It is the same engine and hosting code with no
@@ -30,7 +31,7 @@ plugin the App loads: Rust plugins have to match the App's exact build.
 3. The hosting code moves out of `apps/core` into its own package.
 4. One engine and one database hold instances and servers together.
 5. Sign-in tokens move from the App's database to the system's secure storage.
-6. The setup button, the switch and the screens (#408).
+6. The switch and the screens (#408).
 7. Friends and the owner's other devices can connect.
 
 ## Must not go wrong

@@ -278,8 +278,8 @@ pub fn keep_running(paths: &Paths, version: &str) -> io::Result<()> {
     std::fs::rename(staged, target)
 }
 
-/// Remove every version folder but `keep`, and downloads that never finished. A version whose
-/// binary still runs a server's shim cannot go on Windows; it goes on a later start.
+/// Remove every version folder but `keep`, and downloads that never finished. One that cannot go
+/// now, such as while its binary still runs on Windows, goes on a later start.
 pub fn clean(paths: &Paths, keep: &[&str]) {
     let Ok(entries) = std::fs::read_dir(paths.versions()) else {
         return;

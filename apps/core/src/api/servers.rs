@@ -419,7 +419,7 @@ async fn power_of(
 ) -> sqlx::Result<ServerPower> {
     Ok(match phase {
         Some(Phase::Starting) => ServerPower::Starting,
-        Some(Phase::Running | Phase::Unmanaged(_)) => ServerPower::Running,
+        Some(Phase::Running) => ServerPower::Running,
         Some(Phase::Stopping) => ServerPower::Stopping,
         Some(Phase::Installing) => ServerPower::Stopped,
         None => match server_rows::last_outcome(&state.db, id).await? {

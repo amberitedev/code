@@ -383,9 +383,9 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
                     "Something outside Amberite ended Java, often the computer running out of memory. Close other programs, or give servers less memory in total."
                         .into(),
                 ),
-                Some(CrashCause::DidNotStart) => help.push(
-                    "Java did not start. See why with: copal logs --debug".into(),
-                ),
+                Some(CrashCause::DidNotStart) => help.push(format!(
+                    "It ended before anyone could join, often because of a missing mod or a port in use. See its last lines in Amberite: {name} > Console."
+                )),
                 None => help.push(format!(
                     "See its last lines in Amberite: {name} > Console."
                 )),
@@ -394,7 +394,7 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
             let why = match cause {
                 Some(CrashCause::OutOfMemory) => ": out of memory",
                 Some(CrashCause::Killed) => ": ended from outside",
-                Some(CrashCause::DidNotStart) => ": Java did not start",
+                Some(CrashCause::DidNotStart) => ": it did not start",
                 None => "",
             };
             format!("{name} crashed{why}")
@@ -663,7 +663,6 @@ mod tests {
         let crashed = event(
             entry(
                 Action::ServerCrashed {
-                    exit_code: Some(1),
                     cause: Some(CrashCause::OutOfMemory),
                     memory_mb: Some(2048),
                 },

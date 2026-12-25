@@ -73,14 +73,13 @@ impl From<ServerError> for ApiError {
             ServerError::NotFound(_) => ErrorCode::NotFound,
             ServerError::AlreadyRunning => ErrorCode::AlreadyRunning,
             ServerError::Installing => ErrorCode::Installing,
-            ServerError::Unmanaged => ErrorCode::NotManaged,
             ServerError::NoPorts => ErrorCode::NoPorts,
             ServerError::Eula => ErrorCode::EulaNotAccepted,
             ServerError::NotRunning
             | ServerError::Starting
             | ServerError::BackingUp
             | ServerError::NotReady(_)
-            | ServerError::Shim(_) => ErrorCode::Conflict,
+            | ServerError::Minecraft(_) => ErrorCode::Conflict,
             ServerError::StartFailed(_) | ServerError::Other(_) => {
                 ErrorCode::InternalError
             }
@@ -281,7 +280,6 @@ where
         ServerError::Starting => ServerState::Starting,
         ServerError::Installing => ServerState::Installing,
         ServerError::BackingUp => ServerState::BackingUp,
-        ServerError::Unmanaged => ServerState::Unmanaged,
         error => return die(error),
     };
     fail(ServerBusy {

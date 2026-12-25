@@ -266,20 +266,21 @@ export type Performance = typeof Performance.Type
 
 export const Crash = Schema.Struct({
 	at: Schema.DateTimeUtc,
-	exitCode: Schema.NullOr(Num.i32),
 	/** The console lines before the crash. */
 	lastLines: Schema.String,
 })
 export type Crash = typeof Crash.Type
 
 export const ServerInsight = Schema.Struct({
-	/** Who is online, from the Core's health check and join and leave lines. */
+	/** Who is online, as the server says. */
 	players: Schema.Array(Schema.String),
-	/** The health check answered this run, so `players` is checked. */
+	/**
+	 * The server says who is online, so `players` is right. Not while its world loads, nor on a
+	 * Minecraft version the Core cannot ask.
+	 */
 	playersChecked: Schema.Boolean,
-	/** The server stopped answering the health check, so it is probably frozen. */
+	/** The server has done nothing for 3 minutes, so it is probably frozen. */
 	frozen: Schema.Boolean,
-	answeredAt: Schema.NullOr(Schema.DateTimeUtc),
 	/** The Core stopped starting the server again after 3 crashes in 10 minutes. */
 	crashRestartStopped: Schema.Boolean,
 	lastCrash: Schema.NullOr(Crash),

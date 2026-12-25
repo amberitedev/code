@@ -68,6 +68,7 @@ jobs:
               # rsfx, a submodule: a moved commit shows as the folder itself.
               - packages/effect-rs
               - packages/engine/**
+              - packages/mcrun/**
               - packages/minecraft-meta-manifest/**
               - packages/modrinth-content-management/**
               - packages/shared/**

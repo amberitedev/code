@@ -3,12 +3,12 @@
 //! restores queue in `backup_operations` and run one at a time, so a schedule, an update, and a
 //! person never copy at once.
 //!
-//! A running server is backed up hot: Core asks its shim to hold autosave off (the shim turns it
-//! back on itself after ten minutes, should Core never come back), runs `save-all flush`, waits
-//! for the save, lists and copies the files, and releases. A copy that would outlast the hold
-//! fails instead. A stopped server is held stopped for the copy. Mods that write outside the save
-//! cycle can still make a hot backup slightly inconsistent; that is accepted, but a file that
-//! grows past the size listed fails the backup rather than filling the disk.
+//! A running server is backed up hot: it writes its world and leaves it alone while Core lists and
+//! copies the files. It saves again by itself after ten minutes, should Core never come back, and a
+//! copy that is not done by then fails. A stopped server is held stopped for the copy. Mods that
+//! write outside the save cycle can still make a hot backup slightly inconsistent; that is
+//! accepted, but a file that grows past the size listed fails the backup rather than filling the
+//! disk.
 //!
 //! Every backup holds `copal-backup.json`, naming the world folders and settings files it speaks
 //! for. A restore reads and checks the whole backup first, moves exactly those roots aside into
@@ -37,6 +37,7 @@ use std::{
 };
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
+use mcrun::{RemoteError, Server};
 use rsfx::reactivity::Reactivity;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -52,8 +53,8 @@ use engine::{
 use crate::{
     access::{activity, now},
     daemon::paths::Paths,
-    servers::{Phase, ServerError, Servers, console},
-    util::if_present,
+    servers::{Phase, ServerError, Servers},
+    util::{if_present, write_json},
 };
 use records::{Kind, OpKind, OpState, Operation};
 pub use space::enough_space;
@@ -66,13 +67,12 @@ const SETTINGS: [&str; 5] = [
     "banned-players.json",
     "banned-ips.json",
 ];
-/// How long autosave may stay off for one hot backup.
-const SAVE_HOLD_S: u64 = crate::servers::shim::MAX_SAVE_HOLD_S;
-/// How long Core waits for `save-all flush` to finish before copying anyway.
-const SAVE_WAIT: Duration = Duration::from_secs(120);
-/// A hot copy fails this long before the shim's hold runs out, so it never copies while saving
-/// is on again.
-const HOLD_MARGIN: Duration = Duration::from_secs(30);
+/// How long a server may not save for one hot backup.
+const PAUSE: Duration = Duration::from_secs(600);
+/// How long writing the whole world may take before a hot backup fails.
+const SAVES_WITHIN: Duration = Duration::from_secs(120);
+/// How long a server that froze during its backup holds the next one up. It saves again by itself.
+const RESUMES_WITHIN: Duration = Duration::from_secs(10);
 /// What a backup holds, inside it.
 const MANIFEST: &str = "copal-backup.json";
 /// A restore's journal, in its folder.
@@ -573,11 +573,13 @@ impl Backups {
         // Taken before the phase is read, so an install that lets go of the server right after
         // never lets a start in under the copy.
         let copying = self.servers.copying(server_id);
-        let (hot, hold) = match self.servers.phase(server_id) {
-            Some(Phase::Running) => (true, None),
+        let (mut hot, hold) = match self.servers.phase(server_id) {
+            Some(Phase::Running) => {
+                (Some(self.servers.minecraft(server_id).await?), None)
+            }
             // An install holds it stopped. One that waits for this backup changes nothing until
             // it is done.
-            Some(Phase::Installing) => (false, None),
+            Some(Phase::Installing) => (None, None),
             None => {
                 let hold =
                     self.servers.hold_for_core(server_id).map_err(|error| {
@@ -588,13 +590,7 @@ impl Backups {
                             error => error.into(),
                         }
                     })?;
-                (false, Some(hold))
-            }
-            Some(Phase::Unmanaged(_)) => {
-                return Err(Error::Conflict(
-                    "Another Core version started this server, so Core cannot hold its saves. Restart it, then back it up."
-                        .into(),
-                ));
+                (None, Some(hold))
             }
             Some(Phase::Starting | Phase::Stopping) => {
                 return Err(Error::Conflict(
@@ -606,48 +602,34 @@ impl Backups {
         // Kept until saving is on again, unless the backup holds the server stopped itself.
         let _copying = hold.is_none().then_some(copying);
         let save = async {
-            let deadline = if hot {
-                Some(self.hold_and_save(server_id).await?)
-            } else {
-                None
+            let deadline = match &mut hot {
+                Some(server) => Some(pause_saving(server).await?),
+                None => None,
             };
             // After the save, which rewrites level.dat as 0600, and before the files are listed.
             self.servers.share_with_core(server_id).await?;
             Ok(deadline)
         };
         let result = copy(folder, destination, progress, save).await;
-        if hot && let Err(error) = self.servers.release_saves(server_id).await {
-            warn!(server = %server_id, %error, "could not turn autosave back on; the shim will");
+        let Some(mut server) = hot else {
+            return result;
+        };
+        let resumed =
+            tokio::time::timeout(RESUMES_WITHIN, server.resume_saving()).await;
+        match resumed {
+            // It saved during the copy: its pause was over, or it stopped or crashed.
+            Ok(Err(error)) if result.is_ok() => {
+                std::fs::remove_file(destination)?;
+                Err(Error::Conflict(format!(
+                    "The server may have saved while its world was copied, so no backup was made; try again. ({error})"
+                )))
+            }
+            Err(_) => {
+                warn!(server = %server_id, "could not turn saving back on; the server will");
+                result
+            }
+            Ok(_) => result,
         }
-        result
-    }
-
-    /// Hold autosave off and wait for a full save to finish. Returns when the copy must be done.
-    async fn hold_and_save(&self, server_id: &str) -> Result<Instant, Error> {
-        let asked = Instant::now();
-        let held = self.servers.hold_saves(server_id, SAVE_HOLD_S).await?;
-        let deadline = asked + held.saturating_sub(HOLD_MARGIN);
-        let log = self.paths.console_log(server_id);
-        let (_, end) = console::tail(&log, 0)?;
-        let (sender, mut lines) = tokio::sync::mpsc::channel(256);
-        console::follow(log, end, sender);
-        if let Err(error) =
-            self.servers.command(server_id, "save-all flush").await
-        {
-            let _ = self.servers.release_saves(server_id).await;
-            return Err(error.into());
-        }
-        let wait =
-            SAVE_WAIT.min(deadline.saturating_duration_since(Instant::now()));
-        // Copying while the flush still writes could keep a half-written region file. The
-        // caller turns saving back on either way.
-        if !saved(&mut lines, wait).await {
-            return Err(Error::Conflict(format!(
-                "The server did not finish saving within {} seconds, so no backup was made; try again.",
-                wait.as_secs()
-            )));
-        }
-        Ok(deadline)
     }
 
     /// Replace the server's worlds and settings with a backup's. Holds the server so it cannot
@@ -876,22 +858,26 @@ struct Due {
     last: Option<records::LastScheduled>,
 }
 
-/// Whether the console reports a finished save within `wait`.
-async fn saved(
-    lines: &mut tokio::sync::mpsc::Receiver<String>,
-    wait: Duration,
-) -> bool {
-    let reported = async {
-        while let Some(line) = lines.recv().await {
-            if line.contains("Saved the game")
-                || line.contains("Saved the world")
-            {
-                return true;
-            }
-        }
-        false
+/// Have a running server write its world and then leave it alone. Returns when the copy must be
+/// done.
+async fn pause_saving(server: &mut Server) -> Result<Instant, Error> {
+    let until = Instant::now() + PAUSE;
+    let paused = async {
+        // The pause of a backup that Core stopped during.
+        let _ = server.resume_saving().await;
+        server.pause_saving(PAUSE).await
     };
-    matches!(tokio::time::timeout(wait, reported).await, Ok(true))
+    match tokio::time::timeout(SAVES_WITHIN, paused).await {
+        Ok(Ok(())) => Ok(until),
+        Ok(Err(RemoteError::Refused(reason))) => Err(Error::Conflict(format!(
+            "{reason}. Stop the server, then back it up."
+        ))),
+        Ok(Err(error)) => Err(ServerError::from(error).into()),
+        Err(_) => Err(Error::Conflict(format!(
+            "The server did not finish saving within {} seconds, so no backup was made; try again.",
+            SAVES_WITHIN.as_secs()
+        ))),
+    }
 }
 
 /// The key `WatchBackups` reads a server's backups again on.
@@ -1160,8 +1146,8 @@ fn write_zip(
     let late = || {
         deadline.is_some_and(|deadline| Instant::now() >= deadline).then(|| {
             Error::Conflict(format!(
-                "The copy would outlast the {} minutes autosave may stay off; stop the server and back it up then.",
-                SAVE_HOLD_S / 60
+                "The copy would outlast the {} minutes the server may go without saving; stop the server and back it up then.",
+                PAUSE.as_secs() / 60
             ))
         })
     };
@@ -1283,7 +1269,7 @@ fn restore(
     let aside = Folder::open(stage)?;
     let roots: Vec<String> = manifest.roots().cloned().collect();
     let journal = |step| -> io::Result<()> {
-        crate::servers::shim::write_json(
+        write_json(
             &stage.join(JOURNAL),
             &Journal {
                 v: 1,

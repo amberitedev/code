@@ -125,9 +125,6 @@ fn run(Cli { json, command, .. }: Cli) -> color_eyre::Result<u8> {
         }
         Some(Command::Run { service }) => daemon::run(service).map(|()| 0),
         Some(Command::Core) => daemon::core().map(|()| 0),
-        Some(Command::Shim { data_dir, server }) => small_runtime()?
-            .block_on(servers::shim::main(data_dir, server))
-            .map(|()| 0),
         Some(Command::Store(args)) => tokio::runtime::Runtime::new()?
             .block_on(sharing_storage::main(args))
             .map(|()| 0),

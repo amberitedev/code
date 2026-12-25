@@ -70,9 +70,9 @@ impl Core {
         call: RpcContext,
     ) -> Result<ServerInsight, Failure<GetInsightError>> {
         self.on_server(&call, &server_id).await?;
-        let last_crash: Option<(i64, Option<i32>, Option<String>)> =
+        let last_crash: Option<(i64, Option<String>)> =
             sqlx::query_as(
-                "SELECT ended_at, exit_code, last_lines FROM runs \
+                "SELECT ended_at, last_lines FROM runs \
                  WHERE server_id = ? AND outcome = 'crashed' ORDER BY ended_at DESC LIMIT 1",
             )
             .bind(&server_id)
@@ -84,13 +84,9 @@ impl Core {
             players: live.players.into_iter().collect(),
             players_checked: live.players_checked,
             frozen: live.frozen,
-            answered_at: live
-                .answered_at
-                .map(|at| crate::access::at(at).into()),
             crash_restart_stopped: self.servers.gave_up(&server_id),
-            last_crash: last_crash.map(|(at, exit_code, last_lines)| Crash {
+            last_crash: last_crash.map(|(at, last_lines)| Crash {
                 at: crate::access::at(at).into(),
-                exit_code,
                 last_lines: last_lines.unwrap_or_default(),
             }),
             reachability: self.network.report(&server_id).map(Into::into),
