@@ -155,8 +155,8 @@ impl Start {
     /// Java needs to read and write the run folder and what is in it by then, such as
     /// `agent.properties`, which only you may read at first. `lock` and `process` have to stay yours:
     /// with them, a mod could keep this server from ever starting again, or choose what
-    /// [`Server::kill`] ends. So Java must not be able to replace them either, which on Unix takes the
-    /// sticky bit on the run folder.
+    /// [`Server::kill`] ends. So Java must not be able to replace them either: on Unix, keep the run
+    /// folder yours, with the sticky bit, in a folder that Java cannot write to.
     ///
     /// On Unix it also needs a process group of its own for [`Server::kill`]. You need to be allowed to
     /// see and end it, which on Windows takes more than a normal user when it runs as another one.
