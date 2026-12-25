@@ -1,4 +1,3 @@
-import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Instance, PackExportCandidate } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
@@ -8,7 +7,6 @@ import { Textarea } from '@amberite/ui/components/base/inputs/Textarea'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import PackageIcon from '@modrinth/assets/icons/package.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -20,7 +18,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, Query, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { AddedPopup, Popups } from '../../shell/popups.ts'
+import { Popups, StartedModpackExport } from '../../shell/popups.ts'
 import { ActionFailed } from '../commands.ts'
 
 const messages = defineMessages({
@@ -39,7 +37,6 @@ const messages = defineMessages({
 		id: 'app.export-modal.description-placeholder',
 		defaultMessage: 'Enter modpack description...',
 	},
-	modpack: { id: 'app.instance.export.file-type', defaultMessage: 'Modrinth modpack' },
 	export: { id: 'app.export-modal.export-button', defaultMessage: 'Export' },
 })
 
@@ -62,36 +59,27 @@ class ExportCandidates extends Query.Service<ExportCandidates>()('playing/Export
 	)
 }
 
-/** Asks where to save the `.mrpack`, then writes it. Answers where it went, or null when no place was picked. */
-export class ExportModpack extends Command.Service<ExportModpack>()('playing/ExportModpack', {
-	args: {
-		instanceId: Schema.String,
-		name: Schema.String,
-		versionId: Schema.String,
-		description: Schema.String,
-		include: Schema.Array(Schema.String),
-		fileType: Schema.String,
+/** Asks where to save the `.mrpack`. Answers null when no place was picked. */
+export class ChooseModpackFile extends Command.Service<ChooseModpackFile>()(
+	'playing/ChooseModpackFile',
+	{
+		args: { name: Schema.String, versionId: Schema.String },
+		success: Schema.NullOr(Schema.String),
 	},
-	success: Schema.NullOr(Schema.String),
-	error: ActionFailed,
-}) {
+) {
 	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const desktop = yield* Desktop
-			const dialog = yield* Dialog.Dialog
-			return ({ fileType, description, ...pack }) =>
-				Effect.gen(function* () {
-					const path = yield* dialog.save({
-						defaultPath: `${`${pack.name} ${pack.versionId}`.replace(/[<>:"/\\|?*]/g, '_')}.mrpack`,
-						filters: [{ name: fileType, extensions: ['mrpack'] }],
-					})
-					if (path === undefined) return null
-					yield* desktop
-						.ExportModpack({ ...pack, path, description: description.trim() || null })
-						.pipe(Effect.mapError((error) => new ActionFailed({ reason: error.message })))
-					return path
-				})
-		}),
+		Effect.map(
+			Dialog.Dialog,
+			(dialog) =>
+				({ name, versionId }) =>
+					Effect.map(
+						dialog.save({
+							defaultPath: `${`${name} ${versionId}`.replace(/[<>:"/\\|?*]/g, '_')}.mrpack`,
+							filters: [{ name: 'Modrinth Modpack', extensions: ['mrpack'] }],
+						}),
+						(path) => path ?? null,
+					),
+		),
 	)
 }
 
@@ -102,8 +90,7 @@ const Message = UiSchema.TaggedEnum({
 	ChangedFiles: { selected: Schema.Array(Schema.String) },
 	OpenedFolder: { path: Schema.String },
 	ClickedExport: {},
-	Exported: { path: Schema.NullOr(Schema.String) },
-	Failed: { reason: Schema.String },
+	ChoseFile: { path: Schema.NullOr(Schema.String) },
 	RequestedHide: {},
 })
 
@@ -154,37 +141,24 @@ export const ExportModpackModalNoDeps = Html.component({
 				: $.evolve({ opened: [...$.model.opened, path] }),
 		ClickedExport: ($) =>
 			$.run(
-				ExportModpack.make({
-					instanceId: $.props.instance.id,
-					name: $.model.name.trim(),
-					versionId: $.model.versionId.trim(),
-					description: $.model.description,
-					include: $.model.selected ?? defaultsOf($.queries.candidates),
-					fileType: $.reads.intl.formatMessage(messages.modpack),
-				}).pipe(
-					Command.match({
-						onSuccess: (path) => Message.Exported({ path }),
-						onFailure: (error) => Message.Failed({ reason: error.reason }),
-					}),
+				ChooseModpackFile.make({ name: $.model.name, versionId: $.model.versionId }).pipe(
+					Command.map((path) => Message.ChoseFile({ path })),
 				),
 			),
-		Exported: ($, { path }) =>
+		ChoseFile: ($, { path }) =>
 			path === null
 				? $.model
-				: $.send(Popups, AddedPopup.ExportComplete({ path })).emit(
-						ExportModpackModalEvents.Closed(),
-					),
-		Failed: ($, { reason }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
-						text: reason,
-						type: 'error',
-					},
-				}),
-			),
+				: $.send(
+						Popups,
+						StartedModpackExport({
+							instanceId: $.props.instance.id,
+							path,
+							name: $.model.name,
+							versionId: $.model.versionId,
+							description: $.model.description.trim() || null,
+							include: $.model.selected ?? defaultsOf($.queries.candidates),
+						}),
+					).emit(ExportModpackModalEvents.Closed()),
 		RequestedHide: ($) => $.emit(ExportModpackModalEvents.Closed()),
 	},
 	view: (h, model) => {
@@ -254,25 +228,22 @@ export const ExportModpackModalNoDeps = Html.component({
 						},
 					}),
 				),
-				actions: h.div.class('flex justify-end gap-2').children(
-					Button(h, { type: 'outlined' })
-						.on('click', Message.RequestedHide())
-						.children(
-							XIcon(h).attr('aria-hidden', 'true'),
-							intl.formatMessage(commonMessages.cancelButton),
-						),
-					Button(h, {
-						type: 'colored',
-						color: 'brand',
-						disabled: model.name.trim() === '' || model.versionId.trim() === '',
-						loading: h.isRunning(ExportModpack),
-					})
-						.on('click', Message.ClickedExport())
-						.children(
-							PackageIcon(h).attr('aria-hidden', 'true'),
-							intl.formatMessage(messages.export),
-						),
-				),
+				actions: h.div
+					.class('flex justify-end gap-2')
+					.children(
+						Button(h, { type: 'outlined' })
+							.on('click', Message.RequestedHide())
+							.children(
+								XIcon(h).attr('aria-hidden', 'true'),
+								intl.formatMessage(commonMessages.cancelButton),
+							),
+						Button(h, { type: 'colored', color: 'brand' })
+							.on('click', Message.ClickedExport())
+							.children(
+								PackageIcon(h).attr('aria-hidden', 'true'),
+								intl.formatMessage(messages.export),
+							),
+					),
 			},
 		})
 	},
@@ -294,5 +265,5 @@ const defaultsOf = (
 	)
 
 export const ExportModpackModal = ExportModpackModalNoDeps.pipe(
-	Component.provide(Layer.mergeAll(ExportCandidates.layer, ExportModpack.layer)),
+	Component.provide(Layer.mergeAll(ExportCandidates.layer, ChooseModpackFile.layer)),
 )

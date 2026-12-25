@@ -1,0 +1,65 @@
+.color-picker-hue-slider {
+	display: block;
+	margin: 0;
+	padding: 0;
+	cursor: pointer;
+	background: transparent;
+	outline: none;
+	appearance: none;
+
+	&::-webkit-slider-runnable-track {
+		height: 1.125rem;
+		border-radius: 999px;
+		background: linear-gradient(
+			to right,
+			#f00 0%,
+			#ff0 17%,
+			#0f0 33%,
+			#0ff 50%,
+			#00f 67%,
+			#f0f 83%,
+			#f00 100%
+		);
+	}
+
+	&::-webkit-slider-thumb {
+		width: 1.125rem;
+		height: 1.125rem;
+		margin-top: 0;
+		border: 2px solid #fff;
+		border-radius: 999px;
+		background: transparent;
+		box-shadow: 0 0 0 1px rgb(0 0 0 / 40%);
+		appearance: none;
+	}
+
+	&:focus-visible::-webkit-slider-thumb {
+		box-shadow:
+			0 0 0 1px rgb(0 0 0 / 40%),
+			0 0 0 0.25rem var(--color-brand-shadow);
+	}
+
+	&::-moz-range-track {
+		height: 1.125rem;
+		border-radius: 999px;
+		background: linear-gradient(
+			to right,
+			#f00 0%,
+			#ff0 17%,
+			#0f0 33%,
+			#0ff 50%,
+			#00f 67%,
+			#f0f 83%,
+			#f00 100%
+		);
+	}
+
+	&::-moz-range-thumb {
+		width: 1.125rem;
+		height: 1.125rem;
+		border: 2px solid #fff;
+		border-radius: 999px;
+		background: transparent;
+		box-shadow: 0 0 0 1px rgb(0 0 0 / 40%);
+	}
+}

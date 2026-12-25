@@ -13,6 +13,7 @@ import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import * as Clock from 'effect/Clock'
@@ -34,10 +35,6 @@ const messages = defineMessages({
 		defaultMessage: 'Downloading update',
 	},
 	reloadToUpdate: { id: 'app.action-bar.reload-to-update', defaultMessage: 'Reload to update' },
-	downloadFailed: {
-		id: 'app.action-bar.update-download-failed',
-		defaultMessage: 'Could not download the update',
-	},
 	updateAvailable: { id: 'app.update-popup.title', defaultMessage: 'Update available' },
 	downloadComplete: {
 		id: 'app.update-popup.download-complete',
@@ -55,6 +52,7 @@ const messages = defineMessages({
 	},
 	reload: { id: 'app.update-popup.reload', defaultMessage: 'Reload to update' },
 	download: { id: 'app.update-popup.download', defaultMessage: 'Download ({size})' },
+	restarting: { id: 'app.restarting', defaultMessage: 'Restarting...' },
 })
 
 /** An update waiting for the user, by its version and what they can do with it. */
@@ -91,9 +89,13 @@ export class DownloadUpdate extends Command.Service<DownloadUpdate>()('app/Downl
 	)
 }
 
+/** Restarts the App, once "Restarting..." had time to show. */
 export class RestartApp extends Command.Service<RestartApp>()('app/RestartApp', {}) {
 	static readonly layer = this.toLayer(
-		Effect.map(Desktop, (desktop) => () => desktop.RestartApp().pipe(Effect.orDie)),
+		Effect.map(
+			Desktop,
+			(desktop) => () => desktop.RestartApp().pipe(Effect.delay('250 millis'), Effect.orDie),
+		),
 	)
 }
 
@@ -185,6 +187,7 @@ export const UpdateButtonNoDeps = Html.component({
 		/** Null until an update was found. Off a metered network, one downloads without asking. */
 		metered: Schema.NullOr(Schema.Boolean),
 		popup: Schema.NullOr(Prompt),
+		restarting: Schema.Boolean,
 	}),
 	message: Message,
 	reads: { intl: I18n },
@@ -193,10 +196,11 @@ export const UpdateButtonNoDeps = Html.component({
 		info: { query: GetAppInfo, args: () => ({}) },
 	},
 }).make({
-	init: () => ({ metered: null, popup: null }),
+	init: () => ({ metered: null, popup: null, restarting: false }),
 	update: {
 		ClickedDownload: ($) => $.evolve({ popup: null }).run(DownloadUpdate.make()),
-		ClickedRestart: ($) => $.evolve({ popup: null }).run(RestartApp.make().pipe(Command.asNoop)),
+		ClickedRestart: ($) =>
+			$.evolve({ popup: null, restarting: true }).run(RestartApp.make().pipe(Command.asNoop)),
 		FoundNetwork: ($, { metered }) => $.evolve({ metered }),
 		WaitedLong: ($, { prompt }) => $.evolve({ popup: prompt }),
 		DismissedPopup: ($) => $.evolve({ popup: null }),
@@ -205,7 +209,7 @@ export const UpdateButtonNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.downloadFailed),
+						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 						text: detail,
 						type: 'error',
 					},
@@ -225,8 +229,25 @@ export const UpdateButtonNoDeps = Html.component({
 				Subscription.make('waiting', [prompt.version, prompt.stage], () => waitedLong(prompt)),
 		]
 	},
-	view: (h, { metered, popup }) => {
+	view: (h, { metered, popup, restarting }) => {
 		const intl = h.reads.intl
+		if (restarting)
+			return h.div
+				.class(
+					'restarting-overlay inset-0 fixed bg-black/80 backdrop-blur z-[200] flex items-center justify-center',
+				)
+				.attrs({ role: 'status', 'data-tauri-drag-region': '' })
+				.children(
+					h.span
+						.class(
+							'flex items-center gap-4 text-contrast font-semibold text-xl select-none cursor-default',
+						)
+						.attr('data-tauri-drag-region', '')
+						.children(
+							RefreshCwIcon(h).class('w-6 h-6').attr('data-tauri-drag-region', ''),
+							intl.formatMessage(messages.restarting),
+						),
+				)
 		const update = h.queries.update
 		if (
 			!AsyncResult.isSuccess(update) ||

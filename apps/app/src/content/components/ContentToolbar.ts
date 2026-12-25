@@ -96,6 +96,7 @@ export const ContentToolbar = (
 		updates,
 		refreshing,
 		creatingGroup,
+		wraps,
 	}: {
 		readonly intl: VIntl
 		readonly list: ReturnType<typeof layOut>
@@ -110,6 +111,8 @@ export const ContentToolbar = (
 		readonly updates: ReadonlyArray<UpdateItem>
 		readonly refreshing: boolean
 		readonly creatingGroup: boolean
+		/** Whether its buttons move below the tabs when they don't fit, as a server's do. */
+		readonly wraps: boolean
 	},
 ) => {
 	const t = intl.formatMessage
@@ -122,60 +125,61 @@ export const ContentToolbar = (
 		disabled: locked || cannotAdd !== undefined,
 	} as const
 	return h.div.class('flex flex-col gap-4').children(
-		h.div.class('flex min-h-[42px] flex-wrap items-center justify-between gap-2').children(
-			list.types.length > 1 &&
-				TypeTabs(h, {
-					key: 'types',
-					intl,
-					types: list.types,
-					value: list.type,
-					onSelect: (type) => ContentMessage.SelectedType({ type }),
-				}),
-			h.div.class('ml-auto flex items-center gap-2').children(
-				updates.length > 0 &&
-					Tooltip(h, {
-						key: 'update-all',
-						text: refused,
-						trigger: Button(h, {
-							type: 'quiet',
-							color: 'brand',
-							size: 'lg',
-							interaction: 'filled',
-							disabled: locked,
-						})
-							.on('click', ContentMessage.ClickedUpdateAll({ items: updates }))
-							.children(DownloadIcon(h).attr('aria-hidden', 'true'), t(messages.updateAll)),
+		h.div
+			.class('flex min-h-[42px] items-center justify-between gap-2', wraps && 'flex-wrap')
+			.children(
+				list.types.length > 1 &&
+					TypeTabs(h, {
+						key: 'types',
+						intl,
+						types: list.types,
+						value: list.type,
+						onSelect: (type) => ContentMessage.SelectedType({ type }),
 					}),
-				// Around both halves, which are joined only while they are side by side.
-				HoverTip(h, {
-					key: 'add',
-					text: refused ?? cannotAdd,
-					labelled: false,
-					trigger: SplitButton(h, {
+				h.div.class('ml-auto flex items-center gap-2').children(
+					updates.length > 0 &&
+						Tooltip(h, {
+							key: 'update-all',
+							text: refused,
+							trigger: Button(h, {
+								type: 'quiet',
+								color: 'brand',
+								size: 'lg',
+								interaction: 'filled',
+								disabled: locked,
+							})
+								.on('click', ContentMessage.ClickedUpdateAll({ items: updates }))
+								.children(DownloadIcon(h).attr('aria-hidden', 'true'), t(messages.updateAll)),
+						}),
+					// Around both halves, which are joined only while they are side by side.
+					HoverTip(h, {
 						key: 'add',
-						...add,
-						primary: ButtonLink(h, { ...add, href: browseHref }).children(
-							PlusIcon(h).attr('aria-hidden', 'true'),
-							t(messages.addContent),
-						),
-						menuLabel: t(messages.moreAddOptions),
-						open: addMenuOpen,
-						onOpenChange: (open) => ContentMessage.ToggledAddMenu({ open }),
-						options: [
-							{
-								id: 'upload',
-								label: t(messages.uploadFiles),
-								icon: UploadIcon,
-								onPick: ContentMessage.ClickedUpload({ type: list.type }),
-							},
-						],
+						text: refused ?? cannotAdd,
+						labelled: false,
+						trigger: SplitButton(h, {
+							key: 'add',
+							...add,
+							primary: ButtonLink(h, { ...add, href: browseHref }).children(
+								PlusIcon(h).attr('aria-hidden', 'true'),
+								t(messages.addContent),
+							),
+							menuLabel: t(messages.moreAddOptions),
+							open: addMenuOpen,
+							onOpenChange: (open) => ContentMessage.ToggledAddMenu({ open }),
+							options: [
+								{
+									id: 'upload',
+									label: t(messages.uploadFiles),
+									icon: UploadIcon,
+									onPick: ContentMessage.ClickedUpload({ type: list.type }),
+								},
+							],
+						}),
 					}),
-				}),
+				),
 			),
-		),
 		ListToolbar(h, {
-			// Remade per tab, so a menu left open or a half-typed filter search doesn't carry over.
-			key: `toolbar:${list.type}`,
+			key: 'toolbar',
 			intl,
 			search: {
 				value: list.search,

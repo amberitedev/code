@@ -7,6 +7,7 @@ import { Story } from 'effect/ui/testing'
 
 import {
 	ClosedNewInstance,
+	ConfirmedUnknownPack,
 	CreateNewInstance,
 	MakeInstance,
 	type NewInstanceRequest,
@@ -49,3 +50,29 @@ it.effect('reopening the dialog does not interrupt a create that is waiting', ()
 			.resolve(OpenInstance.make({ instanceId: 'local:new' }), Component.noop),
 	),
 )
+
+it.effect('an .mrpack Modrinth does not know is only made once the user confirms it', () => {
+	const file = (confirmed: { sandbox: boolean; dontShowAgain: boolean } | null) =>
+		MakeInstance.make({ request: { _tag: 'ModpackFile', path: 'C:/packs/odd.mrpack', confirmed } })
+	const pack = {
+		path: 'C:/packs/odd.mrpack',
+		fileName: 'odd.mrpack',
+		externalFiles: ['mods/odd.jar'],
+		offerSandbox: false,
+	}
+	return Effect.map(Story.make(ProvideNewInstance, {}), (scene) =>
+		scene
+			.shared(I18n, makeVIntl(FALLBACK_LOCALE, {}))
+			.send(
+				CreateNewInstance({ request: { _tag: 'ModpackFile', path: pack.path, confirmed: null } }),
+			)
+			.resolve(file(null), { _tag: 'Unknown', pack })
+			.send(ConfirmedUnknownPack({ sandbox: false, dontShowAgain: true }))
+			.expectExact(file({ sandbox: false, dontShowAgain: true }))
+			.resolve(file({ sandbox: false, dontShowAgain: true }), {
+				_tag: 'Opened',
+				instanceId: 'local:new',
+			})
+			.resolve(OpenInstance.make({ instanceId: 'local:new' }), Component.noop),
+	)
+})

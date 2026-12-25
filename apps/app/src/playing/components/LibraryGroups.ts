@@ -16,7 +16,6 @@ import { groupingMessages } from '@amberite/ui/utils/common-messages'
 import ArrowDownIcon from '@modrinth/assets/icons/arrow-down.svg?view'
 import ArrowUpIcon from '@modrinth/assets/icons/arrow-up.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
-import GripVerticalIcon from '@modrinth/assets/icons/grip-vertical.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
@@ -69,7 +68,6 @@ const moved = (movable: ReadonlyArray<LibraryGroup>, from: number, to: number) =
 const isOwnGroup = (id: string) => id !== UNGROUPED && id !== FAVORITES_GROUP_ID
 
 type Area = ReturnType<Html.H<LibraryMessage>['div']['key']>
-type Handle = ReturnType<typeof IconButton<LibraryMessage>>
 
 /** How the library is grouped, the same for all its groups. */
 interface GroupsOptions {
@@ -136,10 +134,9 @@ export const LibraryGroups = (
 				dragging: rows.dragging,
 				draggable: (card, key) => rows.row(card, key),
 			}
-			const section = (group: LibraryGroup, handle?: Handle) =>
+			const section = (group: LibraryGroup) =>
 				groupSection(h, cardsState, group, {
 					...options,
-					handle,
 					// A lone ungrouped section needs no header.
 					headers: options.headers && !(groups.length === 1 && group.id === UNGROUPED),
 					movable: options.byGroup ? groups.filter(isMovable) : [],
@@ -160,7 +157,7 @@ export const LibraryGroups = (
 							transition.el(
 								h.div
 									.key(options.byGroup ? 'own' : 'derived')
-									.children(groupList(h, state.intl, groups, options.byGroup, section)),
+									.children(groupList(h, groups, options.byGroup, section)),
 							),
 						),
 				}),
@@ -223,11 +220,10 @@ const dropHint = (
 
 const groupList = (
 	h: Html.H<LibraryMessage>,
-	intl: VIntl,
 	groups: ReadonlyArray<LibraryGroup>,
-	/** The groups after Favorites move by dragging. */
+	/** The groups after Favorites move by dragging their header. */
 	canMove: boolean,
-	section: (group: LibraryGroup, handle?: Handle) => ReturnType<typeof groupSection>,
+	section: (group: LibraryGroup) => ReturnType<typeof groupSection>,
 ) => {
 	const movable = groups.filter(isMovable)
 	if (!canMove || movable.length < 2)
@@ -239,61 +235,24 @@ const groupList = (
 					.class('flex flex-col')
 					.children(groups.map((group) => list.el(h.div.key(group.id).children(section(group))))),
 		})
-	const nameOf = (id: string) => {
-		const group = movable.find((group) => group.id === id)
-		return group === undefined ? '' : groupName(intl, group)
-	}
 	return h.div.class('flex flex-col').children(
 		groups.filter((group) => group.id === FAVORITES_GROUP_ID).map((group) => section(group)),
 		SortableList(h, {
 			props: { items: movable.map(({ id }) => id) },
 			onEmit: ({ from, to }) => moved(movable, from, to),
 			view: (list) =>
-				h.div.class('contents').children(
-					list.list(h.div.class('flex flex-col')).children(
+				list
+					.list(h.div.class('flex flex-col data-[dragging]:cursor-grabbing'))
+					.children(
 						movable.map((group) =>
 							list
 								.item({ element: h.div, id: group.id })
 								.class(
-									'rounded-xl data-[moving]:opacity-40 data-[drop-position=after]:shadow-[0_2px_0_0_var(--color-brand)] data-[drop-position=before]:shadow-[0_-2px_0_0_var(--color-brand)]',
+									'rounded-xl data-[dragging]:pointer-events-none data-[dragging]:relative data-[dragging]:z-10 data-[dragging]:opacity-90 data-[dragging]:translate-x-[var(--sortable-drag-x)] data-[dragging]:translate-y-[var(--sortable-drag-y)] data-[drop-position=after]:shadow-[0_2px_0_0_var(--color-brand)] data-[drop-position=before]:shadow-[0_-2px_0_0_var(--color-brand)]',
 								)
-								.children(
-									section(
-										group,
-										list
-											.handle({
-												element: IconButton(h, {
-													label: intl.formatMessage(messages.moveGroup, {
-														name: groupName(intl, group),
-													}),
-													type: 'quiet',
-													size: 'sm',
-												}),
-												id: group.id,
-											})
-											.class(
-												'cursor-grab opacity-0 transition-opacity focus-visible:opacity-100 group-hover/header:opacity-100',
-											)
-											.children(GripVerticalIcon(h)),
-									),
-								),
+								.children(section(group)),
 						),
 					),
-					list.status(h.div.class('sr-only')).children(
-						list.announcement === undefined
-							? ''
-							: intl.formatMessage(
-									list.announcement._tag === 'PickedUp'
-										? messages.groupPickedUp
-										: messages.groupMoved,
-									{
-										name: nameOf(list.announcement.id),
-										position: list.announcement.position,
-										count: list.announcement.count,
-									},
-								),
-					),
-				),
 		}),
 	)
 }
@@ -305,8 +264,6 @@ const groupSection = (
 	options: GroupsOptions & {
 		/** The groups that show and can be put in another order. */
 		readonly movable: ReadonlyArray<LibraryGroup>
-		/** Drags the group, when the user can reorder their groups. */
-		readonly handle: Handle | undefined
 		/** The cards held over the group would move to it. */
 		readonly takes: boolean
 		/** Lets cards be dropped on `area`. */
@@ -314,7 +271,7 @@ const groupSection = (
 	},
 ) => {
 	const { id, entries } = group
-	const { byGroup, searching, headers, handle, movable } = options
+	const { byGroup, searching, headers, movable } = options
 	const t = state.intl.formatMessage
 	const collapsed = headers && !searching && options.collapsed.includes(id)
 	/** A group the user made, which they can rename, move and delete. */
@@ -334,7 +291,7 @@ const groupSection = (
 	const addLabel = t(messages.addToGroup)
 	const area = options
 		.target(h.div.key(id))
-		.class('relative min-w-0 pb-3')
+		.class('relative min-w-0 select-none pb-3')
 		.attrs(headers ? { role: 'group', 'aria-label': name } : {})
 	const section = (root: typeof area) =>
 		root.children(
@@ -345,9 +302,7 @@ const groupSection = (
 			}),
 			headers &&
 				h.div
-					.class(
-						'group/header flex h-10 items-center border-0 border-b border-solid border-surface-5',
-					)
+					.class('flex h-10 items-center border-0 border-b border-solid border-surface-5')
 					.children(
 						GroupHeader(h, {
 							key: `header:${id}`,
@@ -358,7 +313,12 @@ const groupSection = (
 								editable: own,
 								renaming: options.renaming === id,
 								maxNameLength: MAX_GROUP_NAME_LENGTH,
-								validate: (name) => !['', 'none'].includes(name.trim().toLowerCase()),
+								validate: (name) =>
+									!['', 'none'].includes(name.trim().toLowerCase()) &&
+									name.trim().length <= MAX_GROUP_NAME_LENGTH,
+								foldByName: true,
+								toggleVariant: 'icon-button',
+								toggleDisabled: searching,
 								canMoveUp,
 								canMoveDown,
 							},
@@ -402,7 +362,6 @@ const groupSection = (
 										: null,
 							},
 						}),
-						handle,
 					),
 			Collapsible(h, {
 				key: `cards:${id}`,
@@ -458,11 +417,12 @@ const groupSection = (
 						label: t(groupingMessages.deleteGroup),
 						icon: TrashIcon,
 						danger: true,
+						fillsOnHover: true,
 						divided: true,
 						onPick: LibraryMessage.ClickedDeleteGroup({ id, ask: entries.length > 0 }),
 					},
 				],
-				align: 'start',
+				atPointer: true,
 				view: ({ context }) => section(context(area.attr('tabindex', '-1')).class('outline-none')),
 			})
 		: section(area)

@@ -29,7 +29,7 @@ const messages = defineMessages({
 	deletedText: {
 		id: 'instance.shared-instance.unavailable.not-found-text',
 		defaultMessage:
-			"This instance is no longer shared. Its content stays on this device, but it won't get updates.",
+			'We couldn’t find this shared instance. Your installed content is still on this device.',
 	},
 	accessRevokedText: {
 		id: 'instance.shared-instance.unavailable.access-revoked-text',

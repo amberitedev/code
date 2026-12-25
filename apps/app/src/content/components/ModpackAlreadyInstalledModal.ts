@@ -67,34 +67,33 @@ export const ModpackAlreadyInstalledModal = Html.component({
 				header: intl.formatMessage(messages.header),
 				fade: 'warning',
 				maxWidth: '500px',
+				hasActions: true,
 			},
 			onEmit: { Hide: () => Message.Closed(), AfterHide: () => undefined },
 			slots: {
-				body: h.div.class('flex flex-col gap-4').children(
-					h.p.class('m-0 text-secondary').children(
-						IntlFormatted(h, {
-							intl,
-							messageId: messages.body,
-							values: { instanceName: found?.name ?? '' },
-							tags: {
-								bold: (chunks) => h.span.class('font-medium text-contrast').children(chunks),
-							},
-						}),
-					),
-					h.div.class('flex justify-end gap-2').children(
-						Button(h, { type: 'outlined' })
+				body: h.p.class('m-0 text-secondary').children(
+					IntlFormatted(h, {
+						intl,
+						messageId: messages.body,
+						values: { instanceName: found?.name ?? '' },
+						tags: {
+							bold: (chunks) => h.span.class('font-medium text-contrast').children(chunks),
+						},
+					}),
+				),
+				actions: h.div.class('flex justify-end gap-2').children(
+					Button(h, { type: 'outlined' })
+						.on('click', Message.Closed())
+						.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+					found !== null &&
+						ButtonLink(h, {
+							href: AppRoute.InstanceContent.href({ params: { id: found.instanceId } }),
+						})
 							.on('click', Message.Closed())
-							.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-						found !== null &&
-							ButtonLink(h, {
-								href: AppRoute.InstanceContent.href({ params: { id: found.instanceId } }),
-							})
-								.on('click', Message.Closed())
-								.children(intl.formatMessage(messages.instance), RightArrowIcon(h)),
-						Button(h, { type: 'colored', color: 'orange' })
-							.on('click', Message.ClickedCreate())
-							.children(PlusIcon(h), intl.formatMessage(messages.create)),
-					),
+							.children(intl.formatMessage(messages.instance), RightArrowIcon(h)),
+					Button(h, { type: 'colored', color: 'orange' })
+						.on('click', Message.ClickedCreate())
+						.children(PlusIcon(h), intl.formatMessage(messages.create)),
 				),
 			},
 		})

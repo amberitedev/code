@@ -19,7 +19,7 @@ import { Html } from 'effect/ui/html'
 import { nameOf } from '@amberite/ui/utils/names'
 import { CreateInviteLink, SHARE_MEMBER_LIMIT } from '../invite-links.ts'
 import { inviteUrl } from '../invite-url.ts'
-import { ShareFailed, shareFailedNotification } from '../share-errors.ts'
+import { ShareFailed, shareFailedNotification, shareFailedText } from '../share-errors.ts'
 import { SendFriendRequests } from './AddFriendsRow.ts'
 import { friendsNotChanged } from './friend-messages.ts'
 import { ShareAction } from './ShareAction.ts'
@@ -37,6 +37,10 @@ const messages = defineMessages({
 	inviteFailedText: {
 		id: 'instance.shared-instance.invite-failed.text',
 		defaultMessage: '{username} could not be invited. They may not accept invites from you.',
+	},
+	updateLinkFailed: {
+		id: 'sharing.invite-players-modal.update-invite-link-failed-title',
+		defaultMessage: 'Failed to update invite link',
 	},
 })
 
@@ -119,7 +123,7 @@ export const InviteFriendsModalNoDeps = Html.component({
 			const invited = $.evolve({ query: '' }).run(
 				ShareAction.make({
 					instanceId: $.props.instanceId,
-					change: { _tag: 'Invite', userId: user.id },
+					change: { _tag: 'Invite', user },
 				}).pipe(
 					Command.match({
 						onSuccess: () => Message.Acted(),
@@ -187,9 +191,15 @@ export const InviteFriendsModalNoDeps = Html.component({
 			$.evolve({ editingLink: false }).emit(InviteFriendsModalEvents.ChangedLink({ link })),
 		// The new link is made before the old one goes, so a failure keeps the old one.
 		FailedLink: ($, { error }) =>
-			$.evolve({ editingLink: false }).send(
+			$.send(
 				Notifications,
-				shareFailedNotification($.reads.intl, error, true),
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(messages.updateLinkFailed),
+						text: shareFailedText($.reads.intl, error, true).text,
+						type: 'error',
+					},
+				}),
 			),
 		Hid: ($) => $.emit(InviteFriendsModalEvents.Closed()),
 	},
@@ -229,6 +239,8 @@ export const InviteFriendsModalNoDeps = Html.component({
 			AsyncResult.isSuccess(people) && !people.waiting
 				? people.value.filter((user) => !known.has(user.id))
 				: null
+		// Only the first person's invite, or the last one's removal, holds up the rest.
+		const settling = members.length <= 1 && h.isRunning(ShareAction)
 		return InvitePlayersModal(h, {
 			key: 'invite',
 			props: {
@@ -236,7 +248,7 @@ export const InviteFriendsModalNoDeps = Html.component({
 				header: t(messages.header, { name }),
 				friends: candidates,
 				found,
-				canInvite: left > 0 && !h.isRunning(ShareAction) && !h.isRunning(CreateInviteLink),
+				canInvite: left > 0 && !settling && !h.isRunning(CreateInviteLink),
 				inviteDisabledMessage:
 					left > 0 ? undefined : t(messages.userLimitReached, { limit: SHARE_MEMBER_LIMIT }),
 				link: {

@@ -56,7 +56,7 @@ export const SkinLikeTextButton = <M>(
 		)
 	const root = h.div
 		.class(
-			'group relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed transition-[background,border-color,box-shadow] duration-200 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand',
+			'group relative flex flex-col items-center justify-center overflow-hidden rounded-[20px] border border-dashed transition-[background,border-color,box-shadow] duration-200 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand',
 			highlighted
 				? 'border-brand bg-brand-highlight'
 				: disabled

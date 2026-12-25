@@ -11,15 +11,47 @@
 	display: block;
 }
 
+/* Clear needs its tooltip only while its label is gone. */
+:not([data-compact]) > * > .floating-action-bar-clear .tooltip-positioner {
+	display: none;
+}
+
+.floating-action-bar-leaving,
+:root:has(.modal-container) .floating-action-bar[data-hides-for-modals]:not(.modal-container *) {
+	transform: scale(0.96) translateY(0.25rem);
+	opacity: 0;
+}
+
 @media (prefers-reduced-motion: no-preference) {
 	.floating-action-bar {
 		animation: floating-action-bar-enter 0.25s cubic-bezier(0.15, 1.4, 0.64, 0.96);
 	}
+
+	.floating-action-bar-leaving {
+		animation: floating-action-bar-leave 0.25s ease;
+	}
+}
+
+:root:has(.modal-container) .floating-action-bar[data-hides-for-modals]:not(.modal-container *) {
+	visibility: hidden;
+	/* Dropped, so the bar enters again once the popup closes. */
+	animation: none;
+	transition:
+		transform 0.25s ease,
+		opacity 0.25s ease,
+		visibility 0.25s;
 }
 
 @keyframes floating-action-bar-enter {
 	from {
 		transform: scale(0.5) translateY(10rem);
 		opacity: 0;
+	}
+}
+
+@keyframes floating-action-bar-leave {
+	from {
+		transform: none;
+		opacity: 1;
 	}
 }

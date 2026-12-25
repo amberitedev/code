@@ -165,14 +165,26 @@ export const NavTabs = Html.component({
 			const active = model.pending ?? computed.index
 			const subpage = model.pending === null && computed.isSubpage
 			const path = decodeURIComponent(new URL(route, 'http://local').pathname)
-			const label = (link: NavTab, color: string, iconColor = color) => [
-				link.icon?.(h).class('tab-color size-5', navigation && 'hidden sm:block', iconColor),
-				h.span.class('tab-color text-nowrap', color).children(link.label),
-			]
-			const tabClass = [
-				'navtab-link no-click-animation button-animation z-[1] flex flex-row items-center gap-2 border-0 bg-transparent px-4 py-2.5 font-semibold',
-				'cursor-pointer focus:rounded-full',
-			]
+			const label = (link: NavTab, index: number) => {
+				const selected = index === active && !subpage
+				return [
+					link
+						.icon?.(h)
+						.class(
+							'navtabs-color size-5',
+							navigation && 'hidden sm:block',
+							selected ? 'text-button-textSelected' : 'text-secondary',
+						),
+					h.span
+						.class(
+							'navtabs-color text-nowrap',
+							selected ? 'text-button-textSelected' : 'text-contrast',
+						)
+						.children(link.label),
+				]
+			}
+			const tabClass =
+				'no-click-animation z-[1] flex cursor-pointer flex-row items-center gap-2 px-4 py-2.5 focus:rounded-full'
 
 			const bar = Tabs(h, {
 				props: {
@@ -197,8 +209,8 @@ export const NavTabs = Html.component({
 							...filtered.map((link, index) => {
 								if (!navigation) {
 									return tabs
-										.tab({ element: h.button.key(link.href).class(...tabClass), value: link.href })
-										.children(...label(link, 'text-contrast', 'text-secondary'))
+										.tab({ element: h.button.key(link.href).class(tabClass), value: link.href })
+										.children(...label(link, index))
 								}
 								const href = linkTarget(link, route, query)
 								const linkPath = decodeURIComponent(new URL(href, 'http://local').pathname)
@@ -216,7 +228,7 @@ export const NavTabs = Html.component({
 												'aria-current': exact ? 'page' : undefined,
 											})
 											.class(
-												...tabClass,
+												tabClass,
 												current && 'router-link-active',
 												exact && 'router-link-exact-active',
 											)
@@ -232,31 +244,16 @@ export const NavTabs = Html.component({
 											.on('focus', Message.HoveredTab({ index })),
 										value: link.href,
 									})
-									.children(...label(link, 'text-contrast', 'text-secondary'))
+									.children(...label(link, index))
 							}),
-							tabs
-								.indicator(
-									h.div
-										.class(
-											'navtabs-highlight pointer-events-none absolute inset-0 z-[2]',
-											subpage ? 'bg-button-bg' : 'bg-button-bgSelected',
-										)
-										.attr('aria-hidden', 'true'),
-								)
-								?.children(
-									// The selected look lives in a copy of the labels inside the clipped
-									// highlight, so the real labels never change and the text flips exactly
-									// where it covers them.
-									!subpage &&
-										h.div.class('absolute inset-0 flex gap-2 p-[3px]').children(
-											...filtered.map((link) =>
-												h.span
-													.key(link.href)
-													.class('flex flex-row items-center gap-2 px-4 py-2.5')
-													.children(...label(link, 'text-button-textSelected')),
-											),
-										),
-								),
+							tabs.indicator(
+								h.div
+									.class(
+										'navtabs-slider pointer-events-none absolute rounded-full',
+										subpage ? 'bg-button-bg' : 'bg-button-bgSelected',
+									)
+									.attr('aria-hidden', 'true'),
+							),
 						),
 			})
 			return pageNav

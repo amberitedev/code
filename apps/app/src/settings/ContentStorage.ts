@@ -8,14 +8,18 @@ import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import LoaderCircleIcon from '@modrinth/assets/icons/loader-circle.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Query, UiSchema } from 'effect/ui'
+import { Command, Component, Query, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+
+import { causeMessage } from '../causeMessage.ts'
 
 const messages = defineMessages({
 	title: { id: 'app.settings.resource-management.store.title', defaultMessage: 'Content storage' },
@@ -57,10 +61,6 @@ const messages = defineMessages({
 	nothingToClear: {
 		id: 'app.settings.resource-management.store.nothing-to-clear',
 		defaultMessage: 'No unused content to clear.',
-	},
-	failed: {
-		id: 'app.settings.resource-management.store.failed',
-		defaultMessage: 'Could not change content storage',
 	},
 })
 
@@ -146,6 +146,12 @@ export const ContentStorage = Html.component({
 })
 	.make({
 		init: () => ({ limit: null, clearing: false, cleared: null }),
+		subscriptions: ({ queries: { usage } }) => [
+			AsyncResult.isFailure(usage) &&
+				Subscription.make('failed-load', causeMessage(usage.cause), (detail) =>
+					Stream.make(Message.Failed({ detail })),
+				),
+		],
 		update: {
 			ClickedClear: ($) =>
 				$.evolve({ clearing: () => true, cleared: () => null }).run(
@@ -183,7 +189,7 @@ export const ContentStorage = Html.component({
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(messages.failed),
+							title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 							text: detail,
 							type: 'error',
 						},
@@ -195,8 +201,9 @@ export const ContentStorage = Html.component({
 			const formatBytes = useFormatBytes(h.reads.intl)
 			const usage = h.queries.usage
 			// The section hides when the engine can't read the store, as the old App's did.
-			if (AsyncResult.isFailure(usage)) return h.div
-			const value = AsyncResult.isSuccess(usage) ? usage.value : null
+			const value = AsyncResult.getOrElse(usage, () => null)
+			if (value === null && AsyncResult.isFailure(usage)) return h.div
+			const busy = model.clearing || h.isRunning(SetStoreCacheLimit)
 			const total = value === null ? 0 : value.uniqueBytes + value.privateCopyBytes
 			const segments =
 				value === null
@@ -257,7 +264,8 @@ export const ContentStorage = Html.component({
 								type: 'colored',
 								color: 'red',
 								nativeType: 'button',
-								disabled: model.clearing || value === null || value.unusedCacheBytes === 0,
+								disabled: busy || value === null || value.unusedCacheBytes === 0,
+								loading: model.clearing,
 							})
 								.on('click', Message.ClickedClear())
 								.children(
@@ -297,7 +305,7 @@ export const ContentStorage = Html.component({
 							min: 0,
 							step: 0.5,
 							value: limit,
-							disabled: value === null || model.clearing,
+							disabled: busy || value === null,
 							wrapperClass: 'w-full shrink-0 @lg:w-[42%]',
 							inputAttrs: { 'aria-describedby': 'store-cache-limit-description' },
 							trailing: [h.span.class('text-sm text-secondary').children(t(messages.limitUnit))],

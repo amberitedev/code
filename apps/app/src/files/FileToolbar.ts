@@ -317,11 +317,7 @@ export const FileToolbar = <M>(
 									disabled: refresh.running,
 								})
 									.on('click', refresh.onClick)
-									.children(
-										RefreshCwIcon(h)
-											.attr('aria-hidden', 'true')
-											.class(refresh.running && 'animate-spin'),
-									),
+									.children(RefreshCwIcon(h).attr('aria-hidden', 'true')),
 							}),
 						],
 					}),

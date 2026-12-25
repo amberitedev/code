@@ -15,3 +15,13 @@
 		animation: none;
 	}
 }
+
+@media (prefers-reduced-motion: no-preference) {
+	.restarting-overlay {
+		transition: opacity 0.25s ease-in-out;
+
+		@starting-style {
+			opacity: 0;
+		}
+	}
+}

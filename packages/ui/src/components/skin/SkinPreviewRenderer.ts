@@ -406,7 +406,7 @@ export const SkinPreviewRenderer = Html.component({
 						),
 				h.canvas
 					.class(
-						'block size-full touch-none transition-opacity duration-[350ms] ease-in-out',
+						'block size-full touch-none transition-opacity duration-500',
 						visible ? 'opacity-100' : 'opacity-0',
 					)
 					.on('pointerdown', ({ x }) => Message.PressedPointer({ x }), { capturePointer: true })

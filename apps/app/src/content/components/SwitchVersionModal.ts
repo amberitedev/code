@@ -21,6 +21,7 @@ import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as DateTime from 'effect/DateTime'
@@ -28,10 +29,12 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
+import { outlivePage } from '../../outlivePage.ts'
 import { heldFile } from '../content.ts'
 import { engines, onEngine } from '../engineCall.ts'
 import { VersionDetails } from './VersionDetails.ts'
@@ -126,16 +129,27 @@ const Message = UiSchema.TaggedEnum({
 	ClosedIncompatible: {},
 	Switched: {},
 	Failed: { reason: Schema.String },
+	/** A file's switch ended, failed with `reason` or not. */
+	Ended: { path: Schema.String, reason: Schema.NullOr(Schema.String) },
+	FailedLoad: { reason: Schema.String },
 	Hid: {},
+	Closed: {},
 })
 
 export const SwitchVersionModalEvents = UiSchema.TaggedEnum({
 	Closed: {},
-	/** The modpack's version was picked, and what to ask before it installs, if anything. */
+	/**
+	 * The modpack's version was picked, and what to ask before it installs, if anything. The modal
+	 * stays as it is until the parent clears `target`, so backing out can return to it.
+	 */
 	PickedPack: {
 		versionId: Schema.String,
 		ask: Schema.NullOr(Schema.Literals(['update', 'downgrade'])),
 	},
+	/** On an instance the modal closes as a file starts to change, and its row shows the install. */
+	Installing: { paths: Schema.Array(Schema.String) },
+	/** The change of `paths` ended, done or failed. */
+	Settled: { paths: Schema.Array(Schema.String) },
 })
 
 /** Replaces the file with another version of its project; the list's watch shows the new file. */
@@ -156,9 +170,10 @@ export class SwitchVersion extends Command.Service<SwitchVersion>()('content/Swi
 			(context) =>
 				({ where, title, ...file }) =>
 					onEngine(where, (engine) => engine.SwitchProjectVersion(file)).pipe(
+						outlivePage,
 						Effect.as(Message.Switched()),
 						Effect.catchTags({
-							FileBusy: () => Effect.succeed(Message.Failed({ reason: heldFile(where, title) })),
+							FileBusy: () => Effect.succeed(Message.Failed({ reason: heldFile(title) })),
 						}),
 						Effect.catchCause((cause) =>
 							Effect.succeed(Message.Failed({ reason: causeMessage(cause) })),
@@ -259,6 +274,20 @@ export const SwitchVersionModal = Html.component({
 })
 	.make({
 		init: () => closed,
+		subscriptions: ({ props: { target }, queries }) => {
+			const listed = queries.versions[0]?.result
+			return [
+				Subscription.make('closed', target === null, (gone) =>
+					gone ? Stream.make(Message.Closed()) : Stream.empty,
+				),
+				target !== null &&
+					listed !== undefined &&
+					AsyncResult.isFailure(listed) &&
+					Subscription.make('failed-load', target.projectId, () =>
+						Stream.make(Message.FailedLoad({ reason: causeMessage(listed.cause) })),
+					),
+			]
+		},
 		update: {
 			Searched: ($, { search }) => $.evolve({ search }),
 			Picked: ($, { versionId }) => $.evolve({ picked: versionId }),
@@ -270,7 +299,7 @@ export const SwitchVersionModal = Html.component({
 				const selected = selectedOf(versions, $.model.picked, target)
 				return selected === undefined
 					? $.model
-					: $.set(closed).emit(
+					: $.evolve({ asking: false }).emit(
 							SwitchVersionModalEvents.PickedPack({
 								versionId: selected.id,
 								ask: isDowngrade(versions, selected, target) ? 'downgrade' : null,
@@ -286,45 +315,78 @@ export const SwitchVersionModal = Html.component({
 					const moves = changesGameVersion(selected, target)
 					if (!shift && !moves && !isCompatible(selected, target)) return $.evolve({ asking: true })
 					const older = isDowngrade(versions, selected, target)
-					return $.set(closed).emit(
+					return $.emit(
 						SwitchVersionModalEvents.PickedPack({
 							versionId: selected.id,
 							ask: shift ? null : older ? 'downgrade' : moves ? 'update' : null,
 						}),
 					)
 				}
-				return $.run(
-					SwitchVersion.make({
-						where,
-						instanceId,
-						projectPath: target.path,
-						versionId: selected.id,
-						title: target.title,
-					}),
+				const path = target.path
+				const switching = SwitchVersion.make({
+					where,
+					instanceId,
+					projectPath: path,
+					versionId: selected.id,
+					title: target.title,
+				}).pipe(
+					Command.map((outcome) =>
+						Message.Ended({ path, reason: outcome._tag === 'Failed' ? outcome.reason : null }),
+					),
 				)
+				// A server's modal waits for the switch, as hosting's does.
+				return where._tag === 'Core'
+					? $.run(switching)
+					: $.set(closed)
+							.emit(
+								SwitchVersionModalEvents.Installing({ paths: [path] }),
+								SwitchVersionModalEvents.Closed(),
+							)
+							.run(switching)
 			},
-			Switched: ($) => $.set(closed).emit(SwitchVersionModalEvents.Closed()),
-			Failed: ($, { reason }) =>
+			Switched: ($) => $.model,
+			Failed: ($) => $.model,
+			Ended: ($, { path, reason }) => {
+				const told =
+					reason === null
+						? $
+						: $.send(
+								Notifications,
+								NotificationChange.Added({
+									notification: {
+										title: $.reads.intl.formatMessage(
+											$.props.where._tag === 'Core'
+												? messages.failedOnServer
+												: commonMessages.errorNotificationTitle,
+										),
+										text: reason,
+										type: 'error',
+									},
+								}),
+							)
+				if ($.props.where._tag === 'Local')
+					return told.emit(SwitchVersionModalEvents.Settled({ paths: [path] }))
+				return reason === null ? told.set(closed).emit(SwitchVersionModalEvents.Closed()) : told
+			},
+			FailedLoad: ($, { reason }) =>
 				$.send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(
-								$.props.where._tag === 'Core'
-									? messages.failedOnServer
-									: commonMessages.errorNotificationTitle,
-							),
+							title: $.reads.intl.formatMessage(commonMessages.failedToLoadVersionsLabel),
 							text: reason,
 							type: 'error',
 						},
 					}),
 				),
+			Closed: ($) => $.set(closed),
 			Hid: ($) => $.set(closed).emit(SwitchVersionModalEvents.Closed()),
 		},
 		view: (h, { search, picked, incompatible, asking }) => {
 			const intl = h.reads.intl
 			const { target, where, locked, refused } = h.props
-			const running = h.isRunning(SwitchVersion)
+			// Only a server's modal stays open while its switch runs.
+			const running = where._tag === 'Core' && h.isRunning(SwitchVersion)
 			const isPack = target?.path === null
 			const result = h.queries.versions[0]?.result
 			const loading = result === undefined || AsyncResult.isInitial(result)
@@ -424,7 +486,7 @@ export const SwitchVersionModal = Html.component({
 					body: h.div.children(
 						h.div
 							.class(
-								'flex h-[min(550px,calc(100dvh-17rem))] border-0 border-b border-solid border-surface-4',
+								'flex h-[min(550px,calc(100dvh-17rem))] border border-solid border-transparent border-b-surface-4',
 							)
 							.children(
 								h.div.class('relative flex w-[300px] shrink-0 flex-col bg-surface-3').children(
@@ -438,30 +500,31 @@ export const SwitchVersionModal = Html.component({
 											onInput: (value) => Message.Searched({ search: String(value ?? '') }),
 										}),
 									),
-									h.div
-										.attr('role', 'listbox')
-										.attr('aria-label', header)
-										.class(
-											'flex flex-1 flex-col gap-1.5 overflow-y-auto px-4',
-											isPack ? 'pb-4' : 'pb-16',
-										)
-										.children(
-											shown.map(row),
-											shown.length === 0 &&
-												h.div
-													.key('none')
-													.class('p-4 text-center text-sm text-secondary')
+									h.div.class('flex-1 overflow-y-auto px-4', isPack ? 'pb-4' : 'pb-16').children(
+										loading
+											? h.div
+													.key('loading')
+													.class('flex h-full flex-col items-center justify-center gap-2')
 													.children(
-														loading
-															? intl.formatMessage(messages.loading)
-															: AsyncResult.isFailure(result)
-																? [
-																		intl.formatMessage(commonMessages.failedToLoadVersionsLabel),
-																		h.div.children(causeMessage(result.cause)),
-																	]
-																: intl.formatMessage(messages.noMatch),
+														SpinnerIcon(h).class('h-8 w-8 text-secondary'),
+														h.span
+															.class('text-sm text-secondary')
+															.children(intl.formatMessage(messages.loading)),
+													)
+											: h.div
+													.key('versions')
+													.class('min-h-full')
+													.children(
+														h.div
+															.attrs({ role: 'listbox', 'aria-label': header })
+															.class('flex flex-col gap-1.5')
+															.children(shown.map(row)),
+														shown.length === 0 &&
+															h.div
+																.class('p-4 text-center text-sm text-secondary')
+																.children(intl.formatMessage(messages.noMatch)),
 													),
-										),
+									),
 									!isPack &&
 										h.div
 											.class(
@@ -469,13 +532,19 @@ export const SwitchVersionModal = Html.component({
 											)
 											.children(
 												Button(h, { type: 'quiet' })
-													.class('pointer-events-auto')
+													.class('pointer-events-auto flex items-center gap-1.5')
 													.on('click', Message.ToggledIncompatible())
 													.children(
-														(incompatible ? EyeOffIcon : EyeIcon)(h),
-														intl.formatMessage(
-															incompatible ? messages.hideIncompatible : messages.showIncompatible,
-														),
+														(incompatible ? EyeOffIcon : EyeIcon)(h).class('h-6 w-6'),
+														h.span
+															.class('font-medium')
+															.children(
+																intl.formatMessage(
+																	incompatible
+																		? messages.hideIncompatible
+																		: messages.showIncompatible,
+																),
+															),
 													),
 											),
 								),
@@ -485,56 +554,70 @@ export const SwitchVersionModal = Html.component({
 									.attr('aria-live', 'polite')
 									.children(
 										selected === undefined
-											? h.div
-													.key('nothing')
-													.class('flex flex-1 items-center justify-center text-secondary')
-													.children(
-														intl.formatMessage(
-															loading ? messages.loadingChangelog : messages.select,
-														),
-													)
+											? loading
+												? h.div
+														.key('loading')
+														.class(
+															'flex h-full flex-1 flex-col items-center justify-center gap-2 bg-bg text-secondary',
+														)
+														.children(
+															SpinnerIcon(h).class('h-6 w-6'),
+															h.span
+																.class('text-sm')
+																.children(intl.formatMessage(messages.loadingChangelog)),
+														)
+												: h.div
+														.key('nothing')
+														.class('flex flex-1 items-center justify-center bg-bg text-secondary')
+														.children(intl.formatMessage(messages.select))
 											: VersionDetails(h, { intl, version: selected }),
 									),
 							),
-						h.div.class('flex w-full items-center gap-4 p-4').children(
-							!isPack &&
-								h.div
-									.class('mr-auto flex max-w-[55%] flex-1 items-center gap-2 text-orange')
-									.children(
-										TriangleAlertIcon(h).class('size-6 shrink-0'),
-										h.span.children(
-											intl.formatMessage(
-												where._tag === 'Core' ? messages.serverWarning : messages.warning,
+						h.div
+							.class(
+								'flex w-full items-center gap-4 border-0 border-t border-solid border-surface-4 p-4',
+							)
+							.children(
+								!isPack &&
+									h.div
+										.class('mr-auto flex max-w-[55%] flex-1 items-center gap-2 text-orange')
+										.children(
+											TriangleAlertIcon(h).class('size-6 shrink-0'),
+											h.span.children(
+												intl.formatMessage(
+													where._tag === 'Core' ? messages.serverWarning : messages.warning,
+												),
 											),
 										),
-									),
-							h.div.class('ml-auto flex shrink-0 gap-2').children(
-								Button(h, { type: 'outlined', disabled: running })
-									.on('click', Message.Hid())
-									.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-								HoverTip(h, {
-									key: 'action',
-									text: locked ? refused : undefined,
-									labelled: false,
-									trigger: Button(h, {
-										type: 'colored',
-										color: 'brand',
-										disabled:
-											running ||
-											locked ||
-											selected === undefined ||
-											selected.id === target?.versionId,
-									})
-										.on('click', ({ shift }) => Message.ClickedSwitch({ shift }))
-										.children(
-											DownloadIcon(h),
-											running
-												? intl.formatMessage(commonMessages.installingLabel)
-												: intl.formatMessage(action, { version: selected?.versionNumber ?? '...' }),
-										),
-								}),
+								h.div.class('ml-auto flex shrink-0 gap-2').children(
+									Button(h, { type: 'outlined', disabled: running })
+										.on('click', Message.Hid())
+										.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+									HoverTip(h, {
+										key: 'action',
+										text: locked ? refused : undefined,
+										labelled: false,
+										trigger: Button(h, {
+											type: 'colored',
+											color: 'brand',
+											disabled:
+												running ||
+												locked ||
+												selected === undefined ||
+												selected.id === target?.versionId,
+										})
+											.on('click', ({ shift }) => Message.ClickedSwitch({ shift }))
+											.children(
+												running ? SpinnerIcon(h).class('size-5') : DownloadIcon(h),
+												running
+													? intl.formatMessage(commonMessages.installingLabel)
+													: intl.formatMessage(action, {
+															version: selected?.versionNumber ?? '...',
+														}),
+											),
+									}),
+								),
 							),
-						),
 					),
 				},
 			})

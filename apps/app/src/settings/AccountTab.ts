@@ -16,6 +16,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import * as Effect from 'effect/Effect'
@@ -64,8 +65,12 @@ const messages = defineMessages({
 			'Deletes your Amberite account, your friends list and everything you share. Your instances and Minecraft accounts stay on this computer. This cannot be undone.',
 	},
 	deleteConfirm: {
-		id: 'settings.account.delete.confirm',
-		defaultMessage: 'Delete your Amberite account?',
+		id: 'settings.account.delete.confirm.title',
+		defaultMessage: 'Are you sure you want to delete your account?',
+	},
+	deleteProceed: {
+		id: 'settings.account.delete.confirm.proceed',
+		defaultMessage: 'Delete this account',
 	},
 	deleteFailed: {
 		id: 'settings.account.delete.failed',
@@ -140,14 +145,9 @@ export class SetMainMinecraftAccount extends Command.Service<SetMainMinecraftAcc
 }
 
 /** Tries the backend again. The tab shows how that goes. */
-class RetryAccount extends Command.Service<RetryAccount>()('settings/RetryAccount', {
-	success: Message,
-}) {
+export class RetryAccount extends Command.Service<RetryAccount>()('settings/RetryAccount') {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Desktop,
-			(desktop) => () => desktop.RefreshAccount().pipe(Effect.ignore, Effect.as(Message.Done())),
-		),
+		Effect.map(Desktop, (desktop) => () => desktop.RefreshAccount().pipe(Effect.ignore)),
 	)
 }
 
@@ -191,10 +191,10 @@ export const AccountTabNoDeps = Html.component({
 	init: () => ({ failure: null, deleting: false }),
 	update: {
 		ClickedLink: ($) =>
-			$.evolve({ failure: null }).run(
+			$.run(
 				LinkMinecraftAccount.make().pipe(
 					Command.match({
-						onSuccess: () => Message.Done(),
+						onSuccess: () => Message.HidFailure(),
 						onFailure: (failure) =>
 							failure._tag === 'MinecraftSignInFailed'
 								? Message.FailedSignIn({ failure })
@@ -203,7 +203,7 @@ export const AccountTabNoDeps = Html.component({
 				),
 			),
 		FailedLink: ($, { failure }) =>
-			$.send(
+			$.evolve({ failure: () => null }).send(
 				Notifications,
 				NotificationChange.Added({ notification: linkFailedNotification($.reads.intl, failure) }),
 			),
@@ -211,7 +211,7 @@ export const AccountTabNoDeps = Html.component({
 		HidFailure: ($) => $.evolve({ failure: () => null }),
 		ClickedUnlink: ($, { id }) => $.run(UnlinkMinecraftAccount.make({ id })),
 		ClickedMakeMain: ($, { id }) => $.run(SetMainMinecraftAccount.make({ id })),
-		ClickedRetry: ($) => $.run(RetryAccount.make()),
+		ClickedRetry: ($) => $.run(RetryAccount.make().pipe(Command.asNoop)),
 		ClickedDelete: ($) => $.evolve({ deleting: true }),
 		HidDelete: ($) => $.evolve({ deleting: false }),
 		ConfirmedDelete: ($) =>
@@ -291,7 +291,15 @@ export const AccountTabNoDeps = Html.component({
 									.on('click', Message.ClickedRetry())
 									.children(t(commonMessages.retryButton)),
 							)
-					: list.key('linked'),
+					: linked === null
+						? h.div
+								.key('loading')
+								.class('flex items-center gap-2 text-secondary')
+								.children(
+									SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true'),
+									t(commonMessages.loadingLabel),
+								)
+						: list.key('linked'),
 				Button(h, { disabled: busy, loading: h.isRunning(LinkMinecraftAccount) })
 					.key('link')
 					.class('self-start')
@@ -314,7 +322,7 @@ export const AccountTabNoDeps = Html.component({
 					description: t(messages.deleteDescription),
 					hasToType: true,
 					confirmationText: main?.name ?? '',
-					proceedLabel: t(messages.deleteTitle),
+					proceedLabel: t(messages.deleteProceed),
 				},
 				onEmit: {
 					Proceed: () => Message.ConfirmedDelete(),
@@ -323,7 +331,7 @@ export const AccountTabNoDeps = Html.component({
 				},
 			}),
 			MinecraftSignInErrorModal(h, {
-				props: { failure: model.failure },
+				props: { failure: model.failure, signingIn: h.isRunning(LinkMinecraftAccount) },
 				onEmit: {
 					Hide: () => Message.HidFailure(),
 					SignInAgain: () => Message.ClickedLink(),

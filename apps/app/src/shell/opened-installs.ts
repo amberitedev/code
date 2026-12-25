@@ -1,3 +1,4 @@
+import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
@@ -8,13 +9,15 @@ import { Command } from 'effect/ui'
 import { Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
 import { enableSandbox } from '../playing/sandbox.ts'
 
-/** What an install link offers: a modpack to make an instance of, or a project to pick one for. */
+/** What an install link installs: a modpack as a new instance, or a project into one to pick. */
 export const OpenedInstall = Schema.TaggedUnion({
 	Modpack: {
 		projectId: Schema.String,
 		versionId: Schema.String,
 		title: Schema.String,
 		iconUrl: Schema.NullOr(Schema.String),
+		/** Installs even when this machine has it already, as the settings skip the question. */
+		duplicate: Schema.Boolean,
 	},
 	Project: { picking: Picking },
 })
@@ -22,7 +25,7 @@ export type OpenedInstall = typeof OpenedInstall.Type
 
 /**
  * Looks up what an install link names, a project or one of its versions. A modpack link without a
- * version offers the newest.
+ * version installs the newest.
  */
 export class FindOpenedInstall extends Command.Service<FindOpenedInstall>()(
 	'shell/FindOpenedInstall',
@@ -34,26 +37,26 @@ export class FindOpenedInstall extends Command.Service<FindOpenedInstall>()(
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Modrinth,
-			(modrinth) =>
+			Effect.all([Modrinth, Desktop]),
+			([modrinth, desktop]) =>
 				({ projectId, versionId }) =>
 					Effect.gen(function* () {
-						const id =
-							projectId ??
-							(versionId === null ? '' : (yield* modrinth.getVersion(versionId)).projectId)
+						const version = versionId === null ? null : yield* modrinth.getVersion(versionId)
+						const id = version?.projectId ?? projectId ?? ''
 						const project = yield* modrinth.getProject(id)
 						if (project.projectType !== 'modpack')
-							return OpenedInstall.cases.Project.make({ picking: pickingOf(project, versionId) })
-						const latest =
-							versionId ??
-							(yield* modrinth.api.projects.getProjectVersions({ params: { id }, query: {} }))[0]
-								?.id
+							return OpenedInstall.cases.Project.make({
+								picking: pickingOf(project, versionId),
+							})
+						const latest = versionId ?? project.versions.at(-1)
 						if (latest === undefined) return yield* Effect.fail(`${project.title} has no versions`)
+						const settings = yield* desktop.GetClientSettings()
 						return OpenedInstall.cases.Modpack.make({
 							projectId: id,
 							versionId: latest,
 							title: project.title,
 							iconUrl: project.iconUrl ?? null,
+							duplicate: settings.skipNonEssentialWarnings,
 						})
 					}).pipe(Effect.mapError((error) => (typeof error === 'string' ? error : error.message))),
 		),

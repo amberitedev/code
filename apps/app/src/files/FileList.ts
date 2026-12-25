@@ -63,9 +63,7 @@ import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
-import * as Cause from 'effect/Cause'
 import * as Layer from 'effect/Layer'
-import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -73,11 +71,11 @@ import { Command, Component, Mount, Query, Router, Subscription, UiSchema } from
 import { HttpClient } from 'effect/http'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
-import { Opener } from '@rsfx/platform-tauri'
+import * as FileSystem from 'effect/FileSystem'
+import { Dialog as SystemDialog, Opener } from '@rsfx/platform-tauri'
 
 import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
-import { LoadFailed } from '../content/components/LoadFailed.ts'
 import { tryEach } from '../content/tryEach.ts'
 import { upload } from '../content/upload.ts'
 import { AppRoute } from '../routes.ts'
@@ -630,7 +628,7 @@ const run = Effect.fn('files.run')(function* (
 
 const isRename = ({ source, destination }: Moved) => parentOf(source) === parentOf(destination)
 
-/** Waits out the Refresh button's spinner. */
+/** Turns the Refresh button back on a second after a click. */
 class SettleRefresh extends Command.Service<SettleRefresh>()('files/SettleRefresh', {
 	args: {},
 	success: Message,
@@ -924,33 +922,40 @@ export class ReadTextFile extends Command.Service<ReadTextFile>()('files/ReadTex
 	)
 }
 
-/** Saves a file of the instance through the page's own download. */
+/**
+ * Saves a file where the user picks with the system's save dialog, or for a Core's file through the
+ * page's own download.
+ */
 class DownloadFile extends Command.Service<DownloadFile>()('files/DownloadFile', {
 	args: { ...At, path: Schema.String, name: Schema.String },
 	success: Message,
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			engines,
-			(context) =>
-				({ where, instanceId, path, name }) =>
-					onEngine(where, (engine) => readAll(engine, instanceId, path)).pipe(
-						Effect.map((blob) => {
-							const url = URL.createObjectURL(blob)
-							const link = Object.assign(document.createElement('a'), {
-								href: url,
-								download: name,
-							})
-							link.click()
-							URL.revokeObjectURL(url)
-						}),
-						Effect.match({
-							onSuccess: () => Message.Ignored(),
-							onFailure: (error) => Message.Failed({ failure: 'Download', reason: error.message }),
-						}),
-						Effect.provideContext(context),
-					),
-		),
+		Effect.gen(function* () {
+			const context = yield* engines
+			const dialog = yield* SystemDialog.Dialog
+			const fs = yield* FileSystem.FileSystem
+			return ({ where, instanceId, path, name }) =>
+				Effect.gen(function* () {
+					if (where._tag === 'Local') {
+						const destination = yield* dialog.save({ defaultPath: name })
+						if (destination === undefined) return
+						const blob = yield* onEngine(where, (engine) => readAll(engine, instanceId, path))
+						const bytes = yield* Effect.promise(() => blob.arrayBuffer())
+						return yield* fs.writeFile(destination, new Uint8Array(bytes))
+					}
+					const blob = yield* onEngine(where, (engine) => readAll(engine, instanceId, path))
+					const url = URL.createObjectURL(blob)
+					Object.assign(document.createElement('a'), { href: url, download: name }).click()
+					URL.revokeObjectURL(url)
+				}).pipe(
+					Effect.match({
+						onSuccess: () => Message.Ignored(),
+						onFailure: (error) => Message.Failed({ failure: 'Download', reason: error.message }),
+					}),
+					Effect.provideContext(context),
+				)
+		}),
 	)
 }
 
@@ -1033,7 +1038,7 @@ export const FileList = Html.component({
 		stuck: Schema.Boolean,
 		/** Paths of the open folder's items picked for the selection bar. */
 		selected: Schema.Array(Schema.String),
-		/** The Refresh button spins for a second after a click. */
+		/** The Refresh button is off for a second after a click. */
 		refreshing: Schema.Boolean,
 		drag: Schema.NullOr(Drag),
 		/** A drag just ended, so the click that follows its release is not a click on the row. */
@@ -1688,7 +1693,7 @@ export const FileList = Html.component({
 										drop
 											.root(
 												h.div.class(
-													'@container relative flex flex-col overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm',
+													'card-surface @container relative flex flex-col overflow-clip rounded-[20px] bg-transparent shadow-sm',
 													model.stuck && 'border-t-0',
 												),
 											)
@@ -1748,8 +1753,7 @@ export const FileList = Html.component({
 													),
 												AsyncResult.match(h.queries.files, {
 													onInitial: () => h.div.class('h-24'),
-													onFailure: ({ cause }) =>
-														h.div.class(BODY).children(ListFailed(h, intl, h.props.where, cause)),
+													onFailure: () => h.div.class(BODY).children(ListFailed(h, intl)),
 													// A search that finds nothing leaves only the header, as in Modrinth's.
 													onSuccess: () =>
 														items.length === 0
@@ -1800,7 +1804,9 @@ export const FileList = Html.component({
 								}),
 					),
 				}),
-				opened === null && selected.length > 0 && SelectionBar(h, intl, selected, refused),
+				opened === null &&
+					selected.length > 0 &&
+					SelectionBar(h, intl, selected, refused, h.props.where._tag === 'Core'),
 				isUnsaved(model.editing) && UnsavedBar(h, intl, openedReadOnly, refused),
 				UnsavedModal(h, intl, model.leaving?.saving === false, h.props.busy),
 				model.drag !== null &&
@@ -1856,16 +1862,8 @@ export const FileList = Html.component({
 type H = Html.H<typeof Message.Type>
 
 /** A folder that failed to list, with the way back and another try. */
-const ListFailed = (
-	h: H,
-	intl: VIntl,
-	where: Where,
-	cause: Cause.Cause<{ readonly _tag: string }>,
-) => {
+const ListFailed = (h: H, intl: VIntl) => {
 	const title = intl.formatMessage(messages.errorTitle)
-	const error = Option.getOrUndefined(Cause.findErrorOption(cause))
-	if (where._tag === 'Local' && error?._tag === 'InstanceNotFound')
-		return LoadFailed(h, intl, where, title, cause)
 	return EmptyState(h, {
 		icon: FileIcon,
 		heading: title,
@@ -1987,14 +1985,15 @@ const Row = (
 			...change,
 			onPick: Message.ClickedExtract({ item }),
 		},
-		folder && {
-			id: 'zip',
-			label: t(messages.createZip),
-			icon: FolderArchiveIcon,
-			divided: true,
-			...change,
-			onPick: Message.ClickedZip({ item }),
-		},
+		folder &&
+			!local && {
+				id: 'zip',
+				label: t(messages.createZip),
+				icon: FolderArchiveIcon,
+				divided: true,
+				...change,
+				onPick: Message.ClickedZip({ item }),
+			},
 		{
 			id: 'rename',
 			label: t(commonMessages.renameButton),
@@ -2363,22 +2362,25 @@ const SelectionBar = (
 	intl: VIntl,
 	selected: ReadonlyArray<InstanceFileItem>,
 	refused: string | undefined,
+	zips: boolean,
 ) =>
 	FloatingActionBar(h, {
 		intl,
 		label: intl.formatMessage(commonMessages.selectionActionsLabel),
 		count: selected.length,
+		hideWhenModalOpen: false,
 		onClear: Message.ClearedSelection(),
 		actions: [
-			Tooltip(h, {
-				key: 'zip',
-				text: refused,
-				trigger: FloatingActionBarButton(h, {
-					label: intl.formatMessage(messages.createZip),
-					icon: FolderArchiveIcon,
-					disabled: refused !== undefined,
-				}).on('click', Message.OpenedDialog({ dialog: { _tag: 'Zip' } })),
-			}),
+			zips &&
+				Tooltip(h, {
+					key: 'zip',
+					text: refused,
+					trigger: FloatingActionBarButton(h, {
+						label: intl.formatMessage(messages.createZip),
+						icon: FolderArchiveIcon,
+						disabled: refused !== undefined,
+					}).on('click', Message.OpenedDialog({ dialog: { _tag: 'Zip' } })),
+				}),
 			FloatingActionBarDivider(h),
 			Tooltip(h, {
 				key: 'delete',

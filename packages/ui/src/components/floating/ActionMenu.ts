@@ -14,9 +14,12 @@ import { Tooltip } from './Tooltip.ts'
 // The look every menu shares, for one drawn on the kit's `Menu` elsewhere, such as `SelectMenu`.
 export const menuPositionerClass = 'z-[9999] m-0 overflow-visible border-0 bg-transparent p-0'
 export const menuPopupClass =
-	'floating-expand relative flex flex-col rounded-lg bg-surface-3 p-2 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]'
+	'floating-expand relative rounded-[14px] bg-surface-3 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]'
+/** The rows' box inside the popup, beside its arrow. It scrolls when they do not fit the window. */
+export const menuScrollClass =
+	'flex max-h-(--available-height) flex-col overflow-x-hidden overflow-y-auto p-2'
 export const menuItemClass =
-	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-md px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50'
+	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-[10px] px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50'
 
 /**
  * Mounted on a list: Shift+Enter in an element with `data-shift-enter-menu` opens the menu that
@@ -74,6 +77,8 @@ export interface ActionMenuOption<M> {
 		| undefined
 	/** Drawn in red, for removing and blocking. */
 	readonly danger?: boolean | undefined
+	/** With `danger`: red only while hovered, as a filled row. */
+	readonly fillsOnHover?: boolean | undefined
 	/** Drawn in orange, for giving something up that can be had again. */
 	readonly warning?: boolean | undefined
 	/** Drawn in the brand color, for the main action, such as Play. */
@@ -210,16 +215,22 @@ const optionsMenu = <M, R>(
 					option.leading ?? option.icon?.(h).attr('aria-hidden', 'true'),
 					option.label,
 					option.external === true && ExternalIcon(h).attr('aria-hidden', 'true'),
-					option.selected === true &&
+					option.selected !== undefined &&
 						option.trailing === undefined &&
-						CheckIcon(h).class('ml-auto !text-brand').attr('aria-hidden', 'true'),
+						h.span
+							.class(
+								'ml-auto box-content flex size-5 shrink-0 items-center justify-center pl-2 text-brand',
+							)
+							.children(
+								option.selected && CheckIcon(h).class('size-5').attr('aria-hidden', 'true'),
+							),
 				]
 				if (submenu !== undefined)
 					return optionsMenu<M, never>(h, {
 						key: `submenu:${option.id}`,
 						label: option.label,
 						...submenu,
-						position: { parentItem: option.id, sideOffset: 10, alignOffset: -8 },
+						position: { parentItem: option.id, sideOffset: 2, alignOffset: -8 },
 						opener: ({ item }) =>
 							menu
 								.item({ element: item(h.div), value: option.id })
@@ -265,20 +276,24 @@ const optionsMenu = <M, R>(
 							.popup(
 								h.div.class(
 									menuPopupClass,
-									nested && 'max-h-[min(24rem,var(--available-height))] overflow-y-auto',
+									nested && '[--floating-expand-x:0.3] [--floating-expand-y:0.8]',
 								),
 							)
 							.attr('aria-label', label)
 							.children(
 								arrow && menu.arrow(h.div.class('action-menu-arrow')),
-								options.flatMap((option) => [
-									option.divided === true &&
-										h.div
-											.key(`${option.id}:divider`)
-											.attr('role', 'separator')
-											.class('my-1 h-px shrink-0 bg-surface-5'),
-									itemOf(option),
-								]),
+								h.div
+									.class(menuScrollClass)
+									.children(
+										options.flatMap((option) => [
+											option.divided === true &&
+												h.div
+													.key(`${option.id}:divider`)
+													.attr('role', 'separator')
+													.class('my-1 h-px shrink-0 bg-surface-5'),
+											itemOf(option),
+										]),
+									),
 							),
 					),
 			)
@@ -324,12 +339,14 @@ const withTrailing = <M>(
 		)
 
 const toneClass = (option: ActionMenuOption<unknown>) =>
-	option.danger === true
-		? 'text-red [&>svg]:text-red'
-		: option.warning === true
-			? 'text-orange [&>svg]:text-orange'
-			: option.brand === true
-				? 'text-brand [&>svg]:text-brand'
-				: option.selected === false
-					? 'text-primary hover:text-contrast data-[highlighted]:text-contrast [&>svg]:text-primary'
-					: 'text-contrast [&>svg]:text-primary'
+	option.danger === true && option.fillsOnHover === true
+		? 'text-contrast [&>svg]:text-primary hover:!bg-red hover:text-[var(--color-accent-contrast)] hover:[&>svg]:text-inherit data-[highlighted]:!bg-red data-[highlighted]:text-[var(--color-accent-contrast)] data-[highlighted]:[&>svg]:text-inherit'
+		: option.danger === true
+			? 'text-red [&>svg]:text-red'
+			: option.warning === true
+				? 'text-orange [&>svg]:text-orange'
+				: option.brand === true
+					? 'text-brand [&>svg]:text-brand'
+					: option.selected === false
+						? 'text-primary hover:text-contrast data-[highlighted]:text-contrast [&>svg]:text-primary'
+						: 'text-contrast [&>svg]:text-primary'

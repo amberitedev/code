@@ -39,6 +39,7 @@ const SHOWN_ELSEWHERE: ReadonlySet<LoadingBar['kind']['_tag']> = new Set([
 	'PackDownload',
 	'MinecraftDownload',
 	'CopyInstance',
+	'SharedInstancePublish',
 ])
 
 /** The loading bars that get a popup, in an order that holds while they change. */
@@ -113,11 +114,12 @@ const ActiveDownloadsNoDeps = Html.component({
 						.key(id)
 						.children(
 							DownloadToast(h, {
+								key: id,
 								intl,
 								name,
 								text: message,
 								icon:
-									instance === undefined
+									instance === undefined || instance.iconPath === null
 										? Avatar(h, {
 												key,
 												props: {

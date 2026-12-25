@@ -1,4 +1,3 @@
-import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
@@ -129,6 +128,7 @@ const Message = UiSchema.TaggedEnum({
 	PickedUnit: { unit: TimeFrameUnit },
 	OpenedRange: {},
 	ChangedRange: { start: Day, end: Day },
+	ClearedRange: {},
 	CancelledRange: {},
 	AppliedRange: {},
 })
@@ -146,6 +146,8 @@ const Model = Schema.Struct({
 	unit: TimeFrameUnit,
 	start: Day,
 	end: Day,
+	/** How often the range was cleared: each time, the calendar starts over at today. */
+	cleared: Schema.Number,
 })
 
 const amountOf = (text: string) => {
@@ -232,9 +234,9 @@ export const TimeFramePicker = Html.component({
 	reads: { intl: I18n },
 	restore: false,
 }).make({
-	init: ($) => ({ open: false, ...drafted($.props.value) }),
+	init: ($) => ({ open: false, cleared: 0, ...drafted($.props.value) }),
 	update: {
-		Opened: ($) => $.set({ open: true, ...drafted($.props.value) }),
+		Opened: ($) => $.evolve({ open: true, ...drafted($.props.value) }),
 		Closed: ($) => {
 			const { picking, draft } = $.model
 			const closed = $.evolve({ open: false })
@@ -244,7 +246,7 @@ export const TimeFramePicker = Html.component({
 		},
 		PickedPreset: ($, { preset }) => {
 			const value = TimeFrame.make({ _tag: 'Preset', preset })
-			const closed = $.set({ open: false, ...drafted(value) })
+			const closed = $.evolve({ open: false, ...drafted(value) })
 			return sameTimeFrame(value, $.props.value)
 				? closed
 				: closed.emit(TimeFramePickerEvents.Changed({ value }))
@@ -280,12 +282,13 @@ export const TimeFramePicker = Html.component({
 			})
 		},
 		ChangedRange: ($, { start, end }) => $.evolve({ start, end }),
+		ClearedRange: ($) => $.evolve({ start: null, end: null, cleared: $.model.cleared + 1 }),
 		CancelledRange: ($) => $.evolve(drafted($.props.value)),
 		AppliedRange: ($) => {
 			const { start, end } = $.model
 			if (start === null || end === null) return $.model
 			const value = TimeFrame.make({ _tag: 'Range', start, end })
-			return $.set({ open: false, ...drafted(value) }).emit(
+			return $.evolve({ open: false, ...drafted(value) }).emit(
 				TimeFramePickerEvents.Changed({ value }),
 			)
 		},
@@ -298,7 +301,7 @@ export const TimeFramePicker = Html.component({
 
 		const options = () => [
 			h.div
-				.class('flex flex-col')
+				.class('flex max-h-[500px] min-h-0 flex-col overflow-y-auto')
 				.attrs({ role: 'group', 'aria-label': t(messages.selectTimeframe) })
 				.children(
 					PRESETS.map((preset) => {
@@ -307,21 +310,18 @@ export const TimeFramePicker = Html.component({
 							.key(preset)
 							.attrs({ type: 'button', 'aria-pressed': selected ? 'true' : 'false' })
 							.class(
-								'flex w-full cursor-pointer items-center justify-between gap-2.5 border-0 px-4 py-3 text-left text-base font-semibold leading-tight outline-none transition-[filter] duration-150',
+								'flex w-full shrink-0 cursor-pointer items-center gap-2.5 border-0 px-4 py-3 text-left text-base font-semibold leading-tight outline-none transition-all duration-150',
 								selected
 									? 'bg-button-bgSelected text-brand'
 									: 'bg-surface-4 text-primary hover:brightness-115 focus-visible:brightness-115',
 							)
 							.on('click', Message.PickedPreset({ preset }))
-							.children(
-								t(presetMessages[preset]),
-								selected && CheckIcon(h).class('size-4 shrink-0').attr('aria-hidden', 'true'),
-							)
+							.children(t(presetMessages[preset]))
 					}),
 				),
 			h.div
 				.class(
-					'flex flex-col border-0 border-t border-solid border-surface-5 bg-surface-4 text-sm font-semibold',
+					'flex shrink-0 flex-col border-0 border-t border-solid border-surface-5 bg-surface-4 text-sm font-semibold',
 				)
 				.children(
 					h.div
@@ -389,49 +389,53 @@ export const TimeFramePicker = Html.component({
 
 		const calendar = () => {
 			const { start, end } = model
-			return h.div.class('flex flex-col').children(
-				DatePicker(h, {
-					key: 'range',
-					props: { start, end, today: today() },
-					onEmit: { Changed: ({ start, end }) => Message.ChangedRange({ start, end }) },
-				}),
-				h.div.class('flex items-center justify-between gap-3 p-4 pt-1').children(
-					start === null
-						? h.span.class('text-base text-primary').children(t(messages.emptyRange))
-						: h.div.class('flex items-center gap-1.5 text-base').children(
-								h.span
-									.class('text-primary')
+			return h.div
+				.class('flex flex-col rounded-2xl border border-solid border-surface-5 bg-surface-3 pt-1')
+				.children(
+					DatePicker(h, {
+						key: `range:${model.cleared}`,
+						props: { start, end, today: today() },
+						onEmit: { Changed: ({ start, end }) => Message.ChangedRange({ start, end }) },
+					}),
+					h.div.class('flex items-center justify-between gap-3 p-4 pt-1').children(
+						start === null
+							? h.span.class('text-base font-normal text-primary').children(t(messages.emptyRange))
+							: h.div
+									.class('flex items-center gap-1.5 text-base')
 									.children(
-										`${t(end === null ? messages.selectingRange : messages.selectedRange)}:`,
+										h.span
+											.class('font-normal text-primary')
+											.children(
+												`${t(end === null ? messages.selectingRange : messages.selectedRange)}:`,
+											),
+										h.span
+											.class('font-medium text-contrast')
+											.children(
+												end === null
+													? `${day(intl, start, 'short')} -`
+													: isOneDay(start, end)
+														? day(intl, start, 'short')
+														: `${day(intl, start, 'short')} - ${day(intl, end, 'short')}`,
+											),
+										end !== null &&
+											h.button
+												.attr('type', 'button')
+												.class(
+													'ml-1 cursor-pointer border-0 bg-transparent p-0 text-base font-normal text-primary underline',
+												)
+												.on('click', Message.ClearedRange())
+												.children(t(messages.clearRange)),
 									),
-								h.span
-									.class('font-medium text-contrast')
-									.children(
-										end === null
-											? `${day(intl, start, 'short')} -`
-											: isOneDay(start, end)
-												? day(intl, start, 'short')
-												: `${day(intl, start, 'short')} - ${day(intl, end, 'short')}`,
-									),
-								end !== null &&
-									h.button
-										.attr('type', 'button')
-										.class(
-											'ml-1 cursor-pointer border-0 bg-transparent p-0 text-base text-primary underline',
-										)
-										.on('click', Message.ChangedRange({ start: null, end: null }))
-										.children(t(messages.clearRange)),
-							),
-					h.div.class('flex items-center gap-2').children(
-						Button(h, { type: 'outlined' })
-							.on('click', Message.CancelledRange())
-							.children(t(messages.cancel)),
-						Button(h, { type: 'colored', color: 'brand', disabled: end === null })
-							.on('click', Message.AppliedRange())
-							.children(t(messages.apply)),
+						h.div.class('flex items-center gap-2').children(
+							Button(h, { type: 'outlined' })
+								.on('click', Message.CancelledRange())
+								.children(t(messages.cancel)),
+							Button(h, { type: 'colored', color: 'brand', disabled: end === null })
+								.on('click', Message.AppliedRange())
+								.children(t(messages.apply)),
+						),
 					),
-				),
-			)
+				)
 		}
 
 		return Popover(h, {
@@ -474,8 +478,10 @@ export const TimeFramePicker = Html.component({
 								popover
 									.popup(
 										h.div.class(
-											'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex max-h-[min(calc(100vh-1rem),40rem)] min-w-80 flex-col overflow-y-auto rounded-[14px] border border-solid border-surface-5 shadow-2xl outline-none',
-											model.picking ? 'bg-surface-3' : 'bg-surface-4',
+											'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex max-h-[calc(100vh-1rem)] w-(--anchor-width) flex-col outline-none',
+											model.picking
+												? '-mt-1 min-w-[41.25rem] overflow-y-auto border-0 bg-transparent pb-2'
+												: 'min-w-80 overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 										),
 									)
 									.attr('aria-label', t(messages.selectTimeframe))

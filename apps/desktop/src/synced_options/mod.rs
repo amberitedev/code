@@ -20,7 +20,7 @@ pub use self::options::{
     reconcile_changed_file as reconcile_synced_option_file,
     reconcile_instance as reconcile_instance_synced_options,
     reconcile_instance_after_pack_update, remove_generated_instance_files,
-    start as start_synced_options,
+    start as start_synced_options, stop_instance_option,
 };
 pub(crate) use self::servers::{
     add_user_server, ensure_managed_server, list_server_records,

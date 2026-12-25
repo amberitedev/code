@@ -2,12 +2,12 @@ import type { Html } from 'effect/ui/html'
 
 import { Tooltip } from '../floating/Tooltip.ts'
 
-// A bar split into colored parts by size, like the content storage bar in Resources. Each part
-// names itself on hover; `legend` also lists them under the bar with their values. Without `max`
+// A bar split into colored parts by size, like the content storage bar in Resources. `legend` lists
+// the parts under the bar with their values; without it, each names itself on hover. Without `max`
 // the parts fill the bar; with it, what they leave of `max` stays empty.
 export type BarSegment = {
 	readonly id: string
-	/** Shown on hover and in the legend. */
+	/** Shown in the legend, or on hover without one. */
 	readonly label: string
 	readonly value: number
 	/** A background class, such as `bg-blue`. */
@@ -32,7 +32,10 @@ export const SegmentedBar = <M>(
 		max === undefined
 			? 0
 			: max - segments.reduce((sum, segment) => sum + Math.max(segment.value, 0), 0)
-	return h.div.class('flex flex-col gap-3').children(
+	const part =
+		'h-full min-w-0 bg-linear-to-b from-white/10 to-black/10 motion-safe:transition-[flex-grow] motion-safe:duration-300'
+	const share = (value: number) => ({ flexGrow: String(value), flexBasis: '0%' })
+	return h.div.class('flex flex-col gap-3', legend && '@container').children(
 		h.div
 			.class('flex h-3.5 gap-0.5 overflow-hidden rounded-full bg-surface-5')
 			.attr('aria-hidden', 'true')
@@ -40,31 +43,25 @@ export const SegmentedBar = <M>(
 				segments.map(
 					(segment) =>
 						segment.value > 0 &&
-						Tooltip(h, {
-							key: segment.id,
-							text: segment.display ? `${segment.label} · ${segment.display}` : segment.label,
-							// The legend says the same to a screen reader, so the bar is out of the Tab order.
-							trigger: h.button
-								.attrs({ type: 'button', tabindex: '-1' })
-								.class(
-									'h-full min-w-0 cursor-default bg-linear-to-b from-white/10 to-black/10 motion-safe:transition-[flex-grow] motion-safe:duration-300',
-									segment.color,
-								)
-								.style({ flexGrow: String(segment.value), flexBasis: '0%' }),
-						}),
+						(legend
+							? h.div.key(segment.id).class(part, segment.color).style(share(segment.value))
+							: Tooltip(h, {
+									key: segment.id,
+									text: segment.display ? `${segment.label} · ${segment.display}` : segment.label,
+									trigger: h.button
+										.attrs({ type: 'button', tabindex: '-1' })
+										.class(part, 'cursor-default', segment.color)
+										.style(share(segment.value)),
+								})),
 				),
-				rest > 0 &&
-					h.div
-						.key('rest')
-						.class('min-w-0')
-						.style({ flexGrow: String(rest), flexBasis: '0%' }),
+				rest > 0 && h.div.key('rest').class('min-w-0').style(share(rest)),
 			),
 		legend &&
-			h.dl.class('m-0 flex flex-wrap gap-x-6 gap-y-2').children(
+			h.dl.class('m-0 grid grid-cols-1 gap-3 @lg:grid-cols-3 @lg:gap-4').children(
 				segments.map((segment) =>
 					h.div
 						.key(segment.id)
-						.class('flex items-center gap-2 whitespace-nowrap')
+						.class('flex flex-wrap items-center gap-2')
 						.children(
 							h.dt
 								.class('flex items-center gap-2')
@@ -75,7 +72,7 @@ export const SegmentedBar = <M>(
 									` ${segment.label}`,
 								),
 							h.dd
-								.class('m-0 font-semibold tabular-nums text-contrast')
+								.class('m-0 ml-auto font-semibold tabular-nums text-contrast @lg:ml-0')
 								.children(String(segment.display ?? segment.value)),
 						),
 				),

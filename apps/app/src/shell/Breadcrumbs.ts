@@ -1,7 +1,7 @@
 import type { Where } from '@amberite/client-runtime/instances'
 import { InstanceInfo } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
-import { GetProject, GetVersion } from '@amberite/client-runtime/queries/modrinth'
+import { GetProject, GetUser, GetVersion } from '@amberite/client-runtime/queries/modrinth'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -14,12 +14,14 @@ import ImageIcon from '@modrinth/assets/icons/image.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import ShirtIcon from '@modrinth/assets/icons/shirt.svg?view'
-import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import VersionIcon from '@modrinth/assets/icons/version.svg?view'
+import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Queue from 'effect/Queue'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Component } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Component, Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../components/InstanceIcon.ts'
@@ -35,14 +37,16 @@ const messages = defineMessages({
 	discoverServers: { id: 'app.browse.discover-servers', defaultMessage: 'Discover servers' },
 })
 
-/** One step of the trail: its page, unless it is the page shown, and its picture. */
+type Page = typeof AppRoute.Type
+
+/** One step of the trail: its page and its picture. */
 type Crumb = {
 	readonly key: string
 	readonly label: string
-	readonly href: string | null
+	readonly href: string
 	readonly visual:
 		| { readonly icon: Icon }
-		| { readonly image: string | null }
+		| { readonly image: string | null; readonly tintBy: string; readonly circle: boolean }
 		| {
 				readonly instance: {
 					readonly instanceId: string
@@ -54,9 +58,7 @@ type Crumb = {
 }
 
 /** The instance of this computer a route is in, or installs to with `?i=`. */
-const instanceOf = (
-	route: typeof AppRoute.Type,
-): { where: Where; instanceId: string } | undefined => {
+const instanceOf = (route: Page): { where: Where; instanceId: string } | undefined => {
 	switch (route._tag) {
 		case 'InstanceContent':
 		case 'InstanceWorlds':
@@ -83,7 +85,7 @@ const instanceOf = (
 }
 
 /** The server a route manages, or installs to with `?i=` and its `core`. */
-const serverOf = (route: typeof AppRoute.Type): string | undefined => {
+const serverOf = (route: Page): string | undefined => {
 	switch (route._tag) {
 		case 'ServerManageOverview':
 		case 'ServerManagePlay':
@@ -105,35 +107,129 @@ const serverOf = (route: typeof AppRoute.Type): string | undefined => {
 	}
 }
 
-const projectOf = (route: typeof AppRoute.Type) =>
-	route._tag === 'Description' ||
-	route._tag === 'Versions' ||
-	route._tag === 'Version' ||
-	route._tag === 'Gallery'
-		? route
-		: undefined
+/** The place a page takes in the trail. A root page starts the trail over; the others go under it. */
+const placeOf = (route: Page) => {
+	switch (route._tag) {
+		case 'Description':
+		case 'Versions':
+		case 'Gallery':
+			return 'project'
+		case 'Version':
+			return 'version'
+		case 'User':
+		case 'UserProjects':
+			return 'user'
+		default:
+			return 'root'
+	}
+}
+
+/** The page of the instance or server a project installs to. */
+const targetOf = (route: Page): Page | undefined => {
+	const instance = instanceOf(route)
+	const serverId = serverOf(route)
+	return instance !== undefined
+		? { _tag: 'InstanceContent', params: { id: instance.instanceId }, search: {} }
+		: serverId !== undefined
+			? { _tag: 'ServerManageOverview', params: { id: serverId }, search: {} }
+			: undefined
+}
+
+const targetId = (route: Page | undefined) =>
+	route && (instanceOf(route)?.instanceId ?? serverOf(route))
 
 /**
- * Where the shown page sits, in the title bar: a section, then what in it, such as an instance and
- * a project going into it. The route says all of it, so going back keeps the trail.
+ * The pages of the trail once `route` shows: it takes its place, and what was under the page that
+ * had it goes. A project that installs somewhere else than the trail says starts it over from there.
+ */
+export const follow = (trail: ReadonlyArray<Page>, route: Page): ReadonlyArray<Page> => {
+	const place = placeOf(route)
+	if (place === 'root') return [route]
+	if (route._tag === 'Version') {
+		const { params, search } = route
+		return [...follow(trail, { _tag: 'Versions', params: { id: params.id }, search }), route]
+	}
+	const target = targetOf(route)
+	const above = target === undefined || targetId(trail[0]) === targetId(target) ? trail : [target]
+	const at = above.findIndex((page) => placeOf(page) === place)
+	return [...(at === -1 ? above : above.slice(0, at)), route]
+}
+
+/**
+ * Whether the trail is too long for its element, after each change of either's size. While it is,
+ * the pointer entering scrolls it past once, in ten seconds.
+ */
+export const ScrollTrail = Mount.makeStream('ScrollTrail', {}, (outer: HTMLElement) =>
+	Stream.callback<boolean>((queue) =>
+		Effect.acquireRelease(
+			Effect.sync(() => {
+				const trail = outer.firstElementChild ?? outer
+				const overflow = () => {
+					const { paddingLeft, paddingRight } = getComputedStyle(outer)
+					const room =
+						outer.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight)
+					return trail.scrollWidth - room
+				}
+				let scrolling: Animation | undefined
+				const scroll = () => {
+					const hidden = overflow()
+					if (hidden <= 0 || scrolling?.playState === 'running') return
+					const at = (offset: number, x: number) => ({
+						offset,
+						transform: `translateX(${-x}px)`,
+						easing: 'ease-in-out',
+					})
+					scrolling = trail.animate(
+						[at(0, 0), at(0.35, hidden), at(0.65, hidden), at(1, 0)],
+						10_000,
+					)
+				}
+				const observer = new ResizeObserver(() => Queue.offerUnsafe(queue, overflow() > 0))
+				observer.observe(outer)
+				observer.observe(trail)
+				outer.addEventListener('mouseenter', scroll)
+				return () => {
+					observer.disconnect()
+					outer.removeEventListener('mouseenter', scroll)
+				}
+			}),
+			(stop) => Effect.sync(stop),
+		),
+	).pipe(Stream.changes),
+)
+
+const Message = UiSchema.TaggedEnum({
+	Followed: {},
+	Measured: { overflows: Schema.Boolean },
+})
+
+/**
+ * Where the shown page sits, in the title bar: a section, then the pages opened from it, such as a
+ * project and one of its versions. A trail too long for its room scrolls past once when hovered.
  */
 export const BreadcrumbsNoDeps = Html.component({
 	name: 'Breadcrumbs',
 	props: Schema.Struct({ route: AppRoute }),
-	model: Schema.Null,
-	message: Schema.Never,
+	model: Schema.Struct({
+		trail: Schema.Array(AppRoute),
+		overflows: Schema.Boolean,
+	}),
+	message: Message,
 	reads: { intl: I18n },
 	queries: {
 		instance: {
 			queryMany: InstanceInfo,
-			args: ({ props }) => {
-				const instance = instanceOf(props.route)
-				return instance === undefined ? [] : [instance]
-			},
+			args: ({ props, model }) =>
+				follow(model.trail, props.route)
+					.flatMap((page) => instanceOf(page) ?? [])
+					.slice(0, 1),
 		},
 		cores: {
 			query: AccountCores,
-			args: ({ props }) => (serverOf(props.route) === undefined ? undefined : {}),
+			args: ({ props, model }) =>
+				follow(model.trail, props.route).some((page) => serverOf(page) !== undefined)
+					? {}
+					: undefined,
 		},
 		servers: {
 			queryMany: CoreServers,
@@ -142,124 +238,106 @@ export const BreadcrumbsNoDeps = Html.component({
 		},
 		project: {
 			queryMany: GetProject,
-			args: ({ props }) => {
-				const project = projectOf(props.route)
-				return project === undefined ? [] : [{ id: project.params.id }]
-			},
+			args: ({ props, model }) =>
+				follow(model.trail, props.route).flatMap((page) =>
+					placeOf(page) === 'project' && 'id' in page.params ? [{ id: page.params.id }] : [],
+				),
 		},
 		version: {
 			queryMany: GetVersion,
 			args: ({ props }) =>
 				props.route._tag === 'Version' ? [{ id: props.route.params.version }] : [],
 		},
+		user: {
+			queryMany: GetUser,
+			args: ({ props, model }) =>
+				follow(model.trail, props.route).flatMap((page) =>
+					'user' in page.params ? [{ id: page.params.user }] : [],
+				),
+		},
 	},
 }).make({
-	init: () => null,
-	update: {},
-	view: (h) => {
+	init: ($) => ({ trail: follow([], $.props.route), overflows: false }),
+	update: {
+		Followed: ($) => $.evolve({ trail: follow($.model.trail, $.props.route) }),
+		Measured: ($, { overflows }) => $.evolve({ overflows }),
+	},
+	subscriptions: ({ props }) => [
+		Subscription.make('route', AppRoute.print(props.route), () => Stream.make(Message.Followed())),
+	],
+	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const { route } = h.props
 		const loading = t(commonMessages.loadingLabel)
 		const loaded = <A>(result: AsyncResult.AsyncResult<A, unknown> | undefined) =>
 			result !== undefined && AsyncResult.isSuccess(result) ? result.value : undefined
 
-		const inInstance = instanceOf(route)
-		const instance = loaded(h.queries.instance[0]?.result)
-		const instanceCrumbs: ReadonlyArray<Crumb> =
-			inInstance === undefined
-				? []
-				: [
-						{
-							key: `instance:${inInstance.instanceId}`,
-							label: instance?.name ?? loading,
-							href: AppRoute.InstanceContent.href({ params: { id: inInstance.instanceId } }),
-							visual: {
-								instance: {
-									instanceId: inInstance.instanceId,
-									name: '',
-									iconPath: instance?.iconPath ?? null,
-								},
-							},
-						},
-					]
-		const serverId = serverOf(route)
-		const cores = loaded(h.queries.cores) ?? []
-		const serverCrumbs: ReadonlyArray<Crumb> = h.queries.servers.flatMap(({ args, result }) =>
-			(loaded(result) ?? [])
-				.filter((server) => server.serverId === serverId)
-				.map(({ serverId: id, name, icon }) => ({
-					key: `server:${id}`,
-					label: name,
-					href: AppRoute.ServerManageOverview.href({ params: { id } }),
+		const instanceCrumbs = (page: Page): ReadonlyArray<Crumb> => {
+			const where = instanceOf(page)
+			if (where === undefined) return []
+			const instance = loaded(h.queries.instance[0]?.result)
+			const params = { id: where.instanceId }
+			return [
+				{
+					key: `instance:${where.instanceId}`,
+					label: instance?.name ?? loading,
+					href:
+						page._tag === 'Browse' && page.params.projectType === 'server'
+							? AppRoute.InstanceWorlds.href({ params })
+							: AppRoute.InstanceContent.href({ params }),
 					visual: {
-						server: {
-							coreId: args.coreId,
-							coreName: cores.find((core) => core.id === args.coreId)?.name ?? '',
-							serverId: id,
-							icon,
-							size: '20px',
+						instance: {
+							instanceId: where.instanceId,
+							name: '',
+							iconPath: instance?.iconPath ?? null,
 						},
 					},
-				})),
-		)
-		const inProject = projectOf(route)
-		const project = loaded(h.queries.project[0]?.result)
-		const projectCrumbs: ReadonlyArray<Crumb> =
-			inProject === undefined
-				? []
-				: [
-						{
-							key: `project:${inProject.params.id}`,
-							label: project?.title ?? loading,
-							href: AppRoute.Description.href({
-								params: { id: inProject.params.id },
-								search: inProject.search,
-							}),
-							visual: { image: project?.iconUrl ?? null },
-						},
-					]
-		const version = loaded(h.queries.version[0]?.result)
+				},
+			]
+		}
+		const serverCrumbs = (page: Page): ReadonlyArray<Crumb> => {
+			const serverId = serverOf(page)
+			if (serverId === undefined) return []
+			const cores = loaded(h.queries.cores) ?? []
+			return [
+				servers,
+				...h.queries.servers.flatMap(({ args, result }) =>
+					(loaded(result) ?? [])
+						.filter((server) => server.serverId === serverId)
+						.map(({ serverId: id, name, icon }) => ({
+							key: `server:${id}`,
+							label: name,
+							href: AppRoute.ServerManageOverview.href({ params: { id } }),
+							visual: {
+								server: {
+									coreId: args.coreId,
+									coreName: cores.find((core) => core.id === args.coreId)?.name ?? '',
+									serverId: id,
+									icon,
+									size: '20px' as const,
+								},
+							},
+						})),
+				),
+			]
+		}
 		const root = (key: string, label: string, href: string, icon: Icon): Crumb => ({
 			key,
 			label,
 			href,
 			visual: { icon },
 		})
-
+		const servers = root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon)
 		const discover = (projectType: string) =>
 			projectType === 'server'
 				? t(messages.discoverServers)
 				: t(messages.discover, { projectType: formatProjectTypeSentence(t, projectType, 2) })
-		// The old trail kept the instance's Browse page, where its projects are found, under them.
-		const browseCrumbs: ReadonlyArray<Crumb> =
-			inProject?.search.i === undefined || project === undefined
-				? []
-				: [
-						root(
-							`browse:${project.projectType}`,
-							discover(project.projectType),
-							AppRoute.Browse.href({
-								params: { projectType: project.projectType },
-								search: inProject.search,
-							}),
-							CompassIcon,
-						),
-					]
 
-		const inside: ReadonlyArray<Crumb> =
-			serverId === undefined
-				? instanceCrumbs
-				: [
-						root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon),
-						...serverCrumbs,
-					]
-
-		const trail: ReadonlyArray<Crumb> = (() => {
-			switch (route._tag) {
+		const crumbsOf = (page: Page): ReadonlyArray<Crumb> => {
+			switch (page._tag) {
 				case 'Home':
 					return [root('home', t(messages.home), AppRoute.Home.href({}), PlayIcon)]
 				case 'Servers':
-					return [root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon)]
+					return [servers]
 				case 'ServerManageOverview':
 				case 'ServerManagePlay':
 				case 'ServerManageContent':
@@ -268,17 +346,13 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'ServerManageBackups':
 				case 'ServerManageAccess':
 				case 'ServerManageHistory':
-					return inside
+					return serverCrumbs(page)
 				case 'Browse': {
-					const { projectType } = route.params
+					const { projectType } = page.params
 					return [
-						...inside,
-						root(
-							`browse:${projectType}`,
-							discover(projectType),
-							AppRoute.print(route),
-							CompassIcon,
-						),
+						...instanceCrumbs(page),
+						...serverCrumbs(page),
+						root(`browse:${projectType}`, discover(projectType), AppRoute.print(page), CompassIcon),
 					]
 				}
 				case 'Skins':
@@ -288,33 +362,43 @@ export const BreadcrumbsNoDeps = Html.component({
 						root('screenshots', t(messages.screenshots), AppRoute.Screenshots.href({}), ImageIcon),
 					]
 				case 'User':
-				case 'UserProjects':
+				case 'UserProjects': {
+					const user = loaded(h.queries.user[0]?.result)
 					return [
-						root(
-							`user:${route.params.user}`,
-							route.params.user,
-							AppRoute.User.href({ params: { user: route.params.user } }),
-							UserIcon,
-						),
+						{
+							key: `user:${page.params.user}`,
+							label: user?.username ?? page.params.user,
+							href: AppRoute.print(page),
+							visual: { image: user?.avatarUrl ?? null, tintBy: page.params.user, circle: true },
+						},
 					]
+				}
 				case 'Description':
 				case 'Versions':
-				case 'Gallery':
-					return [...inside, ...browseCrumbs, ...projectCrumbs]
-				case 'Version':
+				case 'Gallery': {
+					const project = loaded(h.queries.project[0]?.result)
 					return [
-						...inside,
-						...browseCrumbs,
-						...projectCrumbs,
+						{
+							key: `project:${page.params.id}`,
+							label: project?.title ?? loading,
+							href: AppRoute.print(page),
+							visual: { image: project?.iconUrl ?? null, tintBy: page.params.id, circle: false },
+						},
+					]
+				}
+				case 'Version': {
+					const version = loaded(h.queries.version[0]?.result)
+					return [
 						root(
-							`version:${route.params.version}`,
+							`version:${page.params.version}`,
 							version === undefined
 								? t(commonMessages.versionLabel)
 								: `${t(commonMessages.versionLabel)} ${version.versionNumber}`,
-							AppRoute.print(route),
+							AppRoute.print(page),
 							VersionIcon,
 						),
 					]
+				}
 				case 'InstanceContent':
 				case 'InstanceWorlds':
 				case 'InstanceShare':
@@ -323,71 +407,84 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'InstanceFiles':
 				case 'InstanceScreenshots':
 				case 'InstanceLogs':
-					return inside
-				case 'ShareInvite':
+					return instanceCrumbs(page)
 				case 'NotFound':
 					return []
 			}
-		})()
+		}
+		const trail = follow(model.trail, h.props.route).flatMap(crumbsOf)
 
 		return h.nav
-			.class('flex min-w-0 items-center gap-2 overflow-hidden pl-4 pr-4')
+			.class(
+				'min-w-0 overflow-hidden pl-4',
+				model.overflows &&
+					'[mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%_-_12px),transparent)]',
+			)
 			.attr('aria-label', 'Breadcrumbs')
 			.attr('data-tauri-drag-region', '')
+			.onMount(ScrollTrail({}).pipe(Mount.map((overflows) => Message.Measured({ overflows }))))
 			.children(
-				trail.flatMap((crumb, index) => {
-					const last = index === trail.length - 1
-					const visual =
-						'icon' in crumb.visual
-							? crumb.visual
-									.icon(h)
-									.class('size-5 shrink-0 text-primary')
-									.attr('aria-hidden', 'true')
-							: 'instance' in crumb.visual
-								? InstanceIcon(h, {
-										key: `icon:${crumb.key}`,
-										props: { ...crumb.visual.instance, size: '20px', noShadow: true },
-									})
-								: 'server' in crumb.visual
-									? ServerIcon(h, { key: `icon:${crumb.key}`, props: crumb.visual.server })
-									: Avatar(h, {
-											key: `avatar:${crumb.key}`,
-											props: {
-												src: crumb.visual.image,
-												size: '20px',
-												noShadow: true,
-												raised: true,
-												tintBy: crumb.key,
-											},
-										})
-					const body = [visual, h.span.class('truncate').children(crumb.label)]
-					const item =
-						last || crumb.href === null
-							? h.span
-									.key(crumb.key)
-									.class(
-										'flex min-w-0 items-center gap-1.5 whitespace-nowrap text-base font-medium leading-6',
-										last ? 'cursor-default select-none text-contrast' : 'text-primary',
-									)
-									.attrs(last ? { 'aria-current': 'page', 'data-tauri-drag-region': '' } : {})
-									.children(...body)
-							: h.a
-									.key(crumb.key)
-									.attr('href', crumb.href)
-									.class(
-										'flex shrink-0 items-center gap-1.5 whitespace-nowrap text-base font-medium leading-6 text-primary hover:text-contrast',
-									)
-									.children(...body)
-					return last
-						? [item]
-						: [
-								item,
-								ChevronRightIcon(h)
-									.key(`after:${crumb.key}`)
-									.class('size-5 shrink-0 text-primary')
-									.attr('data-tauri-drag-region', ''),
-							]
-				}),
+				h.div
+					.class('flex w-fit items-center gap-2 pr-4')
+					.attr('data-tauri-drag-region', '')
+					.children(
+						trail.flatMap((crumb, index) => {
+							const last = index === trail.length - 1
+							const visual =
+								'icon' in crumb.visual
+									? crumb.visual
+											.icon(h)
+											.class('size-5 shrink-0 text-primary')
+											.attr('aria-hidden', 'true')
+									: 'instance' in crumb.visual
+										? InstanceIcon(h, {
+												key: `icon:${crumb.key}`,
+												props: {
+													...crumb.visual.instance,
+													size: '20px',
+													noShadow: true,
+													class: '!rounded-md',
+												},
+											})
+										: 'server' in crumb.visual
+											? ServerIcon(h, { key: `icon:${crumb.key}`, props: crumb.visual.server })
+											: Avatar(h, {
+													key: `avatar:${crumb.key}`,
+													props: {
+														src: crumb.visual.image,
+														size: '20px',
+														noShadow: true,
+														raised: true,
+														tintBy: crumb.visual.tintBy,
+														circle: crumb.visual.circle,
+														...(crumb.visual.circle ? {} : { class: '!rounded-md' }),
+													},
+												})
+							const look =
+								'flex shrink-0 items-center gap-1.5 whitespace-nowrap text-base font-medium leading-6'
+							const body = [visual, h.span.children(crumb.label)]
+							const item = last
+								? h.span
+										.key(crumb.key)
+										.class(look, 'cursor-default select-none text-contrast')
+										.attrs({ 'aria-current': 'page', 'data-tauri-drag-region': '' })
+										.children(...body)
+								: h.a
+										.key(crumb.key)
+										.attr('href', crumb.href)
+										.class(look, 'text-primary hover:text-contrast')
+										.children(...body)
+							return last
+								? [item]
+								: [
+										item,
+										ChevronRightIcon(h)
+											.key(`after:${crumb.key}`)
+											.class('size-5 shrink-0 text-primary')
+											.attr('data-tauri-drag-region', ''),
+									]
+						}),
+					),
 			)
 	},
 })
@@ -400,6 +497,7 @@ export const Breadcrumbs = BreadcrumbsNoDeps.pipe(
 			CoreServers.layer,
 			GetProject.layer,
 			GetVersion.layer,
+			GetUser.layer,
 		),
 	),
 )

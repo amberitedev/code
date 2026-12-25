@@ -8,11 +8,11 @@ import { useFormatNumber } from '@amberite/ui/composables/format-number'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import * as Formatter from 'effect/Formatter'
 
-import { countedProgress, fractionOf } from './tracked-runs.ts'
+import { countedProgress, fractionOf, type TrackedRun } from './tracked-runs.ts'
 
-/** What a run makes, for its title until it has an instance to name it. */
+/** What a run makes. */
 const kinds = defineMessages({
-	CreateInstance: { id: 'app.download-manager.new-instance', defaultMessage: 'New instance' },
+	CreateInstance: { id: 'button.new-instance', defaultMessage: 'New instance' },
 	CreateModpackInstance: { id: 'app.download-manager.modpack', defaultMessage: 'Modpack' },
 	CreateSharedInstance: {
 		id: 'app.download-manager.shared-instance',
@@ -111,6 +111,11 @@ const javaSteps = defineMessages({
 })
 
 const messages = defineMessages({
+	canceled: { id: 'app.action-bar.install.summary.canceled', defaultMessage: 'Canceled' },
+	unknownInstance: {
+		id: 'app.action-bar.install.unknown-instance',
+		defaultMessage: 'Unknown instance',
+	},
 	canceling: {
 		id: 'app.download-manager.canceling',
 		defaultMessage: 'Canceling installation…',
@@ -223,11 +228,25 @@ const failureByPhase: Partial<Record<InstallPhaseId, (typeof failures)[keyof typ
 }
 
 /** What kind of run it is, such as "Modpack". */
-export const kindOf = ({ formatMessage }: VIntl, run: WorkflowRun) =>
-	formatMessage(kinds[run.workflow], { count: run.progress?.total ?? 0 })
+export const kindOf = ({ formatMessage }: VIntl, { run, items }: TrackedRun) =>
+	formatMessage(kinds[run.workflow], { count: items ?? 0 })
 
-/** What a run is doing, or why it stopped. */
-export const textOf = ({ formatMessage }: VIntl, run: WorkflowRun, canceling: boolean) => {
+export const titleOf = (
+	{ formatMessage }: VIntl,
+	{ title, details }: WorkflowRun,
+	instanceName: string | undefined,
+) =>
+	title ||
+	(details.type === 'instance' && details.name) ||
+	(details.type === 'modpack' && details.title) ||
+	(instanceName ?? formatMessage(messages.unknownInstance))
+
+/** What a run is doing, why it stopped, or once it is done what it was. */
+export const textOf = (intl: VIntl, tracked: TrackedRun, canceling: boolean) => {
+	const { formatMessage } = intl
+	const { run, finishedAt } = tracked
+	if (finishedAt !== null)
+		return canceling ? formatMessage(messages.canceled) : kindOf(intl, tracked)
 	if (run.status._tag === 'Failed') {
 		const { kind, phase } = run.status.error
 		if (kind === 'network')

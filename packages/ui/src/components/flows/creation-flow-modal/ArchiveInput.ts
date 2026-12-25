@@ -40,7 +40,7 @@ export const ArchiveInput = <M>(
 		? h.div
 				.key('file')
 				.class(
-					'flex h-10 min-w-0 items-center gap-2 rounded-lg border border-solid border-surface-5 bg-surface-4 px-4',
+					'flex h-10 min-w-0 items-center gap-2 rounded-[14px] border border-solid border-surface-5 bg-surface-4 px-4',
 				)
 				.children(
 					FileIcon(h).class('size-5 shrink-0 text-primary').attr('aria-hidden', 'true'),
@@ -69,7 +69,7 @@ export const ArchiveInput = <M>(
 						drop
 							.trigger(h.button)
 							.class(
-								'flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-[1.5px] border-dashed p-5 text-contrast transition-colors hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand',
+								'flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-[20px] border-[1.5px] border-dashed p-5 text-contrast transition-colors hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand',
 								drop.dragOver ? 'border-brand bg-brand-highlight' : 'border-surface-4 bg-surface-2',
 							)
 							.children(
@@ -79,7 +79,7 @@ export const ArchiveInput = <M>(
 									)
 									.children(FolderUpIcon(h).class('size-6 text-brand').attr('aria-hidden', 'true')),
 								h.span
-									.class('text-sm text-pretty', drop.dragOver ? 'text-brand' : 'text-primary')
+									.class('text-center text-sm text-pretty', drop.dragOver ? 'text-brand' : 'text-primary')
 									.children(intl.formatMessage(messages.uploadPrompt)),
 							),
 					),

@@ -5,6 +5,7 @@ import { ProjectSidebarCreators } from '@amberite/ui/components/project/ProjectS
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import CalendarIcon from '@modrinth/assets/icons/calendar.svg?view'
 import OrganizationIcon from '@modrinth/assets/icons/organization.svg?view'
@@ -138,43 +139,50 @@ export const ProjectCreators = Html.component({
 const memberCard = (h: Html.H<Message>, intl: VIntl, { user, role }: TeamMember) => {
 	const t = intl.formatMessage
 	const date = useFormatDateTime(intl, { dateStyle: 'medium' })
+	const row = (icon: Icon, text: string) =>
+		h.span
+			.class('flex items-center gap-2')
+			.children(icon(h).class('size-4 shrink-0').attr('aria-hidden', 'true'), text)
 	return h.div
 		.key(user.id)
 		.attrs({ role: 'dialog', 'aria-label': t(messages.profile, { username: user.username }) })
 		.class('p-4')
 		.children(
-			h.div
-				.class('flex items-center gap-3')
-				.children(
-					UserAvatar(h, { key: 'avatar', src: user.avatarUrl ?? null, size: '44px' }),
-					h.div
-						.class('flex min-w-0 flex-col')
-						.children(
-							h.span
-								.class('truncate text-lg font-bold leading-tight text-contrast')
-								.children(user.username),
-							h.span.class('truncate text-secondary').children(role),
-						),
-				),
+			h.div.class('flex items-center gap-3').children(
+				UserAvatar(h, {
+					key: 'avatar',
+					src: user.avatarUrl ?? null,
+					size: '44px',
+				}),
+				h.div
+					.class('flex min-w-0 flex-col')
+					.children(
+						h.span
+							.class('truncate text-lg font-bold leading-tight text-contrast')
+							.children(user.username),
+						h.span.class('truncate text-secondary').children(role),
+					),
+			),
 			user.bio &&
 				h.p.class('m-0 mt-3 whitespace-pre-line break-words text-primary').children(user.bio),
 			h.div
 				.class(
-					'mt-3 flex items-center gap-2 border-0 border-t border-solid border-surface-5 pt-3 text-secondary',
+					'mt-3 flex flex-col gap-1.5 border-0 border-t border-solid border-surface-5 pt-3 text-secondary',
 				)
 				.children(
-					CalendarIcon(h).class('size-4 shrink-0').attr('aria-hidden', 'true'),
-					t(messages.joined, { date: date(DateTime.toDateUtc(user.created)) }),
+					row(CalendarIcon, t(messages.joined, { date: date(DateTime.toDateUtc(user.created)) })),
 				),
-			ButtonLink(h, { href: userLink(user.username), type: 'colored', color: 'brand' })
-				.class('mt-4 w-full')
-				.children(UserIcon(h), t(messages.viewProfile)),
+			h.div.class('mt-4 flex items-center gap-2').children(
+				ButtonLink(h, { href: userLink(user.username), type: 'colored', color: 'brand' })
+					.class('flex-1')
+					.children(UserIcon(h), t(messages.viewProfile)),
+			),
 		)
 }
 
 const organizationCard = (h: Html.H<Message>, intl: VIntl, organization: Organization) => {
 	const t = intl.formatMessage
-	const { id, name, slug, iconUrl } = organization
+	const { id, name, slug, description, iconUrl } = organization
 	return h.div
 		.key(id)
 		.attrs({ role: 'dialog', 'aria-label': t(messages.organizationCard, { name }) })
@@ -196,6 +204,8 @@ const organizationCard = (h: Html.H<Message>, intl: VIntl, organization: Organiz
 								),
 						),
 				),
+			description &&
+				h.p.class('m-0 mt-3 whitespace-pre-line break-words text-primary').children(description),
 			ButtonLink(h, { href: orgLink(slug), type: 'colored', color: 'brand' })
 				.class('mt-4 w-full')
 				.attrs({ target: '_blank', rel: 'noopener' })

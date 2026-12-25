@@ -68,6 +68,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedSandbox: {},
 	ClickedCancel: {},
 	Hid: {},
+	AfterHid: {},
 })
 
 export const UnknownFileWarningModalEvents = UiSchema.TaggedEnum({
@@ -103,16 +104,14 @@ export const UnknownFileWarningModal = Html.component({
 		Message.match(message, {
 			Toggled: ({ value }) => $.evolve({ dontShowAgain: value }),
 			ClickedInstall: () =>
-				$.evolve({ dontShowAgain: false })
-					.emit(UnknownFileWarningModalEvents.Continue({ dontShowAgain: $.model.dontShowAgain }))
-					.emit(UnknownFileWarningModalEvents.Hide()),
+				$.emit(
+					UnknownFileWarningModalEvents.Continue({ dontShowAgain: $.model.dontShowAgain }),
+				).emit(UnknownFileWarningModalEvents.Hide()),
 			ClickedSandbox: () =>
-				$.evolve({ dontShowAgain: false })
-					.emit(UnknownFileWarningModalEvents.Sandbox())
-					.emit(UnknownFileWarningModalEvents.Hide()),
-			ClickedCancel: () =>
-				$.evolve({ dontShowAgain: false }).emit(UnknownFileWarningModalEvents.Hide()),
-			Hid: () => $.evolve({ dontShowAgain: false }).emit(UnknownFileWarningModalEvents.Hide()),
+				$.emit(UnknownFileWarningModalEvents.Sandbox()).emit(UnknownFileWarningModalEvents.Hide()),
+			ClickedCancel: () => $.emit(UnknownFileWarningModalEvents.Hide()),
+			Hid: () => $.emit(UnknownFileWarningModalEvents.Hide()),
+			AfterHid: () => $.evolve({ dontShowAgain: false }),
 		}),
 	view: (h, model) => {
 		const { formatMessage } = h.reads.intl
@@ -120,7 +119,7 @@ export const UnknownFileWarningModal = Html.component({
 		const modpack = mode === 'modpack'
 		return NewModal(h, {
 			props: { open, header: formatMessage(messages.header), maxWidth: '544px', width: '544px' },
-			onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
+			onEmit: { Hide: () => Message.Hid(), AfterHide: () => Message.AfterHid() },
 			slots: {
 				body: h.div.class('flex flex-col items-end gap-6').children(
 					Admonition(h, {
@@ -138,7 +137,6 @@ export const UnknownFileWarningModal = Html.component({
 							.class('m-0 w-full leading-6 text-primary')
 							.children(formatMessage(messages.reviewedFiles)),
 					modpack &&
-						externalFiles.length > 0 &&
 						ScrollFade(h, {
 							maxHeight: '242px',
 							size: '0.5rem',
@@ -154,6 +152,15 @@ export const UnknownFileWarningModal = Html.component({
 								data: externalFiles.map((name, index) => ({ id: `${index}-${name}`, name })),
 								virtualized: true,
 								virtualRowHeight: 48,
+								noShadow: true,
+								cells: {
+									name: ({ value }) => [
+										h.span
+											.class('block truncate')
+											.attr('title', String(value))
+											.children(String(value)),
+									],
+								},
 							}),
 						}),
 					offerSandbox && UnknownFileSandboxNotice(h, { intl: h.reads.intl }),
@@ -163,13 +170,12 @@ export const UnknownFileWarningModal = Html.component({
 							.children(formatMessage(messages.malwareWarning)),
 					!offerSandbox &&
 						!modpack &&
-						h.div.class('w-full').children(
-							Checkbox(h, {
-								value: model.dontShowAgain,
-								onInput: (value) => Message.Toggled({ value }),
-								label: formatMessage(messages.dontShowAgain),
-							}),
-						),
+						Checkbox(h, {
+							value: model.dontShowAgain,
+							onInput: (value) => Message.Toggled({ value }),
+							class: 'w-full',
+							label: formatMessage(messages.dontShowAgain),
+						}),
 					h.div.class('flex items-center gap-2').children(
 						Button(h, {
 							type: 'quiet',

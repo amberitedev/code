@@ -8,6 +8,9 @@ import { FALLBACK_LOCALE, makeVIntl } from '../../composables/i18n.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { FileTreeSelect, type FileTreeSelectItem, ScrollToTop } from './FileTreeSelect.ts'
 
+/** A row's name, which its tooltip has too. */
+const entry = (name: string) => Locator.and(Locator.tag('a'), Locator.text(name))
+
 const file = (path: string, disabled = false) => ({ path, size: 1, disabled })
 
 const files = [
@@ -43,7 +46,7 @@ it.effect('a folder picks every file under it that can be picked', () =>
 it.effect('a picked folder opens to leave one of its files out', () =>
 	scene(['config/a.toml', 'config/b/c.toml'], (s) =>
 		s
-			.click(Locator.text('config'))
+			.click(entry('config'))
 			.emitted({ _tag: 'Opened', path: 'config' })
 			.expectMount(ScrollToTop({}))
 			.childEmit(Checkbox, 'config/a.toml', { _tag: 'Toggled', checked: false })
@@ -69,7 +72,7 @@ it.effect('a folder picked whole gives way to its other files once they are list
 		['config'],
 		(s) =>
 			s
-				.click(Locator.text('config'))
+				.click(entry('config'))
 				.emitted({ _tag: 'Opened', path: 'config' })
 				.expectMount(ScrollToTop({}))
 				.childEmit(Checkbox, 'config/a.toml', { _tag: 'Toggled', checked: false })

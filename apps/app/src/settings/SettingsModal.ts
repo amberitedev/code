@@ -4,10 +4,12 @@ import {
 	WatchAccounts,
 	WatchAppUpdate,
 	WatchClientSettings,
+	WatchOnboarding,
 	WatchSharedSettings,
 } from '@amberite/client-runtime/queries/desktop'
 import type { AppInfo } from '@amberite/contracts/host'
 import { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
+import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ProgressBar } from '@amberite/ui/components/base/ProgressBar'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
@@ -29,20 +31,21 @@ import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import Settings2Icon from '@modrinth/assets/icons/settings-2.svg?view'
 import ShareIcon from '@modrinth/assets/icons/share.svg?view'
 import ShieldIcon from '@modrinth/assets/icons/shield.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import ToggleRightIcon from '@modrinth/assets/icons/toggle-right.svg?view'
 import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
-import AppLogo from '@modrinth/assets/branding/logo.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { ChecklistDismissed, SetChecklistDismissed } from '../account/components/Onboarding.ts'
-import { SystemMemory } from '../java/java.ts'
+import { causeMessage } from '../causeMessage.ts'
 import { SandboxSettingsForm } from '../playing/components/SandboxSettingsForm.ts'
 import { CoresSettings } from '../servers/components/CoresSettings.ts'
 import { PickedTheme, Theme } from '../shell/theme.ts'
@@ -102,11 +105,12 @@ const messages = defineMessages({
 	resources: { id: 'app.settings.tabs.resources', defaultMessage: 'Resources' },
 	profileSignIn: {
 		id: 'settings.profile.signed-out',
-		defaultMessage: 'Sign in with your Minecraft account to have a profile friends can see.',
+		defaultMessage: 'Sign in with an Amberite account to customize your public profile.',
 	},
 	socialSignIn: {
 		id: 'settings.social.signed-out',
-		defaultMessage: 'Sign in to choose who can interact with you and to manage blocked people.',
+		defaultMessage:
+			'You can control who can interact with you, and manage blocked users with an Amberite account',
 	},
 	accountTab: { id: 'app.settings.tabs.account', defaultMessage: 'Account' },
 	accountSignIn: {
@@ -134,8 +138,8 @@ const messages = defineMessages({
 	},
 })
 
-const failed = (title: string) => (error: { readonly message: string }) =>
-	SettingsMessage.Failed({ title, detail: error.message })
+const failed = (error: { readonly message: string }) =>
+	Effect.succeed(SettingsMessage.Failed({ detail: error.message }))
 
 export class SaveClientSettings extends Command.Service<SaveClientSettings>()(
 	'settings/SaveClientSettings',
@@ -146,10 +150,9 @@ export class SaveClientSettings extends Command.Service<SaveClientSettings>()(
 			Desktop,
 			(desktop) =>
 				({ settings }) =>
-					desktop.SetClientSettings({ settings }).pipe(
-						Effect.as(SettingsMessage.Done()),
-						Effect.catch((error) => Effect.succeed(failed('Could not save settings')(error))),
-					),
+					desktop
+						.SetClientSettings({ settings })
+						.pipe(Effect.as(SettingsMessage.Done()), Effect.catch(failed)),
 		),
 	)
 }
@@ -163,10 +166,9 @@ class SaveSharedSettings extends Command.Service<SaveSharedSettings>()(
 			Desktop,
 			(desktop) =>
 				({ settings }) =>
-					desktop.SetSharedSettings({ settings }).pipe(
-						Effect.as(SettingsMessage.Done()),
-						Effect.catch((error) => Effect.succeed(failed('Could not save settings')(error))),
-					),
+					desktop
+						.SetSharedSettings({ settings })
+						.pipe(Effect.as(SettingsMessage.Done()), Effect.catch(failed)),
 		),
 	)
 }
@@ -180,12 +182,18 @@ class OpenAppFolder extends Command.Service<OpenAppFolder>()('settings/OpenAppFo
 			Desktop,
 			(desktop) =>
 				({ folder }) =>
-					desktop.OpenAppFolder({ folder }).pipe(
-						Effect.as(SettingsMessage.Done()),
-						Effect.catch((error) => Effect.succeed(failed('Could not open the folder')(error))),
-					),
+					desktop
+						.OpenAppFolder({ folder })
+						.pipe(Effect.as(SettingsMessage.Done()), Effect.catch(failed)),
 		),
 	)
+}
+
+/** Reads the settings again after they failed to load. */
+export class RetrySettings extends Command.Service<RetrySettings>()('settings/RetrySettings', {
+	invalidates: () => [WatchClientSettings.entry({}), WatchSharedSettings.entry({})],
+}) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
 }
 
 const isSettingsTab = Schema.is(SettingsTab)
@@ -298,7 +306,7 @@ export const SettingsModalNoDeps = Html.component({
 		update: { query: WatchAppUpdate, args: () => ({}) },
 		info: { query: GetAppInfo, args: () => ({}) },
 		checklistDismissed: { query: ChecklistDismissed, args: () => ({}) },
-		memory: { query: SystemMemory, args: () => ({}) },
+		onboarding: { query: WatchOnboarding, args: () => ({}) },
 	},
 }).make({
 	init: () => ({
@@ -371,96 +379,68 @@ export const SettingsModalNoDeps = Html.component({
 		SearchedLanguages: ($, { query }) => $.evolve({ languageQuery: () => query }),
 		ClickedOpenFolder: ($, { folder }) => $.run(OpenAppFolder.make({ folder })),
 		ClickedExportDebugInfo: ($) => $.send(DebugExports, RequestedDebugExport({ instance: null })),
-		Failed: ($, { title, detail }) =>
+		ClickedRefresh: ($) => $.run(RetrySettings.make().pipe(Command.asNoop)),
+		Failed: ($, { detail }) =>
 			$.send(
 				Notifications,
-				NotificationChange.Added({ notification: { title, text: detail, type: 'error' } }),
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+						text: detail,
+						type: 'error',
+					},
+				}),
 			),
 		Done: ($) => $.model,
 	},
+	subscriptions: ({ props, queries: { client, shared } }) => {
+		const cause = AsyncResult.isFailure(client)
+			? client.cause
+			: AsyncResult.isFailure(shared)
+				? shared.cause
+				: null
+		return [
+			props.open &&
+				cause !== null &&
+				Subscription.make('failed-load', causeMessage(cause), (detail) =>
+					Stream.make(SettingsMessage.Failed({ detail })),
+				),
+		]
+	},
 	view: (h, model) => {
 		const intl = h.reads.intl
-		const { client, shared, accounts, update, info } = h.queries
+		const { client, shared, accounts, update, info, onboarding } = h.queries
 		const developerMode = AsyncResult.isSuccess(client) && client.value.developerMode
 		const tabs = TABS.filter(({ value }) => value !== 'featureFlags' || developerMode)
 		const selected = tabs.some(({ value }) => value === h.props.tab) ? h.props.tab : 'appearance'
 		const content = () => {
-			if (!AsyncResult.isSuccess(client) || !AsyncResult.isSuccess(shared)) {
-				return h.p
-					.class('m-0 text-secondary')
-					.children(intl.formatMessage(commonMessages.loadingLabel))
-			}
+			const loading = () =>
+				h.div
+					.class('flex items-center gap-2 text-secondary')
+					.children(
+						SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true'),
+						intl.formatMessage(commonMessages.loadingLabel),
+					)
+			const unread =
+				(AsyncResult.isFailure(client) && !client.waiting) ||
+				(AsyncResult.isFailure(shared) && !shared.waiting)
+					? Button(h)
+							.on('click', SettingsMessage.ClickedRefresh())
+							.children(intl.formatMessage(commonMessages.refreshButton))
+					: loading()
 			const userId = AsyncResult.isSuccess(accounts)
 				? (accounts.value.signedIn?.userId ?? null)
 				: null
-			const display: DisplayContext = {
-				intl,
-				client: client.value,
-				theme: h.reads.theme.preferred,
-				systemTheme: h.reads.theme.system,
-				signedIn: userId !== null,
-				developerMode,
-				sliding: model.sliding,
-			}
 			const forAccount = <C>(icon: Icon, description: string, tab: (userId: string) => C) =>
-				userId === null
-					? AccountRequired(h, {
-							key: `signed-out-${selected}`,
-							props: { icon, description },
-						})
-					: tab(userId)
-			const system: SystemContext = {
-				intl,
-				client: client.value,
-				shared: shared.value,
-				drafts: model.drafts,
-				sliding: model.sliding,
-				systemMemory: AsyncResult.isSuccess(h.queries.memory) ? h.queries.memory.value : undefined,
-			}
+				!AsyncResult.isSuccess(accounts)
+					? loading()
+					: userId === null
+						? AccountRequired(h, {
+								key: `signed-out-${selected}`,
+								props: { icon, description },
+							})
+						: tab(userId)
 			switch (selected) {
-				case 'appearance':
-					return AppearanceTab(h, display)
-				case 'features':
-					return FeaturesTab(h, display, {
-						checklistShown:
-							AsyncResult.isSuccess(h.queries.checklistDismissed) &&
-							!h.queries.checklistDismissed.value,
-					})
-				case 'behavior':
-					return BehaviorTab(h, display)
-				case 'language':
-					return LanguageTab(h, display, { query: model.languageQuery })
-				case 'featureFlags':
-					return FeatureFlagsTab(h, display, { query: model.flagQuery })
-				case 'privacy':
-					return PrivacyTab(h, system)
-				case 'javaAndMemory':
-					return JavaAndMemoryTab(h, system)
-				case 'window':
-					return WindowTab(h, system)
-				case 'launchHooks':
-					return LaunchHooksTab(h, system)
-				case 'resources':
-					return ResourcesTab(h, system)
-				case 'troubleshooting':
-					return TroubleshootingTab(h, system, {
-						exporting: isExporting(h.reads.exports, null),
-					})
-				case 'cores':
-					return forAccount(ServerStackIcon, intl.formatMessage(messages.coresSignIn), () =>
-						CoresSettings(h, { key: 'cores', props: {} }),
-					)
-				case 'sandbox':
-					return SandboxSettingsForm(h, {
-						key: 'sandbox',
-						props: { settings: client.value.sandbox },
-						onEmit: {
-							Changed: ({ settings }) =>
-								SettingsMessage.ChangedClient({
-									settings: { ...client.value, sandbox: settings },
-								}),
-						},
-					})
 				case 'account':
 					return forAccount(CircleUserIcon, intl.formatMessage(messages.accountSignIn), (id) =>
 						AccountTab(h, { key: `account-${id}`, props: { userId: id } }),
@@ -473,10 +453,81 @@ export const SettingsModalNoDeps = Html.component({
 					return forAccount(MessagesSquareIcon, intl.formatMessage(messages.socialSignIn), (id) =>
 						SocialTab(h, { key: `social-${id}`, props: { userId: id } }),
 					)
+				case 'cores':
+					return forAccount(ServerStackIcon, intl.formatMessage(messages.coresSignIn), () =>
+						CoresSettings(h, { key: 'cores', props: {} }),
+					)
 				case 'sharing':
 					return forAccount(ShareIcon, intl.formatMessage(messages.sharingSignIn), (id) =>
 						SharingTab(h, { key: `sharing-${id}` }),
 					)
+				case 'javaAndMemory':
+					return JavaAndMemoryTab(h, {
+						intl,
+						shared: AsyncResult.isSuccess(shared) ? shared.value : null,
+						unread,
+						drafts: model.drafts,
+						sliding: model.sliding,
+					})
+				case 'launchHooks':
+					return AsyncResult.isSuccess(shared)
+						? LaunchHooksTab(h, { intl, shared: shared.value })
+						: unread
+			}
+			if (!AsyncResult.isSuccess(client)) return unread
+			const display: DisplayContext = {
+				intl,
+				client: client.value,
+				theme: h.reads.theme.preferred,
+				systemTheme: h.reads.theme.system,
+				preferredDarkTheme: h.reads.theme.preferredDark,
+				signedIn: userId !== null,
+				developerMode,
+				macos: AsyncResult.isSuccess(info) && info.value.platform === 'macos',
+				sliding: model.sliding,
+			}
+			const system: SystemContext = {
+				intl,
+				client: client.value,
+				sliding: model.sliding,
+			}
+			switch (selected) {
+				case 'appearance':
+					return AppearanceTab(h, display)
+				case 'features':
+					return FeaturesTab(h, display, {
+						checklistAvailable: AsyncResult.isSuccess(onboarding) && onboarding.value.showChecklist,
+						checklistShown:
+							AsyncResult.isSuccess(h.queries.checklistDismissed) &&
+							!h.queries.checklistDismissed.value,
+					})
+				case 'behavior':
+					return BehaviorTab(h, display)
+				case 'language':
+					return LanguageTab(h, display, { query: model.languageQuery })
+				case 'featureFlags':
+					return FeatureFlagsTab(h, display, { query: model.flagQuery })
+				case 'privacy':
+					return PrivacyTab(h, system)
+				case 'window':
+					return WindowTab(h, system)
+				case 'resources':
+					return ResourcesTab(h, system)
+				case 'troubleshooting':
+					return TroubleshootingTab(h, system, {
+						exporting: isExporting(h.reads.exports, null),
+					})
+				case 'sandbox':
+					return SandboxSettingsForm(h, {
+						key: 'sandbox',
+						props: { settings: client.value.sandbox },
+						onEmit: {
+							Changed: ({ settings }) =>
+								SettingsMessage.ChangedClient({
+									settings: { ...client.value, sandbox: settings },
+								}),
+						},
+					})
 			}
 		}
 		const downloading =
@@ -530,7 +581,11 @@ export const SettingsModalNoDeps = Html.component({
 								developerMode ? 'text-brand' : 'text-secondary',
 							)
 							.on('click', SettingsMessage.ClickedLogo())
-							.children(AppLogo(h).class('size-6').attr('aria-hidden', 'true')),
+							.children(
+								h.span
+									.class('text-xl font-extrabold leading-6 tracking-tight')
+									.children('amberite'),
+							),
 						AsyncResult.isSuccess(info) &&
 							h.div
 								.class('max-w-[200px]')
@@ -561,7 +616,8 @@ export const SettingsModal = SettingsModalNoDeps.pipe(
 			GetAppInfo.layer,
 			ChecklistDismissed.layer,
 			SetChecklistDismissed.layer,
-			SystemMemory.layer,
+			WatchOnboarding.layer,
+			RetrySettings.layer,
 			SaveClientSettings.layer,
 			SaveSharedSettings.layer,
 			OpenAppFolder.layer,

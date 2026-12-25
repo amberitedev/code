@@ -1,8 +1,9 @@
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { ReleaseChannel } from '@amberite/contracts/engine'
 import type { Version, VersionV3 } from '@amberite/contracts/modrinth'
-import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import type { VIntl } from '@amberite/ui/composables/i18n'
 import { NotificationChange } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -54,18 +55,11 @@ export const serverVersionOf = (
 		channel,
 	)
 
-const messages = defineMessages({
-	failed: { id: 'browse.install-failed', defaultMessage: 'Could not install {project}' },
-})
-
 /** Says why a project cannot go on a server. */
-export const couldNotSetUp = (
-	{ formatMessage }: VIntl,
-	{ title, reason }: { readonly title: string; readonly reason: string },
-) =>
+export const couldNotSetUp = ({ formatMessage }: VIntl, { reason }: { readonly reason: string }) =>
 	NotificationChange.Added({
 		notification: {
-			title: formatMessage(messages.failed, { project: title }),
+			title: formatMessage(commonMessages.errorNotificationTitle),
 			text: reason,
 			type: 'error',
 		},

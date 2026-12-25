@@ -8,17 +8,16 @@ import { PopupNotification } from '@amberite/ui/components/nav/PopupNotification
 import { InstanceInviteToast } from '@amberite/ui/components/notifications/NotificationToast'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
-import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
+import { nameOf } from '@amberite/ui/utils/names'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Router, UiSchema } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { drawnIcon } from '../../playing/components/DrawnIcon.ts'
-import { AppRoute } from '../../routes.ts'
 import { ShareFailed, shareFailedNotification } from '../share-errors.ts'
 import { InstallShare, JoinShare } from './JoinShare.ts'
 
@@ -42,7 +41,7 @@ const Invite = Schema.Struct({
 	icon: Schema.NullOr(Schema.String),
 	iconConfig: Schema.NullOr(IconConfig),
 	inviterId: Schema.NullOr(Schema.String),
-	inviter: Schema.NullOr(Schema.Struct({ username: Schema.String, name: Schema.String })),
+	inviter: Schema.NullOr(Schema.String),
 	avatar: Schema.NullOr(Schema.String),
 })
 type Invite = typeof Invite.Type
@@ -57,16 +56,10 @@ const pendingSource = ({ sharedInstanceId, name, inviterId, icon, iconConfig }: 
 		iconConfig,
 	}) as const
 
-/** Whom an invite is from, by both names: anyone can go by a friend's name. */
 const inviterOf = (body: typeof InviteBody.Type) => {
 	const username = body.invited_by_username ?? null
 	if (username === null) return null
-	const named = { username, displayName: body.invited_by_display_name ?? null }
-	const minecraftName = minecraftNameOf(named)
-	return {
-		username,
-		name: minecraftName === null ? username : `${nameOf(named)} (${minecraftName})`,
-	}
+	return nameOf({ username, displayName: body.invited_by_display_name ?? null })
 }
 
 const decodeInviteBody = Schema.decodeUnknownOption(InviteBody)
@@ -105,7 +98,6 @@ const Message = UiSchema.TaggedEnum({
 	ClickedReview: { invite: Invite },
 	ClickedDecline: { invite: Invite },
 	ClickedDismiss: { notificationId: Schema.String },
-	ClickedInviter: { username: Schema.String },
 	ClosedReview: { deleted: Schema.Boolean },
 	AcceptedShare: { invite: Invite, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
 	JoinedShare: { invite: Invite },
@@ -152,12 +144,6 @@ export const ShareInvitesNoDeps = Html.component({
 		ClickedDecline: ($, { invite }) => $.run(AnswerInvite.make({ invite, outcome: 'declined' })),
 		ClickedDismiss: ($, { notificationId }) =>
 			$.evolve({ dismissed: (dismissed) => [...dismissed, notificationId] }),
-		ClickedInviter: ($, { username }) =>
-			$.run(
-				Router.push(AppRoute, { _tag: 'User', params: { user: username }, search: {} }).pipe(
-					Command.asNoop,
-				),
-			),
 		ClosedReview: ($, { deleted }) => {
 			const invite = $.model.reviewing
 			const closed = $.evolve({ reviewing: null })
@@ -206,7 +192,7 @@ export const ShareInvitesNoDeps = Html.component({
 						InstanceInviteToast(h, {
 							key: notificationId,
 							intl: h.reads.intl,
-							inviter: inviter === null ? null : { name: inviter.name, avatarUrl: avatar },
+							inviter: inviter === null ? null : { name: inviter, avatarUrl: avatar },
 							name,
 							icon:
 								drawn === undefined
@@ -228,10 +214,6 @@ export const ShareInvitesNoDeps = Html.component({
 							onReview: Message.ClickedReview({ invite }),
 							onDecline: Message.ClickedDecline({ invite }),
 							onDismiss: Message.ClickedDismiss({ notificationId }),
-							onOpenInviter:
-								inviter === null
-									? undefined
-									: Message.ClickedInviter({ username: inviter.username }),
 						}),
 					)
 			}),
@@ -242,7 +224,7 @@ export const ShareInvitesNoDeps = Html.component({
 						source: pendingSource(reviewing),
 						...(reviewing.inviter === null
 							? {}
-							: { inviter: { name: reviewing.inviter.name, avatar: reviewing.avatar } }),
+							: { inviter: { name: reviewing.inviter, avatar: reviewing.avatar } }),
 					},
 					onEmit: {
 						Closed: ({ deleted }) => Message.ClosedReview({ deleted }),

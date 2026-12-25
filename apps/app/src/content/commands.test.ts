@@ -9,7 +9,7 @@ import { expect, it } from '@effect/vitest'
 
 import { ChangeContent } from './commands.ts'
 
-it.effect('a file that fails leaves the rest of a bulk change to go', () => {
+it.effect('a file that fails leaves the rest of a bulk change to go, and says why', () => {
 	const removed: Array<string> = []
 	return Effect.gen(function* () {
 		const change = yield* ChangeContent
@@ -22,11 +22,11 @@ it.effect('a file that fails leaves the rest of a bulk change to go', () => {
 				change: 'remove',
 			}),
 		).toEqual({
-			_tag: 'FileInUse',
+			_tag: 'FailedChange',
 			paths,
 			failed: ['mods/held.jar'],
 			change: 'remove',
-			path: 'mods/held.jar',
+			reason: 'mods/held.jar is open in another program. Close it and try again.',
 		})
 		expect(removed).toEqual(['mods/a.jar', 'mods/b.jar'])
 	}).pipe(

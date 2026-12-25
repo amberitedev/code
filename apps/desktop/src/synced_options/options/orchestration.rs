@@ -548,6 +548,38 @@ async fn enable_global_option_from_base(
     get_global_options_with_state(state).await
 }
 
+/// Stops sharing `option` with the instance, which keeps what it has. False when there is none.
+pub async fn stop_instance_option(
+    state: &Desktop,
+    instance_id: &str,
+    option: SyncedOption,
+) -> engine::Result<bool> {
+    let _guard = state.synced_options().lock().await;
+    let Some(metadata) =
+        crate::synced_options::state::get_instance(state, instance_id).await?
+    else {
+        return Ok(false);
+    };
+    if !instance_option_enabled(&metadata, option) {
+        return Ok(true);
+    }
+    pending::cancel(option, Some(instance_id), state).await?;
+    crate::synced_options::state::set_instance_sync_preference(
+        instance_id,
+        option,
+        false,
+        state.db(),
+    )
+    .await?;
+    if !sync_files_are_protected(&metadata)
+        && (option_can_apply_while_running(option)
+            || !instance_is_running(&metadata, state).await?)
+    {
+        detach_option(&metadata, option, state).await?;
+    }
+    Ok(true)
+}
+
 async fn complete_pending_source(
     instance_id: &str,
     option: SyncedOption,

@@ -6,6 +6,7 @@ import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
@@ -344,12 +345,20 @@ export const IconEditorModal = Html.component({
 														'aria-label': `${formatMessage(messages.recents)} ${index + 1}`,
 													})
 													.class(
-														'icon-outline avatar no-shadow relative size-10 cursor-pointer border-0 p-0 transition-transform hover:scale-105',
+														'icon-outline relative size-10 cursor-pointer overflow-hidden rounded-xl border-0 p-0 transition-transform hover:scale-105',
 													)
-													.style({ '--_size': '2.5rem', ...iconBackgroundStyle(recent.background) })
 													.on('click', Message.Picked(selectionOf(recent)))
 													.children(
-														h.img.attrs({ src: symbolOf(recent.symbol)?.asset ?? '', alt: '' }),
+														h.div
+															.class('size-full overflow-hidden')
+															.style(iconBackgroundStyle(recent.background))
+															.children(
+																h.img.class('size-full select-none object-cover').attrs({
+																	src: symbolOf(recent.symbol)?.asset ?? '',
+																	alt: '',
+																	draggable: 'false',
+																}),
+															),
 													),
 											),
 										),
@@ -459,9 +468,12 @@ export const IconEditorModal = Html.component({
 								Button(h, { type: 'outlined', disabled: saving })
 									.on('click', Message.ClickedCancel())
 									.children(XIcon(h), formatMessage(commonMessages.cancelButton)),
-								Button(h, { type: 'colored', color: 'brand', loading: saving })
+								Button(h, { type: 'colored', color: 'brand', disabled: saving })
 									.on('click', Message.ClickedSave())
-									.children(SaveIcon(h), formatMessage(messages.saveIcon)),
+									.children(
+										saving ? SpinnerIcon(h).key('spinner') : SaveIcon(h).key('save'),
+										formatMessage(messages.saveIcon),
+									),
 							),
 					),
 			},

@@ -1,15 +1,16 @@
 import { GetUsers } from '@amberite/client-runtime/queries/desktop'
 import { Friend } from '@amberite/contracts/desktop'
-import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import type { ButtonProps } from '@amberite/ui/components/base/buttons/types'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import CalendarIcon from '@modrinth/assets/icons/calendar.svg?view'
-import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import UserMinusIcon from '@modrinth/assets/icons/user-minus.svg?view'
 import UsersIcon from '@modrinth/assets/icons/users.svg?view'
@@ -19,7 +20,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
+import { nameOf } from '@amberite/ui/utils/names'
 import { friendMessages } from './friend-messages.ts'
 
 const messages = defineMessages({
@@ -28,27 +29,46 @@ const messages = defineMessages({
 		defaultMessage: 'Friends since {date}',
 	},
 	joined: { id: 'friends.profile-card.joined', defaultMessage: 'Joined Amberite {date}' },
-	minecraftName: {
-		id: 'friends.profile-card.minecraft-name',
-		defaultMessage: '{name} in Minecraft',
-	},
 	label: { id: 'friends.profile-card.label', defaultMessage: "{username}'s profile" },
 })
 
-/** What a friend is doing now, or where the request between them stands. */
-export const friendStatus = <M>(h: Html.H<M>, intl: VIntl, friend: Friend) => {
-	if (!friend.accepted)
-		return intl.formatMessage(
-			friend.incoming ? friendMessages.requestReceived : friendMessages.requestSent,
-		)
-	const playing = friend.presence?.playing
-	return playing == null
-		? intl.formatMessage(friend.presence === null ? friendMessages.offline : friendMessages.online)
-		: IntlFormatted(h, {
-				intl,
-				messageId: friendMessages.playing,
-				tags: { instance: () => h.span.class('text-contrast').children(playing) },
-			})
+/**
+ * What a friend is doing now, or where the request between them stands. Hovering shows what is cut
+ * off: the instance's name, or else the whole line.
+ */
+export const FriendStatus = <M>(
+	h: Html.H<M>,
+	{
+		intl,
+		friend,
+		class: className,
+	}: { readonly intl: VIntl; readonly friend: Friend; readonly class: string },
+) => {
+	const { accepted, incoming, presence } = friend
+	const playing = accepted ? presence?.playing : null
+	const text = intl.formatMessage(
+		!accepted
+			? incoming
+				? friendMessages.requestReceived
+				: friendMessages.requestSent
+			: presence === null
+				? friendMessages.offline
+				: friendMessages.online,
+	)
+	return Tooltip(h, {
+		key: 'status',
+		text: playing ?? text,
+		truncated: true,
+		trigger: h.a.class('no-click-animation block truncate no-underline', className).children(
+			playing == null
+				? text
+				: IntlFormatted(h, {
+						intl,
+						messageId: friendMessages.playing,
+						tags: { instance: () => h.span.class('text-contrast').children(playing) },
+					}),
+		),
+	})
 }
 
 const Message = UiSchema.TaggedEnum({ ClickedAccept: {}, ClickedRemove: {} })
@@ -83,7 +103,6 @@ const FriendCardNoDeps = Html.component({
 		const intl = h.reads.intl
 		const t = intl.formatMessage
 		const date = useFormatDateTime(intl, { dateStyle: 'medium' })
-		const minecraftName = minecraftNameOf(friend)
 		const user = AsyncResult.isSuccess(h.queries.users)
 			? h.queries.users.value.find((each) => each.id === friend.userId)
 			: undefined
@@ -91,12 +110,15 @@ const FriendCardNoDeps = Html.component({
 			label: string,
 			icon: Icon,
 			message: typeof Message.Type,
-			look: Pick<ButtonProps, 'type' | 'color' | 'interaction'> = {},
+			look: Pick<ButtonProps, 'color' | 'interaction'> = {},
 		) =>
-			Button(h, { type: 'outlined', ...look })
-				.class('flex-1')
-				.on('click', message)
-				.children(icon(h).attr('aria-hidden', 'true'), label)
+			Tooltip(h, {
+				key: label,
+				text: label,
+				trigger: IconButton(h, { label, type: 'outlined', ...look })
+					.on('click', message)
+					.children(icon(h)),
+			})
 		const row = (icon: Icon, text: string) =>
 			h.span
 				.class('flex items-center gap-2')
@@ -113,32 +135,29 @@ const FriendCardNoDeps = Html.component({
 						size: '44px',
 						badge: friend.accepted && friend.presence !== null,
 					}),
-					h.div.class('flex min-w-0 flex-col').children(
-						h.span
-							.class('truncate text-lg leading-tight font-bold text-contrast')
-							.children(nameOf(friend)),
-						h.span
-							.class('block truncate text-secondary')
-							.attr('title', friend.presence?.playing ?? undefined)
-							.children(friendStatus(h, intl, friend)),
-					),
+					h.div
+						.class('flex min-w-0 flex-col')
+						.children(
+							h.span
+								.class('truncate text-lg leading-tight font-bold text-contrast')
+								.children(nameOf(friend)),
+							FriendStatus(h, { intl, friend, class: 'text-secondary' }),
+						),
 				),
 				user?.bio &&
 					h.p.class('m-0 mt-3 break-words whitespace-pre-line text-primary').children(user.bio),
-				(friend.accepted || user !== undefined || minecraftName !== null) &&
+				(friend.accepted || user !== undefined) &&
 					h.div
 						.class(
 							'mt-3 flex flex-col gap-1.5 border-0 border-t border-solid border-surface-5 pt-3 text-secondary',
 						)
 						.children(
-							minecraftName !== null &&
-								row(BoxIcon, t(messages.minecraftName, { name: minecraftName })),
 							friend.accepted &&
 								row(UsersIcon, t(messages.friendsSince, { date: date(friend.created) })),
 							user !== undefined &&
 								row(CalendarIcon, t(messages.joined, { date: date(user.created) })),
 						),
-				h.div.class('mt-4 flex items-center gap-2').children(
+				h.div.class('mt-4 flex items-center justify-end gap-2').children(
 					friend.accepted
 						? action(t(friendMessages.removeFriend), UserMinusIcon, Message.ClickedRemove(), {
 								color: 'red',
@@ -146,8 +165,7 @@ const FriendCardNoDeps = Html.component({
 							})
 						: friend.incoming
 							? [
-									action(t(friendMessages.accept), CheckIcon, Message.ClickedAccept(), {
-										type: 'colored',
+									action(t(commonMessages.acceptButton), CheckIcon, Message.ClickedAccept(), {
 										color: 'brand',
 									}),
 									action(t(friendMessages.ignore), XIcon, Message.ClickedRemove()),

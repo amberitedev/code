@@ -21,8 +21,11 @@ describe('offeredGameVersions', () => {
 })
 
 it('names an instance by its loader and game version', () => {
-	expect(defaultInstanceName('fabric', '1.21.1')).toBe('Fabric 1.21.1')
-	expect(defaultInstanceName('vanilla', '1.21.1')).toBe('1.21.1')
+	expect(defaultInstanceName('fabric', '1.21.1', [])).toBe('Fabric 1.21.1')
+	expect(defaultInstanceName('vanilla', '1.21.1', ['Fabric 1.21.1'])).toBe('Vanilla 1.21.1')
+	expect(defaultInstanceName('fabric', '1.21.1', ['Fabric 1.21.1', 'Fabric 1.21.1 (1)'])).toBe(
+		'Fabric 1.21.1 (2)',
+	)
 })
 
 describe('loaderVersionsFor', () => {

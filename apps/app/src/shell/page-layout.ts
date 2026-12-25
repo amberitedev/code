@@ -14,8 +14,7 @@ export const PageLoadingBar = <M>(h: Html.H<M>, active: boolean) =>
 			left: 'var(--left-bar-width)',
 			width: 'calc(100% - var(--left-bar-width) - var(--right-bar-width))',
 		})
-		// A load that ends within 300ms never shows it.
-		.children(LoadingBar(h, { active, position: 'absolute', throttle: 300 }))
+		.children(LoadingBar(h, { active, position: 'absolute' }))
 
 /**
  * A page's scrolling `main` area, an optional `background` behind it, and the page's own `sidebar`

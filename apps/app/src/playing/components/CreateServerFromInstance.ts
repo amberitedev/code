@@ -1,4 +1,5 @@
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
+import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { notifyHomeAddressOnce } from '@amberite/ui/utils/home-address-notice'
@@ -10,6 +11,17 @@ import { Html } from 'effect/ui/html'
 
 import { AddCore } from '../../servers/components/AddCore.ts'
 import { NewServer } from '../../servers/components/NewServer.ts'
+
+const messages = defineMessages({
+	coresFailedTitle: {
+		id: 'instance.linked-servers.create.cores-failed-title',
+		defaultMessage: 'Could not load your Cores',
+	},
+	coresFailedText: {
+		id: 'instance.linked-servers.create.cores-failed-text',
+		defaultMessage: 'Check your connection, then try again.',
+	},
+})
 
 const Message = UiSchema.TaggedEnum({
 	Opened: {},
@@ -46,13 +58,30 @@ export const CreateServerFromInstanceView = Html.component({
 })
 	.make({
 		init: () => ({ addedCore: false }),
-		subscriptions: ({ props }) => [
-			Subscription.make('open', props.open, (open) =>
+		subscriptions: ({ props, queries }) => [
+			// Once per opening: losing the Cores later does not close a setup already being filled in.
+			Subscription.make('open', props.open && !AsyncResult.isInitial(queries.cores), (open) =>
 				open ? Stream.make(Message.Opened()) : Stream.empty,
 			),
 		],
 		update: {
-			Opened: ($) => $.set({ addedCore: false }),
+			Opened: ($) => {
+				const opened = $.set({ addedCore: false })
+				return AsyncResult.isFailure($.queries.cores)
+					? opened
+							.send(
+								Notifications,
+								NotificationChange.Added({
+									notification: {
+										type: 'error',
+										title: $.reads.intl.formatMessage(messages.coresFailedTitle),
+										text: $.reads.intl.formatMessage(messages.coresFailedText),
+									},
+								}),
+							)
+							.emit(CreateServerFromInstanceEvents.Hide())
+					: opened
+			},
 			AddedCore: ($) => $.set({ addedCore: true }),
 			HidAddCore: ($) =>
 				$.model.addedCore ? $.model : $.emit(CreateServerFromInstanceEvents.Hide()),

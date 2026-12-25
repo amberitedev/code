@@ -184,7 +184,7 @@ export const AppPushes = Html.component({
 		h.div
 			.class('contents')
 			.children(
-				h.reads.pushes.map(({ instanceId, instanceName }) =>
+				h.reads.pushes.ongoing.map(({ instanceId, instanceName }) =>
 					InstancePush(h, { key: instanceId, props: { instanceId, instanceName } }),
 				),
 			),

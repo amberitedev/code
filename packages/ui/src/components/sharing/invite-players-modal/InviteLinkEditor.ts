@@ -1,6 +1,6 @@
-import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import SaveIcon from '@modrinth/assets/icons/save.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
@@ -196,7 +196,7 @@ export const InviteLinkEditor = Html.component({
 		const list = h.div
 			.key('list')
 			.class(
-				'flex flex-col overflow-hidden rounded-lg border border-solid border-(--color-divider-dark) bg-surface-4 shadow-(--shadow-floating)',
+				'flex flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl',
 			)
 			.children(
 				h.div
@@ -213,19 +213,13 @@ export const InviteLinkEditor = Html.component({
 									'aria-selected': selected ? 'true' : 'false',
 								})
 								.class(
-									'flex cursor-pointer items-center justify-between gap-2.5 border-0 px-4 py-3 text-left text-base leading-tight outline-none transition-all duration-150',
+									'flex cursor-pointer items-center border-0 px-4 py-3 text-left text-base font-semibold leading-tight outline-none transition-all duration-150',
 									selected
-										? 'bg-button-bgSelected font-semibold text-contrast'
-										: 'bg-surface-4 font-medium text-primary hover:brightness-115 focus-visible:brightness-115',
+										? 'bg-highlight-green text-green'
+										: 'bg-surface-4 text-primary hover:brightness-115 focus-visible:brightness-115',
 								)
 								.on('click', Message.PickedPreset({ duration: option.duration }))
-								.children(
-									t(option.label),
-									selected &&
-										CheckIcon(h)
-											.attr('aria-hidden', 'true')
-											.class('size-4 shrink-0 text-(--color-selected-icon)'),
-								)
+								.children(t(option.label))
 						}),
 					),
 				h.button
@@ -241,7 +235,7 @@ export const InviteLinkEditor = Html.component({
 			h.div
 				.key('calendar')
 				.class(
-					'flex flex-col rounded-2xl border border-solid border-surface-5 bg-surface-3 p-1 shadow-(--shadow-floating)',
+					'flex flex-col rounded-2xl border border-solid border-surface-5 bg-surface-3 p-1',
 				)
 				.children(
 					DateTimePicker(h, {
@@ -265,7 +259,7 @@ export const InviteLinkEditor = Html.component({
 				open: model.open,
 				side: 'bottom',
 				align: 'start',
-				sideOffset: 8,
+				sideOffset: custom === null ? 8 : 4,
 				collisionPadding: 8,
 				collisionAvoidance: { fallbackAxisSide: 'none' },
 			},
@@ -282,7 +276,12 @@ export const InviteLinkEditor = Html.component({
 						.class('w-full !justify-between overflow-hidden text-left')
 						.children(
 							h.span
-								.class('min-w-0 truncate font-medium leading-tight text-inherit')
+								.class(
+									'min-w-0 truncate leading-tight',
+									custom === null
+										? 'font-semibold text-inherit'
+										: 'font-medium text-secondary opacity-70',
+								)
 								.children(
 									preset !== undefined
 										? t(preset.label)
@@ -303,8 +302,8 @@ export const InviteLinkEditor = Html.component({
 									popover
 										.popup(
 											h.div.class(
-												'floating-expand outline-none',
-												custom === null && 'w-[var(--anchor-width)]',
+												'floating-expand w-[var(--anchor-width)] outline-none',
+												custom !== null && 'min-w-80',
 											),
 										)
 										.children(custom === null ? list : calendar(custom)),
@@ -353,7 +352,10 @@ export const InviteLinkEditor = Html.component({
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'brand', disabled: saving || !valid })
 						.on('click', Message.ClickedSave())
-						.children(SaveIcon(h).attr('aria-hidden', 'true'), t(messages.save)),
+						.children(
+							(saving ? SpinnerIcon : SaveIcon)(h).attr('aria-hidden', 'true'),
+							t(messages.save),
+						),
 				),
 			},
 		})

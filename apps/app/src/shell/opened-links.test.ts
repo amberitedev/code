@@ -1,12 +1,21 @@
 import { UnknownFileWarningModal } from '@amberite/ui/components/modal/UnknownFileWarningModal'
+import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import { Component, Router } from 'effect/ui'
+import { Component } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 
+import { StopWarning } from '../content/commands.ts'
+import {
+	ModpackAlreadyInstalledModal,
+	ModpackAlreadyInstalledModalEvents,
+} from '../content/components/ModpackAlreadyInstalledModal.ts'
 import { InstallModpack } from '../content/install.ts'
+import { englishIntl } from '../i18n.ts'
+import { InstallShare, JoinShare, JoinShareEvents } from '../sharing/components/JoinShare.ts'
+import { ShareFailed } from '../sharing/share-errors.ts'
 import { AllowRequest, installPack, OpenedLinksView, PreviewModpackFile } from './opened-links.ts'
-import { InstallLinkModal, InstallLinkModalEvents } from './InstallLinkModal.ts'
 import { FindOpenedInstall, InstallModpackFile, type OpenedInstall } from './opened-installs.ts'
 
 const path = 'C:/Downloads/pack.mrpack'
@@ -15,6 +24,7 @@ const request = { _tag: 'InstallModpackFile', path } as const
 /** The pack opened, let through and read. */
 const read = Effect.map(HtmlScene.make(OpenedLinksView, {}), (scene) =>
 	scene
+		.shared(I18n, englishIntl)
 		.subscription('open-requests:null', { _tag: 'OpenedRequest', request })
 		.expectExact(AllowRequest.make({ request }))
 		.resolve(AllowRequest, { _tag: 'AllowedRequest', request })
@@ -49,6 +59,20 @@ it.effect('an unknown pack installs only once the user confirms the warning', ()
 	),
 )
 
+it.effect("a file Modrinth doesn't know can stop its own warning", () =>
+	Effect.map(read, (scene) =>
+		scene
+			.resolve(PreviewModpackFile, {
+				_tag: 'FoundUnknownPack',
+				pack: { path, fileName: 'pack.mrpack', externalFiles: [], offerSandbox: false },
+			})
+			.childEmit(UnknownFileWarningModal, { _tag: 'Continue', dontShowAgain: true })
+			.expectExact(installPack(path, false), StopWarning)
+			.resolve(InstallModpackFile, Component.noop)
+			.resolve(StopWarning, { _tag: 'Ignored' }),
+	),
+)
+
 it.effect('an unknown pack installs with the sandbox on when the user picks it', () =>
 	Effect.map(read, (scene) =>
 		scene
@@ -62,8 +86,8 @@ it.effect('an unknown pack installs with the sandbox on when the user picks it',
 	),
 )
 
-/** An install link opened and let through, looked up as `install`, and its project's page shown. */
-const offered = (
+/** An install link opened, let through and looked up as `install`. */
+const looked = (
 	request:
 		| { readonly _tag: 'InstallProject'; readonly projectId: string }
 		| { readonly _tag: 'InstallVersion'; readonly versionId: string },
@@ -71,13 +95,12 @@ const offered = (
 ) =>
 	Effect.map(HtmlScene.make(OpenedLinksView, {}), (scene) =>
 		scene
+			.shared(I18n, englishIntl)
 			.subscription('open-requests:null', { _tag: 'OpenedRequest', request })
 			.expectExact(AllowRequest.make({ request }))
 			.resolve(AllowRequest, { _tag: 'AllowedRequest', request })
 			.expectExact(FindOpenedInstall)
-			.resolve(FindOpenedInstall, install)
-			.expectExact(Router.Push)
-			.resolve(Router.Push, 'navigated'),
+			.resolve(FindOpenedInstall, install),
 	)
 
 /** The props of the child at `key` in a rendered view. */
@@ -95,21 +118,35 @@ const childProps = (node: unknown, key: string): unknown => {
 
 const pack = { projectId: 'pack', versionId: 'v1', title: 'Pack', iconUrl: null }
 
-it.effect('a modpack link installs only once the user confirms', () =>
+it.effect('a modpack link installs at once, and asks when this machine has the pack', () =>
 	Effect.map(
-		offered({ _tag: 'InstallProject', projectId: 'pack' }, { _tag: 'Modpack', ...pack }),
+		looked(
+			{ _tag: 'InstallProject', projectId: 'pack' },
+			{ _tag: 'Modpack', ...pack, duplicate: false },
+		),
 		(scene) =>
 			scene
-				.expectNone()
-				.childEmit(InstallLinkModal, 'install-modpack', InstallLinkModalEvents.Install())
 				.expectExact(InstallModpack.make({ ...pack, duplicate: false }))
+				.resolve(InstallModpack, {
+					_tag: 'AlreadyInstalled',
+					...pack,
+					instanceId: 'mine',
+					name: 'My pack',
+				})
+				.expectNone()
+				.childEmit(
+					ModpackAlreadyInstalledModal,
+					'duplicate',
+					ModpackAlreadyInstalledModalEvents.Duplicate(),
+				)
+				.expectExact(InstallModpack.make({ ...pack, duplicate: true }))
 				.resolve(InstallModpack, { _tag: 'Installed', projectId: 'pack' }),
 	),
 )
 
 it.effect("a version link offers that version to the instance it's picked for", () =>
 	Effect.map(
-		offered(
+		looked(
 			{ _tag: 'InstallVersion', versionId: 'v2' },
 			{
 				_tag: 'Project',
@@ -119,7 +156,6 @@ it.effect("a version link offers that version to the instance it's picked for", 
 					title: 'Sodium',
 					iconUrl: null,
 					projectType: 'mod',
-					targets: [{ game_version: '1.21.1', loader: 'fabric' }],
 				},
 			},
 		),
@@ -131,3 +167,49 @@ it.effect("a version link offers that version to the instance it's picked for", 
 			),
 	),
 )
+
+it.effect('an invite link asks over the page, and tells the user when its install fails', () => {
+	const request = { _tag: 'AcceptInvite', inviteId: 'invite' } as const
+	const preview = {
+		sharedInstanceId: 'share',
+		name: 'Skyblock',
+		loader: 'fabric' as const,
+		gameVersion: '1.21.1',
+		iconUrl: null,
+		modCount: 3,
+		contentVersionIds: [],
+		externalFiles: [],
+		managerId: null,
+		serverManagerName: null,
+		serverManagerIconUrl: null,
+		instanceIconUrl: null,
+		instanceIconConfig: null,
+		inviter: null,
+		installed: null,
+	}
+	return Effect.map(HtmlScene.make(OpenedLinksView, {}), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.subscription('open-requests:null', { _tag: 'OpenedRequest', request })
+			.expectExact(AllowRequest.make({ request }))
+			.resolve(AllowRequest, { _tag: 'AllowedRequest', request })
+			.expectNone()
+			.childEmit(JoinShare, 'invite-invite', JoinShareEvents.Accepted({ preview, sandbox: true }))
+			.expectExact(
+				InstallShare.make({ source: { _tag: 'Link', inviteId: 'invite' }, preview, sandbox: true }),
+			)
+			.keepPending(InstallShare)
+			.childEmit(JoinShare, 'invite-invite', JoinShareEvents.Closed({ deleted: false }))
+			.fail(InstallShare, new ShareFailed({ kind: 'network', reason: 'No connection' }))
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Network error',
+						text: 'Unable to connect to shared instances API',
+						type: 'error',
+					},
+				}),
+			),
+	)
+})

@@ -3,6 +3,7 @@ import { GetProject } from '@amberite/client-runtime/queries/modrinth'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import type { Server } from '@amberite/contracts/core'
 import { Instance } from '@amberite/contracts/engine'
+import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { PageHeader } from '@amberite/ui/components/base/page-header/index'
 import { PageHeaderMetadata } from '@amberite/ui/components/base/page-header/metadata/index'
@@ -35,6 +36,7 @@ const messages = defineMessages({
 		id: 'app.browse.add-servers-to-instance',
 		defaultMessage: 'Adding server to instance',
 	},
+	backToInstance: { id: 'app.browse.back-to-instance', defaultMessage: 'Back to instance' },
 	backToSetup: { id: 'browse.install.back-to-setup', defaultMessage: 'Back to setup' },
 	cancelReset: { id: 'browse.install.cancel-reset', defaultMessage: 'Cancel reset' },
 	backToServer: { id: 'browse.install.back-to-server', defaultMessage: 'Back to server' },
@@ -101,6 +103,8 @@ export const BrowseHeader = Html.component({
 		/** It was opened from that page, so it glides in from its header. */
 		glides: Schema.Boolean,
 		backLabel: Schema.optional(Schema.String),
+		/** Shown under the header while it sticks, such as that a server manages the content. */
+		warning: Schema.optional(Schema.String),
 		class: Schema.optional(Schema.String),
 	}),
 	model: Schema.Struct({ stuck: Schema.Boolean }),
@@ -133,7 +137,7 @@ export const BrowseHeader = Html.component({
 		},
 		view: (h, { stuck }) => {
 			const intl = h.reads.intl
-			const { instance, coreId, from, addingServer, glides } = h.props
+			const { instance, coreId, from, addingServer, glides, warning } = h.props
 			const server = serverOf(h.queries.servers, instance.id)
 			const showPlayTime =
 				AsyncResult.isSuccess(h.queries.settings) && h.queries.settings.value.showPlayTime
@@ -145,7 +149,7 @@ export const BrowseHeader = Html.component({
 						: from === 'reset-server'
 							? messages.cancelReset
 							: coreId === undefined
-								? commonMessages.backButton
+								? messages.backToInstance
 								: messages.backToServer,
 				)
 			const header = PageHeader(h, {
@@ -233,6 +237,11 @@ export const BrowseHeader = Html.component({
 				)
 				.children(
 					glides ? h.div.key('glide').onMount(GlideIn({})).children(header) : header,
+					warning !== undefined &&
+						h.div
+							.key('warning')
+							.class('mb-1 mt-4')
+							.children(Admonition(h, { type: 'warning', body: warning })),
 					h.div.class(
 						'mt-4 h-px bg-surface-4 transition-[margin] duration-200 ease-out motion-reduce:transition-none',
 						stuck && '-mx-6',

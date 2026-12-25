@@ -1,17 +1,14 @@
-import { WatchAccounts } from '@amberite/client-runtime/queries/desktop'
-import { WatchFriends } from '@amberite/client-runtime/queries/friends'
 import {
+	GetProjectV3,
 	GetUser,
 	GetUserCollections,
 	GetUserOrganizations,
 	GetUserProjects,
 } from '@amberite/client-runtime/queries/modrinth'
-import type { Collection, Project } from '@amberite/contracts/modrinth'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
+import type { Collection, Project, ProjectV3 } from '@amberite/contracts/modrinth'
 import { AutoLink } from '@amberite/ui/components/base/AutoLink'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
@@ -24,32 +21,31 @@ import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header
 import { SmartClickable } from '@amberite/ui/components/base/SmartClickable'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
-import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { NormalPage } from '@amberite/ui/components/page/NormalPage'
 import { ProjectCard } from '@amberite/ui/components/project/card/ProjectCard'
 import { ProjectCardList } from '@amberite/ui/components/project/ProjectCardList'
 import { UserBadges } from '@amberite/ui/components/user/UserBadges'
-import type { Icon } from '@amberite/ui/icons/Icon'
-import { defineMessages, type MessageDescriptor, type VIntl } from '@amberite/ui/composables/i18n'
+import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { useFormatNumber } from '@amberite/ui/composables/format-number'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
+import {
+	commonMessages,
+	getProjectTypeTitleMessage,
+	normalizeProjectType,
+} from '@amberite/ui/utils/common-messages'
 import { sortProjectTypes } from '@amberite/ui/utils/project-types'
 import BadgeCheckIcon from '@modrinth/assets/icons/badge-check.svg?view'
-import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import CalendarIcon from '@modrinth/assets/icons/calendar.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
-import EditIcon from '@modrinth/assets/icons/edit.svg?view'
-import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
 import LibraryIcon from '@modrinth/assets/icons/library.svg?view'
-import LinkIcon from '@modrinth/assets/icons/link.svg?view'
-import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
+import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import ReportIcon from '@modrinth/assets/icons/report.svg?view'
-import XIcon from '@modrinth/assets/icons/x.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
+import UserXIcon from '@modrinth/assets/icons/user-x.svg?view'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -58,9 +54,10 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
 import { AppRoute } from '../routes.ts'
+import { CreateNewInstance, NewInstance } from '../shell/new-instance.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { ActOnFriend } from '../sharing/components/FriendsList.ts'
 
 const SITE = 'https://modrinth.com'
 const MODRINTH_USER_ID = '2REoufqX'
@@ -72,9 +69,6 @@ const messages = defineMessages({
 		id: 'profile.error.load-description',
 		defaultMessage: 'The user profile could not be loaded.',
 	},
-	manageProjects: { id: 'profile.button.manage-projects', defaultMessage: 'Manage projects' },
-	block: { id: 'profile.button.block', defaultMessage: 'Block' },
-	unblock: { id: 'profile.button.unblock', defaultMessage: 'Unblock' },
 	officialAccount: {
 		id: 'profile.official-account',
 		defaultMessage: 'Official Modrinth account',
@@ -97,22 +91,9 @@ const messages = defineMessages({
 	collections: { id: 'project-type.collection.plural', defaultMessage: 'Collections' },
 	organizations: { id: 'profile.label.organizations', defaultMessage: 'Organizations' },
 	noProjects: { id: 'profile.label.no-projects', defaultMessage: 'This user has no projects!' },
-	noProjectsSelf: {
-		id: 'profile.label.no-projects-auth-description',
-		defaultMessage: "You don't have any projects yet.",
-	},
-	createProject: { id: 'profile.button.create-project', defaultMessage: 'Create a project' },
 	noCollections: {
 		id: 'profile.label.no-collections',
 		defaultMessage: 'This user has no collections!',
-	},
-	noCollectionsSelf: {
-		id: 'profile.label.no-collections-auth-description',
-		defaultMessage: "You don't have any collections yet.",
-	},
-	createCollection: {
-		id: 'profile.button.create-collection',
-		defaultMessage: 'Create a collection',
 	},
 	collectionProjects: {
 		id: 'profile.collection.projects-count',
@@ -123,41 +104,9 @@ const messages = defineMessages({
 		defaultMessage:
 			'The official user account of Modrinth. Get support at <support-link></support-link> or via email at <email></email>',
 	},
-	blockTitle: { id: 'profile.block-user.title', defaultMessage: 'Block {username}' },
-	blockAdmonitionTitle: {
-		id: 'profile.block-user.admonition-title',
-		defaultMessage: 'Are you sure you want to block this user?',
-	},
-	blockAdmonitionBody: {
-		id: 'profile.block-user.admonition-body',
-		defaultMessage:
-			'{username} will not be able to send you friend requests, invite you to shared instances or invite you to Modrinth Hosting servers.',
-	},
-	blockedTitle: { id: 'profile.block-user.success-title', defaultMessage: 'User blocked' },
-	blockedText: {
-		id: 'profile.block-user.success-description',
-		defaultMessage: '{username} has been blocked.',
-	},
-	blockFailedTitle: {
-		id: 'profile.block-user.error-title',
-		defaultMessage: 'Failed to block user',
-	},
-	blockFailedText: {
-		id: 'profile.block-user.error-description',
-		defaultMessage: 'An error occurred while blocking this user. Please try again.',
-	},
-	unblockedTitle: { id: 'profile.unblock-user.success-title', defaultMessage: 'User unblocked' },
-	unblockedText: {
-		id: 'profile.unblock-user.success-description',
-		defaultMessage: '{username} has been unblocked.',
-	},
-	unblockFailedTitle: {
-		id: 'profile.unblock-user.error-title',
-		defaultMessage: 'Failed to unblock user',
-	},
-	unblockFailedText: {
-		id: 'profile.unblock-user.error-description',
-		defaultMessage: 'An error occurred while unblocking this user. Please try again.',
+	installToInstance: {
+		id: 'app.user.project.install-to-instance',
+		defaultMessage: 'Install to instance',
 	},
 })
 
@@ -166,11 +115,8 @@ const Message = UiSchema.TaggedEnum({
 	Retried: {},
 	ToggledMenu: { open: Schema.Boolean },
 	ClickedCopy: { text: Schema.String },
-	ClickedEditProfile: {},
-	ClickedBlock: { userId: Schema.String, username: Schema.String, blocked: Schema.Boolean },
-	ClosedBlock: {},
-	ConfirmedBlock: { userId: Schema.String, username: Schema.String },
-	Acted: { title: Schema.String, text: Schema.String, type: Schema.Literals(['success', 'error']) },
+	ClickedInstall: { projectId: Schema.String },
+	ClosedPicker: {},
 	Ignored: {},
 })
 
@@ -192,37 +138,35 @@ const CopyText = Command.make('user/CopyText', { args: { text: Schema.String } }
 	Effect.promise(() => navigator.clipboard.writeText(text)).pipe(Effect.as(Message.Ignored())),
 )
 
-/** Blocks or unblocks an account, then says how it went. */
-const act = (intl: VIntl, userId: string, username: string, action: 'block' | 'unblock') => {
-	const text = {
-		block: [
-			messages.blockedTitle,
-			messages.blockedText,
-			messages.blockFailedTitle,
-			messages.blockFailedText,
-		],
-		unblock: [
-			messages.unblockedTitle,
-			messages.unblockedText,
-			messages.unblockFailedTitle,
-			messages.unblockFailedText,
-		],
-	}[action]
-	return ActOnFriend.make({ action, userId }).pipe(
-		Command.map((result) => {
-			const failed = result._tag === 'FailedAction'
-			return Message.Acted({
-				type: failed ? 'error' : 'success',
-				title: intl.formatMessage(text[failed ? 2 : 0]!),
-				text: intl.formatMessage(text[failed ? 3 : 1]!, { username }),
-			})
-		}),
-	)
-}
-
 const compare = (a: string, b: string) => a.localeCompare(b)
 
-/** Published projects first by downloads, then the rest, as the old profile sorted them. */
+// v2 calls plugins and data packs mods, so their loaders say what they are.
+const PLUGIN_LOADERS = new Set([
+	'bukkit',
+	'bungeecord',
+	'folia',
+	'geyser',
+	'paper',
+	'purpur',
+	'spigot',
+	'sponge',
+	'velocity',
+	'waterfall',
+])
+
+/** What a project is, the type it is listed under first. */
+const typesOf = ({ projectType, loaders }: Project): readonly [string, ...Array<string>] => {
+	if (projectType !== 'mod') return [normalizeProjectType(projectType)]
+	const isPlugin = (loader: string) => PLUGIN_LOADERS.has(loader)
+	const [first, ...rest] = [
+		...(loaders.includes('datapack') ? ['datapack'] : []),
+		...(loaders.some(isPlugin) ? ['plugin'] : []),
+		...(loaders.some((loader) => loader !== 'datapack' && !isPlugin(loader)) ? ['mod'] : []),
+	]
+	return first === undefined ? ['mod'] : [first, ...rest]
+}
+
+/** Published projects first, by downloads, then those waiting for review, then the rest by date. */
 const projectOrder: Record<string, number> = {
 	approved: 1,
 	archived: 2,
@@ -233,73 +177,107 @@ const projectOrder: Record<string, number> = {
 	rejected: 7,
 	draft: 8,
 }
-const sortProjects = (projects: ReadonlyArray<Project>) =>
-	projects.toSorted((first, second) => {
-		const a = projectOrder[first.status] ?? 9
-		const b = projectOrder[second.status] ?? 9
-		if (a !== b) return a - b
-		return a <= 4
-			? second.downloads - first.downloads
-			: DateTime.toEpochMillis(second.published) - DateTime.toEpochMillis(first.published)
-	})
+const sortProjects = (projects: ReadonlyArray<Project>) => {
+	const orderOf = ({ status }: Project) => projectOrder[status] ?? 9
+	const sinceOf = ({ status, queued, published }: Project) =>
+		DateTime.toEpochMillis(status === 'processing' ? (queued ?? published) : published)
+	return projects.toSorted(
+		(first, second) =>
+			orderOf(first) - orderOf(second) ||
+			(orderOf(first) <= 4 ? second.downloads - first.downloads : sinceOf(second) - sinceOf(first)),
+	)
+}
 
 /** "mods" in the address becomes "mod"; "collections" stays itself. */
 const typeOfParam = (param: string | undefined) => {
 	if (param === undefined || param === '') return null
 	if (param === 'collection' || param === 'collections') return 'collection'
-	return param.endsWith('s') ? param.slice(0, -1) : param
+	return normalizeProjectType(param.endsWith('s') ? param.slice(0, -1) : param)
 }
 
-/** Asks before blocking, and says what blocking does. */
-const blockModal = (
+/** A project of the user's, with the button that installs it. A server, which has none, shows its stats. */
+const projectCard = (
 	h: Html.H<typeof Message.Type>,
 	intl: VIntl,
-	open: boolean,
-	user: { readonly id: string; readonly username: string },
-) =>
-	NewModal(h, {
-		key: 'block',
-		props: {
-			open,
-			header: intl.formatMessage(messages.blockTitle, { username: user.username }),
-			fade: 'danger',
-			maxWidth: '500px',
-			hasActions: true,
-		},
-		onEmit: { Hide: () => Message.ClosedBlock(), AfterHide: () => Message.Ignored() },
-		slots: {
-			body: h.div.children(
-				Admonition(h, {
-					type: 'critical',
-					header: intl.formatMessage(messages.blockAdmonitionTitle),
-					body: intl.formatMessage(messages.blockAdmonitionBody, { username: user.username }),
-				}),
+	project: Project,
+	{
+		server,
+		installing,
+	}: {
+		readonly server: ProjectV3 | undefined
+		readonly installing: boolean
+	},
+) => {
+	const types = typesOf(project)
+	const linkTo = (id: string) => AppRoute.Description.href({ params: { id }, search: {} })
+	const card = {
+		key: project.id,
+		intl,
+		link: linkTo(project.id),
+		iconUrl: project.iconUrl ?? null,
+		tintBy: project.id,
+		title: project.title,
+		summary: project.description,
+	}
+	if (types[0] === 'server') {
+		const java = server?.minecraftJavaServer
+		const content = java?.content
+		return ProjectCard(h, {
+			...card,
+			tags: project.categories,
+			maxTags: 2,
+			excludeLoaders: true,
+			server: {
+				online: java?.ping?.data?.playersOnline ?? 0,
+				statusOnline: java?.ping?.data != null,
+				recentPlays: java?.verifiedPlays2w ?? 0,
+				region: server?.minecraftServer?.region,
+				modpack:
+					content?.kind === 'modpack' && content.projectName
+						? {
+								name: content.projectName,
+								icon: content.projectIcon,
+								custom: content.projectId === project.id,
+								link: content.projectId === project.id ? undefined : linkTo(content.projectId),
+							}
+						: undefined,
+			},
+		})
+	}
+	const isModpack = project.projectType === 'modpack'
+	const tags = [...project.categories, ...(isModpack ? ['mrpack'] : []), ...project.loaders]
+	return ProjectCard(h, {
+		...card,
+		tags,
+		allTags: [...tags, ...project.additionalCategories],
+		downloads: project.downloads,
+		followers: project.followers,
+		date: DateTime.toEpochMillis(project.updated),
+		dateType: 'updated',
+		environment:
+			isModpack || types.includes('mod')
+				? environmentOf(project.clientSide, project.serverSide)
+				: undefined,
+		actions: Button(h, { type: 'outlined', color: 'brand', disabled: installing })
+			.on('click', Message.ClickedInstall({ projectId: project.id }))
+			.children(
+				(installing ? SpinnerIcon : isModpack ? DownloadIcon : PlusIcon)(h).attr(
+					'aria-hidden',
+					'true',
+				),
+				intl.formatMessage(
+					installing
+						? commonMessages.installingLabel
+						: isModpack
+							? commonMessages.installButton
+							: messages.installToInstance,
+				),
 			),
-			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
-					.on('click', Message.ClosedBlock())
-					.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-				Button(h, { type: 'colored', color: 'red' })
-					.on('click', Message.ConfirmedBlock({ userId: user.id, username: user.username }))
-					.children(BanIcon(h), intl.formatMessage(messages.block)),
-			),
-		},
 	})
+}
 
 /** A collection of the user's, as a card that opens it on the website. */
-const collectionCard = (
-	h: Html.H<typeof Message.Type>,
-	intl: VIntl,
-	collection: Collection,
-	canSeeStatus: boolean,
-) => {
-	const statuses: Record<string, readonly [Icon, MessageDescriptor]> = {
-		listed: [GlobeIcon, commonMessages.publicLabel],
-		unlisted: [LinkIcon, commonMessages.unlistedLabel],
-		private: [LockIcon, commonMessages.privateLabel],
-		rejected: [XIcon, commonMessages.rejectedLabel],
-	}
-	const status = statuses[collection.status]
+const collectionCard = (h: Html.H<typeof Message.Type>, intl: VIntl, collection: Collection) => {
 	return SmartClickable(h, {
 		class: 'h-full w-full',
 		clickable: AutoLink(h, {
@@ -310,7 +288,7 @@ const collectionCard = (
 			h.div
 				.key(collection.id)
 				.class(
-					'card-shadow smart-clickable:outline-on-focus smart-clickable:highlight-on-hover flex h-full w-full flex-col gap-4 overflow-hidden rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 text-left transition-all',
+					'card-surface smart-clickable:outline-on-focus smart-clickable:highlight-on-hover flex h-full w-full flex-col gap-4 overflow-hidden p-4 text-left transition-all',
 				)
 				.children(
 					h.div.class('grid grid-cols-[auto_1fr] gap-4').children(
@@ -342,57 +320,60 @@ const collectionCard = (
 								count: collection.projects.length,
 							}),
 						),
-						canSeeStatus &&
-							status !== undefined &&
-							h.div
-								.class('flex items-center gap-1')
-								.children(status[0](h), intl.formatMessage(status[1])),
 					),
 				),
 		],
 	})
 }
 
-const UserEvents = UiSchema.TaggedEnum({
-	/** The Profile tab of settings was asked for. */
-	EditProfile: {},
-})
-
 /** A Modrinth user, `/user/:user`, and their projects, narrowed by `/user/:user/:projectType`. */
 export const UserPage = Html.component({
 	name: 'UserPage',
 	props: Schema.Struct({ user: Schema.String, projectType: Schema.optional(Schema.String) }),
-	model: Schema.Struct({ menuOpen: Schema.Boolean, blocking: Schema.Boolean }),
+	model: Schema.Struct({
+		menuOpen: Schema.Boolean,
+		picking: Schema.NullOr(Picking),
+	}),
 	message: Message,
-	events: UserEvents,
-	reads: { intl: I18n },
+	reads: { intl: I18n, newInstance: NewInstance },
 	queries: {
 		user: { query: GetUser, args: ({ props }) => ({ id: props.user }) },
 		projects: { query: GetUserProjects, args: ({ props }) => ({ id: props.user }) },
 		organizations: { query: GetUserOrganizations, args: ({ props }) => ({ id: props.user }) },
 		collections: { query: GetUserCollections, args: ({ props }) => ({ id: props.user }) },
-		accounts: { query: WatchAccounts, args: () => ({}) },
-		friends: { query: WatchFriends, args: () => ({}) },
+		servers: {
+			queryMany: GetProjectV3,
+			args: ({ queries: { projects } }) =>
+				AsyncResult.isSuccess(projects)
+					? projects.value
+							.filter((project) => typesOf(project)[0] === 'server')
+							.map(({ id }) => ({ id }))
+					: [],
+		},
 	},
 })
 	.make({
-		init: () => ({ menuOpen: false, blocking: false }),
+		init: () => ({ menuOpen: false, picking: null }),
 		update: {
 			ClickedRetry: ($) => $.run(RetryUser.make({ id: $.props.user })),
 			Retried: ($) => $.model,
 			Ignored: ($) => $.model,
 			ToggledMenu: ($, { open }) => $.evolve({ menuOpen: open }),
 			ClickedCopy: ($, { text }) => $.evolve({ menuOpen: false }).run(CopyText.make({ text })),
-			ClickedBlock: ($, { userId, username, blocked }) =>
-				blocked
-					? $.evolve({ menuOpen: false }).run(act($.reads.intl, userId, username, 'unblock'))
-					: $.evolve({ menuOpen: false, blocking: true }),
-			ClickedEditProfile: ($) => $.emit(UserEvents.EditProfile()),
-			ClosedBlock: ($) => $.evolve({ blocking: false }),
-			ConfirmedBlock: ($, { userId, username }) =>
-				$.evolve({ blocking: false }).run(act($.reads.intl, userId, username, 'block')),
-			Acted: ($, { title, text, type }) =>
-				$.send(Notifications, NotificationChange.Added({ notification: { title, text, type } })),
+			ClickedInstall: ($, { projectId }) => {
+				const project = projectIn($.queries.projects, projectId)
+				if (project === undefined) return $.model
+				if (project.projectType === 'modpack')
+					return $.send(NewInstance, CreateNewInstance({ request: { _tag: 'Modpack', projectId } }))
+				const types = typesOf(project)
+				return $.evolve({
+					picking: pickingOf(
+						{ ...project, projectType: types.includes('mod') ? 'mod' : types[0] },
+						null,
+					),
+				})
+			},
+			ClosedPicker: ($) => $.evolve({ picking: null }),
 		},
 		head: ({ props }) => [Head.title(props.user)],
 		view: (h, model) => {
@@ -402,7 +383,7 @@ export const UserPage = Html.component({
 					main: h.div.class('w-full p-2').children(
 						h.div.class('flex min-h-[24rem] items-center justify-center p-6').children(
 							EmptyState(h, {
-								type: 'error',
+								icon: UserXIcon,
 								heading: intl.formatMessage(messages.notFound),
 								description: intl.formatMessage(messages.loadFailed),
 								actions: [
@@ -414,10 +395,19 @@ export const UserPage = Html.component({
 						),
 					),
 				})
+			const loading = () => PageLayout(h, { main: h.div, loading: true })
 			return AsyncResult.match(h.queries.user, {
-				onInitial: () => PageLayout(h, { main: h.div, loading: true }),
+				onInitial: loading,
 				onFailure: retry,
 				onSuccess: ({ value: user }) => {
+					// A profile still missing a part would say its user has none.
+					if (
+						AsyncResult.isInitial(h.queries.projects) ||
+						AsyncResult.isInitial(h.queries.organizations) ||
+						AsyncResult.isInitial(h.queries.collections) ||
+						h.queries.servers.some(({ result }) => AsyncResult.isInitial(result))
+					)
+						return loading()
 					const projects = AsyncResult.isSuccess(h.queries.projects) ? h.queries.projects.value : []
 					const organizations = AsyncResult.isSuccess(h.queries.organizations)
 						? h.queries.organizations.value
@@ -425,35 +415,26 @@ export const UserPage = Html.component({
 					const collections = AsyncResult.isSuccess(h.queries.collections)
 						? h.queries.collections.value
 						: []
-					const viewer = AsyncResult.isSuccess(h.queries.accounts)
-						? h.queries.accounts.value.signedIn?.userId
-						: undefined
-					const blockedIds = AsyncResult.isSuccess(h.queries.friends)
-						? h.queries.friends.value.blocked.map((person) => person.userId)
-						: []
-					const isSelf = viewer === user.id
-					const isBlocked = blockedIds.includes(user.id)
+					const servers = h.queries.servers.flatMap(({ result }) =>
+						AsyncResult.isSuccess(result) ? [result.value] : [],
+					)
 					const isModrinthUser = user.id === MODRINTH_USER_ID
 					const isOfficial = OFFICIAL_ACCOUNT_IDS.includes(user.id)
 					const selected = typeOfParam(h.props.projectType)
 					const downloads = projects.reduce((sum, project) => sum + project.downloads, 0)
-					const types =
-						sortProjects(projects).length === 0
-							? []
-							: [...new Set(projects.map((project) => project.projectType))]
-					const tabTypes = sortProjectTypes([
-						...types,
-						...(collections.length > 0 ? ['collection'] : []),
-					])
+					const types = new Set(projects.map((project) => typesOf(project)[0]))
+					types.delete('project')
+					if (collections.length > 0) types.add('collection')
+					const tabTypes = sortProjectTypes(types)
 					const filtered = sortProjects(projects).filter(
-						(project) => selected === null || project.projectType === selected,
+						(project) => selected === null || typesOf(project)[0] === selected,
 					)
 					const earliest: Partial<Record<string, number>> = {}
 					for (const project of projects) {
 						const published = DateTime.toEpochMillis(project.published)
-						const before = earliest[project.projectType]
-						if (before === undefined || published < before)
-							earliest[project.projectType] = published
+						const [type] = typesOf(project)
+						const before = earliest[type]
+						if (before === undefined || published < before) earliest[type] = published
 					}
 					const links = [
 						{
@@ -488,8 +469,10 @@ export const UserPage = Html.component({
 							notation: 'compact',
 							maximumFractionDigits: 1,
 						}).format(value)
-					const full = (value: number) => new Intl.NumberFormat(intl.locale).format(value)
-					const others = user.id !== viewer
+					const full = useFormatNumber(intl)
+					const projectCount = intl.formatMessage(messages.projectCount, {
+						count: projects.length,
+					})
 					const sidebarSection =
 						'border-0 border-b border-solid border-(--brand-gradient-border) p-4'
 					const showProjectsEmpty =
@@ -541,17 +524,19 @@ export const UserPage = Html.component({
 						facts: {
 							role: user.role,
 							badges: user.badges ?? 0,
-							hasMidas: ((user.badges ?? 0) & 1) !== 0,
 							downloads,
-							joinedAt: DateTime.toEpochMillis(user.created),
+							joinedAt,
 							earliestProjectByType: earliest,
 						},
 					})
 					return PageLayout(h, {
-						// Friends stay beside a profile that has nothing to put there.
-						...(organizationSection || badges ? { sidebar: [organizationSection, badges] } : {}),
+						sidebar: [organizationSection, badges],
 						main: h.div.class('w-full p-2').children(
-							blockModal(h, intl, model.blocking, user),
+							InstallToInstanceModal(h, {
+								key: 'picker',
+								props: { picking: model.picking },
+								onEmit: { Closed: () => Message.ClosedPicker() },
+							}),
 							NormalPage(h, {
 								fullWidth: true,
 								header: [
@@ -617,14 +602,11 @@ export const UserPage = Html.component({
 														PageHeaderMetadataItem(h, {
 															key: 'projects',
 															icon: BoxIcon,
-															children: [
-																counted(
-																	compact(projects.length),
-																	intl.formatMessage(messages.projectCount, {
-																		count: projects.length,
-																	}),
-																),
-															],
+															tooltip:
+																compact(projects.length) === full(projects.length)
+																	? undefined
+																	: `${full(projects.length)} ${projectCount}`,
+															children: [counted(compact(projects.length), projectCount)],
 														}),
 														PageHeaderMetadataItem(h, {
 															key: 'downloads',
@@ -654,50 +636,19 @@ export const UserPage = Html.component({
 												],
 										actions: [
 											PageHeaderActions(h).children(
-												isSelf &&
-													Button(h, { size: 'xl' })
-														.on('click', Message.ClickedEditProfile())
-														.children(EditIcon(h), intl.formatMessage(commonMessages.editButton)),
 												ActionMenu(h, {
 													key: 'more',
 													label: intl.formatMessage(commonMessages.moreOptionsButton),
 													open: model.menuOpen,
 													onOpenChange: (open) => Message.ToggledMenu({ open }),
 													options: [
-														...(isSelf
-															? [
-																	{
-																		id: 'manage-projects',
-																		label: intl.formatMessage(messages.manageProjects),
-																		icon: BoxIcon,
-																		href: `${SITE}/dashboard/projects`,
-																	},
-																]
-															: []),
-														...(others
-															? [
-																	{
-																		id: 'report',
-																		label: intl.formatMessage(commonMessages.reportButton),
-																		icon: ReportIcon,
-																		danger: true,
-																		href: `${SITE}/report?item=user&itemID=${encodeURIComponent(user.id)}`,
-																	},
-																	{
-																		id: 'block',
-																		label: intl.formatMessage(
-																			isBlocked ? messages.unblock : messages.block,
-																		),
-																		icon: BanIcon,
-																		danger: true,
-																		onPick: Message.ClickedBlock({
-																			userId: user.id,
-																			username: user.username,
-																			blocked: isBlocked,
-																		}),
-																	},
-																]
-															: []),
+														{
+															id: 'report',
+															label: intl.formatMessage(commonMessages.reportButton),
+															icon: ReportIcon,
+															danger: true,
+															href: `${SITE}/report?item=user&itemID=${encodeURIComponent(user.id)}`,
+														},
 														{
 															id: 'copy-id',
 															label: intl.formatMessage(commonMessages.copyIdButton),
@@ -712,13 +663,17 @@ export const UserPage = Html.component({
 														},
 													],
 													view: ({ button }) =>
-														button(
-															IconButton(h, {
-																label: intl.formatMessage(commonMessages.moreOptionsButton),
-																type: 'quiet',
-																size: 'xl',
-															}),
-														).children(MoreVerticalIcon(h)),
+														Tooltip(h, {
+															key: 'more',
+															text: intl.formatMessage(commonMessages.moreOptionsButton),
+															trigger: button(
+																IconButton(h, {
+																	label: intl.formatMessage(commonMessages.moreOptionsButton),
+																	type: 'quiet',
+																	size: 'xl',
+																}).children(MoreVerticalIcon(h).attr('aria-hidden', 'true')),
+															),
+														}),
 												}),
 											),
 										],
@@ -745,26 +700,9 @@ export const UserPage = Html.component({
 											filtered.length > 0 &&
 											ProjectCardList(h, { layout: 'list' }).children(
 												filtered.map((project) =>
-													ProjectCard(h, {
-														key: project.id,
-														intl,
-														link: AppRoute.Description.href({
-															params: { id: project.id },
-															search: {},
-														}),
-														iconUrl: project.iconUrl ?? null,
-														tintBy: project.id,
-														title: project.title,
-														summary: project.description,
-														tags: project.categories,
-														allTags: [...project.categories, ...project.additionalCategories],
-														downloads: project.downloads,
-														followers: project.followers,
-														date: DateTime.toEpochMillis(project.updated),
-														dateType: 'updated',
-														environment: ['mod', 'modpack'].includes(project.projectType)
-															? environmentOf(project.clientSide, project.serverSide)
-															: undefined,
+													projectCard(h, intl, project, {
+														installing: h.reads.newInstance.startingModpacks.includes(project.id),
+														server: servers.find(({ id }) => id === project.id),
 													}),
 												),
 											),
@@ -772,42 +710,16 @@ export const UserPage = Html.component({
 											EmptyState(h, {
 												type: 'empty',
 												heading: intl.formatMessage(messages.noProjects),
-												description: isSelf
-													? intl.formatMessage(messages.noProjectsSelf)
-													: undefined,
-												actions: isSelf
-													? [
-															ButtonLink(h, {
-																href: `${SITE}/dashboard/projects`,
-																type: 'colored',
-																color: 'brand',
-															}).children(intl.formatMessage(messages.createProject)),
-														]
-													: undefined,
 											}),
 										(selected === null || selected === 'collection') &&
 											ProjectCardList(h, { layout: 'grid' }).children(
-												sortedCollections.map((collection) =>
-													collectionCard(h, intl, collection, isSelf),
-												),
+												sortedCollections.map((collection) => collectionCard(h, intl, collection)),
 											),
 										selected === 'collection' &&
 											collections.length === 0 &&
 											EmptyState(h, {
-												type: 'empty',
+												icon: LibraryIcon,
 												heading: intl.formatMessage(messages.noCollections),
-												description: isSelf
-													? intl.formatMessage(messages.noCollectionsSelf)
-													: undefined,
-												actions: isSelf
-													? [
-															ButtonLink(h, {
-																href: `${SITE}/dashboard/collections`,
-																type: 'colored',
-																color: 'brand',
-															}).children(intl.formatMessage(messages.createCollection)),
-														]
-													: undefined,
 											}),
 									),
 								],
@@ -825,13 +737,17 @@ export const UserPage = Html.component({
 				GetUserProjects.layer,
 				GetUserOrganizations.layer,
 				GetUserCollections.layer,
-				WatchAccounts.layer,
-				WatchFriends.layer,
+				GetProjectV3.layer,
 				RetryUser.layer,
-				ActOnFriend.layer,
 			),
 		),
 	)
+
+const projectIn = (
+	projects: AsyncResult.AsyncResult<ReadonlyArray<Project>, unknown>,
+	projectId: string,
+) =>
+	AsyncResult.isSuccess(projects) ? projects.value.find(({ id }) => id === projectId) : undefined
 
 type Side = 'required' | 'optional' | 'unsupported' | 'unknown'
 

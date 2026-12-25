@@ -5,7 +5,7 @@ import {
 	FloatingActionBarButton,
 	FloatingActionBarDivider,
 } from '@amberite/ui/components/base/FloatingActionBar'
-import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
@@ -19,9 +19,6 @@ import type { Html } from 'effect/ui/html'
 import { LibraryMessage } from '../libraryMessage.ts'
 import { giveUpLabel, messages } from '../libraryText.ts'
 
-/** The menu of groups the picked instances can go in. */
-export const GROUP_PICKS_MENU = 'group-picks'
-
 /** What to do with the picked cards: group or delete instances, install or give up shares. */
 export const LibrarySelectionBar = (
 	h: Html.H<LibraryMessage>,
@@ -33,8 +30,6 @@ export const LibrarySelectionBar = (
 		installable,
 		groupable,
 		grouped,
-		groups,
-		menuOpen,
 		busy,
 	}: {
 		readonly intl: VIntl
@@ -48,24 +43,14 @@ export const LibrarySelectionBar = (
 		readonly groupable: boolean
 		/** Some of the picked cards are in a group. */
 		readonly grouped: boolean
-		/** The user's own groups, which the picked instances can be added to. */
-		readonly groups: ReadonlyArray<{ readonly id: string; readonly name: string }>
-		readonly menuOpen: boolean
-		readonly busy: 'grouping' | 'deleting' | 'givingUp' | null
+		readonly busy: 'grouping' | 'ungrouping' | 'deleting' | 'givingUp' | null
 	},
 ) => {
 	const t = intl.formatMessage
 	const disabled = busy !== null
-	const label = giveUpLabel(shares)
-	const group = FloatingActionBarButton(h, {
-		label: t(groupingMessages.group),
-		icon: SquarePlusIcon,
-		disabled,
-		loading: busy === 'grouping',
-	})
 	return FloatingActionBar(h, {
 		intl,
-		label: t(commonMessages.selectionActionsLabel),
+		label: t(messages.selectionLabel),
 		count,
 		onClear: LibraryMessage.ClearedSelection(),
 		clearDisabled: disabled,
@@ -78,64 +63,50 @@ export const LibrarySelectionBar = (
 							disabled: disabled || installable.length === 0,
 						}).on('click', LibraryMessage.ClickedInstall({ shares: installable })),
 						FloatingActionBarDivider(h),
-						FloatingActionBarButton(h, {
-							label: t(label, { count: shares.length }),
-							icon: shares.some(({ owned }) => owned) ? UnlinkIcon : LogOutIcon,
-							color: 'orange',
-							interaction: 'filled',
-							disabled,
-							loading: busy === 'givingUp',
-						}).on('click', LibraryMessage.ClickedGiveUp({ shares })),
+						Tooltip(h, {
+							key: 'give-up',
+							text: busy === 'givingUp' ? t(messages.removingSelectedShares) : undefined,
+							trigger: FloatingActionBarButton(h, {
+								label: t(giveUpLabel(shares)),
+								icon: shares.some(({ owned }) => owned) ? UnlinkIcon : LogOutIcon,
+								color: 'orange',
+								interaction: 'filled',
+								disabled,
+								loading: busy === 'givingUp',
+							}).on('click', LibraryMessage.ClickedGiveUp({ shares })),
+						}),
 					]
 				: [
 						groupable &&
-							(groups.length === 0
-								? group.on('click', LibraryMessage.ClickedGroupPicks())
-								: ActionMenu(h, {
-										key: GROUP_PICKS_MENU,
-										label: t(messages.addToGroup),
-										open: menuOpen,
-										onOpenChange: (open) =>
-											LibraryMessage.ToggledMenu({ id: GROUP_PICKS_MENU, open }),
-										options: [
-											...groups.map(({ id, name }) => ({
-												id: `group:${id}`,
-												label: name,
-												onPick: LibraryMessage.AddedToGroup({
-													instanceIds: instances.map((instance) => instance.id),
-													to: id,
-												}),
-											})),
-											{
-												id: 'new-group',
-												label: t(groupingMessages.newGroup),
-												icon: SquarePlusIcon,
-												divided: true,
-												onPick: LibraryMessage.ClickedGroupPicks(),
-											},
-										],
-										view: ({ button }) => button(group),
-									})),
+							FloatingActionBarButton(h, {
+								label: t(groupingMessages.group),
+								icon: SquarePlusIcon,
+								disabled,
+								loading: busy === 'grouping',
+							}).on('click', LibraryMessage.ClickedGroupPicks()),
 						grouped &&
 							FloatingActionBarButton(h, {
 								label: t(groupingMessages.ungroup),
 								icon: MinusIcon,
 								disabled,
+								loading: busy === 'ungrouping',
 							}).on('click', LibraryMessage.ClickedUngroupPicks()),
 						FloatingActionBarDivider(h),
-						FloatingActionBarButton(h, {
-							label: t(commonMessages.deleteLabel),
-							icon: TrashIcon,
-							color: 'red',
-							interaction: 'filled',
-							disabled,
-							loading: busy === 'deleting',
-						}).on(
-							'click',
-							LibraryMessage.ClickedDelete({
-								instances: instances.map(({ id, name }) => ({ id, name })),
-							}),
-						),
+						Tooltip(h, {
+							key: 'delete',
+							text: busy === 'deleting' ? t(messages.deletingSelection) : undefined,
+							trigger: FloatingActionBarButton(h, {
+								label: t(commonMessages.deleteLabel),
+								icon: TrashIcon,
+								color: 'red',
+								interaction: 'filled',
+								disabled,
+								loading: busy === 'deleting',
+							}).on(
+								'click',
+								LibraryMessage.ClickedDelete({ instanceIds: instances.map(({ id }) => id) }),
+							),
+						}),
 					],
 	})
 }

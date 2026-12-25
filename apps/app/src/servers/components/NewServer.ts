@@ -25,8 +25,7 @@ const messages = defineMessages({
 	},
 	instanceNotSentText: {
 		id: 'instance.linked-servers.create.upload-failed-text',
-		defaultMessage:
-			'The instance could not be sent to it. Push an update from the instance to try again.',
+		defaultMessage: 'The instance could not be sent to it. Push an update to try again.',
 	},
 	notSetUpText: {
 		id: 'servers.new-server.content-failed',

@@ -376,6 +376,7 @@ export const Activity = Html.component({
 					label: t(messages.actions),
 					searchable: true,
 					searchPlaceholder: t(messages.searchActions),
+					width: '22rem',
 					sections: actionGroups.map(({ key, label, icon }) => ({ key, label: t(label), icon })),
 					options: actionGroups.flatMap(({ key, actions }) =>
 						actions.map(([tag, label]) => ({ value: tag, label: t(label), section: key })),

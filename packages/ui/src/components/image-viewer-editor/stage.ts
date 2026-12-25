@@ -307,7 +307,7 @@ const openStage = (root: HTMLElement, emit: (event: StageEvent) => void) => {
 	}
 
 	const keydown = (event: KeyboardEvent) => {
-		if (!loaded || forAnotherDialog(event)) return
+		if (forAnotherDialog(event)) return
 		if (!editing) {
 			if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 				event.preventDefault()
@@ -315,6 +315,7 @@ const openStage = (root: HTMLElement, emit: (event: StageEvent) => void) => {
 			}
 			return
 		}
+		if (!loaded) return
 		if (editor.handleKeyboardShortcut(event)) return
 		if (event.code === 'Space' && !editor.isTextEditing() && !isTypingTarget(event.target)) {
 			spacePressed = true
@@ -332,6 +333,16 @@ const openStage = (root: HTMLElement, emit: (event: StageEvent) => void) => {
 		publish()
 	}
 
+	/** macOS sends Undo and Redo from its Edit menu, and cancelling one keeps it from the page. */
+	const fromEditMenu = (run: () => Promise<void>) => (event: Event) => {
+		if (!editing || !loaded || editor.isTextEditing() || isTypingTarget(document.activeElement))
+			return
+		event.preventDefault()
+		void run()
+	}
+	const menuUndo = fromEditMenu(() => editor.undo())
+	const menuRedo = fromEditMenu(() => editor.redo())
+
 	viewport.addEventListener('pointerdown', pointerDown, true)
 	viewport.addEventListener('pointermove', movePan)
 	viewport.addEventListener('pointerup', stopPan)
@@ -342,6 +353,8 @@ const openStage = (root: HTMLElement, emit: (event: StageEvent) => void) => {
 	host.addEventListener('pointerleave', hideBrush)
 	document.addEventListener('keydown', keydown)
 	document.addEventListener('keyup', keyup)
+	document.addEventListener('edit-menu:undo', menuUndo)
+	document.addEventListener('edit-menu:redo', menuRedo)
 
 	return {
 		async load(source: Blob, alt: string) {
@@ -419,6 +432,8 @@ const openStage = (root: HTMLElement, emit: (event: StageEvent) => void) => {
 			host.removeEventListener('pointerleave', hideBrush)
 			document.removeEventListener('keydown', keydown)
 			document.removeEventListener('keyup', keyup)
+			document.removeEventListener('edit-menu:undo', menuUndo)
+			document.removeEventListener('edit-menu:redo', menuRedo)
 			resizeObserver?.disconnect()
 			await editor.dispose()
 		},
@@ -437,6 +452,8 @@ const fetchImage = (http: HttpClient.HttpClient, src: string) =>
 		Effect.flatMap((response) => response.arrayBuffer),
 		Effect.map((bytes) => new Blob([bytes])),
 		Effect.mapError((error) => error.message),
+		// Modrinth's CDN refuses a browser request that carries the tracing headers.
+		Effect.provideService(HttpClient.TracerPropagationEnabled, false),
 	)
 
 /**

@@ -1,7 +1,12 @@
-import type { Where } from '@amberite/client-runtime/instances'
 import type { ManagedContentItem } from '@amberite/client-runtime/queries/content/InstanceContent'
 import type { ContentItem, ContentRow } from '@amberite/contracts/engine'
-import type { Organization, Project, TeamMember, Version } from '@amberite/contracts/modrinth'
+import type {
+	Dependency,
+	Organization,
+	Project,
+	TeamMember,
+	Version,
+} from '@amberite/contracts/modrinth'
 import { loaderMessages } from '@amberite/ui/utils/tag-messages'
 import * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
@@ -54,6 +59,9 @@ export interface Names {
 	readonly organizations: ReadonlyMap<string, Organization | null>
 }
 
+/** `title` without Minecraft's `§x` formatting codes, as Modrinth draws it. */
+const plain = (title: string) => title.replace(/§[0-9a-fk-orx]/gi, '')
+
 const ownerOf = (project: Project, names: Names): ContentOwner | undefined => {
 	const organization = project.organization && names.organizations.get(project.organization)
 	if (organization)
@@ -93,7 +101,9 @@ export const toEntry = (
 	const project = row.project_id === null ? undefined : names.projects.get(row.project_id)
 	return {
 		row,
-		title: project?.title ?? row.embedded_metadata?.name ?? row.file_name.replace('.disabled', ''),
+		title: plain(
+			project?.title ?? row.embedded_metadata?.name ?? row.file_name.replace('.disabled', ''),
+		),
 		project,
 		version: row.version_id === null ? undefined : names.versions.get(row.version_id),
 		owner: project === undefined ? undefined : ownerOf(project, names),
@@ -140,7 +150,7 @@ export const toManagedEntry = (item: ManagedContentItem | ContentItem): ContentE
 			embedded_metadata: item.embedded_metadata,
 			...(full?.server === undefined ? {} : { server: full.server }),
 		},
-		title: project?.title ?? item.embedded_metadata?.name ?? item.file_name,
+		title: plain(project?.title ?? item.embedded_metadata?.name ?? item.file_name),
 		project:
 			project === null
 				? undefined
@@ -251,11 +261,34 @@ export const versionIds = (rows: ReadonlyArray<ContentRow>) => [
 	),
 ]
 
+const breaksWithout = ({ dependencyType }: Dependency) =>
+	dependencyType === 'required' || dependencyType === 'embedded'
+
+/**
+ * The files of `rest` whose version needs one of `removed`, each with the ones it needs. A file
+ * whose version isn't loaded counts as needing none.
+ */
+export const dependentsOf = (
+	removed: ReadonlyArray<ContentEntry>,
+	rest: ReadonlyArray<ContentEntry>,
+	versions: ReadonlyMap<string, Pick<Version, 'dependencies'>>,
+) =>
+	rest.flatMap((entry) => {
+		const version = entry.row.version_id === null ? undefined : versions.get(entry.row.version_id)
+		const needs = removed.filter(
+			({ row }) =>
+				version?.dependencies.some(
+					(dependency) =>
+						breaksWithout(dependency) &&
+						((row.project_id !== null && dependency.projectId === row.project_id) ||
+							(row.version_id !== null && dependency.versionId === row.version_id)),
+				) === true,
+		)
+		return needs.length === 0 ? [] : [{ entry, needs }]
+	})
+
 /** What to do about a file a running server or game holds, as Windows holds their jars. */
-export const heldFile = (where: Where, title: string) =>
-	where._tag === 'Core'
-		? `Stop the server to change ${title}.`
-		: `Close Minecraft to change ${title}.`
+export const heldFile = (title: string) => `Stop the server to change ${title}.`
 
 /** Where content runs, in the order Modrinth lists it. */
 export const Environment = Schema.Literals([
@@ -385,18 +418,29 @@ export const QUICK_FILTERS = [
 /**
  * The options each filter offers. A value every entry shares filters nothing, so it is left out,
  * and so is a filter with no values left. Environment always offers all of its own, as does
- * Enabled for, which takes its place when `sides` can be set.
+ * Enabled for, which takes its place when `sides` can be set. A `local` instance's files don't say
+ * whether they are singleplayer only, so it isn't offered there.
  */
 export const filterOptions = (
 	entries: ReadonlyArray<ContentEntry>,
-	{ member, sides }: { readonly member: boolean; readonly sides: boolean },
+	{
+		member,
+		sides,
+		local = false,
+	}: { readonly member: boolean; readonly sides: boolean; readonly local?: boolean },
 ) =>
 	Object.keys(filterValues)
 		.filter(isFilterKey)
 		.filter((key) => key !== 'shared_content' || member)
 		.filter((key) => key !== (sides ? 'environment' : 'enabled_for'))
 		.map((key): { readonly key: FilterKey; readonly values: ReadonlyArray<string> } => {
-			if (key === 'environment') return { key, values: Environment.literals }
+			if (key === 'environment')
+				return {
+					key,
+					values: local
+						? Environment.literals.filter((value) => value !== 'singleplayer')
+						: Environment.literals,
+				}
 			if (key === 'enabled_for') return { key, values: ENABLED_FOR }
 			const counts = new Map<string, number>()
 			for (const value of entries.flatMap(filterValues[key]))

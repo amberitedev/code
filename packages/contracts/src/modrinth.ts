@@ -65,6 +65,8 @@ const JsonList = Schema.fromJsonString(Schema.Array(Schema.String))
 
 export const ProjectStatus = Schema.Literals([
 	'approved',
+	'archived',
+	'scheduled',
 	'rejected',
 	'draft',
 	'unlisted',
@@ -510,6 +512,7 @@ export const Organization = Schema.Struct({
 	id: Schema.String,
 	slug: Schema.String,
 	name: Schema.String,
+	description: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	iconUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	/** Who is on the organization's own team; its owner leads a project's creators. */
 	members: Schema.optionalKey(Schema.Array(TeamMember)),

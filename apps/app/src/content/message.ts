@@ -46,11 +46,18 @@ export const ContentMessage = UiSchema.TaggedEnum({
 	ClickedRemove: { paths: Paths, immediately: Schema.Boolean },
 	ConfirmedRemove: {},
 	ClosedRemove: {},
+	ToggledDisableDependents: { value: Schema.Boolean },
+	/** The files other files need were confirmed for removal anyway. */
+	ConfirmedRemoveNeeded: {},
+	ClosedRemoveNeeded: {},
+	ChangedNeededBackup: { running: Schema.Boolean },
 	/** `range` selects everything from the row picked before to this one. */
 	SelectedRow: { path: Schema.String, range: Schema.Boolean },
 	SelectedAll: { paths: Paths },
 	ClearedSelection: {},
 	ClickedCopyLink: { url: Schema.String },
+	ClickedShowFile: { path: Schema.String },
+	ToggledRowMenu: { path: Schema.String, open: Schema.Boolean },
 	ClickedRefresh: {},
 	ClickedRetry: {},
 	ChangedBackup: { running: Schema.Boolean },
@@ -59,6 +66,10 @@ export const ContentMessage = UiSchema.TaggedEnum({
 	ClosedUpdateAll: {},
 	ClickedSwitchVersion: { target: SwitchTarget },
 	ClosedSwitchVersion: {},
+	/** A change of version started replacing `paths`. */
+	StartedInstall: { paths: Paths },
+	/** The change of version on `paths` ended, whether it worked or not. */
+	SettledInstall: { paths: Paths },
 
 	ToggledSection: { id: Schema.String },
 	/** Makes a group of the selection. */

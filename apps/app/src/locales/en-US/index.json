@@ -405,7 +405,7 @@
     "message": "Tasks"
   },
   "app.download-manager.title": {
-    "message": "Tasks"
+    "message": "Download manager"
   },
   "app.error.copied-debug-info": {
     "message": "Copied"
@@ -978,10 +978,10 @@
     "message": "Updating from this instance"
   },
   "app.instance.worlds.no-worlds-description": {
-    "message": "Add a server or browse to get started"
+    "message": "Singleplayer worlds you create in this instance will appear here."
   },
   "app.instance.worlds.no-worlds-heading": {
-    "message": "No servers or worlds added"
+    "message": "No worlds yet"
   },
   "app.instance.worlds.refreshing": {
     "message": "Refreshing..."
@@ -1011,7 +1011,7 @@
     "message": "Removing {name}"
   },
   "app.instance.worlds.search-worlds-placeholder": {
-    "message": "Search {count} worlds..."
+    "message": "Search {count, number} worlds..."
   },
   "app.java-detection.cancel": {
     "message": "Cancel"
@@ -1422,7 +1422,7 @@
     "message": "Unpublishing and leaving shared instances"
   },
   "app.library.unpublish-and-leave-shared-instances.modal.header": {
-    "message": "Unpublish and leave {count} shared instances"
+    "message": "{count, plural, one {Unpublish and leave # shared instance} other {Unpublish and leave # shared instances}}"
   },
   "app.library.unpublish-shared-instance.modal.admonition-body": {
     "message": "{count, plural, one {This stops sharing the instance. People using it will stop receiving updates, and it will be removed from your library.} other {This stops sharing these instances. People using them will stop receiving updates, and they will be removed from your library.}}"
@@ -1806,7 +1806,7 @@
     "message": "Export ZIP"
   },
   "app.screenshots.selection.global-export-filename": {
-    "message": "Modrinth screenshots.zip"
+    "message": "Amberite screenshots.zip"
   },
   "app.screenshots.selection.instance-export-filename": {
     "message": "{instance} screenshots.zip"
@@ -4548,7 +4548,7 @@
     "message": "the instance manager"
   },
   "instance.shared-instance.unavailable.not-found-text": {
-    "message": "This instance is no longer shared. Its content stays on this device, but it won't get updates."
+    "message": "We couldn’t find this shared instance. Your installed content is still on this device."
   },
   "instance.shared-instance.unavailable.not-found-title": {
     "message": "Shared instance unavailable"

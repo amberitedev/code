@@ -1,12 +1,19 @@
+import { Engine } from '@amberite/client-runtime/engine'
 import { Where } from '@amberite/client-runtime/instances'
 import { IconConfig } from '@amberite/contracts/engine'
 import { randomIcon } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
+import {
+	backgroundOptions,
+	getIconSymbolAsset,
+} from '@amberite/ui/components/base/icon-editor-modal/editor-catalog'
 import { renderIcon } from '@amberite/ui/components/base/icon-editor-modal/render-icon'
+import { Dialog } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
-import type * as FileSystem from 'effect/FileSystem'
+import * as FileSystem from 'effect/FileSystem'
 import * as Option from 'effect/Option'
 import { KeyValueStore } from 'effect/persistence'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { Command, Query } from 'effect/ui'
 
 import { engines, onEngine } from '../content/engineCall.ts'
@@ -115,6 +122,93 @@ export class SaveEditedIcon extends Command.Service<SaveEditedIcon>()('playing/S
 							Effect.tapError((cause) => Effect.logError('Could not keep the recent icon', cause)),
 							Effect.ignore,
 						)
+				}).pipe(Effect.provide(context))
+		}),
+	)
+}
+
+/** An image the user picks as an icon, or null when none was picked. */
+export class PickIcon extends Command.Service<PickIcon>()('playing/PickIcon', {
+	success: Schema.NullOr(Schema.String),
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Dialog.Dialog,
+			(dialog) => () =>
+				dialog
+					.openFile({
+						filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
+					})
+					.pipe(Effect.map((path) => path ?? null)),
+		),
+	)
+}
+
+/** The icon a copy of an instance gets in place of its source's. */
+export const CopiedIcon = Schema.TaggedUnion({
+	/** The source's own. */
+	Same: {},
+	None: {},
+	Drawn: { config: IconConfig, symbolAsset: Schema.String },
+	File: { path: Schema.String },
+})
+export type CopiedIcon = typeof CopiedIcon.Type
+
+/** The icon on another background, so a copy can be told from its source, or the same icon. */
+export const recoloured = (config: IconConfig | null): CopiedIcon => {
+	const symbolAsset = config === null ? undefined : getIconSymbolAsset(config.symbol)
+	if (config === null || symbolAsset === undefined) return CopiedIcon.cases.Same.make({})
+	const others = backgroundOptions.filter(
+		({ background }) =>
+			!sameIcon(
+				{ symbol: config.symbol, background },
+				{ symbol: config.symbol, background: config.background },
+			),
+	)
+	// @effect-diagnostics-next-line globalRandom:off -- picked in a component's `init`, which runs no Effect
+	const { background } = others[Math.floor(Math.random() * others.length)] ?? config
+	return CopiedIcon.cases.Drawn.make({
+		config: { symbol: config.symbol, background: { ...background } },
+		symbolAsset,
+	})
+}
+
+/** Gives a copy its own icon once the engine lists it, which is moments after its install starts. */
+export class SetCopiedIcon extends Command.Service<SetCopiedIcon>()('playing/SetCopiedIcon', {
+	args: { instanceId: Schema.String, icon: CopiedIcon },
+	error: ActionFailed,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const context = yield* engines
+			const engine = yield* Engine
+			const fs = yield* FileSystem.FileSystem
+			const failed = (error: { readonly message: string }) =>
+				new ActionFailed({ reason: error.message })
+			return ({ instanceId, icon }) =>
+				Effect.gen(function* () {
+					if (icon._tag === 'Same') return
+					const listed = yield* engine.WatchInstances().pipe(
+						Stream.filter((instances) => instances.some(({ id }) => id === instanceId)),
+						Stream.runHead,
+						Effect.timeoutOption('10 seconds'),
+						Effect.mapError(failed),
+					)
+					// An install that failed first has no instance; the download manager says so.
+					if (Option.isNone(listed)) return
+					yield* CopiedIcon.match(icon, {
+						Same: () => Effect.void,
+						None: () =>
+							engine
+								.RemoveInstanceIcon({ instanceId })
+								.pipe(Effect.catchTags({ NoIcon: () => Effect.void }), Effect.mapError(failed)),
+						Drawn: ({ config, symbolAsset }) => saveIcon(local, instanceId, config, symbolAsset),
+						File: ({ path }) =>
+							fs.readFile(path).pipe(
+								Effect.flatMap((image) => engine.SetInstanceIcon({ instanceId, image })),
+								Effect.mapError(failed),
+							),
+					})
 				}).pipe(Effect.provide(context))
 		}),
 	)

@@ -214,6 +214,8 @@ export const SandboxSettingsFormNoDeps = Html.component({
 		settings: SandboxSettings,
 		/** Words it for one instance instead of every instance. */
 		instance: Schema.optional(Schema.Boolean),
+		/** The settings are the App's to change: they show faded and take no input. */
+		disabled: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		/** The folder being typed. */
@@ -285,7 +287,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
-		const { settings, instance = false } = h.props
+		const { settings, instance = false, disabled = false } = h.props
 		const sandboxed = settings.mode !== 'never'
 		const unavailableReason = AsyncResult.isSuccess(h.queries.unavailable)
 			? h.queries.unavailable.value
@@ -340,7 +342,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 							}),
 						),
 					],
-				}).class('shadow-none'),
+				}).class('shadow-none transition-opacity', disabled && 'opacity-60'),
 				unavailableReason !== null &&
 					sandboxed &&
 					Admonition(h, {
@@ -353,12 +355,14 @@ export const SandboxSettingsFormNoDeps = Html.component({
 					intl.formatMessage(instance ? messages.instanceDescription : messages.description),
 					sandboxed,
 					(on) => Message.ToggledSandbox({ on }),
-				),
+				)
+					.class('transition-opacity', disabled && 'opacity-60')
+					.attr('inert', disabled ? '' : undefined),
 			),
 			h.div.class('border-0 border-t border-solid border-surface-5 pt-6').children(
 				h.div
-					.class('transition-opacity', !sandboxed && 'opacity-60')
-					.attr('inert', sandboxed ? undefined : '')
+					.class('transition-opacity', (disabled || !sandboxed) && 'opacity-60')
+					.attr('inert', disabled || !sandboxed ? '' : undefined)
 					.children(
 						h.h2
 							.class('m-0 text-xl font-semibold text-contrast')
@@ -389,6 +393,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 										Input(h, {
 											key: 'sandbox-folder',
 											value: model.folder,
+											size: 'medium',
 											placeholder: intl.formatMessage(messages.folderPlaceholder),
 											inputAttrs: { 'aria-label': intl.formatMessage(messages.folderPlaceholder) },
 											wrapperClass: 'min-w-0 flex-1',
@@ -462,7 +467,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 									description: intl.formatMessage(risk.title),
 									color: 'white',
 									class:
-										'w-full !items-start rounded-2xl border !border-solid border-surface-5 !bg-surface-4 !p-3',
+										'w-full !items-start rounded-[18px] border !border-solid border-surface-5 !bg-surface-4 !p-3',
 									onInput: (value) => Message.ToggledRisk({ index, value }),
 									children: [
 										h.span

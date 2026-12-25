@@ -1,6 +1,7 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { GetUsers, WatchAccounts } from '@amberite/client-runtime/queries/desktop'
+import { LoadingBars } from '@amberite/client-runtime/queries/playing/LoadingBars'
 import { ShareUpdatePreview } from '@amberite/client-runtime/queries/sharing'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import type { Accounts } from '@amberite/contracts/accounts'
@@ -27,6 +28,7 @@ import { Html } from 'effect/ui/html'
 
 import { ActionFailed } from '../../playing/commands.ts'
 import { coresOf, linkedServers } from '../linked-servers.ts'
+import { isUploading, Pushes, uploadedFraction } from '../pushes.ts'
 import { shareFailed, shareFailedNotification, shareUnavailable } from '../share-errors.ts'
 import { PushButton } from './PushButton.ts'
 
@@ -133,7 +135,7 @@ const InstanceBannersEvents = UiSchema.TaggedEnum({
 })
 
 /** The share is another account's than the one signed in, null while that is unknown. */
-const isWrongAccount = (
+export const isWrongAccount = (
 	instance: Instance,
 	accounts: AsyncResult.AsyncResult<Accounts, unknown>,
 ) => {
@@ -149,7 +151,11 @@ const isWrongAccount = (
  */
 export const InstanceBannersNoDeps = Html.component({
 	name: 'InstanceBanners',
-	props: Schema.Struct({ instance: Instance }),
+	props: Schema.Struct({
+		instance: Instance,
+		/** Why its share could not be read on the last Play. */
+		unavailable: Schema.optional(Schema.NullOr(SharedInstanceUnavailableReason)),
+	}),
 	model: Schema.Struct({
 		expanded: Schema.Boolean,
 		lockExpanded: Schema.Boolean,
@@ -160,7 +166,7 @@ export const InstanceBannersNoDeps = Html.component({
 	}),
 	message: Message,
 	events: InstanceBannersEvents,
-	reads: { intl: I18n },
+	reads: { intl: I18n, pushes: Pushes },
 	queries: {
 		accounts: { query: WatchAccounts, args: () => ({}) },
 		users: {
@@ -180,6 +186,10 @@ export const InstanceBannersNoDeps = Html.component({
 					? { instanceId: instance.id }
 					: undefined,
 			onChange: () => Message.ChangedPreview(),
+		},
+		bars: {
+			query: LoadingBars,
+			args: ({ props, reads }) => (isUploading(reads.pushes, props.instance.id) ? {} : undefined),
 		},
 		cores: { query: AccountCores, args: () => ({}) },
 		servers: {
@@ -262,7 +272,9 @@ export const InstanceBannersNoDeps = Html.component({
 		const owner = share?.role === 'owner'
 		const wrongAccount = isWrongAccount(instance, accounts)
 		const manages = owner && !instance.quarantined && instance.installStage === 'installed'
-		const unavailable = instance.quarantined ? 'quarantined' : model.unavailable
+		const unavailable = instance.quarantined
+			? 'quarantined'
+			: (model.unavailable ?? h.props.unavailable ?? null)
 		const failed = linkedServers(instance.id, cores, servers).filter(
 			({ linked }) => linked.state === 'failed',
 		)
@@ -388,6 +400,9 @@ export const InstanceBannersNoDeps = Html.component({
 			}),
 		})
 
+		const uploaded = isUploading(h.reads.pushes, instance.id)
+			? uploadedFraction(h.queries.bars, instance.id)
+			: undefined
 		const stale = () => ({
 			id: 'shared-instance-stale',
 			type: 'warning' as const,
@@ -396,6 +411,8 @@ export const InstanceBannersNoDeps = Html.component({
 				inlineActions: true,
 				header: t(messages.changesHeader),
 				body: t(messages.changesBody),
+				progress: uploaded === undefined ? undefined : (uploaded ?? 0),
+				waiting: uploaded === null,
 				actions: [push('push-stale')],
 			}),
 		})
@@ -448,6 +465,7 @@ export const InstanceBanners = InstanceBannersNoDeps.pipe(
 			AccountCores.layer,
 			CoreServers.layer,
 			DismissRestored.layer,
+			LoadingBars.layer,
 		),
 	),
 )

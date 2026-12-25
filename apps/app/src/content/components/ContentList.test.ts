@@ -13,6 +13,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
+import { clientSettings } from '../../settings/fixtures.ts'
 import { ChangeContent, SetSides } from '../commands.ts'
 import { defaultContentView } from '../content-view.ts'
 import { ContentList } from './ContentList.ts'
@@ -87,6 +88,7 @@ it.effect(
 				.loaded('runs', [])
 				.loaded('groups', [])
 				.loaded('view', defaultContentView)
+				.loaded('settings', clientSettings)
 				.loaded('content', [file('mods/a.jar'), file('mods/b.jar')])
 				.loaded('linked', null)
 				.expectMount(StickyObserverMount({ label: 'ContentTable' }))
@@ -118,6 +120,7 @@ it.effect('what a bulk delete could not take stays selected', () =>
 			.loaded('runs', [])
 			.loaded('groups', [])
 			.loaded('view', defaultContentView)
+			.loaded('settings', clientSettings)
 			.loaded('content', [file('mods/a.jar'), file('mods/b.jar')])
 			.loaded('linked', null)
 			.expectMount(StickyObserverMount({ label: 'ContentTable' }))
@@ -159,6 +162,7 @@ it.effect('a file the running server holds says to stop it, and the list stays',
 			.loaded('runs', [])
 			.loaded('groups', [])
 			.loaded('view', defaultContentView)
+			.loaded('settings', clientSettings)
 			.loaded('content', [file('mods/lithium.jar')])
 			.loaded('linked', null)
 			.expectMount(StickyObserverMount({ label: 'ContentTable' }))
@@ -199,6 +203,7 @@ it.effect('the content of an instance still installing cannot change', () =>
 			.loaded('runs', [])
 			.loaded('groups', [])
 			.loaded('view', defaultContentView)
+			.loaded('settings', clientSettings)
 			.loaded('content', [file('mods/a.jar')])
 			.loaded('linked', null)
 			.expectMount(StickyObserverMount({ label: 'ContentTable' }))
@@ -233,7 +238,7 @@ const pack: Project = {
 	updated: DateTime.makeUnsafe(0),
 }
 
-it.effect('an instance that does not exist says so and links home', () =>
+it.effect('an instance that does not exist shows nothing, as its page goes Home', () =>
 	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
@@ -241,12 +246,13 @@ it.effect('an instance that does not exist says so and links home', () =>
 			.loaded('runs', [])
 			.loaded('groups', [])
 			.loaded('view', defaultContentView)
+			.loaded('settings', clientSettings)
 			.loadFailed('content', new InstanceNotFound({ instanceId: 'local:survival' }))
 			.loaded('linked', null)
 			.expect(Locator.text('This instance doesn’t exist'))
-			.toExist()
-			.expect(HtmlLocator.role('link', { name: 'Back to home' }))
-			.toHaveAttribute('href', '/'),
+			.toBeAbsent()
+			.expect(Locator.text('Failed to load content'))
+			.toBeAbsent(),
 	),
 )
 
@@ -277,6 +283,7 @@ const serverContent = (row: ContentRow) =>
 			.loaded('runs', [])
 			.loaded('groups', [])
 			.loaded('view', defaultContentView)
+			.loaded('settings', clientSettings)
 			.loaded('content', [row])
 			.loaded('linked', null)
 			.expectMount(StickyObserverMount({ label: 'ContentTable' }))

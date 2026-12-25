@@ -22,5 +22,5 @@ pub use self::orchestration::{
     GlobalSyncedOptions, get_global_options, get_synced_options_folder,
     prepare_instance_update, reconcile_changed_file, reconcile_instance,
     reconcile_instance_after_pack_update, remove_generated_instance_files,
-    start, synced_options_path,
+    start, stop_instance_option, synced_options_path,
 };

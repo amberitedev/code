@@ -5,8 +5,10 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
+import { clientSettings } from '../../settings/fixtures.ts'
 import { ConfirmInstallation } from '../../installation/ConfirmInstallation.ts'
 import { InstallModpackOver } from '../../installation/modpack.ts'
 import { LinkedModpackCard } from './LinkedModpackCard.ts'
@@ -66,6 +68,8 @@ it.effect('an up to date modpack can switch version, which asks before it instal
 			instanceId: 'survival',
 			name: 'Survival',
 			linked,
+			packName: null,
+			iconPath: null,
 			updating: false,
 			canSwitch: true,
 			gameVersion: '1.21.1',
@@ -75,6 +79,7 @@ it.effect('an up to date modpack can switch version, which asks before it instal
 			scene
 				.shared(I18n, englishIntl)
 				.loaded('content', [])
+				.loaded('settings', clientSettings)
 				.click(switchVersion)
 				.childEmit(SwitchVersionModal, 'versions', {
 					_tag: 'PickedPack',
@@ -98,5 +103,31 @@ it.effect('an up to date modpack can switch version, which asks before it instal
 					}),
 				)
 				.resolve(InstallModpackOver, Component.noop),
+	),
+)
+
+it.effect('an uploaded modpack shows its name and what it brings, with no version to switch', () =>
+	Effect.map(
+		HtmlScene.make(LinkedModpackCard, {
+			where: { _tag: 'Local' },
+			instanceId: 'survival',
+			name: 'Survival',
+			linked: null,
+			packName: 'My own pack',
+			iconPath: null,
+			updating: false,
+			canSwitch: false,
+			gameVersion: '1.21.1',
+			loader: 'fabric',
+		}),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('content', [])
+				.loaded('settings', clientSettings)
+				.expect(Locator.text('My own pack'))
+				.toExist()
+				.expect(switchVersion)
+				.toBeAbsent(),
 	),
 )

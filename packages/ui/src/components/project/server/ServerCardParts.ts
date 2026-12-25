@@ -11,6 +11,7 @@ import { SERVER_REGIONS } from '../../../utils/server-search.ts'
 import { Avatar } from '../../base/Avatar.ts'
 import { TagItem } from '../../base/TagItem.ts'
 import { HoverTip } from '../../floating/HoverTip.ts'
+import { Tooltip } from '../../floating/Tooltip.ts'
 import { CardTip } from '../card/CardTip.ts'
 
 const messages = defineMessages({
@@ -193,7 +194,7 @@ export const ServerRegion = <M>(
 			})
 }
 
-/** The modpack a server runs, with its icon. */
+/** The modpack a server runs, with its icon. With a `link` it opens the modpack's page. */
 export const ServerModpackContent = <M>(
 	h: Html.H<M>,
 	{
@@ -202,6 +203,7 @@ export const ServerModpackContent = <M>(
 		name,
 		icon,
 		custom,
+		link,
 	}: {
 		/** Tells this icon from another card's. */
 		readonly key: string
@@ -210,22 +212,24 @@ export const ServerModpackContent = <M>(
 		readonly icon: string | null | undefined
 		/** The server project is its own modpack. */
 		readonly custom: boolean
+		readonly link?: string | undefined
 	},
 ) =>
-	HoverTip(h, {
+	Tooltip(h, {
 		key: `modpack-tip:${key}`,
 		text: custom ? intl.formatMessage(messages.customModpack) : name,
-		// Shrinks no further than a readable name, not to an icon and a letter.
-		class: 'min-w-20 shrink',
-		trigger: h.div
-			.class('flex min-w-0 flex-shrink smart-clickable:allow-pointer-events text-primary')
+		trigger: h.a
+			.attr('href', link)
+			.attr('tabindex', link === undefined ? '0' : undefined)
+			.class(
+				'flex gap-1.5 items-center flex-shrink overflow-hidden smart-clickable:allow-pointer-events text-primary',
+				link !== undefined && 'hover:underline cursor-pointer',
+			)
 			.children(
-				h.div.class('flex gap-1.5 items-center flex-shrink overflow-hidden').children(
-					Avatar(h, {
-						key: `modpack-icon:${key}`,
-						props: { src: icon ?? null, alt: '', size: '24px' },
-					}),
-					h.span.class('truncate font-medium').children(name),
-				),
+				Avatar(h, {
+					key: `modpack-icon:${key}`,
+					props: { src: icon ?? null, alt: '', size: '24px' },
+				}),
+				h.span.class('truncate font-medium').children(name),
 			),
 	})

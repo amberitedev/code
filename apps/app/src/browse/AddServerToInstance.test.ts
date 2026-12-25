@@ -42,7 +42,7 @@ it.effect('an instance shows the server as added once it went in, or can be trie
 			.sent(
 				Notifications,
 				NotificationChange.Added({
-					notification: { title: 'Could not add Friendly SMP', text: 'No.', type: 'error' },
+					notification: { title: 'An error occurred', text: 'No.', type: 'error' },
 				}),
 			)
 			.click(button('Add'))

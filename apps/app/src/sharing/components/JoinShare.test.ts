@@ -119,7 +119,7 @@ it.effect('a share that is gone says so instead of opening', () =>
 				NotificationChange.Added({
 					notification: {
 						title: 'Shared instance unavailable',
-						text: "This instance is no longer shared. Its content stays on this device, but it won't get updates.",
+						text: 'We couldn’t find this shared instance. Your installed content is still on this device.',
 						type: 'warning',
 					},
 				}),

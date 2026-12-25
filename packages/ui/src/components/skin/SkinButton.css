@@ -1,7 +1,7 @@
 .skin-button {
 	aspect-ratio: 31 / 40;
 	border-color: var(--surface-4);
-	border-radius: var(--radius-panel);
+	border-radius: 20px;
 	background: var(--surface-3);
 	isolation: isolate;
 	box-shadow:
@@ -77,7 +77,7 @@
 }
 
 .skin-button__fade-in {
-	animation: skin-button-fade-in 350ms ease-in-out;
+	animation: skin-button-fade-in 100ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @keyframes skin-button-fade-in {

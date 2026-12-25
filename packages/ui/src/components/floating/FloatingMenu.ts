@@ -1,4 +1,5 @@
 import './FloatingMenu.css'
+import './Tooltip.css'
 
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -68,6 +69,7 @@ export const FloatingMenu = Html.component({
 				align: h.props.align ?? 'center',
 				sideOffset: 8,
 				collisionPadding: 8,
+				arrowPadding: 12,
 			},
 			onEmit: {
 				RequestedOpen: () => Message.RequestedOpen(),
@@ -82,6 +84,8 @@ export const FloatingMenu = Html.component({
 								.attrs({ type: 'button', 'aria-label': h.props.label })
 								.class(h.props.class),
 							openOnHover: h.props.openOnHover,
+							delay: 0,
+							closeDelay: 80,
 							disabled: h.props.disabled,
 						})
 						.children(h.slots.default),
@@ -90,7 +94,7 @@ export const FloatingMenu = Html.component({
 							popover
 								.popup(
 									h.div.class(
-										'floating-menu v-popper__inner text-sm font-medium text-contrast',
+										'floating-menu v-popper__inner relative overflow-visible text-sm font-medium text-contrast',
 										h.props.panelClass,
 									),
 								)
@@ -101,7 +105,14 @@ export const FloatingMenu = Html.component({
 								)
 								.on('keydown', ({ key }) => (key === 'Enter' ? Message.PickedInPanel() : undefined))
 								.on('keyup', ({ key }) => (key === ' ' ? Message.PickedInPanel() : undefined))
-								.children(h.slots.popper),
+								.children(
+									h.div.class('overflow-y-auto').children(h.slots.popper),
+									popover.arrow(
+										h.div.class(
+											'tooltip-arrow pointer-events-none z-10 size-2 border-0 border-b border-r border-solid border-(color:--_popper-arrow-border) bg-(--_popper-arrow-bg)',
+										),
+									),
+								),
 						),
 					),
 				),

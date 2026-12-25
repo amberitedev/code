@@ -1,6 +1,6 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
-import { IconConfig, ImportLauncherType, type ModLoader } from '@amberite/contracts/engine'
+import { IconConfig, ImportLauncherType } from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
@@ -16,7 +16,6 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
-import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
@@ -38,6 +37,7 @@ import {
 	LoaderChoice,
 	LoaderFields,
 	loaderVersionArg,
+	loaderVersionId,
 	pickedGameVersion,
 } from '../../creation/LoaderFields.ts'
 import { PickedProjectCard } from '../../creation/PickedProjectCard.ts'
@@ -53,8 +53,8 @@ import {
 	Ticked,
 } from '../../shell/new-instance.ts'
 import { ActionFailed } from '../commands.ts'
-import { drawIconFile, RecentIcons } from '../icons.ts'
-import { newInstanceLoaders } from '../newInstance.ts'
+import { drawIconFile, PickIcon, RecentIcons } from '../icons.ts'
+import { creationLoaders, defaultInstanceName, projectLoaders } from '../newInstance.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
 
 const messages = defineMessages({
@@ -70,10 +70,7 @@ const messages = defineMessages({
 		id: 'creation-flow.modal.import-instance.launcher-instances.title',
 		defaultMessage: 'Launcher instances',
 	},
-	clearAll: {
-		id: 'creation-flow.modal.import-instance.selection.clear-all',
-		defaultMessage: 'Clear all',
-	},
+	clearAll: { id: 'button.clear-all', defaultMessage: 'Clear all' },
 	detecting: {
 		id: 'creation-flow.modal.import-instance.detecting-launcher-instances',
 		defaultMessage: 'Detecting launcher instances...',
@@ -116,10 +113,15 @@ const messages = defineMessages({
 		id: 'app.new-instance.failed',
 		defaultMessage: 'Could not create the instance',
 	},
-	removeIcon: { id: 'creation-flow.modal.custom-setup.icon.remove', defaultMessage: 'Remove icon' },
 })
 
-const launchers = ImportLauncherType.literals.filter((launcher) => launcher !== 'Unknown')
+const launchers = [
+	'MultiMC',
+	'GDLauncher',
+	'ATLauncher',
+	'Curseforge',
+	'PrismLauncher',
+] as const satisfies ReadonlyArray<ImportLauncherType>
 
 const lastSegment = (path: string) => path.split(/[\\/]/).findLast((part) => part !== '') ?? path
 
@@ -130,51 +132,41 @@ const ImportSource = Schema.Struct({
 	basePath: Schema.String,
 	instances: Schema.Array(Schema.String),
 })
+type ImportSource = typeof ImportSource.Type
 
-/**
- * Every launcher's default folder that exists, and each of `custom`, with the instances found in
- * them. The engine guesses a custom folder's launcher. Folders with no instances are left out.
- */
+/** The source's instances that the search leaves. */
+const matching = ({ instances }: ImportSource, search: string) => {
+	const query = search.trim().toLowerCase()
+	return query === '' ? instances : instances.filter((name) => name.toLowerCase().includes(query))
+}
+
+/** Every launcher whose default folder exists and has instances in it. */
 class DetectedLaunchers extends Query.Service<DetectedLaunchers>()('playing/DetectedLaunchers', {
-	args: { custom: Schema.Array(Schema.String) },
 	success: Schema.Array(ImportSource),
-	staleTime: 'Infinity',
+	staleTime: '0 millis',
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(Desktop, (desktop) => ({ custom }) => {
-			const instancesAt = (launcherType: ImportLauncherType, basePath: string) =>
-				desktop
-					.ListImportableInstances({ launcherType, basePath })
-					.pipe(Effect.catchTags({ LauncherFolderUnreadable: () => Effect.succeed([]) }))
-			const defaults = Effect.forEach(
-				launchers,
-				(launcherType) =>
-					Effect.gen(function* () {
-						const basePath = yield* desktop.GetDefaultLauncherPath({ launcherType })
-						if (basePath === null) return []
-						const instances = yield* instancesAt(launcherType, basePath)
-						return [{ name: launcherType, launcherType, basePath, instances }]
-					}),
-				{ concurrency: 'unbounded' },
-			)
-			const customs = Effect.forEach(
-				custom,
-				(basePath) =>
-					Effect.map(instancesAt('Unknown', basePath), (instances) => ({
-						name: lastSegment(basePath),
-						launcherType: 'Unknown' as const,
-						basePath,
-						instances,
-					})),
-				{ concurrency: 'unbounded' },
-			)
-			return Effect.all([defaults, customs]).pipe(
-				Effect.map(([found, extra]) =>
-					[...found.flat(), ...extra].filter((source) => source.instances.length > 0),
-				),
-				Effect.orDie,
-			)
-		}),
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				Effect.forEach(
+					launchers,
+					(launcherType) =>
+						Effect.gen(function* () {
+							const basePath = yield* desktop.GetDefaultLauncherPath({ launcherType })
+							if (basePath === null) return []
+							const instances = yield* desktop.ListImportableInstances({ launcherType, basePath })
+							return instances.length === 0
+								? []
+								: [{ name: launcherType, launcherType, basePath, instances }]
+						}).pipe(
+							Effect.catchCause((cause) =>
+								Effect.as(Effect.logWarning('Could not read a launcher', cause), []),
+							),
+						),
+					{ concurrency: 'unbounded' },
+				).pipe(Effect.map((found) => found.flat())),
+		),
 	)
 }
 
@@ -214,23 +206,6 @@ class DrawIcon extends Command.Service<DrawIcon>()('playing/DrawIcon', {
 	)
 }
 
-/** An image the user picks as the icon, or null when none was picked. */
-class PickIcon extends Command.Service<PickIcon>()('playing/PickNewInstanceIcon', {
-	success: Schema.NullOr(ChosenIcon),
-}) {
-	static readonly layer = this.toLayer(
-		Effect.map(
-			Dialog.Dialog,
-			(dialog) => () =>
-				dialog
-					.openFile({
-						filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
-					})
-					.pipe(Effect.map((path) => (path === undefined ? null : { path, config: null }))),
-		),
-	)
-}
-
 /** A folder the user picks, or null when none was picked. */
 class PickFolder extends Command.Service<PickFolder>()('playing/PickFolder', {
 	success: Schema.NullOr(Schema.String),
@@ -243,10 +218,10 @@ class PickFolder extends Command.Service<PickFolder>()('playing/PickFolder', {
 	)
 }
 
-/** Whether a launcher folder the user typed holds any instances to import. */
+/** The instances to import from a launcher folder the user typed. The engine guesses its launcher. */
 class CheckLauncherPath extends Command.Service<CheckLauncherPath>()('playing/CheckLauncherPath', {
 	args: { path: Schema.String },
-	success: Schema.Boolean,
+	success: ImportSource,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -254,9 +229,13 @@ class CheckLauncherPath extends Command.Service<CheckLauncherPath>()('playing/Ch
 			(desktop) =>
 				({ path }) =>
 					desktop.ListImportableInstances({ launcherType: 'Unknown', basePath: path }).pipe(
-						Effect.map((instances) => instances.length > 0),
-						Effect.catchTags({ LauncherFolderUnreadable: () => Effect.succeed(false) }),
-						Effect.orDie,
+						Effect.catchCause(() => Effect.succeed([])),
+						Effect.map((instances) => ({
+							name: lastSegment(path),
+							launcherType: 'Unknown' as const,
+							basePath: path,
+							instances,
+						})),
 					),
 		),
 	)
@@ -290,7 +269,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCreate: {},
 	ClickedPickFile: {},
 	PickedFile: { path: Schema.NullOr(Schema.String) },
-	CheckedLauncherPath: { path: Schema.String, found: Schema.Boolean },
+	CheckedLauncherPath: { source: ImportSource },
 	ClickedBrowseLauncher: {},
 	PickedFolder: { path: Schema.NullOr(Schema.String) },
 	TypedLauncherPath: { text: Schema.String },
@@ -322,8 +301,10 @@ const Model = Schema.Struct({
 	iconEditor: Schema.Boolean,
 	importSearch: Schema.String,
 	collapsed: Schema.Array(Schema.String),
+	/** What was folded before the search opened every launcher with a match. */
+	collapsedBeforeSearch: Schema.NullOr(Schema.Array(Schema.String)),
 	importing: Schema.Array(Ticked),
-	customPaths: Schema.Array(Schema.String),
+	customSources: Schema.Array(ImportSource),
 	addingPath: Schema.Boolean,
 	newPath: Schema.String,
 })
@@ -338,19 +319,37 @@ const fresh = (tab: NewInstanceTab): Model => ({
 	iconEditor: false,
 	importSearch: '',
 	collapsed: [],
+	collapsedBeforeSearch: null,
 	importing: [],
-	customPaths: [],
+	customSources: [],
 	addingPath: false,
 	newPath: '',
 })
 
 const sameTick = (a: Ticked, b: Ticked) => a.basePath === b.basePath && a.folder === b.folder
 
+type Detected = AsyncResult.AsyncResult<ReadonlyArray<ImportSource>>
+
+const sourcesOf = ({ customSources }: Pick<Model, 'customSources'>, detected: Detected) => [
+	...AsyncResult.getOrElse(detected, (): ReadonlyArray<ImportSource> => []),
+	...customSources,
+]
+
 /** The loaders a project can run on; with none named, any. */
-const loadersFor = (project: PickedProject | null) =>
-	project === null || project.loaders.length === 0
-		? newInstanceLoaders
-		: newInstanceLoaders.filter((loader) => project.loaders.includes(loader))
+const loadersFor = (project: PickedProject | null) => {
+	const named = projectLoaders.filter((loader) => project?.loaders.includes(loader))
+	return named.length === 0 ? creationLoaders : named
+}
+
+/** The custom setup of a project, on its newest release and first loader. */
+const withProject = (project: PickedProject) => ({
+	tab: 'custom-setup' as const,
+	project,
+	name: project.title,
+	loader: freshChoice(
+		projectLoaders.find((loader) => project.loaders.includes(loader)) ?? 'fabric',
+	),
+})
 
 /** What the loader step offers, from this dialog's queries. */
 const offerOf = (
@@ -363,20 +362,21 @@ const offerOf = (
 	server: false,
 })
 
-/** "Fabric 1.21.1", with a number after it when an instance already has that name. */
-const autoName = (
-	loader: ModLoader,
-	version: string | undefined,
-	instances: AsyncResult.AsyncResult<ReadonlyArray<{ readonly name: string }>>,
-) => {
-	if (version === undefined) return ''
-	const base = `${formatLoaderLabel(loader)} ${version}`
-	const taken = new Set(AsyncResult.getOrElse(instances, () => []).map((each) => each.name))
-	if (!taken.has(base)) return base
-	let counter = 1
-	while (taken.has(`${base} (${counter})`)) counter++
-	return `${base} (${counter})`
-}
+const namesOf = (instances: AsyncResult.AsyncResult<ReadonlyArray<{ readonly name: string }>>) =>
+	AsyncResult.getOrElse(instances, () => []).map(({ name }) => name)
+
+/** The game version to create with, or `undefined` while the setup is not complete. */
+const readyGameVersion = (
+	model: Pick<Model, 'project' | 'loader'>,
+	queries: Parameters<typeof offerOf>[1] & {
+		readonly loaderVersions: Parameters<typeof loaderVersionId>[1]
+	},
+) =>
+	model.loader.loader === 'vanilla' ||
+	model.project !== null ||
+	loaderVersionId(model.loader, queries.loaderVersions) !== null
+		? pickedGameVersion(model.loader, offerOf(model, queries))
+		: undefined
 
 /**
  * The old creation flow for an instance: choose how to start (search a project, a custom loader and
@@ -388,8 +388,6 @@ const NewInstanceModalNoDeps = Html.component({
 	props: Schema.Struct({
 		open: Schema.Boolean,
 		tab: NewInstanceTab,
-		/** A project another dialog picked, which the custom setup starts from. */
-		project: Schema.NullOr(PickedProject),
 	}),
 	model: Model,
 	message: Message,
@@ -407,7 +405,7 @@ const NewInstanceModalNoDeps = Html.component({
 			args: ({ model, queries }) => {
 				const { loader } = model.loader
 				const gameVersion = pickedGameVersion(model.loader, offerOf(model, queries))
-				return loader === 'vanilla' || gameVersion === undefined
+				return loader === 'vanilla' || model.project !== null || gameVersion === undefined
 					? undefined
 					: { loader, gameVersion }
 			},
@@ -415,29 +413,12 @@ const NewInstanceModalNoDeps = Html.component({
 		instances: { query: LocalInstances, args: () => ({}) },
 		detected: {
 			query: DetectedLaunchers,
-			args: ({ model }) =>
-				model.tab === 'import-instance' ? { custom: model.customPaths } : undefined,
+			args: ({ model }) => (model.tab === 'import-instance' ? {} : undefined),
 		},
 		recentIcons: { query: RecentIcons, args: () => ({}) },
 	},
 }).make({
-	init: ($) => {
-		const { tab, project } = $.props
-		if (project === null) return fresh(tab)
-		return $.set({
-			...fresh(tab),
-			project,
-			name: project.title,
-			loader: freshChoice(loadersFor(project)[0] ?? 'vanilla'),
-		}).run(
-			RandomizeIcon.make({ current: null }).pipe(
-				Command.match({
-					onSuccess: (icon) => Message.GotIcon({ icon }),
-					onFailure: (error) => Message.Failed({ reason: error.reason }),
-				}),
-			),
-		)
-	},
+	init: ({ props }) => fresh(props.tab),
 	update: {
 		// The old stage drew a random icon each time it opened.
 		WentTo: ($, { tab }) =>
@@ -455,26 +436,15 @@ const NewInstanceModalNoDeps = Html.component({
 							}),
 						),
 					)
-				: $.evolve({ tab }),
+				: $.evolve({ tab, addingPath: false, newPath: '' }),
 		PickedProject: ($, { project }) => {
-			const { projectId, versionId, title, iconUrl, projectType } = project
-			if (versionId === null) return $.model
-			if (projectType === 'modpack')
+			if (project.projectType === 'modpack')
 				return $.emit(
 					NewInstanceModalEvents.Create({
-						request: {
-							_tag: 'Modpack',
-							pack: { projectId, versionId, title, iconUrl },
-							duplicate: false,
-						},
+						request: { _tag: 'Modpack', projectId: project.projectId },
 					}),
 				).emit(NewInstanceModalEvents.Closed())
-			return $.evolve({
-				tab: 'custom-setup',
-				project,
-				name: title,
-				loader: freshChoice(loadersFor(project)[0] ?? 'vanilla'),
-			}).run(
+			return $.evolve(withProject(project)).run(
 				RandomizeIcon.make({ current: null }).pipe(
 					Command.match({
 						onSuccess: (icon) => Message.GotIcon({ icon }),
@@ -487,7 +457,13 @@ const NewInstanceModalNoDeps = Html.component({
 		ChangedName: ($, { name }) => $.evolve({ name }),
 		ChangedLoader: ($, { choice }) => $.evolve({ loader: choice }),
 		ClickedUploadIcon: ($) =>
-			$.run(PickIcon.make().pipe(Command.map((icon) => Message.GotIcon({ icon })))),
+			$.run(
+				PickIcon.make().pipe(
+					Command.map((path) =>
+						Message.GotIcon({ icon: path === null ? null : { path, config: null } }),
+					),
+				),
+			),
 		ClickedRandomizeIcon: ($) =>
 			$.run(
 				RandomizeIcon.make({ current: $.model.icon?.config ?? null }).pipe(
@@ -511,10 +487,13 @@ const NewInstanceModalNoDeps = Html.component({
 		// No icon means none was picked, so the current one stays.
 		GotIcon: ($, { icon }) => (icon === null ? $.model : $.evolve({ icon, iconEditor: false })),
 		ClickedCreate: ($) => {
-			const { loader } = $.model
-			const gameVersion = pickedGameVersion(loader, offerOf($.model, $.queries))
+			const { loader, project } = $.model
+			const gameVersion = readyGameVersion($.model, $.queries)
 			if (gameVersion === undefined) return $.model
-			const name = $.model.name.trim() || autoName(loader.loader, gameVersion, $.queries.instances)
+			const name =
+				$.model.name.trim() ||
+				(project?.title ??
+					defaultInstanceName(loader.loader, gameVersion, namesOf($.queries.instances)))
 			return $.emit(
 				NewInstanceModalEvents.Create({
 					request: {
@@ -522,9 +501,12 @@ const NewInstanceModalNoDeps = Html.component({
 						name,
 						gameVersion,
 						loader: loader.loader,
-						loaderVersion: loaderVersionArg(loader, $.queries.loaderVersions),
+						loaderVersion:
+							project !== null && loader.loader !== 'vanilla'
+								? 'latest'
+								: loaderVersionArg(loader, $.queries.loaderVersions),
 						icon: $.model.icon,
-						project: $.model.project,
+						project,
 					},
 				}),
 			).emit(NewInstanceModalEvents.Closed())
@@ -534,9 +516,11 @@ const NewInstanceModalNoDeps = Html.component({
 		PickedFile: ($, { path }) =>
 			path === null
 				? $.model
-				: $.emit(NewInstanceModalEvents.Create({ request: { _tag: 'ModpackFile', path } })).emit(
-						NewInstanceModalEvents.Closed(),
-					),
+				: $.emit(
+						NewInstanceModalEvents.Create({
+							request: { _tag: 'ModpackFile', path, confirmed: null },
+						}),
+					).emit(NewInstanceModalEvents.Closed()),
 		ClickedBrowseLauncher: ($) =>
 			$.run(PickFolder.make().pipe(Command.map((path) => Message.PickedFolder({ path })))),
 		PickedFolder: ($, { path }) => (path === null ? $.model : $.evolve({ newPath: path })),
@@ -544,17 +528,22 @@ const NewInstanceModalNoDeps = Html.component({
 		ShowedAddPath: ($) => $.evolve({ addingPath: true }),
 		ClickedAddLauncherPath: ($) => {
 			const path = $.model.newPath.trim()
-			return path === '' || $.model.customPaths.includes(path)
+			return path === '' ||
+				sourcesOf($.model, $.queries.detected).some(({ basePath }) => basePath === path)
 				? $.model
 				: $.run(
 						CheckLauncherPath.make({ path }).pipe(
-							Command.map((found) => Message.CheckedLauncherPath({ path, found })),
+							Command.map((source) => Message.CheckedLauncherPath({ source })),
 						),
 					)
 		},
-		CheckedLauncherPath: ($, { path, found }) =>
-			found
-				? $.evolve({ customPaths: [...$.model.customPaths, path], newPath: '', addingPath: false })
+		CheckedLauncherPath: ($, { source }) =>
+			source.instances.length > 0
+				? $.evolve({
+						customSources: (sources) => [...sources, source],
+						newPath: '',
+						addingPath: false,
+					})
 				: $.send(
 						Notifications,
 						NotificationChange.Added({
@@ -565,7 +554,23 @@ const NewInstanceModalNoDeps = Html.component({
 							},
 						}),
 					),
-		SearchedImport: ($, { text }) => $.evolve({ importSearch: text }),
+		SearchedImport: ($, { text }) => {
+			const { collapsed, collapsedBeforeSearch } = $.model
+			if (text.trim() === '')
+				return $.evolve({
+					importSearch: text,
+					collapsed: collapsedBeforeSearch ?? collapsed,
+					collapsedBeforeSearch: null,
+				})
+			const found = sourcesOf($.model, $.queries.detected)
+				.filter((source) => matching(source, text).length > 0)
+				.map(({ basePath }) => basePath)
+			return $.evolve({
+				importSearch: text,
+				collapsed: collapsed.filter((basePath) => !found.includes(basePath)),
+				collapsedBeforeSearch: collapsedBeforeSearch ?? collapsed,
+			})
+		},
 		ToggledExpanded: ($, { basePath }) =>
 			$.evolve({
 				collapsed: $.model.collapsed.includes(basePath)
@@ -579,17 +584,19 @@ const NewInstanceModalNoDeps = Html.component({
 					: [...$.model.importing, ticked],
 			}),
 		ToggledLauncher: ($, { basePath, on }) => {
-			const result = $.queries.detected
-			const source = AsyncResult.isSuccess(result)
-				? result.value.find((each) => each.basePath === basePath)
-				: undefined
+			const source = sourcesOf($.model, $.queries.detected).find(
+				(each) => each.basePath === basePath,
+			)
 			if (source === undefined) return $.model
-			const others = $.model.importing.filter((each) => each.basePath !== basePath)
+			const shown = matching(source, $.model.importSearch)
+			const others = $.model.importing.filter(
+				(each) => each.basePath !== basePath || !shown.includes(each.folder),
+			)
 			return $.evolve({
 				importing: on
 					? [
 							...others,
-							...source.instances.map((folder) => ({
+							...shown.map((folder) => ({
 								basePath,
 								launcherType: source.launcherType,
 								folder,
@@ -645,9 +652,12 @@ const NewInstanceModalNoDeps = Html.component({
 		const customBody = () => {
 			const { project, icon } = model
 			const supported = loadersFor(project)
-			const fromInstall = project !== null && project.projectId === h.props.project?.projectId
 			const offer = offerOf(model, h.queries)
 			const version = pickedGameVersion(model.loader, offer)
+			const placeholder =
+				version === undefined
+					? intl.formatMessage(messages.namePlaceholder)
+					: defaultInstanceName(model.loader.loader, version, namesOf(h.queries.instances))
 			return h.div.class('flex flex-col gap-6').children(
 				project !== null && PickedProjectCard(h, { intl, project }),
 				InstanceIconPicker(h, {
@@ -672,9 +682,7 @@ const NewInstanceModalNoDeps = Html.component({
 					Input(h, {
 						key: 'name',
 						value: model.name,
-						placeholder:
-							autoName(model.loader.loader, version, h.queries.instances) ||
-							intl.formatMessage(messages.namePlaceholder),
+						placeholder,
 						onInput: (value) => Message.ChangedName({ name: String(value ?? '') }),
 					}),
 				),
@@ -682,11 +690,10 @@ const NewInstanceModalNoDeps = Html.component({
 					intl,
 					choice: model.loader,
 					offer,
-					// From the install dialog every loader is listed, so it shows which ones the project lacks.
-					loaders: fromInstall ? newInstanceLoaders : supported,
+					loaders: supported,
 					supported,
-					projectType: project?.projectType,
 					loaderVersions: h.queries.loaderVersions,
+					picksLoaderVersion: project === null,
 					onChange: (choice) => Message.ChangedLoader({ choice }),
 				}),
 			)
@@ -694,14 +701,9 @@ const NewInstanceModalNoDeps = Html.component({
 
 		const importBody = () => {
 			const detected = h.queries.detected
-			const query = model.importSearch.trim().toLowerCase()
-			const sources = AsyncResult.isSuccess(detected) ? detected.value : []
-			const shownOf = (source: (typeof sources)[number]) =>
-				query === ''
-					? source.instances
-					: source.instances.filter((name) => name.toLowerCase().includes(query))
-			const visible = sources.filter((source) => shownOf(source).length > 0)
-			const isTicked = (source: (typeof sources)[number], folder: string) =>
+			const sources = sourcesOf(model, detected)
+			const visible = sources.filter((source) => matching(source, model.importSearch).length > 0)
+			const isTicked = (source: ImportSource, folder: string) =>
 				model.importing.some((each) => each.basePath === source.basePath && each.folder === folder)
 			return h.div.class('flex flex-col gap-2').children(
 				h.div.class('flex items-center justify-between').children(
@@ -711,7 +713,7 @@ const NewInstanceModalNoDeps = Html.component({
 						.on('click', Message.ClearedImport())
 						.children(intl.formatMessage(messages.clearAll)),
 				),
-				!AsyncResult.isSuccess(detected)
+				AsyncResult.isInitial(detected)
 					? h.div
 							.class('flex items-center justify-center py-8 text-sm text-secondary')
 							.children(intl.formatMessage(messages.detecting))
@@ -727,17 +729,17 @@ const NewInstanceModalNoDeps = Html.component({
 							visible.length > 0 &&
 								h.div.class('flex flex-col gap-2').children(
 									visible.map((source) => {
-										const count = source.instances.filter((folder) =>
-											isTicked(source, folder),
-										).length
+										const shown = matching(source, model.importSearch)
+										const count = shown.filter((folder) => isTicked(source, folder)).length
 										const open = !model.collapsed.includes(source.basePath)
 										return h.div
 											.key(source.basePath)
 											.class(
-												'flex flex-col overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm',
+												'card-surface flex flex-col overflow-clip rounded-[20px] bg-transparent shadow-none',
 											)
 											.children(
-												h.div
+												h.button
+													.attrs({ type: 'button', 'aria-expanded': open ? 'true' : 'false' })
 													.class(
 														'flex w-full cursor-pointer items-center gap-3 border-none bg-surface-3 p-3 text-left transition-colors',
 													)
@@ -749,8 +751,8 @@ const NewInstanceModalNoDeps = Html.component({
 														),
 														Checkbox(h, {
 															key: `all:${source.basePath}`,
-															value: count === source.instances.length,
-															indeterminate: count > 0 && count < source.instances.length,
+															value: count === shown.length,
+															indeterminate: count > 0 && count < shown.length,
 															onInput: (on) =>
 																Message.ToggledLauncher({ basePath: source.basePath, on }),
 														}),
@@ -767,7 +769,7 @@ const NewInstanceModalNoDeps = Html.component({
 													props: { collapsed: !open },
 													slots: {
 														body: h.div.class('flex flex-col').children(
-															shownOf(source).map((folder, index) =>
+															shown.map((folder, index) =>
 																h.div
 																	.key(folder)
 																	.class(
@@ -804,6 +806,7 @@ const NewInstanceModalNoDeps = Html.component({
 										Input(h, {
 											key: 'launcher-path',
 											value: model.newPath,
+											wrapperClass: 'flex-1',
 											placeholder: intl.formatMessage(messages.launcherPathPlaceholder),
 											onInput: (value) => Message.TypedLauncherPath({ text: String(value ?? '') }),
 										}),
@@ -861,7 +864,7 @@ const NewInstanceModalNoDeps = Html.component({
 				),
 				actions:
 					model.tab !== 'setup-type' &&
-					h.div.class('flex items-center justify-between gap-2').children(
+					h.div.class('mt-4 flex flex-col justify-end gap-2 sm:flex-row').children(
 						Button(h, { type: 'outlined' })
 							.on('click', Message.WentTo({ tab: 'setup-type' }))
 							.children(LeftArrowIcon(h), intl.formatMessage(commonMessages.backButton)),
@@ -869,8 +872,7 @@ const NewInstanceModalNoDeps = Html.component({
 							? Button(h, {
 									type: 'colored',
 									color: 'brand',
-									disabled:
-										pickedGameVersion(model.loader, offerOf(model, h.queries)) === undefined,
+									disabled: readyGameVersion(model, h.queries) === undefined,
 								})
 									.on('click', Message.ClickedCreate())
 									.children(PlusIcon(h), intl.formatMessage(messages.create))

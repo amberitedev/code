@@ -8,7 +8,9 @@ import { CoreRpcs } from '@amberite/contracts/core-rpcs'
 import { type AccountState, DesktopRpcs } from '@amberite/contracts/desktop'
 import { EngineRpcs } from '@amberite/contracts/engine'
 import type { ClientSettings } from '@amberite/contracts/settings'
+import { FileUrls } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import { type Rpc, type RpcGroup, RpcSchema } from 'effect/rpc'
@@ -75,8 +77,8 @@ const settings: ClientSettings = {
 	quickInstanceCount: 3,
 	alwaysShowCopyDetails: false,
 	hideInstalledModpacks: false,
-	advancedFiltersCollapsed: false,
-	dismissedPhotosensitivityFilterWarning: true,
+	advancedFiltersCollapsed: true,
+	dismissedPhotosensitivityFilterWarning: false,
 	friendsActiveCollapsed: false,
 	friendsOnlineCollapsed: false,
 	friendsOfflineCollapsed: false,
@@ -109,7 +111,12 @@ const settings: ClientSettings = {
 
 /** The App's clients in `world`, in place of `clients.ts` and the desktop host's. */
 export const pretend = (world: World) => {
-	const userId = world.account._tag === 'Known' ? world.account.user.id : null
+	const userId =
+		world.account._tag === 'Known'
+			? world.account.user.id
+			: world.account._tag === 'Unreachable'
+				? world.account.userId
+				: null
 	const signedIn = userId === null ? null : { userId, token: 'made-up' }
 	const desktop = client<Desktop['Service']>(DesktopRpcs, {
 		WatchStartup: () => still({ _tag: 'Ready' } as const),
@@ -126,9 +133,19 @@ export const pretend = (world: World) => {
 		RefreshAccount: () => Effect.void,
 		WatchClientSettings: () => still(settings),
 		GetClientSettings: () => Effect.succeed(settings),
+		WatchSharedSettings: () =>
+			still({
+				memory: { maximum: 2048 },
+				jvmArgs: [],
+				envVars: [],
+				hooks: { preLaunch: null, wrapper: null, postExit: null },
+			}),
 		WatchFriends: () => still({ userId, friends: [], blocked: [], connection: 'online' as const }),
 		WatchNotifications: () => still([]),
-		WatchMinecraftAccounts: () => still([]),
+		WatchMinecraftAccounts: () =>
+			still([{ id: '00000000-0000-4000-8000-000000000001', name: 'UiDev', active: true }]),
+		WatchOnboarding: () =>
+			still({ createdInstance: true, signedIntoMinecraft: true, showChecklist: false }),
 		WatchAppUpdate: () => still({ _tag: 'UpToDate' } as const),
 		WatchOpenRequests: () => still([]),
 		WatchScreenshots: () => still([]),
@@ -139,13 +156,32 @@ export const pretend = (world: World) => {
 		...world.desktop,
 	} satisfies Answers<typeof DesktopRpcs>)
 	const core = client<CoreClient>(CoreRpcs, world.core ?? {})
+	const written = new Map<string, string>()
 	return Layer.mergeAll(
+		// Made-up files are on the web, so a path is its own address. Only drawn icons are written.
+		Layer.succeed(FileUrls.FileUrls)({ url: (path) => written.get(path) ?? path }),
+		FileSystem.layerNoop({
+			makeTempFile: () => Effect.sync(() => `icon-${written.size}.png`),
+			readFile: (path) =>
+				Effect.promise(() =>
+					// Reads a made-up file of the states page, with no client to stand in for.
+					// @effect-diagnostics-next-line globalFetchInEffect:off
+					fetch(path).then(async (answer) => new Uint8Array(await answer.arrayBuffer())),
+				),
+			writeFile: (path, image) =>
+				Effect.sync(() => {
+					written.set(path, URL.createObjectURL(new Blob([new Uint8Array(image)])))
+				}),
+		}),
 		Layer.succeed(Engine)(
 			client<Engine['Service']>(EngineRpcs, {
 				WatchInstances: () => still([]),
 				WatchWorkflows: () => still([]),
 				WatchProcesses: () => still([]),
 				WatchLaunching: () => still([]),
+				WatchCrashes: () => still([]),
+				WatchWarnings: () => Stream.never,
+				WatchLoadingBars: () => still([]),
 				GetLoaderManifest: () =>
 					Effect.succeed({
 						gameVersions: ['26.4.1', '26.4', '1.21.1'].map((id) => ({

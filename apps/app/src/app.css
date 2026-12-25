@@ -22,6 +22,11 @@
 	z-index: 2;
 }
 
+/* The rail draws the overlay, which covers all but the window's own buttons. */
+.app-grid-navbar:has([data-switching-account]) {
+	z-index: 10000;
+}
+
 body:has([data-console-fullscreen]) :is(.app-grid-navbar, .app-title-bar),
 body:has([data-console-fullscreen]) .app-contents::before {
 	z-index: 0;
@@ -101,13 +106,18 @@ body:has([data-console-fullscreen]) .app-contents::before {
 	position: absolute;
 	inset: 0;
 	background-color: var(--color-button-bg-selected);
-	border-radius: var(--radius-control);
+	border-radius: 50%;
 	opacity: 0;
 	scale: 0.4;
 	z-index: -1;
 	transition:
 		opacity 0.25s var(--ease-out-expo),
 		scale 0.25s var(--ease-out-expo);
+}
+
+.nav-button--active svg,
+.nav-button--subpage svg {
+	filter: drop-shadow(0 0 0.5rem black);
 }
 
 .nav-button--active {
@@ -130,6 +140,8 @@ body:has([data-console-fullscreen]) .app-contents::before {
 	--surface-4: var(--brand-gradient-button);
 	--color-button-bg-hover: var(--brand-gradient-border);
 	--surface-5: var(--brand-gradient-border);
+	--color-divider: var(--brand-gradient-border);
+	--color-divider-dark: var(--brand-gradient-border);
 }
 
 .sidebar-scroll-fade {
@@ -139,4 +151,9 @@ body:has([data-console-fullscreen]) .app-contents::before {
 /* A page's own sidebar content takes the place of the default parts, as the old App's teleport did. */
 .app-sidebar:has(.sidebar-teleport-content:not(:empty)) .sidebar-default-content {
 	display: none;
+}
+
+/* Under "Playing as", friends go on in the same column. */
+.contents:has(> .sidebar-default-content) ~ .sidebar-default-content {
+	padding-top: 0;
 }

@@ -7,8 +7,6 @@ export const skinMessages = defineMessages({
 	dropToAddSkin: { id: 'app.skins.drop-to-add', defaultMessage: 'Drop a skin file to add it' },
 	selectSkin: { id: 'skins.select', defaultMessage: 'Select skin' },
 	selectNamedSkin: { id: 'skins.select-named', defaultMessage: 'Select {name}' },
-	noPreview: { id: 'app.skins.no-preview', defaultMessage: 'No preview' },
-	loadFailed: { id: 'app.skins.load-failed', defaultMessage: 'Could not load your skins' },
 	savedSkins: { id: 'app.skins.section.saved-skins', defaultMessage: 'Saved skins' },
 	editSkin: { id: 'app.skins.edit-button', defaultMessage: 'Edit skin' },
 	deleteSkin: { id: 'app.skins.delete-button', defaultMessage: 'Delete skin' },
@@ -31,21 +29,20 @@ export const skinMessages = defineMessages({
 	signIn: { id: 'app.skins.sign-in.button', defaultMessage: 'Sign in to Microsoft' },
 })
 
-/** What failed, as the notification's title. */
-export const failureTitles = defineMessages({
-	equip: { id: 'app.skins.failed.equip', defaultMessage: 'Could not change your skin' },
-	file: { id: 'app.skins.dropped-file-error.title', defaultMessage: 'Error processing file' },
-	save: { id: 'app.skins.failed.save', defaultMessage: 'Could not save the skin' },
-	remove: { id: 'app.skins.failed.remove', defaultMessage: 'Could not remove the skin' },
-	signIn: { id: 'app.skins.failed.sign-in', defaultMessage: 'Could not sign in' },
-})
-
-export const failureReasons = defineMessages({
+export const failureMessages = defineMessages({
 	rateLimitTitle: { id: 'app.skins.rate-limit.title', defaultMessage: 'Slow down!' },
 	rateLimit: {
 		id: 'app.skins.rate-limit.text',
 		defaultMessage:
 			"You're changing your skin too frequently. Mojang's servers have temporarily blocked further requests. Please wait a moment before trying again.",
+	},
+	unreadableFileTitle: {
+		id: 'app.skins.dropped-file-error.title',
+		defaultMessage: 'Error processing file',
+	},
+	unreadableFile: {
+		id: 'app.skins.dropped-file-error.text',
+		defaultMessage: 'Failed to read the dropped file.',
 	},
 	noAccount: {
 		id: 'app.skins.failed.no-account',

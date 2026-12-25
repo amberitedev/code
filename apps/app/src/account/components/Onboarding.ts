@@ -236,7 +236,7 @@ export const OnboardingSidebarNoDeps = Html.component({
 							.attr('aria-hidden', 'true'),
 					),
 			MinecraftSignInErrorModal(h, {
-				props: { failure: model.failure },
+				props: { failure: model.failure, signingIn: h.isRunning(SignInToMinecraft) },
 				onEmit: {
 					Hide: () => Message.HidFailure(),
 					SignInAgain: () => Message.ClickedSignInToMinecraft(),

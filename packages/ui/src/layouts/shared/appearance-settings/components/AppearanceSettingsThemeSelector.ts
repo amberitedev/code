@@ -4,6 +4,7 @@ import RadioButtonIcon from '@modrinth/assets/icons/radio-button.svg?view'
 import SunIcon from '@modrinth/assets/icons/sun.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { HoverTip } from '../../../../components/floating/HoverTip.ts'
 import { defineMessages, type VIntl } from '../../../../composables/i18n.ts'
 
 const themeLabels = defineMessages({
@@ -62,7 +63,10 @@ export const AppearanceSettingsThemeSelector = <M, T extends ThemeName>(
 				return h.button
 					.key(option)
 					.attrs({ type: 'button', 'aria-pressed': selected ? 'true' : 'false' })
-					.class('preview-radio button-base', selected && 'selected')
+					.class(
+						'preview-radio cursor-pointer transition-[filter,transform] hover:brightness-(--hover-brightness) focus-visible:brightness-(--hover-brightness) active:scale-95',
+						selected && 'selected',
+					)
 					.on('click', onPick(option))
 					.children(
 						h.div
@@ -87,15 +91,21 @@ export const AppearanceSettingsThemeSelector = <M, T extends ThemeName>(
 									.attr('aria-hidden', 'true'),
 								intl.formatMessage(themeLabels[option]),
 								option === 'light'
-									? h.span
-											.class('theme-icon inline-flex shrink-0')
-											.attr('title', intl.formatMessage(themeTooltips.preferredLight))
-											.children(SunIcon(h).attr('aria-hidden', 'true'))
+									? HoverTip(h, {
+											key: 'preferred-light',
+											text: intl.formatMessage(themeTooltips.preferredLight),
+											labelled: false,
+											class: 'theme-icon shrink-0',
+											trigger: SunIcon(h).attr('aria-hidden', 'true'),
+										})
 									: option === preferredDarkTheme &&
-											h.span
-												.class('theme-icon inline-flex shrink-0')
-												.attr('title', intl.formatMessage(themeTooltips.preferredDark))
-												.children(MoonIcon(h).attr('aria-hidden', 'true')),
+											HoverTip(h, {
+												key: 'preferred-dark',
+												text: intl.formatMessage(themeTooltips.preferredDark),
+												labelled: false,
+												class: 'theme-icon shrink-0',
+												trigger: MoonIcon(h).attr('aria-hidden', 'true'),
+											}),
 							),
 					)
 			}),

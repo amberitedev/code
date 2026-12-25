@@ -1,8 +1,8 @@
-import '../floating/ActionMenu.css'
+import './Checkbox.css'
 
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
-import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import FilterIcon from '@modrinth/assets/icons/filter.svg?view'
 import FunnelPlusIcon from '@modrinth/assets/icons/funnel-plus.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
@@ -17,13 +17,19 @@ import { defineMessages } from '../../composables/i18n.ts'
 import { IconSchema } from '../../icons/Icon.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
-import { menuItemClass, menuPopupClass, menuPositionerClass } from '../floating/ActionMenu.ts'
+import { type TransitionHook, TransitionGroup } from '../../transition.ts'
+import { menuPositionerClass } from '../floating/ActionMenu.ts'
 import { Button } from './buttons/Button.ts'
+import { ButtonFrame } from './buttons/ButtonFrame.ts'
+import { Input } from './inputs/Input.ts'
 
 const messages = defineMessages({
 	add: { id: 'filter-bar.add', defaultMessage: 'Add' },
 	clear: { id: 'filter-bar.clear', defaultMessage: 'Clear' },
 	clearNamedFilter: { id: 'filter-bar.clear-named-filter', defaultMessage: 'Clear {name} filter' },
+	noOptions: { id: 'filter-bar.no-options', defaultMessage: 'No options available.' },
+	noSearchResults: { id: 'filter-bar.no-search-results', defaultMessage: 'No options found.' },
+	selectAll: { id: 'filter-bar.select-all', defaultMessage: 'Select all' },
 	selected: { id: 'filter-bar.selected', defaultMessage: '{count} selected' },
 })
 
@@ -53,6 +59,8 @@ export const DropdownFilterCategory = Schema.Struct({
 	/** A search field above the options, for a long list such as game versions. */
 	searchable: Schema.optionalKey(Schema.Boolean),
 	searchPlaceholder: Schema.optionalKey(Schema.String),
+	/** How wide its options are, such as `22rem`. */
+	width: Schema.optionalKey(Schema.String),
 	/** A switch under the options that changes which are listed, such as "Show all versions". */
 	toggle: Schema.optionalKey(Schema.Struct({ label: Schema.String, checked: Schema.Boolean })),
 })
@@ -101,17 +109,82 @@ const Model = Schema.Struct({
 	query: Schema.String,
 })
 
-// Menu item ids. An option's value is anything, so it never meets the other two.
+// Menu item ids. An option's value is anything, so it never meets the others.
 const OPTION = 'option:'
+const SECTION = 'section:'
 const CLEAR = 'clear'
 const TOGGLE = 'toggle'
 
 const toggled = (values: ReadonlyArray<string>, value: string) =>
 	values.includes(value) ? values.filter((each) => each !== value) : [...values, value]
 
-/** A category's button in the bar: joined to its clear button once something is picked. */
-const pillClass = (compact: boolean) =>
-	`max-w-[16rem] !rounded-xl ${compact ? '!h-8 !px-3 !text-sm' : '!h-9'}`
+/** The values picking a section's heading gives: all of its options, or none once all are picked. */
+const sectionToggled = (
+	{ options }: DropdownFilterCategory,
+	picked: ReadonlyArray<string>,
+	section: string,
+) => {
+	const values = options.filter((option) => option.section === section).map(({ value }) => value)
+	return values.every((value) => picked.includes(value))
+		? picked.filter((value) => !values.includes(value))
+		: [...new Set([...picked, ...values])]
+}
+
+/** The category with the picked values it no longer lists, such as a snapshot while those hide. */
+const withPicked = (
+	category: DropdownFilterCategory,
+	values: ReadonlyArray<string>,
+): DropdownFilterCategory => {
+	const missing = values.filter((value) => !category.options.some((each) => each.value === value))
+	return missing.length === 0
+		? category
+		: {
+				...category,
+				options: [...category.options, ...missing.map((value) => ({ value, label: value }))],
+			}
+}
+
+const animateChip = (entering: boolean): TransitionHook => {
+	return (chip, done) => {
+		if (!(chip instanceof HTMLElement) || matchMedia('(prefers-reduced-motion: reduce)').matches)
+			return done()
+		const gap = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).columnGap) || 0
+		const shown = {
+			width: `${chip.getBoundingClientRect().width}px`,
+			marginRight: '0px',
+			opacity: 1,
+			transform: 'translateX(0)',
+		}
+		const hidden = {
+			width: '0px',
+			marginRight: `${-gap}px`,
+			opacity: 0,
+			transform: 'translateX(0.5rem)',
+		}
+		Object.assign(chip.style, { overflow: 'hidden', flexShrink: '0', whiteSpace: 'nowrap' })
+		const animation = chip.animate(entering ? [hidden, shown] : [shown, hidden], {
+			duration: 200,
+			easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+			fill: entering ? 'none' : 'forwards',
+		})
+		animation.onfinish = animation.oncancel = () => {
+			Object.assign(chip.style, { overflow: '', flexShrink: '', whiteSpace: '' })
+			done()
+		}
+	}
+}
+const animateChipIn = animateChip(true)
+const animateChipOut = animateChip(false)
+
+const chipClass = (compact: boolean) =>
+	`max-w-[16rem] !rounded-xl ${compact ? '!h-8 !px-3' : '!h-9'}`
+
+const popupClass =
+	'floating-expand flex flex-col rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none'
+const rowClass =
+	'w-full shrink-0 cursor-pointer items-center bg-surface-4 px-4 text-left outline-none transition-all duration-150'
+const smallButtonClass =
+	'text-sm font-semibold text-secondary outline-none transition-colors hover:text-contrast data-[highlighted]:text-contrast'
 
 /**
  * Modrinth's `DropdownFilterBar`, on the kit's `Menu`: quick filters, a button per applied category
@@ -175,6 +248,17 @@ export const DropdownFilterBar = Html.component({
 					? $.model
 					: $.emit(DropdownFilterBarEvents.Toggled({ key, checked: !toggle.checked }))
 			}
+			if (item.startsWith(SECTION)) {
+				const category = $.props.categories.find((category) => category.key === key)
+				return category === undefined
+					? $.model
+					: $.emit(
+							DropdownFilterBarEvents.Changed({
+								key,
+								values: sectionToggled(category, picked, item.slice(SECTION.length)),
+							}),
+						)
+			}
 			return $.emit(
 				DropdownFilterBarEvents.Changed({
 					key,
@@ -192,31 +276,28 @@ export const DropdownFilterBar = Html.component({
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
-		const {
-			categories,
-			value,
-			quickFilters = [],
-			inline = false,
-			compact = false,
-			showClear = true,
-		} = h.props
+		const { value, quickFilters = [], inline = false, compact = false, showClear = true } = h.props
 		const picked = (key: string) => value[key] ?? []
+		const categories = h.props.categories.map((category) =>
+			withPicked(category, picked(category.key)),
+		)
+		const chipSize = compact ? 'sm' : 'lg'
 
 		// A quick filter's own button shows its value, so the pills leave it out.
 		const covered = (key: string, values: ReadonlyArray<string>) =>
-			values.length > 0 &&
+			quickFilters.some((quick) => quick.key === key) &&
 			values.every((each) =>
 				quickFilters.some((quick) => quick.key === key && quick.value === each),
 			)
-		const shown = categories.filter(({ key, direct, options }) =>
+		const applied = Object.keys(value)
+		const shown = (
 			inline
-				? direct !== true &&
-					!covered(
-						key,
-						options.map((option) => option.value),
-					)
-				: // An open menu keeps its button after its last option is let go.
-					model.pill === key || (picked(key).length > 0 && !covered(key, picked(key))),
+				? categories.filter(({ direct }) => direct !== true)
+				: categories.toSorted((a, b) => applied.indexOf(a.key) - applied.indexOf(b.key))
+		).filter(
+			({ key }) =>
+				// An open menu keeps its button after its last option is let go.
+				model.pill === key || ((inline || picked(key).length > 0) && !covered(key, picked(key))),
 		)
 		const addable = categories.filter(
 			({ key, options }) =>
@@ -225,7 +306,7 @@ export const DropdownFilterBar = Html.component({
 					options.map((option) => option.value),
 				),
 		)
-		const anyPicked = Object.values(value).some((values) => values.length > 0)
+		const clearable = showClear && shown.some(({ key }) => picked(key).length > 0)
 
 		const optionsMenu = (
 			category: DropdownFilterCategory,
@@ -246,14 +327,26 @@ export const DropdownFilterBar = Html.component({
 						element: B,
 					) => ReturnType<B['attr']>
 					readonly item: <B extends View.PartTarget<'div'>>(element: B) => ReturnType<B['attr']>
+					readonly opensUp: boolean
 				}) => View.Content<Message>
 			},
 		) => {
 			const values = picked(category.key)
 			const query = open && category.searchable === true ? model.query.trim().toLowerCase() : ''
-			const options = category.options.filter((option) =>
-				option.label.toLowerCase().includes(query),
+			const options = category.options.filter(
+				(option) =>
+					option.label.toLowerCase().includes(query) || option.value.toLowerCase().includes(query),
 			)
+			// A category's own button opens a `MultiSelect`, with a look a little off the add menu's.
+			const own = parentItem === undefined
+			const sectionsOf = (option: (typeof options)[number] | undefined) =>
+				category.sections?.find(({ key }) => key === option?.section)
+			const headings = [...new Set(options.map(sectionsOf))].flatMap((section) => {
+				const size = category.options.filter((each) => each.section === section?.key).length
+				return section !== undefined && size > 1 ? [section] : []
+			})
+			const allPicked = (section: string) =>
+				category.options.every((each) => each.section !== section || values.includes(each.value))
 			return Menu(h, {
 				key,
 				props: {
@@ -264,11 +357,28 @@ export const DropdownFilterBar = Html.component({
 							label: intl.formatMessage(messages.clear),
 							disabled: values.length === 0,
 						},
-						...options.map((option) => ({
-							value: OPTION + option.value,
-							label: option.label,
-							checked: values.includes(option.value),
-						})),
+						...options.flatMap((option, index) => {
+							const section = sectionsOf(option)
+							return [
+								...(section !== undefined &&
+								section !== sectionsOf(options[index - 1]) &&
+								headings.includes(section)
+									? [
+											{
+												value: SECTION + section.key,
+												label: intl.formatMessage(
+													allPicked(section.key) ? messages.clear : messages.selectAll,
+												),
+											},
+										]
+									: []),
+								{
+									value: OPTION + option.value,
+									label: option.label,
+									checked: values.includes(option.value),
+								},
+							]
+						}),
 						...(category.toggle === undefined
 							? []
 							: [
@@ -281,7 +391,7 @@ export const DropdownFilterBar = Html.component({
 					],
 					...(parentItem === undefined
 						? { side: 'bottom' as const, align: 'start' as const, sideOffset: 8 }
-						: { parentItem, sideOffset: 10, alignOffset: -8 }),
+						: { parentItem, sideOffset: 8, delay: 0 }),
 					collisionPadding: 8,
 					// The options above are already the ones that match. A query, even an empty one, turns off
 					// the menu's own typeahead, so only a searchable menu has one.
@@ -301,41 +411,51 @@ export const DropdownFilterBar = Html.component({
 						opener({
 							button: (element) => menu.trigger({ element }),
 							item: (element) => menu.submenuTrigger(element),
+							opensUp: menu.side === 'top',
 						}),
 						menu.mounted &&
 							menu.positioner(h.div.class(menuPositionerClass)).children(
 								menu
-									.popup(h.div.class(menuPopupClass, 'min-w-60'))
+									.popup(
+										h.div.class(
+											popupClass,
+											'overflow-hidden',
+											own
+												? 'max-h-(--available-height) w-(--anchor-width) min-w-[18rem] max-w-[calc(100vw-1rem)] data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]'
+												: 'max-h-[min(70vh,32rem,var(--available-height))] w-72 max-w-[calc(100vw-1rem)]',
+										),
+									)
+									.style({ width: category.width })
 									.attr('aria-label', category.label)
 									.children(
 										category.searchable === true &&
-											h.label
+											h.div
 												.class(
-													'mb-1 flex h-10 items-center gap-2 rounded-md bg-(--color-input-bg) px-3 text-secondary',
+													'flex shrink-0 border-0 border-b border-solid border-b-surface-5',
+													!own && 'py-1.5',
 												)
 												.children(
-													SearchIcon(h).class('size-5 shrink-0').attr('aria-hidden', 'true'),
-													menu
-														.input(
-															h.input.class(
-																'!min-h-0 w-full min-w-0 !border-0 !bg-transparent !p-0 text-base font-medium text-primary !shadow-none !outline-hidden placeholder:text-secondary',
-															),
-														)
-														.attr(
-															'placeholder',
+													Input(h, {
+														key: 'search',
+														value: open ? model.query : '',
+														icon: SearchIcon,
+														placeholder:
 															category.searchPlaceholder ??
-																intl.formatMessage(commonMessages.searchPlaceholder),
-														),
+															intl.formatMessage(commonMessages.searchPlaceholder),
+														wrapperClass: own ? 'm-2 grow' : 'mx-1 grow bg-surface-4',
+														inputClass: own ? undefined : 'mx-1.5',
+														input: menu.input,
+													}),
 												),
 										list.class('flex min-h-0 flex-col').children(
 											h.div
 												.key('selection')
 												.class(
-													'flex items-center justify-between gap-3 px-3 py-1.5 text-sm font-semibold',
+													'flex shrink-0 items-center justify-between gap-3 border-0 border-b border-solid border-b-surface-5 px-4 py-2.5 text-sm',
 												)
 												.children(
 													h.span
-														.class('text-secondary')
+														.class('font-semibold text-secondary')
 														.children(
 															intl.formatMessage(messages.selected, { count: values.length }),
 														),
@@ -346,69 +466,129 @@ export const DropdownFilterBar = Html.component({
 															closeOnClick: false,
 														})
 														.class(
-															'text-secondary outline-none',
 															values.length === 0
-																? 'cursor-not-allowed opacity-50'
-																: 'cursor-pointer hover:text-contrast data-[highlighted]:text-contrast',
+																? 'cursor-not-allowed text-sm font-semibold text-secondary opacity-50 outline-none'
+																: `cursor-pointer ${smallButtonClass}`,
 														)
 														.children(intl.formatMessage(messages.clear)),
 												),
-											h.div
-												.key('options')
-												.class('flex max-h-80 flex-col overflow-y-auto')
-												.children(
-													options.length === 0 &&
-														h.div
-															.class('px-3 py-2 text-base font-medium text-secondary')
-															.children(
-																(category.options.length === 0
-																	? h.props.emptyOptionsLabel
-																	: h.props.emptySearchLabel) ??
-																	intl.formatMessage(commonMessages.noResultsFoundLabel),
-															),
-													options.flatMap((option, index) => {
-														const checked = values.includes(option.value)
-														const section =
-															option.section !== options[index - 1]?.section &&
-															category.sections?.find(({ key }) => key === option.section)
-														const item = menu
-															.checkboxItem({
-																element: h.div.key(option.value),
-																value: OPTION + option.value,
-															})
-															.class(menuItemClass, 'shrink-0', checkTone(checked))
-															.children(
-																h.span.class('min-w-0 truncate').children(option.label),
-																checkMark(h, checked),
-															)
-														return section
-															? [
+											options.length === 0
+												? h.div
+														.key('empty')
+														.class(
+															own
+																? 'mb-2 p-4 text-center text-sm text-secondary'
+																: 'px-4 py-3.5 text-base font-medium text-secondary',
+														)
+														.children(
+															query === ''
+																? (h.props.emptyOptionsLabel ??
+																		intl.formatMessage(messages.noOptions))
+																: (h.props.emptySearchLabel ??
+																		intl.formatMessage(messages.noSearchResults)),
+														)
+												: h.div
+														.key('options')
+														.class(
+															'flex min-h-0 flex-col overflow-y-auto',
+															own && 'max-h-[500px] overscroll-contain',
+														)
+														.children(
+															options.flatMap((option, index) => {
+																const checked = values.includes(option.value)
+																const section = sectionsOf(option)
+																const item = menu
+																	.checkboxItem({
+																		element: h.div.key(option.value),
+																		value: OPTION + option.value,
+																	})
+																	.class(
+																		rowClass,
+																		'flex gap-2.5 text-contrast hover:brightness-115 data-[highlighted]:brightness-115',
+																		own ? 'py-3' : 'py-3.5',
+																		checked && 'brightness-115',
+																	)
+																	.children(
+																		h.span
+																			.class(
+																				'min-w-0 flex-1 truncate font-semibold leading-tight',
+																				checked ? 'text-contrast' : 'text-primary',
+																			)
+																			.children(option.label),
+																		checked && checkMark(h),
+																	)
+																if (
+																	section === undefined ||
+																	section === sectionsOf(options[index - 1])
+																)
+																	return [item]
+																return [
 																	h.div
-																		.key(`section:${section.key}`)
+																		.key(SECTION + section.key)
 																		.class(
-																			'flex shrink-0 items-center gap-2 px-3 py-2.5 text-sm font-semibold text-secondary',
-																			index > 0 &&
-																				'mt-1 border-0 border-t border-solid border-surface-5',
+																			'flex shrink-0 items-center justify-between gap-3 border-0 border-solid border-surface-5 px-4 text-sm font-semibold text-secondary',
+																			own ? 'h-10 pt-2 pb-1' : 'py-2.5',
+																			index > 0 && 'border-t',
 																		)
 																		.children(
-																			section
-																				.icon?.(h)
-																				.class('size-4 shrink-0')
-																				.attr('aria-hidden', 'true'),
-																			h.span.class('min-w-0 truncate').children(section.label),
+																			h.span
+																				.class('flex min-w-0 items-center gap-2')
+																				.children(
+																					!own &&
+																						section
+																							.icon?.(h)
+																							.class('size-4 shrink-0')
+																							.attr('aria-hidden', 'true'),
+																					h.span.class('min-w-0 truncate').children(section.label),
+																				),
+																			headings.includes(section) &&
+																				menu
+																					.item({
+																						element: h.div.key(SECTION),
+																						value: SECTION + section.key,
+																						closeOnClick: false,
+																					})
+																					.class('shrink-0 cursor-pointer', smallButtonClass)
+																					.children(
+																						intl.formatMessage(
+																							allPicked(section.key)
+																								? messages.clear
+																								: messages.selectAll,
+																						),
+																					),
 																		),
 																	item,
 																]
-															: [item]
-													}),
-												),
-											category.toggle !== undefined && [
-												menu.separator(h.div.key('separator').class('my-1 h-px bg-surface-5')),
-												menu
-													.checkboxItem({ element: h.div.key(TOGGLE), value: TOGGLE })
-													.class(menuItemClass, checkTone(category.toggle.checked))
-													.children(category.toggle.label, checkMark(h, category.toggle.checked)),
-											],
+															}),
+														),
+											category.toggle !== undefined &&
+												h.div
+													.key('toggle')
+													.class(
+														'shrink-0 border-0 border-t border-solid border-t-surface-5 px-3 py-3',
+													)
+													.children(
+														menu
+															.checkboxItem({ element: h.div.key(TOGGLE), value: TOGGLE })
+															.class(
+																'group flex w-fit cursor-pointer items-center gap-3 text-contrast outline-none hover:brightness-(--hover-brightness) data-[highlighted]:brightness-(--hover-brightness)',
+															)
+															.children(
+																h.span
+																	.attr('aria-hidden', 'true')
+																	.class(
+																		'checkbox-shadow flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-[1px] border-solid group-active:scale-95',
+																		category.toggle.checked
+																			? 'border-transparent bg-brand text-brand-inverted'
+																			: 'border-surface-5 bg-checkbox-bg text-primary',
+																	)
+																	.children(
+																		category.toggle.checked &&
+																			CheckIcon(h).attr('stroke-width', '3'),
+																	),
+																category.toggle.label,
+															),
+													),
 										),
 									),
 							),
@@ -417,87 +597,100 @@ export const DropdownFilterBar = Html.component({
 			})
 		}
 
-		const clearButton = (category: DropdownFilterCategory, name: string) =>
+		const clearButton = (key: string, name: string) =>
 			h.button
+				.key('clear')
 				.attrs({
 					type: 'button',
 					'aria-label': intl.formatMessage(messages.clearNamedFilter, { name }),
 				})
 				.class(
-					'flex h-full shrink-0 cursor-pointer items-center rounded-r-xl border-none bg-transparent pr-2.5 pl-1 text-secondary hover:text-contrast',
+					'flex cursor-pointer items-center justify-center rounded border-none bg-transparent p-0.5 text-secondary transition-colors hover:text-contrast',
 				)
-				.on('click', Message.Cleared({ key: category.key }))
-				.children(XIcon(h).class('size-4').attr('aria-hidden', 'true'))
+				.on('click', Message.Cleared({ key }))
+				.children(XIcon(h).class('size-4 text-primary').attr('aria-hidden', 'true'))
 
-		const appliedFrame = h.div.class(
-			'flex max-w-[16rem] items-center rounded-xl bg-button-bg text-primary',
-			compact ? 'h-8 text-sm' : 'h-9 text-base',
+		const chipContent = h.div.class(
+			'flex min-w-0 max-w-full items-center gap-2 sm:max-w-80',
+			compact ? 'min-h-6' : 'min-h-8',
 		)
 
-		const pill = (category: DropdownFilterCategory) => {
+		const chip = (category: DropdownFilterCategory) => {
 			const values = picked(category.key)
-			const first =
-				category.options.find((option) => option.value === values[0])?.label ?? values[0]
-			if (category.direct === true) {
-				return appliedFrame
+			if (category.direct === true)
+				return h.div
 					.key(category.key)
+					.class('flex min-w-0 max-w-full')
 					.children(
-						h.span
-							.class('min-w-0 truncate pl-3 font-semibold text-contrast')
-							.children(first ?? category.label),
-						clearButton(category, first ?? category.label),
+						ButtonFrame(h.div, { size: chipSize })
+							.class(chipClass(compact), '!cursor-default overflow-hidden text-left')
+							.children(
+								chipContent.children(
+									h.span
+										.class('min-w-0 flex-1 truncate font-semibold text-contrast')
+										.children(category.label),
+									clearButton(category.key, category.label),
+								),
+							),
 					)
-			}
-			const menu = (trigger: ReturnType<typeof Button<Message>>) =>
-				optionsMenu(category, {
-					key: `pill:${category.key}`,
-					open: model.pill === category.key,
-					onOpenChange: (open) => Message.ToggledPill({ key: category.key, open }),
-					opener: ({ button }) =>
-						button(trigger).children(
-							h.span
-								.class('min-w-0 truncate')
-								.children(
-									values.length === 0
-										? category.label
-										: [
-												h.span.class('font-medium').children(`${category.label}: `),
-												h.span
-													.class('font-semibold text-contrast')
-													.children(
+			const open = model.pill === category.key
+			const some = values.length > 0
+			return h.div
+				.key(category.key)
+				.class('relative flex min-w-0 max-w-full')
+				.children(
+					optionsMenu(category, {
+						key: `pill:${category.key}`,
+						open,
+						onOpenChange: (open) => Message.ToggledPill({ key: category.key, open }),
+						opener: ({ button, opensUp }) =>
+							button(
+								Button(h, { type: some ? 'base' : 'outlined', size: chipSize }).class(
+									chipClass(compact),
+									'overflow-hidden text-left',
+									!some && '!font-medium !text-primary',
+								),
+							).children(
+								chipContent.children(
+									h.span.class('min-w-0 flex-1 truncate').children(
+										some
+											? [
+													h.span.class('font-medium').children(`${category.label}:`),
+													h.span.class('ml-1 font-semibold text-contrast').children(
 														values.length === 1
-															? first
-															: intl.formatMessage(messages.selected, { count: values.length }),
+															? category.options.find(({ value }) => value === values[0])?.label
+															: intl.formatMessage(messages.selected, {
+																	count: values.length,
+																}),
 													),
-											],
-								),
-							DropdownIcon(h).class('size-5 shrink-0 text-secondary').attr('aria-hidden', 'true'),
-						),
-				})
-			return values.length === 0
-				? h.div
-						.key(category.key)
-						.class('contents')
-						.children(
-							menu(
-								Button(h, { type: 'outlined' }).class(
-									pillClass(compact),
-									'!font-medium !text-primary',
-								),
-							),
-						)
-				: appliedFrame
-						.key(category.key)
-						.children(
-							menu(
-								Button(h, { type: 'quiet', interaction: 'none' }).class(
-									pillClass(compact),
-									'!shrink !pr-1 !font-medium',
+												]
+											: category.label,
+									),
+									h.span.class('flex shrink-0 items-center gap-1.5').children(
+										// The clear button lies here, as a button can't hold another.
+										some && h.span.class('size-5'),
+										some && h.span.class('h-5 w-px shrink-0 bg-surface-5'),
+										ChevronLeftIcon(h)
+											.class(
+												'size-5 shrink-0 text-secondary transition-transform duration-150',
+												open && !opensUp
+													? '[transform:rotate(90deg)]'
+													: '[transform:rotate(-90deg)]',
+											)
+											.attr('aria-hidden', 'true'),
+									),
 								),
 							),
-							h.span.class('h-5 w-px shrink-0 bg-surface-5'),
-							clearButton(category, category.label),
-						)
+					}),
+					some &&
+						h.div
+							.key('clear')
+							.class(
+								'absolute inset-y-0 flex items-center',
+								compact ? 'right-[45px]' : 'right-[49px]',
+							)
+							.children(clearButton(category.key, category.label)),
+				)
 		}
 
 		const addMenu = () =>
@@ -532,7 +725,7 @@ export const DropdownFilterBar = Html.component({
 							.trigger({
 								element: Button(h, { type: 'outlined', size: compact ? 'sm' : 'md' }).class(
 									compact &&
-										'!gap-1.5 !rounded-xl !px-3 !font-medium !text-primary [&>svg]:!text-primary',
+										'!h-8 !gap-1.5 !rounded-xl !px-3 !font-medium !text-primary [&>svg]:!size-4 [&>svg]:!text-primary',
 									h.props.addClass,
 								),
 							})
@@ -542,71 +735,94 @@ export const DropdownFilterBar = Html.component({
 							),
 						menu.mounted &&
 							menu.positioner(h.div.class(menuPositionerClass)).children(
-								menu.popup(h.div.class(menuPopupClass, 'min-w-56')).children(
-									addable.map((category) => {
-										if (category.direct === true) {
-											const checked = picked(category.key).length > 0
-											return menu
-												.checkboxItem({ element: h.div.key(category.key), value: category.key })
-												.class(menuItemClass, checkTone(checked))
-												.children(category.label, checkMark(h, checked))
-										}
-										return optionsMenu(category, {
-											key: `category:${category.key}`,
-											open: model.category === category.key,
-											onOpenChange: (open) => Message.ToggledCategory({ key: category.key, open }),
-											parentItem: category.key,
-											opener: ({ item }) =>
-												menu
-													.item({ element: item(h.div), value: category.key })
-													.class(menuItemClass, 'text-contrast data-[popup-open]:bg-surface-4')
-													.children(
-														category.label,
-														ChevronRightIcon(h)
-															.class('ml-auto text-secondary')
-															.attr('aria-hidden', 'true'),
-													),
-										})
-									}),
-								),
+								menu
+									.popup(
+										h.div.class(
+											popupClass,
+											'max-h-(--available-height) w-[max(250px,var(--anchor-width))] overflow-x-hidden overflow-y-auto',
+										),
+									)
+									.children(
+										addable.map((category) => {
+											if (category.direct === true) {
+												const checked = picked(category.key).length > 0
+												return menu
+													.checkboxItem({ element: h.div.key(category.key), value: category.key })
+													.class(addRowClass, checked && 'brightness-110')
+													.children(h.span.children(category.label), checked && checkMark(h))
+											}
+											return optionsMenu(category, {
+												key: `category:${category.key}`,
+												open: model.category === category.key,
+												onOpenChange: (open) =>
+													Message.ToggledCategory({ key: category.key, open }),
+												parentItem: category.key,
+												opener: ({ item }) =>
+													menu
+														.item({ element: item(h.div), value: category.key })
+														.class(addRowClass, 'data-[popup-open]:brightness-110')
+														.children(
+															h.span.children(category.label),
+															ChevronRightIcon(h)
+																.class('size-5 shrink-0 text-secondary')
+																.attr('aria-hidden', 'true'),
+														),
+											})
+										}),
+									),
 							),
 					),
 			})
 
-		return h.div
-			.attrs({ role: 'group', 'aria-label': h.props.label })
-			.class('flex flex-wrap items-center gap-2', compact ? 'min-h-8' : 'min-h-10')
-			.children(
-				h.props.showIcon !== false &&
-					FilterIcon(h).class('size-5 shrink-0 text-primary').attr('aria-hidden', 'true'),
-				quickFilters.map((quick) => {
-					const active = picked(quick.key).includes(quick.value)
-					return Button(h, { type: active ? 'base' : 'outlined' })
-						.key(`quick:${quick.key}:${quick.value}`)
-						.attr('aria-pressed', active ? 'true' : 'false')
-						.class(
-							pillClass(compact),
-							'!gap-1.5 !font-medium',
-							active ? '!bg-button-bgSelected !text-button-textSelected' : '!text-primary',
-						)
-						.on('click', Message.Picked({ key: quick.key, item: OPTION + quick.value }))
-						.children(quick.icon?.(h).attr('aria-hidden', 'true'), quick.label)
-				}),
-				shown.map(pill),
-				!inline && addable.length > 0 && addMenu(),
-				showClear &&
-					anyPicked &&
-					Button(h, { type: 'quiet', size: compact ? 'sm' : 'md' })
-						.on('click', Message.ClickedClearAll())
-						.children(h.props.clearLabel ?? intl.formatMessage(messages.clear)),
-			)
+		return TransitionGroup(h, {
+			key: 'chips',
+			props: { css: false, onEnter: animateChipIn, onLeave: animateChipOut },
+			view: (chips) =>
+				h.div
+					.attrs({ role: 'group', 'aria-label': h.props.label })
+					.class('flex min-w-0 flex-wrap items-center gap-2', compact ? 'min-h-8' : 'min-h-10')
+					.children(
+						h.props.showIcon !== false &&
+							FilterIcon(h)
+								.key('icon')
+								.class('size-5 shrink-0 text-primary')
+								.attr('aria-hidden', 'true'),
+						quickFilters.map((quick) => {
+							const active = picked(quick.key).includes(quick.value)
+							return chips
+								.el(
+									Button(h, { type: active ? 'base' : 'outlined', size: chipSize })
+										.key(`quick:${quick.key}:${quick.value}`)
+										.attr('aria-pressed', active ? 'true' : 'false')
+										.class(
+											chipClass(compact),
+											'shrink-0 !gap-1.5 !font-medium',
+											active ? '!bg-button-bgSelected !text-button-textSelected' : '!text-primary',
+										),
+								)
+								.on('click', Message.Picked({ key: quick.key, item: OPTION + quick.value }))
+								.children(quick.icon?.(h).attr('aria-hidden', 'true'), quick.label)
+						}),
+						shown.map((category) => chips.el(chip(category))),
+						((!inline && addable.length > 0) || clearable) &&
+							h.div
+								.key('add')
+								.class('flex min-w-0 max-w-full items-center gap-2', compact ? 'h-8' : 'h-10')
+								.children(
+									!inline && addable.length > 0 && addMenu(),
+									clearable &&
+										Button(h, { type: 'quiet', size: compact ? 'sm' : 'md' })
+											.on('click', Message.ClickedClearAll())
+											.children(h.props.clearLabel ?? intl.formatMessage(messages.clear)),
+								),
+					),
+		})
 	},
 })
 
-const checkTone = (checked: boolean) =>
-	checked ? 'text-contrast' : 'text-primary hover:text-contrast data-[highlighted]:text-contrast'
+const addRowClass = `${rowClass} flex h-12 justify-between gap-1 text-base font-semibold text-primary hover:brightness-110 data-[highlighted]:brightness-110`
 
-const checkMark = (h: Html.H<Message>, checked: boolean) =>
+const checkMark = (h: Html.H<Message>) =>
 	h.span
-		.class('ml-auto box-content flex size-5 shrink-0 pl-2 text-brand')
-		.children(checked && CheckIcon(h).class('size-5').attr('aria-hidden', 'true'))
+		.class('flex shrink-0 items-center justify-center text-brand')
+		.children(CheckIcon(h).class('size-5').attr('aria-hidden', 'true'))

@@ -1,11 +1,11 @@
 import './app.css'
 
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { JoinSource, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
 import * as queryCache from '@amberite/client-runtime/queryCache'
 import { Session } from '@amberite/client-runtime/session'
 import { NotificationPanel } from '@amberite/ui/components/nav/NotificationPanel'
 import { PopupNotificationPanel } from '@amberite/ui/components/nav/PopupNotificationPanel'
+import { UnknownFileWarningModal } from '@amberite/ui/components/modal/UnknownFileWarningModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { ProvideI18n, I18n, VIntlSchema } from '@amberite/ui/providers/i18n'
 import { ProvideModalBehavior } from '@amberite/ui/providers/modal-behavior'
@@ -35,31 +35,33 @@ import { NotFoundPage } from './pages/not-found.ts'
 import { ScreenshotsPage } from './pages/ScreenshotsPage.ts'
 import { ServerPage } from './pages/server.ts'
 import { ServersPage } from './pages/servers.ts'
-import { ShareInvitePage } from './pages/share-invite.ts'
 import { NewInstanceModal } from './playing/components/NewInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from './content/components/ModpackAlreadyInstalledModal.ts'
 import type { FilesPlace } from './files/FileList.ts'
 import type { ServerTab } from './servers/components/ServerManage.ts'
+import { WriteModpack } from './playing/writeModpack.ts'
 import { WaitForInstall } from './servers/play.ts'
 import { syncPreferences } from './settings/preferences-sync.ts'
 import { SettingsModal, SettingsTab } from './settings/SettingsModal.ts'
 import { SkinsPage } from './skins/SkinsPage.ts'
-import { InstallShare } from './sharing/components/JoinShare.ts'
-import { ShareFailed, shareFailedNotification } from './sharing/share-errors.ts'
 import { AppPushes } from './sharing/components/AppPushes.ts'
 import { ShareInvites } from './sharing/components/ShareInvites.ts'
 import { ProvidePushes } from './sharing/pushes.ts'
 import { AppRoute, type ServerOpens, type SetupFrom } from './routes.ts'
 import { NavRail } from './shell/nav.ts'
 import { crashOf, CrashScreen, type PageFallback } from './shell/CrashScreen.ts'
+import { followMacWindow } from './shell/mac-window.ts'
+import { PageClicks } from './shell/page-clicks.ts'
 import { pageOf, PageReady, PENDING_PAGE } from './shell/page-hold.ts'
 import { PageLoadingBar } from './shell/page-layout.ts'
 import { Sidebar } from './shell/sidebar.ts'
 import {
 	ClosedNewInstance,
 	ConfirmedDuplicateInstance,
+	ConfirmedUnknownPack,
 	CreateNewInstance,
 	DismissedDuplicateInstance,
+	DismissedUnknownPack,
 	NewInstance,
 	NewInstanceLayer,
 	NewInstanceRequest,
@@ -81,7 +83,7 @@ import { AppPopups, ProvidePopups } from './shell/popups.ts'
 import { Startup } from './shell/startup.ts'
 import { ApplyTheme, ColorTheme, ProvideTheme } from './shell/theme.ts'
 import { TitleBar } from './shell/title-bar.ts'
-import { Warnings } from './shell/warnings.ts'
+import { AuthServersWarning, Warnings } from './shell/warnings.ts'
 import { DebugExportsLayer, ProvideDebugExports } from './troubleshooting/debug-exports.ts'
 import { SetDecorations, WindowControls } from './shell/window-controls.ts'
 
@@ -104,9 +106,8 @@ const ShellMessage = UiSchema.TaggedEnum({
 	RequestedCreate: { request: NewInstanceRequest },
 	ConfirmedDuplicate: {},
 	DismissedDuplicate: {},
-	AcceptedShare: { source: JoinSource, preview: ShareJoinPreview.success, sandbox: Schema.Boolean },
-	FailedShare: { failed: ShareFailed },
-	Ignored: {},
+	ConfirmedUnknownPack: { sandbox: Schema.Boolean, dontShowAgain: Schema.Boolean },
+	DismissedUnknownPack: {},
 	ChangedAccount: { userId: Schema.NullOr(Schema.String) },
 	/** `tab` null reopens the tab last shown, on its list of tabs on a phone, as the old App did. */
 	OpenedSettings: { tab: Schema.NullOr(SettingsTab) },
@@ -140,7 +141,13 @@ const sidebarAlwaysShown = (route: typeof AppRoute.Type) => keepsSidebar.has(rou
  */
 const ShellView = Html.component({
 	name: 'Shell',
-	props: Schema.Struct({ route: AppRoute, windowControls: Schema.Boolean }),
+	props: Schema.Struct({
+		route: AppRoute,
+		windowControls: Schema.Boolean,
+		advancedRendering: Schema.Boolean,
+		/** The `page_path` feature flag: the page's address in its corner. */
+		showPagePath: Schema.Boolean,
+	}),
 	model: Schema.Struct({
 		userId: Schema.NullOr(Schema.String),
 		/** "Hide right sidebar": the sidebar starts closed, and the title bar can open it. */
@@ -177,18 +184,9 @@ const ShellView = Html.component({
 		RequestedCreate: ($, { request }) => $.send(NewInstance, CreateNewInstance({ request })),
 		ConfirmedDuplicate: ($) => $.send(NewInstance, ConfirmedDuplicateInstance()),
 		DismissedDuplicate: ($) => $.send(NewInstance, DismissedDuplicateInstance()),
-		AcceptedShare: ($, { source, preview, sandbox }) =>
-			$.run(
-				InstallShare.make({ source, preview, sandbox }).pipe(
-					Command.match({
-						onSuccess: () => ShellMessage.Ignored(),
-						onFailure: (failed) => ShellMessage.FailedShare({ failed }),
-					}),
-				),
-			),
-		FailedShare: ($, { failed }) =>
-			$.send(Notifications, shareFailedNotification($.reads.intl, failed)),
-		Ignored: ($) => $.model,
+		ConfirmedUnknownPack: ($, { sandbox, dontShowAgain }) =>
+			$.send(NewInstance, ConfirmedUnknownPack({ sandbox, dontShowAgain })),
+		DismissedUnknownPack: ($) => $.send(NewInstance, DismissedUnknownPack()),
 		ChangedAccount: ($, { userId }) => $.evolve({ userId }),
 		OpenedSettings: ($, { tab }) => $.send(Settings, OpenedSettings({ tab })),
 		SelectedSettingsTab: ($, { tab }) => $.send(Settings, SelectedSettingsTab({ tab })),
@@ -264,9 +262,11 @@ const ShellView = Html.component({
 		),
 	],
 	view: (h, model) => {
-		const { route, windowControls } = h.props
+		const { route, windowControls, advancedRendering, showPagePath } = h.props
+		const plain = !advancedRendering && 'disable-advanced-rendering'
 		const instanceSettingsTab = (tab: SettingsTab) => ShellMessage.OpenedSettings({ tab })
 		const intl = h.reads.intl
+		const { unknownPack } = h.reads.newInstance
 		const sidebarShown = model.sidebarOpen || sidebarAlwaysShown(route)
 		const pending = pageOf(route) === pageOf(model.shown) ? null : route
 		const onScreen = pending === null ? route : model.shown
@@ -329,14 +329,12 @@ const ShellView = Html.component({
 						key: `user:${route.params.user}`,
 						fallback,
 						props: { user: route.params.user },
-						onEmit: { EditProfile: () => ShellMessage.OpenedSettings({ tab: 'profile' }) },
 					}),
 				UserProjects: (route) =>
 					UserPage(h, {
 						key: `user:${route.params.user}`,
 						fallback,
 						props: { user: route.params.user, projectType: route.params.projectType },
-						onEmit: { EditProfile: () => ShellMessage.OpenedSettings({ tab: 'profile' }) },
 					}),
 				Description: (route) => projectPage(h, fallback, 'description', route),
 				Versions: (route) => projectPage(h, fallback, 'versions', route),
@@ -350,24 +348,9 @@ const ShellView = Html.component({
 				InstanceFiles: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
 				InstanceScreenshots: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
 				InstanceLogs: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
-				ShareInvite: (route) =>
-					ShareInvitePage(h, {
-						key: AppRoute.printPath(route),
-						fallback,
-						props: { inviteId: route.params.inviteId },
-						onEmit: {
-							Accepted: ({ preview, sandbox }) =>
-								ShellMessage.AcceptedShare({
-									source: { _tag: 'Link', inviteId: route.params.inviteId },
-									preview,
-									sandbox,
-								}),
-						},
-					}),
 				NotFound: (route) =>
 					NotFoundPage(h, {
 						key: AppRoute.printPath(route),
-						props: { path: AppRoute.print(route) },
 					}),
 			})
 		}
@@ -380,9 +363,9 @@ const ShellView = Html.component({
 					waiting && 'pointer-events-none invisible',
 				)
 				.attr(PENDING_PAGE, waiting ? '' : undefined)
-				.children(page(route))
+				.children(AuthServersWarning(h, { key: `auth-servers:${pageOf(route)}` }), page(route))
 		return h.div.class('contents').children(
-			h.div.class('app-grid-layout relative').children(
+			h.div.class('app-grid-layout relative', plain).children(
 				NavRail(h, {
 					route,
 					intl,
@@ -408,7 +391,7 @@ const ShellView = Html.component({
 							: null,
 				}),
 			),
-			h.div.class('app-contents', sidebarShown && 'sidebar-enabled').children(
+			h.div.class('app-contents', sidebarShown && 'sidebar-enabled', plain).children(
 				pageSlot(onScreen, false),
 				pending !== null &&
 					pageSlot(pending, true).onMount(
@@ -418,6 +401,14 @@ const ShellView = Html.component({
 					.key('hold-bar')
 					.class('contents')
 					.children(PageLoadingBar(h, pending !== null)),
+				PageClicks(h, { props: { route } }),
+				showPagePath &&
+					h.div
+						.key('page-path')
+						.class(
+							'absolute bottom-0 left-0 m-2 bg-tooltip-bg text-tooltip-text font-semibold rounded-full px-2 py-1 text-xs z-50',
+						)
+						.children(AppRoute.print(route)),
 				Sidebar(h, { onLibrary: route._tag === 'Home' }).key('sidebar'),
 			),
 			ShareInvites(h, {}),
@@ -434,7 +425,6 @@ const ShellView = Html.component({
 				props: {
 					open: h.reads.newInstance.tab !== null,
 					tab: h.reads.newInstance.tab ?? 'setup-type',
-					project: h.reads.newInstance.project,
 				},
 				onEmit: {
 					Closed: () => ShellMessage.ClosedNewInstance(),
@@ -449,13 +439,29 @@ const ShellView = Html.component({
 					Closed: () => ShellMessage.DismissedDuplicate(),
 				},
 			}),
+			UnknownFileWarningModal(h, {
+				key: 'new-instance-unknown-pack',
+				props: {
+					open: h.reads.newInstance.warning,
+					mode: unknownPack !== null && unknownPack.externalFiles.length > 0 ? 'modpack' : 'mod',
+					fileName: unknownPack?.fileName ?? '',
+					externalFiles: unknownPack?.externalFiles ?? [],
+					offerSandbox: unknownPack?.offerSandbox ?? false,
+				},
+				onEmit: {
+					Continue: ({ dontShowAgain }) =>
+						ShellMessage.ConfirmedUnknownPack({ sandbox: false, dontShowAgain }),
+					Sandbox: () => ShellMessage.ConfirmedUnknownPack({ sandbox: true, dontShowAgain: false }),
+					Hide: () => ShellMessage.DismissedUnknownPack(),
+				},
+			}),
 		)
 	},
 })
 
 const Shell = Component.provide(ShellView, {
 	key: (_, model) => model.userId,
-	layer: (userId) => Layer.mergeAll(queryCache.layer(userId), InstallShare.layer),
+	layer: (userId) => queryCache.layer(userId),
 })
 
 /** A server's page, keyed by the server so switching tabs keeps its state. */
@@ -483,6 +489,8 @@ const projectPage = <M, R>(
 			readonly core?: string | undefined
 			readonly from?: SetupFrom | undefined
 			readonly b?: number | undefined
+			readonly g?: ReadonlyArray<string> | undefined
+			readonly l?: ReadonlyArray<string> | undefined
 		}
 	},
 	versionId?: string,
@@ -498,6 +506,8 @@ const projectPage = <M, R>(
 			...(route.search.core === undefined ? {} : { coreId: route.search.core }),
 			from: route.search.from,
 			browseIndex: route.search.b,
+			gameVersions: route.search.g,
+			loaders: route.search.l,
 		},
 	})
 
@@ -507,6 +517,7 @@ const AppMessage = UiSchema.TaggedEnum({
 		locale: Schema.String,
 		advancedRendering: Schema.Boolean,
 		nativeDecorations: Schema.Boolean,
+		showPagePath: Schema.Boolean,
 	},
 	LoadedLocale: { intl: Schema.NullOr(VIntlSchema) },
 })
@@ -515,16 +526,18 @@ const AppMessage = UiSchema.TaggedEnum({
 const followedSettings = Stream.unwrap(
 	Effect.map(Desktop, (desktop) =>
 		desktop.WatchClientSettings().pipe(
-			Stream.map(({ locale, advancedRendering, nativeDecorations }) => ({
+			Stream.map(({ locale, advancedRendering, nativeDecorations, featureFlags }) => ({
 				locale,
 				advancedRendering,
 				nativeDecorations,
+				showPagePath: featureFlags['page_path'] === true,
 			})),
 			Stream.changesWith(
 				(a, b) =>
 					a.locale === b.locale &&
 					a.advancedRendering === b.advancedRendering &&
-					a.nativeDecorations === b.nativeDecorations,
+					a.nativeDecorations === b.nativeDecorations &&
+					a.showPagePath === b.showPagePath,
 			),
 		),
 	),
@@ -554,8 +567,9 @@ export const App = Html.component({
 	model: Schema.Struct({
 		route: AppRoute,
 		intl: VIntlSchema,
-		noblur: Schema.Boolean,
+		advancedRendering: Schema.Boolean,
 		nativeDecorations: Schema.Boolean,
+		showPagePath: Schema.Boolean,
 	}),
 	message: AppMessage,
 })
@@ -563,13 +577,14 @@ export const App = Html.component({
 		init: ($) => ({
 			route: $.props.route,
 			intl: englishIntl,
-			noblur: false,
+			advancedRendering: true,
 			nativeDecorations: false,
+			showPagePath: false,
 		}),
 		update: {
 			ChangedRoute: ($, { route }) => $.evolve({ route }),
-			ChangedSettings: ($, { locale, advancedRendering, nativeDecorations }) => {
-				const evolved = $.evolve({ noblur: !advancedRendering, nativeDecorations })
+			ChangedSettings: ($, { locale, advancedRendering, nativeDecorations, showPagePath }) => {
+				const evolved = $.evolve({ advancedRendering, nativeDecorations, showPagePath })
 				// The window starts without its title bar (tauri.conf.json), so a change from there.
 				const next =
 					$.props.windowControls && nativeDecorations !== $.model.nativeDecorations
@@ -594,6 +609,9 @@ export const App = Html.component({
 			Subscription.make('settings', null, () =>
 				Stream.map(followedSettings, (settings) => AppMessage.ChangedSettings(settings)),
 			),
+			'__TAURI_INTERNALS__' in globalThis &&
+				navigator.userAgent.includes('Mac') &&
+				Subscription.make('mac-window', followMacWindow),
 		],
 		view: (h, model) => {
 			const windowControls = h.props.windowControls && !model.nativeDecorations
@@ -615,7 +633,7 @@ export const App = Html.component({
 													h.div.class('contents').children(
 														ToasterRelay(h, {}),
 														ProvideModalBehavior(h, {
-															props: { noblur: model.noblur },
+															props: { noblur: !model.advancedRendering },
 															view: () =>
 																Startup(h, {
 																	props: { windowControls },
@@ -637,6 +655,9 @@ export const App = Html.component({
 																																props: {
 																																	route: model.route,
 																																	windowControls,
+																																	advancedRendering:
+																																		model.advancedRendering,
+																																	showPagePath: model.showPagePath,
 																																},
 																															}),
 																															OpenedLinks(h, {}),
@@ -675,6 +696,7 @@ export const App = Html.component({
 				Toaster.layer,
 				NewInstanceLayer,
 				WaitForInstall.layer,
+				WriteModpack.layer,
 				DebugExportsLayer,
 			),
 		),

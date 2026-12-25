@@ -17,12 +17,13 @@ import {
 import { ProjectCardAuthor, type ProjectCardAuthorDetails } from './ProjectCardAuthor.ts'
 import { ProjectCardDate } from './ProjectCardDate.ts'
 import { ProjectCardEnvironment } from './ProjectCardEnvironment.ts'
+import { ProjectStatusBadge } from '../ProjectStatusBadge.ts'
 import { ProjectCardStats } from './ProjectCardStats.ts'
 import { ProjectCardTags } from './ProjectCardTags.ts'
 import { ProjectCardTitle } from './ProjectCardTitle.ts'
 
 const cardClass =
-	'card-shadow w-full h-full border border-solid border-surface-4 overflow-hidden bg-surface-3 rounded-2xl transition-all smart-clickable:outline-on-focus smart-clickable:highlight-on-hover'
+	'w-full h-full card-surface overflow-hidden transition-all smart-clickable:outline-on-focus smart-clickable:highlight-on-hover'
 
 /**
  * A search result in the list layout: icon, title and author, summary, tags, stats and the date,
@@ -37,6 +38,7 @@ export const ProjectCard = <M, R = never>(
 		iconUrl,
 		title,
 		author,
+		status,
 		summary,
 		tags,
 		allTags,
@@ -58,6 +60,8 @@ export const ProjectCard = <M, R = never>(
 		readonly iconUrl?: string | null | undefined
 		readonly title: string
 		readonly author?: ProjectCardAuthorDetails | undefined
+		/** Who can see the project, such as `approved`. */
+		readonly status?: string | undefined
 		readonly summary?: string | undefined
 		readonly tags?: ReadonlyArray<string> | undefined
 		readonly allTags?: ReadonlyArray<string> | undefined
@@ -88,6 +92,8 @@ export const ProjectCard = <M, R = never>(
 								readonly name: string
 								readonly icon: string | null | undefined
 								readonly custom: boolean
+								/** The page of the modpack's own project, when it is another than the server's. */
+								readonly link?: string | undefined
 						  }
 						| undefined
 			  }
@@ -137,6 +143,7 @@ export const ProjectCard = <M, R = never>(
 										.children(
 											ProjectCardTitle(h, { title }),
 											author && ProjectCardAuthor(h, { author }),
+											status !== undefined && ProjectStatusBadge(h, { intl, status }),
 										),
 									h.div
 										.class('project-card-summary m-0 font-normal line-clamp-2')
@@ -178,16 +185,14 @@ export const ProjectCard = <M, R = never>(
 										}),
 									server && ServerRecentPlays(h, { key, intl, recentPlays: server.recentPlays }),
 									h.div.class('flex items-center gap-1').children(
-										server &&
-											ServerPing(h, {
-												intl,
-												...(server.ping === undefined ? {} : { ping: server.ping }),
-												statusOnline: server.statusOnline,
-											}),
+										server?.ping && server.statusOnline
+											? ServerPing(h, { intl, ping: server.ping, statusOnline: true })
+											: undefined,
 										server?.region && ServerRegion(h, { intl, region: server.region }),
 										env,
 										tags &&
 											ProjectCardTags(h, {
+												key,
 												intl,
 												tags,
 												...(allTags === undefined
@@ -195,7 +200,7 @@ export const ProjectCard = <M, R = never>(
 													: { extraTags: allTags.filter((tag) => !tags.includes(tag)) }),
 												...(excludeLoaders === undefined ? {} : { excludeLoaders }),
 												...(deprioritizedTags === undefined ? {} : { deprioritizedTags }),
-												maxTags: (maxTags ?? (hasActions ? 4 : 5)) + (env ? 0 : 1),
+												maxTags: (maxTags ?? (hasActions ? 4 : 5)) + (environment ? 0 : 1),
 											}),
 									),
 									server?.modpack && ServerModpackContent(h, { key, intl, ...server.modpack }),

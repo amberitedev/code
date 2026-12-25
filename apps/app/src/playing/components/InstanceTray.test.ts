@@ -3,6 +3,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Popover } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
@@ -12,46 +13,54 @@ import { InstanceTrayNoDeps } from './InstanceTray.ts'
 
 const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceTrayNoDeps>) => void) =>
 	Effect.map(HtmlScene.make(InstanceTrayNoDeps, {}), (scene) =>
-		steps(scene.shared(I18n, englishIntl).loaded('instances', [])),
+		steps(scene.shared(I18n, englishIntl)),
 	)
 
-it.effect('says when nothing is playing', () =>
+it.effect('says when no instance is running', () =>
 	scene((s) =>
-		s.loaded('processes', []).loaded('crashes', []).expect(Locator.text('Not playing')).toExist(),
+		s
+			.loaded('processes', [])
+			.loaded('crashes', [])
+			.expect(Locator.text('No instances running'))
+			.toExist(),
 	),
 )
 
-it.effect(
-	'leads with the newest game, stops it, and dismisses a crash picked from the others',
-	() =>
-		scene((s) =>
-			s
-				.loaded('processes', [
-					{
-						processId: 'p1',
-						instanceId: 'local:survival',
-						instancePath: 'survival',
-						instanceName: 'Survival',
-						startTime: DateTime.makeUnsafe('2026-01-01T11:00:00Z'),
-					},
-				])
-				.loaded('crashes', [
-					{
-						instanceId: 'local:creative',
-						instanceName: 'Creative',
-						at: DateTime.makeUnsafe('2026-01-01T10:00:00Z'),
-					},
-				])
-				.expect(HtmlLocator.role('link', { name: 'Survival' }))
-				.toExist()
-				.click(HtmlLocator.role('button', { name: 'Stop instance' }))
-				.expectExact(StopInstance)
-				.resolve(StopInstance, Component.noop)
-				.click(HtmlLocator.role('button', { name: 'Show Creative' }))
-				.expect(HtmlLocator.role('link', { name: 'Creative' }))
-				.toExist()
-				.click(HtmlLocator.role('button', { name: 'Dismiss' }))
-				.expectExact(DismissCrash)
-				.resolve(DismissCrash, Component.noop),
-		),
+it.effect('shows the newest game and stops it, then a crash made primary and dismisses it', () =>
+	scene((s) =>
+		s
+			.loaded('processes', [
+				{
+					processId: 'p1',
+					instanceId: 'local:survival',
+					instancePath: 'survival',
+					instanceName: 'Survival',
+					startTime: DateTime.makeUnsafe('2026-01-01T11:00:00Z'),
+				},
+			])
+			.loaded('crashes', [
+				{
+					instanceId: 'local:creative',
+					instanceName: 'Creative',
+					at: DateTime.makeUnsafe('2026-01-01T10:00:00Z'),
+				},
+			])
+			.expect(HtmlLocator.role('link', { name: 'Survival' }))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Stop instance' }))
+			.expectExact(StopInstance)
+			.resolve(StopInstance, Component.noop)
+			.childEmit(Popover, 'more', {
+				_tag: 'RequestedOpen',
+				triggerId: null,
+				reason: 'trigger-press',
+			})
+			.click(HtmlLocator.role('button', { name: 'CreativeCrashed' }))
+			.expect(HtmlLocator.role('link', { name: 'Creative' }))
+			.toExist()
+			.childEmit(Popover, 'more', { _tag: 'RequestedClose', reason: 'outside-press' })
+			.click(HtmlLocator.role('button', { name: 'Dismiss' }))
+			.expectExact(DismissCrash)
+			.resolve(DismissCrash, Component.noop),
+	),
 )

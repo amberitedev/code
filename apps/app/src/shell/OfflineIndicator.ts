@@ -2,9 +2,10 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import UnplugIcon from '@modrinth/assets/icons/unplug.svg?view'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+
+import { offlineChanges } from './offline.ts'
 
 const messages = defineMessages({
 	offline: { id: 'app.action-bar.offline', defaultMessage: 'Offline' },
@@ -23,14 +24,7 @@ export const OfflineIndicator = Html.component({
 	update: { Changed: ($, { offline }) => $.evolve({ offline }) },
 	subscriptions: () => [
 		Subscription.make('network', null, () =>
-			Stream.merge(
-				Stream.fromEventListener(window, 'online'),
-				Stream.fromEventListener(window, 'offline'),
-			).pipe(
-				Stream.map(() => !navigator.onLine),
-				Stream.prepend([!navigator.onLine]),
-				Stream.map((offline) => Message.Changed({ offline })),
-			),
+			offlineChanges((offline) => Message.Changed({ offline })),
 		),
 	],
 	view: (h, { offline }) =>

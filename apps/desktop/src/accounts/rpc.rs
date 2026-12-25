@@ -450,13 +450,17 @@ fn minecraft_failed<E: From<MinecraftSignInFailed>>(
     error: engine::Error,
 ) -> Failure<E> {
     tracing::warn!("{error:?}");
-    Failure::Fail(
-        MinecraftSignInFailed {
-            reason: minecraft_reason(&error),
-            detail: format!("{error:#}"),
-        }
-        .into(),
-    )
+    Failure::Fail(minecraft_sign_in_failed(&error).into())
+}
+
+/// The failure the UI explains, for a sign-in or for a launch that needed one.
+pub(crate) fn minecraft_sign_in_failed(
+    error: &engine::Error,
+) -> MinecraftSignInFailed {
+    MinecraftSignInFailed {
+        reason: minecraft_reason(error),
+        detail: format!("{error:#}"),
+    }
 }
 
 /// A Minecraft sign-in failure, as the UI words it.

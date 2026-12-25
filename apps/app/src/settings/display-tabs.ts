@@ -29,9 +29,12 @@ export interface DisplayContext {
 	/** What the user picked, which follows `client.theme` on this device. */
 	readonly theme: AppTheme
 	/** What `system` shows now. */
-	readonly systemTheme: 'light' | 'cocoa'
+	readonly systemTheme: Exclude<AppTheme, 'system'>
+	/** The dark theme last picked. */
+	readonly preferredDarkTheme: Exclude<AppTheme, 'system'>
 	readonly signedIn: boolean
 	readonly developerMode: boolean
+	readonly macos: boolean
 	readonly sliding: SlidingValues
 }
 
@@ -46,11 +49,12 @@ const flagRow = (
 	h: Html.H<SettingsMessage>,
 	{ intl, client }: DisplayContext,
 	key: ClientFlag,
+	id: string,
 	title: { readonly id: string; readonly defaultMessage: string },
 	description?: { readonly id: string; readonly defaultMessage: string },
 ) =>
 	SettingsToggleRow(h, {
-		id: key,
+		id,
 		title: intl.formatMessage(title),
 		...(description === undefined ? {} : { description: intl.formatMessage(description) }),
 		value: client[key],
@@ -65,11 +69,12 @@ const syncToggle = (
 	h: Html.H<SettingsMessage>,
 	context: DisplayContext,
 	key: 'syncThemeAcrossDevices' | 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices',
+	id: string,
 	title: string,
 	signedOutTooltip: string,
 ) => {
 	const toggle = Toggle(h, {
-		id: key,
+		id,
 		label: title,
 		value: context.signedIn && context.client[key],
 		disabled: !context.signedIn,
@@ -89,6 +94,7 @@ const syncRow = (
 	h: Html.H<SettingsMessage>,
 	context: DisplayContext,
 	key: 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices',
+	id: string,
 	title: string,
 	description: string,
 	signedOutTooltip: string,
@@ -99,10 +105,10 @@ const syncRow = (
 			.class('flex items-center justify-between gap-4')
 			.children(
 				h.div.children(
-					h.h2.id(`${key}-label`).class('m-0 text-lg font-semibold text-contrast').children(title),
+					h.h2.id(`${id}-label`).class('m-0 text-lg font-semibold text-contrast').children(title),
 					h.p.class('m-0 mt-1 text-secondary').children(description),
 				),
-				syncToggle(h, context, key, title, signedOutTooltip),
+				syncToggle(h, context, key, id, title, signedOutTooltip),
 			),
 	)
 
@@ -123,7 +129,7 @@ const appearanceMessages = defineMessages({
 	},
 	syncSignedOut: {
 		id: 'settings.display.theme.sync-across-devices.amberite-sign-in-tooltip',
-		defaultMessage: 'Sign in to Amberite to sync theme',
+		defaultMessage: 'Sign into Amberite to sync theme',
 	},
 	advancedRenderingTitle: {
 		id: 'settings.display.sidebar.advanced-rendering.title',
@@ -152,16 +158,17 @@ const appearanceRow = (
 	h: Html.H<SettingsMessage>,
 	{ intl, client }: DisplayContext,
 	key: 'advancedRendering' | 'nativeDecorations',
+	id: string,
 	title: { readonly id: string; readonly defaultMessage: string },
 	description: { readonly id: string; readonly defaultMessage: string },
 ) =>
 	AppearanceSettingRow(h, {
-		controlId: key,
+		controlId: id,
 		title: intl.formatMessage(title),
 		description: intl.formatMessage(description),
 		control: () =>
 			Toggle(h, {
-				id: key,
+				id,
 				label: intl.formatMessage(title),
 				value: client[key],
 				onInput: (value) => set(client, { [key]: value }),
@@ -190,7 +197,7 @@ export const AppearanceTab = (h: Html.H<SettingsMessage>, context: DisplayContex
 					(option) => option !== 'retro' || context.developerMode || theme === 'retro',
 				),
 				systemTheme: context.systemTheme,
-				preferredDarkTheme: 'cocoa',
+				preferredDarkTheme: context.preferredDarkTheme,
 				onPick: (picked) => SettingsMessage.PickedTheme({ theme: picked }),
 			}).class('mt-4'),
 			AppearanceSettingRow(h, {
@@ -203,6 +210,7 @@ export const AppearanceTab = (h: Html.H<SettingsMessage>, context: DisplayContex
 						h,
 						context,
 						'syncThemeAcrossDevices',
+						'sync-theme-across-devices',
 						intl.formatMessage(m.syncTitle),
 						intl.formatMessage(m.syncSignedOut),
 					),
@@ -218,16 +226,19 @@ export const AppearanceTab = (h: Html.H<SettingsMessage>, context: DisplayContex
 							h,
 							context,
 							'advancedRendering',
+							'advanced-rendering',
 							m.advancedRenderingTitle,
 							m.advancedRenderingDescription,
 						),
-						appearanceRow(
-							h,
-							context,
-							'nativeDecorations',
-							m.nativeDecorationsTitle,
-							m.nativeDecorationsDescription,
-						),
+						!context.macos &&
+							appearanceRow(
+								h,
+								context,
+								'nativeDecorations',
+								'native-decorations',
+								m.nativeDecorationsTitle,
+								m.nativeDecorationsDescription,
+							),
 					),
 			),
 	)
@@ -245,12 +256,12 @@ const featuresMessages = defineMessages({
 	},
 	syncSignedOut: {
 		id: 'app.features-settings.sync-across-devices.amberite-signed-out-tooltip',
-		defaultMessage: 'Sign in to Amberite to sync settings.',
+		defaultMessage: 'Sign into an Amberite account to sync settings.',
 	},
 	instancePages: { id: 'app.features-settings.instance-pages.title', defaultMessage: 'Instances' },
 	showWorldsTab: {
-		id: 'app.features-settings.show-worlds-tab.title',
-		defaultMessage: 'Show Worlds tab in instances',
+		id: 'app.features-settings.show-quickplay-tab.title',
+		defaultMessage: 'Show Quickplay tab in instances',
 	},
 	showFilesTab: {
 		id: 'app.features-settings.show-files-tab.title',
@@ -300,7 +311,10 @@ const featuresMessages = defineMessages({
 export const FeaturesTab = (
 	h: Html.H<SettingsMessage>,
 	context: DisplayContext,
-	{ checklistShown }: { readonly checklistShown: boolean },
+	{
+		checklistAvailable,
+		checklistShown,
+	}: { readonly checklistAvailable: boolean; readonly checklistShown: boolean },
 ) => {
 	const { intl } = context
 	const m = featuresMessages
@@ -309,6 +323,7 @@ export const FeaturesTab = (
 			h,
 			context,
 			'syncFeaturesAcrossDevices',
+			'sync-features-across-devices',
 			intl.formatMessage(m.syncTitle),
 			intl.formatMessage(m.syncDescription),
 			intl.formatMessage(m.syncSignedOut),
@@ -317,9 +332,27 @@ export const FeaturesTab = (
 			divider: false,
 			title: intl.formatMessage(m.instancePages),
 			children: [
-				flagRow(h, context, 'showWorldsTabInInstances', m.showWorldsTab),
-				flagRow(h, context, 'showFilesTabInInstances', m.showFilesTab),
-				flagRow(h, context, 'showScreenshotsTabInInstances', m.showScreenshotsTab),
+				flagRow(
+					h,
+					context,
+					'showWorldsTabInInstances',
+					'show-worlds-tab-in-instances',
+					m.showWorldsTab,
+				),
+				flagRow(
+					h,
+					context,
+					'showFilesTabInInstances',
+					'show-files-tab-in-instances',
+					m.showFilesTab,
+				),
+				flagRow(
+					h,
+					context,
+					'showScreenshotsTabInInstances',
+					'show-screenshots-tab-in-instances',
+					m.showScreenshotsTab,
+				),
 			],
 		}).class('mt-6'),
 		SettingsSection(h, {
@@ -329,16 +362,18 @@ export const FeaturesTab = (
 					h,
 					context,
 					'showSkinSelectorInSidebar',
+					'show-skin-selector-in-sidebar',
 					m.showSkinSelector,
 					m.showSkinSelectorDescription,
 				),
-				SettingsToggleRow(h, {
-					id: 'show-getting-started',
-					title: intl.formatMessage(m.showGettingStarted),
-					description: intl.formatMessage(m.showGettingStartedDescription),
-					value: checklistShown,
-					onInput: (shown) => SettingsMessage.ToggledChecklist({ shown }),
-				}),
+				checklistAvailable &&
+					SettingsToggleRow(h, {
+						id: 'show-getting-started-checklist',
+						title: intl.formatMessage(m.showGettingStarted),
+						description: intl.formatMessage(m.showGettingStartedDescription),
+						value: checklistShown,
+						onInput: (shown) => SettingsMessage.ToggledChecklist({ shown }),
+					}),
 				h.div.class('flex flex-col gap-2.5').children(
 					h.h3
 						.class('m-0 text-lg font-semibold text-contrast')
@@ -357,7 +392,14 @@ export const FeaturesTab = (
 		}),
 		SettingsSection(h, {
 			title: intl.formatMessage(m.playPage),
-			children: flagRow(h, context, 'showJumpIn', m.showJumpIn, m.showJumpInDescription),
+			children: flagRow(
+				h,
+				context,
+				'showJumpIn',
+				'show-jump-in-section',
+				m.showJumpIn,
+				m.showJumpInDescription,
+			),
 		}),
 	)
 }
@@ -374,7 +416,7 @@ const behaviorMessages = defineMessages({
 	},
 	syncSignedOut: {
 		id: 'app.behavior-settings.sync-across-devices.amberite-signed-out-tooltip',
-		defaultMessage: 'Sign in to Amberite to sync settings.',
+		defaultMessage: 'Sign into an Amberite account to sync settings.',
 	},
 	startupAndNavigation: {
 		id: 'app.behavior-settings.startup-and-navigation.title',
@@ -455,6 +497,7 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 			h,
 			context,
 			'syncBehaviorAcrossDevices',
+			'sync-behavior-across-devices',
 			intl.formatMessage(m.syncTitle),
 			intl.formatMessage(m.syncDescription),
 			intl.formatMessage(m.syncSignedOut),
@@ -467,6 +510,7 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 					h,
 					context,
 					'hideOnProcessStart',
+					'minimize-launcher',
 					m.minimizeLauncher,
 					m.minimizeLauncherDescription,
 				),
@@ -474,18 +518,47 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 					h,
 					context,
 					'refocusOnGameClose',
+					'refocus-on-game-close',
 					m.refocusOnGameClose,
 					m.refocusOnGameCloseDescription,
 				),
-				flagRow(h, context, 'toggleSidebar', m.toggleSidebar, m.toggleSidebarDescription),
+				flagRow(
+					h,
+					context,
+					'toggleSidebar',
+					'toggle-sidebar',
+					m.toggleSidebar,
+					m.toggleSidebarDescription,
+				),
 			],
 		}).class('mt-6'),
 		SettingsSection(h, {
 			title: intl.formatMessage(m.content),
 			children: [
-				flagRow(h, context, 'compactInstanceCards', m.compactMode, m.compactModeDescription),
-				flagRow(h, context, 'showPlayTime', m.showPlayTime, m.showPlayTimeDescription),
-				flagRow(h, context, 'hideNametagSkinsPage', m.hideNametag, m.hideNametagDescription),
+				flagRow(
+					h,
+					context,
+					'compactInstanceCards',
+					'compact-mode',
+					m.compactMode,
+					m.compactModeDescription,
+				),
+				flagRow(
+					h,
+					context,
+					'showPlayTime',
+					'show-play-time',
+					m.showPlayTime,
+					m.showPlayTimeDescription,
+				),
+				flagRow(
+					h,
+					context,
+					'hideNametagSkinsPage',
+					'hide-nametag-skins-page',
+					m.hideNametag,
+					m.hideNametagDescription,
+				),
 			],
 		}),
 		SettingsSection(h, {
@@ -495,13 +568,22 @@ export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext)
 					h,
 					context,
 					'warnOnUnknownModpacks',
+					'warn-before-installing-unknown-modpacks',
 					m.unknownPackWarning,
 					m.unknownPackWarningDescription,
 				),
-				flagRow(h, context, 'skipNonEssentialWarnings', m.skipWarnings, m.skipWarningsDescription),
+				flagRow(
+					h,
+					context,
+					'skipNonEssentialWarnings',
+					'skip-non-essential-warnings',
+					m.skipWarnings,
+					m.skipWarningsDescription,
+				),
 			],
 		}),
-		HiddenInstancesSettings(h, { onEmit: { Opened: () => SettingsMessage.Hid() } }),
+		context.signedIn &&
+			HiddenInstancesSettings(h, { onEmit: { Opened: () => SettingsMessage.Hid() } }),
 	)
 }
 
@@ -519,17 +601,11 @@ export const LanguageTab = (
 		onPick: (locale) => SettingsMessage.PickedLocale({ locale }),
 	})
 
-/** Each feature flag and its value when the settings name none. */
+/** Each feature flag the App reads and its value when the settings name none. */
 const FEATURE_FLAGS: Readonly<Record<string, boolean>> = {
 	project_background: false,
 	page_path: false,
-	server_project_qa: false,
 	show_version_environment_column: false,
-	server_ram_as_bytes_always_on: false,
-	always_show_app_controls: false,
-	pride_fundraiser: true,
-	i18n_debug: false,
-	connected_submenus: false,
 	sandbox_install_ctas: false,
 }
 

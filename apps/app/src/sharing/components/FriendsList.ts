@@ -8,6 +8,7 @@ import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Collapsible } from '@amberite/ui/components/base/Collapsible'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
@@ -17,13 +18,11 @@ import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
-import ServerInviteFriendsIllustration from '@modrinth/assets/illustrations/server-invite-friends.png?url'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import UserMinusIcon from '@modrinth/assets/icons/user-minus.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
-import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -33,11 +32,11 @@ import { Command, Component, UiSchema, type View } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { PreviewCard } from 'effect/ui/kit'
 
-import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
+import { nameOf } from '@amberite/ui/utils/names'
 import { AccountWindows, OpenedSignIn } from '../../account/windows.ts'
 import { cardBatch, sections } from '../friends.ts'
 import { AddFriendsRow, SendFriendRequests } from './AddFriendsRow.ts'
-import { FriendCard, friendStatus } from './FriendCard.ts'
+import { FriendCard, FriendStatus } from './FriendCard.ts'
 import { friendMessages, friendsNotChanged } from './friend-messages.ts'
 
 const messages = defineMessages({
@@ -57,19 +56,14 @@ const messages = defineMessages({
 	online: { id: 'friends.heading.online', defaultMessage: 'Online' },
 	offline: { id: 'friends.heading.offline', defaultMessage: 'Offline' },
 	pending: { id: 'friends.heading.pending', defaultMessage: 'Sent' },
-	emptyTitle: { id: 'friends.empty.title', defaultMessage: 'Play with friends' },
-	friendsSignedOut: {
-		id: 'friends.signed-out',
-		defaultMessage: 'Sign in to add friends and see what they are playing.',
+	signInToAddFriends: {
+		id: 'friends.sign-in-to-add-friends',
+		defaultMessage:
+			"<link>Sign in to an Amberite account</link> to add friends and see what they're playing!",
 	},
-	friendsEmpty: {
-		id: 'friends.empty',
-		defaultMessage: 'Add friends to see what they are playing and join them.',
-	},
-	signIn: { id: 'friends.action.sign-in', defaultMessage: 'Sign in' },
-	disconnected: {
-		id: 'friends.disconnected',
-		defaultMessage: 'Cannot reach friends right now. Amberite keeps trying.',
+	addFriendsToShare: {
+		id: 'friends.add-friends-to-share',
+		defaultMessage: "<link>Add friends</link> to see what they're playing!",
 	},
 	friendActionsLabel: { id: 'friends.friend.actions.label', defaultMessage: 'Friend actions' },
 })
@@ -192,7 +186,7 @@ export const FriendsListNoDeps = Html.component({
 		requestsOpen: true,
 	}),
 	update: {
-		UpdatedSearch: ($, { search }) => $.evolve({ search }),
+		UpdatedSearch: ($, { search }) => $.evolve({ search, cardOpen: false }),
 		ToggledAdding: ($) => $.evolve({ adding: !$.model.adding }),
 		PickedPeople: ($, { users }) =>
 			$.evolve({ adding: false }).run(
@@ -263,39 +257,29 @@ export const FriendsListNoDeps = Html.component({
 				),
 			)
 
-		const empty = (signedIn: boolean) =>
-			h.div
-				.class(
-					'card-shadow flex flex-col items-center gap-3 rounded-xl bg-bg-raised px-4 pt-3 pb-4 text-center',
-				)
-				.children(
-					h.img
-						.attrs({ src: ServerInviteFriendsIllustration, alt: '' })
-						.class('pointer-events-none h-auto w-full max-w-56 select-none'),
-					h.div
-						.class('flex flex-col gap-1')
-						.children(
+		const empty = (signedIn: boolean) => {
+			const pick = signedIn ? Message.ToggledAdding() : Message.ClickedSignIn()
+			return h.div.class('text-sm').children(
+				IntlFormatted(h, {
+					intl,
+					messageId: signedIn ? messages.addFriendsToShare : messages.signInToAddFriends,
+					tags: {
+						link: (chunks) =>
 							h.span
-								.class('text-base font-semibold text-contrast')
-								.children(t(messages.emptyTitle)),
-							h.span
-								.class('text-sm text-secondary')
-								.children(t(signedIn ? messages.friendsEmpty : messages.friendsSignedOut)),
-						),
-					signedIn
-						? !model.adding &&
-								Button(h, {})
-									.class('w-full')
-									.on('click', Message.ToggledAdding())
-									.children(UserPlusIcon(h), t(messages.addFriend))
-						: Button(h, {})
-								.class('w-full')
-								.on('click', Message.ClickedSignIn())
-								.children(UserIcon(h), t(messages.signIn)),
-				)
+								.attrs({ role: 'button', tabindex: '0' })
+								.class('cursor-pointer font-semibold text-brand')
+								.on('click', pick)
+								.on('keydown', ({ key }) => (key === 'Enter' || key === ' ' ? pick : undefined), {
+									preventDefault: true,
+								})
+								.children(chunks),
+					},
+				}),
+			)
+		}
 
 		const settings = AsyncResult.isSuccess(h.queries.settings) ? h.queries.settings.value : null
-		const isSearching = model.search.trim() !== ''
+		const isSearching = model.search !== ''
 		// A section's first look comes from the settings, so the list waits for them.
 		if (settings === null) return skeleton()
 		return AsyncResult.match(h.queries.friends, {
@@ -340,7 +324,7 @@ export const FriendsListNoDeps = Html.component({
 									? [
 											{
 												id: 'accept',
-												label: t(friendMessages.accept),
+												label: t(commonMessages.acceptButton),
 												icon: CheckIcon,
 												onPick: accept,
 											},
@@ -358,6 +342,7 @@ export const FriendsListNoDeps = Html.component({
 														label: t(friendMessages.removeFriend),
 														icon: UserMinusIcon,
 														danger: true,
+														fillsOnHover: true,
 														onPick: remove,
 													}
 												: {
@@ -388,13 +373,13 @@ export const FriendsListNoDeps = Html.component({
 								open: model.menu === userId,
 								onOpenChange: (open) => Message.ToggledMenu({ userId, open }),
 								options,
-								align: 'start',
+								atPointer: true,
 								view: (triggers) =>
 									triggers
 										.context(
 											h.div.class(
 												'flex items-center gap-2.5 px-4 py-1 transition-colors duration-100 select-none hover:bg-surface-4',
-												(cardOpen || model.menu === userId) && 'bg-surface-4',
+												cardOpen && 'bg-surface-4',
 											),
 										)
 										.children(
@@ -405,7 +390,9 @@ export const FriendsListNoDeps = Html.component({
 													closeDelay: CARD_CLOSE_DELAY,
 												})
 												.attrs({ role: 'button', tabindex: '0' })
-												.class('flex min-w-0 flex-1 cursor-pointer items-center gap-2.5')
+												.class(
+													'no-click-animation flex min-w-0 flex-1 cursor-pointer items-center gap-2.5',
+												)
 												.on('click', Message.OpenedCard({ userId }))
 												.on(
 													'keydown',
@@ -423,21 +410,17 @@ export const FriendsListNoDeps = Html.component({
 														badge: online,
 														grayscale: !online && accepted,
 													}).class(!online && !waiting && 'opacity-60'),
-													h.span.class('flex min-w-0 flex-col').children(
-														h.span
-															.class(
-																'truncate text-sm font-medium',
-																online || waiting ? 'text-contrast' : 'text-secondary',
-															)
-															.children(nameOf(friend)),
-														h.span
-															.class('block truncate text-xs text-secondary')
-															// Display names are not unique, so a stranger's request says who asks.
-															.children(
-																(waiting && minecraftNameOf(friend)) ||
-																	friendStatus(h, intl, friend),
-															),
-													),
+													h.span
+														.class('flex min-w-0 flex-col')
+														.children(
+															h.span
+																.class(
+																	'truncate text-sm font-medium',
+																	online || waiting ? 'text-contrast' : 'text-secondary',
+																)
+																.children(nameOf(friend)),
+															FriendStatus(h, { intl, friend, class: 'text-xs text-secondary' }),
+														),
 												),
 											!accepted &&
 												h.div
@@ -445,7 +428,12 @@ export const FriendsListNoDeps = Html.component({
 													.children(
 														waiting
 															? [
-																	action(t(friendMessages.accept), CheckIcon, accept, 'brand'),
+																	action(
+																		t(commonMessages.acceptButton),
+																		CheckIcon,
+																		accept,
+																		'brand',
+																	),
 																	action(t(friendMessages.ignore), XIcon, remove),
 																]
 															: action(t(friendMessages.cancelRequest), XIcon, remove),
@@ -532,12 +520,6 @@ export const FriendsListNoDeps = Html.component({
 									},
 								}),
 							h.div.class('flex flex-col gap-2').children(
-								signedIn &&
-									value.connection === 'offline' &&
-									h.p
-										.attr('role', 'status')
-										.class('m-0 text-sm text-secondary')
-										.children(t(messages.disconnected)),
 								...(signedIn && hasFriends
 									? [
 											Input(h, {
@@ -571,7 +553,7 @@ export const FriendsListNoDeps = Html.component({
 										card
 											.popup(
 												h.div.class(
-													'tooltip-popup relative w-72 rounded-xl border border-solid border-surface-5 bg-surface-3 text-base card-shadow outline-none',
+													'tooltip-popup relative w-72 rounded-xl border border-solid border-surface-5 bg-surface-3 text-sm card-shadow outline-none',
 												),
 											)
 											.children(
