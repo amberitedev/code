@@ -124,21 +124,14 @@ pub fn is_player_list(path: &str) -> bool {
 /// Whether a server-owned file is at `path` for a server whose world is `level_name`. Compared
 /// without case on every OS: protecting `World/` on Linux too costs nothing.
 pub fn is_server_owned(path: &str, level_name: &str) -> bool {
-    const FILES: [&str; 11] = [
-        "server.properties",
-        "eula.txt",
-        "ops.json",
-        "whitelist.json",
-        "banned-players.json",
-        "banned-ips.json",
-        "ops.txt",
-        "white-list.txt",
-        "banned-players.txt",
-        "banned-ips.txt",
-        "usercache.json",
-    ];
+    if is_player_list(path) {
+        return true;
+    }
     let path = fold_case(path);
-    if FILES.iter().any(|file| fold_case(file) == path) {
+    if ["server.properties", "eula.txt"]
+        .iter()
+        .any(|file| fold_case(file) == path)
+    {
         return true;
     }
     let level = level_name.trim_matches('/');

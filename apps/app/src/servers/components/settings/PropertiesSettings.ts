@@ -102,10 +102,11 @@ class SaveProperties extends Command.Service<SaveProperties>()('servers/SaveProp
 						Effect.gen(function* () {
 							const { whiteList, ...rest } = known
 							const others = { ...rest, whiteList: null }
-							if (Object.values({ ...others, ...custom }).some((value) => value !== null))
-								yield* core.SetProperties({ serverId, known: others, custom })
+							// First, as the game can refuse it: then nothing is saved.
 							if (whiteList !== null)
 								yield* core.SetWhitelist({ serverId, on: whiteList === 'true' })
+							if (Object.values({ ...others, ...custom }).some((value) => value !== null))
+								yield* core.SetProperties({ serverId, known: others, custom })
 							if (power !== null) yield* core.SetPower({ serverId, action: power })
 						}),
 					).pipe(

@@ -16,7 +16,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
@@ -268,6 +268,7 @@ impl Sync {
             match answer {
                 // Not cut short by a change: that would leave a server half done.
                 Ok(accounts) => {
+                    let asked = Instant::now();
                     let mut tries = 0;
                     while !self.servers.share_players(&accounts).await
                         && let Some(wait) = share_again().delay(tries)
@@ -276,6 +277,9 @@ impl Sync {
                         tokio::select! {
                             () = rsfx::clock::sleep(wait) => {}
                             () = self.access.players.notified() => continue 'ask,
+                        }
+                        if asked.elapsed() > ASK_EVERY {
+                            continue 'ask;
                         }
                     }
                 }

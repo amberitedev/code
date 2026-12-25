@@ -22,7 +22,7 @@ import { Bindings, CallerIp, first, run } from '../common/services'
 import type { Handlers } from '../served'
 import { dropStored, forgetServer, leavingShares } from '../sharing'
 import { accountChanged } from '../social/socket'
-import { loggedOnly } from './link'
+import { loggedOnly, playersChanged } from './link'
 import { reportStorage } from './storage'
 import { sessionTicket } from './tickets'
 import { nowIso, iso } from '../common/time'
@@ -175,6 +175,7 @@ const deleteCore = Effect.fn('cores.deleteCore')(function* (
 	if (!deleted.length) return false
 	yield* tellRemoved([...leaving.readers, ...players]).pipe(
 		Effect.andThen(accountChanged(ownerId, ['cores', 'shares'])),
+		Effect.andThen(playersChanged(leaving.cores.map(({ core_id }) => core_id))),
 		Effect.andThen(dropStored(leaving)),
 		// Without it the Core learns on its next call to the backend.
 		Effect.ensuring(

@@ -345,7 +345,12 @@ impl Servers {
         let followed = match followed {
             Ok(files) => {
                 if on {
-                    self.send_away(id, &self.strangers(id, &files)?);
+                    match self.strangers(id, &files) {
+                        Ok(strangers) => self.send_away(id, &strangers),
+                        Err(error) => {
+                            tracing::warn!(server = %id, %error, "could not tell who is to leave");
+                        }
+                    }
                 }
                 self.follow_whitelist_in_time(id, &files).await;
                 Ok(())
@@ -545,6 +550,8 @@ impl Servers {
     ) -> Result<(), ServerError> {
         let before = files.read(List::Whitelist)?;
         write_whitelist(files, added, removed)?;
+        // Its own commands may have changed what it knows since it read the list.
+        self.set_game_read(id, None);
         self.send_away(id, removed);
         let followed = self.follow_whitelist(id, files).await;
         if followed.is_err() {
@@ -847,6 +854,7 @@ impl Servers {
         }
         if !added.is_empty() || !removed.is_empty() {
             write_whitelist(&files, &added, &removed)?;
+            self.set_game_read(id, None);
         }
         tx.commit().await?;
         self.send_away(id, &removed);

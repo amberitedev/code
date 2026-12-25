@@ -53,10 +53,10 @@ impl Core {
         let name = name.trim();
         // Not looked up: someone else may have the name by now.
         if let Some(player) =
-            player.filter(|id| uuid::Uuid::parse_str(id).is_ok())
+            player.and_then(|id| uuid::Uuid::parse_str(&id).ok())
         {
             return Ok(Account {
-                id: player,
+                id: player.to_string(),
                 name: name.to_owned(),
             });
         }
