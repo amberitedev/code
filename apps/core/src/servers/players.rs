@@ -36,11 +36,13 @@ use super::{
 };
 
 rsfx::import!({
-    BannedPlayer, ListedPlayer, PlayerLists
+    AllowedPlayer, BannedPlayer, PlayerLists
 } from "@amberite/contracts/core");
 rsfx::import!({ PlayerAccounts } from "@amberite/contracts/backend");
 
 const WHITELIST_ON: &str = "white-list";
+/// The level Minecraft gives an operator when `server.properties` does not say.
+const OPERATOR_LEVEL: u8 = 4;
 /// What Minecraft writes as the reason of a ban without one.
 const NO_REASON: &str = "Banned by an operator.";
 const KICKED: &str = "You are not on this server's whitelist.";
@@ -254,35 +256,27 @@ impl Servers {
         let files = self.player_files(id).await?;
         let known = self.known_players(id).await?;
         let bans = files.read(List::Bans)?;
+        let operators = files.read(List::Ops)?;
         let mut allowed = files.read(List::Whitelist)?;
-        for operator in files.read(List::Ops)? {
+        for operator in &operators {
             if !allowed
                 .iter()
                 .any(|entry| files.is(entry, &operator.account()))
             {
-                allowed.push(operator);
+                allowed.push(operator.clone());
             }
         }
-        let removed = known
-            .iter()
-            .map(|known| &known.player.account)
-            .filter(|account| {
-                !allowed
-                    .iter()
-                    .chain(&bans)
-                    .any(|entry| files.is(entry, account))
-            })
-            .map(|account| ListedPlayer {
-                id: account.id.clone(),
-                name: account.name.clone(),
-            })
-            .collect();
         Ok(PlayerLists {
             whitelist_on: is_set(files.dir(), WHITELIST_ON)?,
-            removed,
             allowed: allowed
                 .into_iter()
-                .map(|entry| ListedPlayer {
+                .map(|entry| AllowedPlayer {
+                    operator: operators
+                        .iter()
+                        .any(|operator| files.is(&entry, &operator.account())),
+                    shared: known
+                        .iter()
+                        .any(|known| files.is(&entry, &known.player.account)),
                     id: entry.uuid,
                     name: entry.name,
                 })
@@ -631,6 +625,70 @@ impl Servers {
         .map(|()| true)
     }
 
+    /// Makes someone who may join an operator, or one no more. Their name, when that changed.
+    pub async fn set_operator(
+        &self,
+        id: &str,
+        account: &str,
+        on: bool,
+    ) -> Result<Option<String>, ServerError> {
+        let _lists = self.lists.lock().await;
+        let files = self.player_files(id).await?;
+        let mut operators = files.read(List::Ops)?;
+        let whitelist = files.read(List::Whitelist)?;
+        let Some(account) = whitelist
+            .iter()
+            .chain(&operators)
+            .find(|entry| entry.has_id(account))
+            .map(Entry::account)
+        else {
+            return Ok(None);
+        };
+        let is_in =
+            |list: &[Entry]| list.iter().any(|entry| files.is(entry, &account));
+        if is_in(&operators) == on {
+            return Ok(None);
+        }
+        if on {
+            let level = properties::read(files.dir())?
+                .get("op-permission-level")
+                .and_then(|level| level.parse().ok())
+                .unwrap_or(OPERATOR_LEVEL);
+            operators.push(Entry {
+                rest: Map::from_iter([
+                    ("level".to_owned(), Value::from(level)),
+                    ("bypassesPlayerLimit".to_owned(), Value::from(false)),
+                ]),
+                ..Entry::new(&account)
+            });
+            self.change_list(
+                id,
+                &files,
+                Change {
+                    list: List::Ops,
+                    command: "op",
+                    account: &account,
+                    rest: "",
+                    after: operators,
+                },
+            )
+            .await?;
+        } else {
+            // Being an operator may be all that let them in.
+            if !is_in(&whitelist) {
+                self.change_whitelist(
+                    id,
+                    &files,
+                    std::slice::from_ref(&account),
+                    &[],
+                )
+                .await?;
+            }
+            self.take_rights(id, &files, &account).await?;
+        }
+        Ok(Some(account.name))
+    }
+
     pub async fn ban(
         &self,
         id: &str,
@@ -975,10 +1033,14 @@ impl Servers {
                 return Ok(());
             }
         }
-        // Lifts the ban of another account, or one that comes late.
+        // Takes another account off again, or one that comes late.
+        let lift = match list {
+            List::Ops => "deop",
+            List::Bans | List::Whitelist => "pardon",
+        };
         if added
             && !before.iter().any(|entry| entry.is_called(&name))
-            && let Some(lift) = about("pardon", &name, "")
+            && let Some(lift) = about(lift, &name, "")
         {
             self.tell_running(id, &lift).await?;
         }
@@ -1154,7 +1216,7 @@ mod tests {
         let files = servers.player_files(id).await.unwrap();
         let known = servers.known_players(id).await.unwrap();
         let lists = servers.player_lists(id).await.unwrap();
-        let shared = |player: &ListedPlayer| {
+        let shared = |player: &AllowedPlayer| {
             let entry = Entry::new(&Account {
                 id: player.id.clone(),
                 name: player.name.clone(),
@@ -1195,9 +1257,6 @@ mod tests {
             allowed(&servers, &id).await,
             [on("Manual", false), on("Owner", true)]
         );
-        let removed = servers.player_lists(&id).await.unwrap().removed;
-        assert_eq!(removed.len(), 1);
-        assert_eq!(removed[0].name, "Friend");
 
         // Not shared any more, only those sharing put on it go. Shared again, they are back.
         servers.share_with(&id, &[]).await.unwrap();
@@ -1366,9 +1425,32 @@ mod tests {
         assert_eq!(operators[0].name, "Other");
         assert_eq!(operators[0].rest["level"], 4, "the rest stays as it was");
 
-        // Off the whitelist, an operator can still join.
+        // Off the whitelist, an operator can still join, and also once they are none.
         files.write(List::Whitelist, &[]).unwrap();
         assert_eq!(allowed(&servers, &id).await, [on("Other", true)]);
+        let other_id = &other.account.id;
+        servers.set_operator(&id, other_id, false).await.unwrap();
+        assert!(files.read(List::Ops).unwrap().is_empty());
+        assert_eq!(allowed(&servers, &id).await, [on("Other", true)]);
+
+        properties::patch(
+            files.dir(),
+            &BTreeMap::from([(
+                "op-permission-level".to_owned(),
+                Some("2".to_owned()),
+            )]),
+        )
+        .unwrap();
+        servers.set_operator(&id, other_id, true).await.unwrap();
+        // Made one twice, they are on the list once.
+        assert_eq!(
+            servers.set_operator(&id, other_id, true).await.unwrap(),
+            None
+        );
+        let operators = files.read(List::Ops).unwrap();
+        assert_eq!(operators.len(), 1);
+        assert_eq!(operators[0].rest["level"], 2);
+        assert!(servers.player_lists(&id).await.unwrap().allowed[0].operator);
         servers.disallow(&id, &other.account.id).await.unwrap();
         assert!(files.read(List::Ops).unwrap().is_empty());
         assert!(allowed(&servers, &id).await.is_empty());
@@ -1402,11 +1484,16 @@ mod tests {
         for failed in [
             servers.ban(&id, &friend.account, None).await,
             servers.disallow(&id, &operator.account.id).await.map(drop),
+            servers
+                .set_operator(&id, &friend.account.id, true)
+                .await
+                .map(drop),
         ] {
             assert!(matches!(failed, Err(ServerError::Unconfirmed)));
         }
         assert_eq!(allowed(&servers, &id).await, both);
         assert!(files.read(List::Bans).unwrap().is_empty());
+        assert_eq!(files.read(List::Ops).unwrap().len(), 1);
 
         // No longer shared, the operator is not forgotten while the game would let them in.
         assert!(servers.share_with(&id, &[]).await.is_err());

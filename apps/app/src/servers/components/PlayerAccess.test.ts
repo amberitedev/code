@@ -9,49 +9,44 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { FocusSearch } from '../../sharing/components/AddFriendsRow.ts'
 import { ChangePlayerAccess, PlayerAccess, playersOf } from './PlayerAccess.ts'
 
 const server = { coreId: 'core', serverId: 'survival' }
+const allowed = (id: string, name: string, shared = false) => ({
+	id,
+	name,
+	shared,
+	operator: name === 'Zuri',
+})
 const lists: PlayerLists = {
 	whitelistOn: true,
 	allowed: [
-		{ id: 'z', name: 'Zuri' },
-		{ id: 'aa-11', name: 'Sam' },
-		{ id: 's', name: 'Steve' },
+		allowed('k', 'Kai', true),
+		allowed('m', 'Maya'),
+		allowed('z', 'Zuri'),
+		allowed('aa-11', 'Sam', true),
+		allowed('s', 'Steve'),
 	],
 	banned: [{ id: 's', name: 'Steve', reason: 'griefing' }],
-	removed: [],
 }
 
-it('lists everyone once: the owner by any of their accounts, the removed in place, the banned last', () => {
-	const removed = [
-		{ id: 'm', name: 'Maya' },
-		// Back on the list since.
-		{ id: 'z', name: 'Zuri' },
-		// Shared with, so the server lists them too.
-		{ id: 'made-from-name', name: 'Kai' },
-	]
+it('lists everyone once: the owner by any of their accounts, then the operators', () => {
 	assert.deepStrictEqual(
-		playersOf(
-			{ ...lists, removed: [{ id: 'k', name: 'Kai' }] },
-			[{ id: 'AA11', name: 'old name', main: true }],
-			removed,
-		).map(({ name, state }) => [name, state]),
+		playersOf(lists, [{ id: 'AA11', name: 'old name', main: true }], ['maya']).map(
+			({ name, section, owner }) => [name, section, owner],
+		),
 		[
-			['Sam', 'owner'],
-			['Kai', 'removed'],
-			['Maya', 'removed'],
-			['Zuri', 'allowed'],
-			['Steve', 'banned'],
+			['Sam', 'offline', true],
+			['Zuri', 'offline', false],
+			['Kai', 'offline', false],
+			['Maya', 'online', false],
+			['Steve', 'banned', false],
 		],
 	)
 })
 
 const button = (name: string) => HtmlLocator.role('button', { name })
-
-const field = (role: 'form' | 'search') =>
-	Locator.inside(HtmlLocator.role(role), Locator.className('self-stretch'))
+const field = HtmlLocator.role('textbox', { name: 'Search or add a player...' })
 
 const scene = (steps: (scene: HtmlScene.Steps<typeof PlayerAccess>) => void) =>
 	Effect.map(HtmlScene.make(PlayerAccess, { ...server, online: [] }), (s) =>
@@ -60,45 +55,57 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof PlayerAccess>) => void) =>
 				.shared(I18n, englishIntl)
 				.loaded('lists', lists)
 				.keepPending('account')
-				.expectMount(FocusSearch({}))
-				.expectMount(field('form'), FocusInputOnClick({}))
-				.expectMount(field('search'), FocusInputOnClick({})),
+				.expectMount(
+					Locator.inside(HtmlLocator.role('search'), Locator.className('self-stretch')),
+					FocusInputOnClick({}),
+				),
 		),
 	)
 
-it.effect('removes at once, and Undo adds them again', () =>
+it.effect('removes only those sharing does not let in', () =>
 	scene((s) => {
-		const add = { _tag: 'Add', name: 'Zuri', id: 'z' } as const
-		const remove = { _tag: 'Remove', player: { id: 'z', name: 'Zuri' } } as const
-		s.click(button('Remove Zuri'))
-			.expectExact(ChangePlayerAccess.make({ ...server, change: remove }))
-			.resolve(ChangePlayerAccess, { _tag: 'Changed', change: remove })
-			.loaded('lists', { ...lists, allowed: lists.allowed.filter(({ id }) => id !== 'z') })
-			.click(button('Undo'))
-			.expectExact(ChangePlayerAccess.make({ ...server, change: add }))
-			.resolve(ChangePlayerAccess, { _tag: 'Changed', change: add })
+		const change = { _tag: 'Remove', player: { id: 'm', name: 'Maya' } } as const
+		s.expect(button('Remove Kai'))
+			.toBeAbsent()
+			.click(button('Remove Maya'))
+			.expectExact(ChangePlayerAccess.make({ ...server, change }))
+			.resolve(ChangePlayerAccess, { _tag: 'Changed', change })
+	}),
+)
+
+it.effect('makes an operator and takes it away again', () =>
+	scene((s) => {
+		const change = (id: string, name: string, on: boolean) =>
+			({ _tag: 'SetOperator', player: { id, name }, on }) as const
+		s.click(button('Maya is an operator'))
+			.expectExact(ChangePlayerAccess.make({ ...server, change: change('m', 'Maya', true) }))
+			.resolve(ChangePlayerAccess, { _tag: 'Changed', change: change('m', 'Maya', true) })
+			.click(button('Zuri is an operator'))
+			.expectExact(ChangePlayerAccess.make({ ...server, change: change('z', 'Zuri', false) }))
+			.resolve(ChangePlayerAccess, { _tag: 'Changed', change: change('z', 'Zuri', false) })
 	}),
 )
 
 it.effect('bans only once confirmed', () =>
 	scene((s) => {
-		const ban = { _tag: 'Ban', player: { id: 'z', name: 'Zuri' } } as const
+		const change = { _tag: 'Ban', player: { id: 'z', name: 'Zuri' } } as const
 		s.click(button('Ban Zuri'))
 			.expectNone()
 			.childEmit(ConfirmModal, 'confirm', ConfirmModalEvents.Proceed())
-			.expectExact(ChangePlayerAccess.make({ ...server, change: ban }))
-			.resolve(ChangePlayerAccess, { _tag: 'Changed', change: ban })
+			.expectExact(ChangePlayerAccess.make({ ...server, change }))
+			.resolve(ChangePlayerAccess, { _tag: 'Changed', change })
 	}),
 )
 
-it.effect('keeps the typed name when nobody has it', () =>
+it.effect('adds who is searched for, and keeps the name when nobody has it', () =>
 	scene((s) => {
-		const name = HtmlLocator.role('textbox', { name: 'Minecraft username' })
-		const change = { _tag: 'Add', name: 'Nobody', id: null } as const
+		const change = { _tag: 'Add', name: 'Nobody' } as const
 		const reason = 'Nobody in Minecraft is called Nobody.'
-		s.click(button('Add'))
-			.type(name, ' Nobody ')
-			.submit(name)
+		s.type(field, 'zuri')
+			.expect(button('Add'))
+			.toBeDisabled()
+			.type(field, ' Nobody ')
+			.submit(field)
 			.expectExact(ChangePlayerAccess.make({ ...server, change }))
 			.resolve(ChangePlayerAccess, { _tag: 'Failed', change, reason })
 			.sent(
@@ -107,7 +114,12 @@ it.effect('keeps the typed name when nobody has it', () =>
 					notification: { type: 'error', title: 'Player could not be added', text: reason },
 				}),
 			)
-			.expect(name)
+			.expect(field)
 			.toHaveValue(' Nobody ')
+			.submit(field)
+			.expectExact(ChangePlayerAccess.make({ ...server, change }))
+			.resolve(ChangePlayerAccess, { _tag: 'Changed', change })
+			.expect(field)
+			.toHaveValue('')
 	}),
 )

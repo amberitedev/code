@@ -183,8 +183,14 @@ export const Startup = Schema.Struct({
 })
 export type Startup = typeof Startup.Type
 
-export const ListedPlayer = Schema.Struct({ id: Schema.String, name: Schema.String })
-export type ListedPlayer = typeof ListedPlayer.Type
+export const AllowedPlayer = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	operator: Schema.Boolean,
+	/** Sharing the server lets them in, or they own it. */
+	shared: Schema.Boolean,
+})
+export type AllowedPlayer = typeof AllowedPlayer.Type
 
 export const BannedPlayer = Schema.Struct({
 	id: Schema.String,
@@ -193,15 +199,13 @@ export const BannedPlayer = Schema.Struct({
 })
 export type BannedPlayer = typeof BannedPlayer.Type
 
-/** Who may join a server, as its own files say, and who was kept off. */
+/** Who may join a server and who is banned from it, as its own files say. */
 export const PlayerLists = Schema.Struct({
 	/** Off, anyone who finds the server may join, except those banned. */
 	whitelistOn: Schema.Boolean,
 	/** On the whitelist, or an operator. */
-	allowed: Schema.Array(ListedPlayer),
+	allowed: Schema.Array(AllowedPlayer),
 	banned: Schema.Array(BannedPlayer),
-	/** The server is shared with them, and they were taken off. */
-	removed: Schema.Array(ListedPlayer),
 })
 export type PlayerLists = typeof PlayerLists.Type
 
@@ -456,6 +460,11 @@ export const CoreServerRpcs = RpcGroup.make(
 	 */
 	Rpc.make('DisallowPlayer', {
 		payload: { ...server, id: Schema.String },
+		error: Schema.Union([...onServer, ServerBusy]),
+	}),
+	/** For someone who may join. One who is no operator any more still may. */
+	Rpc.make('SetOperator', {
+		payload: { ...server, id: Schema.String, on: Schema.Boolean },
 		error: Schema.Union([...onServer, ServerBusy]),
 	}),
 	/** In game only: the server stays shared with them. */

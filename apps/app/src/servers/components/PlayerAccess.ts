@@ -1,23 +1,29 @@
+import './PlayerAccess.css'
+
 import { Cores } from '@amberite/client-runtime/core'
 import { WatchAccount } from '@amberite/client-runtime/queries/desktop'
 import { ServerActivity, ServerPlayerLists } from '@amberite/client-runtime/servers'
 import type { LinkedMinecraftAccount } from '@amberite/contracts/backend'
 import type { PlayerLists } from '@amberite/contracts/core'
+import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Collapsible } from '@amberite/ui/components/base/Collapsible'
-import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { DropdownFilterValue } from '@amberite/ui/components/base/DropdownFilterBar'
+import { GroupHeader } from '@amberite/ui/components/base/GroupHeader'
+import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
-import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import { commonMessages } from '@amberite/ui/utils/common-messages'
-import AtSignIcon from '@modrinth/assets/icons/at-sign.svg?view'
+import { TransitionGroup } from '@amberite/ui/transition'
 import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import CrownIcon from '@modrinth/assets/icons/crown.svg?view'
+import ShareIcon from '@modrinth/assets/icons/share.svg?view'
+import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
@@ -29,29 +35,31 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { minecraftHead } from '../../account/components/MinecraftHead.ts'
-import { FocusSearch } from '../../sharing/components/AddFriendsRow.ts'
 import { answer } from '../servers.ts'
 
 const messages = defineMessages({
 	heading: { id: 'servers.players.heading', defaultMessage: 'Players' },
 	add: { id: 'button.add', defaultMessage: 'Add' },
-	addPlayer: { id: 'servers.players.add', defaultMessage: 'Add player' },
-	username: { id: 'servers.players.username', defaultMessage: 'Minecraft username' },
-	search: { id: 'servers.players.search', defaultMessage: 'Search players...' },
+	search: { id: 'servers.players.search', defaultMessage: 'Search or add a player...' },
 	noMatch: {
 		id: 'servers.players.no-match',
 		defaultMessage: "No players matching ''{query}''",
 	},
+	noneLeft: { id: 'servers.players.none-left', defaultMessage: 'No players match these filters' },
 	loadFailed: { id: 'servers.players.load-failed', defaultMessage: 'Players could not be loaded.' },
+	showAll: { id: 'servers.players.show-all', defaultMessage: 'Show all {count}' },
 	owner: { id: 'servers.players.owner', defaultMessage: 'Owner' },
 	online: { id: 'servers.players.online', defaultMessage: 'Online' },
 	offline: { id: 'servers.players.offline', defaultMessage: 'Offline' },
 	banned: { id: 'servers.players.banned', defaultMessage: 'Banned' },
-	bannedFor: { id: 'servers.players.banned-for', defaultMessage: 'Banned: {reason}' },
-	removed: { id: 'servers.players.removed', defaultMessage: 'Removed' },
+	operators: { id: 'servers.players.operators', defaultMessage: 'Operators' },
+	sharedWith: { id: 'servers.players.shared-with', defaultMessage: 'Shared with' },
+	addedByName: { id: 'servers.players.added-by-name', defaultMessage: 'Added by name' },
+	operator: { id: 'servers.players.operator', defaultMessage: 'Operator' },
+	makeOperator: { id: 'servers.players.make-operator', defaultMessage: 'Make operator' },
+	operatorName: { id: 'servers.players.operator-name', defaultMessage: '{name} is an operator' },
 	remove: { id: 'servers.players.remove', defaultMessage: 'Remove' },
 	removeName: { id: 'servers.players.remove-name', defaultMessage: 'Remove {name}' },
-	undo: { id: 'servers.players.undo', defaultMessage: 'Undo' },
 	ban: { id: 'servers.players.ban', defaultMessage: 'Ban' },
 	banName: { id: 'servers.players.ban-name', defaultMessage: 'Ban {name}' },
 	banText: {
@@ -75,15 +83,19 @@ const messages = defineMessages({
 		id: 'servers.players.not-unbanned',
 		defaultMessage: 'Player could not be unbanned',
 	},
+	notOperator: {
+		id: 'servers.players.not-operator',
+		defaultMessage: 'Operator could not be changed',
+	},
 })
 
 const Named = Schema.Struct({ id: Schema.String, name: Schema.String })
 type Named = typeof Named.Type
 
 const Change = Schema.TaggedUnion({
-	/** With the `id` of someone taken off, whose name may be another's by now. */
-	Add: { name: Schema.String, id: Schema.NullOr(Schema.String) },
+	Add: { name: Schema.String },
 	Remove: { player: Named },
+	SetOperator: { player: Named, on: Schema.Boolean },
 	Ban: { player: Named },
 	Unban: { player: Named },
 })
@@ -92,16 +104,24 @@ type Change = typeof Change.Type
 const FAILED = {
 	Add: messages.notAdded,
 	Remove: messages.notRemoved,
+	SetOperator: messages.notOperator,
 	Ban: messages.notBanned,
 	Unban: messages.notUnbanned,
 } satisfies Record<Change['_tag'], unknown>
+
+const Section = Schema.Literals(['online', 'offline', 'banned'])
+type Section = typeof Section.Type
+
+/** How many players a section lists before "Show all", so that what is under the list stays near. */
+const FIRST_SHOWN = 10
 
 const Confirming = Schema.Struct({ action: Schema.Literals(['Ban', 'Unban']), player: Named })
 
 const Message = UiSchema.TaggedEnum({
 	Searched: { search: Schema.String },
-	ToggledAdding: {},
-	TypedName: { name: Schema.String },
+	Filtered: { key: Schema.String, values: Schema.Array(Schema.String) },
+	Folded: { section: Section },
+	ShowedAll: { section: Section },
 	Asked: { change: Change },
 	ClickedConfirm: { confirming: Confirming },
 	Confirmed: {},
@@ -127,8 +147,9 @@ export class ChangePlayerAccess extends Command.Service<ChangePlayerAccess>()(
 					Effect.scoped(
 						Effect.flatMap(cores.client(coreId), (core) =>
 							Change.match(change, {
-								Add: ({ name, id }) => core.AllowPlayer({ serverId, name, id }),
+								Add: ({ name }) => core.AllowPlayer({ serverId, name, id: null }),
 								Remove: ({ player }) => core.DisallowPlayer({ serverId, id: player.id }),
+								SetOperator: ({ player, on }) => core.SetOperator({ serverId, id: player.id, on }),
 								Ban: ({ player }) => core.BanPlayer({ serverId, ...player, reason: null }),
 								Unban: ({ player }) => core.UnbanPlayer({ serverId, id: player.id }),
 							}),
@@ -144,23 +165,23 @@ export class ChangePlayerAccess extends Command.Service<ChangePlayerAccess>()(
 }
 
 type Player = Named & {
-	readonly state: 'owner' | 'allowed' | 'removed' | 'banned'
+	readonly section: Section
+	readonly owner: boolean
+	readonly operator: boolean
+	readonly shared: boolean
+	/** Why they are banned. */
 	readonly reason: string | null
 }
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-const STATE_ORDER: Record<Player['state'], number> = { owner: 0, allowed: 1, removed: 1, banned: 2 }
+const rank = ({ owner, operator }: Player) => (owner ? 0 : operator ? 1 : 2)
 
-/**
- * Everyone a server's lists name, once. Those taken off keep their place, so that it can be undone:
- * whom the server is shared with, and those `removed` just now. The owner comes first and the banned
- * last.
- */
+/** Everyone a server's lists name, once: the owner first, then the operators. */
 export const playersOf = (
-	{ allowed, banned, removed: keptOff }: PlayerLists,
+	{ allowed, banned }: PlayerLists,
 	owner: ReadonlyArray<LinkedMinecraftAccount>,
-	removed: ReadonlyArray<Named>,
+	online: ReadonlyArray<string>,
 ): ReadonlyArray<Player> => {
 	const plain = (id: string) => id.replaceAll('-', '').toLowerCase()
 	const isOwner = (player: Named) =>
@@ -170,30 +191,60 @@ export const playersOf = (
 				// A server that does not check accounts makes ids of version 3 from the names.
 				(name === player.name && plain(player.id)[12] === '3'),
 		)
-	const listed = new Set([...allowed, ...banned].map(({ id }) => id))
 	const isBanned = new Set(banned.map(({ id }) => id))
-	const as = (state: Player['state'], { id, name }: Named, reason: string | null = null) => ({
-		id,
-		name,
-		state,
-		reason,
-	})
 	return [
 		...allowed
 			.filter(({ id }) => !isBanned.has(id))
-			.map((player) => as(isOwner(player) ? 'owner' : 'allowed', player)),
-		...keptOff.map((player) => as('removed', player)),
-		...removed
-			.filter(
-				({ id, name }) =>
-					!listed.has(id) && !keptOff.some((each) => each.id === id || each.name === name),
-			)
-			.map((player) => as('removed', player)),
-		...banned.map((player) => as('banned', player, player.reason)),
-	].toSorted((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name))
+			.map((player) => ({
+				...player,
+				section: online.some((name) => sameName(name, player.name))
+					? ('online' as const)
+					: ('offline' as const),
+				owner: isOwner(player),
+				reason: null,
+			})),
+		...banned.map((player) => ({
+			...player,
+			section: 'banned' as const,
+			owner: false,
+			operator: false,
+			shared: false,
+		})),
+	].toSorted((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
 }
 
-/** Who may join a server and who is banned from it, listed and added as friends are. */
+/** The filters under the search, by the key they share when either will do. */
+const FILTERS = [
+	{
+		key: 'role',
+		value: 'operators',
+		label: messages.operators,
+		icon: TerminalSquareIcon,
+		fits: ({ operator }: Player) => operator,
+	},
+	{
+		key: 'access',
+		value: 'shared',
+		label: messages.sharedWith,
+		icon: ShareIcon,
+		fits: ({ shared, owner }: Player) => shared && !owner,
+	},
+	{
+		key: 'access',
+		value: 'added',
+		label: messages.addedByName,
+		icon: UserPlusIcon,
+		fits: ({ shared, owner, section }: Player) => !shared && !owner && section !== 'banned',
+	},
+]
+
+const columns = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-4'
+
+/** A row's action, there once the row is pointed at. */
+const REVEALED =
+	'opacity-0 focus-visible:opacity-100 group-hover/player:opacity-100 [@media(hover:none)]:opacity-100'
+
+/** Who may join a server and who is banned from it. */
 export const PlayerAccess = Html.component({
 	name: 'PlayerAccess',
 	props: Schema.Struct({
@@ -203,15 +254,17 @@ export const PlayerAccess = Html.component({
 		online: Schema.Array(Schema.String),
 	}),
 	model: Schema.Struct({
+		/** What is typed, to find someone in the list or to add them to it. */
 		search: Schema.String,
-		adding: Schema.Boolean,
-		name: Schema.String,
-		removed: Schema.Array(Named),
+		filters: DropdownFilterValue,
+		folded: Schema.Array(Section),
+		/** The sections that list everyone in them. */
+		whole: Schema.Array(Section),
 		/** What the popup asks about. It stays while the popup closes. */
 		confirming: Schema.NullOr(Confirming),
 		confirmOpen: Schema.Boolean,
 	}),
-	restore: (model) => ({ ...model, removed: [], confirmOpen: false }),
+	restore: (model) => ({ ...model, confirmOpen: false }),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -225,16 +278,23 @@ export const PlayerAccess = Html.component({
 	.make({
 		init: () => ({
 			search: '',
-			adding: false,
-			name: '',
-			removed: [],
+			filters: {},
+			folded: ['banned' as const],
+			whole: [],
 			confirming: null,
 			confirmOpen: false,
 		}),
 		update: {
 			Searched: ($, { search }) => $.evolve({ search }),
-			ToggledAdding: ($) => $.evolve({ adding: !$.model.adding, name: '' }),
-			TypedName: ($, { name }) => $.evolve({ name }),
+			Filtered: ($, { key, values }) =>
+				$.evolve({ filters: { ...$.model.filters, [key]: values } }),
+			Folded: ($, { section }) =>
+				$.evolve({
+					folded: $.model.folded.includes(section)
+						? $.model.folded.filter((each) => each !== section)
+						: [...$.model.folded, section],
+				}),
+			ShowedAll: ($, { section }) => $.evolve({ whole: [...$.model.whole, section] }),
 			Asked: ($, { change }) =>
 				$.run(
 					ChangePlayerAccess.make({ coreId: $.props.coreId, serverId: $.props.serverId, change }),
@@ -251,20 +311,11 @@ export const PlayerAccess = Html.component({
 							}),
 						),
 			ClosedConfirm: ($) => $.evolve({ confirmOpen: false }),
+			// The list then shows everyone again, with the one just added in it.
 			Changed: ($, { change }) =>
-				Change.match(change, {
-					Add: ({ name }) =>
-						$.evolve({
-							name: sameName($.model.name.trim(), name) ? '' : $.model.name,
-							removed: $.model.removed.filter((each) => !sameName(each.name, name)),
-						}),
-					Remove: ({ player }) =>
-						$.evolve({
-							removed: [...$.model.removed.filter(({ id }) => id !== player.id), player],
-						}),
-					Ban: () => $.model,
-					Unban: () => $.model,
-				}),
+				change._tag === 'Add' && sameName($.model.search.trim(), change.name)
+					? $.evolve({ search: '' })
+					: $.model,
 			Failed: ($, { change, reason }) =>
 				$.send(
 					Notifications,
@@ -278,7 +329,8 @@ export const PlayerAccess = Html.component({
 				),
 		},
 		view: (h, model) => {
-			const t = h.reads.intl.formatMessage
+			const { intl } = h.reads
+			const t = intl.formatMessage
 			const result = h.queries.lists
 			const lists: PlayerLists | undefined = AsyncResult.isSuccess(result)
 				? result.value
@@ -292,193 +344,285 @@ export const PlayerAccess = Html.component({
 					: playersOf(
 							lists,
 							account?._tag === 'Known' ? account.minecraftAccounts : [],
-							model.removed,
+							h.props.online,
 						)
-			const query = model.search.trim().toLowerCase()
-			const shown = players.filter(({ name }) => name.toLowerCase().includes(query))
+			const query = model.search.trim()
+			const picked = (key: string) => model.filters[key] ?? []
+			const shown = players.filter(
+				(player) =>
+					player.name.toLowerCase().includes(query.toLowerCase()) &&
+					Object.keys(model.filters).every(
+						(key) =>
+							picked(key).length === 0 ||
+							FILTERS.some(
+								(filter) =>
+									filter.key === key && picked(key).includes(filter.value) && filter.fits(player),
+							),
+					),
+			)
 			const busy = h.isRunning(ChangePlayerAccess)
-
-			const name = model.name.trim()
-			const taken = players.some((each) => each.state !== 'removed' && sameName(each.name, name))
-			const cannotAdd = name === '' || taken || busy
+			const canAdd =
+				lists !== undefined &&
+				!busy &&
+				query !== '' &&
+				!players.some(({ name }) => sameName(name, query))
 			const { confirming } = model
 			const canJoinOnceUnbanned =
 				lists?.whitelistOn === false ||
 				lists?.allowed.some(({ id }) => id === confirming?.player.id) === true
 
-			const status = ({ state, reason }: Player, isOnline: boolean) =>
-				state === 'banned'
-					? reason === null
-						? t(messages.banned)
-						: t(messages.bannedFor, { reason })
-					: state === 'removed'
-						? t(messages.removed)
-						: t(isOnline ? messages.online : messages.offline)
+			const action = (
+				player: Player,
+				{
+					key,
+					text,
+					label,
+					icon,
+					onClick,
+					tone,
+					pressed,
+				}: {
+					readonly key: string
+					readonly text: string
+					readonly label: string
+					readonly icon: Icon
+					readonly onClick: Message
+					readonly tone: string
+					readonly pressed?: boolean
+				},
+			) =>
+				Tooltip(h, {
+					key: `${key}-${player.id}`,
+					text,
+					trigger: IconButton(h, { label, type: 'quiet', size: 'sm', disabled: busy })
+						.attr('aria-pressed', pressed === undefined ? undefined : pressed ? 'true' : 'false')
+						.class(tone)
+						.on('click', onClick)
+						.children(icon(h)),
+				})
 
 			const actions = (player: Player) => {
-				const target = { id: player.id, name: player.name }
-				if (player.state === 'owner')
-					return h.span.class('text-sm font-medium text-secondary').children(t(messages.owner))
-				if (player.state === 'removed')
-					return Button(h, { size: 'sm', disabled: busy })
-						.on('click', Message.Asked({ change: { _tag: 'Add', ...target } }))
-						.children(t(messages.undo))
-				if (player.state === 'banned')
-					return Button(h, { size: 'sm', disabled: busy })
-						.on(
-							'click',
-							Message.ClickedConfirm({ confirming: { action: 'Unban', player: target } }),
-						)
-						.children(t(messages.unban))
+				const { name, operator } = player
+				const target = { id: player.id, name }
+				if (player.section === 'banned')
+					return action(player, {
+						key: 'unban',
+						text: t(messages.unban),
+						label: t(messages.unbanName, { name }),
+						icon: BanIcon,
+						onClick: Message.ClickedConfirm({ confirming: { action: 'Unban', player: target } }),
+						tone: '!text-red',
+					})
 				return [
-					Tooltip(h, {
-						key: `ban-${player.id}`,
-						text: t(messages.ban),
-						trigger: IconButton(h, {
-							label: t(messages.banName, { name: player.name }),
-							type: 'quiet',
-							size: 'sm',
-							disabled: busy,
-						})
-							.class(
-								'text-secondary opacity-0 hover:text-red focus-visible:opacity-100 group-hover/player:opacity-100 [@media(hover:none)]:opacity-100',
-							)
-							.on(
-								'click',
-								Message.ClickedConfirm({ confirming: { action: 'Ban', player: target } }),
-							)
-							.children(BanIcon(h)),
-					}),
-					Tooltip(h, {
-						key: `remove-${player.id}`,
-						text: t(messages.remove),
-						trigger: IconButton(h, {
-							label: t(messages.removeName, { name: player.name }),
-							type: 'quiet',
-							size: 'sm',
-							disabled: busy,
-						})
-							.class('text-secondary hover:text-contrast')
-							.on('click', Message.Asked({ change: { _tag: 'Remove', player: target } }))
-							.children(XIcon(h)),
+					// Sharing lets them in, so taking them off here would not keep them out.
+					!player.owner &&
+						!player.shared &&
+						action(player, {
+							key: 'remove',
+							text: t(messages.remove),
+							label: t(messages.removeName, { name }),
+							icon: XIcon,
+							onClick: Message.Asked({ change: { _tag: 'Remove', player: target } }),
+							tone: `text-secondary hover:text-contrast ${REVEALED}`,
+						}),
+					!player.owner &&
+						action(player, {
+							key: 'ban',
+							text: t(messages.ban),
+							label: t(messages.banName, { name }),
+							icon: BanIcon,
+							onClick: Message.ClickedConfirm({ confirming: { action: 'Ban', player: target } }),
+							tone: `text-secondary hover:text-red ${REVEALED}`,
+						}),
+					action(player, {
+						key: 'operator',
+						text: t(operator ? messages.operator : messages.makeOperator),
+						label: t(messages.operatorName, { name }),
+						icon: TerminalSquareIcon,
+						onClick: Message.Asked({
+							change: { _tag: 'SetOperator', player: target, on: !operator },
+						}),
+						tone: operator ? '!text-brand' : `text-secondary hover:text-contrast ${REVEALED}`,
+						pressed: operator,
 					}),
 				]
 			}
 
-			const row = (player: Player) => {
-				const isOut = player.state === 'removed' || player.state === 'banned'
-				const isOnline = !isOut && h.props.online.some((each) => sameName(each, player.name))
-				return h.li
+			const row = (player: Player, index: number) => {
+				const isBanned = player.section === 'banned'
+				return h.div
 					.key(player.id)
+					.attr('role', 'row')
 					.class(
-						'group/player -mx-3 flex min-h-14 items-center gap-3 rounded-xl px-3 py-1.5 transition-colors duration-100 hover:bg-surface-3',
+						'player-row group/player border-0 border-t border-solid border-surface-4 transition-[filter] duration-100 hover:brightness-[1.15]',
+						columns,
+						index % 2 === 0 ? 'bg-surface-2' : 'bg-surface-1.5',
 					)
 					.children(
-						UserAvatar(h, {
-							key: `head-${player.id}`,
-							src: minecraftHead(player.id),
-							size: '36px',
-							badge: isOnline,
-							grayscale: isOut,
-						}).class(isOut && 'opacity-60'),
-						h.span
-							.class('flex min-w-0 flex-1 flex-col')
+						h.div
+							.attr('role', 'cell')
+							.class('flex min-w-0 items-center gap-3')
 							.children(
+								Avatar(h, {
+									key: `head-${player.id}`,
+									props: {
+										src: minecraftHead(player.id),
+										size: '32px',
+										class: isBanned ? 'player-head grayscale opacity-60' : 'player-head',
+									},
+								}),
 								h.span
-									.class('truncate font-medium', isOut ? 'text-secondary' : 'text-contrast')
-									.children(player.name),
-								h.span
-									.class(
-										'truncate text-sm',
-										player.state === 'banned' ? 'text-red' : 'text-secondary',
-									)
-									.children(status(player, isOnline)),
+									.class('flex min-w-0 flex-col')
+									.children(
+										h.span
+											.class('truncate font-medium', isBanned ? 'text-secondary' : 'text-contrast')
+											.children(player.name),
+										player.reason !== null &&
+											h.span.class('truncate text-sm text-secondary').children(player.reason),
+									),
+								player.owner &&
+									Tooltip(h, {
+										key: `owner-${player.id}`,
+										text: t(messages.owner),
+										trigger: h.a
+											.attrs({ role: 'img', 'aria-label': t(messages.owner) })
+											.class('flex shrink-0 cursor-default')
+											.children(CrownIcon(h).class('size-5 text-orange')),
+									}),
 							),
-						h.div.class('flex shrink-0 items-center gap-1').children(actions(player)),
+						h.div
+							.attr('role', 'cell')
+							.class('-mr-1.5 flex items-center justify-end')
+							.children(actions(player)),
 					)
 			}
 
-			return h.div.class('flex flex-col').children(
-				h.div.class('mb-3 flex items-center gap-2').children(
-					h.h2
-						.class('m-0 min-w-0 flex-1 truncate text-2xl font-semibold text-contrast')
-						.children(t(messages.heading)),
-					Button(h, { type: 'quiet' })
-						.attr('aria-expanded', model.adding ? 'true' : 'false')
-						.on('click', Message.ToggledAdding())
-						.children(
-							model.adding ? XIcon(h) : UserPlusIcon(h),
-							t(model.adding ? commonMessages.cancelButton : messages.add),
-						),
-				),
-				Collapsible(h, {
-					key: 'adding',
-					props: {
-						collapsed: !model.adding,
-						durationMs: 200,
-						fade: true,
-						overflowVisible: true,
-						unmountFolded: true,
-						class: 'pb-2',
-					},
-					slots: {
-						body: h.form
-							.attr('aria-label', t(messages.addPlayer))
-							.class('flex items-center gap-2')
-							.onMount(FocusSearch({}))
-							.on(
-								'submit',
-								cannotAdd
-									? Message.TypedName({ name: model.name })
-									: Message.Asked({ change: { _tag: 'Add', name, id: null } }),
-							)
+			const section = (name: Section) => {
+				const inside = shown.filter((player) => player.section === name)
+				if (inside.length === 0) return null
+				// A search looks through what is folded too.
+				const collapsed = model.folded.includes(name) && query === ''
+				const whole = model.whole.includes(name) || query !== ''
+				const listed = whole ? inside : inside.slice(0, FIRST_SHOWN)
+				return h.div
+					.key(name)
+					.attrs({ role: 'rowgroup', 'aria-label': t(messages[name]) })
+					.children(
+						h.div
+							.attr('role', 'row')
+							.class('h-12 border-0 border-t border-solid border-surface-4 px-4')
 							.children(
-								Input(h, {
-									key: 'name',
-									value: model.name,
-									icon: AtSignIcon,
-									placeholder: t(messages.username),
-									inputAttrs: { 'aria-label': t(messages.username) },
-									autocomplete: 'off',
-									spellcheck: false,
-									appearance: 'transparent',
-									wrapperClass: 'min-w-0 flex-1 !border-surface-5',
-									onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
+								GroupHeader(h, {
+									key: `header-${name}`,
+									props: {
+										name: t(messages[name]),
+										count: inside.length,
+										collapsed,
+										toggleDisabled: query !== '',
+									},
+									onEmit: {
+										Toggled: () => Message.Folded({ section: name }),
+										Renamed: () => undefined,
+										RefusedName: () => undefined,
+										Renaming: () => undefined,
+										MovedUp: () => undefined,
+										MovedDown: () => undefined,
+										RequestedDelete: () => undefined,
+									},
 								}),
+							),
+						Collapsible(h, {
+							key: `rows-${name}`,
+							props: { collapsed, durationMs: 200, unmountFolded: true },
+							slots: {
+								body: h.div.children(
+									TransitionGroup(h, {
+										// Drawn afresh for another search, so only a change to someone is animated.
+										key: JSON.stringify([query, model.filters, whole]),
+										props: { name: 'player-row' },
+										view: (group) =>
+											h.div.children(listed.map((player, index) => group.el(row(player, index)))),
+									}),
+									listed.length < inside.length &&
+										h.div
+											.class(
+												'flex h-12 items-center justify-center border-0 border-t border-solid border-surface-4 bg-surface-2',
+											)
+											.children(
+												Button(h, { type: 'quiet', size: 'sm' })
+													.on('click', Message.ShowedAll({ section: name }))
+													.children(t(messages.showAll, { count: inside.length })),
+											),
+								),
+							},
+						}),
+					)
+			}
+
+			return h.div.class('flex flex-col gap-4').children(
+				h.h2
+					.class('m-0 truncate text-2xl font-semibold text-contrast')
+					.children(t(messages.heading)),
+				h.form
+					.attr('role', 'search')
+					.on(
+						'submit',
+						canAdd
+							? Message.Asked({ change: { _tag: 'Add', name: query } })
+							: Message.Searched({ search: model.search }),
+					)
+					.children(
+						ListToolbar(h, {
+							key: 'toolbar',
+							intl,
+							search: {
+								value: model.search,
+								onInput: (search) => Message.Searched({ search }),
+								placeholder: t(messages.search),
+							},
+							actions: [
 								Button(h, {
 									type: 'colored',
 									color: 'brand',
+									size: 'lg',
 									nativeType: 'submit',
-									disabled: cannotAdd,
-								}).children(UserPlusIcon(h), t(messages.addPlayer)),
-							),
-					},
-				}),
-				h.div.attr('role', 'search').children(
-					Input(h, {
-						key: 'search',
-						value: model.search,
-						icon: SearchIcon,
-						clearable: true,
-						appearance: 'transparent',
-						wrapperClass: 'w-full !border-surface-5',
-						placeholder: t(messages.search),
-						onInput: (search) => Message.Searched({ search: String(search ?? '') }),
-						onClear: Message.Searched({ search: '' }),
-					}),
-				),
+									disabled: !canAdd,
+								}).children(UserPlusIcon(h), t(messages.add)),
+							],
+							filters: {
+								categories: [],
+								value: model.filters,
+								onChange: (key, values) => Message.Filtered({ key, values }),
+								// One that everyone or nobody fits would change nothing.
+								quickFilters: FILTERS.filter(({ key, value, fits }) => {
+									const fitting = players.filter(fits).length
+									return picked(key).includes(value) || (fitting > 0 && fitting < players.length)
+								}).map(({ key, value, label, icon }) => ({ key, value, label: t(label), icon })),
+							},
+						}),
+					),
 				lists === undefined
 					? AsyncResult.isFailure(result) &&
 							h.p
 								.attr('role', 'status')
-								.class('m-0 mt-3 text-secondary')
+								.class('m-0 text-secondary')
 								.children(t(messages.loadFailed))
-					: shown.length === 0
-						? model.search.trim() !== '' &&
-							h.p
-								.class('m-0 mt-3 text-secondary')
-								.children(t(messages.noMatch, { query: model.search.trim() }))
-						: h.ul.class('m-0 mt-2 flex list-none flex-col p-0').children(shown.map(row)),
+					: h.div
+							.attrs({ role: 'table', 'aria-label': t(messages.heading) })
+							.class(
+								'overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm [&>:first-child>:first-child]:border-t-0',
+							)
+							.children(
+								shown.length === 0
+									? h.div
+											.class(
+												'flex h-24 items-center justify-center bg-surface-2 px-4 text-center text-secondary',
+											)
+											.children(
+												query === '' ? t(messages.noneLeft) : t(messages.noMatch, { query }),
+											)
+									: Section.literals.map(section),
+							),
 				ConfirmModal(h, {
 					key: 'confirm',
 					props: {

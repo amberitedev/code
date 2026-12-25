@@ -9,8 +9,9 @@ use crate::{
     access::activity,
     core_rpcs::{
         AllowPlayer, AllowPlayerError, BanPlayer, BanPlayerError,
-        DisallowPlayer, DisallowPlayerError, SetWhitelist, SetWhitelistError,
-        UnbanPlayer, UnbanPlayerError, WatchPlayerLists, WatchPlayerListsError,
+        DisallowPlayer, DisallowPlayerError, SetOperator, SetOperatorError,
+        SetWhitelist, SetWhitelistError, UnbanPlayer, UnbanPlayerError,
+        WatchPlayerLists, WatchPlayerListsError,
     },
     servers::players::{self, Account},
 };
@@ -31,6 +32,7 @@ pub fn register(
             set_whitelist,
             allow_player,
             disallow_player,
+            set_operator,
             ban_player,
             unban_player
         ]
@@ -162,6 +164,32 @@ impl Core {
             .map_err(|error| busy(&id, error))?;
         if let Some(name) = name {
             let action = Action::PlayerDisallowed { name };
+            activity::log(&self.db, &caller, Some(&id), action).await;
+        }
+        Ok(())
+    }
+
+    async fn set_operator(
+        &self,
+        SetOperator {
+            server_id: id,
+            id: player,
+            on,
+        }: SetOperator,
+        call: RpcContext,
+    ) -> Result<(), Failure<SetOperatorError>> {
+        let caller = self.on_server(&call, &id).await?;
+        let name = self
+            .servers
+            .set_operator(&id, &player, on)
+            .await
+            .map_err(|error| busy(&id, error))?;
+        if let Some(name) = name {
+            let action = if on {
+                Action::OperatorAdded { name }
+            } else {
+                Action::OperatorRemoved { name }
+            };
             activity::log(&self.db, &caller, Some(&id), action).await;
         }
         Ok(())

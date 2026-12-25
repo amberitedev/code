@@ -172,6 +172,14 @@ const messages = defineMessages({
 		id: 'servers.access-page.activity-log-filter.action.player-unbanned',
 		defaultMessage: 'Unbanned player',
 	},
+	operatorAdded: {
+		id: 'servers.access-page.activity-log-filter.action.operator-added',
+		defaultMessage: 'Made operator',
+	},
+	operatorRemoved: {
+		id: 'servers.access-page.activity-log-filter.action.operator-removed',
+		defaultMessage: 'Removed operator',
+	},
 })
 
 type Tag = Action['_tag']
@@ -211,6 +219,8 @@ const actionGroups = [
 			['PlayerDisallowed', messages.playerDisallowed],
 			['PlayerBanned', messages.playerBanned],
 			['PlayerUnbanned', messages.playerUnbanned],
+			['OperatorAdded', messages.operatorAdded],
+			['OperatorRemoved', messages.operatorRemoved],
 		],
 	},
 	{

@@ -95,6 +95,14 @@ const messages = defineMessages({
 		id: 'servers.audit-log.event.player-unbanned',
 		defaultMessage: 'Unbanned <player></player>',
 	},
+	operatorAdded: {
+		id: 'servers.audit-log.event.operator-added',
+		defaultMessage: 'Made <player></player> an operator',
+	},
+	operatorRemoved: {
+		id: 'servers.audit-log.event.operator-removed',
+		defaultMessage: 'Removed <player></player> as an operator',
+	},
 	unknown: { id: 'servers.audit-log.event.unknown', defaultMessage: 'Unknown event' },
 })
 
@@ -211,6 +219,10 @@ export const activityEvent = <M>(
 				return player(action.name, messages.playerBanned)
 			case 'PlayerUnbanned':
 				return player(action.name, messages.playerUnbanned)
+			case 'OperatorAdded':
+				return player(action.name, messages.operatorAdded)
+			case 'OperatorRemoved':
+				return player(action.name, messages.operatorRemoved)
 			// `ListActivity` lists what people did, so the rest never reach a server's log.
 			default:
 				return [

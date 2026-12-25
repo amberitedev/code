@@ -120,6 +120,8 @@ export const Action = Schema.TaggedUnion({
 	PlayerDisallowed: { name: Schema.String },
 	PlayerBanned: { name: Schema.String },
 	PlayerUnbanned: { name: Schema.String },
+	OperatorAdded: { name: Schema.String },
+	OperatorRemoved: { name: Schema.String },
 	BackupCreated: { id: Schema.String },
 	BackupRestored: { id: Schema.String },
 	BackupDeleted: { id: Schema.String },

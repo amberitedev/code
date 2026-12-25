@@ -364,6 +364,18 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
                 super::safe(player)
             )
         }
+        Action::OperatorAdded { name: player } => {
+            format!(
+                "{} was made an operator of {name}{by}",
+                super::safe(player)
+            )
+        }
+        Action::OperatorRemoved { name: player } => {
+            format!(
+                "{} is no longer an operator of {name}{by}",
+                super::safe(player)
+            )
+        }
         Action::BackupCreated { .. } => format!("Backed up {name}{by}"),
         Action::BackupRestored { .. } => {
             format!("{name} was restored from a backup{by}")
