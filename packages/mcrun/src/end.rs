@@ -102,7 +102,7 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
     let Some(output) = end_of(output, LAST_WATCHDOG_BYTES)? else {
         return Ok(false);
     };
-    for line in BufReader::new(output).split(b'\n') {
+    for line in output.split(b'\n') {
         // What a player says comes later in the line, after the name.
         let line = line?;
         let said = String::from_utf8_lossy(&line);
@@ -124,9 +124,9 @@ fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
         let Some(mut output) = end_of(&run_folder.join(name), last)? else {
             continue;
         };
-        last -= output.limit();
         let mut end = Vec::new();
         output.read_to_end(&mut end)?;
+        last -= end.len() as u64;
         if String::from_utf8_lossy(&end).lines().any(|line| {
             line.contains("java.lang.OutOfMemoryError")
                 && (!line.contains("INFO]") || line.contains("[STDERR"))
@@ -137,14 +137,25 @@ fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-/// The last bytes of a file, as a mod can make it bigger than our memory.
-fn end_of(output: &Path, most: u64) -> io::Result<Option<Take<File>>> {
+/// The last lines of a file, as a mod can make it bigger than our memory. Only whole ones: without its
+/// start, what a player says looks like what the server says.
+fn end_of(
+    output: &Path,
+    most: u64,
+) -> io::Result<Option<BufReader<Take<File>>>> {
     let Some(mut output) = found(open_plain(output))? else {
         return Ok(None);
     };
-    let length = output.metadata()?.len().min(most);
-    output.seek(SeekFrom::End(-(length as i64)))?;
-    Ok(Some(output.take(length)))
+    let length = output.metadata()?.len();
+    let start = length.saturating_sub(most);
+    // The byte before tells whether a line starts here.
+    let before = start.saturating_sub(1);
+    output.seek(SeekFrom::Start(before))?;
+    let mut lines = BufReader::new(output.take(length - before));
+    if start > 0 {
+        lines.skip_until(b'\n')?;
+    }
+    Ok(Some(lines))
 }
 
 #[cfg(test)]
@@ -171,6 +182,10 @@ mod tests {
         let said = "[12:00:00] [Server thread/INFO]: <Steve> java.lang.OutOfMemoryError";
         fs::write(folder.join(EARLIER), said).unwrap();
         fs::write(folder.join(OUTPUT), "").unwrap();
+        assert_eq!(End::read(&folder).unwrap(), crashed());
+        // Only "<Steve> java.lang.OutOfMemoryError" is still in the last part.
+        let rest = " ".repeat(LAST_BYTES as usize - 35);
+        fs::write(folder.join(OUTPUT), format!("{said}\n{rest}")).unwrap();
         assert_eq!(End::read(&folder).unwrap(), crashed());
         let printed =
             "[12:00:00] [mod/INFO]: [STDERR]: java.lang.OutOfMemoryError";
