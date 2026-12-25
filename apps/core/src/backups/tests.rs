@@ -89,6 +89,9 @@ async fn a_backup_holds_the_world_and_settings_and_restores_them() {
         }),
     );
     futures::StreamExt::next(&mut changed).await;
+    let dir = setup.paths.server(&setup.server);
+    std::fs::write(dir.join("server.properties"), "motd=Hi\nwhite-list=true\n")
+        .unwrap();
     let (id, operation) = backups
         .create(&setup.server, "First", Kind::Manual, None)
         .await
@@ -117,10 +120,13 @@ async fn a_backup_holds_the_world_and_settings_and_restores_them() {
         ]
     );
 
-    let dir = setup.paths.server(&setup.server);
     std::fs::write(dir.join("world").join("level.dat"), "changed").unwrap();
     std::fs::write(dir.join("world").join("new.dat"), "added since").unwrap();
-    std::fs::write(dir.join("server.properties"), "motd=Changed\n").unwrap();
+    std::fs::write(
+        dir.join("server.properties"),
+        "motd=Changed\nwhite-list=false\n",
+    )
+    .unwrap();
     let restore = backups.restore(&setup.server, &id, None).await.unwrap();
     backups.wait(restore).await.unwrap();
     assert_eq!(
@@ -130,7 +136,16 @@ async fn a_backup_holds_the_world_and_settings_and_restores_them() {
     assert!(!dir.join("world").join("new.dat").exists());
     assert_eq!(
         std::fs::read_to_string(dir.join("server.properties")).unwrap(),
-        "motd=Hi\n"
+        "motd=Hi\nwhite-list=false\n",
+        "who may join stays as it is now"
+    );
+    std::fs::remove_file(dir.join("server.properties")).unwrap();
+    let restore = backups.restore(&setup.server, &id, None).await.unwrap();
+    backups.wait(restore).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("server.properties")).unwrap(),
+        "motd=Hi\nwhite-list=true\n",
+        "a lost setting comes from the backup"
     );
     assert_eq!(
         std::fs::read_to_string(dir.join("mods").join("a.jar")).unwrap(),
@@ -445,12 +460,12 @@ async fn a_restore_an_install_failed_before_restores_nothing() {
     let id = backed_up(&setup).await;
     std::fs::write(&level, "changed").unwrap();
 
-    let mut finished = backups.finished.subscribe();
     let restore = backups.restore(server, &id, None).await.unwrap();
-    // The backup before the restore is done, so the restore is next to copy.
-    finished.recv().await.unwrap();
-    let copying = backups.copying.try_lock().unwrap();
     let held = |servers: &Servers| servers.phase(server).is_some();
+    // The backup before the restore holds the server while it copies. Whoever waits to copy from
+    // then on is before the restore.
+    backups.servers.until(held).await;
+    let copying = backups.copying.lock().await;
     backups.servers.until(held).await;
     let execution_id = install(&setup, Install::Fail).await;
     let engine = backups.servers.engine();
@@ -725,13 +740,19 @@ fn a_manifest_naming_a_root_twice_is_refused() {
         worlds: worlds.iter().map(|name| (*name).to_owned()).collect(),
         settings: settings.iter().map(|name| (*name).to_owned()).collect(),
     };
-    assert!(manifest(&["world"], &["ops.json"]).check().is_ok());
+    assert!(manifest(&["world"], &["server.properties"]).check().is_ok());
     for (worlds, settings) in [
-        (&["world"][..], &["ops.json", "ops.json"][..]),
+        (
+            &["world"][..],
+            &["server.properties", "server.properties"][..],
+        ),
         // One file where case does not count.
-        (&["world"][..], &["ops.json", "OPS.json"][..]),
+        (
+            &["world"][..],
+            &["server.properties", "SERVER.properties"][..],
+        ),
         // The settings file inside the world folder.
-        (&["ops.json"][..], &["ops.json"][..]),
+        (&["server.properties"][..], &["server.properties"][..]),
     ] {
         assert!(
             manifest(worlds, settings).check().is_err(),

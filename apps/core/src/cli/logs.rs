@@ -337,6 +337,45 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
         }
         Action::SettingsChanged {} => format!("{name}'s settings changed{by}"),
         Action::ContentChanged {} => format!("{name}'s mods changed{by}"),
+        Action::WhitelistTurnedOn {} => {
+            format!("{name}'s whitelist was turned on{by}")
+        }
+        Action::WhitelistTurnedOff {} => {
+            format!("{name}'s whitelist was turned off{by}")
+        }
+        Action::PlayerAllowed { name: player } => {
+            format!(
+                "{} was added to {name}'s whitelist{by}",
+                super::safe(player)
+            )
+        }
+        Action::PlayerDisallowed { name: player } => {
+            format!(
+                "{} was taken off {name}'s whitelist{by}",
+                super::safe(player)
+            )
+        }
+        Action::PlayerBanned { name: player } => {
+            format!("{} was banned from {name}{by}", super::safe(player))
+        }
+        Action::PlayerUnbanned { name: player } => {
+            format!(
+                "{} is no longer banned from {name}{by}",
+                super::safe(player)
+            )
+        }
+        Action::OperatorAdded { name: player } => {
+            format!(
+                "{} was made an operator of {name}{by}",
+                super::safe(player)
+            )
+        }
+        Action::OperatorRemoved { name: player } => {
+            format!(
+                "{} is no longer an operator of {name}{by}",
+                super::safe(player)
+            )
+        }
         Action::BackupCreated { .. } => format!("Backed up {name}{by}"),
         Action::BackupRestored { .. } => {
             format!("{name} was restored from a backup{by}")

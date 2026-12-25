@@ -1,0 +1,38 @@
+.player-row {
+	height: 3.5rem;
+}
+
+.player-row-move {
+	transition: transform 0.2s ease;
+}
+
+.player-row-enter-active,
+.player-row-leave-active {
+	overflow: hidden;
+	transition:
+		opacity 0.2s ease,
+		height 0.2s ease;
+}
+
+.player-row-enter-from,
+.player-row-leave-to {
+	height: 0;
+	opacity: 0;
+}
+
+/* A head is 8 by 8 pixels, so its corner is one of them. */
+.avatar.player-head {
+	border-radius: calc(var(--_size) / 8);
+}
+
+.player-head img {
+	image-rendering: pixelated;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.player-row-move,
+	.player-row-enter-active,
+	.player-row-leave-active {
+		transition: none;
+	}
+}

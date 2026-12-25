@@ -238,6 +238,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
                 bind: config.bind,
                 access: Arc::clone(&access),
                 storage,
+                servers: Arc::clone(&state.servers),
                 network,
                 connect: Arc::clone(&connect),
                 sessions: state.engine.sessions.clone(),

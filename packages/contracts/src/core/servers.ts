@@ -183,6 +183,51 @@ export const Startup = Schema.Struct({
 })
 export type Startup = typeof Startup.Type
 
+export const AllowedPlayer = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	operator: Schema.Boolean,
+	/** Sharing the server lets them in, or they own it. */
+	shared: Schema.Boolean,
+})
+export type AllowedPlayer = typeof AllowedPlayer.Type
+
+export const BannedPlayer = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	reason: Schema.NullOr(Schema.String),
+})
+export type BannedPlayer = typeof BannedPlayer.Type
+
+/** Who may join a server and who is banned from it, as its own files say. */
+export const PlayerLists = Schema.Struct({
+	/** Off, anyone who finds the server may join, except those banned. */
+	whitelistOn: Schema.Boolean,
+	/** On the whitelist, or an operator. */
+	allowed: Schema.Array(AllowedPlayer),
+	banned: Schema.Array(BannedPlayer),
+})
+export type PlayerLists = typeof PlayerLists.Type
+
+/** No Minecraft account has this name. */
+export class PlayerNotFound extends Schema.TaggedError<PlayerNotFound>()('PlayerNotFound', {
+	player: Schema.String,
+}) {
+	override get message(): string {
+		return `Nobody in Minecraft is called ${this.player}.`
+	}
+}
+
+/** Mojang did not answer who has a name. */
+export class NameLookupFailed extends Schema.TaggedError<NameLookupFailed>()(
+	'NameLookupFailed',
+	{},
+) {
+	override get message(): string {
+		return 'Minecraft did not answer who that is. Try again in a moment.'
+	}
+}
+
 /** `server.properties` keys the Core knows, each the file's text. */
 export const KnownProperties = Schema.Struct({
 	allowCheats: Nullable(Schema.String),
@@ -289,6 +334,8 @@ export const ServerInsight = Schema.Struct({
 export type ServerInsight = typeof ServerInsight.Type
 
 const server = { serverId: Schema.String }
+/** A player with the `id` a list has them by, or by name alone, whoever has it now. */
+const player = { name: Schema.String, id: Nullable(Schema.String) }
 
 export const CoreServerRpcs = RpcGroup.make(
 	/** Every server on the Core, the whole list now, then again after each change. */
@@ -390,6 +437,44 @@ export const CoreServerRpcs = RpcGroup.make(
 		},
 		success: Properties,
 		error: Schema.Union([...onServer, InvalidInput]),
+	}),
+	/** The lists now, then again after each change the Core makes. */
+	Rpc.make('WatchPlayerLists', {
+		payload: server,
+		success: PlayerLists,
+		error: Schema.Union(onServer),
+		stream: true,
+	}),
+	/** At once on a running server, which then sends away players who are not on it. */
+	Rpc.make('SetWhitelist', {
+		payload: { ...server, on: Schema.Boolean },
+		error: Schema.Union([...onServer, ServerBusy]),
+	}),
+	Rpc.make('AllowPlayer', {
+		payload: { ...server, ...player },
+		error: Schema.Union([...onServer, ServerBusy, PlayerNotFound, NameLookupFailed]),
+	}),
+	/**
+	 * They are no operator any more either. Someone the server is shared with stays off it, with any
+	 * account, until they are allowed or it is shared with them again.
+	 */
+	Rpc.make('DisallowPlayer', {
+		payload: { ...server, id: Schema.String },
+		error: Schema.Union([...onServer, ServerBusy]),
+	}),
+	/** For someone who may join. One who is no operator any more still may. */
+	Rpc.make('SetOperator', {
+		payload: { ...server, id: Schema.String, on: Schema.Boolean },
+		error: Schema.Union([...onServer, ServerBusy]),
+	}),
+	/** In game only: the server stays shared with them. */
+	Rpc.make('BanPlayer', {
+		payload: { ...server, ...player, reason: Schema.NullOr(Schema.String) },
+		error: Schema.Union([...onServer, ServerBusy, PlayerNotFound, NameLookupFailed]),
+	}),
+	Rpc.make('UnbanPlayer', {
+		payload: { ...server, id: Schema.String },
+		error: Schema.Union([...onServer, ServerBusy]),
 	}),
 	Rpc.make('GetPerformance', {
 		payload: server,

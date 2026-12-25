@@ -79,7 +79,10 @@ const Message = UiSchema.TaggedEnum({
 })
 type Message = typeof Message.Type
 
-/** Writes the changed properties, then starts or restarts the server with them when asked. */
+/**
+ * Writes the changed properties, then starts or restarts the server with them when asked. The
+ * whitelist has a call of its own, which a running server follows at once.
+ */
 class SaveProperties extends Command.Service<SaveProperties>()('servers/SaveProperties', {
 	args: {
 		...target,
@@ -97,7 +100,13 @@ class SaveProperties extends Command.Service<SaveProperties>()('servers/SaveProp
 				({ coreId, serverId, known, custom, power }) =>
 					onCore(cores, coreId, (core) =>
 						Effect.gen(function* () {
-							yield* core.SetProperties({ serverId, known, custom })
+							const { whiteList, ...rest } = known
+							const others = { ...rest, whiteList: null }
+							// First, as the game can refuse it: then nothing is saved.
+							if (whiteList !== null)
+								yield* core.SetWhitelist({ serverId, on: whiteList === 'true' })
+							if (Object.values({ ...others, ...custom }).some((value) => value !== null))
+								yield* core.SetProperties({ serverId, known: others, custom })
 							if (power !== null) yield* core.SetPower({ serverId, action: power })
 						}),
 					).pipe(
@@ -288,10 +297,7 @@ export const PropertiesSettings = Html.component({
 				),
 				switchRow('allowFlight', 'Allow flight'),
 				switchRow('allowCheats', 'Allow cheats'),
-				switchRow('whiteList', 'Enable whitelist', undefined, (on) => ({
-					whiteList: String(on),
-					enforceWhitelist: String(on),
-				})),
+				switchRow('whiteList', 'Enable whitelist'),
 				switchRow(
 					'spawnProtection',
 					'Enable spawn protection',

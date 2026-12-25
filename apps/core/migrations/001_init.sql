@@ -68,6 +68,20 @@ CREATE TABLE follows (
     start_after INTEGER NOT NULL DEFAULT 0
 );
 
+-- The Minecraft accounts of the owner and of those a server is shared with, as the backend last
+-- said. Each goes on the whitelist once, so one taken off by hand stays off. `user_id` is whose it
+-- is on Amberite, so someone taken off is not back on with another account.
+CREATE TABLE shared_players (
+    server_id TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    minecraft_id TEXT NOT NULL,
+    -- What a list knows it by where Minecraft does not check who players are.
+    name TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    -- Sharing put it on the whitelist, and takes it off again. 0 when someone did by hand.
+    added INTEGER NOT NULL,
+    PRIMARY KEY (server_id, minecraft_id)
+);
+
 -- Every time a server ran. The live process identity (pid, start time, boot id) is in
 -- `runs/<server>/`; this is the history.
 CREATE TABLE runs (

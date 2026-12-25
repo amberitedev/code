@@ -139,6 +139,7 @@ impl Core {
         )
         .await;
         self.servers.list_changed();
+        self.access.players.notify_one();
         Ok(CreateServerSuccess { server_id: row.id })
     }
 

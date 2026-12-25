@@ -10,6 +10,7 @@ import {
 } from '@amberite/ui/components/base/DropdownFilterBar'
 import { Table } from '@amberite/ui/components/base/Table'
 import { TimeFrame, TimeFramePicker } from '@amberite/ui/components/base/TimeFramePicker'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -18,6 +19,7 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import DatabaseBackupIcon from '@modrinth/assets/icons/database-backup.svg?view'
 import PowerIcon from '@modrinth/assets/icons/power.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -52,6 +54,10 @@ const messages = defineMessages({
 	loadFailed: {
 		id: 'servers.access-page.notification.activity-load-failed.title',
 		defaultMessage: 'Activity could not be loaded',
+	},
+	loadFailedText: {
+		id: 'servers.access-page.notification.load-failed.text',
+		defaultMessage: 'Refresh the page to try again.',
 	},
 	moreFailed: {
 		id: 'servers.access-page.activity-more-failed',
@@ -138,6 +144,42 @@ const messages = defineMessages({
 		id: 'servers.access-page.activity-log-filter.action.world-downloaded',
 		defaultMessage: 'Downloaded world',
 	},
+	usersGroup: {
+		id: 'servers.access-page.activity-log-filter.action-group.users',
+		defaultMessage: 'Users and invites',
+	},
+	whitelistTurnedOn: {
+		id: 'servers.access-page.activity-log-filter.action.whitelist-turned-on',
+		defaultMessage: 'Turned on whitelist',
+	},
+	whitelistTurnedOff: {
+		id: 'servers.access-page.activity-log-filter.action.whitelist-turned-off',
+		defaultMessage: 'Turned off whitelist',
+	},
+	playerAllowed: {
+		id: 'servers.access-page.activity-log-filter.action.player-allowed',
+		defaultMessage: 'Added to whitelist',
+	},
+	playerDisallowed: {
+		id: 'servers.access-page.activity-log-filter.action.user-removed',
+		defaultMessage: 'Revoked access',
+	},
+	playerBanned: {
+		id: 'servers.access-page.activity-log-filter.action.player-banned',
+		defaultMessage: 'Banned player',
+	},
+	playerUnbanned: {
+		id: 'servers.access-page.activity-log-filter.action.player-unbanned',
+		defaultMessage: 'Unbanned player',
+	},
+	operatorAdded: {
+		id: 'servers.access-page.activity-log-filter.action.operator-added',
+		defaultMessage: 'Made operator',
+	},
+	operatorRemoved: {
+		id: 'servers.access-page.activity-log-filter.action.operator-removed',
+		defaultMessage: 'Removed operator',
+	},
 })
 
 type Tag = Action['_tag']
@@ -164,6 +206,21 @@ const actionGroups = [
 			['ServerRestarted', messages.serverRestarted],
 			['ServerKilled', messages.serverKilled],
 			['ConsoleCommandExecuted', messages.commandExecuted],
+		],
+	},
+	{
+		key: 'users',
+		label: messages.usersGroup,
+		icon: UsersIcon,
+		actions: [
+			['WhitelistTurnedOn', messages.whitelistTurnedOn],
+			['WhitelistTurnedOff', messages.whitelistTurnedOff],
+			['PlayerAllowed', messages.playerAllowed],
+			['PlayerDisallowed', messages.playerDisallowed],
+			['PlayerBanned', messages.playerBanned],
+			['PlayerUnbanned', messages.playerUnbanned],
+			['OperatorAdded', messages.operatorAdded],
+			['OperatorRemoved', messages.operatorRemoved],
 		],
 	},
 	{
@@ -198,7 +255,7 @@ const Message = UiSchema.TaggedEnum({
 	Sorted: { order: Order },
 	NearedEnd: {},
 	Loaded: { people: Schema.Array(Person) },
-	FailedLoad: { reason: Schema.String },
+	FailedLoad: { reason: Schema.NullOr(Schema.String) },
 })
 
 const Model = Schema.Struct({
@@ -272,7 +329,7 @@ export const Activity = Html.component({
 				AsyncResult.isFailure(result)
 					? Message.FailedLoad({
 							reason: Option.match(AsyncResult.error(result), {
-								onNone: () => '',
+								onNone: () => null,
 								onSome: (error) => error.message,
 							}),
 						})
@@ -328,7 +385,7 @@ export const Activity = Html.component({
 					NotificationChange.Added({
 						notification: {
 							title: $.reads.intl.formatMessage(messages.loadFailed),
-							text: reason,
+							text: reason ?? $.reads.intl.formatMessage(messages.loadFailedText),
 							type: 'error',
 						},
 					}),
@@ -386,29 +443,38 @@ export const Activity = Html.component({
 
 			const user = (entry: ActionEntry, key: string, size: string) => {
 				const { name, avatarUrl } = actorOf(entry, users)
-				return h.span
-					.attr('title', name)
-					.class('inline-flex min-w-0 max-w-full items-center gap-2 text-primary')
-					.children(
-						Avatar(h, {
-							key,
-							props: {
-								src: avatarUrl,
-								alt: t(messages.avatarAlt, { username: name }),
-								tintBy: name,
-								size,
-								circle: true,
-								noShadow: true,
-							},
-						}),
-						h.span.class('min-w-0 truncate font-medium').children(name),
-					)
+				return Tooltip(h, {
+					key: `${key}-name`,
+					text: name,
+					trigger: h.a
+						.class('inline-flex min-w-0 max-w-full cursor-default items-center gap-2 text-primary')
+						.children(
+							Avatar(h, {
+								key,
+								props: {
+									src: avatarUrl,
+									alt: t(messages.avatarAlt, { username: name }),
+									tintBy: name,
+									size,
+									circle: true,
+									noShadow: true,
+								},
+							}),
+							h.span.class('min-w-0 truncate font-medium').children(name),
+						),
+				})
 			}
-			const event = (entry: ActionEntry) =>
-				activityEvent(h, { action: entry.action, serverId, backups, intl })
-			const time = (entry: ActionEntry) => {
+			const event = (entry: ActionEntry, key: string) =>
+				activityEvent(h, { key, action: entry.action, serverId, backups, intl })
+			const time = (entry: ActionEntry, key: string) => {
 				const at = DateTime.toEpochMillis(entry.at)
-				return h.span.class('truncate whitespace-nowrap').attr('title', date(at)).children(ago(at))
+				return Tooltip(h, {
+					key: `${key}-time`,
+					text: date(at),
+					trigger: h.a
+						.class('min-w-0 cursor-default truncate whitespace-nowrap text-inherit')
+						.children(ago(at)),
+				})
 			}
 
 			const table = () =>
@@ -433,8 +499,8 @@ export const Activity = Html.component({
 							onSort: (_, order) => Message.Sorted({ order }),
 							cells: {
 								user: ({ row }) => [user(row.entry, `row-${row.id}`, '22px')],
-								event: ({ row }) => [event(row.entry)],
-								time: ({ row }) => [time(row.entry)],
+								event: ({ row }) => [event(row.entry, `row-${row.id}`)],
+								time: ({ row }) => [time(row.entry, `row-${row.id}`)],
 							},
 						},
 					),
@@ -454,13 +520,19 @@ export const Activity = Html.component({
 										h.span
 											.class('text-sm font-semibold text-secondary')
 											.children(t(messages.actions)),
-										event(entry),
+										event(entry, `card-${entry.id}`),
 									),
 								h.div
-									.class('flex min-w-0 flex-col gap-1')
+									.class('grid w-full grid-cols-2 gap-3')
 									.children(
-										h.span.class('text-sm font-semibold text-secondary').children(t(messages.time)),
-										time(entry),
+										h.div
+											.class('flex min-w-0 flex-col gap-1')
+											.children(
+												h.span
+													.class('text-sm font-semibold text-secondary')
+													.children(t(messages.time)),
+												time(entry, `card-${entry.id}`),
+											),
 									),
 							),
 					),

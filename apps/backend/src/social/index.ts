@@ -26,6 +26,7 @@ import { IMAGE_HEADERS, imageType } from '../common/images'
 import { onlinePlayers, removedLetters } from '../common/notifications'
 import { all, Bindings, first, Origin, run } from '../common/services'
 import type { UserRow } from '../common/types'
+import { coresPlayedBy, playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { dropStored, leavingShares } from '../sharing'
 import { wholeAccount } from './account'
@@ -206,12 +207,14 @@ const deleteUser = Effect.fn('social.deleteUser')(function* (target: UserRow) {
 		[leavingShares(sql`i.owner_id = ${target.id}`), onlineFriends(target.id)],
 		{ concurrency: 'unbounded' },
 	)
-	const [players] = yield* Effect.orDie(
+	const [players, played] = yield* Effect.orDie(
 		sql.batch([
 			onlinePlayers(sql, sql`s.core_id IN (SELECT id FROM cores WHERE owner_id = ${target.id})`),
+			coresPlayedBy(sql, target.id),
 			sql`DELETE FROM users WHERE id = ${target.id}`,
 		]),
 	)
+	yield* playersChanged([...played, ...leaving.cores].map(({ core_id }) => core_id))
 	yield* Effect.promise(() => env.ACCOUNT_HUB.getByName(target.id).revalidateSessions())
 	yield* send([
 		...removedLetters([...leaving.readers, ...players]),
