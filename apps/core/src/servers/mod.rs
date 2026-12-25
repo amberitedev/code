@@ -334,11 +334,6 @@ impl Servers {
         self.live().get(id).copied()
     }
 
-    /// Every server that is not off, and where it is in its run.
-    pub fn phases(&self) -> HashMap<String, Phase> {
-        self.live().clone()
-    }
-
     fn set_phase(&self, id: &str, phase: Phase) {
         if let Some(this) = self.live().get_mut(id) {
             *this = phase;
@@ -1032,7 +1027,6 @@ mod tests {
         let hold = servers.hold(&id).unwrap();
         assert!(changes.has_changed().unwrap());
         changes.mark_unchanged();
-        servers.phases();
         assert_eq!(servers.phase(&id), Some(Phase::Installing));
         assert!(!changes.has_changed().unwrap());
 

@@ -27,7 +27,7 @@ use windows_sys::Win32::{
         Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle},
         Registry::{
             HKEY, KEY_READ, REG_DWORD, REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND,
-            RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
+            RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
             RegDeleteKeyValueW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
             RegSetKeyValueW,
         },
@@ -78,15 +78,6 @@ pub struct Handle(pub HANDLE);
 // SAFETY: kernel handles are process-wide and may be used from any thread.
 unsafe impl Send for Handle {}
 unsafe impl Sync for Handle {}
-
-impl Handle {
-    /// Give up ownership without closing.
-    pub fn into_raw(self) -> HANDLE {
-        let handle = self.0;
-        std::mem::forget(self);
-        handle
-    }
-}
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -316,25 +307,6 @@ pub fn enable_privileges(names: &[&str]) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// A `REG_DWORD` value.
-pub fn registry_dword(key: HKEY, subkey: &str, value: &str) -> io::Result<u32> {
-    let mut data = 0u32;
-    let mut size = size_of::<u32>() as u32;
-    // SAFETY: `data` is a DWORD and `size` says so.
-    check_code(unsafe {
-        RegGetValueW(
-            key,
-            wide(subkey).as_ptr(),
-            wide(value).as_ptr(),
-            RRF_RT_REG_DWORD,
-            ptr::null_mut(),
-            (&raw mut data).cast(),
-            &raw mut size,
-        )
-    })?;
-    Ok(data)
 }
 
 /// Write a `REG_DWORD` value, creating the key when missing.
