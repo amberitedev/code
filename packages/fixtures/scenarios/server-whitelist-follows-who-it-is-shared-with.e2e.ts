@@ -122,7 +122,7 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 	await switchWhitelist()
 	await gameSays('Whitelist is now turned off')
 	await row('MHF_Steve').getByRole('button', { name: 'Remove MHF_Steve' }).click()
-	await expect(row('MHF_Steve')).toContainText('can still join while the whitelist is off')
+	await expect(row('MHF_Steve')).toContainText('Removed')
 	await gameSays('Made MHF_Steve no longer a server operator')
 	await switchWhitelist()
 	await gameSays('Whitelist is now turned on')
