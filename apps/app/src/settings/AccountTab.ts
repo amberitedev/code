@@ -1,9 +1,9 @@
 import { Backend } from '@amberite/client-runtime/backend'
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { WatchAccount, WatchMinecraftAccounts } from '@amberite/client-runtime/queries/desktop'
+import { WatchAccount } from '@amberite/client-runtime/queries/desktop'
 import {
+	MinecraftAccountTaken,
 	MinecraftSignInFailed,
-	NotLinked,
 	SignInFailed,
 	TooManyMinecraftAccounts,
 } from '@amberite/contracts/accounts'
@@ -15,7 +15,6 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
-import LinkIcon from '@modrinth/assets/icons/link.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
@@ -26,20 +25,17 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import {
-	MinecraftSignInErrorModal,
-	SignInToMinecraft,
-} from '../account/components/MinecraftAccounts.ts'
+import { MinecraftSignInErrorModal } from '../account/components/MinecraftAccounts.ts'
 import { minecraftName } from '../account/components/MinecraftHead.ts'
-import { LinkMinecraftAccounts } from '../account/sign-in.ts'
-import { linkFailedNotification, notLinkedNotification } from '../account/sign-in-failure.ts'
+import { LinkMinecraftAccount } from '../account/sign-in.ts'
+import { linkFailedNotification } from '../account/sign-in-failure.ts'
 
 const messages = defineMessages({
 	linked: { id: 'settings.account.linked.title', defaultMessage: 'Minecraft accounts' },
 	linkedDescription: {
 		id: 'settings.account.linked.description',
 		defaultMessage:
-			'You can sign in to Amberite with any of these, and friends find you by any of their names. The main one gives you your username.',
+			'You can sign in to Amberite with any of these, and friends find you by any of their names. The main one gives you your username. Microsoft asks you to sign in to an account before it is linked.',
 	},
 	main: { id: 'settings.account.main', defaultMessage: 'Main' },
 	makeMain: { id: 'settings.account.make-main', defaultMessage: 'Make main' },
@@ -52,15 +48,7 @@ const messages = defineMessages({
 		id: 'settings.account.unlink-last',
 		defaultMessage: 'This is the only account you can sign in with.',
 	},
-	launcher: {
-		id: 'settings.account.launcher.title',
-		defaultMessage: 'Not linked, but in the launcher',
-	},
-	link: { id: 'settings.account.link', defaultMessage: 'Link' },
-	linkAnother: {
-		id: 'settings.account.link-another',
-		defaultMessage: 'Link another Minecraft account',
-	},
+	link: { id: 'settings.account.link', defaultMessage: 'Link a Minecraft account' },
 	loadFailed: {
 		id: 'settings.account.load-failed',
 		defaultMessage: 'Could not load your Minecraft accounts. Check your connection.',
@@ -86,12 +74,10 @@ const messages = defineMessages({
 })
 
 const Message = UiSchema.TaggedEnum({
-	ClickedLink: { id: Schema.String },
-	Linked: { unlinked: Schema.Array(NotLinked) },
-	FailedLink: { failure: Schema.Union([SignInFailed, TooManyMinecraftAccounts]) },
-	ClickedLinkAnother: {},
-	/** Null when Microsoft's window was closed. */
-	Added: { id: Schema.NullOr(Schema.String) },
+	ClickedLink: {},
+	FailedLink: {
+		failure: Schema.Union([SignInFailed, MinecraftAccountTaken, TooManyMinecraftAccounts]),
+	},
 	FailedSignIn: { failure: MinecraftSignInFailed },
 	HidFailure: {},
 	ClickedUnlink: { id: Schema.String },
@@ -186,14 +172,6 @@ class DeleteAccount extends Command.Service<DeleteAccount>()('settings/DeleteAcc
 	)
 }
 
-const link = (id: string) =>
-	LinkMinecraftAccounts.make({ ids: [id] }).pipe(
-		Command.match({
-			onSuccess: (unlinked) => Message.Linked({ unlinked }),
-			onFailure: (failure) => Message.FailedLink({ failure }),
-		}),
-	)
-
 const ROW = 'flex min-h-12 items-center gap-3 rounded-xl bg-surface-2 px-3 py-2'
 
 /** The Minecraft accounts linked to the signed-in Amberite account, and deleting it. */
@@ -208,38 +186,27 @@ export const AccountTabNoDeps = Html.component({
 	reads: { intl: I18n },
 	queries: {
 		account: { query: WatchAccount, args: () => ({}) },
-		launcher: { query: WatchMinecraftAccounts, args: () => ({}) },
 	},
 }).make({
 	init: () => ({ failure: null, deleting: false }),
 	update: {
-		ClickedLink: ($, { id }) => $.run(link(id)),
-		Linked: ($, { unlinked }) => {
-			const launcher = AsyncResult.isSuccess($.queries.launcher) ? $.queries.launcher.value : []
-			return unlinked.length === 0
-				? $.model
-				: $.send(
-						Notifications,
-						NotificationChange.Added({
-							notification: notLinkedNotification($.reads.intl, unlinked, launcher),
-						}),
-					)
-		},
+		ClickedLink: ($) =>
+			$.evolve({ failure: null }).run(
+				LinkMinecraftAccount.make().pipe(
+					Command.match({
+						onSuccess: () => Message.Done(),
+						onFailure: (failure) =>
+							failure._tag === 'MinecraftSignInFailed'
+								? Message.FailedSignIn({ failure })
+								: Message.FailedLink({ failure }),
+					}),
+				),
+			),
 		FailedLink: ($, { failure }) =>
 			$.send(
 				Notifications,
 				NotificationChange.Added({ notification: linkFailedNotification($.reads.intl, failure) }),
 			),
-		ClickedLinkAnother: ($) =>
-			$.evolve({ failure: null }).run(
-				SignInToMinecraft.make().pipe(
-					Command.match({
-						onSuccess: (signedIn) => Message.Added({ id: signedIn?.minecraftId ?? null }),
-						onFailure: (failure) => Message.FailedSignIn({ failure }),
-					}),
-				),
-			),
-		Added: ($, { id }) => (id === null ? $.model : $.run(link(id))),
 		FailedSignIn: ($, { failure }) => $.evolve({ failure: () => failure }),
 		HidFailure: ($) => $.evolve({ failure: () => null }),
 		ClickedUnlink: ($, { id }) => $.run(UnlinkMinecraftAccount.make({ id })),
@@ -264,7 +231,6 @@ export const AccountTabNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const { launcher } = h.queries
 		const account = AsyncResult.getOrElse(h.queries.account, () => null)
 		const linked =
 			account?._tag === 'Known' && account.user.id === h.props.userId
@@ -272,13 +238,8 @@ export const AccountTabNoDeps = Html.component({
 				: null
 		const mine = linked ?? []
 		const main = mine.find((account) => account.main)
-		const others =
-			AsyncResult.isSuccess(launcher) && linked !== null
-				? launcher.value.filter(({ id }) => !mine.some((account) => account.id === id))
-				: []
 		const busy =
-			h.isRunning(LinkMinecraftAccounts) ||
-			h.isRunning(SignInToMinecraft) ||
+			h.isRunning(LinkMinecraftAccount) ||
 			h.isRunning(UnlinkMinecraftAccount) ||
 			h.isRunning(SetMainMinecraftAccount) ||
 			h.isRunning(DeleteAccount)
@@ -331,33 +292,11 @@ export const AccountTabNoDeps = Html.component({
 									.children(t(commonMessages.retryButton)),
 							)
 					: list.key('linked'),
-				others.length > 0 &&
-					h.div
-						.key('launcher')
-						.class('mt-2 flex flex-col gap-2.5')
-						.children(
-							h.h3
-								.class('m-0 text-base font-semibold text-contrast')
-								.children(t(messages.launcher)),
-							h.ul.class('m-0 flex list-none flex-col gap-1.5 p-0').children(
-								others.map((account) =>
-									h.li
-										.key(account.id)
-										.class(ROW)
-										.children(
-											...minecraftName(h, account),
-											Button(h, { size: 'sm', disabled: busy })
-												.on('click', Message.ClickedLink({ id: account.id }))
-												.children(LinkIcon(h), t(messages.link)),
-										),
-								),
-							),
-						),
-				Button(h, { disabled: busy, loading: h.isRunning(SignInToMinecraft) })
-					.key('another')
+				Button(h, { disabled: busy, loading: h.isRunning(LinkMinecraftAccount) })
+					.key('link')
 					.class('self-start')
-					.on('click', Message.ClickedLinkAnother())
-					.children(PlusIcon(h), t(messages.linkAnother)),
+					.on('click', Message.ClickedLink())
+					.children(PlusIcon(h), t(messages.link)),
 			),
 			h.hr.class('m-0 h-px w-full border-none bg-divider').attr('aria-hidden', 'true'),
 			h.section.class('flex flex-col gap-2.5').children(
@@ -387,7 +326,7 @@ export const AccountTabNoDeps = Html.component({
 				props: { failure: model.failure },
 				onEmit: {
 					Hide: () => Message.HidFailure(),
-					SignInAgain: () => Message.ClickedLinkAnother(),
+					SignInAgain: () => Message.ClickedLink(),
 				},
 			}),
 		)
@@ -398,10 +337,8 @@ export const AccountTab = AccountTabNoDeps.pipe(
 	Component.provide(
 		Layer.mergeAll(
 			WatchAccount.layer,
-			WatchMinecraftAccounts.layer,
-			LinkMinecraftAccounts.layer,
+			LinkMinecraftAccount.layer,
 			RetryAccount.layer,
-			SignInToMinecraft.layer,
 			UnlinkMinecraftAccount.layer,
 			SetMainMinecraftAccount.layer,
 			DeleteAccount.layer,

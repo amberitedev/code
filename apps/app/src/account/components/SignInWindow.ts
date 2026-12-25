@@ -3,7 +3,6 @@ import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AccountWindows, ClosedSignIn } from '../windows.ts'
-import { AlsoYoursModal } from './AlsoYoursModal.ts'
 import { SignInModal } from './SignInModal.ts'
 
 const Message = UiSchema.TaggedEnum({ Closed: {} })
@@ -24,7 +23,6 @@ export const SignInWindow = Html.component({
 				props: signIn,
 				onEmit: { Hide: () => Message.Closed(), SignedIn: () => Message.Closed() },
 			}),
-			AlsoYoursModal(h, {}),
 		)
 	},
 })

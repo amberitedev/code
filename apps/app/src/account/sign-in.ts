@@ -1,8 +1,7 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import {
-	MinecraftSignIn,
+	MinecraftAccountTaken,
 	MinecraftSignInFailed,
-	NotLinked,
 	SignInFailed,
 	TooManyMinecraftAccounts,
 } from '@amberite/contracts/accounts'
@@ -14,11 +13,11 @@ const unknownFailure = (detail: string) => new SignInFailed({ reason: 'unknown',
 
 /**
  * Signs in to Amberite with a Minecraft account of the launcher, or, for null, with one Microsoft's
- * window signs in to. Succeeds with null when that window was closed.
+ * window signs in to. Succeeds with false when that window was closed.
  */
 export class SignIn extends Command.Service<SignIn>()('account/SignIn', {
 	args: { minecraftId: Schema.NullOr(Schema.String) },
-	success: Schema.NullOr(MinecraftSignIn),
+	success: Schema.Boolean,
 	error: Schema.Union([SignInFailed, MinecraftSignInFailed]),
 	mode: 'switch',
 }) {
@@ -28,8 +27,9 @@ export class SignIn extends Command.Service<SignIn>()('account/SignIn', {
 			(desktop) =>
 				({ minecraftId }) =>
 					desktop.SignIn({ minecraftId }).pipe(
+						Effect.as(true),
 						Effect.catchTags({
-							SignInCanceled: () => Effect.succeed(null),
+							SignInCanceled: () => Effect.succeed(false),
 							AccountNotFound: (error) => Effect.fail(unknownFailure(error.message)),
 							RpcClientError: (error) => Effect.fail(unknownFailure(error.message)),
 						}),
@@ -40,27 +40,34 @@ export class SignIn extends Command.Service<SignIn>()('account/SignIn', {
 	)
 }
 
-/** Links Minecraft accounts of the launcher to the signed-in account, answering those it could not. */
-export class LinkMinecraftAccounts extends Command.Service<LinkMinecraftAccounts>()(
-	'account/LinkMinecraftAccounts',
+/**
+ * Links the Minecraft account Microsoft's window signs in to, which always asks them to sign in. Closing
+ * the window is no failure.
+ */
+export class LinkMinecraftAccount extends Command.Service<LinkMinecraftAccount>()(
+	'account/LinkMinecraftAccount',
 	{
-		args: { ids: Schema.Array(Schema.String) },
-		success: Schema.Array(NotLinked),
-		error: Schema.Union([SignInFailed, TooManyMinecraftAccounts]),
+		error: Schema.Union([
+			SignInFailed,
+			MinecraftSignInFailed,
+			MinecraftAccountTaken,
+			TooManyMinecraftAccounts,
+		]),
+		mode: 'switch',
 	},
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
-			(desktop) =>
-				({ ids }) =>
-					desktop.LinkMinecraftAccounts({ ids }).pipe(
-						Effect.tap(() => desktop.RefreshAccount().pipe(Effect.ignore)),
-						Effect.catchTags({
-							RpcClientError: (error) => Effect.fail(unknownFailure(error.message)),
-						}),
-						Effect.catchDefect((defect) => Effect.fail(unknownFailure(String(defect)))),
-					),
+			(desktop) => () =>
+				desktop.LinkMinecraftAccount().pipe(
+					Effect.andThen(desktop.RefreshAccount().pipe(Effect.ignore)),
+					Effect.catchTags({
+						SignInCanceled: () => Effect.void,
+						RpcClientError: (error) => Effect.fail(unknownFailure(error.message)),
+					}),
+					Effect.catchDefect((defect) => Effect.fail(unknownFailure(String(defect)))),
+				),
 		),
 	)
 }

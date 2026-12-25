@@ -180,6 +180,15 @@ impl MinecraftAuthenticationError {
     }
 }
 
+/// What Microsoft's sign-in window asks for.
+#[derive(Clone, Copy, Debug)]
+pub enum MicrosoftPrompt {
+    /// Which account. One the window remembers needs no new sign-in.
+    SelectAccount,
+    /// A new sign-in, whatever the window remembers.
+    Login,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct MinecraftLoginFlow {
     pub verifier: String,
@@ -190,13 +199,7 @@ pub struct MinecraftLoginFlow {
 
 #[tracing::instrument]
 pub async fn login_begin(
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-) -> engine::Result<MinecraftLoginFlow> {
-    login_begin_inner(true, exec).await
-}
-
-async fn login_begin_inner(
-    select_account: bool,
+    prompt: MicrosoftPrompt,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
 ) -> engine::Result<MinecraftLoginFlow> {
     let (pair, current_date) =
@@ -212,7 +215,7 @@ async fn login_begin_inner(
         &challenge,
         &pair.key,
         current_date,
-        select_account,
+        prompt,
     )
     .await
     {
@@ -283,8 +286,6 @@ pub async fn login_finish(
         name: online_profile.name.clone(),
         ..credentials.offline_profile
     };
-
-    credentials.upsert(db).await?;
 
     Ok(credentials)
 }
@@ -1071,13 +1072,12 @@ async fn sisu_authenticate(
     challenge: &str,
     key: &DeviceTokenKey,
     current_date: DateTime<Utc>,
-    select_account: bool,
+    prompt: MicrosoftPrompt,
 ) -> Result<(String, RequestWithDate<RedirectUri>), MinecraftAuthenticationError>
 {
-    let prompt = if select_account {
-        "select_account"
-    } else {
-        "login"
+    let prompt = match prompt {
+        MicrosoftPrompt::SelectAccount => "select_account",
+        MicrosoftPrompt::Login => "login",
     };
     let res = send_signed_request::<RedirectUri>(
         None,

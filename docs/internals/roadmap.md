@@ -10,9 +10,9 @@ milestones: the **alpha** is the first build other people install, and it goes t
 ## What Amberite is when it ships
 
 - **Accounts.** Signing in with Minecraft is signing in to Amberite, and the first sign-in creates
-  the account. More Minecraft accounts link to it in settings, and the first sign-in offers the
-  ones already in the launcher. A Minecraft account belongs to one Amberite account and is never
-  merged into another. The main one unlinks only after another becomes the main, so the last one
+  the account. More Minecraft accounts link to it in settings, each by a new Microsoft sign-in, so
+  nobody links one a friend left in their launcher. A Minecraft account belongs to one Amberite
+  account and is never merged into another. The main one unlinks only after another becomes the main, so the last one
   never does: deleting the Amberite account frees it. There is no password, no email and no
   recovery.
 - **Names.** One linked account is your main, and you choose which. Your username is its

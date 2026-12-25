@@ -1,13 +1,10 @@
 import type {
-	MinecraftAccount,
-	NotLinked,
+	MinecraftAccountTaken,
 	SignInFailed,
 	TooManyMinecraftAccounts,
 } from '@amberite/contracts/accounts'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import type { VIntl } from '@amberite/ui/composables/i18n'
-
-import { minecraftAuthErrors } from './minecraft-sign-in-errors.ts'
 
 const messages = defineMessages({
 	title: { id: 'app.account.sign-in-failed', defaultMessage: 'Could not sign in' },
@@ -29,16 +26,11 @@ const messages = defineMessages({
 	},
 	linkTitle: {
 		id: 'app.account.link-failed',
-		defaultMessage:
-			'{count, plural, one {Could not link the Minecraft account} other {Could not link # Minecraft accounts}}',
+		defaultMessage: 'Could not link the Minecraft account',
 	},
 	taken: {
 		id: 'app.account.link-failed.taken',
-		defaultMessage: 'It already belongs to another Amberite account.',
-	},
-	linkUnknown: {
-		id: 'app.account.link-failed.unknown',
-		defaultMessage: 'Something went wrong while linking it. Try again.',
+		defaultMessage: '{name} already belongs to another Amberite account.',
 	},
 	tooMany: {
 		id: 'app.account.link-failed.too-many',
@@ -54,39 +46,18 @@ export const signInFailedNotification = (intl: VIntl, { reason }: SignInFailed) 
 		type: 'error',
 	}) as const
 
-/** The notification for a link that failed as a whole. */
+/** The notification for a Minecraft account that was not linked. */
 export const linkFailedNotification = (
 	intl: VIntl,
-	failure: SignInFailed | TooManyMinecraftAccounts,
+	failure: SignInFailed | MinecraftAccountTaken | TooManyMinecraftAccounts,
 ) =>
 	({
-		title: intl.formatMessage(messages.linkTitle, { count: 1 }),
+		title: intl.formatMessage(messages.linkTitle),
 		text:
 			failure._tag === 'TooManyMinecraftAccounts'
 				? intl.formatMessage(messages.tooMany, { limit: failure.limit })
-				: intl.formatMessage(messages[failure.reason]),
-		type: 'error',
-	}) as const
-
-/** The notification for the Minecraft accounts that were not linked, named as in the launcher. */
-export const notLinkedNotification = (
-	intl: VIntl,
-	unlinked: ReadonlyArray<NotLinked>,
-	launcher: ReadonlyArray<MinecraftAccount>,
-) =>
-	({
-		title: intl.formatMessage(messages.linkTitle, { count: unlinked.length }),
-		text: unlinked
-			.map(({ id, reason }) => {
-				const name = launcher.find((account) => account.id === id)?.name ?? id
-				const why =
-					reason === null
-						? intl.formatMessage(messages.taken)
-						: reason === 'unknown'
-							? intl.formatMessage(messages.linkUnknown)
-							: minecraftAuthErrors[reason].whatHappened
-				return `${name}: ${why}`
-			})
-			.join('\n'),
+				: failure._tag === 'MinecraftAccountTaken'
+					? intl.formatMessage(messages.taken, { name: failure.username })
+					: intl.formatMessage(messages[failure.reason]),
 		type: 'error',
 	}) as const
