@@ -334,10 +334,9 @@ async function main(): Promise<void> {
 	if (command === 'test') return testCrates(paths, readSharedEnv(paths), commandArgs)
 	if (command === 'check') return checkCrates(paths, readSharedEnv(paths), commandArgs)
 	if (command === 'clippy') return clippyCrates(paths, readSharedEnv(paths), commandArgs)
-	if (command === 'open') return openTerminal(paths, commandArgs)
 	if (command !== 'dev') {
 		throw new DevRunnerError(
-			`Unknown command ${command ?? ''}. Expected dev, open, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, check or clippy.`,
+			`Unknown command ${command ?? ''}. Expected dev, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, check or clippy.`,
 		)
 	}
 	return dev(paths, parseInput(commandArgs))
@@ -620,7 +619,8 @@ function launcherLayer(setup: {
 						if (input.hideWindows) return
 						runnerLog('info', `Type here: ${COCKPIT_COMMANDS}. help for more.`)
 						// The Core's CLI, in a terminal of its own: a key like Ctrl+C there must not reach this one.
-						if (input.mode !== 'app' && status.cores.length > 0) {
+						// Without a terminal here an agent started the stack, and no window is wanted.
+						if (process.stdin.isTTY && input.mode !== 'app' && status.cores.length > 0) {
 							await openShell(paths).catch((error: unknown) =>
 								runnerLog('warning', error instanceof Error ? error.message : String(error)),
 							)
@@ -742,19 +742,6 @@ function openTabs(runtime: Status, name?: string): void {
 	}
 }
 
-/** `open [mode] [fixture] [options]`: `vp run dev` with them in a terminal the developer owns. */
-async function openTerminal(paths: WorktreePaths, args: ReadonlyArray<string>): Promise<void> {
-	parseInput(args)
-	const { command } = terminalCommand(paths.worktree, args, process.platform)
-	await openWindow(paths, {
-		title: 'amberite dev',
-		windows: `cmd /k ${command}`,
-		posix: command,
-		instead: `run ${command}`,
-	})
-	runnerLog('info', `Opened a terminal running ${command}.`)
-}
-
 /**
  * `shell`: a terminal whose `copal` is this stack's, beside its first Core. It is PowerShell,
  * which every Windows has, with the dev commands of `scripts/dev-shell.ps1`.
@@ -868,20 +855,6 @@ function findProgram(name: string): string | undefined {
 
 function posixQuote(value: string): string {
 	return `'${value.replaceAll("'", "'\\''")}'`
-}
-
-/** The `vp run dev` line a new terminal runs, quoted for its shell so a path with spaces stays one argument. */
-export function terminalCommand(
-	worktree: string,
-	args: ReadonlyArray<string>,
-	platform: NodeJS.Platform,
-) {
-	const quote =
-		platform === 'win32'
-			? (value: string) => (/[\s&|<>^]/.test(value) ? `"${value}"` : value)
-			: posixQuote
-	const command = ['vp', 'run', 'dev', ...args.map(quote)].join(' ')
-	return { command, shell: `cd ${quote(worktree)} && ${command}` }
 }
 
 /** Copies everything the runner and its programs print to `.data/dev.log`, for other commands to point at. */
