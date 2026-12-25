@@ -38,7 +38,10 @@ use hyper_util::{
 use rsfx::http_api::HttpApiClient;
 use rsfx::import;
 use rsfx::sql_sqlite::SqliteClient;
-use sharing_storage::local::{Caps, Client, Status};
+use sharing_storage::{
+    JUST_CAME,
+    local::{Caps, Client, Dropped, Status},
+};
 use sqlx::SqlitePool;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -73,9 +76,6 @@ const REPORT_EVERY: Duration = Duration::from_secs(12 * 3600);
 const PULL_AGAIN_AFTER: Duration = Duration::from_secs(3600);
 /// How long an upload's answer waits for the backend to know of it.
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long a version that just came is kept whatever the backend says. An order to drop it may have
-/// been sent before the push that brought it back, and that push may count on this copy alone.
-const JUST_CAME: Duration = Duration::from_secs(30);
 /// The most a store's answer to an upload weighs: a version's object hashes.
 const MAX_UPLOAD_ANSWER: usize = 4 * 1024 * 1024;
 /// Headers about one connection, which a proxy must not pass on.
@@ -131,8 +131,6 @@ struct Reports {
     /// Versions to name again though the backend knows they are held, as a new push may use one,
     /// each up to the report of this number.
     again: HashMap<String, u64>,
-    /// When each version of the last [`JUST_CAME`] was uploaded or pulled.
-    came: HashMap<String, Instant>,
 }
 
 impl Reports {
@@ -151,11 +149,6 @@ impl Reports {
         });
         let gone = self.held.difference(&held).cloned().map(Sha256);
         (versions, Some(gone.collect()))
-    }
-
-    fn came(&mut self, root: String) {
-        self.came.retain(|_, at| at.elapsed() < JUST_CAME);
-        self.came.insert(root, Instant::now());
     }
 
     /// The backend said to drop `dropped` and no longer counts them as held, so a store that has one
@@ -590,7 +583,6 @@ impl Storage {
         let number = {
             let mut reports = self.reports();
             let number = reports.made + 1;
-            reports.came(root.clone());
             reports.again.insert(root, number);
             number
         };
@@ -598,18 +590,6 @@ impl Storage {
         let mut answered = self.answered.subscribe();
         let told = answered.wait_for(|answered| *answered >= number);
         matches!(tokio::time::timeout(CONFIRM_TIMEOUT, told).await, Ok(Ok(_)))
-    }
-
-    /// Those of `drop` that are not on their way here and did not just come.
-    fn droppable(&self, mut drop: Vec<String>) -> Vec<String> {
-        let pulling = self.pulling.lock().expect("not poisoned");
-        let reports = self.reports();
-        drop.retain(|root| {
-            let came = reports.came.get(root);
-            !pulling.contains(root)
-                && came.is_none_or(|at| at.elapsed() >= JUST_CAME)
-        });
-        drop
     }
 
     /// Do what the backend says: drop versions and pull others, in the background. A finished pull
@@ -628,28 +608,18 @@ impl Storage {
             reports.forget(&drop);
             reports.made
         };
-        // Before the task runs, so an earlier order to drop one of these passes it over.
-        let pull: Vec<_> = {
-            let mut pulling = self.pulling.lock().expect("not poisoned");
-            pull.into_iter()
-                .filter(|order| pulling.insert(order.root.clone()))
-                .collect()
-        };
         tokio::spawn(async move {
             if !drop.is_empty() {
-                let ordered = drop.len();
                 let dropped = match storage.local().await {
-                    Ok(local) => {
-                        let drop = storage.droppable(drop);
-                        if drop.len() < ordered {
-                            tokio::spawn(Arc::clone(&storage).ask_again());
-                        }
-                        local.drop_versions(drop).await
-                    }
+                    Ok(local) => local.drop_versions(drop).await,
                     Err(error) => Err(error),
                 };
-                if let Err(error) = dropped {
-                    warn!(%error, "could not drop versions");
+                match dropped {
+                    Ok(Dropped { spared: false }) => {}
+                    Ok(Dropped { spared: true }) => {
+                        tokio::spawn(Arc::clone(&storage).ask_again());
+                    }
+                    Err(error) => warn!(%error, "could not drop versions"),
                 }
                 // A report made meanwhile may have named what is now dropped.
                 if storage.reports().made > made {
@@ -657,12 +627,19 @@ impl Storage {
                 }
             }
             for order in pull {
-                tokio::spawn(Arc::clone(&storage).pull(order));
+                let new = storage
+                    .pulling
+                    .lock()
+                    .expect("not poisoned")
+                    .insert(order.root.clone());
+                if new {
+                    tokio::spawn(Arc::clone(&storage).pull(order));
+                }
             }
         });
     }
 
-    /// The answer to a report of everything names a version kept by [`JUST_CAME`] if it is still to go.
+    /// The answer to a report of everything names a version the store spared if it is still to go.
     async fn ask_again(self: Arc<Self>) {
         tokio::time::sleep(JUST_CAME).await;
         self.owe_whole_report().await;
@@ -690,9 +667,6 @@ impl Storage {
                 .map_err(|error| error.to_string())
         };
         let result: Result<bool, String> = complete.await;
-        if matches!(result, Ok(true)) {
-            self.reports().came(order.root.clone());
-        }
         self.pulling
             .lock()
             .expect("not poisoned")
@@ -920,22 +894,6 @@ pub mod tests {
 
         reports.resets += 1;
         assert_eq!(send(&mut reports, &["c"]).1, (set(&["c"]), None));
-    }
-
-    #[tokio::test]
-    async fn a_late_order_to_drop_spares_what_came_since() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = storage(dir.path()).await;
-        storage.reports().came("pushed again".into());
-        let earlier = Instant::now().checked_sub(JUST_CAME).unwrap();
-        storage
-            .reports()
-            .came
-            .insert("came earlier".into(), earlier);
-        storage.pulling.lock().unwrap().insert("pulling".into());
-        let order = ["pushed again", "came earlier", "pulling", "old"];
-        let dropped = storage.droppable(order.map(String::from).to_vec());
-        assert_eq!(dropped, ["came earlier", "old"]);
     }
 
     #[tokio::test]

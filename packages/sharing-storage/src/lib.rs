@@ -49,7 +49,8 @@ rsfx::import!({ DISK_MARGIN_BYTES, MAX_VERSION_LIST_BYTES } from "@amberite/cont
 
 use keys::{JsonFile, Keys};
 use limits::Limits;
-use local::{Caps, Status};
+use local::{Caps, Dropped, Status};
+pub use objects::JUST_CAME;
 use objects::{Index, Layout, ListExt, ListState, ObjectExt};
 
 const GC_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -176,6 +177,13 @@ impl Store {
         self.index().stored.contains_key(root)
     }
 
+    /// Whether `root` is stored, for a push or pull that counts on it staying ([`objects::JUST_CAME`]).
+    fn keep(&self, root: &Hash) -> bool {
+        let mut index = self.index();
+        index.came(*root);
+        index.stored.contains_key(root)
+    }
+
     /// Take `list` as `root`'s, checked against `root`, `max_bytes` (a store ticket's), and the
     /// caps, and keep it pending until every object is present. Returns the objects missing.
     async fn begin(
@@ -242,7 +250,12 @@ impl Store {
 
     /// Store `root`'s pending list once every object is present. Returns those still missing.
     async fn finish(&self, root: &Hash) -> Result<Vec<Hash>, Refusal> {
-        let pending = self.index().pending.get(root).cloned();
+        let pending = {
+            let mut index = self.index();
+            // Now and not only once stored, so no drop takes the list away as it is written.
+            index.came(*root);
+            index.pending.get(root).cloned()
+        };
         let Some((at, list)) = pending else {
             if self.is_stored(root) {
                 return Ok(Vec::new());
@@ -265,6 +278,7 @@ impl Store {
             let mut index = self.index();
             index.pending.remove(root);
             index.stored.insert(*root, list);
+            index.came(*root);
         }
         let _ = tokio::fs::remove_file(
             self.layout.list(root, ListState::Pending(at)),
@@ -274,25 +288,30 @@ impl Store {
         Ok(Vec::new())
     }
 
-    /// Stop holding `roots`. Their lists are kept as dropped for the grace period, so fetch
-    /// tickets already out keep working; cleanup deletes the objects after.
-    async fn drop_versions(&self, roots: &[Hash]) -> std::io::Result<()> {
+    /// Stop holding `roots`, except those that just came. Their lists are kept as dropped for the
+    /// grace period, so fetch tickets already out keep working; cleanup deletes the objects after.
+    fn drop_versions(&self, roots: &[Hash]) -> std::io::Result<Dropped> {
         let at = now();
+        let mut spared = false;
         for root in roots {
-            let Some(list) = self.index().stored.get(root).cloned() else {
+            // Held through the rename, so no upload counts on a version that is going.
+            let mut index = self.index();
+            let Some(list) = index.stored.get(root).cloned() else {
                 continue;
             };
-            tokio::fs::rename(
+            if index.just_came(root) {
+                spared = true;
+                continue;
+            }
+            std::fs::rename(
                 self.layout.list(root, ListState::Stored),
                 self.layout.list(root, ListState::Dropped(at)),
-            )
-            .await?;
-            let mut index = self.index();
+            )?;
             index.stored.remove(root);
             index.dropped.push((*root, at, list));
             info!(%root, "dropped a version");
         }
-        Ok(())
+        Ok(Dropped { spared })
     }
 
     fn status(&self) -> std::io::Result<Status> {

@@ -17,7 +17,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use sha2::{Digest, Sha256};
@@ -193,12 +193,18 @@ fn parse_list_name(name: &str) -> Option<(Hash, ListState)> {
     Some((root, state))
 }
 
+/// How long a version that just came is kept whatever the backend says. An order to drop it may have
+/// been sent before the push that brought it back, and that push may count on this copy alone.
+pub const JUST_CAME: Duration = Duration::from_secs(30);
+
 /// Every list the store keeps, held in memory and mirrored in `versions/`.
 #[derive(Debug, Default)]
 pub struct Index {
     pub stored: BTreeMap<Hash, Arc<VersionList>>,
     pub pending: HashMap<Hash, (i64, Arc<VersionList>)>,
     pub dropped: Vec<(Hash, i64, Arc<VersionList>)>,
+    /// When each version of the last [`JUST_CAME`] was last uploaded or pulled.
+    pub came: HashMap<Hash, Instant>,
 }
 
 impl Index {
@@ -232,6 +238,18 @@ impl Index {
             }
         }
         Ok(index)
+    }
+
+    /// `root` is being uploaded or pulled, or just was, though it may have been stored before.
+    pub fn came(&mut self, root: Hash) {
+        self.came.retain(|_, at| at.elapsed() < JUST_CAME);
+        self.came.insert(root, Instant::now());
+    }
+
+    pub fn just_came(&self, root: &Hash) -> bool {
+        self.came
+            .get(root)
+            .is_some_and(|at| at.elapsed() < JUST_CAME)
     }
 
     fn lists(&self) -> impl Iterator<Item = &VersionList> {
@@ -351,6 +369,20 @@ async fn copy_hashed(
     Ok((written, hasher.finalize().into()))
 }
 
+/// Whether the object `hash` is here and `size` bytes long. A list may name one that is here with
+/// another size, to count as less than it is.
+pub async fn holds(
+    layout: &Layout,
+    hash: &Hash,
+    size: u64,
+) -> io::Result<bool> {
+    match tokio::fs::metadata(layout.object(hash)).await {
+        Ok(object) => Ok(object.len() == size),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// The objects of `list` not on disk.
 pub async fn missing(
     layout: &Layout,
@@ -359,7 +391,7 @@ pub async fn missing(
     let mut missing = Vec::new();
     for entry in &list.objects {
         let hash = entry.parsed();
-        if !tokio::fs::try_exists(layout.object(&hash)).await? {
+        if !holds(layout, &hash, entry.size).await? {
             missing.push(hash);
         }
     }

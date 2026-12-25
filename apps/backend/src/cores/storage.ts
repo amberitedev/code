@@ -56,7 +56,8 @@ export const reportStorage = Effect.fn('cores.storage.reportStorage')(function* 
 		return { drop: dropped.map((row) => row.version_hash), pull: [] }
 	}
 	if (!report.enabled) yield* handOn(core)
-	return { drop: yield* dropList(core.id), pull: yield* pullList(core.id) }
+	const dropped = yield* dropList(core.id)
+	return { drop: dropped.map((row) => row.version_hash), pull: yield* pullList(core.id) }
 })
 
 /** Shares moved per report, so one report never carries more than it can place. */

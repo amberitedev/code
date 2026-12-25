@@ -57,6 +57,12 @@ const order = Effect.fn('cores.orders.order')(
 	),
 )
 
+/** Lists `holdings` as held again: their Cores did not hear that they are to drop them. */
+const relist = Effect.fn('cores.orders.relist')(function* (holdings: readonly Holding[]) {
+	if (!holdings.length) return
+	yield* run`INSERT OR IGNORE INTO core_holdings (core_id,version_hash,bytes,confirmed) SELECT value ->> 'core_id', value ->> 'version_hash', value ->> 'bytes', value ->> 'confirmed' FROM json_each(${rowsJson(holdings)}) WHERE value ->> 'core_id' IN (SELECT id FROM cores)`
+})
+
 /**
  * Tells the Cores in `holdings` to drop what no share there keeps any more. What a Core that is
  * off holds stays listed, for `dropList` to find when it is back.
@@ -75,8 +81,7 @@ export const orderDrops = Effect.fn('cores.orders.orderDrops')(function* (
 			),
 		{ concurrency: 'unbounded' },
 	)
-	if (missed.length)
-		yield* run`INSERT OR IGNORE INTO core_holdings (core_id,version_hash,bytes,confirmed) SELECT value ->> 'core_id', value ->> 'version_hash', value ->> 'bytes', value ->> 'confirmed' FROM json_each(${rowsJson(missed.flat())}) WHERE value ->> 'core_id' IN (SELECT id FROM cores)`
+	yield* relist(missed.flat())
 })
 
 /** Tells `replica` to copy the version `hash` from `home`, which has just confirmed it. */
@@ -96,8 +101,10 @@ export const orderMissed = Effect.fn('cores.orders.orderMissed')(
 	function* (coreId: string) {
 		// What is to drop stops being listed as it is read, so that comes last.
 		const pull = yield* pullList(coreId)
-		const orders = { drop: yield* dropList(coreId), pull }
-		if (orders.drop.length || orders.pull.length) yield* order(coreId, orders)
+		const dropped = yield* dropList(coreId)
+		if (!dropped.length && !pull.length) return
+		const drop = dropped.map((row) => row.version_hash)
+		if (!(yield* order(coreId, { drop, pull }))) yield* relist(dropped)
 	},
 	// The link is worth having without them.
 	Effect.catchCause((cause) =>
@@ -113,17 +120,14 @@ export const orderMissed = Effect.fn('cores.orders.orderMissed')(
  */
 export const dropList = Effect.fn('cores.orders.dropList')(function* (coreId: string) {
 	const fresh = iso((yield* Clock.currentTimeMillis) - UNCONFIRMED_TTL_MS)
-	const rows = yield* all<{
-		version_hash: string
-	}>`DELETE FROM core_holdings AS h WHERE h.core_id = ${coreId}
+	return yield* all<Holding>`DELETE FROM core_holdings AS h WHERE h.core_id = ${coreId}
 			AND h.version_hash NOT IN (
 				SELECT v.version_hash FROM shared_instance_versions v JOIN shared_instances i ON i.id = v.instance_id
 				WHERE (i.home = ${coreId} OR i.replica = ${coreId}) AND (v.ready = 1 OR v.created > ${fresh}))
 			AND h.version_hash NOT IN (
 				SELECT v.version_hash FROM shared_instance_versions v JOIN shared_instances i ON i.id = v.instance_id
 				WHERE (i.home = ${coreId} OR i.replica = ${coreId})
-				AND v.version = (SELECT MAX(v2.version) FROM shared_instance_versions v2 JOIN core_holdings h2 ON h2.core_id = ${coreId} AND h2.version_hash = v2.version_hash WHERE v2.instance_id = i.id)) RETURNING version_hash`
-	return rows.map((row) => row.version_hash)
+				AND v.version = (SELECT MAX(v2.version) FROM shared_instance_versions v2 JOIN core_holdings h2 ON h2.core_id = ${coreId} AND h2.version_hash = v2.version_hash WHERE v2.instance_id = i.id)) RETURNING core_id, version_hash, bytes, confirmed`
 })
 
 /**

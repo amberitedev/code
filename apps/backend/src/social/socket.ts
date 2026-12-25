@@ -107,9 +107,13 @@ export class AccountHub extends DurableObject<Env> {
 		for (const socket of sockets) for (const text of texts) socket.send(text)
 	}
 
-	/** Sends this account the first letter and passes the others on (`deliver`). */
+	/** Sends this account the first letter and passes the others on (`send`). */
 	async relay([mine, ...others]: readonly Letter[]): Promise<void> {
-		await Promise.all([mine && this.receive(mine), deliver(this.env, others)])
+		// `send` raises nothing, so a later account's failure never has this one told again.
+		await Promise.all([
+			mine && this.receive(mine),
+			others.length ? this.run(send(others)) : undefined,
+		])
 	}
 
 	/** An account's parts are read here, so one with no App open reads nothing. */

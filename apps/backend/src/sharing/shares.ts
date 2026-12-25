@@ -27,10 +27,12 @@ import { readShare, type SummaryRow, summary, summaryRow } from './read'
 
 /**
  * What is stored of the shares `which` picks from `shared_instances i`, in R2 and on Cores, and who
- * reads them: read before they go, for `dropStored` and for telling those readers.
+ * reads them: read before they go, for `dropStored` and for telling those readers. `remove` runs
+ * with the reads, so nobody joins in between unseen.
  */
 export const leavingShares = Effect.fn('sharing.shares.leavingShares')(function* (
 	which: Statement.Fragment,
+	...remove: readonly Statement.Statement<unknown>[]
 ) {
 	const sql = yield* D1Client
 	const [rows, holdings, readers] = yield* Effect.orDie(
@@ -42,6 +44,7 @@ export const leavingShares = Effect.fn('sharing.shares.leavingShares')(function*
 			}>`SELECT i.id, i.icon, v.version FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id WHERE ${which}`,
 			holdingsOf(sql, which),
 			onlineReaders(sql, which),
+			...remove,
 		]),
 	)
 	const keys = rows.flatMap(({ id, icon, version }) => [
@@ -75,8 +78,10 @@ export const dropStored = Effect.fn('sharing.shares.dropStored')(function* ({
 
 export const deleteShare = Effect.fn('sharing.shares.deleteShare')(function* (id: string) {
 	const sql = yield* D1Client
-	const leaving = yield* leavingShares(sql`i.id = ${id}`)
-	yield* run`DELETE FROM shared_instances WHERE id = ${id}`
+	const leaving = yield* leavingShares(
+		sql`i.id = ${id}`,
+		sql`DELETE FROM shared_instances WHERE id = ${id}`,
+	)
 	yield* tellMembers(leaving.readers, { id, list: 'users', summary: null })
 	yield* dropStored(leaving)
 })
