@@ -1,6 +1,6 @@
 import type { MinecraftAccount } from '@amberite/contracts/accounts'
 import { Desktop } from '@amberite/client-runtime/desktop'
-import { MinecraftSignIn, MinecraftUnreachable } from '@amberite/contracts/accounts'
+import { MinecraftUnreachable } from '@amberite/contracts/accounts'
 import { Cape, InvalidSkinTexture, Skin } from '@amberite/contracts/skins'
 import {
 	WatchClientSettings,
@@ -45,7 +45,6 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
 
 import { SignInToMinecraft } from '../account/components/MinecraftAccounts.ts'
-import { AccountWindows, AskedAlsoYours } from '../account/windows.ts'
 import { causeMessage } from '../causeMessage.ts'
 import { PageLayout } from '../shell/page-layout.ts'
 import { Editor, EditSkinModal, Upload } from './EditSkinModal.ts'
@@ -150,7 +149,7 @@ const Message = UiSchema.TaggedEnum({
 	HidRemove: {},
 	ToggledSection: { key: Schema.String, open: Schema.Boolean },
 	ClickedSignIn: {},
-	SignedIn: { signedIn: Schema.NullOr(MinecraftSignIn) },
+	SignedIn: {},
 	Failed: {
 		during: Schema.Literals(['equip', 'file', 'save', 'remove', 'signIn']),
 		reason: FailureReason,
@@ -530,16 +529,13 @@ export const SkinsPageNoDeps = Html.component({
 			$.run(
 				SignIn.make().pipe(
 					Command.match({
-						onSuccess: (signedIn) => Message.SignedIn({ signedIn }),
+						onSuccess: () => Message.SignedIn(),
 						onFailure: (failure) =>
 							Message.Failed({ during: 'signIn', reason: 'other', detail: failure.detail }),
 					}),
 				),
 			),
-		SignedIn: ($, { signedIn }) =>
-			signedIn?.askAboutOthers
-				? $.send(AccountWindows, AskedAlsoYours({ minecraftId: signedIn.minecraftId }))
-				: $.model,
+		SignedIn: ($) => $.model,
 		Failed: ($, { during, reason, detail }) => {
 			const { intl } = $.reads
 			return $.evolve({

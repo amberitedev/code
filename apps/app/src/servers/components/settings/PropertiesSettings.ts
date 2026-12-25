@@ -4,6 +4,7 @@ import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { AutoLink } from '@amberite/ui/components/base/AutoLink'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
+import { LoadingIndicator } from '@amberite/ui/components/base/LoadingIndicator'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { SaveBanner } from '@amberite/ui/components/servers/SaveBanner'
@@ -174,8 +175,9 @@ export const PropertiesSettings = Html.component({
 				return h.div
 					.class('flex flex-1 items-center justify-center text-secondary')
 					.children(
-						AsyncResult.isFailure(properties) &&
-							"Couldn't load this server's properties. Try again later.",
+						AsyncResult.isFailure(properties)
+							? "Couldn't load this server's properties. Try again later."
+							: LoadingIndicator(h),
 					)
 			const saved = savedProperties(properties.value)
 			const live = { ...saved, ...model.changes }

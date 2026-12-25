@@ -469,7 +469,6 @@ fn a_pending_member_crosses_as_the_contract_names_it() {
     };
 
     let users = Users {
-        user_ids: vec!["bob".into()],
         users: vec![SharedInstanceUser {
             id: "bob".into(),
             username: "bob".into(),
@@ -479,7 +478,6 @@ fn a_pending_member_crosses_as_the_contract_names_it() {
             join_type: SharedInstanceJoinType::Invite,
             last_played: None,
         }],
-        tokens: 0,
     };
     let wire: SharedInstanceUsers = super::shared::to_wire(&users).unwrap();
     assert_eq!(wire.users[0].joined_at, None);

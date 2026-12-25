@@ -59,13 +59,19 @@ const messages = defineMessages({
 		id: 'app.instance.share.remove-user-modal.effect-invite-again',
 		defaultMessage: 'You can invite them again later',
 	},
-	effectLastUser: {
-		id: 'app.instance.share.remove-user-modal.effect-last-user',
-		defaultMessage: 'This is the last user, sharing will be turned off for this instance',
-	},
 	removeButton: {
 		id: 'app.instance.share.remove-user-modal.remove-button',
 		defaultMessage: 'Revoke access',
+	},
+	stopSharing: { id: 'sharing.tab.stop-sharing', defaultMessage: 'Stop sharing' },
+	stopSharingWarningHeader: {
+		id: 'sharing.tab.stop-sharing-header',
+		defaultMessage: 'This deletes the share for everyone',
+	},
+	stopSharingWarning: {
+		id: 'sharing.tab.stop-sharing-description',
+		defaultMessage:
+			'Friends and servers that use this share stop getting its updates, people invited to those servers can no longer install it, and its version history is deleted. Your instance and its files stay as they are.',
 	},
 	unlinkHeader: { id: 'content.confirm-unlink.header', defaultMessage: 'Unlink modpack' },
 	unlinkWarningHeader: {
@@ -128,14 +134,13 @@ export const RevokeInviteModal = <M>(
 	})
 }
 
-/** Asks before someone loses their access to the share. `last` turns sharing off with them. */
+/** Asks before someone loses their access to the share. */
 export const RemoveMemberModal = <M>(
 	h: Html.H<M>,
 	{
 		intl,
 		open,
 		member,
-		last,
 		onHide,
 		onConfirm,
 	}: Asks<M> & {
@@ -144,7 +149,6 @@ export const RemoveMemberModal = <M>(
 			readonly avatarUrl: string | null
 			readonly method: 'direct' | 'link'
 		} | null
-		readonly last: boolean
 	},
 ) => {
 	const t = intl.formatMessage
@@ -188,7 +192,7 @@ export const RemoveMemberModal = <M>(
 						h.ul
 							.class('m-0 list-disc pl-6 text-primary')
 							.children(
-								(last ? [...effects, messages.effectLastUser] : effects).map((effect) =>
+								effects.map((effect) =>
 									h.li.key(effect.id).class('leading-6 marker:text-secondary').children(t(effect)),
 								),
 							),
@@ -205,6 +209,39 @@ export const RemoveMemberModal = <M>(
 							.children(UserXIcon(h).attr('aria-hidden', 'true'), t(messages.removeButton)),
 					),
 			),
+		},
+	})
+}
+
+/** Asks before the owner ends their share for everyone. */
+export const StopSharingModal = <M>(h: Html.H<M>, { intl, open, onHide, onConfirm }: Asks<M>) => {
+	const t = intl.formatMessage
+	return NewModal(h, {
+		key: 'stop-sharing',
+		props: {
+			open,
+			header: t(messages.stopSharing),
+			fade: 'danger',
+			maxWidth: '500px',
+			hasActions: true,
+		},
+		onEmit: { Hide: () => onHide, AfterHide: () => undefined },
+		slots: {
+			body: Admonition<M>(h, {
+				type: 'critical',
+				header: t(messages.stopSharingWarningHeader),
+				body: t(messages.stopSharingWarning),
+			}),
+			actions: h.div
+				.class('flex justify-end gap-2')
+				.children(
+					Button(h, { type: 'outlined' })
+						.on('click', onHide)
+						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
+					Button(h, { type: 'colored', color: 'red' })
+						.on('click', onConfirm)
+						.children(UnlinkIcon(h).attr('aria-hidden', 'true'), t(messages.stopSharing)),
+				),
 		},
 	})
 }

@@ -13,7 +13,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
-import { ChangeContent, RefreshUpdates, SetSides } from '../commands.ts'
+import { ChangeContent, SetSides } from '../commands.ts'
 import { defaultContentView } from '../content-view.ts'
 import { ContentList } from './ContentList.ts'
 
@@ -110,6 +110,31 @@ it.effect(
 		),
 )
 
+it.effect('deleting selected content leaves out what a search hides', () =>
+	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('instance', instance('installed'))
+			.loaded('runs', [])
+			.loaded('groups', [])
+			.loaded('view', defaultContentView)
+			.loaded('content', [file('mods/a.jar'), file('mods/b.jar')])
+			.loaded('linked', null)
+			.expectMount(StickyObserverMount({ label: 'ContentTable' }))
+			.expectMount(FocusInputOnClick({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
+			.click(HtmlLocator.role('checkbox', { name: 'Select a.jar' }))
+			.expectMount(FitActionBar({}))
+			.click(HtmlLocator.role('checkbox', { name: 'Select b.jar' }))
+			.type(HtmlLocator.role('textbox'), 'b.jar')
+			.click(deleteSelected)
+			.click(HtmlLocator.role('button', { name: 'Delete 1 mod' }))
+			.expectExact(ChangeContent.make({ ...at, paths: ['mods/b.jar'], change: 'remove' }))
+			.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/b.jar'] }),
+	),
+)
+
 it.effect('what a bulk delete could not take stays selected', () =>
 	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
 		scene
@@ -133,12 +158,13 @@ it.effect('what a bulk delete could not take stays selected', () =>
 				_tag: 'FailedChange',
 				paths: ['mods/a.jar', 'mods/b.jar'],
 				failed: ['mods/b.jar'],
+				change: 'remove',
 				reason: 'disk full',
 			})
 			.sent(
 				Notifications,
 				NotificationChange.Added({
-					notification: { title: 'Could not change content', text: 'disk full', type: 'error' },
+					notification: { title: 'An error occurred', text: 'disk full', type: 'error' },
 				}),
 			)
 			.expect(Locator.text('1 selected'))
@@ -172,13 +198,14 @@ it.effect('a file the running server holds says to stop it, and the list stays',
 				_tag: 'FileInUse',
 				paths: ['mods/lithium.jar'],
 				failed: ['mods/lithium.jar'],
+				change: 'disable',
 				path: 'mods/lithium.jar',
 			})
 			.sent(
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: 'Could not change content',
+						title: 'Failed to enable or disable lithium.jar',
 						text: 'Stop the server to change lithium.jar.',
 						type: 'error',
 					},
@@ -189,7 +216,7 @@ it.effect('a file the running server holds says to stop it, and the list stays',
 	)
 })
 
-it.effect('an instance still installing shows why its content cannot change', () =>
+it.effect('the content of an instance still installing cannot change', () =>
 	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
@@ -203,12 +230,8 @@ it.effect('an instance still installing shows why its content cannot change', ()
 			.expectMount(FocusInputOnClick({}))
 			.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({}))
 			.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
-			.expect(
-				Locator.text('Content cannot be changed while the instance is installing or updating.'),
-			)
-			.toExist()
-			.expect(HtmlLocator.role('button', { name: 'Delete' }))
-			.toBeAbsent(),
+			.expect(HtmlLocator.role('switch', { name: 'a.jar' }))
+			.toBeDisabled(),
 	),
 )
 
@@ -234,29 +257,6 @@ const pack: Project = {
 	published: DateTime.makeUnsafe(0),
 	updated: DateTime.makeUnsafe(0),
 }
-
-it.effect('a modpack with nothing added on top can still look for its own update', () =>
-	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
-		scene
-			.shared(I18n, englishIntl)
-			.loaded('instance', instance('installed'))
-			.loaded('runs', [])
-			.loaded('groups', [])
-			.loaded('view', defaultContentView)
-			.loaded('content', [])
-			.loaded('linked', {
-				project: pack,
-				version: null,
-				owner: null,
-				has_update: false,
-				update_version_id: null,
-				update_version: null,
-			})
-			.click(HtmlLocator.role('button', { name: 'Refresh' }))
-			.expectExact(RefreshUpdates.make(at))
-			.resolve(RefreshUpdates, { _tag: 'FinishedChange', paths: [] }),
-	),
-)
 
 it.effect('an instance that does not exist says so and links home', () =>
 	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
@@ -356,5 +356,51 @@ it.effect('a file no side has reads as off, and turning it on gives it both side
 					}),
 				)
 				.resolve(SetSides, { _tag: 'FinishedChange', paths: ['mods/sodium.jar'] }),
+	)
+})
+
+it.effect(
+	"a server's mod that no side has is off, and enabling the selection gives it back",
+	() => {
+		const row = serverFile({
+			server: { ...serverFile({}).server!, disabled_server: true, disabled_player: true },
+		})
+		return Effect.map(serverContent(row), (scene) =>
+			scene
+				.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
+				.click(HtmlLocator.role('checkbox', { name: 'Select sodium.jar' }))
+				.expectMount(FitActionBar({}))
+				.click(HtmlLocator.role('button', { name: 'Enable' }).pipe(Locator.inside(toolbar)))
+				.expectExact(
+					SetSides.make({
+						...onServer,
+						path: 'mods/sodium.jar',
+						sides: [
+							{ side: 'server', enabled: true },
+							{ side: 'player', enabled: true },
+						],
+					}),
+				)
+				.resolve(SetSides, { _tag: 'FinishedChange', paths: ['mods/sodium.jar'] }),
+		)
+	},
+)
+
+it.effect("a server's file can be switched back before its Core answers", () => {
+	const row = serverFile({ server: { ...serverFile({}).server!, disabled_server: false } })
+	const toggle = HtmlLocator.role('switch', { name: 'sodium.jar' })
+	const change = { ...onServer, paths: ['mods/sodium.jar'] }
+	return Effect.map(serverContent(row), (scene) =>
+		scene
+			.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
+			.click(toggle)
+			.loaded('content', [{ ...row, enabled: false }], { patched: true })
+			.click(toggle)
+			.expectExact(
+				ChangeContent.make({ ...change, change: 'disable' }),
+				ChangeContent.make({ ...change, change: 'enable' }),
+			)
+			.resolve(ChangeContent, { _tag: 'FinishedChange', paths: change.paths })
+			.resolve(ChangeContent, { _tag: 'FinishedChange', paths: change.paths }),
 	)
 })

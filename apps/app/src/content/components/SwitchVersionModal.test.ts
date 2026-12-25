@@ -32,17 +32,19 @@ const version = (id: string, versionNumber: string): Version => ({
 })
 
 const at = { where: { _tag: 'Local' as const }, instanceId: 'local:survival' }
+const props = { ...at, locked: false }
 
 it.effect('switching a mod to another version replaces its file, then closes', () =>
 	Effect.map(
 		HtmlScene.make(SwitchVersionModal, {
-			...at,
+			...props,
 			target: {
 				path: 'mods/sodium-2.jar',
 				projectId: 'sodium',
 				versionId: 'v2',
 				title: 'Sodium',
 				iconUrl: null,
+				projectType: 'mod',
 				gameVersion: '1.21.1',
 				loader: 'fabric',
 			},
@@ -50,10 +52,7 @@ it.effect('switching a mod to another version replaces its file, then closes', (
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('versions', { id: 'sodium', gameVersions: ['1.21.1'], loaders: ['fabric'] }, [
-					version('v2', '2.0.0'),
-					version('v1', '1.0.0'),
-				])
+				.loaded('versions', { id: 'sodium' }, [version('v2', '2.0.0'), version('v1', '1.0.0')])
 				.expectMount(FocusInputOnClick({}))
 				.click(Locator.and(HtmlLocator.role('option'), Locator.attr('aria-selected', 'false')))
 				.click(HtmlLocator.role('button', { name: 'Switch to 1.0.0' }))
@@ -73,7 +72,7 @@ it.effect('switching a mod to another version replaces its file, then closes', (
 it.effect('a modpack opens on its update, ready to switch to', () =>
 	Effect.map(
 		HtmlScene.make(SwitchVersionModal, {
-			...at,
+			...props,
 			target: {
 				path: null,
 				projectId: 'pack',
@@ -81,8 +80,9 @@ it.effect('a modpack opens on its update, ready to switch to', () =>
 				initialVersionId: 'v2',
 				title: 'Pack',
 				iconUrl: null,
+				projectType: 'modpack',
 				gameVersion: '1.21.1',
-				loader: null,
+				loader: 'fabric',
 			},
 		}),
 		(scene) =>
@@ -90,7 +90,7 @@ it.effect('a modpack opens on its update, ready to switch to', () =>
 				.shared(I18n, englishIntl)
 				.loaded('versions', { id: 'pack' }, [version('v2', '2.0.0'), version('v1', '1.0.0')])
 				.expectMount(FocusInputOnClick({}))
-				.click(HtmlLocator.role('button', { name: 'Switch to 2.0.0' }))
-				.emitted(SwitchVersionModalEvents.PickedPack({ versionId: 'v2', older: false })),
+				.click(HtmlLocator.role('button', { name: 'Update to 2.0.0' }))
+				.emitted(SwitchVersionModalEvents.PickedPack({ versionId: 'v2', ask: null })),
 	),
 )

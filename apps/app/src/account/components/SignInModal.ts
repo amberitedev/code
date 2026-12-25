@@ -1,5 +1,5 @@
 import { WatchMinecraftAccounts } from '@amberite/client-runtime/queries/desktop'
-import { MinecraftSignIn, MinecraftSignInFailed, SignInFailed } from '@amberite/contracts/accounts'
+import { MinecraftSignInFailed, SignInFailed } from '@amberite/contracts/accounts'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
@@ -15,7 +15,6 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { AccountWindows, AskedAlsoYours } from '../windows.ts'
 import { SignIn } from '../sign-in.ts'
 import { signInFailedNotification } from '../sign-in-failure.ts'
 import { MinecraftSignInErrorModal } from './MinecraftAccounts.ts'
@@ -46,7 +45,7 @@ const messages = defineMessages({
 
 const Message = UiSchema.TaggedEnum({
 	Picked: { minecraftId: Schema.NullOr(Schema.String) },
-	SignedIn: MinecraftSignIn.fields,
+	SignedIn: {},
 	Canceled: {},
 	Failed: { failure: Schema.Union([SignInFailed, MinecraftSignInFailed]) },
 	HidFailure: {},
@@ -87,16 +86,12 @@ export const SignInModalNoDeps = Html.component({
 			$.evolve({ waiting: () => ({ minecraftId }), failure: null }).run(
 				SignIn.make({ minecraftId }).pipe(
 					Command.match({
-						onSuccess: (signedIn) =>
-							signedIn === null ? Message.Canceled() : Message.SignedIn(signedIn),
+						onSuccess: (signedIn) => (signedIn ? Message.SignedIn() : Message.Canceled()),
 						onFailure: (failure) => Message.Failed({ failure }),
 					}),
 				),
 			),
-		SignedIn: ($, { minecraftId, askAboutOthers }) => {
-			const ended = $.evolve({ waiting: () => null }).emit(SignInModalEvents.SignedIn())
-			return askAboutOthers ? ended.send(AccountWindows, AskedAlsoYours({ minecraftId })) : ended
-		},
+		SignedIn: ($) => $.evolve({ waiting: () => null }).emit(SignInModalEvents.SignedIn()),
 		Canceled: ($) => $.evolve({ waiting: () => null }),
 		Failed: ($, { failure }) => {
 			const ended = $.evolve({ waiting: () => null })

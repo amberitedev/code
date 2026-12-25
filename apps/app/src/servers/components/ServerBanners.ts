@@ -1,5 +1,5 @@
 import { Cores } from '@amberite/client-runtime/core'
-import { ServerPlayers, someoneJoined } from '@amberite/client-runtime/queries/serverPlayers'
+import { ServerPlayers } from '@amberite/client-runtime/queries/serverPlayers'
 import { PublishPreview } from '@amberite/client-runtime/queries/sharing'
 import { ServerBackups, ServerInstalls } from '@amberite/client-runtime/servers'
 import { type BackupsQueue, OperationState, OperationType, Server } from '@amberite/contracts/core'
@@ -7,12 +7,14 @@ import { WorkflowName, type WorkflowRun } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { StackedAdmonitions } from '@amberite/ui/components/base/StackedAdmonitions'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import CheckCircleIcon from '@modrinth/assets/icons/check-circle.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
+import LoaderCircleIcon from '@modrinth/assets/icons/loader-circle.svg?view'
 import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
@@ -27,6 +29,7 @@ import { Html } from 'effect/ui/html'
 import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import { answer, isUp } from '../servers.ts'
 import { BackupStep, StepServerBackup } from '../stepBackup.ts'
+import { isUnshared, unsharedQueries } from '../unshared.ts'
 import { installHeader, InstallingText } from './InstallingBanner.ts'
 
 const Message = UiSchema.TaggedEnum({
@@ -41,7 +44,7 @@ const Message = UiSchema.TaggedEnum({
 	},
 	ToggledPush: { open: Schema.Boolean },
 	Succeeded: {},
-	Failed: { title: Schema.String, message: Schema.String },
+	Failed: { message: Schema.String },
 })
 
 const install = { coreId: Schema.String, executionId: Schema.String }
@@ -61,7 +64,7 @@ export class CancelInstall extends Command.Service<CancelInstall>()('servers/Can
 					).pipe(
 						answer(
 							() => Message.Succeeded(),
-							(message) => Message.Failed({ title: 'Could not cancel the install', message }),
+							(message) => Message.Failed({ message }),
 						),
 					),
 		),
@@ -85,7 +88,7 @@ export class RetryInstall extends Command.Service<RetryInstall>()('servers/Retry
 					).pipe(
 						answer(
 							() => Message.Succeeded(),
-							(message) => Message.Failed({ title: 'Could not retry the install', message }),
+							(message) => Message.Failed({ message }),
 						),
 					),
 		),
@@ -100,11 +103,15 @@ const messages = defineMessages({
 	},
 	unpublishedBody: {
 		id: 'servers.play.unpublished-body',
-		defaultMessage: "Push an update to share your server's content changes with players.",
+		defaultMessage: 'Push an update to share your server’s content changes with players.',
 	},
 	pushUpdate: {
 		id: 'app.instance.admonitions.shared-instance.publish-button',
 		defaultMessage: 'Push update',
+	},
+	reviewing: {
+		id: 'app.instance.admonitions.shared-instance.reviewing-button',
+		defaultMessage: 'Reviewing...',
 	},
 })
 
@@ -283,23 +290,7 @@ export const ServerBanners = Html.component({
 			query: ServerBackups,
 			args: ({ props }) => ({ coreId: props.coreId, serverId: props.server.serverId }),
 		},
-		players: {
-			query: ServerPlayers,
-			args: ({ props: { coreId, server, isOwner } }) =>
-				isOwner && server.linkedInstance === null && server.sharedInstanceId !== null
-					? { coreId, serverId: server.serverId }
-					: undefined,
-		},
-		preview: {
-			query: PublishPreview,
-			args: ({ props, queries }) =>
-				someoneJoined(queries.players)
-					? {
-							where: { _tag: 'Core' as const, coreId: props.coreId, name: '' },
-							instanceId: props.server.serverId,
-						}
-					: undefined,
-		},
+		...unsharedQueries,
 	},
 })
 	.make({
@@ -333,10 +324,16 @@ export const ServerBanners = Html.component({
 					),
 				),
 			Succeeded: ($) => $.model,
-			Failed: ($, { title, message }) =>
+			Failed: ($, { message }) =>
 				$.send(
 					Notifications,
-					NotificationChange.Added({ notification: { title, text: message, type: 'error' } }),
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+							text: message,
+							type: 'error',
+						},
+					}),
 				),
 		},
 		view: (h, model) => {
@@ -393,6 +390,8 @@ export const ServerBanners = Html.component({
 				const [titles, bodies] =
 					operation.type === 'create' ? [create, createBody] : [restore, restoreBody]
 				const ongoing = state === 'ongoing'
+				// Only a stopped server is restored over.
+				const runs = operation.type === 'restore' && isUp(server.power)
 				const type = state === 'failed' || state === 'completed' ? TYPE[state] : ('info' as const)
 				const icon = state === 'failed' || state === 'completed' ? ICON[state] : InfoIcon
 				return {
@@ -431,27 +430,38 @@ export const ServerBanners = Html.component({
 									.class(outlined.blue)
 									.on('click', Message.ClickedStep({ step: { _tag: 'Cancel', operationId } }))
 									.children(t(commonMessages.cancelButton)),
-							// A Core only makes a failed backup again, not a restore.
 							state === 'failed' &&
-								operation.type === 'create' &&
-								Button(h, { type: 'outlined', disabled: h.isRunning(StepServerBackup) })
-									.class(outlined.red)
-									.on('click', Message.ClickedStep({ step: { _tag: 'Retry', backupId } }))
-									.children(
-										RotateCounterClockwiseIcon(h).class('size-5').attr('aria-hidden', 'true'),
-										t(commonMessages.retryButton),
-									),
+								Tooltip(h, {
+									key: `retry-tip:${operationId}`,
+									text: runs ? 'Stop the server first.' : undefined,
+									trigger: Button(h, {
+										type: 'outlined',
+										disabled: h.isRunning(StepServerBackup) || runs,
+									})
+										.class(outlined.red)
+										.on(
+											'click',
+											Message.ClickedStep({
+												step:
+													operation.type === 'create'
+														? { _tag: 'Retry', backupId }
+														: { _tag: 'RetryRestore', backupId, operationId },
+											}),
+										)
+										.children(
+											RotateCounterClockwiseIcon(h).class('size-5').attr('aria-hidden', 'true'),
+											t(commonMessages.retryButton),
+										),
+								}),
 						],
 					}),
 				}
 			}
 
-			const unshared =
-				AsyncResult.isSuccess(h.queries.preview) && (h.queries.preview.value?.diffs.length ?? 0) > 0
 			const items = [
 				...installs.map(installing),
 				...operations.map(backingUp),
-				...(unshared
+				...(isUnshared(h.queries.preview)
 					? [
 							{
 								id: 'share-update',
@@ -463,9 +473,20 @@ export const ServerBanners = Html.component({
 									body: t(messages.unpublishedBody),
 									inlineActions: true,
 									actions: [
-										Button(h, { type: 'colored', color: 'blue', size: 'lg' })
+										Button(h, {
+											type: 'colored',
+											color: 'blue',
+											size: 'lg',
+											loading: model.pushing,
+										})
 											.on('click', Message.ToggledPush({ open: true }))
-											.children(UploadIcon(h).attr('aria-hidden', 'true'), t(messages.pushUpdate)),
+											.children(
+												(model.pushing ? LoaderCircleIcon(h) : UploadIcon(h)).attr(
+													'aria-hidden',
+													'true',
+												),
+												t(model.pushing ? messages.reviewing : messages.pushUpdate),
+											),
 									],
 								}),
 							},
@@ -499,7 +520,7 @@ export const ServerBanners = Html.component({
 							server: {
 								coreId: h.props.coreId,
 								running: isUp(server.power),
-								thenPlay: false,
+								before: null,
 							},
 						},
 						onEmit: { Closed: () => Message.ToggledPush({ open: false }) },

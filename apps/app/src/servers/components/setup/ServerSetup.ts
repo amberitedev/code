@@ -1,6 +1,5 @@
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { ModLoader } from '@amberite/contracts/engine'
-import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { LoadingIndicator } from '@amberite/ui/components/base/LoadingIndicator'
@@ -30,6 +29,7 @@ import {
 	loaderVersionId,
 	pickedGameVersion,
 } from '../../../creation/LoaderFields.ts'
+import { PickedProjectCard } from '../../../creation/PickedProjectCard.ts'
 import { ProjectSearch } from '../../../creation/ProjectSearch.ts'
 import { TypeStep } from '../../../creation/TypeStep.ts'
 import { InlineBackup } from '../../../installation/InlineBackup.ts'
@@ -59,6 +59,10 @@ const messages = defineMessages({
 	noInstances: {
 		id: 'creation-flow.modal.select-instance.no-instances',
 		defaultMessage: 'No instances found',
+	},
+	instancesUnread: {
+		id: 'creation-flow.modal.select-instance.load-failed',
+		defaultMessage: 'Could not load your instances',
 	},
 	noInstancesYet: {
 		id: 'creation-flow.modal.select-instance.no-instances-yet',
@@ -94,6 +98,7 @@ const Message = UiSchema.TaggedEnum({
 	WentTo: { stage: Schema.Literals(['type', 'instance', 'custom']) },
 	PickedProject: { project: PickedProject },
 	PickedSource: { source: Source },
+	ClickedBrowse: {},
 	ClickedUpload: {},
 	PickedFile: { path: Schema.NullOr(Schema.String) },
 	SearchedInstance: { search: Schema.String },
@@ -109,6 +114,8 @@ const Message = UiSchema.TaggedEnum({
 const ServerSetupEvents = UiSchema.TaggedEnum({
 	/** `world` has only what the user changed when a server starts over. */
 	Finished: { plan: SetupPlan, world: WorldChanges },
+	/** The user wants to look for a project in Browse. */
+	Browse: {},
 	/** The user backed out. The parent sets `open` false. */
 	Closed: {},
 })
@@ -125,6 +132,8 @@ const Props = Schema.Struct({
 	),
 	/** The instance to set it up from, which skips to the last step. */
 	instance: Schema.NullOr(FlowInstance),
+	/** The project picked in Browse to set it up with, which skips the first step. */
+	project: Schema.optional(Schema.NullOr(PickedProject)),
 	/** The parent is doing what `Finished` asked. */
 	running: Schema.Boolean,
 })
@@ -139,7 +148,22 @@ const Model = Schema.Struct({
 	backingUp: Schema.Boolean,
 })
 
-const fresh = ({ initial, instance }: typeof Props.Type): typeof Model.Type => ({
+/** Where picking a project leads: a modpack brings its own loader, any other asks for one. */
+const withProject = (project: PickedProject): Partial<typeof Model.Type> =>
+	project.projectType !== 'modpack'
+		? {
+				source: { _tag: 'Project', project },
+				choice: freshChoice(project.loaders[0] ?? 'fabric'),
+				stage: 'custom',
+			}
+		: project.versionId === null
+			? {}
+			: {
+					source: { _tag: 'Modpack', versionId: project.versionId, title: project.title },
+					stage: 'world',
+				}
+
+const fresh = ({ initial, instance, project }: typeof Props.Type): typeof Model.Type => ({
 	stage: instance === null ? 'type' : 'world',
 	source: instance === null ? { _tag: 'Loader' } : { _tag: 'Instance', ...instance },
 	choice: {
@@ -149,6 +173,7 @@ const fresh = ({ initial, instance }: typeof Props.Type): typeof Model.Type => (
 	world: {},
 	search: '',
 	backingUp: false,
+	...(project ? withProject(project) : {}),
 })
 
 const contentLoaders = serverLoaders.filter((loader) => loader !== 'vanilla')
@@ -220,21 +245,9 @@ export const ServerSetup = Html.component({
 			Opened: ($) => fresh($.props),
 			WentTo: ($, { stage }) =>
 				$.evolve({ stage, ...(stage === 'custom' ? { source: { _tag: 'Loader' } } : {}) }),
-			PickedProject: ($, { project }) => {
-				if (project.projectType === 'modpack')
-					return project.versionId === null
-						? $.model
-						: $.evolve({
-								source: { _tag: 'Modpack', versionId: project.versionId, title: project.title },
-								stage: 'world',
-							})
-				return $.evolve({
-					source: { _tag: 'Project', project },
-					choice: freshChoice(project.loaders[0] ?? 'fabric'),
-					stage: 'custom',
-				})
-			},
+			PickedProject: ($, { project }) => $.set({ ...$.model, ...withProject(project) }),
 			PickedSource: ($, { source }) => $.evolve({ source, stage: 'world' }),
+			ClickedBrowse: ($) => $.emit(ServerSetupEvents.Browse()),
 			ClickedUpload: ($) =>
 				$.run(PickModpackFile.make().pipe(Command.map((path) => Message.PickedFile({ path })))),
 			PickedFile: ($, { path }) =>
@@ -246,7 +259,7 @@ export const ServerSetup = Html.component({
 			ClickedContinue: ($) => $.evolve({ stage: 'world' }),
 			ClickedBack: ($) => {
 				const { stage, source } = $.model
-				if ($.props.instance !== null) return $.emit(ServerSetupEvents.Closed())
+				if (stage === fresh($.props).stage) return $.emit(ServerSetupEvents.Closed())
 				// A backup it leaves running no longer reports its end here.
 				return $.evolve({
 					backingUp: false,
@@ -309,11 +322,13 @@ export const ServerSetup = Html.component({
 						...(reset === null
 							? [['fromInstance', Message.WentTo({ stage: 'instance' })] as const]
 							: []),
-						['upload', Message.ClickedUpload()],
+						['browse', Message.ClickedBrowse()],
 						['custom', Message.WentTo({ stage: 'custom' })],
+						['upload', Message.ClickedUpload()],
 						['vanilla', Message.PickedSource({ source: { _tag: 'Vanilla' } })],
 					],
 					picking: h.isRunning(PickModpackFile),
+					disabled: running,
 				})
 
 			const instanceStep = () => {
@@ -337,38 +352,46 @@ export const ServerSetup = Html.component({
 								onInput: (value) => Message.SearchedInstance({ search: String(value ?? '') }),
 							}),
 						),
-						!ready
-							? h.div.class('flex items-center justify-center py-12').children(LoadingIndicator(h))
-							: shown.length === 0
+						AsyncResult.isFailure(h.queries.instances)
+							? h.div
+									.class('flex items-center justify-center py-12 text-secondary')
+									.children(t(messages.instancesUnread))
+							: !ready
 								? h.div
-										.class('flex items-center justify-center py-12 text-secondary')
-										.children(
-											t(instances.length === 0 ? messages.noInstancesYet : messages.noInstances),
-										)
-								: h.div.class('flex flex-col gap-1').children(
-										shown.map(({ id, name, iconPath }) =>
-											h.div
-												.key(id)
-												.class(
-													'flex items-center justify-between gap-2 px-6 py-1.5 hover:bg-surface-3',
-												)
-												.children(
-													h.div.class('flex min-w-0 items-center gap-2.5 overflow-hidden').children(
-														InstanceIcon(h, {
-															key: id,
-															props: { instanceId: id, name, iconPath, size: '2rem' },
-														}),
-														h.span.class('truncate font-semibold text-contrast').children(name),
+										.class('flex items-center justify-center py-12')
+										.children(LoadingIndicator(h))
+								: shown.length === 0
+									? h.div
+											.class('flex items-center justify-center py-12 text-secondary')
+											.children(
+												t(instances.length === 0 ? messages.noInstancesYet : messages.noInstances),
+											)
+									: h.div.class('flex flex-col gap-1').children(
+											shown.map(({ id, name, iconPath }) =>
+												h.div
+													.key(id)
+													.class(
+														'flex items-center justify-between gap-2 px-6 py-1.5 hover:bg-surface-3',
+													)
+													.children(
+														h.div
+															.class('flex min-w-0 items-center gap-2.5 overflow-hidden')
+															.children(
+																InstanceIcon(h, {
+																	key: id,
+																	props: { instanceId: id, name, iconPath, size: '2rem' },
+																}),
+																h.span.class('truncate font-semibold text-contrast').children(name),
+															),
+														Button(h)
+															.on(
+																'click',
+																Message.PickedSource({ source: { _tag: 'Instance', id, name } }),
+															)
+															.children(t(messages.select)),
 													),
-													Button(h)
-														.on(
-															'click',
-															Message.PickedSource({ source: { _tag: 'Instance', id, name } }),
-														)
-														.children(t(messages.select)),
-												),
+											),
 										),
-									),
 					)
 			}
 
@@ -380,31 +403,14 @@ export const ServerSetup = Html.component({
 					.key('custom')
 					.class('flex flex-col gap-6')
 					.children(
-						project !== null &&
-							h.div.class('flex items-center gap-2.5 rounded-xl bg-surface-2 p-3').children(
-								h.div
-									.class(
-										'size-14 shrink-0 overflow-hidden rounded-2xl border border-solid border-surface-5',
-									)
-									.children(
-										project.iconUrl !== null &&
-											Avatar(h, {
-												props: {
-													src: project.iconUrl,
-													alt: project.title,
-													size: '100%',
-													noShadow: true,
-												},
-											}),
-									),
-								h.span.class('font-semibold text-contrast').children(project.title),
-							),
+						project !== null && PickedProjectCard(h, { intl, project, version: true }),
 						LoaderFields(h, {
 							intl,
 							choice,
 							offer,
 							loaders,
 							supported: loaders,
+							projectType: project?.projectType,
 							loaderVersions: h.queries.loaderVersions,
 							onChange,
 						}),
@@ -464,12 +470,12 @@ export const ServerSetup = Html.component({
 			return NewModal(h, {
 				props: {
 					open,
-					maxWidth: '560px',
-					width: '560px',
+					maxWidth: uploading ? '544px' : '560px',
+					width: uploading ? '544px' : '560px',
 					scrollable: true,
 					maxContentHeight: '72vh',
-					hasActions: stage !== 'type',
-					disableClose: running,
+					hasActions: true,
+					disableClose: running && (uploading || reset === null),
 					...(reset === null ? {} : { fade: 'danger' as const }),
 				},
 				onEmit: { Hide: () => Message.RequestedClose(), AfterHide: () => undefined },
@@ -498,12 +504,12 @@ export const ServerSetup = Html.component({
 					),
 					actions:
 						stage !== 'type' &&
-						h.div.class('flex items-center justify-between gap-2').children(
+						h.div.class('mt-4 flex flex-col justify-end gap-2 sm:flex-row').children(
 							Button(h, { type: 'outlined', disabled: running })
 								.on('click', Message.ClickedBack())
 								.children(LeftArrowIcon(h), t(commonMessages.backButton)),
 							stage === 'custom' &&
-								Button(h, { disabled: installation === null })
+								Button(h, { type: 'colored', color: 'brand', disabled: installation === null })
 									.on('click', Message.ClickedContinue())
 									.children(t(commonMessages.continueButton), RightArrowIcon(h)),
 							stage === 'world' &&
@@ -511,7 +517,7 @@ export const ServerSetup = Html.component({
 									type: 'colored',
 									color: reset === null ? 'brand' : 'red',
 									disabled: plan === null || model.backingUp || uploading,
-									loading: running,
+									loading: running && !uploading,
 								})
 									.on('click', () => (plan === null ? undefined : Message.ClickedFinish({ plan })))
 									.children(

@@ -1,3 +1,5 @@
+import './terminal.css'
+
 import type { FitAddon } from '@xterm/addon-fit'
 import type { SearchAddon } from '@xterm/addon-search'
 import type { ITerminalOptions, Terminal } from '@xterm/xterm'

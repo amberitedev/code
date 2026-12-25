@@ -6,16 +6,15 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
-import { Checkbox, Menu, MenuEvents } from 'effect/ui/kit'
+import { Menu, MenuEvents } from 'effect/ui/kit'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { notLinkedNotification, signInFailedNotification } from '../sign-in-failure.ts'
-import { LinkMinecraftAccounts, SignIn } from '../sign-in.ts'
-import { AccountWindows, AnsweredAlsoYours, AskedAlsoYours, OpenedSignIn } from '../windows.ts'
+import { signInFailedNotification } from '../sign-in-failure.ts'
+import { SignIn } from '../sign-in.ts'
+import { AccountWindows, OpenedSignIn } from '../windows.ts'
 import { AccountMenu, RemoveAccount, SignOut, SwitchAccount } from './AccountButton.ts'
-import { AlsoYoursModalNoDeps } from './AlsoYoursModal.ts'
 import {
 	MinecraftAccountsCardNoDeps,
 	MinecraftSignInErrorModal,
@@ -45,13 +44,12 @@ const signInModal = Effect.map(HtmlScene.make(SignInModalNoDeps, { open: true })
 	scene.shared(I18n, englishIntl).loaded('accounts', [alex, steve]),
 )
 
-it.effect('a first sign-in asks about the other accounts and goes on', () =>
+it.effect('signs in with an account of the launcher and goes on', () =>
 	Effect.map(signInModal, (scene) =>
 		scene
 			.click(HtmlLocator.role('button', { name: 'Steve' }))
 			.expectExact(SignIn.make({ minecraftId: steve.id }))
-			.resolve(SignIn, { minecraftId: steve.id, askAboutOthers: true })
-			.sent(AccountWindows, AskedAlsoYours({ minecraftId: steve.id }))
+			.resolve(SignIn, true)
 			.emitted(SignInModalEvents.SignedIn()),
 	),
 )
@@ -63,7 +61,7 @@ it.effect("closing Microsoft's window asks again instead of going on", () =>
 			.expectExact(SignIn.make({ minecraftId: null }))
 			.expect(Locator.text('Finish signing in in the Microsoft window.'))
 			.toExist()
-			.resolve(SignIn, null)
+			.resolve(SignIn, false)
 			.expect(HtmlLocator.role('button', { name: 'Steve' }))
 			.toBeDisabled(false),
 	),
@@ -87,36 +85,6 @@ it.effect('says why a sign-in failed', () =>
 				Notifications,
 				NotificationChange.Added({
 					notification: signInFailedNotification(englishIntl, unreachable),
-				}),
-			),
-	),
-)
-
-it.effect('links only the ticked accounts, and says which were not linked', () =>
-	Effect.map(HtmlScene.make(AlsoYoursModalNoDeps, {}), (scene) =>
-		scene
-			.shared(I18n, englishIntl)
-			.shared(AccountWindows, {
-				signIn: { open: false, required: false },
-				alsoYours: { open: true, minecraftId: steve.id },
-			})
-			.loaded('accounts', [steve, alex])
-			.childEmit(Checkbox, `tick-${alex.id}`, {
-				_tag: 'Toggled',
-				checked: true,
-			})
-			.click(HtmlLocator.role('button', { name: 'Link 1 account' }))
-			.expectExact(LinkMinecraftAccounts.make({ ids: [alex.id] }))
-			.resolve(LinkMinecraftAccounts, [{ id: alex.id, reason: null }])
-			.sent(AccountWindows, AnsweredAlsoYours())
-			.sent(
-				Notifications,
-				NotificationChange.Added({
-					notification: notLinkedNotification(
-						englishIntl,
-						[{ id: alex.id, reason: null }],
-						[steve, alex],
-					),
 				}),
 			),
 	),
@@ -201,8 +169,7 @@ it.effect('offers a Minecraft sign-in with no account', () =>
 			.expectExact(SignInToMinecraft)
 			.expect(HtmlLocator.role('button', { name: 'Sign in to Minecraft' }))
 			.toBeDisabled()
-			.resolve(SignInToMinecraft, { minecraftId: steve.id, askAboutOthers: true })
-			.sent(AccountWindows, AskedAlsoYours({ minecraftId: steve.id }))
+			.resolve(SignInToMinecraft, Component.noop)
 			.expect(HtmlLocator.role('button', { name: 'Sign in to Minecraft' }))
 			.toBeDisabled(false),
 	),

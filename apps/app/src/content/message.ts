@@ -9,14 +9,8 @@ import { GroupBy } from './content-view.ts'
 import { ContentSort, ContentType } from './content.ts'
 
 /** A change the list makes to some of its files. */
-export const ContentChange = Schema.Literals([
-	'enable',
-	'disable',
-	'remove',
-	'update',
-	'freeze',
-	'unfreeze',
-])
+export const ContentChange = Schema.Literals(['enable', 'disable', 'remove', 'freeze', 'unfreeze'])
+export type ContentChange = typeof ContentChange.Type
 
 /** A side about to change that is asked about first, and what may go wrong. */
 export const SideQuestion = Schema.Struct({
@@ -29,6 +23,7 @@ export const SideQuestion = Schema.Struct({
 export type SideQuestion = typeof SideQuestion.Type
 
 const Paths = Schema.Array(Schema.String)
+const Files = Schema.Array(Schema.instanceOf(File))
 
 export const ContentMessage = UiSchema.TaggedEnum({
 	SelectedType: { type: ContentType },
@@ -44,8 +39,6 @@ export const ContentMessage = UiSchema.TaggedEnum({
 	ClickedSide: { path: Schema.String, side: ContentSide, enabled: Schema.Boolean },
 	ConfirmedSide: {},
 	ClosedSide: {},
-	/** Turns on a file that no side has, wherever it fits. */
-	RestoredSides: { path: Schema.String },
 	FailedSides: { path: Schema.String, reason: Schema.String },
 	/** Turns every selected file on or off. */
 	ClickedBulkChange: { paths: Paths, change: ContentChange.pick(['enable', 'disable']) },
@@ -59,6 +52,8 @@ export const ContentMessage = UiSchema.TaggedEnum({
 	ClearedSelection: {},
 	ClickedCopyLink: { url: Schema.String },
 	ClickedRefresh: {},
+	ClickedRetry: {},
+	ChangedBackup: { running: Schema.Boolean },
 	ClickedInstallation: {},
 	ClickedUpdateAll: { items: Schema.Array(UpdateItem) },
 	ClosedUpdateAll: {},
@@ -81,13 +76,24 @@ export const ContentMessage = UiSchema.TaggedEnum({
 	FinishedGroupChange: { change: GroupChange, created: Schema.NullOr(ContentGroup) },
 	FailedGroupChange: { reason: Schema.String },
 
-	ClickedUpload: {},
-	ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+	ClickedUpload: { type: ContentType },
+	ChoseFiles: { files: Files },
 	FinishedChange: { paths: Paths },
 	/** A change on `paths` ended, but not for `failed`. */
-	FailedChange: { paths: Paths, failed: Paths, reason: Schema.String },
-	FileInUse: { paths: Paths, failed: Paths, path: Schema.String },
-	FinishedUpload: { count: Schema.Number },
+	FailedChange: {
+		paths: Paths,
+		failed: Paths,
+		change: Schema.NullOr(ContentChange),
+		reason: Schema.String,
+	},
+	FileInUse: { paths: Paths, failed: Paths, change: ContentChange, path: Schema.String },
+	/** `unknown` are the files Modrinth doesn't know, which are asked about one by one. */
+	CheckedFiles: { files: Files, unknown: Files, offerSandbox: Schema.Boolean },
+	ConfirmedUnknownFile: { dontShowAgain: Schema.Boolean },
+	ClickedSandbox: {},
+	/** The question about one unknown file closed, whatever was answered. */
+	ClosedUnknownFile: {},
+	FinishedUpload: { names: Schema.Array(Schema.String) },
 	FailedUpload: { reason: Schema.String },
 	Ignored: {},
 })

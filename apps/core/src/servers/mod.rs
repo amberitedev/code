@@ -168,7 +168,7 @@ pub struct Servers {
     deleted: Mutex<HashSet<String>>,
     /// Servers killed while a restart waited for them to stop. The kill wins: they stay off.
     killed: Mutex<HashSet<String>>,
-    /// Servers a backup is copying without a hold (see [`Servers::copying`]).
+    /// Servers a backup copies without holding them stopped (see [`Servers::copying`]).
     copying: Mutex<HashSet<String>>,
     /// Itself, for the tasks a run starts.
     me: Weak<Servers>,
@@ -200,8 +200,8 @@ pub enum Lifecycle {
     Ended(String),
 }
 
-/// A server taken by a backup that does not hold it stopped itself, until dropped: stopping or
-/// restarting it is refused, since its shutdown save would rewrite the world under the copy, and a
+/// A server a backup copies without holding it stopped, until dropped. Stopping or restarting a
+/// running one is refused, since its shutdown save would rewrite the world under the copy, and a
 /// start waits. A kill still works; it saves nothing.
 pub struct Copying {
     servers: Arc<Servers>,
@@ -313,7 +313,7 @@ impl Servers {
     }
 
     /// A receiver woken whenever a server gets or loses a shim, moves on in its run, or a crash
-    /// restart or a hot backup's copy starts or ends.
+    /// restart or a backup's copy starts or ends.
     pub fn changes(&self) -> notify::Receiver<()> {
         self.changed.subscribe()
     }
@@ -601,9 +601,9 @@ impl Servers {
         crashed: Option<&str>,
     ) -> Result<(), ServerError> {
         let server = loop {
-            // A server that exited during a hot backup, such as a crash restart, starts once the
-            // copy is done, as does one whose install ended during a backup. A crash restart also
-            // waits for a backup that holds the server stopped, which refuses other starts.
+            // A server a backup copies starts once the copy is done, as does one whose install ended
+            // during a backup. A crash restart also waits for what Core holds the server stopped
+            // for, which refuses other starts.
             self.until(|servers| {
                 if servers.phase(id) == Some(Phase::Installing) {
                     crashed.is_none()
@@ -616,6 +616,13 @@ impl Servers {
                 .await?
                 .ok_or_else(|| ServerError::NotFound(id.into()))?;
             if self.engine_installing(id) {
+                if crashed.is_some() {
+                    // An update Core holds the server for came first: wait for how it ends.
+                    if self.phase(id) == Some(Phase::Installing) {
+                        continue;
+                    }
+                    self.retries().remove(id);
+                }
                 return Err(ServerError::Installing);
             }
             let mut live = self.live();
@@ -870,7 +877,7 @@ impl Servers {
         Ok(())
     }
 
-    /// Take a server for a backup's copy (see [`Copying`]).
+    /// Take a server for a backup's copy that does not hold it stopped (see [`Copying`]).
     pub fn copying(self: &Arc<Self>, id: &str) -> Copying {
         self.copying
             .lock()
@@ -887,14 +894,18 @@ impl Servers {
     }
 
     /// Ask the server to stop. It stops when Java exits, however long that takes. A server
-    /// waiting to start again after a crash stays stopped. Refused while a hot backup copies it.
+    /// waiting to start again after a crash stays stopped. Refused while a backup copies it.
     pub async fn stop(&self, id: &str) -> Result<(), ServerError> {
-        if self.is_copying(id) {
+        let cancelled = self.owner_acted(id);
+        if !cancelled && self.is_copying(id) {
             return Err(ServerError::BackingUp);
         }
-        let cancelled = self.owner_acted(id);
         match self.tell(id, Message::Stop).await {
-            Err(ServerError::NotRunning) if cancelled => return Ok(()),
+            Err(ServerError::NotRunning | ServerError::Installing)
+                if cancelled =>
+            {
+                return Ok(());
+            }
             sent => sent?,
         }
         self.set_phase(id, Phase::Stopping);
@@ -911,7 +922,11 @@ impl Servers {
             Err(error) => {
                 self.killed.lock().expect("not poisoned").remove(id);
                 match error {
-                    ServerError::NotRunning if cancelled => Ok(()),
+                    ServerError::NotRunning | ServerError::Installing
+                        if cancelled =>
+                    {
+                        Ok(())
+                    }
                     error => Err(error),
                 }
             }
@@ -1116,8 +1131,9 @@ impl Servers {
         self.hold_locked(live, id)
     }
 
-    /// As [`hold`](Self::hold), for a backup, which only reads: a crash restart waits for it.
-    pub fn hold_for_backup(
+    /// As [`hold`](Self::hold), for what Core does by itself, such as a backup or a pack update
+    /// that waited: a crash restart waits for it.
+    pub fn hold_for_core(
         self: &Arc<Self>,
         id: &str,
     ) -> Result<Hold, ServerError> {

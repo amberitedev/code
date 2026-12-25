@@ -5,6 +5,7 @@ import { ServerFeedLost } from '@amberite/client-runtime/servers'
 import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -15,7 +16,13 @@ import { Checkbox, CheckboxEvents } from 'effect/ui/kit/Checkbox'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { Backups, deleteBackups, DeleteServerBackups, RestoreServerBackup } from './Backups.ts'
+import {
+	Backups,
+	CreateServerBackup,
+	deleteBackups,
+	DeleteServerBackups,
+	RestoreServerBackup,
+} from './Backups.ts'
 
 const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 1))
 const target = { coreId: 'core', serverId: 'survival' }
@@ -68,7 +75,39 @@ it.effect('restores only a stopped server, and asks first', () =>
 			.expectNone()
 			.click(button('Restore backup'))
 			.expectExact(RestoreServerBackup.make({ ...target, backupId: 'b1' }))
-			.resolve(RestoreServerBackup, { _tag: 'Succeeded' }),
+			.resolve(RestoreServerBackup, { _tag: 'Finished', kind: 'restore' }),
+	),
+)
+
+it.effect('keeps the name of a backup the Core refused', () =>
+	scene(false, (s) =>
+		s
+			.loaded('backups', queue([]))
+			.expectMount(field('section'), FocusInputOnClick({}))
+			.expectMount(field('form'), FocusInputOnClick({}))
+			.click(button('Create backup').pipe(Locator.inside(Locator.tag('section'))))
+			.type(HtmlLocator.role('textbox').pipe(Locator.inside(Locator.tag('form'))), 'Friday')
+			.submit(Locator.tag('form'))
+			.expectExact(CreateServerBackup.make({ ...target, name: 'Friday' }))
+			.resolve(CreateServerBackup, {
+				_tag: 'Failed',
+				kind: 'create',
+				title: 'Error creating backup',
+				message: 'The disk is full.',
+			})
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Error creating backup',
+						text: 'The disk is full.',
+						type: 'error',
+					},
+				}),
+			)
+			.submit(Locator.tag('form'))
+			.expectExact(CreateServerBackup.make({ ...target, name: 'Friday' }))
+			.resolve(CreateServerBackup, { _tag: 'Finished', kind: 'create' }),
 	),
 )
 
@@ -84,7 +123,7 @@ it.effect('deletes the selected backups together, after asking', () =>
 			.expectNone()
 			.click(button('Delete 2 backups'))
 			.expectExact(DeleteServerBackups.make({ ...target, backupIds: ['b1', 'b2'] }))
-			.resolve(DeleteServerBackups, { _tag: 'Succeeded' }),
+			.resolve(DeleteServerBackups, { _tag: 'Finished', kind: 'delete' }),
 	),
 )
 
@@ -128,7 +167,8 @@ it.effect('counts only the backups the Core did not delete', () =>
 	Effect.gen(function* () {
 		expect(yield* deleteBackups('core', 'survival', ['b1', 'b2', 'b3'])).toEqual({
 			_tag: 'Failed',
-			title: 'Could not delete 2 backups',
+			kind: 'delete',
+			title: 'Failed to delete 2 backups',
 			message: 'A backup is copying the server. Try again once it is done.',
 		})
 	}).pipe(

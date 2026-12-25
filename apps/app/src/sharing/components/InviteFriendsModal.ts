@@ -17,7 +17,6 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { nameOf } from '@amberite/ui/utils/names'
-import { AppRoute } from '../../routes.ts'
 import { CreateInviteLink, SHARE_MEMBER_LIMIT } from '../invite-links.ts'
 import { inviteUrl } from '../invite-url.ts'
 import { ShareFailed, shareFailedNotification } from '../share-errors.ts'
@@ -46,7 +45,7 @@ const Message = UiSchema.TaggedEnum({
 	SawFriends: { userIds: Schema.Array(Schema.String) },
 	Searched: { query: Schema.String },
 	Invited: { user: SearchUser, befriend: Schema.Boolean },
-	Cancelled: { userId: Schema.String, othersPending: Schema.Boolean },
+	Cancelled: { userId: Schema.String },
 	Acted: {},
 	Failed: { error: ShareFailed },
 	FailedInvite: { username: Schema.String, error: ShareFailed },
@@ -131,11 +130,11 @@ export const InviteFriendsModalNoDeps = Html.component({
 					)
 				: invited
 		},
-		Cancelled: ($, { userId, othersPending }) =>
+		Cancelled: ($, { userId }) =>
 			$.run(
 				ShareAction.make({
 					instanceId: $.props.instanceId,
-					change: { _tag: 'Remove', userId, othersPending },
+					change: { _tag: 'Remove', userId },
 				}).pipe(
 					Command.match({
 						onSuccess: () => Message.Acted(),
@@ -212,7 +211,6 @@ export const InviteFriendsModalNoDeps = Html.component({
 					online: friend.presence !== null,
 					status:
 						member === undefined ? 'available' : member.joinedAt === null ? 'pending' : 'added',
-					href: AppRoute.User.href({ params: { user: friend.username } }),
 				},
 			]
 		})
@@ -251,11 +249,7 @@ export const InviteFriendsModalNoDeps = Html.component({
 						user,
 						befriend: searched && !friends.some((friend) => friend.userId === user.id),
 					}),
-				Cancelled: ({ userId }) =>
-					Message.Cancelled({
-						userId,
-						othersPending: members.some((each) => each.id !== userId && each.joinedAt === null),
-					}),
+				Cancelled: ({ userId }) => Message.Cancelled({ userId }),
 				ToggledLinkEditor: ({ open }) => Message.ToggledLinkEditor({ open }),
 				SavedLink: ({ maxAgeSeconds, maxUses }) => Message.SavedLink({ maxAgeSeconds, maxUses }),
 				Hide: () => Message.Hid(),

@@ -4,6 +4,8 @@ import { AnimateHeight, AnimateWidth } from '@amberite/ui/composables/animated-s
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import { Router } from 'effect/ui'
 import { Combobox, Popover } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -21,10 +23,13 @@ import { InstallModpack, InstallProject } from '../content/install.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
+import { SetUpFromBrowse } from '../servers/components/SetUpFromBrowse.ts'
+import { BrowseHeader } from './BrowseHeader.ts'
 import { BrowsePage, conflictOf } from './BrowsePage.ts'
 import { ChooseVersionModal, ChooseVersionModalEvents } from './ChooseVersionModal.ts'
 import { JoinServerProject } from '../playing/commands.ts'
 import { instance } from '../playing/testInstance.ts'
+import { AppRoute } from '../routes.ts'
 import { RevealOpened } from './BrowseSidebar.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
 import { InstallServer, NewInstance } from '../shell/new-instance.ts'
@@ -59,10 +64,7 @@ const filterSection = (title: string) =>
 /** The page with its tags, instances and one result there. */
 const noNewInstance = { tab: null, project: null, run: 0, duplicate: null, installingServers: [] }
 
-const openPage = (
-	props: { projectType: string; dependencies?: ReadonlyArray<string> },
-	hit: SearchHit = pack,
-) =>
+const openPage = (props: Schema.Schema.Type<typeof BrowsePage.props>, hit: SearchHit = pack) =>
 	Effect.map(HtmlScene.make(BrowsePage, props), (scene) => {
 		const withTags = scene
 			.shared(I18n, englishIntl)
@@ -71,6 +73,25 @@ const openPage = (
 			.expectMount(IntoSidebar())
 			.expectMount(FocusInputOnClick({}))
 			.loaded('tags', { categories: [], loaders: [], gameVersions: [] })
+		const withDepends = (withTags: typeof scene) => {
+			const depends = withTags.expectMount(
+				Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
+				FocusInputOnClick({}),
+			)
+			// Without tags only an instance has a section that folds, as a server's Environment does not.
+			if (props.coreId === undefined) return depends.expectMount(AnimateHeight({}))
+			return props.from === undefined
+				? depends
+						.loaded('instance', instance('survival'))
+						.loaded(
+							'content',
+							{ where: { _tag: 'Core', coreId: 'core', name: 'core' }, instanceId: 'survival' },
+							[],
+						)
+				: depends
+						.loaded('instance', instance('new', { gameVersion: '', loader: 'vanilla' }))
+						.keepPending('content')
+		}
 		// Servers have filters of their own, and no "Depends on" search.
 		const settled =
 			props.projectType === 'server'
@@ -82,12 +103,7 @@ const openPage = (
 							),
 						withTags,
 					)
-				: withTags
-						.expectMount(
-							Locator.inside(Locator.attr('role', 'search'), Locator.className('self-stretch')),
-							FocusInputOnClick({}),
-						)
-						.expectMount(AnimateHeight({}))
+				: withDepends(withTags)
 		return settled
 			.loaded('instances', [])
 			.loaded('pings', {})
@@ -317,5 +333,60 @@ it.effect(
 					.expect(HtmlLocator.role('button', { name: 'Installed' }))
 					.toExist(),
 		)
+	},
+)
+
+it.effect('for a server being set up, Install opens its setup and Back returns to it', () => {
+	const props = { projectType: 'modpack', instanceId: 'new', coreId: 'core' }
+	return Effect.map(openPage({ ...props, from: 'onboarding' }), (scene) =>
+		scene
+			.click(install)
+			.expectNone()
+			.childEmit(SetUpFromBrowse, 'set-up', { _tag: 'Closed' })
+			.childEmit(BrowseHeader, 'header', { _tag: 'Back' })
+			.expectExact(
+				Router.push(AppRoute, {
+					_tag: 'ServerManageOverview',
+					params: { id: 'new' },
+					search: { open: 'setup' },
+				}),
+			)
+			.resolve(Router.Push, 'navigated'),
+	)
+})
+
+it.effect(
+	'Back asks about the picks for a server first, and without any goes to its content',
+	() => {
+		const props = { projectType: 'mod', instanceId: 'survival', coreId: 'core' }
+		const mod = { ...pack, projectId: 'sodium', projectTypes: ['mod'], title: 'Sodium' }
+		const picked = {
+			projectId: 'sodium',
+			title: 'Sodium',
+			iconUrl: null,
+			projectType: 'mod',
+			versionId: 'v1',
+			alone: false,
+			needs: [],
+		}
+		return Effect.map(openPage(props, mod), (scene) => {
+			scene
+				.loaded('picks', [picked])
+				.expect(HtmlLocator.role('button', { name: 'Selected' }))
+				.toExist()
+				.childEmit(BrowseHeader, 'header', { _tag: 'Back' })
+				.expectNone()
+			return scene
+				.loaded('picks', [])
+				.childEmit(BrowseHeader, 'header', { _tag: 'Back' })
+				.expectExact(
+					Router.push(AppRoute, {
+						_tag: 'ServerManageContent',
+						params: { id: 'survival' },
+						search: {},
+					}),
+				)
+				.resolve(Router.Push, 'navigated')
+		})
 	},
 )

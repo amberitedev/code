@@ -1,14 +1,11 @@
 import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
-import CheckIcon from '@modrinth/assets/icons/check.svg?view'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
-import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Combobox } from 'effect/ui/kit'
 
 import { I18n } from '../../providers/i18n.ts'
-import { FloatingMenu } from '../floating/FloatingMenu.ts'
+import { ComboboxFooter } from './Combobox.ts'
 import { Input } from './inputs/Input.ts'
 import { PaperChannelBadge } from './PaperChannelBadge.ts'
 
@@ -25,9 +22,9 @@ export const SearchableComboboxEvents = UiSchema.TaggedEnum({
 })
 
 /**
- * A dropdown of choices with a search box, as the old creation flow's game version pick. The
- * options narrow by their label as the user types. `footer` adds a link-like button under the
- * list, with an eye icon that is struck out while `footer.on`.
+ * A text field showing the picked choice that lists all of them when pressed, the old `Combobox`
+ * with `searchable`. Typing narrows the list by label. `footer` adds a link-like button under
+ * the list, with an eye icon that is struck out while `footer.on`.
  */
 export const SearchableCombobox = Html.component({
 	name: 'SearchableCombobox',
@@ -42,109 +39,136 @@ export const SearchableCombobox = Html.component({
 		),
 		value: Schema.NullOr(Schema.String),
 		placeholder: Schema.String,
-		searchPlaceholder: Schema.String,
 		emptyLabel: Schema.String,
 		footer: Schema.optional(Schema.Struct({ label: Schema.String, on: Schema.Boolean })),
 		disabled: Schema.optional(Schema.Boolean),
 	}),
-	model: Schema.Struct({ open: Schema.Boolean, search: Schema.String }),
+	/** `search` is what was typed since the list opened, null before that. */
+	model: Schema.Struct({ open: Schema.Boolean, search: Schema.NullOr(Schema.String) }),
 	message: Message,
 	events: SearchableComboboxEvents,
 	reads: { intl: I18n },
 }).make({
-	init: () => ({ open: false, search: '' }),
+	init: () => ({ open: false, search: null }),
 	update: {
-		ChangedOpen: ($, { open }) => $.set({ open, search: '' }),
-		Searched: ($, { text }) => $.evolve({ search: text }),
+		ChangedOpen: ($, { open }) => $.set({ open, search: null }),
+		Searched: ($, { text }) => $.set({ open: true, search: text }),
 		Picked: ($, { value }) =>
-			$.set({ open: false, search: '' }).emit(SearchableComboboxEvents.Selected({ value })),
+			$.set({ open: false, search: null }).emit(SearchableComboboxEvents.Selected({ value })),
 		ClickedFooter: ($) => $.emit(SearchableComboboxEvents.FooterClicked()),
 	},
 	view: (h, model) => {
-		const { options, value, footer } = h.props
-		const query = model.search.trim().toLowerCase()
-		const shown = options.filter((option) => option.label.toLowerCase().includes(query))
+		const { options, value, footer, placeholder, emptyLabel, disabled = false } = h.props
+		const intl = h.reads.intl
+		const query = model.search?.trim().toLowerCase() ?? ''
 		const selected = options.find((option) => option.value === value)
-		return FloatingMenu(h, {
+		const text = model.search ?? selected?.label ?? ''
+		return Combobox(h, {
+			key: 'list',
 			props: {
-				align: 'start',
 				open: model.open,
-				disabled: h.props.disabled === true,
-				class:
-					'button-frame--base relative inline-flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-xl border-0 bg-button-bg px-3 text-left text-base font-medium text-contrast transition-[filter] duration-150 hover:brightness-(--hover-brightness) active:translate-y-px',
-				panelClass: 'w-(--anchor-width) min-w-64',
+				value: null,
+				inputValue: text,
+				items: options.filter((option) => option.label.toLowerCase().includes(query)),
+				filter: 'none',
+				disabled,
+				side: 'bottom',
+				align: 'start',
+				sideOffset: 8,
+				collisionPadding: 8,
 			},
 			onEmit: {
-				Opened: () => Message.ChangedOpen({ open: true }),
-				Closed: () => Message.ChangedOpen({ open: false }),
+				RequestedOpen: () => Message.ChangedOpen({ open: true }),
+				RequestedClose: () => Message.ChangedOpen({ open: false }),
+				Picked: ({ value: picked }) =>
+					typeof picked === 'string' ? Message.Picked({ value: picked }) : undefined,
+				// Only typing changes the text; a pick or a close would put a label in it.
+				RequestedInputValue: ({ inputValue, reason }) =>
+					reason === 'input-change' || reason === 'input-clear'
+						? Message.Searched({ text: inputValue })
+						: undefined,
+				Highlighted: () => undefined,
+				Settled: () => undefined,
 			},
-			slots: {
-				default: [
-					h.span
-						.class('flex min-w-0 items-center gap-2')
-						.children(
-							h.span
-								.class(
-									'min-w-0 truncate leading-tight',
-									selected === undefined ? 'font-medium text-secondary opacity-70' : 'font-medium',
-								)
-								.children(selected?.label ?? h.props.placeholder),
-							PaperChannelBadge(h, { intl: h.reads.intl, channel: selected?.channel, affix: true }),
-						),
-					ChevronLeftIcon(h).class('size-5 shrink-0 -rotate-90'),
-				],
-				popper: h.div.class('flex flex-col').children(
-					h.div.class('p-1').children(
+			view: (combobox) =>
+				h.div.class('relative w-full').children(
+					combobox.inputGroup(h.div).children(
 						Input(h, {
 							key: 'search',
-							value: model.search,
-							onInput: (text) => Message.Searched({ text: String(text ?? '') }),
-							icon: SearchIcon,
+							value: text,
+							disabled,
 							type: 'text',
-							placeholder: h.props.searchPlaceholder,
+							placeholder,
 							autocomplete: 'off',
-							appearance: 'button',
+							wrapperClass: 'w-full',
+							input: combobox.input,
+							trailing: [
+								ChevronLeftIcon(h)
+									.attr('aria-hidden', 'true')
+									.class(
+										'size-5 text-secondary transition-transform duration-150',
+										model.open && combobox.side !== 'top'
+											? '[transform:rotate(90deg)]'
+											: '[transform:rotate(-90deg)]',
+									),
+							],
 						}),
 					),
-					shown.length === 0
-						? h.p.class('m-0 p-4 text-center text-sm text-secondary').children(h.props.emptyLabel)
-						: h.div.class('flex max-h-64 flex-col gap-0.5 overflow-y-auto p-1').children(
-								shown.map((option) =>
-									h.button
-										.key(option.value)
-										.attr('type', 'button')
-										.attr('role', 'option')
-										.attr('aria-selected', option.value === value ? 'true' : 'false')
-										.class(
-											'flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-md border-0 px-3 py-2 text-left font-medium text-contrast hover:bg-button-bg',
-											option.value === value ? 'bg-button-bg' : 'bg-transparent',
-										)
-										.on('click', Message.Picked({ value: option.value }))
-										.children(
-											h.span
-												.class('flex min-w-0 items-center gap-2')
-												.children(
-													h.span.class('min-w-0 truncate').children(option.label),
-													PaperChannelBadge(h, { intl: h.reads.intl, channel: option.channel }),
-												),
-											option.value === value && CheckIcon(h).class('size-4 shrink-0'),
-										),
-								),
-							),
-					footer !== undefined &&
-						h.button
-							.key('footer')
-							.attr('type', 'button')
+					// The build's badge sits after the text the field shows.
+					model.search === null &&
+						selected?.channel !== undefined &&
+						h.div
+							.attr('aria-hidden', 'true')
 							.class(
-								'flex w-full cursor-pointer items-center justify-center gap-1.5 border-0 border-t border-solid border-surface-5 bg-transparent py-3 text-center text-sm font-semibold text-secondary transition-colors hover:text-contrast',
+								'pointer-events-none absolute inset-y-0 left-3 right-10 z-[1] flex items-center gap-2 font-medium',
 							)
-							.on('click', Message.ClickedFooter())
 							.children(
-								footer.on ? EyeOffIcon(h).class('size-4') : EyeIcon(h).class('size-4'),
-								footer.label,
+								h.span.class('invisible min-w-0 truncate').children(selected.label),
+								PaperChannelBadge(h, { intl, channel: selected.channel, affix: true }),
 							),
+					combobox
+						.positioner(h.div.class('z-[100005] m-0 overflow-visible border-0 bg-transparent p-0'))
+						.children(
+							combobox
+								.popup(
+									h.div.class(
+										'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex w-(--anchor-width) flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none',
+									),
+								)
+								.children(
+									combobox
+										.empty(h.div)
+										.children(
+											h.div.class('p-4 text-center text-sm text-secondary').children(emptyLabel),
+										),
+									combobox
+										.list(h.div.class('flex max-h-[300px] flex-col overflow-y-auto'))
+										.children(
+											combobox.items.map((item) => {
+												const picked = item.value === value
+												return combobox
+													.item({ element: h.div.key(item.value), value: item.value })
+													.class(
+														'flex cursor-pointer items-center gap-2.5 px-4 py-3 text-left font-semibold leading-tight transition-all duration-150',
+														picked
+															? 'bg-button-bgSelected text-button-textSelected'
+															: 'bg-surface-4 text-primary hover:brightness-115 data-[highlighted]:brightness-115',
+													)
+													.children(
+														h.span.class('min-w-0 truncate').children(item.label),
+														PaperChannelBadge(h, {
+															intl,
+															channel: options.find((option) => option.value === item.value)
+																?.channel,
+														}),
+													)
+											}),
+										),
+									footer !== undefined &&
+										ComboboxFooter(h, { ...footer, onClick: Message.ClickedFooter() }),
+								),
+						),
 				),
-			},
 		})
 	},
 })

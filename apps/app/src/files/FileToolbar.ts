@@ -251,31 +251,43 @@ export const FileToolbar = <M>(
 							Rejected: () => undefined,
 						},
 						view: (drop) =>
-							drop.root(h.div.class('ml-auto shrink-0').attr('title', add.refused)).children(
-								SplitButton(h, {
-									key: 'add',
-									...look,
-									disabled,
-									primary: drop
-										.trigger(Button(h, { ...look, disabled }))
-										.children(UploadIcon(h).attr('aria-hidden', 'true'), t(messages.uploadFiles)),
-									menuLabel: t(messages.moreCreateOptions),
-									open: add.menuOpen,
-									onOpenChange: add.onMenu,
-									options: [
-										{
-											id: 'file',
-											label: t(messages.newFile),
-											icon: BoxIcon,
-											onPick: add.onCreate('file'),
-										},
-										{
-											id: 'directory',
-											label: t(messages.newFolder),
-											icon: FolderOpenIcon,
-											onPick: add.onCreate('directory'),
-										},
-									],
+							drop.root(h.div.class('ml-auto shrink-0')).children(
+								Tooltip(h, {
+									key: 'refused',
+									text: add.refused,
+									trigger: h.a
+										.attr('tabindex', disabled ? '0' : undefined)
+										.class('flex shrink-0')
+										.children(
+											SplitButton(h, {
+												key: 'add',
+												...look,
+												disabled,
+												primary: drop
+													.trigger(Button(h, { ...look, disabled }))
+													.children(
+														UploadIcon(h).attr('aria-hidden', 'true'),
+														t(messages.uploadFiles),
+													),
+												menuLabel: t(messages.moreCreateOptions),
+												open: add.menuOpen,
+												onOpenChange: add.onMenu,
+												options: [
+													{
+														id: 'file',
+														label: t(messages.newFile),
+														icon: BoxIcon,
+														onPick: add.onCreate('file'),
+													},
+													{
+														id: 'directory',
+														label: t(messages.newFolder),
+														icon: FolderOpenIcon,
+														onPick: add.onCreate('directory'),
+													},
+												],
+											}),
+										),
 								}),
 							),
 					}),

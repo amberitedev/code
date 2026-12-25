@@ -53,7 +53,7 @@ type Crumb = {
 		| { readonly server: Parameters<typeof ServerIcon>[1]['props'] }
 }
 
-/** The instance a route is in, or installs to with `?i=`. */
+/** The instance of this computer a route is in, or installs to with `?i=`. */
 const instanceOf = (
 	route: typeof AppRoute.Type,
 ): { where: Where; instanceId: string } | undefined => {
@@ -73,17 +73,16 @@ const instanceOf = (
 		case 'Version':
 		case 'Gallery': {
 			const { i, core } = route.search
-			if (i === undefined) return undefined
-			const where: Where =
-				core === undefined ? { _tag: 'Local' } : { _tag: 'Core', coreId: core, name: core }
-			return { where, instanceId: i }
+			return i === undefined || core !== undefined
+				? undefined
+				: { where: { _tag: 'Local' }, instanceId: i }
 		}
 		default:
 			return undefined
 	}
 }
 
-/** The server a route manages. */
+/** The server a route manages, or installs to with `?i=` and its `core`. */
 const serverOf = (route: typeof AppRoute.Type): string | undefined => {
 	switch (route._tag) {
 		case 'ServerManageOverview':
@@ -95,6 +94,12 @@ const serverOf = (route: typeof AppRoute.Type): string | undefined => {
 		case 'ServerManageAccess':
 		case 'ServerManageHistory':
 			return route.params.id
+		case 'Browse':
+		case 'Description':
+		case 'Versions':
+		case 'Version':
+		case 'Gallery':
+			return route.search.core === undefined ? undefined : route.search.i
 		default:
 			return undefined
 	}
@@ -167,17 +172,12 @@ export const BreadcrumbsNoDeps = Html.component({
 						{
 							key: `instance:${inInstance.instanceId}`,
 							label: instance?.name ?? loading,
-							// A server's instance has no page of its own here yet.
-							href:
-								inInstance.where._tag === 'Local'
-									? AppRoute.InstanceContent.href({ params: { id: inInstance.instanceId } })
-									: null,
+							href: AppRoute.InstanceContent.href({ params: { id: inInstance.instanceId } }),
 							visual: {
 								instance: {
 									instanceId: inInstance.instanceId,
 									name: '',
-									// A Core's icon files are not on this computer.
-									iconPath: inInstance.where._tag === 'Local' ? (instance?.iconPath ?? null) : null,
+									iconPath: instance?.iconPath ?? null,
 								},
 							},
 						},
@@ -232,7 +232,7 @@ export const BreadcrumbsNoDeps = Html.component({
 				: t(messages.discover, { projectType: formatProjectTypeSentence(t, projectType, 2) })
 		// The old trail kept the instance's Browse page, where its projects are found, under them.
 		const browseCrumbs: ReadonlyArray<Crumb> =
-			inInstance === undefined || inProject === undefined || project === undefined
+			inProject?.search.i === undefined || project === undefined
 				? []
 				: [
 						root(
@@ -240,10 +240,18 @@ export const BreadcrumbsNoDeps = Html.component({
 							discover(project.projectType),
 							AppRoute.Browse.href({
 								params: { projectType: project.projectType },
-								search: { i: inProject.search.i, core: inProject.search.core },
+								search: inProject.search,
 							}),
 							CompassIcon,
 						),
+					]
+
+		const inside: ReadonlyArray<Crumb> =
+			serverId === undefined
+				? instanceCrumbs
+				: [
+						root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon),
+						...serverCrumbs,
 					]
 
 		const trail: ReadonlyArray<Crumb> = (() => {
@@ -251,6 +259,7 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'Home':
 					return [root('home', t(messages.home), AppRoute.Home.href({}), PlayIcon)]
 				case 'Servers':
+					return [root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon)]
 				case 'ServerManageOverview':
 				case 'ServerManagePlay':
 				case 'ServerManageContent':
@@ -259,14 +268,11 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'ServerManageBackups':
 				case 'ServerManageAccess':
 				case 'ServerManageHistory':
-					return [
-						root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon),
-						...serverCrumbs,
-					]
+					return inside
 				case 'Browse': {
 					const { projectType } = route.params
 					return [
-						...instanceCrumbs,
+						...inside,
 						root(
 							`browse:${projectType}`,
 							discover(projectType),
@@ -294,10 +300,10 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'Description':
 				case 'Versions':
 				case 'Gallery':
-					return [...instanceCrumbs, ...browseCrumbs, ...projectCrumbs]
+					return [...inside, ...browseCrumbs, ...projectCrumbs]
 				case 'Version':
 					return [
-						...instanceCrumbs,
+						...inside,
 						...browseCrumbs,
 						...projectCrumbs,
 						root(
@@ -317,7 +323,7 @@ export const BreadcrumbsNoDeps = Html.component({
 				case 'InstanceFiles':
 				case 'InstanceScreenshots':
 				case 'InstanceLogs':
-					return instanceCrumbs
+					return inside
 				case 'ShareInvite':
 				case 'NotFound':
 					return []

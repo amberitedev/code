@@ -5,6 +5,7 @@ import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
@@ -64,7 +65,11 @@ class RetryServers extends Command.Service<RetryServers>()('servers/RetryServers
  */
 export const ServerGrid = Html.component({
 	name: 'ServerGrid',
-	props: Schema.Struct({ cores: Schema.Array(CoreRef), search: Schema.String }),
+	props: Schema.Struct({
+		/** Null until the account's Cores are known. */
+		cores: Schema.NullOr(Schema.Array(CoreRef)),
+		search: Schema.String,
+	}),
 	model: Schema.Struct({
 		/** The list has had a moment to answer, so ghost rows may stand in for it. */
 		waited: Schema.Boolean,
@@ -75,12 +80,12 @@ export const ServerGrid = Html.component({
 	queries: {
 		servers: {
 			queryMany: CoreServers,
-			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
+			args: ({ props }) => (props.cores ?? []).map((core) => ({ coreId: core.id })),
 		},
 		// Watched so a Core that drops is reconnected while the list is open.
 		reachable: {
 			queryMany: CoreReachable,
-			args: ({ props }) => props.cores.map((core) => ({ coreId: core.id })),
+			args: ({ props }) => (props.cores ?? []).map((core) => ({ coreId: core.id })),
 		},
 	},
 })
@@ -94,7 +99,7 @@ export const ServerGrid = Html.component({
 		update: {
 			Waited: ($) => $.evolve({ waited: true }),
 			ClickedRetry: ($) =>
-				$.run(RetryServers.make({ coreIds: $.props.cores.map((core) => core.id) })),
+				$.run(RetryServers.make({ coreIds: ($.props.cores ?? []).map((core) => core.id) })),
 			Retried: ($) => $.model,
 			ClickedNewServer: ($) => $.emit(ServerGridEvents.NewServer()),
 			ClickedCoreSettings: ($) => $.emit(ServerGridEvents.CoreSettings()),
@@ -107,7 +112,7 @@ export const ServerGrid = Html.component({
 				: undefined
 			const t = h.reads.intl.formatMessage
 			const { reachable, servers } = h.queries
-			const { cores } = h.props
+			const cores = h.props.cores ?? []
 			const gone = cores.filter((core) => reachOf(reachable, core.id) === 'notOnAccount')
 			// A feed that ended after answering is a Core with nothing more to say; only reach says it is down.
 			const offline = servers.filter(
@@ -121,7 +126,8 @@ export const ServerGrid = Html.component({
 			const live = cores.length - gone.length
 			// Only when every Core is down is there nothing to show, as in the old App.
 			const unreachable = live > 0 && offline === live
-			const loading = servers.some(({ result }) => AsyncResult.isInitial(result))
+			const loading =
+				h.props.cores === null || servers.some(({ result }) => AsyncResult.isInitial(result))
 			const centered = 'flex min-h-[60vh] grow items-center justify-center'
 			const listing = !unreachable && (loading ? model.waited : all.length > 0)
 			return h.div.class('flex grow flex-col').children(
@@ -139,11 +145,15 @@ export const ServerGrid = Html.component({
 									icon: SearchIcon,
 									size: 'medium',
 									clearable: true,
+									clearLabel: t(commonMessages.clearButton),
 									disabled: loading,
 									wrapperClass:
 										'w-full md:w-72 !bg-transparent !shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
 									inputClass: '!text-sm',
-									placeholder: t(messages.search, { count: all.length }),
+									id: 'search',
+									name: 'search',
+									autocomplete: 'off',
+									placeholder: t(messages.search, { count: shown.length }),
 									onInput: (value) => Message.UpdatedSearch({ search: String(value ?? '') }),
 								}),
 								Button(h, { type: 'colored', color: 'brand', size: 'lg' })
@@ -206,14 +216,6 @@ export const ServerGrid = Html.component({
 									}),
 								)
 							: h.div.class('flex flex-col gap-3', reveal).children(
-									offline > 0 &&
-										h.p
-											.class('m-0 text-sm text-secondary')
-											.children(
-												offline === 1
-													? "Can't reach one of your Cores. Its servers show as last seen."
-													: `Can't reach ${offline} of your Cores. Their servers show as last seen.`,
-											),
 									all.length > 0 &&
 										h.h2
 											.class('m-0 text-xl font-semibold text-primary')

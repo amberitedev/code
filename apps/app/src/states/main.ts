@@ -1,0 +1,28 @@
+import '../styles.css'
+
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+
+import { mountApp } from '../mount.ts'
+import { SERVER_STATES } from './servers.ts'
+import { pretend } from './world.ts'
+
+// The App on made-up data, for looking at a state a real Core seldom gives: with `vp dev` running in
+// apps/app, `/states.html?server-offline` opens that state, and `/states.html` lists them.
+const name = location.search.slice(1)
+const state = SERVER_STATES[name]
+if (state === undefined) {
+	const list = document.createElement('ul')
+	for (const each of Object.keys(SERVER_STATES)) {
+		const link = document.createElement('a')
+		link.href = `?${each}`
+		link.textContent = each
+		const item = document.createElement('li')
+		item.append(link)
+		list.append(item)
+	}
+	document.getElementById('app')?.replaceWith(list)
+} else {
+	history.replaceState(null, '', state.at)
+	Layer.launch(mountApp(pretend(state.world))).pipe(Effect.runFork)
+}

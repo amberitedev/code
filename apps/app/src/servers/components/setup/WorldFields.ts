@@ -257,6 +257,7 @@ export const WorldFields = <M>(
 						t(messages.generator),
 						Combobox(h, {
 							key: 'generator',
+							class: 'w-full max-w-72',
 							label: t(messages.generator),
 							value: world.generator,
 							options: GENERATORS.map((mode) => ({

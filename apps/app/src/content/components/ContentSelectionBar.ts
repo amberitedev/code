@@ -21,11 +21,23 @@ import * as Schema from 'effect/Schema'
 import type { Html } from 'effect/ui/html'
 import type { Icon } from '@amberite/ui/icons/Icon'
 
-import { type ContentEntry, ContentType } from '../content.ts'
+import { type ContentEntry, ContentType, isOn } from '../content.ts'
 import { ContentChange, ContentMessage } from '../message.ts'
 import type { UpdateItem } from './UpdateAllModal.ts'
 
 const messages = defineMessages({
+	enablingProgress: {
+		id: 'content.selection-bar.bulk.enabling',
+		defaultMessage: 'Enabling {progress}/{total} {contentType}...',
+	},
+	disablingProgress: {
+		id: 'content.selection-bar.bulk.disabling',
+		defaultMessage: 'Disabling {progress}/{total} {contentType}...',
+	},
+	deletingProgress: {
+		id: 'content.selection-bar.bulk.deleting',
+		defaultMessage: 'Deleting {progress}/{total} {contentType}...',
+	},
 	enabling: {
 		id: 'content.selection-bar.bulk.enabling-waiting',
 		defaultMessage: 'Enabling {contentType}...',
@@ -61,9 +73,21 @@ const messages = defineMessages({
 })
 
 const bulkMessages = {
-	enable: { count: messages.enablingCount, waiting: messages.enabling },
-	disable: { count: messages.disablingCount, waiting: messages.disabling },
-	remove: { count: messages.deletingCount, waiting: messages.deleting },
+	enable: {
+		count: messages.enablingCount,
+		waiting: messages.enabling,
+		progress: messages.enablingProgress,
+	},
+	disable: {
+		count: messages.disablingCount,
+		waiting: messages.disabling,
+		progress: messages.disablingProgress,
+	},
+	remove: {
+		count: messages.deletingCount,
+		waiting: messages.deleting,
+		progress: messages.deletingProgress,
+	},
 }
 
 /** A change running on several files of one tab. */
@@ -81,8 +105,10 @@ export const ContentSelectionBar = (
 		intl,
 		selected,
 		bulk,
+		done,
 		updates,
-		lock,
+		locked,
+		refused,
 		groupable,
 		grouped,
 		groupPending,
@@ -91,8 +117,11 @@ export const ContentSelectionBar = (
 		readonly selected: ReadonlyArray<ContentEntry>
 		readonly updates: ReadonlyArray<UpdateItem>
 		readonly bulk: BulkChange | null
-		/** Why nothing can be changed now. */
-		readonly lock: string | undefined
+		/** How many files `bulk` has changed so far. */
+		readonly done: number
+		/** Nothing can be changed now, and why when there is something to say. */
+		readonly locked: boolean
+		readonly refused: string | undefined
 		/** Whether this kind of content takes groups, and whether some of the selection is in one. */
 		readonly groupable: boolean
 		readonly grouped: boolean
@@ -100,12 +129,14 @@ export const ContentSelectionBar = (
 	},
 ) => {
 	const t = intl.formatMessage
-	const locked = lock !== undefined
 	if (bulk !== null) {
 		const values = {
 			count: bulk.paths.length,
+			total: bulk.paths.length,
+			progress: done,
 			contentType: formatContentTypeSentence(t, bulk.type, bulk.paths.length),
 		}
+		const { waiting, progress } = bulkMessages[bulk.change]
 		return FloatingActionBar(h, {
 			intl,
 			label: t(commonMessages.selectionActionsLabel),
@@ -115,15 +146,28 @@ export const ContentSelectionBar = (
 			clearDisabled: true,
 			actions: [
 				h.span
-					.class('px-4 py-2.5 text-base font-semibold text-secondary')
-					.children(t(bulkMessages[bulk.change].waiting, values)),
+					.class('px-4 py-2.5 text-base font-semibold tabular-nums text-secondary')
+					.children(t(done === 0 ? waiting : progress, values)),
+				h.div.class('absolute inset-x-0 bottom-0 h-1').children(
+					h.div
+						.class(
+							'h-full rounded-l-full bg-brand shadow-[0px_-2px_4px_0px_color-mix(in_srgb,var(--color-brand)_10%,transparent)] transition-[width] duration-200 ease-in-out',
+						)
+						.style({ width: `${(done / bulk.paths.length) * 100}%` })
+						.attrs({
+							role: 'progressbar',
+							'aria-valuenow': `${done}`,
+							'aria-valuemin': '0',
+							'aria-valuemax': `${bulk.paths.length}`,
+						}),
+				),
 			],
 		})
 	}
 	const changeable = selected.filter((entry) => !entry.managed)
-	const paths = changeable.map(({ row }) => row.path)
-	const allEnabled = changeable.every(({ row }) => row.enabled)
-	const allDisabled = changeable.every(({ row }) => !row.enabled)
+	const pathsOf = (entries: ReadonlyArray<ContentEntry>) => entries.map(({ row }) => row.path)
+	const enabled = changeable.filter(isOn)
+	const disabled = changeable.filter((entry) => !isOn(entry))
 	const iconAction = (
 		label: string,
 		icon: Icon,
@@ -132,7 +176,7 @@ export const ContentSelectionBar = (
 	) =>
 		Tooltip(h, {
 			key: label,
-			text: label,
+			text: refused ?? label,
 			trigger: IconButton(h, {
 				label,
 				type: 'quiet',
@@ -141,7 +185,6 @@ export const ContentSelectionBar = (
 				circular: false,
 				disabled: locked,
 			})
-				.attr('title', lock)
 				.on('click', ({ shift }) => onClick(shift))
 				.children(icon(h).attr('aria-hidden', 'true')),
 		})
@@ -167,21 +210,34 @@ export const ContentSelectionBar = (
 					loading: groupPending === 'ungrouping',
 				}).on('click', ContentMessage.ClickedUngroup()),
 			changeable.length > 0 &&
-				FloatingActionBarButton(h, {
-					label: t(commonMessages.enableButton),
-					icon: PowerIcon,
-					disabled: locked || allEnabled,
-				})
-					.attr('title', lock ?? (allEnabled ? t(messages.allEnabled) : undefined))
-					.on('click', ContentMessage.ClickedBulkChange({ paths, change: 'enable' })),
+				Tooltip(h, {
+					key: 'enable',
+					text:
+						refused ?? t(disabled.length === 0 ? messages.allEnabled : commonMessages.enableButton),
+					trigger: FloatingActionBarButton(h, {
+						label: t(commonMessages.enableButton),
+						icon: PowerIcon,
+						disabled: locked || disabled.length === 0,
+					}).on(
+						'click',
+						ContentMessage.ClickedBulkChange({ paths: pathsOf(disabled), change: 'enable' }),
+					),
+				}),
 			changeable.length > 0 &&
-				FloatingActionBarButton(h, {
-					label: t(commonMessages.disableButton),
-					icon: PowerOffIcon,
-					disabled: locked || allDisabled,
-				})
-					.attr('title', lock ?? (allDisabled ? t(messages.allDisabled) : undefined))
-					.on('click', ContentMessage.ClickedBulkChange({ paths, change: 'disable' })),
+				Tooltip(h, {
+					key: 'disable',
+					text:
+						refused ??
+						t(enabled.length === 0 ? messages.allDisabled : commonMessages.disableButton),
+					trigger: FloatingActionBarButton(h, {
+						label: t(commonMessages.disableButton),
+						icon: PowerOffIcon,
+						disabled: locked || enabled.length === 0,
+					}).on(
+						'click',
+						ContentMessage.ClickedBulkChange({ paths: pathsOf(enabled), change: 'disable' }),
+					),
+				}),
 			updates.length > 0 &&
 				iconAction(t(commonMessages.updateButton), DownloadIcon, 'green', () =>
 					ContentMessage.ClickedUpdateAll({ items: updates }),
@@ -189,7 +245,7 @@ export const ContentSelectionBar = (
 			changeable.length > 0 && FloatingActionBarDivider(h),
 			changeable.length > 0 &&
 				iconAction(t(commonMessages.deleteLabel), TrashIcon, 'red', (immediately) =>
-					ContentMessage.ClickedRemove({ paths, immediately }),
+					ContentMessage.ClickedRemove({ paths: pathsOf(changeable), immediately }),
 				),
 		],
 	})

@@ -132,7 +132,6 @@ impl Handlers {
         RemoveSharedInstanceUsers {
             instance_id,
             user_ids,
-            has_pending_recipients,
         }: RemoveSharedInstanceUsers,
         call: RpcContext,
     ) -> Result<SharedInstanceUsers, Failure<RemoveSharedInstanceUsersError>>
@@ -142,7 +141,6 @@ impl Handlers {
             &self.engine,
             &instance_id,
             user_ids,
-            has_pending_recipients,
         )
         .await
         .map_err(|error| {

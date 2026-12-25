@@ -14,7 +14,7 @@ import {
 	initialInvitedPlayersView,
 	InvitedPlayersTable,
 } from '@amberite/ui/components/sharing/InvitedPlayersTable'
-import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -33,6 +33,7 @@ import { Html } from 'effect/ui/html'
 
 import { MinecraftRequiredModal } from '../../playing/components/MinecraftRequiredModal.ts'
 import { AppRoute } from '../../routes.ts'
+import { AddedPopup, Popups } from '../../shell/popups.ts'
 import { InstallShare, JoinShare } from '../../sharing/components/JoinShare.ts'
 import { PublishModal } from '../../sharing/components/PublishModal.ts'
 import { MembersView } from '../../sharing/components/ShareTab.ts'
@@ -82,9 +83,6 @@ const messages = defineMessages({
 		defaultMessage:
 			'Remove {username} from this server? They stop getting its content updates and come off its whitelist, unless they were also added by name. This does not ban them.',
 	},
-	playFailed: { id: 'servers.play.failed', defaultMessage: 'Could not play the server' },
-	inviteFailed: { id: 'servers.play.invite-failed', defaultMessage: 'Could not invite players' },
-	removeFailed: { id: 'servers.play.remove-failed', defaultMessage: 'Could not remove the player' },
 	downloadFailed: { id: 'servers.download.failed.title', defaultMessage: 'Download failed' },
 })
 
@@ -106,6 +104,8 @@ const Message = UiSchema.TaggedEnum({
 	ClickedDownload: {},
 	Downloaded: { transfer: Transfer },
 	ClickedCopyAddress: { address: Schema.String },
+	CopiedAddress: {},
+	FailedCopy: {},
 	EndedCopied: {},
 	ClickedInvite: {},
 	ReadyToInvite: {},
@@ -119,20 +119,26 @@ const Message = UiSchema.TaggedEnum({
 	ConfirmedRemove: {},
 	ClosedRemove: {},
 	Removed: {},
-	Failed: {
-		action: Schema.Literals(['play', 'invite', 'remove', 'download']),
-		reason: Schema.String,
-	},
+	Failed: { reason: Schema.String },
 })
 
 const CopyJoinAddress = Command.make(
 	'servers/CopyJoinAddress',
-	{ args: { address: Schema.String }, mode: 'switch' },
+	{ args: { address: Schema.String } },
 	({ address }) =>
-		Effect.promise(() => navigator.clipboard.writeText(address)).pipe(
-			Effect.andThen(Effect.sleep('2 seconds')),
-			Effect.as(Message.EndedCopied()),
+		Effect.tryPromise({
+			try: () => navigator.clipboard.writeText(address),
+			catch: () => 'The clipboard refused it.',
+		}).pipe(
+			Effect.match({
+				onSuccess: () => Message.CopiedAddress(),
+				onFailure: () => Message.FailedCopy(),
+			}),
 		),
+)
+
+const EndCopied = Command.make('servers/EndCopiedAddress', { mode: 'switch' }, () =>
+	Effect.sleep('2 seconds').pipe(Effect.as(Message.EndedCopied())),
 )
 
 const instanceRoute = (instanceId: string): typeof AppRoute.Type => ({
@@ -141,20 +147,19 @@ const instanceRoute = (instanceId: string): typeof AppRoute.Type => ({
 	search: {},
 })
 
-const FAILURES = {
-	play: messages.playFailed,
-	invite: messages.inviteFailed,
-	remove: messages.removeFailed,
-	download: messages.downloadFailed,
-}
-
 /**
  * A server's Play tab: joining it from this computer, what players on other launchers need, and
  * who its owner invited.
  */
 export const ServerPlay = Html.component({
 	name: 'ServerPlay',
-	props: Schema.Struct({ coreId: Schema.String, server: Server, isOwner: Schema.Boolean }),
+	props: Schema.Struct({
+		coreId: Schema.String,
+		server: Server,
+		isOwner: Schema.Boolean,
+		/** Why nothing can be played or changed now, such as a backup being made. */
+		busy: Schema.optional(Schema.String),
+	}),
 	model: Schema.Struct({
 		dialog: Schema.NullOr(Dialog),
 		copied: Schema.Boolean,
@@ -215,6 +220,17 @@ export const ServerPlay = Html.component({
 				PlayOutcome.match(outcome, {
 					Opened: ({ instanceId }) =>
 						$.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)),
+					Installing: ({ instanceId, sharedInstanceId }) => {
+						const { coreId, server } = $.props
+						return $.send(
+							Popups,
+							AddedPopup.HostedServerInstalled({
+								coreId,
+								server: { ...server, sharedInstanceId },
+								instanceId,
+							}),
+						).run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop))
+					},
 					NeedsInstall: ({ share }) => $.evolve({ installing: share }),
 					NeedsUpdate: ({ instanceId }) => $.evolve({ updating: instanceId }),
 				}),
@@ -250,10 +266,14 @@ export const ServerPlay = Html.component({
 			},
 			Downloaded: ($, { transfer }) =>
 				transfer._tag === 'Failed'
-					? $.send(Notifications, failure($.reads.intl, 'download', transfer.message))
+					? $.send(
+							Notifications,
+							failure($.reads.intl.formatMessage(messages.downloadFailed), transfer.message),
+						)
 					: $.model,
-			ClickedCopyAddress: ($, { address }) =>
-				$.evolve({ copied: true }).run(CopyJoinAddress.make({ address })),
+			ClickedCopyAddress: ($, { address }) => $.run(CopyJoinAddress.make({ address })),
+			CopiedAddress: ($) => $.evolve({ copied: true }).run(EndCopied.make()),
+			FailedCopy: ($) => $.model,
 			EndedCopied: ($) => $.evolve({ copied: false }),
 			ClickedInvite: ($) => {
 				const { players } = $.queries
@@ -265,7 +285,7 @@ export const ServerPlay = Html.component({
 					}).pipe(
 						Command.match({
 							onSuccess: () => Message.ReadyToInvite(),
-							onFailure: ({ reason }) => Message.Failed({ action: 'invite', reason }),
+							onFailure: ({ reason }) => Message.Failed({ reason }),
 						}),
 					),
 				)
@@ -296,15 +316,18 @@ export const ServerPlay = Html.component({
 							ChangePlayer.make({ coreId, server, user: removing, remove: true }).pipe(
 								Command.match({
 									onSuccess: () => Message.Removed(),
-									onFailure: ({ reason }) => Message.Failed({ action: 'remove', reason }),
+									onFailure: ({ reason }) => Message.Failed({ reason }),
 								}),
 							),
 						)
 			},
 			ClosedRemove: ($) => $.evolve({ removing: null }),
 			Removed: ($) => $.model,
-			Failed: ($, { action, reason }) =>
-				$.send(Notifications, failure($.reads.intl, action, reason)),
+			Failed: ($, { reason }) =>
+				$.send(
+					Notifications,
+					failure($.reads.intl.formatMessage(commonMessages.errorNotificationTitle), reason),
+				),
 		},
 		view: (h, model) => {
 			const { intl } = h.reads
@@ -314,7 +337,9 @@ export const ServerPlay = Html.component({
 			const address = joinAddress(server)
 			const playing = h.isRunning(PlayServer) || h.isRunning(InstallShare)
 			const inviting = h.isRunning(PrepareInvites)
-			const busy = playing || inviting
+			const busy = playing || inviting || h.props.busy !== undefined
+			// Only its owner can share a server, which playing or downloading it needs.
+			const locked = busy || (!isOwner && sharedInstanceId === null)
 			const ownShare = sharedInstanceId !== null && server.linkedInstance === null
 			const { players } = h.queries
 			const invited = AsyncResult.isSuccess(players) ? players.value.players : []
@@ -335,7 +360,7 @@ export const ServerPlay = Html.component({
 							color: 'brand',
 							size: 'lg',
 							loading: playing,
-							disabled: busy || (!isOwner && sharedInstanceId === null),
+							disabled: locked,
 						})
 							.on('click', Message.ClickedPlay())
 							.children(PlayIcon(h).attr('aria-hidden', 'true'), t(messages.play)),
@@ -347,7 +372,7 @@ export const ServerPlay = Html.component({
 						.class('flex flex-col gap-0.5')
 						.children(...heading(t(messages.launcherTitle), t(messages.launcherDescription))),
 					h.div.class('flex flex-col gap-2 sm:flex-row sm:items-center').children(
-						Button(h, { size: 'lg', loading: h.isRunning(DownloadFromCore), disabled: busy })
+						Button(h, { size: 'lg', loading: h.isRunning(DownloadFromCore), disabled: locked })
 							.on('click', Message.ClickedDownload())
 							.children(DownloadIcon(h).attr('aria-hidden', 'true'), t(messages.download)),
 						address !== null &&
@@ -375,6 +400,7 @@ export const ServerPlay = Html.component({
 
 			const table = InvitedPlayersTable(h, {
 				intl,
+				loading: sharedInstanceId !== null && AsyncResult.isInitial(players),
 				rows: invited.map((player) => ({
 					id: player.id,
 					username: nameOf(player),
@@ -386,18 +412,16 @@ export const ServerPlay = Html.component({
 				view: model.view,
 				canManage: isOwner,
 				disabled: busy || h.isRunning(ChangePlayer),
+				invitePending: inviting,
 				inviteDisabled: busy || playersLeft(invited.length) === 0,
 				...(ownShare
 					? {
-							pushUpdate: Button(h, { size: 'lg', disabled: busy })
+							pushUpdate: Button(h, { type: 'outlined', size: 'lg', disabled: busy })
+								.class('min-w-0 flex-1 sm:flex-none')
 								.on('click', Message.Opened({ dialog: 'push' }))
 								.children(UploadIcon(h).attr('aria-hidden', 'true'), t(messages.pushUpdate)),
 						}
 					: {}),
-				userHref: ({ id }) =>
-					AppRoute.User.href({
-						params: { user: invited.find((player) => player.id === id)?.username ?? id },
-					}),
 				onView: (view) => Message.ChangedView({ view }),
 				onInvite: Message.ClickedInvite(),
 				onRemove: ({ id, username, avatarUrl }) =>
@@ -411,19 +435,17 @@ export const ServerPlay = Html.component({
 				isOwner &&
 					h.section.class('flex flex-col gap-3').children(
 						h.h1.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.players)),
-						AsyncResult.isFailure(players)
-							? Admonition(h, {
-									type: 'critical',
-									header: t(messages.playersError),
-									children: [
-										Button(h, {})
-											.on('click', Message.ClickedRetry())
-											.children(t(commonMessages.retryButton)),
-									],
-								})
-							: sharedInstanceId !== null && AsyncResult.isInitial(players)
-								? h.div.class('h-64')
-								: table,
+						AsyncResult.isFailure(players) &&
+							Admonition(h, {
+								type: 'critical',
+								header: t(messages.playersError),
+								children: [
+									Button(h, {})
+										.on('click', Message.ClickedRetry())
+										.children(t(commonMessages.retryButton)),
+								],
+							}),
+						table,
 					),
 				model.dialog === 'invite' &&
 					InviteServerPlayersModal(h, {
@@ -440,7 +462,7 @@ export const ServerPlay = Html.component({
 							server: {
 								coreId,
 								running: isUp(server.power),
-								thenPlay: model.dialog === 'pushAndPlay',
+								before: model.dialog === 'pushAndPlay' ? 'play' : null,
 							},
 						},
 						onEmit: { Closed: ({ pushed }) => Message.ClosedPush({ pushed: pushed !== null }) },
@@ -499,14 +521,12 @@ const playServer = ({ coreId, server }: { readonly coreId: string; readonly serv
 			onFailure: (error) =>
 				error._tag === 'MinecraftAccountRequired'
 					? Message.NeededMinecraft()
-					: Message.Failed({ action: 'play', reason: error.reason }),
+					: Message.Failed({ reason: error.reason }),
 		}),
 	)
 
-const failure = (intl: VIntl, action: keyof typeof FAILURES, text: string) =>
-	NotificationChange.Added({
-		notification: { title: intl.formatMessage(FAILURES[action]), text, type: 'error' },
-	})
+const failure = (title: string, text: string) =>
+	NotificationChange.Added({ notification: { title, text, type: 'error' } })
 
 /** What installing the server's share brings to this computer. */
 const install = (h: Html.H<typeof Message.Type>, share: JoinedShare) =>

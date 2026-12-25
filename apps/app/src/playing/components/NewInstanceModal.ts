@@ -1,7 +1,6 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { IconConfig, ImportLauncherType, type ModLoader } from '@amberite/contracts/engine'
-import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
@@ -41,6 +40,7 @@ import {
 	loaderVersionArg,
 	pickedGameVersion,
 } from '../../creation/LoaderFields.ts'
+import { PickedProjectCard } from '../../creation/PickedProjectCard.ts'
 import { ProjectSearch } from '../../creation/ProjectSearch.ts'
 import { TypeStep } from '../../creation/TypeStep.ts'
 import { PickModpackFile } from '../../installation/modpack.ts'
@@ -649,25 +649,7 @@ const NewInstanceModalNoDeps = Html.component({
 			const offer = offerOf(model, h.queries)
 			const version = pickedGameVersion(model.loader, offer)
 			return h.div.class('flex flex-col gap-6').children(
-				project !== null &&
-					h.div.class('flex items-center gap-2.5 rounded-xl bg-surface-2 p-3').children(
-						h.div
-							.class(
-								'size-14 shrink-0 overflow-hidden rounded-2xl border border-solid border-surface-5',
-							)
-							.children(
-								project.iconUrl !== null &&
-									Avatar(h, {
-										props: {
-											src: project.iconUrl,
-											alt: project.title,
-											size: '100%',
-											noShadow: true,
-										},
-									}),
-							),
-						label(project.title),
-					),
+				project !== null && PickedProjectCard(h, { intl, project }),
 				InstanceIconPicker(h, {
 					intl,
 					picture: InstanceIcon(h, {
@@ -703,6 +685,7 @@ const NewInstanceModalNoDeps = Html.component({
 					// From the install dialog every loader is listed, so it shows which ones the project lacks.
 					loaders: fromInstall ? newInstanceLoaders : supported,
 					supported,
+					projectType: project?.projectType,
 					loaderVersions: h.queries.loaderVersions,
 					onChange: (choice) => Message.ChangedLoader({ choice }),
 				}),

@@ -11,14 +11,13 @@ import {
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { causeMessage } from '../../causeMessage.ts'
-import { AppRoute } from '../../routes.ts'
 import { inviteUrl } from '../../sharing/invite-url.ts'
 import { ChangePlayer, EditPlayerLink, playersLeft } from '../players.ts'
 
@@ -28,14 +27,6 @@ const messages = defineMessages({
 		id: 'servers.play.invites-unavailable',
 		defaultMessage:
 			'Invitations are unavailable while an action is in progress or the player limit has been reached.',
-	},
-	playersError: {
-		id: 'servers.play.players-error',
-		defaultMessage: 'Could not load invited players',
-	},
-	playersFailed: {
-		id: 'servers.play.invite.failed',
-		defaultMessage: 'Could not change the players',
 	},
 	linkFailed: {
 		id: 'servers.play.link.failed',
@@ -60,7 +51,6 @@ export const candidatesOf = (
 		avatarUrl,
 		online,
 		status: player === undefined ? 'available' : player.joinedAt === null ? 'pending' : 'added',
-		href: AppRoute.User.href({ params: { user: username } }),
 	})
 	return [
 		...accepted.map(({ userId, username, displayName, avatarUrl, presence }) =>
@@ -154,7 +144,7 @@ export const InviteServerPlayersModalNoDeps = Html.component({
 				NotificationChange.Added({
 					notification: {
 						title: $.reads.intl.formatMessage(
-							action === 'link' ? messages.linkFailed : messages.playersFailed,
+							action === 'link' ? messages.linkFailed : commonMessages.errorNotificationTitle,
 						),
 						text: reason,
 						type: 'error',
@@ -182,9 +172,6 @@ export const InviteServerPlayersModalNoDeps = Html.component({
 				open: true,
 				header: t(messages.header, { name: h.props.server.name }),
 				friends: candidates,
-				friendsError: AsyncResult.isFailure(loaded)
-					? { title: t(messages.playersError), text: causeMessage(loaded.cause) }
-					: undefined,
 				found:
 					AsyncResult.isSuccess(people) && !people.waiting
 						? people.value.filter((user) => !known.has(user.id))

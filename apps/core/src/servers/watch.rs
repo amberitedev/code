@@ -94,7 +94,7 @@ impl Servers {
 
     /// How many owner actions the server has seen. Crash processing takes it as a run ends and
     /// queues nothing when it moved meanwhile.
-    pub(super) fn generation(&self, id: &str) -> u64 {
+    pub(crate) fn generation(&self, id: &str) -> u64 {
         self.owner_actions
             .lock()
             .expect("not poisoned")
@@ -133,7 +133,7 @@ impl Servers {
     /// Count an owner action on the server and drop its pending crash restart. Every owner
     /// action does, so a server someone stopped, started, or is changing does not start again
     /// by itself. Whether a restart was pending.
-    pub(super) fn owner_acted(&self, id: &str) -> bool {
+    pub(crate) fn owner_acted(&self, id: &str) -> bool {
         let _live = self.live();
         self.owner_acted_locked(id)
     }
@@ -181,7 +181,7 @@ impl Servers {
             {
                 // Under the lock starts and owner actions take.
                 let live = self.live();
-                // A backup may hold the server meanwhile; the restart waits for it.
+                // Core may hold the server meanwhile, such as for a backup; the restart waits.
                 let started = live
                     .get(id)
                     .is_some_and(|live| live.phase != Phase::Installing);
@@ -316,6 +316,8 @@ impl Servers {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
     use crate::servers::restarts::defaults;
 
@@ -511,11 +513,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_start_waits_for_a_backup_taken_during_an_install() {
+        let (dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        let world = servers.paths().server(&server).join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "level").unwrap();
+        let backups = crate::backups::Backups::open(
+            servers.paths().clone(),
+            servers.db.clone(),
+            Arc::clone(&servers),
+            rsfx::reactivity::Reactivity::new(),
+        )
+        .await
+        .unwrap();
+        let _install = servers.hold(&server).unwrap();
+
+        // A start waits while this is set, also once the install lets go.
+        let copying = Arc::new(AtomicBool::new(false));
+        let progress = {
+            let (servers, server) = (Arc::clone(&servers), server.clone());
+            let copying = Arc::clone(&copying);
+            move |_| {
+                copying.store(servers.is_copying(&server), Ordering::Relaxed);
+            }
+        };
+        let zip = dir.path().join("backup.zip");
+        backups.snapshot(&server, &zip, progress).await.unwrap();
+        assert!(copying.load(Ordering::Relaxed));
+        assert!(!servers.is_copying(&server));
+    }
+
+    #[tokio::test]
     async fn a_crash_restart_waits_for_a_backup() {
         let (_dir, servers) = servers().await;
         let server = servers.create("A").await.unwrap().id;
         let run = crashed(&servers.db, &server, now()).await;
-        let hold = servers.hold_for_backup(&server).unwrap();
+        let hold = servers.hold_for_core(&server).unwrap();
         servers
             .after_crash(&server, &run, servers.generation(&server))
             .await;
@@ -536,6 +570,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_update_ends_the_crash_restart_that_waited_for_it() {
+        use engine::install::{self, stub};
+
+        let (_dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        let run = crashed(&servers.db, &server, now()).await;
+        stub::installs(&server, [stub::Install::Fail]);
+        let update =
+            install::install_existing_instance(&servers.engine, &server, false)
+                .await
+                .unwrap();
+        assert!(install::settled(&servers.engine, &update).await.is_err());
+        servers
+            .after_crash(&server, &run, servers.generation(&server))
+            .await;
+        assert_eq!(servers.retries().len(), 1);
+
+        assert!(matches!(
+            servers.retry(&server, &run).await,
+            Some(Err(ServerError::Installing))
+        ));
+        // One left queued would keep Core from updating itself.
+        assert!(!servers.unsettled());
+    }
+
+    #[tokio::test]
     async fn a_queued_crash_restart_is_bound_to_its_run() {
         let (_dir, servers) = servers().await;
         let db = servers.db.clone();
@@ -547,8 +607,10 @@ mod tests {
         // Pending until it runs, so an update waits for it.
         assert!(servers.unsettled());
 
-        // A stop cancels it, and counts as done.
+        // A stop cancels it, and counts as done, also while an update holds the server.
+        let update = servers.hold_for_core(&server).unwrap();
         servers.stop(&server).await.unwrap();
+        drop(update);
         assert!(!servers.unsettled());
         assert!(servers.retry(&server, &run).await.is_none());
         assert!(matches!(

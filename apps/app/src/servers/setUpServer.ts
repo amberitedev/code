@@ -16,7 +16,9 @@ import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
 import { contentType } from '../content/install.ts'
 import { Installation } from '../installation/InstallationSettings.ts'
+import { outlivePage } from '../outlivePage.ts'
 import { ActionFailed } from '../playing/commands.ts'
+import { FollowProblem, followProblem } from '../sharing/follow-servers.ts'
 import { PickedProject } from '../shell/new-instance.ts'
 import { uploadModpack } from './files.ts'
 import { makeChangeInstallation } from './installCommands.ts'
@@ -158,7 +160,7 @@ export const makeSetUp = Effect.gen(function* () {
 					on.InstallProjectWithDependencies({
 						instanceId: serverId,
 						projectId: project.projectId,
-						versionId: null,
+						versionId: project.versionId,
 						contentType: contentType(project.projectType),
 					}),
 				).pipe(Effect.provideContext(context))
@@ -197,7 +199,7 @@ export class SetUpServer extends Command.Service<SetUpServer>()('servers/SetUpSe
 	error: ActionFailed,
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(makeSetUp, (setUp) => (args) => setUp(args).pipe(explain)),
+		Effect.map(makeSetUp, (setUp) => (args) => setUp(args).pipe(outlivePage, explain)),
 	)
 }
 
@@ -207,20 +209,33 @@ export const Creation = Schema.TaggedUnion({
 	NeedsEula: { url: Schema.String },
 	Created: { serverId: Schema.String },
 	/** It is there, and empty: setting it up failed. */
-	NotSetUp: { serverId: Schema.String, reason: Schema.String },
+	NotSetUp: { serverId: Schema.String },
 })
 
-/** Makes a server on a Core and sets it up. `acceptEula` accepts Minecraft's EULA first. */
+/** The Core made no server. */
+class NotCreated extends Schema.TaggedError<NotCreated>()('NotCreated', {
+	problem: FollowProblem,
+}) {}
+
+/**
+ * Makes a server on a Core and sets it up, or leaves it empty without a `plan`. `acceptEula`
+ * accepts Minecraft's EULA first.
+ */
 export class CreateServer extends Command.Service<CreateServer>()('servers/CreateServer', {
-	args: { ...Setup, name: Schema.String, acceptEula: Schema.Boolean },
+	args: {
+		...Setup,
+		plan: Schema.NullOr(SetupPlan),
+		name: Schema.String,
+		acceptEula: Schema.Boolean,
+	},
 	success: Creation,
-	error: ActionFailed,
+	error: NotCreated,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
 			const cores = yield* Cores
 			const setUp = yield* makeSetUp
-			return ({ name, acceptEula, ...setup }) =>
+			return ({ name, acceptEula, plan, ...setup }) =>
 				Effect.gen(function* () {
 					const made = yield* onCore(cores, setup.coreId, (core) =>
 						Effect.gen(function* () {
@@ -235,8 +250,10 @@ export class CreateServer extends Command.Service<CreateServer>()('servers/Creat
 					)
 					if ('url' in made) return made
 					const { serverId } = made
+					if (plan === null) return Creation.cases.Created.make({ serverId })
 					return yield* setUp({
 						...setup,
+						plan,
 						serverId,
 						loader: null,
 						gameVersion: null,
@@ -244,13 +261,12 @@ export class CreateServer extends Command.Service<CreateServer>()('servers/Creat
 					}).pipe(
 						Effect.as(Creation.cases.Created.make({ serverId })),
 						Effect.tapCause((cause) => Effect.logWarning('Could not set up the server', cause)),
-						Effect.catchCause((cause) =>
-							Effect.succeed(
-								Creation.cases.NotSetUp.make({ serverId, reason: causeMessage(cause) }),
-							),
-						),
+						Effect.catchCause(() => Effect.succeed(Creation.cases.NotSetUp.make({ serverId }))),
 					)
-				}).pipe(explain)
+				}).pipe(
+					Effect.tapCause((cause) => Effect.logError('Could not create the server', cause)),
+					Effect.mapError(({ _tag }) => new NotCreated({ problem: followProblem(_tag) })),
+				)
 		}),
 	)
 }

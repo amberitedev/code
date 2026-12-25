@@ -1,0 +1,22 @@
+.xterm {
+	height: 100% !important;
+}
+
+.xterm-viewport {
+	background-color: var(--surface-2) !important;
+}
+
+.xterm .xterm-screen {
+	width: 100%;
+	margin-left: 8px;
+	margin-right: auto;
+}
+
+.xterm-scrollable-element > .scrollbar.vertical {
+	width: 8px !important;
+}
+
+.xterm-scrollable-element > .scrollbar.vertical > div {
+	width: 6px !important;
+	border-radius: 8px !important;
+}

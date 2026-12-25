@@ -14,6 +14,7 @@ import { SettingsToggleRow } from '@amberite/ui/layouts/shared/settings/Settings
 import { I18n } from '@amberite/ui/providers/i18n'
 import { Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
@@ -32,20 +33,20 @@ const messages = defineMessages({
 	autoTitle: { id: 'servers.settings.backups.auto.title', defaultMessage: 'Auto backups' },
 	autoDescription: {
 		id: 'servers.settings.backups.auto.description',
-		defaultMessage: 'Back up your server on a schedule.',
+		defaultMessage: 'Automatically back up your server at regular intervals.',
 	},
 	intervalTitle: {
 		id: 'servers.settings.backups.interval.title',
-		defaultMessage: 'Back up every',
+		defaultMessage: 'Backup interval',
 	},
-	keepTitle: {
-		id: 'servers.settings.backups.keep.title',
-		defaultMessage: 'Automatic backups kept',
+	manualSlotsTitle: {
+		id: 'servers.settings.backups.manual-slots.title',
+		defaultMessage: 'Manual backup slots',
 	},
-	keepDescription: {
-		id: 'servers.settings.backups.keep.description',
+	manualSlotsDescription: {
+		id: 'servers.settings.backups.manual-slots.description',
 		defaultMessage:
-			'Older automatic backups are deleted. The other {manual} of {limit} slots hold backups you make yourself.',
+			'Choose how many of your {limit} backup slots to use for manual and automatic backups.',
 	},
 	saveErrorTitle: {
 		id: 'servers.settings.backups.save.error-title',
@@ -97,18 +98,14 @@ const slotLimit = (options: BackupOptions) => Math.min(options.limit, MAX_SLOTS)
 const Schedule = Schema.Struct({
 	auto: Schema.Boolean,
 	interval: Schema.Number,
-	kept: Schema.Number,
+	manual: Schema.Number,
 })
 type Schedule = typeof Schedule.Type
 
 const savedSchedule = (options: BackupOptions): Schedule => ({
 	auto: options.splitAutomatic > 0,
 	interval: options.interval,
-	// Off keeps no automatic backups; turning it on starts from the default.
-	kept: Math.min(
-		options.splitAutomatic > 0 ? options.splitAutomatic : DEFAULT_AUTO_SLOTS,
-		slotLimit(options),
-	),
+	manual: Math.min(options.splitManual, slotLimit(options)),
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -180,8 +177,8 @@ export const BackupSettings = Html.component({
 				return $.evolve({ rotation: { ...$.model.rotation, open: false } }).run(
 					SaveSchedule.make({
 						...targetOf($.props),
-						splitAutomatic: draft.auto ? draft.kept : 0,
-						splitManual: draft.auto ? limit - draft.kept : limit,
+						splitAutomatic: draft.auto ? limit - draft.manual : 0,
+						splitManual: draft.auto ? draft.manual : limit,
 						interval: draft.auto ? draft.interval : null,
 						deleteExcess,
 					}),
@@ -202,11 +199,8 @@ export const BackupSettings = Html.component({
 			const { backups } = h.queries
 			if (!AsyncResult.isSuccess(backups))
 				return h.div
-					.class('flex flex-1 items-center justify-center text-secondary')
-					.children(
-						AsyncResult.isFailure(backups) &&
-							"Can't reach this server's backups. Check that your Core is running, then try again.",
-					)
+					.class('flex h-40 items-center justify-center')
+					.children(SpinnerIcon(h).class('size-6 text-secondary').attr('aria-hidden', 'true'))
 			const { options } = backups.value
 			const saved = savedSchedule(options)
 			const schedule = model.draft ?? saved
@@ -218,7 +212,8 @@ export const BackupSettings = Html.component({
 				: [...INTERVALS, saved.interval].toSorted((a, b) => a - b)
 			const changed =
 				schedule.auto !== saved.auto ||
-				(schedule.auto && (schedule.kept !== saved.kept || schedule.interval !== saved.interval))
+				(schedule.auto &&
+					(schedule.manual !== saved.manual || schedule.interval !== saved.interval))
 			const saving = h.isRunning(SaveSchedule)
 			const rotated = backups.value.backups.filter(({ id }) =>
 				model.rotation.backupIds.includes(id),
@@ -233,7 +228,14 @@ export const BackupSettings = Html.component({
 							title: t(messages.autoTitle),
 							description: t(messages.autoDescription),
 							value: schedule.auto,
-							onInput: (auto) => change({ auto }),
+							onInput: (auto) =>
+								change({
+									auto,
+									// Turning it on with every slot manual would leave it none.
+									...(auto && schedule.manual >= limit
+										? { manual: Math.max(limit - DEFAULT_AUTO_SLOTS, 0) }
+										: {}),
+								}),
 						}),
 					),
 					h.div.class('flex flex-col gap-6', !schedule.auto && 'opacity-50').children(
@@ -246,27 +248,25 @@ export const BackupSettings = Html.component({
 								items: intervals.map((hours) => ({
 									value: String(hours),
 									label: intervalLabel(intl, hours),
-									neutral: true,
 								})),
 								value: String(schedule.interval),
 								onSelect: (hours) => change({ interval: Number(hours) }),
 							}),
 						),
 						h.div.class('flex flex-col gap-2.5').children(
-							heading(t(messages.keepTitle)),
+							heading(t(messages.manualSlotsTitle)),
 							Slider(h, {
-								label: t(messages.keepTitle),
-								min: 1,
+								label: t(messages.manualSlotsTitle),
+								min: 0,
 								max: limit,
-								step: 1,
-								value: schedule.kept,
+								snapPoints: Array.from({ length: Math.floor(limit / 5) }, (_, i) => (i + 1) * 5),
+								snapRange: 1,
+								value: schedule.manual,
 								disabled: !schedule.auto,
-								onInput: (kept) => change({ kept }),
-								onChange: (kept) => change({ kept }),
+								onInput: (manual) => change({ manual }),
+								onChange: (manual) => change({ manual }),
 							}),
-							h.p
-								.class('m-0')
-								.children(t(messages.keepDescription, { manual: limit - schedule.kept, limit })),
+							h.p.class('m-0').children(t(messages.manualSlotsDescription, { limit })),
 						),
 					),
 				),
@@ -292,7 +292,7 @@ export const BackupSettings = Html.component({
 								type: 'critical',
 								header: t(messages.rotationWarning),
 								body: t(messages.rotationBody, { count: model.rotation.backupIds.length }),
-							}),
+							}).class('shadow-none'),
 							rotated.length > 0 &&
 								BackupPreviewList(h, {
 									label: t(messages.rotationBackups, { count: rotated.length }),

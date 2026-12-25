@@ -5,7 +5,6 @@ import { NotificationChange } from '@amberite/ui/providers/notifications'
 export const friendMessages = defineMessages({
 	accept: { id: 'button.accept', defaultMessage: 'Accept' },
 	ignore: { id: 'friends.friend.ignore-request', defaultMessage: 'Ignore' },
-	viewProfile: { id: 'friends.friend.view-profile', defaultMessage: 'View profile' },
 	removeFriend: { id: 'friends.friend.remove-friend', defaultMessage: 'Remove friend' },
 	cancelRequest: { id: 'friends.friend.cancel-request', defaultMessage: 'Cancel request' },
 	requestSent: { id: 'friends.friend.request-sent', defaultMessage: 'Friend request sent' },
