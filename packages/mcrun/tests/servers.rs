@@ -239,6 +239,9 @@ async fn takes_commands_and_stops(name: &'static str) {
         count(&printed, "שלום é") >= 200
     })
     .await;
+    // Beside the main thread, a command changes the world in the middle of a tick.
+    let beside = printed.iter().find(|line| line.contains("[mcrun "));
+    assert_eq!(beside, None, "{name}");
     // Paper does not always print what is said in order.
     for number in 0..200 {
         let times = count(&printed, &format!("שלום é {number}."));

@@ -2,10 +2,13 @@ package mcrun.agent;
 
 import java.lang.reflect.Method;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
 
 /**
- * The thread that runs the whole world. We ask it to do nothing once a second; as long as it does
+ * The thread that runs the world and commands. We ask it to do nothing once a second; while it does
  * not get to that, the server is frozen.
  */
 final class MainThread {
@@ -30,6 +33,13 @@ final class MainThread {
                 }
             };
         }
+    }
+
+    /** Waits for its answer. */
+    <T> T run(Callable<T> question) throws InterruptedException, ExecutionException {
+        FutureTask<T> task = new FutureTask<>(question);
+        tasks.execute(task);
+        return task.get();
     }
 
     void ask() {

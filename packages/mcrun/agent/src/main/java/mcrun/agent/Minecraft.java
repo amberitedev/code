@@ -9,6 +9,7 @@ import java.net.SocketAddress;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 
 /** The running server, and what we use of it. */
 final class Minecraft {
@@ -25,7 +26,7 @@ final class Minecraft {
     private Minecraft() {}
 
     private interface Command {
-        Object run(String command) throws ReflectiveOperationException;
+        Object run(String command) throws Throwable;
     }
 
     /** {@link ServerTransformer} gave this class the field that holds the server. */
@@ -132,9 +133,27 @@ final class Minecraft {
         if (paper != null) {
             return paper;
         }
-        setPaperSender();
         method.setAccessible(true);
-        return line -> method.invoke(server, line);
+        if (setPaperSender()) {
+            // Bukkit has the main thread run it, and would wait forever if this already was that thread.
+            return line -> method.invoke(server, line);
+        }
+        // Before 1.14 Minecraft runs it on the thread that asks, in the middle of a tick.
+        MainThread main;
+        try {
+            main = new MainThread(server);
+        } catch (NoSuchMethodException before18) {
+            // Most commands get away with that. Saving everything crashes the server or skips chunks.
+            Saving.misfit(before18.getMessage());
+            return line -> method.invoke(server, line);
+        }
+        return line -> {
+            try {
+                return main.run(() -> method.invoke(server, line));
+            } catch (ExecutionException error) {
+                throw error.getCause();
+            }
+        };
     }
 
     /** The one method with this shape in the interfaces of the server. Null returns whatever. */
@@ -185,9 +204,9 @@ final class Minecraft {
 
     /**
      * Paper before 1.20 creates the sender of RCON commands only when {@code server.properties} turns
-     * RCON on, and fails every command without it.
+     * RCON on, and fails every command without it. Returns whether this is a server of that kind.
      */
-    private static void setPaperSender() throws ReflectiveOperationException {
+    private static boolean setPaperSender() throws ReflectiveOperationException {
         for (Class<?> type = server.getClass(); type != null; type = type.getSuperclass()) {
             for (Field field : type.getDeclaredFields()) {
                 if (!field.getType().getName().equals("org.bukkit.command.RemoteConsoleCommandSender")) {
@@ -197,9 +216,10 @@ final class Minecraft {
                 if (field.get(server) == null) {
                     field.set(server, paperSender(field.getType().getClassLoader()));
                 }
-                return;
+                return true;
             }
         }
+        return false;
     }
 
     private static Object paperSender(ClassLoader bukkit) throws ReflectiveOperationException {

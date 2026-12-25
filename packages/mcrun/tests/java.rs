@@ -70,6 +70,13 @@ async fn installs_each_java_minecraft_needs() {
     assert_ne!(third.path, beside.path);
     assert!(bin.exists());
 
+    if cfg!(windows) {
+        fs::remove_file(third.path.with_file_name("javaw.exe")).unwrap();
+        let fourth = Java::install(8, &folder, |_, _| ()).await.unwrap();
+        assert_ne!(fourth.path, third.path);
+        assert!(fourth.path.with_file_name("javaw.exe").exists());
+    }
+
     fs::remove_dir_all(&folder).unwrap();
 }
 
