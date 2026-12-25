@@ -1,9 +1,9 @@
 //! Files, without holding up the rest of the program.
 
 use std::{
-    fs::File,
+    fs::{self, File},
     future::{pending, ready},
-    io,
+    io::{self, Read},
     panic::resume_unwind,
     path::Path,
     time::Duration,
@@ -36,6 +36,49 @@ pub async fn lock(path: &Path) -> io::Result<File> {
         .r#while(|error| matches!(error, std::fs::TryLockError::WouldBlock));
     rsfx::retry(|| ready(file.try_lock()), again).await?;
     Ok(file)
+}
+
+/// Opens a file that a mod may have put there. Refuses a link, which would show another file of ours,
+/// and a pipe, which would never end.
+pub fn open_plain(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+    );
+    let file = options.open(path)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        let error = format!("{} is not a plain file", path.display());
+        Err(io::Error::other(error))
+    }
+}
+
+/// The same, for the few words that a server or we wrote down.
+pub fn read_plain(path: &Path) -> io::Result<String> {
+    let mut text = String::new();
+    open_plain(path)?
+        .take(64 * 1024)
+        .read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// A new file in the place of what is there, for appending. Never writes through a link.
+pub fn create_new(path: &Path) -> io::Result<File> {
+    remove(path)?;
+    File::options().append(true).create_new(true).open(path)
+}
+
+pub fn remove(path: &Path) -> io::Result<()> {
+    found(fs::remove_file(path)).map(drop)
 }
 
 /// `None` for a file that is not there.

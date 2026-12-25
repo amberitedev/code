@@ -1,13 +1,12 @@
 //! How a server ended, put together from what it left behind. `End.java` writes the note.
 
 use std::{
-    fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
 use crate::{
-    files::found,
+    files::{found, open_plain, read_plain},
     output::{EARLIER, OUTPUT},
 };
 
@@ -22,7 +21,8 @@ pub const LEFTOVERS: [&str; 5] =
 /// How much of the output counts as its end.
 const LAST_BYTES: u64 = 1024 * 1024;
 
-/// How a server ended. Its exit code does not tell: Minecraft also ends with 0 after a crash.
+/// How a server ended. Its exit code does not tell: Minecraft also ends with 0 after a crash. The
+/// server says itself where its report is, so a mod can make that any file on this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
     /// Somebody stopped it, or the computer did when it shut down. Windows may not wait for that and
@@ -70,7 +70,7 @@ impl End {
         if java_crash.exists() {
             return Ok(Some(Self::Crashed { report: java_crash }));
         }
-        let note = found(fs::read_to_string(run_folder.join("end")))?;
+        let note = found(read_plain(&run_folder.join("end")))?;
         let Some(note) = note else {
             // The port is written before Minecraft loads. Without it, Java never got that far.
             let loaded = run_folder.join("port").exists();
@@ -96,7 +96,7 @@ impl End {
 
 /// Spigot and Paper stop a frozen server like any other and write no report, but say so.
 fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
-    let Some(output) = found(File::open(output))? else {
+    let Some(output) = found(open_plain(output))? else {
         return Ok(false);
     };
     for line in BufReader::new(output).split(b'\n') {
@@ -118,7 +118,8 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
 fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
     let mut last = LAST_BYTES;
     for name in [OUTPUT, EARLIER] {
-        let Some(mut output) = found(File::open(run_folder.join(name)))? else {
+        let Some(mut output) = found(open_plain(&run_folder.join(name)))?
+        else {
             continue;
         };
         let length = output.metadata()?.len().min(last);
@@ -138,6 +139,8 @@ fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
