@@ -99,7 +99,7 @@ impl End {
 
 /// Spigot and Paper stop a frozen server like any other and write no report, but say so.
 fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
-    let Some(output) = end_of(output, LAST_WATCHDOG_BYTES)? else {
+    let Some((output, _)) = end_of(output, LAST_WATCHDOG_BYTES)? else {
         return Ok(false);
     };
     for line in output.split(b'\n') {
@@ -121,12 +121,13 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
 fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
     let mut last = LAST_BYTES;
     for name in [OUTPUT, EARLIER] {
-        let Some(mut output) = end_of(&run_folder.join(name), last)? else {
+        let Some((mut output, length)) = end_of(&run_folder.join(name), last)?
+        else {
             continue;
         };
         let mut end = Vec::new();
         output.read_to_end(&mut end)?;
-        last -= end.len() as u64;
+        last -= length;
         if String::from_utf8_lossy(&end).lines().any(|line| {
             line.contains("java.lang.OutOfMemoryError")
                 && (!line.contains("INFO]") || line.contains("[STDERR"))
@@ -138,11 +139,12 @@ fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
 }
 
 /// The last lines of a file, as a mod can make it bigger than our memory. Only whole ones: without its
-/// start, what a player says looks like what the server says.
+/// start, what a player says looks like what the server says. Also how many bytes they and the part
+/// before them take up.
 fn end_of(
     output: &Path,
     most: u64,
-) -> io::Result<Option<BufReader<Take<File>>>> {
+) -> io::Result<Option<(BufReader<Take<File>>, u64)>> {
     let Some(mut output) = found(open_plain(output))? else {
         return Ok(None);
     };
@@ -155,7 +157,7 @@ fn end_of(
     if start > 0 {
         lines.skip_until(b'\n')?;
     }
-    Ok(Some(lines))
+    Ok(Some((lines, length - start)))
 }
 
 #[cfg(test)]
@@ -176,7 +178,7 @@ mod tests {
         let crashed = || End::Crashed {
             report: "report.txt".into(),
         };
-        fs::write(folder.join(OUTPUT), vec![b' '; LAST_BYTES as usize])
+        fs::write(folder.join(OUTPUT), vec![b' '; LAST_BYTES as usize + 1])
             .unwrap();
         assert_eq!(End::read(&folder).unwrap(), crashed());
         let said = "[12:00:00] [Server thread/INFO]: <Steve> java.lang.OutOfMemoryError";
