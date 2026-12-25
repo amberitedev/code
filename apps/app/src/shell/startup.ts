@@ -14,6 +14,7 @@ import { WindowControls } from './window-controls.ts'
 
 const Message = UiSchema.TaggedEnum({
 	ChangedStartup: { startup: StartupState },
+	ShownLongEnough: {},
 	ClickedRetry: {},
 	ClickedCancelMove: {},
 })
@@ -63,19 +64,28 @@ export const Startup = Html.component({
 		/** The window has no native title bar, so the splash draws its controls. */
 		windowControls: Schema.Boolean,
 	}),
-	model: Schema.Struct({ startup: StartupState }),
+	model: Schema.Struct({
+		startup: StartupState,
+		/** The splash stays half a second at least, over a page that is up already. */
+		shownLongEnough: Schema.Boolean,
+	}),
 	message: Message,
 	reads: { intl: I18n },
 	slots: ['default'],
 })
 	.make({
-		init: () => ({ startup: { _tag: 'Starting' } }),
+		init: () => ({ startup: { _tag: 'Starting' }, shownLongEnough: false }),
 		update: {
 			ChangedStartup: ($, { startup }) => $.evolve({ startup }),
+			ShownLongEnough: ($) => $.evolve({ shownLongEnough: true }),
 			ClickedRetry: ($) => $.run(RetryStartup.make()),
 			ClickedCancelMove: ($) => $.run(CancelDirectoryChange.make()),
 		},
-		subscriptions: () => [
+		subscriptions: ({ model }) => [
+			!model.shownLongEnough &&
+				Subscription.make('shown', null, () =>
+					Stream.fromEffect(Effect.as(Effect.sleep('500 millis'), Message.ShownLongEnough())),
+				),
 			Subscription.make('startup', null, () =>
 				Stream.unwrap(Effect.map(Desktop, (desktop) => desktop.WatchStartup())).pipe(
 					Stream.catch((error) =>
@@ -88,24 +98,31 @@ export const Startup = Html.component({
 				),
 			),
 		],
-		view: (h, { startup }) =>
-			h.div.class('contents').children(
+		view: (h, { startup, shownLongEnough }) => {
+			const splash =
+				startup._tag !== 'Ready'
+					? startup
+					: shownLongEnough
+						? null
+						: ({ _tag: 'Starting' } as const)
+			return h.div.class('contents').children(
 				startup._tag === 'Ready' && h.slots.default,
 				Transition(h, {
 					props: { name: 'splash-fade' },
 					view: (transition) =>
 						transition.el(
-							startup._tag !== 'Ready' &&
+							splash !== null &&
 								Splash(h, {
 									intl: h.reads.intl,
-									startup,
+									startup: splash,
 									onRetry: Message.ClickedRetry(),
 									onCancelMove: Message.ClickedCancelMove(),
 								}),
 						),
 				}),
 				// The splash covers the page's window controls.
-				startup._tag !== 'Ready' && h.props.windowControls && WindowControls(h, {}),
-			),
+				splash !== null && h.props.windowControls && WindowControls(h, {}),
+			)
+		},
 	})
 	.pipe(Component.provide(Layer.mergeAll(RetryStartup.layer, CancelDirectoryChange.layer)))

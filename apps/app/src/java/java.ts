@@ -93,6 +93,14 @@ export class SystemMemory extends Query.Service<SystemMemory>()('java/SystemMemo
 	)
 }
 
+/** Reads this computer's memory again. */
+export class RefreshSystemMemory extends Command.Service<RefreshSystemMemory>()(
+	'java/RefreshSystemMemory',
+	{ invalidates: () => [SystemMemory.entry({})] },
+) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
+}
+
 /** The Java installs on this computer, of one major version when it is given. */
 export class FoundJavaInstalls extends Query.Service<FoundJavaInstalls>()(
 	'java/FoundJavaInstalls',
@@ -110,6 +118,17 @@ export class FoundJavaInstalls extends Query.Service<FoundJavaInstalls>()(
 					engine.FindJavaInstalls(version === null ? {} : { version }).pipe(Effect.orDie),
 		),
 	)
+}
+
+/** Looks for the Java installs again. */
+export class RefreshJavaInstalls extends Command.Service<RefreshJavaInstalls>()(
+	'java/RefreshJavaInstalls',
+	{
+		args: { version: Schema.NullOr(Schema.Number) },
+		invalidates: (args) => [FoundJavaInstalls.entry(args)],
+	},
+) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
 }
 
 /** Chooses the Java for its major version. */
@@ -184,7 +203,8 @@ export class CopyJavaPath extends Command.Service<CopyJavaPath>()('java/CopyJava
 		Effect.succeed(({ path }) =>
 			Effect.tryPromise({
 				try: () => navigator.clipboard.writeText(path),
-				catch: () => new JavaFailed({ reason: 'The clipboard refused the path.' }),
+				catch: (cause) =>
+					new JavaFailed({ reason: cause instanceof Error ? cause.message : String(cause) }),
 			}),
 		),
 	)

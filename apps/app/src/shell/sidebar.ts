@@ -65,16 +65,18 @@ export const Sidebar = <M>(h: Html.H<M>, { onLibrary }: { readonly onLibrary: bo
 					.children(
 						OnboardingSidebar(h, { props: { onLibrary } }),
 						h.div.attr('id', SLOT_ID).class('sidebar-teleport-content flex flex-col empty:hidden'),
-						h.div.class('sidebar-default-content px-4 pt-2 pb-4').children(FriendsList(h, {})),
+						h.div
+							.class('sidebar-default-content pb-2 pt-1')
+							.children(h.section.class('px-4 py-2').children(FriendsList(h, {}))),
 					),
 				h.div
 					.class(
-						'sidebar-scroll-fade pointer-events-none absolute inset-x-0 top-0 z-10 h-8 rotate-180 opacity-0 transition-opacity duration-200 group-data-[fade-top]/fade:opacity-100',
+						'sidebar-scroll-fade pointer-events-none absolute inset-x-0 top-0 z-10 h-8 rotate-180 opacity-0 transition-opacity duration-200 motion-reduce:transition-none group-data-[fade-top]/fade:opacity-100',
 					)
 					.attr('aria-hidden', 'true'),
 				h.div
 					.class(
-						'sidebar-scroll-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8 opacity-0 transition-opacity duration-200 group-data-[fade-bottom]/fade:opacity-100',
+						'sidebar-scroll-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8 opacity-0 transition-opacity duration-200 motion-reduce:transition-none group-data-[fade-bottom]/fade:opacity-100',
 					)
 					.attr('aria-hidden', 'true'),
 			),

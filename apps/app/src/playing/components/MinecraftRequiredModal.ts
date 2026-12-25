@@ -70,7 +70,7 @@ const MinecraftRequiredModalNoDeps = Html.component({
 					}),
 				),
 			),
-		SignedIn: ($) => $.emit(MinecraftRequiredModalEvents.Closed()),
+		SignedIn: ($) => $.evolve({ failure: null }).emit(MinecraftRequiredModalEvents.Closed()),
 		FailedSignIn: ($, { failure }) => $.evolve({ failure }),
 		HidFailure: ($) => $.evolve({ failure: null }),
 	},
@@ -143,7 +143,7 @@ const MinecraftRequiredModalNoDeps = Html.component({
 				},
 			}),
 			MinecraftSignInErrorModal(h, {
-				props: { failure: model.failure },
+				props: { failure: model.failure, signingIn: h.isRunning(SignInToMinecraft) },
 				onEmit: {
 					Hide: () => Message.HidFailure(),
 					SignInAgain: () => Message.ClickedSignIn(),

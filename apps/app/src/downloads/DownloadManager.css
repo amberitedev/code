@@ -20,3 +20,47 @@
 	border-top-right-radius: 0;
 	border-bottom-right-radius: 0;
 }
+
+/* The rate opens and closes its room only once it stays, so the bar does not jump between files. */
+.download-bar-rate {
+	width: 0;
+	margin-left: 0;
+	opacity: 0;
+	transition:
+		width 0.3s ease-out 0.5s,
+		margin-left 0.3s ease-out 0.5s,
+		opacity 0.3s ease-out 0.5s;
+}
+
+.download-bar-rate--known {
+	width: 8ch;
+	margin-left: 0.5rem;
+	opacity: 1;
+}
+
+.download-bar-icon,
+.download-bar-text {
+	transition:
+		transform 160ms ease-out,
+		opacity 160ms ease-out;
+}
+
+@starting-style {
+	.download-bar-icon {
+		transform: scale(0.8);
+		opacity: 0;
+	}
+
+	.download-bar-text {
+		transform: translateY(6px);
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.download-bar-rate,
+	.download-bar-icon,
+	.download-bar-text {
+		transition: none;
+	}
+}

@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
+import { packFile } from '../../states/servers.ts'
 import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
 import { SharedContentCard } from './SharedContentCard.ts'
 
@@ -46,6 +47,7 @@ it.effect('names who shares the content, and offers their update until it is ins
 				latestVersion: 1,
 				restoredFromRemote: false,
 			},
+			serverProjectId: null,
 			updating: false,
 		}),
 		(scene) =>
@@ -64,5 +66,30 @@ it.effect('names who shares the content, and offers their update until it is ins
 				.loaded('preview', preview(false))
 				.expect(update)
 				.toBeAbsent(),
+	),
+)
+
+const lithium = packFile('Lithium', 'mod', 'client_and_server')
+
+it.effect("names a server project's server and links to its page, once it brings content", () =>
+	Effect.map(
+		HtmlScene.make(SharedContentCard, {
+			instanceId: 'survival',
+			name: 'Survival',
+			iconPath: null,
+			share: null,
+			serverProjectId: 'smp',
+			updating: false,
+		}),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loaded('project', { id: 'smp', name: 'Friendly SMP' })
+				.loaded('content', [])
+				.expect(Locator.text('Shared content'))
+				.toBeAbsent()
+				.loaded('content', [lithium])
+				.expect(HtmlLocator.role('link', { name: 'Friendly SMP' }))
+				.toExist(),
 	),
 )

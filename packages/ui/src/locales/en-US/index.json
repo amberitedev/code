@@ -51,7 +51,7 @@
     "defaultMessage": "This link's filters differ from your saved advanced exclusions"
   },
   "browse.advanced-filters.persistence-note": {
-    "defaultMessage": "Advanced exclusions are saved across sessions. Opening a shared link with filters will override them."
+    "defaultMessage": "Saved between browse sessions"
   },
   "browse.filter-results": {
     "defaultMessage": "Filter results..."
@@ -6300,7 +6300,7 @@
     "defaultMessage": "Search results"
   },
   "settings.language.coverage.app-tooltip": {
-    "defaultMessage": "About {percentage}% of the Modrinth App is available in this language."
+    "defaultMessage": "About {percentage}% of Amberite is available in this language."
   },
   "settings.language.coverage.label": {
     "defaultMessage": "{percentage}% supported"

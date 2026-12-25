@@ -2,13 +2,31 @@ import type { Manifest, ModLoader } from '@amberite/contracts/engine'
 import type { GameVersion } from '@amberite/contracts/modrinth'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 
-/** The loaders a new instance can have, as Modrinth's creation flow lists them. */
+/** The loaders of an instance, as Modrinth's instance settings list them. */
 export const newInstanceLoaders = [
 	'vanilla',
 	'fabric',
 	'forge',
 	'neoforge',
 	'quilt',
+] as const satisfies ReadonlyArray<ModLoader>
+
+/** The same loaders, as Modrinth's creation flow lists them. */
+export const creationLoaders = [
+	'vanilla',
+	'fabric',
+	'neoforge',
+	'forge',
+	'quilt',
+] as const satisfies ReadonlyArray<ModLoader>
+
+/** And as Modrinth lists them for a project that an instance is made for. */
+export const projectLoaders = [
+	'vanilla',
+	'fabric',
+	'quilt',
+	'neoforge',
+	'forge',
 ] as const satisfies ReadonlyArray<ModLoader>
 
 /** The loaders a server can have, as the old server settings list them. */
@@ -41,9 +59,21 @@ export const offeredGameVersions = (
 				.filter((version) => loaderVersions === 'any' || loaderVersions.has(version.version))
 				.map((version) => version.version)
 
-/** What a new instance is called when the user names it nothing, as "Fabric 1.21.1". */
-export const defaultInstanceName = (loader: ModLoader, gameVersion: string) =>
-	loader === 'vanilla' ? gameVersion : `${formatLoaderLabel(loader)} ${gameVersion}`
+/**
+ * What a new instance is called when the user names it nothing: "Fabric 1.21.1", with a number
+ * after it when an instance has that name already.
+ */
+export const defaultInstanceName = (
+	loader: ModLoader,
+	gameVersion: string,
+	taken: ReadonlyArray<string>,
+) => {
+	const name = `${formatLoaderLabel(loader)} ${gameVersion}`
+	if (!taken.includes(name)) return name
+	let counter = 1
+	while (taken.includes(`${name} (${counter})`)) counter++
+	return `${name} (${counter})`
+}
 
 /** A manifest entry for every game version at once names it by this placeholder. */
 const ANY_GAME_VERSION = '${modrinth.gameVersion}'

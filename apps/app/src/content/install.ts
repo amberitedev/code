@@ -28,17 +28,11 @@ export const ServerInstallOutcome = UiSchema.TaggedEnum({
 })
 export type ServerInstallOutcome = typeof ServerInstallOutcome.Type
 
-const LOADERS = new Set(['fabric', 'forge', 'neoforge', 'quilt'])
-
 /** Maps a Modrinth project type to the engine's: Modrinth says `shader` and so does the engine. */
 export const contentType = (projectType: string): ContentType =>
 	(['mod', 'plugin', 'datapack', 'resourcepack', 'shader', 'modpack'] as const).find(
 		(type) => type === projectType,
 	) ?? 'mod'
-
-/** The loaders among a search hit's or project's categories. */
-export const loadersOf = (categories: ReadonlyArray<string>) =>
-	categories.filter((category) => LOADERS.has(category))
 
 /**
  * Installs a project into an instance, with the dependencies its version needs. `versionId` null

@@ -9,7 +9,12 @@ import { Menu, MenuItem } from 'effect/ui/kit'
 
 import { AnimateWidth } from '../../composables/animated-size.ts'
 import type { Icon } from '../../icons/Icon.ts'
-import { menuItemClass, menuPopupClass, menuPositionerClass } from '../floating/ActionMenu.ts'
+import {
+	menuItemClass,
+	menuPopupClass,
+	menuPositionerClass,
+	menuScrollClass,
+} from '../floating/ActionMenu.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
 import { Button } from './buttons/Button.ts'
 import { tabFrameClass, tabFrameSliderClass, tabFrameTabClass } from './TabFrame.ts'
@@ -176,90 +181,92 @@ export const SelectMenu = <M, V extends string, T extends string = never>(
 							.attr('aria-label', label)
 							.children(
 								menu.arrow(h.div.class('action-menu-arrow')),
-								menu.radioGroup(h.div.class('flex flex-col')).children(
-									...options.map((option) =>
+								h.div.class(menuScrollClass).children(
+									menu.radioGroup(h.div.class('flex flex-col')).children(
+										...options.map((option) =>
+											menu
+												.radioItem({
+													element: h.div.key(option.value),
+													value: OPTION + option.value,
+													closeOnClick: !remainOpen,
+												})
+												.class(
+													menuItemClass,
+													option.value === value
+														? 'text-contrast'
+														: 'text-primary hover:text-contrast data-[highlighted]:text-contrast',
+												)
+												.children(
+													option.label,
+													h.span
+														.class('ml-auto box-content flex size-5 shrink-0 pl-2 text-brand')
+														.children(
+															option.value === value &&
+																CheckIcon(h).class('size-5').attr('aria-hidden', 'true'),
+														),
+												),
+										),
+									),
+									toggle !== undefined && [
+										menu.separator(h.div.key('separator').class('mb-2 mt-1 h-px bg-surface-5')),
 										menu
-											.radioItem({
-												element: h.div.key(option.value),
-												value: OPTION + option.value,
-												closeOnClick: !remainOpen,
-											})
-											.class(
-												menuItemClass,
-												option.value === value
-													? 'text-contrast'
-													: 'text-primary hover:text-contrast data-[highlighted]:text-contrast',
+											.radioGroup(
+												h.div
+													.key('toggle')
+													.class(tabFrameClass('md', 'full'))
+													.attrs({ 'aria-label': toggle.label }),
 											)
 											.children(
-												option.label,
-												h.span
-													.class('ml-auto box-content flex size-5 shrink-0 pl-2 text-brand')
-													.children(
-														option.value === value &&
-															CheckIcon(h).class('size-5').attr('aria-hidden', 'true'),
-													),
-											),
-									),
-								),
-								toggle !== undefined && [
-									menu.separator(h.div.key('separator').class('mb-2 mt-1 h-px bg-surface-5')),
-									menu
-										.radioGroup(
-											h.div
-												.key('toggle')
-												.class(tabFrameClass('md', 'full'))
-												.attrs({ 'aria-label': toggle.label }),
-										)
-										.children(
-											h.div
-												.class(tabFrameSliderClass('md'))
-												.attrs({
-													'aria-hidden': 'true',
-													'data-activation-direction':
-														toggle.choices[0].value === toggle.value ? 'left' : 'right',
-												})
-												.style(
-													// Half the row each, inside the frame's 3px padding and 4px gap.
-													toggle.choices[0].value === toggle.value
-														? {
-																'--active-tab-left': '3px',
-																'--active-tab-right': 'calc(50% + 2px)',
-															}
-														: {
-																'--active-tab-left': 'calc(50% + 2px)',
-																'--active-tab-right': '3px',
-															},
-												),
-											...toggle.choices.map((choice) => {
-												const picked = choice.value === toggle.value
-												return menu
-													.radioItem({
-														element: h.div
-															.key(choice.value)
-															.attr('data-idle', picked ? undefined : ''),
-														value: TOGGLE + choice.value,
+												h.div
+													.class(tabFrameSliderClass('md'))
+													.attrs({
+														'aria-hidden': 'true',
+														'data-activation-direction':
+															toggle.choices[0].value === toggle.value ? 'left' : 'right',
 													})
-													.class(
-														tabFrameTabClass('md', picked),
-														'data-[highlighted]:ring-2 data-[highlighted]:ring-inset data-[highlighted]:ring-surface-5',
-													)
-													.children(
-														h.span
-															.class('grid justify-items-center')
-															.children(
-																h.span.class('[grid-area:1/1]').children(choice.label),
-																...(choice.otherLabels ?? []).map((other) =>
-																	h.span
-																		.key(other)
-																		.attr('aria-hidden', 'true')
-																		.class('invisible [grid-area:1/1]')
-																		.children(other),
+													.style(
+														// Half the row each, inside the frame's 3px padding and 4px gap.
+														toggle.choices[0].value === toggle.value
+															? {
+																	'--active-tab-left': '3px',
+																	'--active-tab-right': 'calc(50% + 2px)',
+																}
+															: {
+																	'--active-tab-left': 'calc(50% + 2px)',
+																	'--active-tab-right': '3px',
+																},
+													),
+												...toggle.choices.map((choice) => {
+													const picked = choice.value === toggle.value
+													return menu
+														.radioItem({
+															element: h.div
+																.key(choice.value)
+																.attr('data-idle', picked ? undefined : ''),
+															value: TOGGLE + choice.value,
+														})
+														.class(
+															tabFrameTabClass('md', picked),
+															'data-[highlighted]:ring-2 data-[highlighted]:ring-inset data-[highlighted]:ring-surface-5',
+														)
+														.children(
+															h.span
+																.class('grid justify-items-center')
+																.children(
+																	h.span.class('[grid-area:1/1]').children(choice.label),
+																	...(choice.otherLabels ?? []).map((other) =>
+																		h.span
+																			.key(other)
+																			.attr('aria-hidden', 'true')
+																			.class('invisible [grid-area:1/1]')
+																			.children(other),
+																	),
 																),
-															),
-													)
-											}),
-										),
-								],
+														)
+												}),
+											),
+									],
+								),
 							),
 					),
 			),

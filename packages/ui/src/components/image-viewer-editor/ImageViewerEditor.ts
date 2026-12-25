@@ -33,6 +33,7 @@ import { Button } from '../base/buttons/Button.ts'
 import { ButtonFrame } from '../base/buttons/ButtonFrame.ts'
 import { ButtonGroup } from '../base/buttons/ButtonGroup.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
+import { ColorPicker } from '../base/inputs/ColorPicker.ts'
 import { SegmentedControl } from '../base/SegmentedControl.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
 import { lastInputMethod } from '../modal/NewModal.ts'
@@ -115,7 +116,7 @@ const toolGroups = [
 ] as const
 
 const barClass =
-	'absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-solid border-white/10 bg-surface-3 p-2 shadow-[0_1rem_3rem_rgb(0_0_0_/_32%)]'
+	'absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-[20px] border border-solid border-white/10 bg-surface-3 p-2 shadow-[0_1rem_3rem_rgb(0_0_0_/_32%)]'
 const divider = (h: Html.H<Message>, key: string) => h.div.key(key).class('h-6 w-px bg-white/10')
 
 const busyOf = (
@@ -468,7 +469,7 @@ const toolbar = (h: Html.H<Message>, intl: VIntl, stage: StageState) =>
 		.key('toolbar')
 		.attrs({ role: 'toolbar', 'aria-label': intl.formatMessage(messages.annotationTools) })
 		.class(
-			'absolute left-6 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-2 rounded-xl border border-solid border-white/10 bg-surface-3 px-3 py-2.5 shadow-[0_1rem_3rem_rgb(0_0_0_/_32%)] max-[900px]:bottom-[5.25rem] max-[900px]:left-1/2 max-[900px]:top-auto max-[900px]:-translate-x-1/2 max-[900px]:translate-y-0 max-[900px]:flex-row',
+			'absolute left-6 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-2 rounded-[20px] border border-solid border-white/10 bg-surface-3 px-3 py-2.5 shadow-[0_1rem_3rem_rgb(0_0_0_/_32%)] max-[900px]:bottom-[5.25rem] max-[900px]:left-1/2 max-[900px]:top-auto max-[900px]:-translate-x-1/2 max-[900px]:translate-y-0 max-[900px]:flex-row',
 		)
 		.children(
 			toolGroups.flatMap((group, groupIndex) => [
@@ -523,7 +524,6 @@ const controls = (
 	const commit = Message.Requested({ action: { _tag: 'CommitPropertyEdit' } })
 	const hasPropertyControls =
 		stage.showCropControls || stage.showEraserMode || stage.hasColorProperty || kind !== null
-	const colourLabel = intl.formatMessage(messages.colour)
 	return h.div
 		.key('controls')
 		.class(
@@ -569,25 +569,16 @@ const controls = (
 								}),
 							),
 						stage.hasColorProperty &&
-							h.label
-								.key('colour')
-								.attr('title', colourLabel)
-								.class(
-									'relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-[filter,box-shadow] hover:brightness-125 focus-within:ring-4 focus-within:ring-brand-shadow',
-								)
-								.children(
-									h.span
-										.class('size-full rounded-xl border border-solid border-surface-5')
-										.style({ backgroundColor: stage.color }),
-									h.input
-										.attrs({ type: 'color', value: stage.color, 'aria-label': colourLabel })
-										.class('absolute inset-0 size-full cursor-pointer opacity-0')
-										.on('focusin', begin)
-										.on('input', ({ value }) =>
-											Message.Requested({ action: { _tag: 'SetColor', color: value } }),
-										)
-										.on('change', commit),
-								),
+							ColorPicker(h, {
+								key: 'colour',
+								props: { value: stage.color, label: intl.formatMessage(messages.colour) },
+								onEmit: {
+									Focus: () => begin,
+									Input: ({ value: color }) =>
+										Message.Requested({ action: { _tag: 'SetColor', color } }),
+									Change: () => commit,
+								},
+							}),
 						kind !== null &&
 							h.div
 								.key('property')

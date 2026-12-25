@@ -5,20 +5,21 @@ import { Html } from 'effect/ui/html'
 import { SettingsSection } from './instanceSettings.ts'
 
 const OpenMessage = UiSchema.TaggedEnum({
-	Opened: { section: SettingsSection },
+	Opened: { section: Schema.optional(SettingsSection) },
 	Closed: {},
 })
 
 const OpenValue = Schema.Struct({
 	open: Schema.Boolean,
-	section: SettingsSection,
+	/** The page asked for. Without one, a phone starts on the list of pages. */
+	section: Schema.optional(SettingsSection),
 	/** Counts each opening, so the settings start from the instance each time. */
 	run: Schema.Number,
 })
 
 /**
  * The settings of the instance whose page this is: its header and its tabs open them with
- * `$.send(InstanceSettings, OpenedInstanceSettings({ section }))`.
+ * `$.send(InstanceSettings, OpenedInstanceSettings({ section }))`, or with no section for the first.
  */
 export const InstanceSettings = Component.sharedKey({
 	name: 'InstanceSettings',
@@ -40,7 +41,7 @@ export const ProvideInstanceSettings = Html.component({
 		receives: ['Opened', 'Closed'],
 	},
 }).make({
-	init: () => ({ open: false, section: 'general' as const, run: 0 }),
+	init: () => ({ open: false, run: 0 }),
 	update: {
 		Opened: ($, { section }) => $.set({ open: true, section, run: $.model.run + 1 }),
 		Closed: ($) => $.evolve({ open: false }),

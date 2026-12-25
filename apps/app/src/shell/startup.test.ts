@@ -18,7 +18,7 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof Startup>) => void) =>
 		(scene) => steps(scene.shared(I18n, englishIntl)),
 	)
 
-it.effect('shows the splash until the App has started, then the page', () =>
+it.effect('shows the splash half a second at least, over the page once the App has started', () =>
 	scene((s) =>
 		s
 			.expect(starting)
@@ -26,10 +26,13 @@ it.effect('shows the splash until the App has started, then the page', () =>
 			.expect(page)
 			.toBeAbsent()
 			.subscription(startup, { _tag: 'ChangedStartup', startup: { _tag: 'Ready' } })
-			.expect(starting)
-			.toBeAbsent()
 			.expect(page)
-			.toExist(),
+			.toExist()
+			.expect(starting)
+			.toExist()
+			.subscription(Subscription.keyOf('shown', null), { _tag: 'ShownLongEnough' })
+			.expect(starting)
+			.toBeAbsent(),
 	),
 )
 
@@ -51,15 +54,6 @@ it.effect('shows why the start failed, and Retry starts it again', () =>
 	),
 )
 
-it.effect('shows the message of a failure the App cannot name', () =>
-	scene((s) =>
-		s
-			.subscription(startup, failed({ _tag: 'Unknown', detail: 'The data folder is in use' }))
-			.expect(HtmlLocator.role('alert'))
-			.toHaveText(/Error initializing Amberite.*The data folder is in use/),
-	),
-)
-
 it.effect('calls off a failed move of the data folder', () =>
 	scene((s) =>
 		s
@@ -70,11 +64,16 @@ it.effect('calls off a failed move of the data folder', () =>
 	),
 )
 
-it.effect('offers no cancel when the start failed for another reason', () =>
+it.effect('says how to fix a start that failed for another reason, with no move to cancel', () =>
 	scene((s) =>
 		s
 			.subscription(startup, failed({ _tag: 'Unknown', detail: 'The data folder is in use' }))
+			.expect(HtmlLocator.role('alert'))
+			.toHaveText(/Error initializing Amberite.*Redownloading the app/)
 			.expect(HtmlLocator.role('button', { name: 'Cancel directory change' }))
-			.toBeAbsent(),
+			.toBeAbsent()
+			.click(HtmlLocator.role('button', { name: 'Retry' }))
+			.expectExact(RetryStartup)
+			.resolve(RetryStartup, Component.noop),
 	),
 )

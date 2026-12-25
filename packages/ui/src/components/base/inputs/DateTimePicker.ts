@@ -6,15 +6,11 @@ import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Calendar } from 'effect/ui/kit'
 
-import { formatDateTime } from '../../../composables/format-date-time.ts'
 import { defineMessages } from '../../../composables/i18n.ts'
 import { I18n } from '../../../providers/i18n.ts'
+import { calendarArrow, calendarHeader, CalendarNumber, monthAt, monthIndex } from './DatePicker.ts'
 
 const messages = defineMessages({
-	month: { id: 'date-time-picker.month', defaultMessage: 'Month' },
-	year: { id: 'date-time-picker.year', defaultMessage: 'Year' },
-	previousMonth: { id: 'date-time-picker.previous-month', defaultMessage: 'Previous month' },
-	nextMonth: { id: 'date-time-picker.next-month', defaultMessage: 'Next month' },
 	hour: { id: 'date-time-picker.hour', defaultMessage: 'Hour' },
 	minute: { id: 'date-time-picker.minute', defaultMessage: 'Minute' },
 	halfOfDay: { id: 'date-time-picker.half-of-day', defaultMessage: 'AM or PM' },
@@ -35,16 +31,27 @@ export const DateTimePickerEvents = UiSchema.TaggedEnum({
 const local = (millis: number) =>
 	DateTime.setZone(DateTime.makeUnsafe(millis), DateTime.zoneMakeLocal())
 
-const monthIndex = (date: DateTime.DateTime) =>
-	DateTime.getPart(date, 'year') * 12 + DateTime.getPart(date, 'month') - 1
+const within = (
+	{ min, max }: { readonly min: number; readonly max: number },
+	value: DateTime.DateTime,
+) =>
+	DateTimePickerEvents.Changed({
+		value: Math.min(max, Math.max(min, DateTime.toEpochMillis(value))),
+	})
 
-const monthAt = (index: number) =>
-	DateTime.makeUnsafe(Date.UTC(Math.floor(index / 12), index % 12, 1))
+/** Flatpickr always shows six weeks. */
+const sixWeeks = (weeks: ReadonlyArray<ReadonlyArray<DateTime.Utc>>) => {
+	const [[first] = []] = weeks
+	return first === undefined
+		? []
+		: Array.from({ length: 6 }, (_, week) =>
+				Array.from({ length: 7 }, (_, day) => DateTime.add(first, { days: week * 7 + day })),
+			)
+}
 
 /**
  * Modrinth's `DatePicker` with `enable-time` and `calendar-only`: one month to pick a day in, with
- * the time under it. It offers the days from `min` to `max`; a time outside them can still be
- * typed, so the owner checks the value. The owner keeps `value`.
+ * the time under it. What is picked stays between `min` and `max`. The owner keeps `value`.
  */
 export const DateTimePicker = Html.component({
 	name: 'DateTimePicker',
@@ -60,18 +67,11 @@ export const DateTimePicker = Html.component({
 		PickedDay: ($, { date }) => {
 			const { year, month, day } = DateTime.toPartsUtc(date)
 			const value = DateTime.setParts(local($.props.value), { year, month, day })
-			return $.emit(DateTimePickerEvents.Changed({ value: DateTime.toEpochMillis(value) }))
+			return $.evolve({ month: monthAt(monthIndex(date)) }).emit(within($.props, value))
 		},
-		RequestedMonth: ($, { month }) => {
-			const index = monthIndex(month)
-			const first = monthIndex(local($.props.min))
-			const last = monthIndex(local($.props.max))
-			return $.evolve({ month: monthAt(Math.min(last, Math.max(first, index))) })
-		},
-		ChangedTime: ($, { hour, minute }) => {
-			const value = DateTime.setParts(local($.props.value), { hour, minute })
-			return $.emit(DateTimePickerEvents.Changed({ value: DateTime.toEpochMillis(value) }))
-		},
+		RequestedMonth: ($, { month }) => $.evolve({ month }),
+		ChangedTime: ($, { hour, minute }) =>
+			$.emit(within($.props, DateTime.setParts(local($.props.value), { hour, minute }))),
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
@@ -81,24 +81,26 @@ export const DateTimePicker = Html.component({
 		const max = local(h.props.max)
 		const { hour, minute } = DateTime.toParts(value)
 		const shown = monthIndex(model.month)
-		const year = Math.floor(shown / 12)
-		const minYear = DateTime.getPart(min, 'year')
-		const maxYear = DateTime.getPart(max, 'year')
-		const months = Array.from({ length: 12 }, (_, month) => month).filter((month) => {
-			const index = year * 12 + month
-			return index >= monthIndex(min) && index <= monthIndex(max)
-		})
-		const arrowClass =
-			'absolute top-3 z-[1] flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-secondary hover:bg-surface-4 hover:text-contrast disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-secondary [&>svg]:size-5'
-		const headerFieldClass =
-			'h-10 cursor-pointer rounded-xl border-0 bg-surface-4 px-3 text-base font-semibold text-contrast outline-none hover:bg-surface-5 focus-visible:ring-4 focus-visible:ring-brand-shadow disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface-4'
-		const timeFieldClass =
-			'h-full !min-h-0 min-w-0 flex-1 rounded-xl border-0 bg-surface-4 px-2 text-center text-base font-semibold text-primary outline-none hover:bg-surface-5 focus:bg-surface-5'
-		const clamped = (text: string, low: number, high: number) => {
-			const typed = Number.parseInt(text, 10)
-			return Number.isNaN(typed) ? null : Math.min(high, Math.max(low, typed))
-		}
-		return h.div.class('w-max select-none p-3 text-primary').children(
+		const timeField = (
+			key: string,
+			label: string,
+			number: number,
+			onTyped: (text: string) => typeof Message.Type,
+			onStepped: (by: -1 | 1) => typeof Message.Type,
+		) =>
+			CalendarNumber(h, {
+				key,
+				props: {
+					value: String(number).padStart(2, '0'),
+					label,
+					digits: 2,
+					selects: true,
+					class: 'h-full min-w-0 flex-1 rounded-xl bg-surface-4',
+					inputClass: 'bg-transparent text-sm text-primary hover:bg-surface-5 focus:bg-surface-5',
+				},
+				onEmit: { Typed: ({ text }) => onTyped(text), Stepped: ({ by }) => onStepped(by) },
+			})
+		return h.div.class('relative top-0.5 w-max select-none p-3 text-primary').children(
 			Calendar(h, {
 				key: 'calendar',
 				props: {
@@ -117,59 +119,20 @@ export const DateTimePicker = Html.component({
 					const [month] = calendar.months
 					return calendar.root(h.div.class('relative w-[308px] outline-none')).children(
 						calendar
-							.previous(
-								h.button
-									.class(arrowClass, '!top-0 left-0')
-									.attr('aria-label', t(messages.previousMonth)),
-							)
+							.previous(calendarArrow(h, intl, 'previous').class('-top-0.5 left-0.5'))
 							.children(ChevronLeftIcon(h).attr('aria-hidden', 'true')),
 						calendar
-							.next(
-								h.button
-									.class(arrowClass, '!top-0 right-0')
-									.attr('aria-label', t(messages.nextMonth)),
-							)
+							.next(calendarArrow(h, intl, 'next').class('-top-0.5 right-0.5'))
 							.children(ChevronRightIcon(h).attr('aria-hidden', 'true')),
 						month.heading(h.span.class('sr-only')).children(month.title),
-						h.div.class('mb-1 flex h-10 items-center justify-center gap-2').children(
-							h.select
-								.class(headerFieldClass, 'min-w-28')
-								.attr('aria-label', t(messages.month))
-								.disabled(months.length < 2)
-								.value(String(shown % 12))
-								.on('change', (event) =>
-									Message.RequestedMonth({ month: monthAt(year * 12 + Number(event.value)) }),
-								)
-								.children(
-									months.map((each) =>
-										h.option
-											.key(String(each))
-											.attr('value', String(each))
-											.children(
-												formatDateTime(intl, Date.UTC(2000, each, 1), {
-													month: 'long',
-													timeZone: 'UTC',
-												}),
-											),
-									),
-								),
-							h.input
-								.attrs({
-									type: 'number',
-									min: String(minYear),
-									max: String(maxYear),
-									'aria-label': t(messages.year),
-								})
-								.class(headerFieldClass, '!min-h-0 w-[84px] text-center')
-								.disabled(minYear === maxYear)
-								.value(String(year))
-								.on('change', (event) => {
-									const typed = clamped(event.value, minYear, maxYear)
-									return typed === null
-										? undefined
-										: Message.RequestedMonth({ month: monthAt(typed * 12 + (shown % 12)) })
-								}),
-						),
+						calendarHeader(h, {
+							key: 'year',
+							intl,
+							index: shown,
+							first: monthIndex(min),
+							last: monthIndex(max),
+							onMonth: (picked) => Message.RequestedMonth({ month: monthAt(picked) }),
+						}),
 						month
 							.grid(h.table.class('w-full table-fixed border-separate border-spacing-0'))
 							.children(
@@ -184,7 +147,7 @@ export const DateTimePicker = Html.component({
 									),
 								),
 								h.tbody.children(
-									month.weeks.map((week, index) =>
+									sixWeeks(month.weeks).map((week, index) =>
 										h.tr.key(String(index)).children(
 											week.map((date) => {
 												const id = String(DateTime.toEpochMillis(date))
@@ -208,32 +171,41 @@ export const DateTimePicker = Html.component({
 			}),
 			h.div
 				.class(
-					'mt-2 flex h-11 items-center gap-2 border-0 border-t border-solid border-surface-5 px-1 pt-2 leading-none',
+					'mt-2 flex h-11 w-[308px] items-center gap-2 border-0 border-t border-solid border-surface-5 px-1 pt-2 leading-none',
 				)
 				.children(
-					h.input
-						.attrs({ type: 'number', min: '1', max: '12', 'aria-label': t(messages.hour) })
-						.class(timeFieldClass)
-						.value(String(hour % 12 === 0 ? 12 : hour % 12))
-						.on('change', (event) => {
-							const typed = clamped(event.value, 1, 12)
-							return typed === null
-								? undefined
-								: Message.ChangedTime({ hour: (typed % 12) + (hour < 12 ? 0 : 12), minute })
-						}),
-					h.span.class('text-secondary').attr('aria-hidden', 'true').children(':'),
-					h.input
-						.attrs({ type: 'number', min: '0', max: '59', 'aria-label': t(messages.minute) })
-						.class(timeFieldClass)
-						.value(String(minute).padStart(2, '0'))
-						.on('change', (event) => {
-							const typed = clamped(event.value, 0, 59)
-							return typed === null ? undefined : Message.ChangedTime({ hour, minute: typed })
-						}),
+					timeField(
+						'hour',
+						t(messages.hour),
+						hour % 12 === 0 ? 12 : hour % 12,
+						(text) => {
+							const typed = text.length === 1 ? Math.max(1, Number(text)) : Number(text)
+							return Message.ChangedTime({ hour: (typed % 12) + (hour < 12 ? 0 : 12), minute })
+						},
+						(by) => Message.ChangedTime({ hour: (hour + by + 24) % 24, minute }),
+					),
+					h.span
+						.class('text-sm font-bold text-secondary')
+						.attr('aria-hidden', 'true')
+						.children(':'),
+					timeField(
+						'minute',
+						t(messages.minute),
+						minute,
+						(text) => Message.ChangedTime({ hour, minute: Number(text) % 60 }),
+						(by) => {
+							const next = minute + by * 5
+							return next > 59
+								? Message.ChangedTime({ hour: (hour + 1) % 24, minute: 0 })
+								: next < 0
+									? Message.ChangedTime({ hour: (hour + 23) % 24, minute: next + 60 })
+									: Message.ChangedTime({ hour, minute: next })
+						},
+					),
 					h.button
 						.attrs({ type: 'button', 'aria-label': t(messages.halfOfDay) })
 						.class(
-							'flex h-full w-14 cursor-pointer items-center justify-center rounded-xl border-0 bg-surface-4 px-3 text-base font-semibold text-primary hover:bg-surface-5 focus-visible:bg-surface-5',
+							'flex h-full w-14 cursor-pointer items-center justify-center rounded-xl border-0 bg-surface-4 px-3 text-sm font-semibold text-primary hover:bg-surface-5 focus-visible:bg-surface-5',
 						)
 						.on('click', Message.ChangedTime({ hour: (hour + 12) % 24, minute }))
 						.children(hour < 12 ? 'AM' : 'PM'),

@@ -1,11 +1,12 @@
 import { Where } from '@amberite/client-runtime/instances'
-import { GetProjectVersions } from '@amberite/client-runtime/queries/modrinth'
+import { GetProjectVersions, GetTags } from '@amberite/client-runtime/queries/modrinth'
 import { ReleaseChannel } from '@amberite/contracts/engine'
 import type { Version } from '@amberite/contracts/modrinth'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { VersionChannelIndicator } from '@amberite/ui/components/base/VersionChannelIndicator'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -21,6 +22,7 @@ import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as DateTime from 'effect/DateTime'
@@ -33,6 +35,7 @@ import { Html } from 'effect/ui/html'
 import { causeMessage } from '../causeMessage.ts'
 import { VersionDetails } from '../content/components/VersionDetails.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
+import { versionLabelsOf } from '../project/ProjectVersions.ts'
 
 const messages = defineMessages({
 	header: {
@@ -47,6 +50,10 @@ const messages = defineMessages({
 	loading: {
 		id: 'instances.updater-modal.loading-versions',
 		defaultMessage: 'Loading versions...',
+	},
+	loadingChangelog: {
+		id: 'instances.updater-modal.loading-changelog',
+		defaultMessage: 'Loading changelog...',
 	},
 	showIncompatible: {
 		id: 'instances.updater-modal.show-incompatible',
@@ -94,6 +101,10 @@ export const Choosing = Schema.Struct({
 	title: Schema.String,
 	iconUrl: Schema.NullOr(Schema.String),
 	projectType: Schema.String,
+	/** The version it opens on. */
+	versionId: Schema.optional(Schema.String),
+	/** The only version to list, when that one was asked for. */
+	onlyVersionId: Schema.optional(Schema.String),
 	/**
 	 * What the filters ask for, when Install was pressed with filters the target can't run. The
 	 * modal then starts on the newest version they match, and lists every version.
@@ -218,6 +229,7 @@ export const ChooseVersionModal = Html.component({
 			args: ({ props: { choosing } }) =>
 				choosing === null ? undefined : { id: choosing.projectId },
 		},
+		tags: { query: GetTags, args: ({ props }) => (props.choosing?.filters ? {} : undefined) },
 	},
 })
 	.make({
@@ -240,23 +252,33 @@ export const ChooseVersionModal = Html.component({
 			const { target, choosing } = h.props
 			const result = h.queries.versions
 			const versions = AsyncResult.isSuccess(result)
-				? result.value.toSorted((a, b) => DateTime.Order(b.datePublished, a.datePublished))
+				? result.value
+						.filter(
+							({ id }) => choosing?.onlyVersionId === undefined || id === choosing.onlyVersionId,
+						)
+						.toSorted((a, b) => DateTime.Order(b.datePublished, a.datePublished))
 				: []
+			const modpack = choosing?.projectType === 'modpack'
 			const warned = choosing !== null && choosing.filters !== null
 			const compatible = (version: Version) =>
 				target === undefined ||
+				modpack ||
 				versionMatchesCompatibilityTarget(
 					{ game_versions: version.gameVersions, loaders: version.loaders },
 					{ ...target, projectType: choosing?.projectType },
 				)
 			const channel = target?.channel ?? 'release'
-			const first =
-				(choosing?.filters
+			const filters = choosing?.filters ?? null
+			const filtered =
+				filters !== null && filters.gameVersions.length + filters.loaders.length > 0
 					? newestFor(
-							versions.filter((version) => matchesFilters(version, choosing.filters!)),
+							versions.filter((version) => matchesFilters(version, filters)),
 							channel,
 						)
-					: undefined) ??
+					: undefined
+			const first =
+				versions.find(({ id }) => id === choosing?.versionId) ??
+				filtered ??
 				newestFor(versions.filter(compatible), channel) ??
 				versions[0]
 			const selected = versions.find((version) => version.id === picked) ?? first
@@ -281,6 +303,7 @@ export const ChooseVersionModal = Html.component({
 
 			const row = (version: Version) => {
 				const badge = !warned && !compatible(version)
+				const name = version.versionNumber
 				const incompatible = intl.formatMessage(messages.incompatible)
 				return h.button
 					.key(version.id)
@@ -302,21 +325,34 @@ export const ChooseVersionModal = Html.component({
 									channel: version.versionType,
 									size: 'sm',
 								}).class('shrink-0'),
-								h.span
-									.class(
-										'truncate font-semibold',
-										version.id === selected?.id ? 'text-brand' : 'text-contrast',
-									)
-									.attr('title', version.versionNumber)
-									.children(version.versionNumber),
+								HoverTip(h, {
+									key: `name:${version.id}`,
+									text: name,
+									labelled: false,
+									class: 'min-w-0',
+									trigger: h.span
+										.class(
+											'truncate font-semibold',
+											version.id === selected?.id ? 'text-brand' : 'text-contrast',
+										)
+										.children(name),
+								}),
 							),
 							badge &&
 								h.span
-									.attrs({ title: incompatible, 'aria-label': incompatible })
 									.class(
 										'flex shrink-0 items-center rounded-full border border-solid border-brand-orange bg-highlight-orange p-1 text-sm font-medium text-brand-orange',
 									)
-									.children(CircleAlertIcon(h).class('size-4')),
+									.children(
+										HoverTip(h, {
+											key: `incompatible:${version.id}`,
+											text: incompatible,
+											labelled: false,
+											trigger: CircleAlertIcon(h)
+												.class('size-4')
+												.attrs({ role: 'img', 'aria-label': incompatible }),
+										}),
+									),
 						),
 					)
 			}
@@ -335,15 +371,16 @@ export const ChooseVersionModal = Html.component({
 					title:
 						choosing !== null
 							? h.div.class('flex items-center gap-3').children(
-									Avatar(h, {
-										key: 'icon',
-										props: {
-											src: choosing.iconUrl,
-											alt: choosing.title,
-											size: '3rem',
-											tintBy: choosing.projectId,
-										},
-									}),
+									choosing.iconUrl !== null &&
+										Avatar(h, {
+											key: 'icon',
+											props: {
+												src: choosing.iconUrl,
+												alt: choosing.title,
+												size: '3rem',
+												tintBy: choosing.title,
+											},
+										}),
 									h.span
 										.class('text-lg font-extrabold text-contrast')
 										.children(intl.formatMessage(messages.header)),
@@ -352,7 +389,7 @@ export const ChooseVersionModal = Html.component({
 					body: h.div.children(
 						h.div
 							.class(
-								'flex h-[min(550px,calc(100dvh-17rem))] border-0 border-b border-solid border-surface-4',
+								'flex h-[min(550px,calc(100dvh-17rem))] border border-solid border-transparent border-b-surface-4',
 							)
 							.children(
 								h.div.class('relative flex w-[300px] shrink-0 flex-col bg-surface-3').children(
@@ -369,20 +406,37 @@ export const ChooseVersionModal = Html.component({
 									h.div
 										.attr('role', 'listbox')
 										.attr('aria-label', intl.formatMessage(messages.header))
-										.class('flex flex-1 flex-col gap-1.5 overflow-y-auto px-4 pb-16')
+										.class(
+											'flex flex-1 flex-col gap-1.5 overflow-y-auto px-4',
+											modpack ? 'pb-4' : 'pb-16',
+										)
 										.children(
 											shown.map(row),
-											shown.length === 0 &&
+											loading &&
+												h.div
+													.key('loading')
+													.class('flex h-full flex-col items-center justify-center gap-2')
+													.children(
+														SpinnerIcon(h)
+															.class('size-8 text-secondary')
+															.attr('aria-hidden', 'true'),
+														h.span
+															.class('text-sm text-secondary')
+															.children(intl.formatMessage(messages.loading)),
+													),
+											!loading &&
+												shown.length === 0 &&
 												h.div
 													.key('none')
 													.class('p-4 text-center text-sm text-secondary')
 													.children(
 														AsyncResult.isFailure(result)
 															? causeMessage(result.cause)
-															: intl.formatMessage(loading ? messages.loading : messages.none),
+															: intl.formatMessage(messages.none),
 													),
 										),
 									!warned &&
+										!modpack &&
 										target !== undefined &&
 										h.div
 											.key('incompatible')
@@ -410,64 +464,85 @@ export const ChooseVersionModal = Html.component({
 									.children(
 										selected === undefined
 											? h.div
-													.class('flex flex-1 items-center justify-center bg-bg text-secondary')
+													.class(
+														'flex flex-1 flex-col items-center justify-center gap-2 bg-bg text-secondary',
+													)
 													.children(
-														intl.formatMessage(loading ? messages.loading : messages.selectVersion),
+														loading
+															? [
+																	SpinnerIcon(h).class('size-6').attr('aria-hidden', 'true'),
+																	h.span
+																		.class('text-sm')
+																		.children(intl.formatMessage(messages.loadingChangelog)),
+																]
+															: intl.formatMessage(messages.selectVersion),
 													)
 											: VersionDetails(h, {
 													intl,
 													version: selected,
-													gameVersions: warned ? selected.gameVersions.join(', ') : undefined,
+													gameVersions: warned
+														? (AsyncResult.isSuccess(h.queries.tags)
+																? versionLabelsOf(
+																		selected.gameVersions,
+																		h.queries.tags.value.gameVersions,
+																	)
+																: selected.gameVersions
+															).join(', ')
+														: undefined,
 												}),
 									),
 							),
-						h.div.class('flex w-full items-center gap-4 p-4').children(
-							anyway &&
-								h.div
-									.key('warning')
-									.class('mr-auto flex max-w-[55%] flex-1 items-center gap-2 text-orange')
-									.children(
-										TriangleAlertIcon(h).class('size-6 shrink-0'),
-										h.span.children(
-											warned && target !== undefined && !versions.some(compatible)
-												? intl.formatMessage(messages.noneMatch, {
-														compatibilityLabel: needsLoader
-															? `${formatLoaderLabel(target.loader)} ${target.gameVersion}`
-															: target.gameVersion,
-													})
-												: intl.formatMessage(messages.incompatibleWarning),
+						h.div
+							.class(
+								'flex w-full items-center gap-4 border-0 border-t border-solid border-surface-4 p-4',
+							)
+							.children(
+								anyway &&
+									h.div
+										.key('warning')
+										.class('mr-auto flex max-w-[55%] flex-1 items-center gap-2 text-orange')
+										.children(
+											TriangleAlertIcon(h).class('size-6 shrink-0'),
+											h.span.children(
+												warned && target !== undefined && !versions.some(compatible)
+													? intl.formatMessage(messages.noneMatch, {
+															compatibilityLabel: needsLoader
+																? `${formatLoaderLabel(target.loader)} ${target.gameVersion}`
+																: target.gameVersion,
+														})
+													: intl.formatMessage(messages.incompatibleWarning),
+											),
 										),
-									),
-							h.div.class('ml-auto flex shrink-0 gap-2').children(
-								Button(h, { type: 'outlined' })
-									.on('click', Message.Hid())
-									.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
-								Button(h, {
-									type: 'colored',
-									color: anyway ? 'orange' : 'brand',
-									disabled: selected === undefined,
-								})
-									.on('click', () =>
-										selected === undefined
-											? undefined
-											: Message.ClickedInstall({
-													versionId: selected.id,
-													compatible: compatible(selected),
-												}),
-									)
-									.children(
-										DownloadIcon(h),
-										anyway
-											? intl.formatMessage(messages.installAnyway)
-											: intl.formatMessage(messages.installVersion, {
-													version: selected?.versionNumber ?? '...',
-												}),
-									),
+								h.div.class('ml-auto flex shrink-0 gap-2').children(
+									Button(h, { type: 'outlined' })
+										.on('click', Message.Hid())
+										.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
+									Button(h, {
+										type: 'colored',
+										color: anyway ? 'orange' : 'brand',
+										disabled: selected === undefined,
+									})
+										.on('click', () =>
+											selected === undefined
+												? undefined
+												: Message.ClickedInstall({
+														versionId: selected.id,
+														compatible: compatible(selected),
+													}),
+										)
+										.children(
+											DownloadIcon(h),
+											anyway
+												? intl.formatMessage(messages.installAnyway)
+												: intl.formatMessage(messages.installVersion, {
+														version: selected?.versionNumber ?? '...',
+													}),
+										),
+								),
 							),
-						),
 					),
 				},
 			})
 		},
 	})
-	.pipe(Component.provide(GetProjectVersions.layer))
+	.pipe(Component.provide([GetProjectVersions.layer, GetTags.layer]))

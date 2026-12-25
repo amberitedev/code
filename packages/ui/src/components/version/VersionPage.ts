@@ -2,7 +2,6 @@ import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import FileIcon from '@modrinth/assets/icons/file.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import * as DateTime from 'effect/DateTime'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -20,11 +19,11 @@ import {
 } from '../../utils/common-messages.ts'
 import { AutoLink } from '../base/AutoLink.ts'
 import { Avatar } from '../base/Avatar.ts'
-import { Input } from '../base/inputs/Input.ts'
 import { Table } from '../base/Table.ts'
 import { TagItem } from '../base/TagItem.ts'
 import { TagTagItem } from '../base/TagTagItem.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
+import { environmentTagsOf } from '../project/ProjectSidebar.ts'
 
 const messages = defineMessages({
 	compatibility: { id: 'version.section.compatibility', defaultMessage: 'Compatibility' },
@@ -48,10 +47,6 @@ const messages = defineMessages({
 	supplementaryResources: {
 		id: 'version.section.supplementary-resources',
 		defaultMessage: 'Supplementary resources',
-	},
-	searchContent: {
-		id: 'version.section.content.search-placeholder',
-		defaultMessage: 'Search content...',
 	},
 	contentName: { id: 'version.content.name', defaultMessage: 'Name' },
 	contentVersion: { id: 'version.content.version', defaultMessage: 'Version' },
@@ -142,11 +137,10 @@ export const VersionPage = <M, R = never>(
 		version,
 		gameVersions,
 		mrpackLoaders,
+		environment,
 		dependencies,
 		enrichmentLoading,
 		changelogHtml,
-		contentSearch,
-		onContentSearch,
 		dependencyLink,
 		headerActions,
 		supplementaryActions,
@@ -164,12 +158,12 @@ export const VersionPage = <M, R = never>(
 		/** The version's game versions as they read, grouped. */
 		readonly gameVersions: ReadonlyArray<string>
 		readonly mrpackLoaders: ReadonlyArray<string> | null | undefined
+		/** Where the version runs, which only v3 says. */
+		readonly environment?: string | null | undefined
 		readonly dependencies: ReadonlyArray<DependencyContext>
 		readonly enrichmentLoading: boolean
 		/** The changelog already rendered, or '' for none. */
 		readonly changelogHtml: View.Content<M, R> | null
-		readonly contentSearch: string
-		readonly onContentSearch: (value: string) => M
 		readonly dependencyLink: (context: DependencyContext) => string | undefined
 		readonly headerActions: View.Children<M, R>
 		readonly supplementaryActions: (file: File) => View.Children<M, R>
@@ -198,8 +192,7 @@ export const VersionPage = <M, R = never>(
 	const supplementary = version.files
 		.filter((file) => file.primary === false && file !== primaryFile)
 		.map((file) => ({ file }))
-	const card =
-		'md:bg-surface-3 md:border md:border-solid md:border-surface-4 md:p-4 md:rounded-2xl md:shadow-[var(--shadow-card)]'
+	const card = 'md:card-surface md:p-4'
 	const sectionTitle = (text: string) =>
 		h.h3.class('mb-2 mt-0 text-lg font-semibold').children(text)
 	const keyOf = (context: DependencyContext) =>
@@ -213,9 +206,7 @@ export const VersionPage = <M, R = never>(
 		const versionless = !context.dependency.versionId
 		return h.div
 			.key(`${kind}-dep-${keyOf(context)}`)
-			.class(
-				'card-shadow flex items-center gap-3 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4',
-			)
+			.class('card-surface flex items-center gap-3 p-4')
 			.children(
 				AutoLink(h, { to: link })
 					.attr('tabindex', '-1')
@@ -377,8 +368,8 @@ export const VersionPage = <M, R = never>(
 			sectionTitle(intl.formatMessage(messages.compatibility)),
 			h.div
 				.class(
-					'card-shadow grid gap-3 rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4 md:gap-4 md:border-0 md:bg-transparent md:p-0 md:!shadow-none',
-					'md:grid-cols-2',
+					'card-surface grid gap-3 p-4 md:gap-4 md:border-0 md:bg-transparent md:p-0 md:!shadow-none',
+					environment ? 'md:grid-cols-3' : 'md:grid-cols-2',
 				)
 				.children(
 					h.div
@@ -411,6 +402,22 @@ export const VersionPage = <M, R = never>(
 											),
 								),
 						),
+					environment &&
+						h.div
+							.key('environment')
+							.class(card)
+							.children(
+								intl.formatMessage(projectCompatibilityMessages.environments),
+								h.div
+									.class('mt-2 flex flex-wrap gap-1')
+									.children(
+										environmentTagsOf(environment).map((tag) =>
+											TagItem(h)
+												.key(`environment-${tag.message.id}`)
+												.children(tag.icon(h), intl.formatMessage(tag.message)),
+										),
+									),
+							),
 				),
 		),
 		dependencySection('dependencies', intl.formatMessage(messages.required), required, 'required'),
@@ -419,7 +426,7 @@ export const VersionPage = <M, R = never>(
 			.children(
 				sectionTitle(intl.formatMessage(messages.changes)),
 				h.div
-					.class('card-shadow rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4')
+					.class('card-surface p-4')
 					.children(
 						changelogHtml ??
 							h.div.class('text-secondary').children(intl.formatMessage(messages.noChanges)),
@@ -453,19 +460,6 @@ export const VersionPage = <M, R = never>(
 						],
 						data: included,
 						rowKey: 'id',
-						header: [
-							Input(h, {
-								key: 'content-search',
-								value: contentSearch,
-								icon: SearchIcon,
-								placeholder: intl.formatMessage(messages.searchContent),
-								disabled: loadingIncluded,
-								clearable: true,
-								wrapperClass: 'w-full sm:w-64',
-								onInput: (value) => onContentSearch(String(value ?? '')),
-								onClear: onContentSearch(''),
-							}),
-						],
 						cells: {
 							icon: ({ row }) => [
 								row.loading

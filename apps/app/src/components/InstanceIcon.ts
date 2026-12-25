@@ -7,7 +7,7 @@ import { Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 /** The URL that shows a file on this computer in the page. */
-class FileUrl extends Query.Service<FileUrl>()('components/FileUrl', {
+export class FileUrl extends Query.Service<FileUrl>()('components/FileUrl', {
 	args: { path: Schema.String },
 	success: Schema.String,
 	staleTime: 'Infinity',

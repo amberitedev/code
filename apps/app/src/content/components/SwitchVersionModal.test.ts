@@ -1,6 +1,7 @@
-import type { Version } from '@amberite/contracts/modrinth'
+import { ProjectNotFound, type Version } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -33,39 +34,64 @@ const version = (id: string, versionNumber: string): Version => ({
 
 const at = { where: { _tag: 'Local' as const }, instanceId: 'local:survival' }
 const props = { ...at, locked: false }
+const sodium = {
+	path: 'mods/sodium-2.jar',
+	projectId: 'sodium',
+	versionId: 'v2',
+	title: 'Sodium',
+	iconUrl: null,
+	projectType: 'mod',
+	gameVersion: '1.21.1',
+	loader: 'fabric',
+}
 
-it.effect('switching a mod to another version replaces its file, then closes', () =>
-	Effect.map(
-		HtmlScene.make(SwitchVersionModal, {
-			...props,
-			target: {
-				path: 'mods/sodium-2.jar',
-				projectId: 'sodium',
-				versionId: 'v2',
-				title: 'Sodium',
-				iconUrl: null,
-				projectType: 'mod',
-				gameVersion: '1.21.1',
-				loader: 'fabric',
-			},
-		}),
-		(scene) =>
-			scene
-				.shared(I18n, englishIntl)
-				.loaded('versions', { id: 'sodium' }, [version('v2', '2.0.0'), version('v1', '1.0.0')])
-				.expectMount(FocusInputOnClick({}))
-				.click(Locator.and(HtmlLocator.role('option'), Locator.attr('aria-selected', 'false')))
-				.click(HtmlLocator.role('button', { name: 'Switch to 1.0.0' }))
-				.expectExact(
-					SwitchVersion.make({
-						...at,
-						projectPath: 'mods/sodium-2.jar',
-						versionId: 'v1',
-						title: 'Sodium',
-					}),
-				)
-				.resolve(SwitchVersion, { _tag: 'Switched' })
-				.emitted(SwitchVersionModalEvents.Closed()),
+it.effect('switching a mod closes at the click, and the switch ends after the modal is gone', () =>
+	Effect.map(HtmlScene.make(SwitchVersionModal, { ...props, target: sodium }), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('versions', { id: 'sodium' }, [version('v2', '2.0.0'), version('v1', '1.0.0')])
+			.expectMount(FocusInputOnClick({}))
+			.click(Locator.and(HtmlLocator.role('option'), Locator.attr('aria-selected', 'false')))
+			.click(HtmlLocator.role('button', { name: 'Switch to 1.0.0' }))
+			.expectExact(
+				SwitchVersion.make({
+					...at,
+					projectPath: 'mods/sodium-2.jar',
+					versionId: 'v1',
+					title: 'Sodium',
+				}),
+			)
+			.emitted(
+				SwitchVersionModalEvents.Installing({ paths: ['mods/sodium-2.jar'] }),
+				SwitchVersionModalEvents.Closed(),
+			)
+			.props((current) => ({ ...current, target: null }))
+			.resolve(SwitchVersion, { _tag: 'Switched' })
+			.emitted(SwitchVersionModalEvents.Settled({ paths: ['mods/sodium-2.jar'] })),
+	),
+)
+
+it.effect('versions that fail to load say so, and the list has none', () =>
+	Effect.map(HtmlScene.make(SwitchVersionModal, { ...props, target: sodium }), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loadFailed('versions', { id: 'sodium' }, new ProjectNotFound())
+			.expectMount(FocusInputOnClick({}))
+			.subscription('failed-load:"sodium"', {
+				_tag: 'FailedLoad',
+				reason: 'Modrinth has no such project.',
+			})
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Failed to load versions',
+						text: 'Modrinth has no such project.',
+						type: 'error',
+					},
+				}),
+			)
+			.expect(Locator.text('No versions found')),
 	),
 )
 

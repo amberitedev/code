@@ -163,7 +163,7 @@ export const layOut = ({
 
 	const items = entries.filter((entry) => entry.type === type)
 	const member = instance?.sharedInstance?.role === 'member'
-	const options = filterOptions(items, { member, sides })
+	const options = filterOptions(items, { member, sides, local: where._tag === 'Local' })
 	const filters = offeredFilters(view.filters[type] ?? {}, options)
 	const search = searches[type] ?? ''
 	const filtering = search.trim() !== '' || Object.keys(filters).length > 0

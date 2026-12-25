@@ -5,7 +5,7 @@
 	background-color: var(--color-button-bg);
 	display: inline-block;
 	overflow: hidden;
-	border-radius: min(0.166667 * var(--_override-size, var(--_size)), var(--radius-control));
+	border-radius: calc(16 / 96 * var(--_override-size, var(--_size)));
 	height: var(--_override-size, var(--_size));
 	width: var(--_override-size, var(--_size));
 	min-height: var(--_override-size, var(--_size));

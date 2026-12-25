@@ -8,7 +8,7 @@ const decimalToHexColor = (decimal: number) =>
 /** A faint wash of the project's color behind the top of its page. */
 export const ProjectBackgroundGradient = <M>(
 	h: Html.H<M>,
-	{ project }: { readonly project: { readonly body: string; readonly color: number } },
+	{ project }: { readonly project: { readonly color: number } },
 ) =>
 	h.div
 		.class('h-[60rem] w-full bg-linear-to-b from-(--_color) to-transparent opacity-[0.075]')

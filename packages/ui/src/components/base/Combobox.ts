@@ -1,4 +1,3 @@
-import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ChevronLeftIcon from '@modrinth/assets/icons/chevron-left.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
@@ -35,7 +34,7 @@ export const ComboboxFooter = <M>(
 		.on('click', onClick)
 		.children(on ? EyeOffIcon(h).class('size-4') : EyeIcon(h).class('size-4'), label)
 
-/** Drawn before an option's label as it is, such as a version's channel. */
+/** Drawn before a version number as it is, such as the version's channel. */
 type Badge = <M>(h: Html.H<M>) => View.Content<M>
 const BadgeSchema = Schema.declare((u: unknown): u is Badge => typeof u === 'function')
 
@@ -109,8 +108,12 @@ export const OwnedSelect = Html.component({
 									h.slots.prefix,
 									h.span
 										.class(
-											'min-w-0 truncate font-medium leading-tight',
-											picked === undefined ? 'text-secondary opacity-70' : 'text-inherit',
+											'min-w-0 truncate leading-tight',
+											picked === undefined
+												? 'font-medium text-secondary opacity-70'
+												: picked.badge === undefined
+													? 'font-semibold text-inherit'
+													: 'font-medium text-inherit',
 										)
 										.children(picked?.label ?? h.props.placeholder),
 								),
@@ -132,7 +135,7 @@ export const OwnedSelect = Html.component({
 								select
 									.popup(
 										h.div.class(
-											'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex w-(--anchor-width) flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none',
+											'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex w-(--anchor-width) flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 											h.props.menuClass,
 										),
 									)
@@ -146,36 +149,28 @@ export const OwnedSelect = Html.component({
 													return select
 														.item({ element: h.div.key(option.value), value: option.value })
 														.class(
-															'flex cursor-pointer items-center justify-between gap-2.5 px-4 py-3 text-left transition-all duration-150 outline-none',
+															'flex cursor-pointer items-center gap-2.5 px-4 py-3 text-left transition-all duration-150 outline-none',
 															selected
 																? 'bg-button-bgSelected text-button-textSelected'
 																: 'bg-surface-4 text-contrast hover:brightness-115 data-[highlighted]:brightness-115',
 														)
 														.children(
-															h.div
-																.class('flex min-w-0 items-center gap-2')
-																.children(
-																	option.icon !== undefined &&
-																		option
-																			.icon(h)
-																			.attr('aria-hidden', 'true')
-																			.class('size-5 shrink-0 text-primary'),
-																	option.badge?.(h),
-																	select
-																		.itemText(
-																			h.div.class(
-																				'leading-tight',
-																				selected
-																					? 'font-semibold text-contrast'
-																					: 'font-medium text-primary',
-																			),
-																		)
-																		.children(option.label),
-																),
-															selected &&
-																CheckIcon(h)
+															option.badge?.(h),
+															option.icon !== undefined &&
+																option
+																	.icon(h)
 																	.attr('aria-hidden', 'true')
-																	.class('size-4 shrink-0 text-(--color-selected-icon)'),
+																	.class('-mr-0.5 size-5 shrink-0 text-primary'),
+															select
+																.itemText(
+																	h.div.class(
+																		option.badge === undefined
+																			? 'font-semibold leading-tight'
+																			: 'min-w-0 break-all',
+																		selected ? 'text-contrast' : 'text-primary',
+																	),
+																)
+																.children(option.label),
 														)
 												}),
 											),

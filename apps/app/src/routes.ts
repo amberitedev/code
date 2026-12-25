@@ -20,6 +20,9 @@ const projectSearch = {
 	...target,
 	/** The history entry of the Browse page that led here, for the way back to it. */
 	b: Schema.optional(Schema.NumberFromString),
+	/** The game versions and loaders Browse was filtered by, which the Versions tab starts with. */
+	g: Schema.optional(Schema.Array(Schema.String)),
+	l: Schema.optional(Schema.Array(Schema.String)),
 }
 const project = { params: { id: Schema.String }, search: projectSearch }
 
@@ -88,8 +91,16 @@ export const AppRoute = Route.union(
 			search: projectSearch,
 		}),
 		Gallery: Route.make('/project/:id/gallery', project),
-		InstanceContent: Route.make('/instance/:id', id),
-		InstanceWorlds: Route.make('/instance/:id/worlds', id),
+		InstanceContent: Route.make('/instance/:id', {
+			...id,
+			/** `?settings=true` opens the instance's settings, once. */
+			search: { settings: Schema.optional(Schema.String) },
+		}),
+		InstanceWorlds: Route.make('/instance/:id/worlds', {
+			...id,
+			/** The world or server a card on Home led to, as `worldId` names it. */
+			search: { highlight: Schema.optional(Schema.String) },
+		}),
 		InstanceShare: Route.make('/instance/:id/share', id),
 		InstanceHistory: Route.make('/instance/:id/history', id),
 		InstanceContentFilter: Route.make('/instance/:id/projects/:type', {
@@ -98,8 +109,6 @@ export const AppRoute = Route.union(
 		InstanceFiles: Route.make('/instance/:id/files', files),
 		InstanceScreenshots: Route.make('/instance/:id/screenshots', id),
 		InstanceLogs: Route.make('/instance/:id/logs', id),
-		/** An invite link to a share, as `modrinth://share/:inviteId` opens it. */
-		ShareInvite: Route.make('/share/:inviteId', { params: { inviteId: Schema.String } }),
 		NotFound: Route.make('/*'),
 	},
 	// The old site's project links: `/mod/:id/versions` is `/project/:id/versions`.

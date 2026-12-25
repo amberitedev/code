@@ -14,7 +14,7 @@ import { I18n } from '../../providers/i18n.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
 import { InputFrame } from '../base/inputs/InputFrame.ts'
 import { ScrollFade } from '../base/ScrollFade.ts'
-import { menuItemClass, menuPopupClass, menuPositionerClass } from '../floating/ActionMenu.ts'
+import { menuPositionerClass } from '../floating/ActionMenu.ts'
 import {
 	filterChipClass,
 	filterChipHover,
@@ -150,7 +150,6 @@ export const SearchableOptions = Html.component({
 							!selected.includes(option.value) && (model.showHidden || option.hidden !== true),
 					)
 					.map((option) => ({ value: option.value, label: option.label })),
-				autoHighlight: true,
 				side: 'bottom',
 				align: 'start',
 				sideOffset: 8,
@@ -194,44 +193,52 @@ export const SearchableOptions = Html.component({
 					),
 					combobox.mounted &&
 						combobox.positioner(h.div.class(menuPositionerClass)).children(
-							combobox.popup(h.div.class(menuPopupClass, 'w-(--anchor-width) !p-0')).children(
-								combobox
-									.empty(h.div)
-									.children(
-										h.div
-											.class('px-4 py-3 text-base font-medium text-secondary')
-											.children(formatMessage(commonMessages.noResultsFoundLabel)),
+							combobox
+								.popup(
+									h.div.class(
+										'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex w-(--anchor-width) flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 									),
-								combobox
-									.list(h.div.class('flex max-h-72 flex-col overflow-y-auto p-2 empty:hidden'))
-									.children(
-										combobox.items.map((item) =>
-											combobox
-												.item({ element: h.div, value: item.value })
-												.class(menuItemClass, 'shrink-0 text-primary')
-												.children(item.label),
-										),
-									),
-								options.some((option) => option.hidden === true) &&
-									h.button
-										.attr('type', 'button')
-										.class(
-											'flex w-full cursor-pointer items-center justify-center gap-1.5 border-0 border-t border-solid border-surface-5 bg-transparent py-3 text-center text-sm font-semibold text-secondary transition-colors hover:text-contrast',
-										)
-										// Keeps the focus in the search field, which leaving would close the list.
-										.on('mousedown', () => undefined, { preventDefault: 'always' })
-										.on('click', Message.ToggledHidden())
+								)
+								.children(
+									combobox
+										.empty(h.div)
 										.children(
-											(model.showHidden ? EyeOffIcon : EyeIcon)(h)
-												.class('size-4')
-												.attr('aria-hidden', 'true'),
-											formatMessage(
-												model.showHidden
-													? commonMessages.hideSnapshotsButton
-													: commonMessages.showAllVersionsButton,
+											h.div
+												.class('p-4 text-center text-sm text-secondary')
+												.children(formatMessage(commonMessages.noResultsFoundLabel)),
+										),
+									combobox
+										.list(h.div.class('flex max-h-[300px] flex-col overflow-y-auto empty:hidden'))
+										.children(
+											combobox.items.map((item) =>
+												combobox
+													.item({ element: h.div, value: item.value })
+													.class(
+														'shrink-0 cursor-pointer bg-surface-4 px-4 py-3 text-left font-semibold leading-tight text-primary transition-all duration-150 hover:brightness-115 data-[highlighted]:brightness-115',
+													)
+													.children(item.label),
 											),
 										),
-							),
+									options.some((option) => option.hidden === true) &&
+										h.button
+											.attr('type', 'button')
+											.class(
+												'flex w-full cursor-pointer items-center justify-center gap-1.5 border-0 border-t border-solid border-surface-5 bg-transparent py-3 text-center text-sm font-semibold text-secondary transition-colors hover:text-contrast',
+											)
+											// Keeps the focus in the search field, which leaving would close the list.
+											.on('mousedown', () => undefined, { preventDefault: 'always' })
+											.on('click', Message.ToggledHidden())
+											.children(
+												(model.showHidden ? EyeOffIcon : EyeIcon)(h)
+													.class('size-4')
+													.attr('aria-hidden', 'true'),
+												formatMessage(
+													model.showHidden
+														? commonMessages.hideSnapshotsButton
+														: commonMessages.showAllVersionsButton,
+												),
+											),
+								),
 						),
 				),
 		})
@@ -254,9 +261,9 @@ export const SearchableOptions = Html.component({
 					ScrollFade(h, {
 						maxHeight: model.expanded ? EXPANDED_HEIGHT : 'none',
 						// Room for the scrollbar beside the options.
-						class: '-mr-2',
+						class: '-mr-1',
 						content: h.div
-							.class('select-none gap-1.5 pr-2', grid ? 'grid grid-cols-4' : 'flex flex-wrap')
+							.class('select-none gap-1.5 pr-1', grid ? 'grid grid-cols-4' : 'flex flex-wrap')
 							.children(
 								shown.map((option) => {
 									const on = selected.includes(option.value)
@@ -265,7 +272,7 @@ export const SearchableOptions = Html.component({
 										.attrs({ type: 'button', 'aria-pressed': on ? 'true' : 'false' })
 										.class(
 											filterChipClass,
-											'min-w-0 cursor-pointer justify-center transition-colors duration-200',
+											'min-w-0 cursor-pointer justify-center !gap-1 transition-colors duration-200',
 											grid && '!px-1',
 											on ? filterChipTone.included : `${filterChipTone.off} ${filterChipHover.off}`,
 										)
@@ -275,7 +282,9 @@ export const SearchableOptions = Html.component({
 										.children(
 											!grid &&
 												on &&
-												CheckIcon(h).class('size-4 shrink-0').attr('aria-hidden', 'true'),
+												CheckIcon(h)
+													.class('size-4 shrink-0')
+													.attrs({ 'aria-hidden': 'true', 'stroke-width': '3' }),
 											h.span.class('truncate').children(option.label),
 										)
 								}),

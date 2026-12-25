@@ -21,8 +21,10 @@ import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-cl
 import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -30,7 +32,7 @@ import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
 import { isBehind, LinkedServer } from '../linked-servers.ts'
-import { Pushes, StartedPush } from '../pushes.ts'
+import { EndedUpload, Pushes, StartedPush, StartedUpload } from '../pushes.ts'
 import { shareDiffItems } from '../share-diff.ts'
 import { ShareFailed, shareFailed, shareFailedNotification } from '../share-errors.ts'
 
@@ -155,6 +157,14 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 	Pushed: { sharedInstanceId: Schema.String, restart: Schema.Boolean },
 	FailedPush: { failed: ShareFailed },
+	/** An instance's push is over; `error` is why it did not go through. */
+	Reported: {
+		sharedInstanceId: Schema.NullOr(Schema.String),
+		restart: Schema.Boolean,
+		error: Schema.NullOr(Schema.String),
+		at: Schema.Number,
+		details: Schema.NullOr(Schema.String),
+	},
 })
 type Message = typeof Message.Type
 
@@ -190,6 +200,26 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 					Effect.map((share) => share.id),
 					Effect.mapError(shareFailed),
 				),
+		),
+	)
+}
+
+/** The engine's report of the instance's push that just ended, and when that was. */
+export class ReadPushReport extends Command.Service<ReadPushReport>()('sharing/ReadPushReport', {
+	args: { instanceId: Schema.String },
+	success: Schema.Struct({ at: Schema.Number, details: Schema.NullOr(Schema.String) }),
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId }) =>
+					Effect.all({
+						at: Clock.currentTimeMillis,
+						details: engine
+							.GetSharedInstancePublishSupportDetails({ instanceId })
+							.pipe(Effect.catchCause(() => Effect.succeed(null))),
+					}),
 		),
 	)
 }
@@ -340,6 +370,7 @@ export const PublishModalNoDeps = Html.component({
 			}
 			return $.evolve({ phase: 'closed' })
 				.send(Pushes, StartedPush({ instanceId: props.instanceId }))
+				.send(Pushes, StartedUpload({ instanceId: props.instanceId }))
 				.run(
 					PublishShare.make({
 						instanceId: props.instanceId,
@@ -349,22 +380,37 @@ export const PublishModalNoDeps = Html.component({
 					}).pipe(outcome),
 				)
 		}
+		const report = (outcome: {
+			readonly sharedInstanceId: string | null
+			readonly restart: boolean
+			readonly error: string | null
+		}) =>
+			ReadPushReport.make({ instanceId: props.instanceId }).pipe(
+				Command.map((read) => Message.Reported({ ...outcome, ...read })),
+			)
 		return Message.match(message, {
 			SelectedTab: ({ tab }) => $.evolve({ tab }),
 			SelectedFiles: ({ selected }) => $.evolve({ selected }),
 			ToggledMenu: ({ open }) => $.evolve({ menuOpen: open }),
-			// The share is gone, so there is nothing left to push to.
 			ChangedPreview: () => {
 				const { preview } = $.queries
-				const asking = model.phase === 'review' || model.phase === 'players'
-				return asking && AsyncResult.isSuccess(preview) && preview.value === null
-					? $.evolve({ phase: 'closed' })
-							.send(
-								Notifications,
-								shareFailedNotification($.reads.intl, { kind: 'deleted', reason: '' }, true),
-							)
-							.emit(PublishModalEvents.Closed({ pushed: null }))
-					: $.model
+				if (model.phase !== 'review' && model.phase !== 'players') return $.model
+				const close = (failed: Parameters<typeof shareFailedNotification>[1]) =>
+					$.evolve({ phase: 'closed' })
+						.send(Notifications, shareFailedNotification($.reads.intl, failed, true))
+						.emit(PublishModalEvents.Closed({ pushed: null }))
+				// The share is gone, so there is nothing left to push to.
+				if (AsyncResult.isSuccess(preview) && preview.value === null)
+					return close({ kind: 'deleted', reason: '' })
+				// Only a server's review offers to try again.
+				if (props.server === undefined && AsyncResult.isFailure(preview) && !preview.waiting)
+					return close(
+						Option.match(AsyncResult.error(preview), {
+							onNone: () => new ShareFailed({ kind: 'other', reason: causeMessage(preview.cause) }),
+							onSome: shareFailed,
+						}),
+					)
+				return $.model
 			},
 			ClickedRetry: () =>
 				$.run(
@@ -385,16 +431,25 @@ export const PublishModalNoDeps = Html.component({
 					? $.model
 					: $.evolve({ phase: 'closed' }).emit(PublishModalEvents.Closed({ pushed: null })),
 			Pushed: ({ sharedInstanceId, restart }) =>
-				$.evolve({ phase: 'closed' }).emit(
-					PublishModalEvents.Closed({ pushed: sharedInstanceId, restart }),
-				),
+				props.server === undefined
+					? $.run(report({ sharedInstanceId, restart, error: null }))
+					: $.evolve({ phase: 'closed' }).emit(
+							PublishModalEvents.Closed({ pushed: sharedInstanceId, restart }),
+						),
 			// A server's review stays open, with the files picked.
 			FailedPush: ({ failed }) => {
 				const notification = shareFailedNotification($.reads.intl, failed, true)
 				return props.server === undefined
-					? $.send(Notifications, notification).emit(PublishModalEvents.Closed({ pushed: null }))
+					? $.send(Notifications, notification).run(
+							report({ sharedInstanceId: null, restart: false, error: failed.reason }),
+						)
 					: $.evolve({ phase: 'review' }).send(Notifications, notification)
 			},
+			Reported: ({ sharedInstanceId, restart, error, at, details }) =>
+				$.send(
+					Pushes,
+					EndedUpload({ instanceId: props.instanceId, ended: { at, error, details } }),
+				).emit(PublishModalEvents.Closed({ pushed: sharedInstanceId, restart })),
 		})
 	},
 	view: (h, model) => {
@@ -403,7 +458,7 @@ export const PublishModalNoDeps = Html.component({
 		const { servers = [], memberOf, server } = h.props
 		const pushing = model.phase === 'pushing'
 		const { preview: loaded } = h.queries
-		const failed = memberOf === undefined && AsyncResult.isFailure(loaded)
+		const failed = server !== undefined && AsyncResult.isFailure(loaded)
 		const preview =
 			memberOf !== undefined
 				? memberPreview(memberOf)
@@ -612,6 +667,7 @@ export const PublishModal = PublishModalNoDeps.pipe(
 			PublishPreview.layer,
 			PublishShare.layer,
 			PublishServer.layer,
+			ReadPushReport.layer,
 			RetryPreview.layer,
 		),
 	),

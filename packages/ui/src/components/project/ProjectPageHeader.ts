@@ -11,6 +11,7 @@ import { PageHeaderMetadata } from '../base/page-header/metadata/index.ts'
 import { PageHeaderMetadataItem } from '../base/page-header/metadata/page-header-metadata-item.ts'
 import { PageHeaderActions } from '../base/page-header/page-header-actions.ts'
 import { TagItem } from '../base/TagItem.ts'
+import { ProjectStatusBadge } from './ProjectStatusBadge.ts'
 import { ServerOnlinePlayers, ServerRecentPlays } from './server/ServerCardParts.ts'
 
 const messages = defineMessages({
@@ -24,7 +25,7 @@ const messages = defineMessages({
 	},
 })
 
-/** A count as the old number item wrote it: compact, with the full count in the tooltip. */
+/** A compact count, with the full one in the tooltip. */
 const numberItem = <M>(
 	h: Html.H<M>,
 	{
@@ -45,11 +46,10 @@ const numberItem = <M>(
 		notation: 'compact',
 		maximumFractionDigits: 1,
 	}).format(value)
-	const full = new Intl.NumberFormat(intl.locale).format(value)
 	return PageHeaderMetadataItem(h, {
 		key,
 		icon,
-		tooltip: compact === full ? undefined : [full, label].join(' '),
+		tooltip: new Intl.NumberFormat(intl.locale).format(value),
 		children: [
 			h.span
 				.class('inline-flex items-baseline gap-1')
@@ -69,6 +69,7 @@ export const ProjectPageHeader = <M, R = never>(
 		project,
 		onCategory,
 		server,
+		status,
 		actions,
 	}: {
 		readonly intl: VIntl
@@ -83,14 +84,20 @@ export const ProjectPageHeader = <M, R = never>(
 			readonly categories: ReadonlyArray<string>
 		}
 		readonly onCategory: (category: string) => M
-		/** A server project shows its live players and plays where downloads and followers go. */
+		/**
+		 * A server project shows its live players and plays where downloads and followers go, and
+		 * null shows neither.
+		 */
 		readonly server?:
 			| {
 					readonly onlinePlayers: number
 					readonly statusOnline: boolean
 					readonly recentPlays: number
 			  }
+			| null
 			| undefined
+		/** Said beside the title, for a project that is not public. */
+		readonly status?: string | undefined
 		readonly actions: View.Children<M, R>
 	},
 ) =>
@@ -109,6 +116,7 @@ export const ProjectPageHeader = <M, R = never>(
 				},
 			}),
 		],
+		badges: status === undefined ? undefined : [ProjectStatusBadge(h, { intl, status })],
 		metadata: [
 			PageHeaderMetadata(h).children(
 				server === undefined
@@ -128,21 +136,22 @@ export const ProjectPageHeader = <M, R = never>(
 								label: intl.formatMessage(messages.followersStat, { count: project.followers }),
 							}),
 						]
-					: h.div.class('flex flex-wrap items-center gap-2 gap-y-1').children(
-							ServerOnlinePlayers(h, {
-								key: 'header',
-								intl,
-								online: server.onlinePlayers,
-								statusOnline: server.statusOnline,
-								labeled: true,
-							}),
-							ServerRecentPlays(h, {
-								key: 'header',
-								intl,
-								recentPlays: server.recentPlays,
-								labeled: true,
-							}),
-						),
+					: server !== null &&
+							h.div.class('flex flex-wrap items-center gap-2 gap-y-1').children(
+								ServerOnlinePlayers(h, {
+									key: 'header',
+									intl,
+									online: server.onlinePlayers,
+									statusOnline: server.statusOnline,
+									labeled: true,
+								}),
+								ServerRecentPlays(h, {
+									key: 'header',
+									intl,
+									recentPlays: server.recentPlays,
+									labeled: true,
+								}),
+							),
 				project.categories.length > 0 &&
 					PageHeaderMetadataItem(h, {
 						key: 'categories',

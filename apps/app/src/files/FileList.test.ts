@@ -61,12 +61,18 @@ const at = { where: { _tag: 'Local' as const }, instanceId: 'local:survival' }
 const open = (search: { readonly path?: string; readonly editing?: string }) =>
 	Router.push(AppRoute, { _tag: 'InstanceFiles', params: { id: at.instanceId }, search })
 
+/** A server's files on a Core, where a folder can be zipped. */
+const onCore = {
+	where: { _tag: 'Core' as const, coreId: 'home', name: 'Home' },
+	instanceId: 'survival',
+}
+
 const folder = (
 	files: ReadonlyArray<InstanceFileItem>,
-	place: FilesPlace,
+	{ on = at, ...place }: FilesPlace & { readonly on?: typeof at | typeof onCore },
 	steps: (scene: HtmlScene.Steps<typeof FileList>) => void,
 ) =>
-	Effect.map(HtmlScene.make(FileList, { ...at, ...place }), (scene) => {
+	Effect.map(HtmlScene.make(FileList, { ...on, ...place }), (scene) => {
 		const shown = scene
 			.shared(I18n, englishIntl)
 			.loaded('files', files)
@@ -408,8 +414,18 @@ it.effect('a file with other than UTF-8 text is read as one that saving would da
 	),
 )
 
+it.effect("an instance's selected files can't be zipped, as only a server's can", () =>
+	folder([item('a.txt', 'file')], {}, (scene) =>
+		scene
+			.childEmit(Checkbox, 'select:a.txt', CheckboxEvents.Toggled({ checked: true }))
+			.expectMount(FitActionBar({}))
+			.expect(HtmlLocator.role('button', { name: 'Create ZIP' }))
+			.toBeAbsent(),
+	),
+)
+
 it.effect('a zip leaves out selected files a search hides', () =>
-	folder([item('a.txt', 'file'), item('b.txt', 'file')], {}, (scene) =>
+	folder([item('a.txt', 'file'), item('b.txt', 'file')], { on: onCore }, (scene) =>
 		scene
 			.childEmit(Checkbox, 'select:a.txt', CheckboxEvents.Toggled({ checked: true }))
 			.expectMount(FitActionBar({}))
@@ -423,7 +439,7 @@ it.effect('a zip leaves out selected files a search hides', () =>
 			.submit(nameForm)
 			.expectExact(
 				ChangeFiles.make({
-					...at,
+					...onCore,
 					action: {
 						_tag: 'Zip',
 						request: {
@@ -450,14 +466,14 @@ it.effect('selected files zip together into one archive beside them', () => {
 		},
 	}
 	const createZip = HtmlLocator.role('button', { name: 'Create ZIP' })
-	return folder([item('a.txt', 'file'), item('b.txt', 'file')], {}, (scene) =>
+	return folder([item('a.txt', 'file'), item('b.txt', 'file')], { on: onCore }, (scene) =>
 		scene
 			.childEmit(Checkbox, 'select:a.txt', CheckboxEvents.Toggled({ checked: true }))
 			.expectMount(FitActionBar({}))
 			.childEmit(Checkbox, 'select:b.txt', CheckboxEvents.Toggled({ checked: true }))
 			.click(createZip.pipe(Locator.inside(HtmlLocator.role('toolbar'))))
 			.submit(nameForm)
-			.expectExact(ChangeFiles.make({ ...at, action }))
+			.expectExact(ChangeFiles.make({ ...onCore, action }))
 			.resolve(ChangeFiles, { _tag: 'Done', action })
 			.sent(
 				Notifications,

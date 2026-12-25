@@ -27,6 +27,8 @@ import { KeyValueStore, Persistence } from 'effect/persistence'
 import { type Rpc, type RpcGroup, RpcSchema, RpcTest } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 
+import { ServerUpdates } from './playing/serverUpdates.ts'
+
 /** The desktop host serves this page: in its window, or in a dev tab its dev server opened. */
 const hosted = () => '__TAURI_INTERNALS__' in globalThis || globalThis.__RSFX_DEV__ !== undefined
 
@@ -264,4 +266,4 @@ export const Platform = Layer.unwrap(
 				)
 			: hostless,
 	),
-)
+).pipe(Layer.provideMerge(ServerUpdates.layer))

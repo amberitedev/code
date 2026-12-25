@@ -20,6 +20,7 @@ import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useCompactNumber } from '@amberite/ui/composables/format-number'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { formatTag } from '@amberite/ui/utils/tag-messages'
@@ -32,6 +33,7 @@ import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import * as DateTime from 'effect/DateTime'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { compareVersions, versionMatches, type VersionSort } from './version-list.ts'
@@ -326,6 +328,7 @@ export const ProjectVersions = <M>(
 ) => {
 	const tags = tagsOf(gameVersions)
 	const relative = useRelativeTime(intl, { style: 'narrow' })
+	const formatDateTime = useFormatDateTime(intl, { timeStyle: 'short', dateStyle: 'long' })
 	const { formatCompactNumber } = useCompactNumber(intl)
 	const shown = versions.map((version) =>
 		shownOf(version, project.projectType, extras.get(version.id)),
@@ -359,44 +362,63 @@ export const ProjectVersions = <M>(
 		)
 	}
 
-	const tagButton = (
-		key: string,
-		label: string,
-		message: M,
-		extra?: { readonly platform?: string },
-	) => {
-		const icon = extra?.platform === undefined ? undefined : getLoaderIcon(extra.platform)
-		const tag = TagItem(h, { onClick: message })
+	const gameVersionTag = (group: VersionDisplayGroup) =>
+		TagItem(h, { onClick: toggle('gameVersion', group.versions) })
 			.attr('data-no-row-click', '')
 			.class('w-fit max-w-full truncate')
-			.children(icon?.(h), h.span.class('min-w-0 truncate').children(label))
-		return Tooltip(h, {
-			key,
-			text: filterTooltip(label),
-			trigger:
-				extra?.platform === undefined
-					? tag
-					: tag.style({ '--_color': `var(--color-platform-${extra.platform})` }),
-		})
-	}
+			.children(h.span.class('min-w-0 truncate').children(group.label))
 
-	const overflow = (key: string, hidden: ReadonlyArray<unknown>, popper: ReadonlyArray<unknown>) =>
-		FloatingMenu(h, {
+	const platformTag = (key: string, platform: string) =>
+		Tooltip(h, {
 			key,
-			props: {
-				openOnHover: true,
-				side: 'bottom',
-				class: 'w-full min-w-0 cursor-default border-0 bg-transparent p-0 text-left',
-			},
-			slots: {
-				default: TagItem(h)
-					.class('w-fit max-w-full truncate')
-					.children(h.span.class('min-w-0 truncate').children(`+${hidden.length}`)),
-				popper: h.div
-					.class('flex max-w-[20rem] flex-wrap gap-1 p-2')
-					.children(...(popper as never[])),
-			},
+			text: filterTooltip(formatTag(intl.formatMessage, platform, 'loader')),
+			trigger: TagItem(h, { onClick: toggle('platform', [platform]) })
+				.attr('data-no-row-click', '')
+				.class('w-fit max-w-full truncate')
+				.style({ '--_color': `var(--color-platform-${platform})` })
+				.children(
+					getLoaderIcon(platform)?.(h),
+					h.span.class('min-w-0 truncate').children(platformLabel(platform)),
+				),
 		})
+
+	// The host gives a click only to the innermost handler, so the row never opens from here.
+	const noRowClick = (classes: string) =>
+		h.div
+			.class(classes)
+			.attr('data-no-row-click', '')
+			.on('click', () => undefined)
+
+	const overflow = <A>(
+		key: string,
+		hidden: ReadonlyArray<A>,
+		tagOf: (value: A) => View.Content<M>,
+	) =>
+		noRowClick('inline-flex w-full min-w-0 cursor-default').children(
+			FloatingMenu(h, {
+				key,
+				props: {
+					openOnHover: true,
+					side: 'bottom',
+					class: 'm-0 min-w-0 cursor-default border-0 bg-transparent p-0 text-left',
+				},
+				slots: {
+					default: TagItem(h)
+						.class('w-fit max-w-full truncate')
+						.children(h.span.class('min-w-0 truncate').children(`+${hidden.length}`)),
+					popper: h.div.class('flex max-w-[20rem] flex-wrap gap-1').children(hidden.map(tagOf)),
+				},
+			}),
+		)
+
+	const figure = (text: string) =>
+		h.a
+			.class(
+				'flex w-max cursor-default items-center gap-1 text-nowrap font-medium text-inherit no-underline',
+			)
+			.attr('data-no-row-click', '')
+			.on('click', () => undefined)
+			.children(text)
 
 	const channelOptions = [
 		...CHANNEL_ORDER.filter((channel) => versions.some((v) => v.versionType === channel)),
@@ -652,86 +674,69 @@ export const ProjectVersions = <M>(
 						],
 						name: ({ row }) => [
 							h.div.class('flex min-w-0 flex-col').children(
-								h.a
-									.attr('href', versionHref(row.version))
-									.attr('title', `${row.version.versionNumber} - ${row.version.name}`)
-									.class('flex w-fit min-w-0 flex-col gap-1 focus-visible:underline')
-									.children(
-										h.div
-											.class('flex min-w-0 items-center gap-2')
-											.children(
-												h.div
-													.class(
-														'version-row-name overflow-hidden text-ellipsis font-medium text-contrast',
-													)
-													.children(row.version.versionNumber),
-											),
-									),
+								Tooltip(h, {
+									key: `name:${row.id}`,
+									text: `${row.version.versionNumber} - ${row.version.name}`,
+									trigger: h.a
+										.attr('href', versionHref(row.version))
+										.class('flex w-fit min-w-0 flex-col gap-1 focus-visible:underline')
+										.on('click', () => undefined)
+										.children(
+											h.div
+												.class('flex min-w-0 items-center gap-2')
+												.children(
+													h.div
+														.class(
+															'version-row-name overflow-hidden text-ellipsis font-medium text-contrast',
+														)
+														.children(row.version.versionNumber),
+												),
+										),
+								}),
 							),
 						],
 						gameVersions: ({ row }) => [
 							h.div.class('flex w-full min-w-0 max-w-[12rem] flex-wrap gap-1').children(
-								row.groups
-									.slice(0, MAX_GAME_VERSION_TAGS)
-									.map((group) =>
-										tagButton(
-											`game:${row.id}:${group.label}`,
-											group.label,
-											toggle('gameVersion', group.versions),
-										),
-									),
+								row.groups.slice(0, MAX_GAME_VERSION_TAGS).map((group) =>
+									Tooltip(h, {
+										key: `game:${row.id}:${group.label}`,
+										text: filterTooltip(group.label),
+										trigger: gameVersionTag(group),
+									}),
+								),
 								row.groups.length > MAX_GAME_VERSION_TAGS &&
 									overflow(
 										`game-more:${row.id}`,
 										row.groups.slice(MAX_GAME_VERSION_TAGS),
-										row.groups
-											.slice(MAX_GAME_VERSION_TAGS)
-											.map((group) =>
-												tagButton(
-													`game-hidden:${row.id}:${group.label}`,
-													group.label,
-													toggle('gameVersion', group.versions),
-												),
-											),
+										gameVersionTag,
 									),
 							),
 						],
 						platforms: ({ row }) => [
-							h.div.class('flex w-full min-w-0 max-w-[12rem] flex-wrap gap-1').children(
-								row.noModLoader
-									? [
-											TagItem(h)
-												.class('w-fit max-w-full truncate border !border-solid border-surface-5')
-												.children(h.span.class('min-w-0 truncate').children('No mod loader')),
-										]
-									: [
-											...row.loaders
-												.slice(0, MAX_PLATFORM_TAGS)
-												.map((platform) =>
-													tagButton(
-														`platform:${row.id}:${platform}`,
-														platformLabel(platform),
-														toggle('platform', [platform]),
-														{ platform },
+							h.div
+								.class('flex w-full min-w-0 max-w-[12rem] flex-wrap gap-1')
+								.children(
+									row.noModLoader
+										? [
+												TagItem(h)
+													.class('w-fit max-w-full truncate border !border-solid border-surface-5')
+													.children(h.span.class('min-w-0 truncate').children('No mod loader')),
+											]
+										: [
+												...row.loaders
+													.slice(0, MAX_PLATFORM_TAGS)
+													.map((platform) =>
+														platformTag(`platform:${row.id}:${platform}`, platform),
 													),
-												),
-											row.loaders.length > MAX_PLATFORM_TAGS &&
-												overflow(
-													`platform-more:${row.id}`,
-													row.loaders.slice(MAX_PLATFORM_TAGS),
-													row.loaders
-														.slice(MAX_PLATFORM_TAGS)
-														.map((platform) =>
-															tagButton(
-																`platform-hidden:${row.id}:${platform}`,
-																platformLabel(platform),
-																toggle('platform', [platform]),
-																{ platform },
-															),
-														),
-												),
-										],
-							),
+												row.loaders.length > MAX_PLATFORM_TAGS &&
+													overflow(
+														`platform-more:${row.id}`,
+														row.loaders.slice(MAX_PLATFORM_TAGS),
+														(platform) =>
+															platformTag(`platform-hidden:${row.id}:${platform}`, platform),
+													),
+											],
+								),
 						],
 						environment: ({ row }) => [
 							h.div.class('flex w-full min-w-0 max-w-[12rem] flex-wrap gap-1').children(
@@ -759,66 +764,57 @@ export const ProjectVersions = <M>(
 							),
 						],
 						published: ({ row }) => [
-							h.div
-								.class('flex w-max cursor-default items-center gap-1 text-nowrap font-medium')
-								.attr('data-no-row-click', '')
-								.attr(
-									'title',
-									new Intl.DateTimeFormat(intl.locale, {
-										timeStyle: 'short',
-										dateStyle: 'long',
-									}).format(DateTime.toDateUtc(row.version.datePublished)),
-								)
-								.children(relative(DateTime.toDateUtc(row.version.datePublished))),
+							Tooltip(h, {
+								key: `published:${row.id}`,
+								text: formatDateTime(DateTime.toDateUtc(row.version.datePublished)),
+								trigger: figure(relative(DateTime.toDateUtc(row.version.datePublished))),
+							}),
 						],
 						downloads: ({ row }) => [
-							h.div
-								.class('flex w-max cursor-default items-center gap-1 text-nowrap font-medium')
-								.attr('data-no-row-click', '')
-								.attr('title', `${row.version.downloads} downloads`)
-								.children(formatCompactNumber(row.version.downloads)),
+							Tooltip(h, {
+								key: `downloads:${row.id}`,
+								text: `${row.version.downloads} downloads`,
+								trigger: figure(formatCompactNumber(row.version.downloads)),
+							}),
 						],
 						actions: ({ row }) => {
 							const label = installLabel(row.version)
 							const picked = row.version.id === pickedVersion
 							const current = installed && row.version.id === installedVersion
 							return [
-								h.div
-									.class(
-										'flex h-full w-max cursor-default items-center justify-end gap-0.5 whitespace-nowrap',
-									)
-									.attr('data-no-row-click', '')
-									.children(
-										Tooltip(h, {
-											key: `install:${row.id}`,
-											text: label,
-											trigger: IconButton(h, {
-												label,
-												type: 'quiet',
-												...(current ? {} : { color: 'brand' as const }),
-												disabled: installing || current || (pickedVersion !== null && !picked),
-											})
-												.on('click', on.install(row.version))
-												.children(
-													current || picked
-														? CheckIcon(h)
-														: installed
-															? ArrowLeftRightIcon(h)
-															: DownloadIcon(h),
-												),
-										}),
-										Tooltip(h, {
-											key: `browser:${row.id}`,
-											text: intl.formatMessage(commonMessages.openInBrowserButton),
-											trigger: ButtonLink(h, {
-												type: 'quiet',
-												href: `https://modrinth.com/${project.projectType}/${project.slug ?? project.id}/version/${row.version.id}`,
-												target: '_blank',
-											})
-												.class('!w-9 !rounded-full !px-0')
-												.children(ExternalIcon(h)),
-										}),
-									),
+								noRowClick(
+									'flex h-full w-max cursor-default items-center justify-end gap-0.5 whitespace-nowrap',
+								).children(
+									Tooltip(h, {
+										key: `install:${row.id}`,
+										text: label,
+										trigger: IconButton(h, {
+											label,
+											type: 'quiet',
+											...(current ? {} : { color: 'brand' as const }),
+											disabled: installing || current || (pickedVersion !== null && !picked),
+										})
+											.on('click', on.install(row.version))
+											.children(
+												current || picked
+													? CheckIcon(h)
+													: installed
+														? ArrowLeftRightIcon(h)
+														: DownloadIcon(h),
+											),
+									}),
+									Tooltip(h, {
+										key: `browser:${row.id}`,
+										text: intl.formatMessage(commonMessages.openInBrowserButton),
+										trigger: ButtonLink(h, {
+											type: 'quiet',
+											href: `https://modrinth.com/${project.projectType}/${project.slug ?? project.id}/version/${row.version.id}`,
+											target: '_blank',
+										})
+											.class('!w-9 !rounded-full !px-0')
+											.children(ExternalIcon(h)),
+									}),
+								),
 							]
 						},
 					},

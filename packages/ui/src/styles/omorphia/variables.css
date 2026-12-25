@@ -192,13 +192,11 @@ html {
 	--gap-md: 0.75rem;
 	--gap-lg: 1rem;
 	--gap-xl: 1.5rem;
-	--radius-control: 8px;
-	--radius-panel: 12px;
-	--radius-xs: 4px;
-	--radius-sm: var(--radius-control);
-	--radius-md: var(--radius-control);
-	--radius-lg: var(--radius-panel);
-	--radius-xl: var(--radius-panel);
+	--radius-xs: 0.25rem;
+	--radius-sm: 0.5rem;
+	--radius-md: 0.75rem;
+	--radius-lg: 1rem;
+	--radius-xl: 1.25rem;
 	--radius-max: 999999999px;
 	--color-tooltip-text: var(--color-contrast);
 	--color-tooltip-bg: var(--surface-3);

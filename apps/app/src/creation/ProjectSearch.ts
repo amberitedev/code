@@ -15,7 +15,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { anyOf, ENVIRONMENTS } from '../browse/BrowseFilters.ts'
-import { newInstanceLoaders } from '../playing/newInstance.ts'
+import { projectLoaders } from '../playing/newInstance.ts'
 import { PickedProject } from '../shell/new-instance.ts'
 import { couldNotSetUp, PrepareServerProject, serverLoadersFor } from './serverProject.ts'
 
@@ -28,10 +28,6 @@ const messages = defineMessages({
 		id: 'creation-flow.modal.project.search.placeholder',
 		defaultMessage: 'Search mods, modpacks, and more...',
 	},
-	noResults: {
-		id: 'creation-flow.modal.project.search.no-results',
-		defaultMessage: 'No results found',
-	},
 	installModpack: {
 		id: 'creation-flow.modal.project.search.install-modpack',
 		defaultMessage: 'Install modpack',
@@ -42,9 +38,9 @@ const messages = defineMessages({
 	},
 })
 
-const INSTANCE_FILTERS = [
-	anyOf('project_types', ['mod', 'modpack', 'resourcepack', 'shader', 'datapack']),
-]
+const INSTANCE_TYPES = ['mod', 'modpack', 'resourcepack', 'shader', 'datapack'] as const
+
+const INSTANCE_FILTERS = [anyOf('project_types', INSTANCE_TYPES)]
 
 /** The project types a server can be set up with. */
 export const SERVER_SETUP_TYPES = ['modpack', 'mod', 'plugin', 'datapack'] as const
@@ -54,13 +50,14 @@ const RUNS_ON_SERVER = anyOf('environment', ENVIRONMENTS.anyServer)
 
 const SERVER_FILTERS = [anyOf('project_types', SERVER_SETUP_TYPES), RUNS_ON_SERVER]
 
+/** Leaves out its version, which waits for the loader and game version it goes on. */
 const pickedFrom = (
 	hit: SearchHit,
 	projectType: string,
 	loaders: PickedProject['loaders'],
 ): PickedProject => ({
 	projectId: hit.projectId,
-	versionId: hit.versionId ?? null,
+	versionId: null,
 	title: hit.title,
 	iconUrl: hit.iconUrl ?? null,
 	owner: hit.organization ?? hit.author,
@@ -78,6 +75,9 @@ export const serverProjectOf = (hit: SearchHit, projectType: string): PickedProj
 	versionId: projectType === 'modpack' ? (hit.versionId ?? null) : null,
 })
 
+/** What Modrinth names as the loader of a project that runs on Minecraft itself. */
+const NEEDS_NO_LOADER = ['minecraft', 'datapack']
+
 const projectOf = (hit: SearchHit, server: boolean) =>
 	server
 		? serverProjectOf(
@@ -87,8 +87,12 @@ const projectOf = (hit: SearchHit, server: boolean) =>
 			)
 		: pickedFrom(
 				hit,
-				hit.projectTypes[0] ?? 'mod',
-				newInstanceLoaders.filter((loader) => loader !== 'vanilla' && hit.loaders.includes(loader)),
+				INSTANCE_TYPES.find((type) => hit.projectTypes.includes(type)) ?? 'mod',
+				projectLoaders.filter(
+					(loader) =>
+						hit.loaders.includes(loader) ||
+						(loader === 'vanilla' && NEEDS_NO_LOADER.some((each) => hit.loaders.includes(each))),
+				),
 			)
 
 /** Waits for typing to pause; a newer keystroke cancels the wait. */
@@ -127,7 +131,7 @@ export const ProjectSearch = Html.component({
 		matches: {
 			query: SearchProjects,
 			args: ({ model, props }) =>
-				model.open
+				model.open && model.query !== ''
 					? {
 							query: model.query,
 							index: 'relevance' as const,
@@ -144,14 +148,15 @@ export const ProjectSearch = Html.component({
 		update: {
 			ChangedOpen: ($, { open }) => $.evolve({ open }),
 			Typed: ($, { text }) =>
-				text === ''
-					? $.evolve({ text: '', query: '' })
-					: $.evolve({ text }).run(
+				text.trim() === ''
+					? $.evolve({ text, query: '' })
+					: $.evolve({ text, open: true }).run(
 							ProjectSearchDebounce.make({ text }).pipe(
 								Command.map(() => Message.Settled({ text })),
 							),
 						),
-			Settled: ($, { text }) => (text === $.model.text ? $.evolve({ query: text }) : $.model),
+			Settled: ($, { text }) =>
+				text === $.model.text ? $.evolve({ query: text.trim() }) : $.model,
 			Picked: ($, { id }) => {
 				const hit = AsyncResult.isSuccess($.queries.matches)
 					? $.queries.matches.value.hits.find(({ projectId }) => projectId === id)
@@ -169,14 +174,18 @@ export const ProjectSearch = Html.component({
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
 			const { server } = h.props
-			const hits = AsyncResult.isSuccess(h.queries.matches)
-				? h.queries.matches.value.hits
-				: undefined
+			const { matches } = h.queries
+			const hits =
+				model.text.trim() === '' || AsyncResult.isFailure(matches)
+					? []
+					: AsyncResult.isSuccess(matches)
+						? matches.value.hits
+						: undefined
 			return h.div.class('flex flex-col gap-4').children(
 				h.span.class('font-semibold text-contrast').children(t(messages.knownProject)),
 				ProjectCombobox(h, {
 					key: 'project',
-					open: model.open,
+					open: model.open && model.text !== '',
 					value: model.text,
 					results: hits?.map(({ projectId, title, iconUrl }) => ({
 						id: projectId,
@@ -185,7 +194,7 @@ export const ProjectSearch = Html.component({
 					})),
 					placeholder: t(messages.search),
 					loadingLabel: t(commonMessages.loadingLabel),
-					noResultsLabel: t(messages.noResults),
+					noResultsLabel: t(commonMessages.noResultsFoundLabel),
 					onInput: (text) => Message.Typed({ text }),
 					onOpenChange: (open) => Message.ChangedOpen({ open }),
 					onPick: (id) => Message.Picked({ id }),

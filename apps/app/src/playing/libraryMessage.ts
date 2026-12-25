@@ -1,11 +1,12 @@
 import { AccessibleShare, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
 import { IconConfig } from '@amberite/contracts/engine'
-import { RecentWorld } from '@amberite/contracts/playing'
+import { MinecraftAccountRequired, RecentWorld } from '@amberite/contracts/playing'
 import * as Schema from 'effect/Schema'
 import { UiSchema } from 'effect/ui'
 
 import { SettingsTab } from '../settings/message.ts'
 import { ShareFailed } from '../sharing/share-errors.ts'
+import { ActionFailed } from './commands.ts'
 import {
 	LibraryDisplay,
 	LibraryFilter,
@@ -34,12 +35,15 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClearedSelection: {},
 	HeldShift: { held: Schema.Boolean },
 	ClickedPlay: { instanceId: Schema.String },
+	/** Joins the server of the server project the instance plays. */
+	ClickedJoin: { instanceId: Schema.String, projectId: Schema.String },
 	/** Play on a world or server in Jump in. */
 	ClickedPlayWorld: { recent: RecentWorld },
 	HidFromHome: { recent: RecentWorld },
+	ClickedWorldShortcut: { recent: RecentWorld },
 	OpenedWorldFolder: { instanceId: Schema.String, world: Schema.String },
 	CopiedAddress: { address: Schema.String },
-	RefreshedJumpServers: {},
+	RefreshedJumpServer: { instanceId: Schema.String, address: Schema.String },
 	MeasuredJumpIn: { columns: Schema.Number },
 	ResizedJumpIn: { count: Schema.Number },
 	ClickedStop: { instanceId: Schema.String },
@@ -58,16 +62,18 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	OpenedAppSettings: { tab: SettingsTab },
 	ClickedRepair: { instanceId: Schema.String },
 	ClickedHide: { instanceId: Schema.String },
+	HidInstance: {},
 	SetGroups: { instanceId: Schema.String, groupIds: Schema.Array(Schema.String) },
-	ClickedDelete: { instances: Schema.Array(InstanceNamed) },
+	ClickedDelete: { instanceIds: Schema.Array(Schema.String) },
 	ConfirmedDelete: {},
 	CancelledDelete: {},
 	ClickedNewInstance: {},
+	ClickedSkipWelcome: {},
+	ChangedOffline: { offline: Schema.Boolean },
 	ClickedImport: {},
 	/** Cards were dropped on the group `to`. */
 	/** With `copy` they stay in their own groups too. */
 	MovedCards: { cards: Schema.Array(LibraryPick), to: Schema.String, copy: Schema.Boolean },
-	AddedToGroup: { instanceIds: Schema.Array(Schema.String), to: Schema.String },
 	/** The picked cards are where they were sent. */
 	PlacedCards: {},
 	ClickedNewGroup: { instanceIds: Schema.Array(Schema.String) },
@@ -83,6 +89,7 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClickedGroupPicks: {},
 	GroupedPicks: { id: Schema.String },
 	ClickedUngroupPicks: {},
+	UngroupedPicks: { picks: Schema.Array(LibraryPick) },
 	ClickedRename: { id: Schema.String },
 	ChangedRenaming: { renaming: Schema.Boolean },
 	RenamedGroup: { id: Schema.String, name: Schema.String },
@@ -104,9 +111,15 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	ClickedGiveUp: { shares: Schema.Array(AccessibleShare) },
 	ConfirmedGiveUp: {},
 	CancelledGiveUp: {},
+	/** The join of a server project's server started the game, updated the instance or failed. */
+	EndedJoin: {
+		instanceId: Schema.String,
+		failure: Schema.NullOr(Schema.Union([MinecraftAccountRequired, ActionFailed])),
+	},
 	NeededMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
-	FailedPlay: { reason: Schema.String },
+	FailedPlay: { failure: ActionFailed },
+	ClosedLaunchError: {},
 	FailedAction: { reason: Schema.String },
 	FinishedAction: {},
 })

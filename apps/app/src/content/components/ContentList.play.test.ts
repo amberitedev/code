@@ -16,11 +16,15 @@ import {
 	GetTeamMembers,
 	GetVersion,
 } from '@amberite/client-runtime/queries/modrinth'
+import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { type ContentGroup, type ContentRow, InstanceNotFound } from '@amberite/contracts/engine'
+import type { Project, Version } from '@amberite/contracts/modrinth'
 import { ProvideI18n } from '@amberite/ui/providers/i18n'
 import { ProvideNotifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
+import { FileUrls, Opener } from '@rsfx/platform-tauri'
+import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -42,6 +46,7 @@ import {
 	ChangeContentGroups,
 	CheckFiles,
 	SetSides,
+	ShowFile,
 	GroupChangeFailed,
 	RefreshUpdates,
 	RetryContent,
@@ -49,6 +54,7 @@ import {
 	StopWarning,
 	UploadContent,
 } from '../commands.ts'
+import { clientSettings } from '../../settings/fixtures.ts'
 import { defaultContentView, type GroupBy } from '../content-view.ts'
 import { KeptContentView, SaveContentView } from '../kept-view.ts'
 import { ContentListNoDeps } from './ContentList.ts'
@@ -68,6 +74,47 @@ const file = (name: string, row: Partial<ContentRow> = {}): ContentRow => ({
 	source_kind: null,
 	embedded_metadata: null,
 	...row,
+})
+
+const project = (id: string): Project => ({
+	id,
+	projectType: 'mod',
+	team: 'team',
+	title: id,
+	description: '',
+	body: '',
+	status: 'approved',
+	clientSide: 'required',
+	serverSide: 'required',
+	categories: [],
+	additionalCategories: [],
+	loaders: ['fabric'],
+	gameVersions: ['1.21.1'],
+	versions: [],
+	downloads: 0,
+	followers: 0,
+	license: { id: 'MIT', name: 'MIT' },
+	gallery: [],
+	published: DateTime.makeUnsafe(0),
+	updated: DateTime.makeUnsafe(0),
+})
+
+/** A version of Lithium, which needs Sodium. */
+const version = (id: string): Version => ({
+	id,
+	projectId: 'Lithium',
+	authorId: 'a',
+	name: id,
+	versionNumber: id,
+	versionType: 'release',
+	status: 'listed',
+	featured: false,
+	datePublished: DateTime.makeUnsafe(0),
+	downloads: 0,
+	loaders: ['fabric'],
+	gameVersions: ['1.21.1'],
+	dependencies: [{ projectId: 'Sodium', versionId: null, dependencyType: 'required' }],
+	files: [],
 })
 
 const speed: ContentGroup = {
@@ -100,8 +147,8 @@ const makeHost = (
 					Effect.succeed({ ...defaultContentView, groupBy: { mod: groupBy } }),
 				),
 				SaveContentView.toLayer(() => Effect.void),
-				GetProject.toLayer(() => Effect.never),
-				GetVersion.toLayer(() => Effect.never),
+				GetProject.toLayer(({ id }) => Effect.succeed(project(id))),
+				GetVersion.toLayer(({ id }) => Effect.succeed(version(id))),
 				GetTeamMembers.toLayer(() => Effect.never),
 				GetOrganization.toLayer(() => Effect.never),
 				ShowTab.toLayer(() => Effect.void),
@@ -113,6 +160,8 @@ const makeHost = (
 				CheckFiles.layer,
 				StopWarning.layer,
 				RetryContent.layer,
+				ShowFile.toLayer(() => Effect.never),
+				WatchClientSettings.toLayer(() => live(clientSettings)),
 			),
 		),
 	)
@@ -144,6 +193,8 @@ const makeHost = (
 					Layer.mock(Cores)({}),
 					Layer.mock(Backend)({}),
 					Layer.mock(Desktop)({}),
+					Layer.mock(Opener.Opener)({}),
+					Layer.succeed(FileUrls.FileUrls)({ url: (path) => path }),
 					Modrinth.layer({ userAgent: 'amberite/tests' }).pipe(
 						Layer.provide(Layer.succeed(HttpClient.HttpClient, offline)),
 						Layer.provide(Persistence.layerMemory),
@@ -196,5 +247,32 @@ it.effect('a tab keeps its filter to itself, and has it again on the way back', 
 		yield* play.expect(row('sodium.jar')).toBeAbsent()
 		yield* play.click(HtmlLocator.role('button', { name: 'Disabled' }))
 		yield* play.expect(row('sodium.jar')).toExist()
+	}).pipe(Effect.provide([TestHost.layer(), Reactivity.layer])),
+)
+
+it.effect('shows every mod Modrinth knows, and warns before one another needs is deleted', () =>
+	Effect.gen(function* () {
+		const play = yield* HtmlPlay.make(
+			makeHost(
+				[
+					file('sodium.jar', { project_id: 'Sodium' }),
+					file('lithium.jar', { project_id: 'Lithium', version_id: '1.0.0' }),
+				],
+				'none',
+			),
+			{},
+		)
+		yield* fadeIn
+		const row = (name: string) => HtmlLocator.role('checkbox', { name: `Select ${name}` })
+		yield* play.expect(row('Sodium')).toExist()
+		yield* play.expect(row('Lithium')).toExist()
+
+		yield* play.click(row('Sodium'))
+		yield* play.click(
+			HtmlLocator.role('button', { name: 'Delete' }).pipe(
+				Locator.inside(HtmlLocator.role('toolbar')),
+			),
+		)
+		yield* play.expect(HtmlLocator.role('button', { name: 'Delete anyway' })).toExist()
 	}).pipe(Effect.provide([TestHost.layer(), Reactivity.layer])),
 )

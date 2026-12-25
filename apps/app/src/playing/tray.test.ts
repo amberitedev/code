@@ -1,7 +1,7 @@
 import * as DateTime from 'effect/DateTime'
 import { expect, test } from 'vite-plus/test'
 
-import { playtime, trayKeys } from './tray.ts'
+import { latestStart, primaryKey, trayKeys } from './tray.ts'
 
 const at = (iso: string) => DateTime.makeUnsafe(iso)
 const process = (id: string, startTime: string) => ({
@@ -12,20 +12,24 @@ const process = (id: string, startTime: string) => ({
 	startTime: at(startTime),
 })
 
-test('the newest key leads until the user picks another, and a crash takes its place in time', () => {
+test('the newest game or crash is primary until the user picks another', () => {
 	const older = process('older', '2026-01-01T10:00:00Z')
 	const newer = process('newer', '2026-01-01T11:00:00Z')
 	const crash = { instanceId: 'local:gone', instanceName: 'Gone', at: at('2026-01-01T10:30:00Z') }
-	const ids = (chosen: string | null) =>
-		trayKeys([older, newer], [crash], chosen).map((key) => key.id)
+	const keys = trayKeys([older, newer], [crash])
 
-	expect(ids(null)).toEqual(['newer', 'crash:local:gone', 'older'])
-	expect(ids('older')).toEqual(['older', 'newer', 'crash:local:gone'])
-	expect(ids('stopped')).toEqual(['newer', 'crash:local:gone', 'older'])
+	expect(keys.map(({ id }) => id)).toEqual(['newer', 'crash:local:gone', 'older'])
+	const primary = (chosen: string) =>
+		primaryKey(keys, { id: chosen, latestStart: latestStart(keys) })?.id
+	expect(primaryKey(keys, null)?.id).toBe('newer')
+	expect(primary('older')).toBe('older')
+	expect(primary('stopped')).toBe('newer')
 })
 
-test('playtime counts whole minutes since the start', () => {
-	const start = Date.parse('2026-01-01T10:00:00Z')
-	expect(playtime(start, Date.parse('2026-01-01T10:42:59Z'))).toEqual({ hours: 0, minutes: 42 })
-	expect(playtime(start, Date.parse('2026-01-01T11:12:00Z'))).toEqual({ hours: 1, minutes: 12 })
+test('a game that starts takes the place of the one the user picked', () => {
+	const older = process('older', '2026-01-01T10:00:00Z')
+	const newer = process('newer', '2026-01-01T11:00:00Z')
+	const chosen = { id: 'older', latestStart: latestStart(trayKeys([older], [])) }
+
+	expect(primaryKey(trayKeys([older, newer], []), chosen)?.id).toBe('newer')
 })

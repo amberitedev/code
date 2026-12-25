@@ -29,6 +29,22 @@ it.effect('a system theme follows the system', () =>
 	),
 )
 
+it.effect('a system theme shows the dark theme last picked while the system is dark', () =>
+	Effect.map(
+		HtmlScene.make(
+			ProvideTheme,
+			{ initial: 'oled' as const },
+			{ elements: Html, view: (_, h) => h.div() },
+		),
+		(s) => {
+			s.resolve(ApplyTheme, Component.noop)
+				.subscription('settings-theme:null', { _tag: 'PickedTheme', theme: 'system' })
+				.expectExact(ApplyTheme.make({ preferred: 'system', active: 'oled' }))
+				.resolve(ApplyTheme, Component.noop)
+		},
+	),
+)
+
 it.effect('the stored theme is the last one kept, else cocoa', () =>
 	Effect.gen(function* () {
 		expect(yield* storedTheme).toBe('cocoa')

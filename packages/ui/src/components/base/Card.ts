@@ -30,10 +30,10 @@ export const Card = Html.component({
 		const collapsible = h.props.collapsible ?? false
 		return h.div.class('card', h.props.class).children(
 			(h.props.hasHeader || collapsible) &&
-				h.div.class('flex [&_h1]:my-0 not-last:mb-(--gap-lg)').children(
+				h.div.class('flex [&_:is(h1,h2,h3,h4)]:my-0 not-last:mb-(--gap-lg)').children(
 					h.slots.header,
 					collapsible &&
-						h.div.class('btn-group ml-auto mr-0').children(
+						h.div.class('ml-auto flex flex-wrap gap-2').children(
 							IconButton(h, { label: 'Toggle details' })
 								.on('click', Message.ToggledCollapsed())
 								.children(

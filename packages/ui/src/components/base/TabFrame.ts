@@ -37,13 +37,13 @@ export interface TabFrameOptions<M, V extends string> {
 }
 
 const frameSize = {
-	sm: 'h-9 gap-0.5 p-px',
-	md: 'gap-1 p-[3px]',
+	sm: 'h-9 gap-0.5 rounded-xl p-px',
+	md: 'gap-1 rounded-[14px] p-[3px]',
 }
 
 const tabSize = {
-	sm: 'h-8 px-3 text-sm font-medium',
-	md: 'h-[34px] px-3 text-base font-semibold',
+	sm: 'h-8 rounded-[10px] px-3 text-sm font-medium',
+	md: 'h-[34px] rounded-[10px] px-3 text-base font-semibold',
 }
 
 const layouts = {
@@ -54,12 +54,12 @@ const layouts = {
 
 /** The frame's look, for a row of choices that isn't the kit's `Tabs`. */
 export const tabFrameClass = (size: TabFrameSize, layout: keyof typeof layouts = 'fit') =>
-	`tab-frame relative min-w-0 items-center overflow-x-auto rounded-xl border border-solid border-surface-5 ${frameSize[size]} ${layouts[layout]}`
+	`tab-frame relative min-w-0 items-center overflow-x-auto border border-solid border-surface-5 ${frameSize[size]} ${layouts[layout]}`
 
 /** One choice in a frame. Mark an unpicked one with `data-idle` for its hover. */
 export const tabFrameTabClass = (size: TabFrameSize, active: boolean, color = 'brand') =>
 	[
-		'tab-frame-tab relative z-[1] flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-md border border-solid border-transparent bg-transparent leading-5 no-underline outline-hidden focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-brand-shadow aria-disabled:cursor-not-allowed',
+		'tab-frame-tab no-click-animation relative z-[1] flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap border border-solid border-transparent bg-transparent leading-5 no-underline outline-hidden focus-visible:ring-4 focus-visible:ring-brand-shadow aria-disabled:cursor-not-allowed',
 		tabSize[size],
 		active
 			? color === 'neutral'
@@ -72,7 +72,7 @@ export const tabFrameTabClass = (size: TabFrameSize, active: boolean, color = 'b
 
 /** The highlight, placed by `--active-tab-left` and `--active-tab-right`. */
 export const tabFrameSliderClass = (size: TabFrameSize) =>
-	`tab-frame-slider pointer-events-none absolute rounded-md border border-solid ${size === 'sm' ? 'inset-y-px' : 'inset-y-[3px]'}`
+	`tab-frame-slider pointer-events-none absolute rounded-[10px] border border-solid ${size === 'sm' ? 'inset-y-px' : 'inset-y-[3px]'}`
 
 /**
  * A row of choices with a highlight that slides to the picked one, on the kit's `Tabs`. Draw it as

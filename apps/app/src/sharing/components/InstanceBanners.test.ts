@@ -7,6 +7,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { instance } from '../../playing/testInstance.ts'
+import { Pushes } from '../pushes.ts'
 import { InstanceBannersNoDeps } from './InstanceBanners.ts'
 
 const shared = (role: 'owner' | 'member', status: 'stale' | 'upToDate') =>
@@ -33,6 +34,7 @@ const scene = (
 		steps(
 			scene
 				.shared(I18n, englishIntl)
+				.shared(Pushes, { ongoing: [], uploads: [] })
 				.loaded('cores', [])
 				.loaded('accounts', {
 					signedIn: { userId: props.signedInAs, token: 'token' },

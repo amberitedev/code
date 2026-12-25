@@ -24,6 +24,12 @@ export const TrackedRun = Schema.Struct({
 	rate: Schema.NullOr(Schema.Number),
 	/** Seconds until that download is done. */
 	eta: Schema.NullOr(Schema.Number),
+	/** How many items a bulk update updates, once it knows. */
+	items: Schema.NullOr(Schema.Number),
+	/** When this App first saw it. */
+	startedAt: Schema.Number,
+	/** When it left the engine's list without having failed: it is done, or was cancelled. */
+	finishedAt: Schema.NullOr(Schema.Number),
 })
 export type TrackedRun = typeof TrackedRun.Type
 
@@ -152,36 +158,72 @@ const sampleOf = (run: WorkflowRun, before: Sample | null, now: number): Sample 
 	return { phase, current, total, at: now, rate: smoothed }
 }
 
+const itemsOf = ({ workflow, phase, progress }: WorkflowRun, before: number | null) =>
+	workflow === 'BulkUpdateContent' &&
+	(phase === 'downloading_content' || phase === 'finalizing') &&
+	progress !== null &&
+	progress.total > 0
+		? progress.total
+		: before
+
 interface Tracked {
-	readonly overall: number
+	readonly tracked: TrackedRun
 	readonly sample: Sample | null
+	/** Where it last failed. */
+	readonly failedAt: string | null
 }
 export type Tracking = ReadonlyMap<string, Tracked>
 
-/** Adds each run's latest report to what the ones before it said. */
+const pointOf = ({ phase, progress }: WorkflowRun) => `${phase}:${progress?.current}`
+
+/**
+ * Whether a run that left the list finished. One that failed runs again to undo what it did when
+ * it is dismissed, but gets no further.
+ */
+const finished = ({ tracked: { run }, failedAt }: Tracked) =>
+	run.status._tag === 'Running' && failedAt !== pointOf(run)
+
+/**
+ * Adds each run's latest report to what the ones before it said. An engine drops a run once it
+ * finishes, so the finished ones are kept here, for as long as the App follows that engine.
+ */
 export const track = (
 	before: Tracking,
 	runs: ReadonlyArray<WorkflowRun>,
 	now: number,
 ): readonly [Tracking, ReadonlyArray<TrackedRun>] => {
 	const next = new Map<string, Tracked>()
-	const tracked = runs.map((run) => {
+	for (const run of runs) {
 		const known = before.get(run.executionId)
 		const sample = sampleOf(run, known?.sample ?? null, now)
-		const overall = overallOf(run, known?.overall ?? 0)
-		next.set(run.executionId, { overall, sample })
 		const rate = sample?.rate ?? null
-		return {
-			run,
-			overall,
-			rate,
-			eta: sample === null || rate === null ? null : (sample.total - sample.current) / rate,
-		}
-	})
-	return [next, tracked]
+		next.set(run.executionId, {
+			sample,
+			failedAt: run.status._tag === 'Failed' ? pointOf(run) : (known?.failedAt ?? null),
+			tracked: {
+				run,
+				overall: overallOf(run, known?.tracked.overall ?? 0),
+				rate,
+				eta: sample === null || rate === null ? null : (sample.total - sample.current) / rate,
+				items: itemsOf(run, known?.tracked.items ?? null),
+				startedAt: known?.tracked.startedAt ?? now,
+				finishedAt: null,
+			},
+		})
+	}
+	for (const [id, known] of before) {
+		const { tracked } = known
+		if (!next.has(id) && finished(known))
+			next.set(id, {
+				...known,
+				sample: null,
+				tracked: { ...tracked, rate: null, eta: null, finishedAt: tracked.finishedAt ?? now },
+			})
+	}
+	return [next, [...next.values()].map(({ tracked }) => tracked)]
 }
 
-/** The installs at `where` that have not finished, each with how far and how fast it goes. */
+/** The installs at `where`, each with how far and how fast it goes, and the ones that ended since. */
 export class TrackedRuns extends Query.StreamService<TrackedRuns>()('downloads/TrackedRuns', {
 	args: { where: Where },
 	reactivityKeys: ({ where }) => feedKeys(where),

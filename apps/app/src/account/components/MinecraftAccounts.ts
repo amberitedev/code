@@ -11,11 +11,14 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { InnerHtml } from '@amberite/ui/directives/html'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
 import LogInIcon from '@modrinth/assets/icons/log-in.svg?view'
 import MessagesSquareIcon from '@modrinth/assets/icons/messages-square.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -24,6 +27,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { DebugInformation } from '../../troubleshooting/DebugInformation.ts'
 import { minecraftAuthErrors } from '../minecraft-sign-in-errors.ts'
 import { minecraftHead } from './MinecraftHead.ts'
 
@@ -41,7 +45,8 @@ const asFailure = (error: { readonly message: string }) =>
 
 /**
  * Signs in to Minecraft in its own window and plays as the new account. Closing the window is no
- * failure. Someone who never signed in to Amberite here is signed in to it too. The sidebar's card, the onboarding checklist and the failure modal each offer it.
+ * failure. Someone who never signed in to Amberite here is signed in to it too. The sidebar's card,
+ * the onboarding checklist and the failure modal each offer it.
  */
 export class SignInToMinecraft extends Command.Service<SignInToMinecraft>()(
 	'account/SignInToMinecraft',
@@ -65,40 +70,28 @@ export class SignInToMinecraft extends Command.Service<SignInToMinecraft>()(
 
 export class SetActiveMinecraftAccount extends Command.Service<SetActiveMinecraftAccount>()(
 	'account/SetActiveMinecraftAccount',
-	{ args: { id: Schema.String } },
+	{ args: { id: Schema.String }, error: Schema.String },
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
 			(desktop) =>
 				({ id }) =>
-					desktop
-						.SetActiveMinecraftAccount({ id })
-						.pipe(
-							Effect.catch((error) =>
-								Effect.logWarning('Could not switch the Minecraft account', error),
-							),
-						),
+					desktop.SetActiveMinecraftAccount({ id }).pipe(Effect.mapError((error) => error.message)),
 		),
 	)
 }
 
 class RemoveMinecraftAccount extends Command.Service<RemoveMinecraftAccount>()(
 	'account/RemoveMinecraftAccount',
-	{ args: { id: Schema.String } },
+	{ args: { id: Schema.String }, error: Schema.String },
 ) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
 			(desktop) =>
 				({ id }) =>
-					desktop
-						.RemoveMinecraftAccount({ id })
-						.pipe(
-							Effect.catch((error) =>
-								Effect.logWarning('Could not remove the Minecraft account', error),
-							),
-						),
+					desktop.RemoveMinecraftAccount({ id }).pipe(Effect.mapError((error) => error.message)),
 		),
 	)
 }
@@ -109,11 +102,14 @@ const MinecraftSignInErrorEvents = UiSchema.TaggedEnum({ Hide: {}, SignInAgain: 
 
 /**
  * Why a Minecraft sign-in failed and how to fix it, or, for a failure it cannot name, where to
- * look. The parent owns `failure`: null closes it.
+ * look. The parent owns `failure`: null closes it. It stays open while the user signs in again.
  */
 export const MinecraftSignInErrorModal = Html.component({
 	name: 'MinecraftSignInErrorModal',
-	props: Schema.Struct({ failure: Schema.NullOr(MinecraftSignInFailed) }),
+	props: Schema.Struct({
+		failure: Schema.NullOr(MinecraftSignInFailed),
+		signingIn: Schema.optional(Schema.Boolean),
+	}),
 	model: Schema.Null,
 	message: ModalMessage,
 	events: MinecraftSignInErrorEvents,
@@ -123,15 +119,14 @@ export const MinecraftSignInErrorModal = Html.component({
 	init: () => null,
 	update: {
 		Hid: ($) => $.emit(MinecraftSignInErrorEvents.Hide()),
-		ClickedSignInAgain: ($) =>
-			$.emit(MinecraftSignInErrorEvents.Hide()).emit(MinecraftSignInErrorEvents.SignInAgain()),
+		ClickedSignInAgain: ($) => $.emit(MinecraftSignInErrorEvents.SignInAgain()),
 	},
 	view: (h) => {
 		const { failure } = h.props
 		const known =
 			failure === null || failure.reason === 'unknown' ? null : minecraftAuthErrors[failure.reason]
 		return NewModal(h, {
-			props: { open: failure !== null, header: 'Sign in failed', maxWidth: '548px' },
+			props: { open: failure !== null, header: 'Sign in Failed', maxWidth: '548px' },
 			onEmit: { Hide: () => ModalMessage.Hid(), AfterHide: () => undefined },
 			slots: {
 				body: h.div.class('flex flex-col gap-6').children(
@@ -199,28 +194,25 @@ export const MinecraftSignInErrorModal = Html.component({
 										),
 									),
 					),
-					h.div
-						.class('flex items-center gap-1')
-						.children(
-							ButtonLink(h, { href: 'https://support.modrinth.com' })
-								.class('flex-1')
-								.children(MessagesSquareIcon(h), ' Contact support'),
-							Button(h, { type: 'colored', color: 'brand' })
-								.class('flex-1')
-								.on('click', ModalMessage.ClickedSignInAgain())
-								.children(LogInIcon(h), ' Sign in again'),
-						),
+					h.div.class('flex items-center gap-1').children(
+						ButtonLink(h, { href: 'https://support.modrinth.com' })
+							.class('flex-1')
+							.on('click', ModalMessage.Hid())
+							.children(MessagesSquareIcon(h), ' Contact support'),
+						Button(h, {
+							type: 'colored',
+							color: 'brand',
+							disabled: h.props.signingIn === true,
+						})
+							.class('flex-1')
+							.on('click', ModalMessage.ClickedSignInAgain())
+							.children(LogInIcon(h), ' Sign in again'),
+					),
 					failure !== null &&
-						h.details
-							.class('border-0 border-t border-solid border-surface-5 pt-2')
-							.children(
-								h.summary
-									.class('cursor-pointer py-2 font-extrabold text-contrast')
-									.children('Debug information'),
-								h.pre
-									.class('m-0 rounded-2xl bg-surface-2 p-3 text-xs break-words whitespace-pre-wrap')
-									.children(failure.detail || 'No error message.'),
-							),
+						DebugInformation(h, {
+							key: 'debug',
+							props: { text: failure.detail || 'No error message.', open: false },
+						}),
 				),
 			},
 		})
@@ -228,7 +220,7 @@ export const MinecraftSignInErrorModal = Html.component({
 })
 
 const ITEM =
-	'flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-3 py-2 text-left text-base leading-5 font-semibold text-contrast hover:bg-surface-4 focus-visible:bg-surface-4 disabled:cursor-not-allowed disabled:opacity-50'
+	'flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-3 py-2 text-left text-base leading-5 font-semibold hover:bg-surface-4 focus-visible:bg-surface-4 disabled:cursor-not-allowed disabled:opacity-50'
 
 const Message = UiSchema.TaggedEnum({
 	ClickedSignIn: {},
@@ -236,7 +228,14 @@ const Message = UiSchema.TaggedEnum({
 	FailedSignIn: { failure: MinecraftSignInFailed },
 	ClickedSetActive: { id: Schema.String },
 	ClickedRemove: { id: Schema.String },
+	ChangedAccounts: {},
+	FailedChange: { detail: Schema.String },
 	HidFailure: {},
+})
+
+const changed = Command.match({
+	onSuccess: () => Message.ChangedAccounts(),
+	onFailure: (detail: string) => Message.FailedChange({ detail }),
 })
 
 /**
@@ -266,8 +265,20 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 			),
 		SignedIn: ($) => $.evolve({ signingIn: false, failure: null }),
 		FailedSignIn: ($, { failure }) => $.evolve({ signingIn: false, failure }),
-		ClickedSetActive: ($, { id }) => $.run(SetActiveMinecraftAccount.make({ id })),
-		ClickedRemove: ($, { id }) => $.run(RemoveMinecraftAccount.make({ id })),
+		ClickedSetActive: ($, { id }) => $.run(SetActiveMinecraftAccount.make({ id }).pipe(changed)),
+		ClickedRemove: ($, { id }) => $.run(RemoveMinecraftAccount.make({ id }).pipe(changed)),
+		ChangedAccounts: ($) => $.model,
+		FailedChange: ($, { detail }) =>
+			$.send(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+						text: detail,
+						type: 'error',
+					},
+				}),
+			),
 		HidFailure: ($) => $.evolve({ failure: null }),
 	},
 	view: (h, model) => {
@@ -277,7 +288,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 			: []
 		const active = accounts.find((account) => account.active)
 		const errorModal = MinecraftSignInErrorModal(h, {
-			props: { failure: model.failure },
+			props: { failure: model.failure, signingIn: model.signingIn },
 			onEmit: {
 				Hide: () => Message.HidFailure(),
 				SignInAgain: () => Message.ClickedSignIn(),
@@ -292,7 +303,10 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 					h.span.children(intl.formatMessage(messages.notSignedIn)),
 					Button(h, { type: 'colored', color: 'brand', disabled: model.signingIn })
 						.on('click', Message.ClickedSignIn())
-						.children(LogInIcon(h), intl.formatMessage(messages.signInToMinecraft)),
+						.children(
+							(model.signingIn ? SpinnerIcon : LogInIcon)(h),
+							intl.formatMessage(messages.signInToMinecraft),
+						),
 					errorModal,
 				)
 		return h.div.class('contents').children(
@@ -300,7 +314,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 				props: {
 					closeOnClick: true,
 					class:
-						'button-base group/account flex w-full cursor-pointer items-center gap-2 rounded-xl border border-solid border-surface-5 bg-button-bg px-3 py-2 text-left',
+						'group/account flex w-full cursor-pointer items-center gap-2 rounded-xl border border-solid border-surface-5 bg-button-bg px-3 py-2 text-left font-semibold',
 					panelClass: 'flex !w-(--anchor-width) flex-col p-2',
 				},
 				slots: {
@@ -342,7 +356,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 											type: 'button',
 											'aria-pressed': account.active ? 'true' : 'false',
 										})
-										.class(ITEM, 'pr-11')
+										.class(ITEM, 'pr-11', account.active ? 'text-contrast' : 'text-primary')
 										.pipe((row) =>
 											account.active
 												? row
@@ -383,7 +397,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 							.key('add-account')
 							.attr('type', 'button')
 							.disabled(model.signingIn)
-							.class(ITEM)
+							.class(ITEM, 'text-contrast')
 							.on('click', Message.ClickedSignIn())
 							.children(
 								PlusIcon(h).class('size-5 shrink-0 text-primary'),

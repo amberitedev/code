@@ -101,10 +101,9 @@ export const LibraryCard = <M, R = never>(
 	return h.div
 		.key(card.key)
 		.class(
-			'group/card card-shadow relative flex w-full min-w-0 select-none overflow-clip border border-solid bg-surface-3 text-left transition-[border-color,filter]',
-			selected
-				? '[border-color:color-mix(in_srgb,var(--color-text-primary)_40%,transparent)] brightness-110'
-				: 'border-divider',
+			'group/card card-surface relative flex w-full min-w-0 select-none overflow-clip text-left transition-[background-color,border-color,filter]',
+			selected &&
+				'[border-color:color-mix(in_srgb,var(--color-text-primary)_40%,transparent)] brightness-110',
 			card.inert === true
 				? 'cursor-default opacity-50'
 				: (press !== undefined || select?.selecting === true) && 'hover:brightness-110',

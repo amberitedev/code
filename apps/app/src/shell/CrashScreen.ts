@@ -32,8 +32,8 @@ const Message = UiSchema.TaggedEnum({
 })
 
 /**
- * Covers the App when a page or the App itself breaks, instead of leaving it blank. Its words are
- * plain English: it also shows when what holds the translations is what broke.
+ * Fills a page's place when it breaks, or the window when the App itself does, instead of leaving it
+ * blank. Its words are plain English: it also shows when what holds the translations is what broke.
  */
 export const CrashScreen = Html.component({
 	name: 'CrashScreen',
@@ -73,7 +73,8 @@ export const CrashScreen = Html.component({
 			const report = [`Amberite ${version}`, `Route: ${route}`, detail].join('\n')
 			return h.div
 				.class(
-					'fixed inset-0 z-[9999] flex flex-col justify-center gap-4 overflow-auto bg-black p-10 text-white',
+					'inset-0 flex flex-col justify-center gap-4 overflow-auto p-10',
+					canRetry ? 'absolute bg-bg text-contrast' : 'fixed z-[9999] bg-black text-white',
 				)
 				.children(
 					h.h1.class('m-0 text-2xl font-semibold').children('Something broke'),

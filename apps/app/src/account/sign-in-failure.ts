@@ -5,9 +5,9 @@ import type {
 } from '@amberite/contracts/accounts'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import type { VIntl } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 
 const messages = defineMessages({
-	title: { id: 'app.account.sign-in-failed', defaultMessage: 'Could not sign in' },
 	unreachable: {
 		id: 'app.account.sign-in-failed.amberite-unreachable',
 		defaultMessage: 'Could not reach Amberite. Check your connection and try again.',
@@ -24,10 +24,6 @@ const messages = defineMessages({
 		id: 'app.account.sign-in-failed.unknown',
 		defaultMessage: 'Something went wrong while signing in. Try again.',
 	},
-	linkTitle: {
-		id: 'app.account.link-failed',
-		defaultMessage: 'Could not link the Minecraft account',
-	},
 	taken: {
 		id: 'app.account.link-failed.taken',
 		defaultMessage: '{name} already belongs to another Amberite account.',
@@ -41,7 +37,7 @@ const messages = defineMessages({
 /** The notification for a failed Amberite sign-in. */
 export const signInFailedNotification = (intl: VIntl, { reason }: SignInFailed) =>
 	({
-		title: intl.formatMessage(messages.title),
+		title: intl.formatMessage(commonMessages.errorNotificationTitle),
 		text: intl.formatMessage(messages[reason]),
 		type: 'error',
 	}) as const
@@ -52,7 +48,7 @@ export const linkFailedNotification = (
 	failure: SignInFailed | MinecraftAccountTaken | TooManyMinecraftAccounts,
 ) =>
 	({
-		title: intl.formatMessage(messages.linkTitle),
+		title: intl.formatMessage(commonMessages.errorNotificationTitle),
 		text:
 			failure._tag === 'TooManyMinecraftAccounts'
 				? intl.formatMessage(messages.tooMany, { limit: failure.limit })

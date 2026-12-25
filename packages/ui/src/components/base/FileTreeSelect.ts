@@ -13,6 +13,7 @@ import { useFormatDateTime } from '../../composables/format-date-time.ts'
 import { defineMessages } from '../../composables/i18n.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { getDirectoryIcon, getFileIcon } from '../../utils/auto-icons.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { Checkbox } from './Checkbox.ts'
 
 const messages = defineMessages({
@@ -303,12 +304,12 @@ export const FileTreeSelect = Html.component({
 								: toggle
 						return h.div
 							.key(entry.path)
-							.attrs({ role: 'button', tabindex: '0', title: entry.tooltip })
+							.attrs({ role: 'button', tabindex: '0' })
 							.class(
-								'group flex w-full min-w-0 select-none items-center gap-2.5 border-0 border-t border-solid border-surface-4 p-3 text-left first:border-t-0 focus:!outline-none',
+								'group flex w-full min-w-0 select-none items-center gap-2.5 border-0 border-t border-solid border-surface-4 p-3 text-left focus:!outline-none',
 								background(index + (path === '' ? 0 : 1)),
 								disabled && !entry.directory
-									? 'cursor-not-allowed opacity-50'
+									? 'relative cursor-not-allowed opacity-50'
 									: 'cursor-pointer hover:bg-surface-2.5',
 							)
 							.on('click', () => press)
@@ -335,12 +336,16 @@ export const FileTreeSelect = Html.component({
 											'size-5 group-hover:text-contrast group-focus-visible:text-contrast',
 										),
 									),
-								h.span
-									.class(
-										'min-w-0 flex-1 truncate text-primary group-hover:text-contrast group-focus-visible:text-contrast',
-									)
-									.attr('title', entry.tooltip === undefined ? entry.name : undefined)
-									.children(entry.name),
+								Tooltip(h, {
+									key: `name:${entry.path}`,
+									text: entry.name,
+									truncated: true,
+									trigger: h.a
+										.class(
+											'no-click-animation min-w-0 flex-1 truncate text-primary no-underline group-hover:text-contrast group-focus-visible:text-contrast',
+										)
+										.children(entry.name),
+								}),
 								h.div.class('ml-2 flex shrink-0 items-center gap-4').children(
 									h.span
 										.class('hidden w-[92px] truncate text-left text-primary sm:block')
@@ -366,6 +371,13 @@ export const FileTreeSelect = Html.component({
 										)
 										.attr('aria-hidden', 'true'),
 								),
+								// A tooltip needs a link or a button, which the row can't be around its checkbox.
+								entry.tooltip !== undefined &&
+									Tooltip(h, {
+										key: `disabled:${entry.path}`,
+										text: entry.tooltip,
+										trigger: h.a.class('no-click-animation absolute inset-0 cursor-not-allowed'),
+									}),
 							)
 					}),
 					// A folder is never shorter than the root, so opening one does not move the modal.

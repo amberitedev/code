@@ -224,6 +224,8 @@ export const InstallationSettings = Html.component({
 		/** Something else is changing it. */
 		busy: Schema.Boolean,
 		busyMessage: Schema.NullOr(Schema.String),
+		/** Repairs and unlinks without asking, as the user's settings say. */
+		skipWarnings: Schema.optional(Schema.Boolean),
 		/** The change the parent is making now. */
 		running: Schema.NullOr(Schema.Literals(['save', 'repair', 'reinstall', 'unlink'])),
 	}),
@@ -311,7 +313,10 @@ export const InstallationSettings = Html.component({
 					$.evolve({ pending: null, draft: null }).emit(InstallationSettingsEvents.Reset()),
 				CancelledContentChange: () => $.evolve({ pending: null }),
 				Asked: ({ action, shift }) =>
-					shift && action !== 'repair' ? act(action) : $.evolve({ asking: action }),
+					(shift && action !== 'repair') ||
+					($.props.skipWarnings === true && action !== 'reinstall')
+						? act(action)
+						: $.evolve({ asking: action }),
 				Confirmed: ({ action }) => act(action),
 				CancelledAction: () => $.evolve({ asking: null }),
 				ClickedChangeVersion: () => $.emit(InstallationSettingsEvents.ChangeVersion()),

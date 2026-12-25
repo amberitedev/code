@@ -1,5 +1,4 @@
 import { OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
-import { ConfirmModal, ConfirmModalEvents } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
@@ -11,6 +10,7 @@ import { englishIntl } from '../../i18n.ts'
 import { clientSettings } from '../../settings/fixtures.ts'
 import { RemoveInstance } from '../commands.ts'
 import { instance } from '../testInstance.ts'
+import { DeleteInstanceModal, DeleteInstanceModalEvents } from './DeleteInstanceModal.ts'
 import { GoHome } from './InstanceFrame.ts'
 import {
 	DragDivider,
@@ -65,7 +65,7 @@ it.effect('goes home once the instance of the open page is deleted', () => {
 		scene
 			.mounted(DragDivider, null)
 			.childEmit(Menu, open.id, MenuEvents.Picked({ value: 'delete' }))
-			.childEmit(ConfirmModal, 'delete-instance', ConfirmModalEvents.Proceed())
+			.childEmit(DeleteInstanceModal, 'delete-instance', DeleteInstanceModalEvents.Confirmed())
 			.resolve(RemoveInstance, Component.noop)
 			.expectExact(GoHome.make())
 			.resolve(GoHome, Component.noop),

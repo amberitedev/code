@@ -156,6 +156,7 @@ const InstanceTroubleshootingNoDeps = Html.component({
 							url === null ? messages.textCopiedTitle : messages.linkCopiedTitle,
 						),
 						text: url ?? $.reads.intl.formatMessage(messages.textCopiedText),
+						...(url !== null && { copyText: url }),
 						type: 'success',
 					},
 				}),

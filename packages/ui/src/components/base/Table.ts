@@ -126,6 +126,7 @@ export const Table = <
 		tableLayout = 'fixed',
 		rowBelowVisible,
 		noShadow = false,
+		noFrame = false,
 		rowClass,
 		rowClickable,
 		onRowClick,
@@ -156,6 +157,8 @@ export const Table = <
 		readonly tableLayout?: TableLayout | undefined
 		/** For a table inside a dialog, which already stands out from the page. */
 		readonly noShadow?: boolean | undefined
+		/** For a table inside a card that already has the border and corners. */
+		readonly noFrame?: boolean | undefined
 		readonly rowBelowVisible?: boolean | ((row: T, index: number) => boolean) | undefined
 		readonly rowClass?: string | ((row: T, index: number) => string) | undefined
 		readonly rowClickable?: boolean | ((row: T, index: number) => boolean) | undefined
@@ -237,7 +240,7 @@ export const Table = <
 		const rowCheckbox = Checkbox(h, {
 			key: `${rowIdKey}-select`,
 			value: selected,
-			class: 'shrink-0 p-4 -outline-offset-[14px] outline rounded-2xl',
+			class: 'shrink-0 p-4 -outline-offset-[14px] outline-solid rounded-2xl',
 			onClick:
 				onSelect &&
 				(({ shift }) => {
@@ -332,8 +335,13 @@ export const Table = <
 		)
 		.style(tableMinWidth ? { minWidth: tableMinWidth } : {})
 
+	const frameClass = [
+		'card-surface overflow-hidden bg-transparent',
+		noShadow && 'shadow-none',
+		noFrame && '!rounded-none !border-0',
+	]
 	const frame = (table: typeof tableElement, body: View.Content<M, R>) =>
-		h.div.class('card-surface overflow-hidden bg-transparent', noShadow && 'shadow-none').children(
+		h.div.class(...frameClass).children(
 			header !== undefined &&
 				h.div
 					.class('border-solid border-0 border-b border-surface-4 bg-surface-3 p-4')
@@ -386,7 +394,9 @@ export const Table = <
 																text: column.label,
 																truncated: true,
 																trigger: h.a
-																	.class('min-w-0 truncate text-inherit no-underline')
+																	.class(
+																		'no-click-animation min-w-0 truncate text-inherit no-underline',
+																	)
 																	.children(column.label ?? ''),
 															}),
 															column.enableSorting &&

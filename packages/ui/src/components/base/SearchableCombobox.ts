@@ -103,24 +103,32 @@ export const SearchableCombobox = Html.component({
 							wrapperClass: 'w-full',
 							input: combobox.input,
 							trailing: [
-								ChevronLeftIcon(h)
-									.attr('aria-hidden', 'true')
+								combobox
+									.trigger(h.button)
+									.attrs({ tabindex: '-1', 'aria-label': 'Toggle dropdown' })
 									.class(
-										'size-5 text-secondary transition-transform duration-150',
-										model.open && combobox.side !== 'top'
-											? '[transform:rotate(90deg)]'
-											: '[transform:rotate(-90deg)]',
+										'-m-2 flex size-7 shrink-0 cursor-pointer items-center justify-center border-none bg-transparent p-0 text-secondary disabled:cursor-not-allowed',
+									)
+									.children(
+										ChevronLeftIcon(h)
+											.attr('aria-hidden', 'true')
+											.class(
+												'pointer-events-none size-5 transition-transform duration-150',
+												model.open && combobox.side !== 'top'
+													? '[transform:rotate(90deg)]'
+													: '[transform:rotate(-90deg)]',
+											),
 									),
 							],
 						}),
 					),
 					// The build's badge sits after the text the field shows.
-					model.search === null &&
+					!model.open &&
 						selected?.channel !== undefined &&
 						h.div
 							.attr('aria-hidden', 'true')
 							.class(
-								'pointer-events-none absolute inset-y-0 left-3 right-10 z-[1] flex items-center gap-2 font-medium',
+								'pointer-events-none absolute inset-y-0 left-3 right-8 z-[1] flex items-center gap-2 font-medium',
 							)
 							.children(
 								h.span.class('invisible min-w-0 truncate').children(selected.label),
@@ -132,14 +140,15 @@ export const SearchableCombobox = Html.component({
 							combobox
 								.popup(
 									h.div.class(
-										'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex w-(--anchor-width) flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none',
+										'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex w-(--anchor-width) flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 									),
 								)
 								.children(
 									combobox
 										.empty(h.div)
 										.children(
-											h.div.class('p-4 text-center text-sm text-secondary').children(emptyLabel),
+											text !== '' &&
+												h.div.class('p-4 text-center text-sm text-secondary').children(emptyLabel),
 										),
 									combobox
 										.list(h.div.class('flex max-h-[300px] flex-col overflow-y-auto'))

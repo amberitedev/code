@@ -37,6 +37,7 @@ const CopyInformation = Html.component({
 			.children(
 				(copied ? CheckIcon : CopyIcon)(h)
 					.key(copied ? 'check' : 'copy')
+					.class('size-4')
 					.attr('aria-hidden', 'true'),
 				'Copy Information',
 			),

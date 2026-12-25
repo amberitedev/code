@@ -1,19 +1,14 @@
-import type { InstanceWorld } from '@amberite/contracts/engine'
-import * as DateTime from 'effect/DateTime'
 import { describe, expect, it } from 'vitest'
 
-import { shownWorlds } from './worlds.ts'
+import {
+	nameMatches,
+	oncePerAddress,
+	sameServerKey,
+	type ServerWorld,
+	worldName,
+} from './worlds.ts'
 
-const world = (name: string, lastPlayed: string | null): InstanceWorld => ({
-	key: `singleplayer:${name}`,
-	name,
-	lastPlayed: lastPlayed === null ? null : DateTime.makeUnsafe(lastPlayed),
-	icon: null,
-	displayStatus: 'normal',
-	kind: { _tag: 'Singleplayer', path: name, gameMode: 'survival', hardcore: false, locked: false },
-})
-
-const server = (name: string, address: string): InstanceWorld => ({
+const server = (name: string, address: string): ServerWorld => ({
 	key: `server:${name}`,
 	name,
 	lastPlayed: null,
@@ -31,19 +26,29 @@ const server = (name: string, address: string): InstanceWorld => ({
 	},
 })
 
-const all = [
-	world('Old', '2026-01-01T00:00:00Z'),
-	server('Hypixel', 'mc.hypixel.net'),
-	world('New', '2026-06-01T00:00:00Z'),
-]
-
-describe('shownWorlds', () => {
-	it('lists the last played first, then the never played by name', () => {
-		expect(shownWorlds(all, '', 'all').map((w) => w.name)).toEqual(['New', 'Old', 'Hypixel'])
+describe('a server by its address', () => {
+	it.each([
+		['Play.Example.net', 'play.example.net:25565'],
+		['[::1]:25565', '::1:25565'],
+		['play.example.net:25570', 'play.example.net:25570'],
+	])('%s is %s', (address, key) => {
+		expect(sameServerKey(address)).toBe(key)
 	})
 
-	it("finds a server by its address, and keeps to the filter's kind", () => {
-		expect(shownWorlds(all, 'hypixel.net', 'all').map((w) => w.name)).toEqual(['Hypixel'])
-		expect(shownWorlds(all, 'hypixel.net', 'singleplayer')).toEqual([])
+	it('shows once, as the preferred of two entries', () => {
+		const shown = oncePerAddress(
+			[server('Mine', 'a.net'), server('Project', 'a.net:25565'), server('Other', 'b.net')],
+			({ name }) => name === 'Project',
+		)
+		expect(shown.map(({ name }) => name)).toEqual(['Project', 'Other'])
+	})
+})
+
+describe("a name with Minecraft's color codes", () => {
+	it('is shown and found without them, and falls back to the address', () => {
+		expect(worldName(server('§6Gold §lrush', 'a.net'))).toBe('Gold rush')
+		expect(worldName(server('§6', 'a.net'))).toBe('a.net')
+		expect(nameMatches('§6Gold §lrush', 'gold rush')).toBe(true)
+		expect(nameMatches('Gold rush', 'a.net')).toBe(false)
 	})
 })

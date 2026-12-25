@@ -12,6 +12,7 @@ import {
 	GetTeamMembers,
 	GetVersion,
 } from '@amberite/client-runtime/queries/modrinth'
+import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { Where } from '@amberite/client-runtime/instances'
 import { ReadyTransition } from '@amberite/ui/components/base/ReadyTransition'
@@ -38,6 +39,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles } from 'effect/ui/html'
+import { FileDrop } from 'effect/ui/kit'
 
 import { InlineBackup } from '../../installation/InlineBackup.ts'
 import { AppRoute } from '../../routes.ts'
@@ -49,6 +51,7 @@ import {
 	RefreshUpdates,
 	RetryContent,
 	SetSides,
+	ShowFile,
 	ShowTab,
 	StopWarning,
 	UploadContent,
@@ -66,6 +69,7 @@ import { ContentView, defaultContentView, layOut, sectionKey } from '../content-
 import {
 	type ContentEntry,
 	type ContentType,
+	dependentsOf,
 	heldFile,
 	isOn,
 	type Names,
@@ -79,6 +83,8 @@ import { messages } from '../messages.ts'
 import { readPreferences } from '../../servers/preferences.ts'
 import { sidesToRestore, sideWarning } from '../sides.ts'
 import { ConfirmDelete } from './ConfirmDelete.ts'
+import { ContentDependencyWarningModal } from './ContentDependencyWarningModal.ts'
+import { summarize } from './ContentSummary.ts'
 import { BulkChange, ContentSelectionBar } from './ContentSelectionBar.ts'
 import { ContentTable, type RowLinks } from './ContentTable.ts'
 import { ContentToolbar } from './ContentToolbar.ts'
@@ -134,6 +140,19 @@ const isBusy = ({ busy }: { readonly busy: ReadonlyArray<string> }, paths: Reado
 	paths.some((path) => busy.includes(path))
 
 const isSwitch = (change: ContentChange) => change === 'enable' || change === 'disable'
+
+const skipsWarnings = (
+	settings: AsyncResult.AsyncResult<{ readonly skipNonEssentialWarnings: boolean }, unknown>,
+) => AsyncResult.isSuccess(settings) && settings.value.skipNonEssentialWarnings
+
+/** Whether `paths` are the files whose removal `after` waits for. */
+const isRemovalOf = (
+	after: typeof ContentListModel.Type.disableAfter,
+	paths: ReadonlyArray<string>,
+) =>
+	after !== null &&
+	after.removing.length === paths.length &&
+	after.removing.every((path) => paths.includes(path))
 
 /** Switches a server's files one by one, so that each can be switched back while the rest go. */
 const switchOnServer = (shown: Shown, paths: ReadonlyArray<string>, change: ContentChange) =>
@@ -215,6 +234,25 @@ const ContentListModel = Schema.Struct({
 		opening: Schema.Number,
 		backingUp: Schema.Boolean,
 	}),
+	/** Files other files need, asked about as `removing` is, with the files that need each. */
+	removingNeeded: Schema.Struct({
+		open: Schema.Boolean,
+		paths: Schema.Array(Schema.String),
+		dependents: Schema.Array(
+			Schema.Struct({ path: Schema.String, needs: Schema.Array(Schema.String) }),
+		),
+		disableDependents: Schema.Boolean,
+		opening: Schema.Number,
+		backingUp: Schema.Boolean,
+	}),
+	/** Files to turn off once the removal of `removing` finishes. */
+	disableAfter: Schema.NullOr(
+		Schema.Struct({ removing: Schema.Array(Schema.String), paths: Schema.Array(Schema.String) }),
+	),
+	/** The row whose menu is open. */
+	menuOpen: Schema.NullOr(Schema.String),
+	/** Files a change of version is replacing. */
+	installing: Schema.Array(Schema.String),
 	/** Picked files that wait while the user is asked about the first of `unknown`. */
 	uploading: Schema.Struct({
 		open: Schema.Boolean,
@@ -266,6 +304,16 @@ interface Shown {
 /** The share someone else pushes to this instance. */
 const memberShareOf = (instance: Instance | null) =>
 	instance?.sharedInstance?.role === 'member' ? instance.sharedInstance : null
+
+/** The files left after removing `paths` that need one of them, with the ones each needs. */
+const neededBy = (shown: Shown, paths: ReadonlyArray<string>) => {
+	const { entries } = shownOf(shown)
+	return dependentsOf(
+		entries.filter(({ row }) => paths.includes(row.path)),
+		entries.filter(({ row }) => !paths.includes(row.path)),
+		namesOf(shown.queries).versions,
+	).map(({ entry, needs }) => ({ path: entry.row.path, needs: needs.map(({ row }) => row.path) }))
+}
 
 /** What the list shows now, for the view and for what a message acts on. */
 const shownOf = ({ props, model, queries }: Shown) => {
@@ -433,6 +481,7 @@ export const ContentListNoDeps = Html.component({
 			args: ({ props }) => ({ where: props.where, instanceId: props.instanceId }),
 		},
 		runs: { query: Workflows, args: ({ props }) => ({ where: props.where }) },
+		settings: { query: WatchClientSettings, args: () => ({}) },
 		content: {
 			query: InstanceContent,
 			args: ({ props }) => ({ where: props.where, instanceId: props.instanceId }),
@@ -499,6 +548,10 @@ export const ContentListNoDeps = Html.component({
 		updatingAll: false,
 		switching: null,
 		removing: { ...model.removing, open: false, backingUp: false },
+		removingNeeded: { ...model.removingNeeded, open: false, backingUp: false },
+		disableAfter: null,
+		menuOpen: null,
+		installing: [],
 		uploading: { open: false, files: [], unknown: [], offerSandbox: false, sandbox: false },
 		changingSide: { ...model.changingSide, open: false },
 		deletingGroup: { ...model.deletingGroup, open: false },
@@ -514,10 +567,18 @@ export const ContentListNoDeps = Html.component({
 			instanceId,
 		)
 		const share = where._tag === 'Local' ? memberShareOf(instance) : null
+		const link = instance?.link ?? null
+		const serverProjectId =
+			link?._tag === 'ServerProject'
+				? link.projectId
+				: link?._tag === 'ServerProjectModpack'
+					? link.serverProjectId
+					: null
+		const uploaded = link?._tag === 'ImportedModpack' ? link : null
 		const { entries } = shownOf($)
 		return {
 			sharedCard:
-				share !== null &&
+				(share !== null || serverProjectId !== null) &&
 				instance !== null &&
 				Component.child(SharedContentCard, {
 					props: {
@@ -525,19 +586,23 @@ export const ContentListNoDeps = Html.component({
 						name: instance.name,
 						iconPath: instance.iconPath,
 						share,
+						serverProjectId: share === null ? serverProjectId : null,
 						updating: installing,
 					},
 					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
 				}),
 			linkedCard:
 				share === null &&
-				linked !== null &&
+				serverProjectId === null &&
+				(linked !== null || uploaded !== null) &&
 				Component.child(LinkedModpackCard, {
 					props: {
 						where,
 						instanceId,
 						name: instance?.name ?? '',
 						linked,
+						packName: uploaded?.name ?? null,
+						iconPath: instance?.iconPath ?? null,
 						updating: installing,
 						busy,
 						gameVersion: instance?.gameVersion ?? '',
@@ -558,7 +623,11 @@ export const ContentListNoDeps = Html.component({
 					items: $.model.updateItems.map((item) => namedUpdate(item, entries)),
 					locked: installing || busy !== undefined,
 				},
-				onEmit: { Closed: () => ContentMessage.ClosedUpdateAll() },
+				onEmit: {
+					Closed: (): ContentMessage => ContentMessage.ClosedUpdateAll(),
+					Installing: ({ paths }) => ContentMessage.StartedInstall({ paths }),
+					Settled: ({ paths }) => ContentMessage.SettledInstall({ paths }),
+				},
 			}),
 			switchVersion: Component.child(SwitchVersionModal, {
 				props: {
@@ -569,8 +638,10 @@ export const ContentListNoDeps = Html.component({
 					refused: busy,
 				},
 				onEmit: {
-					Closed: () => ContentMessage.ClosedSwitchVersion(),
+					Closed: (): ContentMessage => ContentMessage.ClosedSwitchVersion(),
 					PickedPack: () => undefined,
+					Installing: ({ paths }) => ContentMessage.StartedInstall({ paths }),
+					Settled: ({ paths }) => ContentMessage.SettledInstall({ paths }),
 				},
 			}),
 		}
@@ -585,6 +656,17 @@ export const ContentListNoDeps = Html.component({
 		selected: [],
 		picked: null,
 		removing: { open: false, paths: [], opening: 0, backingUp: false },
+		removingNeeded: {
+			open: false,
+			paths: [],
+			dependents: [],
+			disableDependents: false,
+			opening: 0,
+			backingUp: false,
+		},
+		disableAfter: null,
+		menuOpen: null,
+		installing: [],
 		uploading: { open: false, files: [], unknown: [], offerSandbox: false, sandbox: false },
 		busy: [],
 		bulk: null,
@@ -708,22 +790,56 @@ export const ContentListNoDeps = Html.component({
 						selected: [],
 						bulk: { change, paths, type: shownOf($).list.type },
 					}).run(ChangeContent.make({ ...at($.props), paths, change })),
-		ClickedRemove: ($, { paths, immediately }) =>
-			isBusy($.model, paths)
-				? $.model
-				: immediately
-					? $.evolve(removed(paths, shownOf($).list.type)).run(
-							ChangeContent.make({ ...at($.props), paths, change: 'remove' }),
-						)
-					: $.evolve({
-							removing: ({ opening }) => ({
-								open: true,
-								paths,
-								opening: opening + 1,
-								backingUp: false,
-							}),
+		ClickedRemove: ($, { paths, immediately }) => {
+			if (isBusy($.model, paths)) return $.model
+			const local = $.props.where._tag === 'Local'
+			// Shift doesn't skip this one.
+			const dependents = local ? neededBy($, paths) : []
+			if (dependents.length > 0)
+				return $.evolve({
+					removingNeeded: ({ opening }) => ({
+						open: true,
+						paths,
+						dependents,
+						disableDependents: false,
+						opening: opening + 1,
+						backingUp: false,
+					}),
+				})
+			return immediately || (local && skipsWarnings($.queries.settings))
+				? $.evolve(removed(paths, shownOf($).list.type)).run(
+						ChangeContent.make({ ...at($.props), paths, change: 'remove' }),
+					)
+				: $.evolve({
+						removing: ({ opening }) => ({
+							open: true,
+							paths,
+							opening: opening + 1,
+							backingUp: false,
 						}),
+					})
+		},
 		ClosedRemove: ($) => $.evolve({ removing: (removing) => ({ ...removing, open: false }) }),
+		ToggledDisableDependents: ($, { value }) =>
+			$.evolve({ removingNeeded: (needed) => ({ ...needed, disableDependents: value }) }),
+		ClosedRemoveNeeded: ($) =>
+			$.evolve({ removingNeeded: (needed) => ({ ...needed, open: false }) }),
+		ChangedNeededBackup: ($, { running }) =>
+			$.evolve({ removingNeeded: (needed) => ({ ...needed, backingUp: running }) }),
+		ConfirmedRemoveNeeded: ($) => {
+			const { paths, dependents, disableDependents } = $.model.removingNeeded
+			const { entries, list } = shownOf($)
+			const disable = disableDependents
+				? dependents.flatMap(({ path }) =>
+						entries.some(({ row }) => row.path === path && row.enabled) ? [path] : [],
+					)
+				: []
+			return $.evolve({
+				...removed(paths, list.type),
+				removingNeeded: (needed) => ({ ...needed, open: false }),
+				disableAfter: disable.length === 0 ? null : { removing: paths, paths: disable },
+			}).run(ChangeContent.make({ ...at($.props), paths, change: 'remove' }))
+		},
 		ConfirmedRemove: ($) => {
 			const { paths } = $.model.removing
 			return $.evolve({
@@ -746,6 +862,10 @@ export const ContentListNoDeps = Html.component({
 		SelectedAll: ($, { paths }) => $.evolve({ selected: paths }),
 		ClearedSelection: ($) => $.evolve({ selected: [] }),
 		ClickedCopyLink: ($, { url }) => $.run(CopyLink.make({ url })),
+		ClickedShowFile: ($, { path }) =>
+			$.evolve({ menuOpen: null }).run(ShowFile.make({ instanceId: $.props.instanceId, path })),
+		ToggledRowMenu: ($, { path, open }) =>
+			$.evolve({ menuOpen: (current) => (open ? path : current === path ? null : current) }),
 		ClickedInstallation: ($) => $.emit(ContentListEvents.OpenedInstallation()),
 		ClickedRefresh: ($) => $.evolve({ retained: [] }).run(RefreshUpdates.make(at($.props))),
 		ClickedRetry: ($) => $.run(RetryContent.make(at($.props))),
@@ -760,6 +880,10 @@ export const ContentListNoDeps = Html.component({
 		ClosedUpdateAll: ($) => $.evolve({ updatingAll: false }),
 		ClickedSwitchVersion: ($, { target }) => $.evolve({ switching: target }),
 		ClosedSwitchVersion: ($) => $.evolve({ switching: null }),
+		StartedInstall: ($, { paths }) =>
+			$.evolve({ installing: (installing) => [...new Set([...installing, ...paths])] }),
+		SettledInstall: ($, { paths }) =>
+			$.evolve({ installing: (installing) => without(installing, paths) }),
 
 		ToggledSection: ($, { id }) => {
 			const { view, list } = shownOf($)
@@ -934,21 +1058,31 @@ export const ContentListNoDeps = Html.component({
 				? next
 				: next.run(UploadContent.make({ ...at($.props), files, sandbox }))
 		},
-		FinishedChange: ($, { paths }) => $.evolve(ended(paths)),
+		FinishedChange: ($, { paths }) => {
+			const after = $.model.disableAfter
+			return after === null || !isRemovalOf(after, paths)
+				? $.evolve(ended(paths))
+				: $.evolve({
+						...ended(paths),
+						...retain(...after.paths),
+						busy: (busy) => [...without(busy, paths), ...after.paths],
+						disableAfter: null,
+					}).run(ChangeContent.make({ ...at($.props), paths: after.paths, change: 'disable' }))
+		},
 		FailedChange: ($, { paths, failed: left, change, reason }) => {
 			const [path = ''] = left
 			const name = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
-			return $.evolve(endedWithout($.model.bulk, paths, left)).send(
-				Notifications,
-				failed(failedTitle($, change, paths, name), reason),
-			)
+			return $.evolve({
+				...endedWithout($.model.bulk, paths, left),
+				disableAfter: (after) => (isRemovalOf(after, paths) ? null : after),
+			}).send(Notifications, failed(failedTitle($, change, paths, name), reason))
 		},
 		FileInUse: ($, { paths, failed: left, change, path }) => {
 			const name = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
-			return $.evolve(endedWithout($.model.bulk, paths, left)).send(
-				Notifications,
-				failed(failedTitle($, change, paths, name), heldFile($.props.where, name)),
-			)
+			return $.evolve({
+				...endedWithout($.model.bulk, paths, left),
+				disableAfter: (after) => (isRemovalOf(after, paths) ? null : after),
+			}).send(Notifications, failed(failedTitle($, change, paths, name), heldFile(name)))
 		},
 		FinishedUpload: ($, { names }) => {
 			const t = $.reads.intl.formatMessage
@@ -1000,13 +1134,11 @@ export const ContentListNoDeps = Html.component({
 			count: model.removing.paths.length,
 			itemType: formatContentTypeSentence(t, list.type, model.removing.paths.length),
 		}
-		const removedTitles = model.removing.paths
-			.flatMap((path) => entries.find(({ row }) => row.path === path)?.title ?? [])
-			.join(', ')
 		const provided =
 			h.props.provided === true ||
 			valueOf(h.queries.linked, null) !== null ||
-			(where._tag === 'Local' && memberShareOf(instance) !== null)
+			(where._tag === 'Local' &&
+				(memberShareOf(instance) !== null || instance?.link?._tag === 'ImportedModpack'))
 		const instanceSearch =
 			where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
 		const linksOf = (entry: ContentEntry): RowLinks => {
@@ -1052,158 +1184,233 @@ export const ContentListNoDeps = Html.component({
 			}),
 		]
 
-		return h.div.class('flex flex-col gap-4 pb-6').children(
-			h.children.sharedCard(),
-			h.children.linkedCard(),
-			ReadyTransition(h, {
-				key: 'ready',
-				pending:
-					AsyncResult.isInitial(h.queries.content) ||
-					AsyncResult.isInitial(h.queries.view) ||
-					AsyncResult.isInitial(h.queries.groups),
-				content: AsyncResult.match(h.queries.content, {
-					onInitial: () => h.div,
-					onFailure: ({ cause }) =>
-						LoadFailed(
-							h,
-							intl,
-							where,
-							t(messages.failedToLoad),
-							cause,
-							ContentMessage.ClickedRetry(),
-						),
-					onSuccess: () =>
-						entries.length === 0
-							? EmptyState(h, {
-									icon: BoxIcon,
-									heading: t(
-										provided ? messages.noExtraContentInstalled : messages.noContentInstalled,
-									),
-									description: t(messages.emptyHint),
-									actions: addButtons(t(messages.browseContent)),
-								})
-							: h.div.class('flex flex-col gap-4').children(
-									provided &&
-										h.span
-											.class('text-2xl font-semibold leading-8 text-contrast')
-											.children(t(messages.additionalContent)),
-									ContentToolbar(h, {
+		const titlesOf = (paths: ReadonlyArray<string>) =>
+			paths.flatMap((path) => entries.find(({ row }) => row.path === path)?.title ?? []).join(', ')
+		const backupName = (paths: ReadonlyArray<string>) => {
+			const titles = titlesOf(paths)
+			return titles === '' ? 'Before deletion' : `Before deletion (${titles})`
+		}
+		const listed = (path: string) => {
+			const entry = entries.find(({ row }) => row.path === path)
+			if (entry === undefined) return []
+			const links = linksOf(entry)
+			return [
+				{
+					key: path,
+					content: {
+						...summarize(entry, intl),
+						projectHref: links.project,
+						versionHref: links.version,
+					},
+				},
+			]
+		}
+		const needing = model.removingNeeded.dependents
+		const needed = [...new Set(needing.flatMap(({ needs }) => needs))]
+
+		return FileDrop(h, {
+			key: 'drop',
+			// Modrinth takes files dropped anywhere on an instance's tab, but not a modpack.
+			props: { multiple: true, disabled: where._tag === 'Core' || addDisabled },
+			onEmit: {
+				Picked: ({ files }) =>
+					ContentMessage.ChoseFiles({
+						files: files.filter(({ name }) => !name.toLowerCase().endsWith('.mrpack')),
+					}),
+				Rejected: () => ContentMessage.Ignored(),
+			},
+			view: (drop) =>
+				drop.root(h.div.class('flex flex-col gap-4 pb-6')).children(
+					where._tag === 'Core' && h.children.linkedCard(),
+					ReadyTransition(h, {
+						key: 'ready',
+						pending:
+							AsyncResult.isInitial(h.queries.content) ||
+							AsyncResult.isInitial(h.queries.view) ||
+							AsyncResult.isInitial(h.queries.groups),
+						content: h.div.class('flex flex-col gap-4').children(
+							where._tag === 'Local' && h.children.sharedCard(),
+							where._tag === 'Local' && h.children.linkedCard(),
+							AsyncResult.match(h.queries.content, {
+								onInitial: () => h.div,
+								onFailure: ({ cause }) =>
+									LoadFailed(
+										h,
 										intl,
-										list,
-										browseHref,
-										locked,
-										refused,
-										cannotAdd,
-										addMenuOpen: model.addMenuOpen,
-										updates: updatesOf(entries, instance),
-										refreshing,
-										creatingGroup: model.groupPending === 'creating',
-									}),
-									list.items.length === 0
+										where,
+										t(messages.failedToLoad),
+										cause,
+										ContentMessage.ClickedRetry(),
+									),
+								onSuccess: () =>
+									entries.length === 0
 										? EmptyState(h, {
-												icon: getProjectTypeIcon(list.type),
-												heading: t(messages.noTypeInstalled, { contentType: list.type }),
-												description: t(messages.typeHint, { contentType: list.type }),
-												actions: addButtons(t(messages.browseType, { contentType: list.type })),
+												icon: BoxIcon,
+												heading: t(
+													provided ? messages.noExtraContentInstalled : messages.noContentInstalled,
+												),
+												description: t(messages.emptyHint),
+												actions: addButtons(t(messages.browseContent)),
 											})
-										: ContentTable(h, {
-												intl,
-												list,
-												linksOf,
-												menus: where._tag === 'Local',
-												locked,
-												refused,
-												selected: selected.map(({ row }) => row.path),
-												// A server's rows stay as they are while a change saves.
-												busy: where._tag === 'Local' ? model.busy : [],
-												stuck: model.stuck,
-												renaming: model.renaming,
-											}),
-									(selected.length > 0 || model.bulk !== null) &&
-										ContentSelectionBar(h, {
-											intl,
-											selected,
-											updates: updatesOf(selected, instance),
-											bulk: model.bulk,
-											done: model.bulk === null ? 0 : changedBy(model.bulk, entries),
-											locked,
-											refused,
-											groupable: list.groupable,
-											grouped: selected.some(({ row }) =>
-												list.groups.some((group) => group.itemKeys.includes(itemKey(row))),
+										: h.div.class('flex flex-col gap-4').children(
+												provided &&
+													h.span
+														.class('text-2xl font-semibold leading-8 text-contrast')
+														.children(t(messages.additionalContent)),
+												ContentToolbar(h, {
+													intl,
+													list,
+													browseHref,
+													locked,
+													refused,
+													cannotAdd,
+													addMenuOpen: model.addMenuOpen,
+													updates: updatesOf(entries, instance),
+													refreshing,
+													creatingGroup: model.groupPending === 'creating',
+													wraps: where._tag === 'Core',
+												}),
+												list.items.length === 0
+													? EmptyState(h, {
+															icon: getProjectTypeIcon(list.type),
+															heading: t(messages.noTypeInstalled, { contentType: list.type }),
+															description: t(messages.typeHint, { contentType: list.type }),
+															actions: addButtons(
+																t(messages.browseType, { contentType: list.type }),
+															),
+														})
+													: ContentTable(h, {
+															intl,
+															list,
+															linksOf,
+															menus: where._tag === 'Local',
+															locked,
+															refused,
+															selected: selected.map(({ row }) => row.path),
+															// A server's rows stay as they are while a change saves.
+															busy: where._tag === 'Local' ? model.busy : [],
+															installing: where._tag === 'Local' ? model.installing : [],
+															menuOpen: model.menuOpen,
+															stuck: model.stuck,
+															renaming: model.renaming,
+														}),
+												(selected.length > 0 || model.bulk !== null) &&
+													ContentSelectionBar(h, {
+														intl,
+														selected,
+														updates: updatesOf(selected, instance),
+														bulk: model.bulk,
+														done: model.bulk === null ? 0 : changedBy(model.bulk, entries),
+														locked,
+														refused,
+														groupable: list.groupable,
+														grouped: selected.some(({ row }) =>
+															list.groups.some((group) => group.itemKeys.includes(itemKey(row))),
+														),
+														groupPending: model.groupPending,
+													}),
 											),
-											groupPending: model.groupPending,
-										}),
+							}),
+						),
+					}),
+					h.children.updateAll(),
+					h.children.switchVersion(),
+					ConfirmSide(h, {
+						intl,
+						...model.changingSide,
+						disabled: locked,
+						onConfirm: ContentMessage.ConfirmedSide(),
+						onClose: ContentMessage.ClosedSide(),
+					}),
+					ConfirmDelete(h, {
+						key: 'remove',
+						intl,
+						open: model.removing.open,
+						header: t(messages.deleteHeader, removing),
+						body: h.div.class('flex flex-col gap-6').children(
+							Admonition(h, {
+								type: 'warning',
+								header: t(messages.deleteWarning),
+								body: t(messages.deleteWarningBody),
+							}).class('shadow-none'),
+							InlineBackup(h, {
+								key: `backup:${model.removing.opening}`,
+								props: {
+									of:
+										where._tag === 'Core'
+											? { _tag: 'Server', coreId: where.coreId, serverId: instanceId }
+											: { _tag: 'Instance', instanceId, name: instance?.name ?? '' },
+									name: backupName(model.removing.paths),
+									shiftSkips: true,
+								},
+								onEmit: { Busy: ({ busy }) => ContentMessage.ChangedBackup({ running: busy }) },
+							}),
+						),
+						confirmLabel: t(messages.deleteCount, removing),
+						warning: true,
+						disabled: locked || model.removing.backingUp,
+						onConfirm: ContentMessage.ConfirmedRemove(),
+						onClose: ContentMessage.ClosedRemove(),
+					}),
+					ContentDependencyWarningModal(h, {
+						key: 'remove-needed',
+						intl,
+						open: model.removingNeeded.open,
+						deleting: needed.flatMap(listed),
+						dependents: needing.flatMap(({ path, needs }) =>
+							listed(path).map((item) => ({
+								...item,
+								needs: needs.flatMap(
+									(need) => entries.find(({ row }) => row.path === need)?.title ?? [],
 								),
-				}),
-			}),
-			h.children.updateAll(),
-			h.children.switchVersion(),
-			ConfirmSide(h, {
-				intl,
-				...model.changingSide,
-				disabled: locked,
-				onConfirm: ContentMessage.ConfirmedSide(),
-				onClose: ContentMessage.ClosedSide(),
-			}),
-			ConfirmDelete(h, {
-				key: 'remove',
-				intl,
-				open: model.removing.open,
-				header: t(messages.deleteHeader, removing),
-				body: h.div.class('flex flex-col gap-6').children(
-					Admonition(h, {
-						type: 'warning',
-						header: t(messages.deleteWarning),
-						body: t(messages.deleteWarningBody),
-					}).class('shadow-none'),
-					InlineBackup(h, {
-						key: `backup:${model.removing.opening}`,
+							})),
+						),
+						itemType: formatContentTypeSentence(t, list.type, needed.length),
+						disableDependents: model.removingNeeded.disableDependents,
+						backup: InlineBackup(h, {
+							key: `needed-backup:${model.removingNeeded.opening}`,
+							props: {
+								of: { _tag: 'Instance', instanceId, name: instance?.name ?? '' },
+								name: backupName(model.removingNeeded.paths),
+								shiftSkips: false,
+							},
+							onEmit: { Busy: ({ busy }) => ContentMessage.ChangedNeededBackup({ running: busy }) },
+						}),
+						disabled: locked || model.removingNeeded.backingUp,
+						onDisableDependents: (value) => ContentMessage.ToggledDisableDependents({ value }),
+						onConfirm: ContentMessage.ConfirmedRemoveNeeded(),
+						onClose: ContentMessage.ClosedRemoveNeeded(),
+					}),
+					UnknownFileWarningModal(h, {
+						key: 'unknown-file',
 						props: {
-							of:
-								where._tag === 'Core'
-									? { _tag: 'Server', coreId: where.coreId, serverId: instanceId }
-									: { _tag: 'Instance', instanceId, name: instance?.name ?? '' },
-							name: removedTitles === '' ? 'Before deletion' : `Before deletion (${removedTitles})`,
-							shiftSkips: true,
+							open: model.uploading.open,
+							mode: 'mod',
+							fileName: model.uploading.unknown[0]?.name ?? '',
+							externalFiles: [],
+							offerSandbox: model.uploading.offerSandbox,
 						},
-						onEmit: { Busy: ({ busy }) => ContentMessage.ChangedBackup({ running: busy }) },
+						onEmit: {
+							Continue: ({ dontShowAgain }) =>
+								ContentMessage.ConfirmedUnknownFile({ dontShowAgain }),
+							Sandbox: () => ContentMessage.ClickedSandbox(),
+							Hide: () => ContentMessage.ClosedUnknownFile(),
+						},
+					}),
+					ConfirmDelete(h, {
+						key: 'delete-group',
+						intl,
+						open: model.deletingGroup.open,
+						header: t(groupingMessages.deleteGroup),
+						body: h.p
+							.class('m-0 max-w-[35rem]')
+							.children(t(messages.deleteGroupDescription, { name: model.deletingGroup.name })),
+						confirmLabel: t(groupingMessages.deleteGroup),
+						onConfirm: ContentMessage.ConfirmedDeleteGroup(),
+						onClose: ContentMessage.ClosedDeleteGroup(),
 					}),
 				),
-				confirmLabel: t(messages.deleteCount, removing),
-				warning: true,
-				disabled: locked || model.removing.backingUp,
-				onConfirm: ContentMessage.ConfirmedRemove(),
-				onClose: ContentMessage.ClosedRemove(),
-			}),
-			UnknownFileWarningModal(h, {
-				key: 'unknown-file',
-				props: {
-					open: model.uploading.open,
-					mode: 'mod',
-					fileName: model.uploading.unknown[0]?.name ?? '',
-					externalFiles: [],
-					offerSandbox: model.uploading.offerSandbox,
-				},
-				onEmit: {
-					Continue: ({ dontShowAgain }) => ContentMessage.ConfirmedUnknownFile({ dontShowAgain }),
-					Sandbox: () => ContentMessage.ClickedSandbox(),
-					Hide: () => ContentMessage.ClosedUnknownFile(),
-				},
-			}),
-			ConfirmDelete(h, {
-				key: 'delete-group',
-				intl,
-				open: model.deletingGroup.open,
-				header: t(groupingMessages.deleteGroup),
-				body: h.p
-					.class('m-0 max-w-[35rem]')
-					.children(t(messages.deleteGroupDescription, { name: model.deletingGroup.name })),
-				confirmLabel: t(groupingMessages.deleteGroup),
-				onConfirm: ContentMessage.ConfirmedDeleteGroup(),
-				onClose: ContentMessage.ClosedDeleteGroup(),
-			}),
-		)
+		})
 	},
 })
 
@@ -1212,6 +1419,7 @@ export const ContentList = ContentListNoDeps.pipe(
 		Layer.mergeAll(
 			InstanceInfo.layer,
 			Workflows.layer,
+			WatchClientSettings.layer,
 			InstanceContent.layer,
 			LinkedModpack.layer,
 			ContentGroups.layer,
@@ -1227,6 +1435,7 @@ export const ContentList = ContentListNoDeps.pipe(
 			RetryContent.layer,
 			SaveContentView.layer,
 			SetSides.layer,
+			ShowFile.layer,
 			ShowTab.layer,
 			StopWarning.layer,
 			UploadContent.layer,

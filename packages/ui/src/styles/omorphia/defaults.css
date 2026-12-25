@@ -1,9 +1,9 @@
-/* packages/assets/styles/defaults.scss, compiled by Sass as part of omorphia.scss. */
+/* Modrinth's packages/assets/styles/defaults.css. */
 button,
 input[type='button'] {
 	margin: 0;
 	padding: 0;
-	border: 0;
+	border: 0 solid transparent;
 	background: transparent;
 	color: inherit;
 	font: inherit;
@@ -11,8 +11,20 @@ input[type='button'] {
 	outline: 2px solid transparent;
 }
 
-* {
+*,
+::before,
+::after {
 	box-sizing: border-box;
+	border: 0 solid transparent;
+}
+
+img {
+	border-style: solid;
+}
+
+hr {
+	border-top-width: 1px;
+	border-color: var(--color-divider);
 }
 
 body {

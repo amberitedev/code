@@ -13,7 +13,13 @@ import type { ContentSection, layOut } from '../content-view.ts'
 import type { ContentEntry } from '../content.ts'
 import { ContentMessage } from '../message.ts'
 import { messages, sectionLabels } from '../messages.ts'
-import { CONTENT_LAYOUT, ContentRow, SERVER_LAYOUT, SIDES_LAYOUT } from './ContentRow.ts'
+import {
+	ContentRow,
+	contentLayout,
+	rowActionsOf,
+	SERVER_LAYOUT,
+	SIDES_LAYOUT,
+} from './ContentRow.ts'
 import { ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
 import { EnabledForHeader } from './EnabledFor.ts'
 import type { SwitchTarget } from './SwitchVersionModal.ts'
@@ -37,6 +43,8 @@ export const ContentTable = (
 		refused,
 		selected,
 		busy,
+		installing,
+		menuOpen,
 		stuck,
 		renaming,
 	}: {
@@ -51,6 +59,10 @@ export const ContentTable = (
 		/** Paths of the selected files and of those a change is running on. */
 		readonly selected: ReadonlyArray<string>
 		readonly busy: ReadonlyArray<string>
+		/** Paths of the files a change of version is replacing. */
+		readonly installing: ReadonlyArray<string>
+		/** The path of the row whose menu is open. */
+		readonly menuOpen: string | null
 		/** Whether the header is pinned to the top of the page. */
 		readonly stuck: boolean
 		/** The group just made, whose name is asked for. */
@@ -58,7 +70,18 @@ export const ContentTable = (
 	},
 ) => {
 	const t = intl.formatMessage
-	const layout = list.sides ? SIDES_LAYOUT : menus ? CONTENT_LAYOUT : SERVER_LAYOUT
+	const layout = list.sides
+		? SIDES_LAYOUT
+		: menus
+			? contentLayout(
+					list.shown.map((entry) =>
+						rowActionsOf(entry, {
+							menu: true,
+							switchable: linksOf(entry).switchTarget !== undefined,
+						}),
+					),
+				)
+			: SERVER_LAYOUT
 	const grouped = list.sections.length > 0
 	const custom = list.groupBy === 'custom'
 	const sections: ReadonlyArray<ContentSection> = grouped
@@ -74,14 +97,27 @@ export const ContentTable = (
 	const row = (entry: ContentEntry) => {
 		const { path } = entry.row
 		const links = linksOf(entry)
+		const replacing = installing.includes(path)
 		return ContentRow(h, {
 			entry,
 			intl,
 			layout,
 			selected: selected.includes(path),
-			disabled: locked || busy.includes(path),
-			refused: locked ? refused : busy.includes(path) ? t(messages.pleaseWait) : undefined,
-			menu: menus,
+			disabled: locked || busy.includes(path) || replacing,
+			installing: replacing,
+			refused: locked
+				? refused
+				: busy.includes(path)
+					? t(messages.pleaseWait)
+					: replacing
+						? t(commonMessages.installingLabel)
+						: undefined,
+			menu: menus
+				? {
+						open: menuOpen === path,
+						onOpenChange: (open) => ContentMessage.ToggledRowMenu({ path, open }),
+					}
+				: null,
 			dragHandle: draggable,
 			projectHref: links.project,
 			versionHref: links.version,
@@ -98,6 +134,7 @@ export const ContentTable = (
 			onRemove: (immediately) => ContentMessage.ClickedRemove({ paths: [path], immediately }),
 			onFreeze: (locked) =>
 				ContentMessage.ClickedChange({ paths: [path], change: locked ? 'freeze' : 'unfreeze' }),
+			onShowFile: ContentMessage.ClickedShowFile({ path }),
 			onCopyLink: ContentMessage.ClickedCopyLink({
 				url: `https://modrinth.com/${entry.project?.projectType ?? 'mod'}/${entry.project?.slug ?? entry.project?.id ?? ''}`,
 			}),
@@ -165,7 +202,8 @@ export const ContentTable = (
 					.attr('role', 'row')
 					.class(
 						layout.columns,
-						'sticky top-0 z-10 h-12 bg-surface-3',
+						layout.header,
+						'sticky top-0 z-10 bg-surface-3',
 						stuck
 							? 'rounded-none border-0 border-y border-solid border-surface-4 shadow-md before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-5 before:bg-surface-3'
 							: 'rounded-t-[20px]',
@@ -176,7 +214,7 @@ export const ContentTable = (
 						),
 					)
 					.children(
-						h.div.class('flex items-center gap-4').children(
+						h.div.class('flex items-center gap-4', layout.project).children(
 							draggable && h.span.class('size-5 shrink-0').attr('aria-hidden', 'true'),
 							Checkbox(h, {
 								key: 'select-all',
@@ -192,7 +230,7 @@ export const ContentTable = (
 						),
 						list.sides && EnabledForHeader(h, intl),
 						columnHeader(t(commonMessages.versionLabel)).class(layout.wideOnly),
-						columnHeader(t(commonMessages.actionsLabel)).class('text-right'),
+						columnHeader(t(commonMessages.actionsLabel)).class('justify-self-end text-right'),
 					),
 				list.shown.length === 0 && !grouped
 					? h.div

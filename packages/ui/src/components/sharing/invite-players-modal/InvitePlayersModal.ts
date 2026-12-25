@@ -13,7 +13,7 @@ import { defineMessages } from '../../../composables/i18n.ts'
 import { I18n } from '../../../providers/i18n.ts'
 import { NotificationChange, Notifications } from '../../../providers/notifications.ts'
 import { commonMessages } from '../../../utils/common-messages.ts'
-import { minecraftNameOf, nameOf } from '../../../utils/names.ts'
+import { nameOf } from '../../../utils/names.ts'
 import { Avatar } from '../../base/Avatar.ts'
 import { Button } from '../../base/buttons/Button.ts'
 import { Input } from '../../base/inputs/Input.ts'
@@ -78,8 +78,6 @@ const messages = defineMessages({
 	},
 })
 
-/** The shortest name worth a search. */
-const MIN_SEARCH = 2
 const HOUR = 3_600_000
 
 const Person = Schema.Struct({
@@ -116,7 +114,7 @@ const Message = UiSchema.TaggedEnum({
 })
 
 const InvitePlayersModalEvents = UiSchema.TaggedEnum({
-	/** The name typed so far, or '' while it is too short to look up. */
+	/** The name typed so far. */
 	Searched: { query: Schema.String },
 	/** `searched` tells someone found by name from someone in the friends list. */
 	Invited: { user: Person, searched: Schema.Boolean },
@@ -177,14 +175,11 @@ export const InvitePlayersModal = Html.component({
 }).make({
 	init: () => ({ query: '', open: false, picked: null }),
 	update: {
-		Typed: ($, { query }) => {
-			const long = query.trim().length >= MIN_SEARCH
-			return $.evolve({ query, picked: null, open: long }).emit(
-				InvitePlayersModalEvents.Searched({ query: long ? query.trim() : '' }),
-			)
-		},
-		ChangedOpen: ($, { open }) =>
-			$.evolve({ open: open && $.model.query.trim().length >= MIN_SEARCH }),
+		Typed: ($, { query }) =>
+			$.evolve({ query, picked: null, open: query.trim() !== '' }).emit(
+				InvitePlayersModalEvents.Searched({ query: query.trim() }),
+			),
+		ChangedOpen: ($, { open }) => $.evolve({ open: open && $.model.query.trim() !== '' }),
 		Picked: ($, { user }) => $.evolve({ query: nameOf(user), picked: user, open: false }),
 		ClickedAdd: ($, { user }) =>
 			$.evolve({ query: '', picked: null, open: false }).emit(
@@ -249,11 +244,6 @@ export const InvitePlayersModal = Html.component({
 					noShadow: true,
 				},
 			})
-
-		const minecraftName = (user: Person) => {
-			const name = minecraftNameOf(user)
-			return name !== null && h.span.class('min-w-0 truncate text-sm text-secondary').children(name)
-		}
 
 		const search = Combobox(h, {
 			key: 'search',
@@ -329,7 +319,6 @@ export const InvitePlayersModal = Html.component({
 														h.span
 															.class('min-w-0 truncate font-semibold text-primary')
 															.children(item.label),
-														user !== undefined && minecraftName(user),
 													)
 											}),
 										),
@@ -352,21 +341,26 @@ export const InvitePlayersModal = Html.component({
 				.key(user.id)
 				.class('flex h-10 items-center justify-between gap-3 px-6')
 				.children(
-					h.span
-						.class('inline-flex min-w-0 items-center gap-1.5 text-primary')
-						.children(
-							h.span
-								.class('relative flex shrink-0')
-								.children(
-									face(user, 'friend'),
-									user.online &&
-										h.span.class(
-											'absolute bottom-[1.5px] right-[-1.5px] size-[9px] rounded-full border-[1.5px] border-solid border-surface-2 bg-green',
-										),
-								),
-							h.span.class('min-w-0 truncate text-base font-medium').children(nameOf(user)),
-							minecraftName(user),
-						),
+					HoverTip(h, {
+						key: `name:${user.id}`,
+						labelled: false,
+						class: 'min-w-0',
+						text: user.username,
+						trigger: h.span
+							.class('inline-flex min-w-0 items-center gap-1.5 text-primary')
+							.children(
+								h.span
+									.class('relative flex shrink-0')
+									.children(
+										face(user, 'friend'),
+										user.online &&
+											h.span.class(
+												'absolute bottom-[1.5px] right-[-1.5px] size-[9px] rounded-full border-[1.5px] border-solid border-surface-2 bg-green',
+											),
+									),
+								h.span.class('min-w-0 truncate text-base font-medium').children(nameOf(user)),
+							),
+					}),
 					user.status === 'added'
 						? Button(h, { type: 'quiet', disabled: true }).children(
 								CheckIcon(h).attr('aria-hidden', 'true'),

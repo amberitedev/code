@@ -35,7 +35,10 @@ export const SkinButton = <M, R = never>(
 		/** The select button's accessible name. */
 		readonly label: string
 		readonly onSelect: M
-		/** The picture. Give it `skin-button__skeleton` while it loads and `skin-button__fade-in` once it has. */
+		/**
+		 * What fills the card: `skin-button__skeleton` over all of it while the picture loads, then the
+		 * picture in `skin-button__image-parent`.
+		 */
 		readonly image: View.Content<M, R>
 		readonly overlayButtons?: View.Content<M, R> | undefined
 	},
@@ -80,11 +83,7 @@ export const SkinButton = <M, R = never>(
 						h.span.class('absolute inset-0 rounded-full bg-brand'),
 						CheckIcon(h).class('relative size-4 text-brand-inverted [stroke-width:3]'),
 					),
-			h.span
-				.class(
-					'skin-button__image-parent pointer-events-none relative z-0 mb-[1.5px] grid place-items-stretch',
-				)
-				.children(image),
+			image,
 			withActions &&
 				h.span
 					.class(

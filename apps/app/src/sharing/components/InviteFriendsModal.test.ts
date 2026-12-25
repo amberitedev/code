@@ -1,16 +1,18 @@
 import type { ShareMember } from '@amberite/client-runtime/queries/sharing'
+import type { SearchUser } from '@amberite/contracts/backend'
 import type { Friend } from '@amberite/contracts/desktop'
-import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { InvitePlayersModal } from '@amberite/ui/components/sharing/invite-players-modal/InvitePlayersModal'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { it } from '@effect/vitest'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { expect, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
+import { CreateInviteLink } from '../invite-links.ts'
+import { ShareFailed } from '../share-errors.ts'
 import { SendFriendRequests } from './AddFriendsRow.ts'
 import { InviteFriendsModalEvents, InviteFriendsModalNoDeps } from './InviteFriendsModal.ts'
 import { ShareAction } from './ShareAction.ts'
@@ -42,30 +44,54 @@ const inviteTo = (members: ReadonlyArray<ShareMember>, linkWorks: boolean) =>
 	)
 const inviting = inviteTo([], true)
 
-const invite = (userId: string) =>
-	ShareAction.make({ instanceId: 'Skyblock', change: { _tag: 'Invite', userId } })
+const invite = (user: SearchUser) =>
+	ShareAction.make({ instanceId: 'Skyblock', change: { _tag: 'Invite', user } })
 
 it.effect('someone found by name is asked to be friends too', () => {
 	const bo = { id: 'bo', username: 'bo', displayName: null, avatarUrl: null }
 	return Effect.map(inviting, (scene) =>
 		scene
 			.childEmit(InvitePlayersModal, 'invite', { _tag: 'Invited', user: bo, searched: true })
-			.expectExact(invite('bo'), SendFriendRequests.make({ users: [bo] }))
+			.expectExact(invite(bo), SendFriendRequests.make({ users: [bo] }))
 			.resolve(ShareAction, Component.noop)
 			.resolve(SendFriendRequests, []),
 	)
 })
 
-it.effect('a friend found by name is only invited', () =>
+it.effect('a friend found by name is only invited', () => {
+	const found = { id: 'ana', username: 'ana', displayName: null, avatarUrl: null }
+	return Effect.map(inviting, (scene) =>
+		scene
+			.childEmit(InvitePlayersModal, 'invite', { _tag: 'Invited', user: found, searched: true })
+			.expectExact(invite(found))
+			.resolve(ShareAction, Component.noop),
+	)
+})
+
+it.effect('a link that could not be changed keeps its editor open', () =>
 	Effect.map(inviting, (scene) =>
 		scene
+			.childEmit(InvitePlayersModal, 'invite', { _tag: 'ToggledLinkEditor', open: true })
 			.childEmit(InvitePlayersModal, 'invite', {
-				_tag: 'Invited',
-				user: { id: 'ana', username: 'ana', displayName: null, avatarUrl: null },
-				searched: true,
+				_tag: 'SavedLink',
+				maxAgeSeconds: 3600,
+				maxUses: 5,
 			})
-			.expectExact(invite('ana'))
-			.resolve(ShareAction, Component.noop),
+			.expectExact(CreateInviteLink)
+			.fail(CreateInviteLink, new ShareFailed({ kind: 'other', reason: 'No room' }))
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Failed to update invite link',
+						text: 'No room',
+						type: 'error',
+					},
+				}),
+			)
+			.check((current) =>
+				expect(current.view()).toMatchObject({ props: { editingLink: true } }),
+			),
 	),
 )
 
@@ -101,37 +127,4 @@ it.effect('cancelling an invite asks first only when sharing would end with it',
 				)
 				.resolve(ShareAction, Component.noop)
 	}),
-)
-
-it.effect('a friend who goes by another name shows their Minecraft name too', () =>
-	Effect.map(
-		HtmlScene.make(InvitePlayersModal, {
-			open: true,
-			header: 'Share Skyblock',
-			friends: [
-				{
-					id: 'ana',
-					username: 'ana',
-					displayName: 'Ana Banana',
-					avatarUrl: null,
-					online: false,
-					status: 'available',
-				},
-			],
-			found: [],
-			canInvite: true,
-			link: null,
-			linkMaxUsesLimit: 10,
-			editingLink: false,
-			savingLink: false,
-		}),
-		(scene) =>
-			scene
-				.shared(I18n, englishIntl)
-				.expectMount(FocusInputOnClick({}))
-				.expect(Locator.text('Ana Banana'))
-				.toExist()
-				.expect(Locator.text('ana'))
-				.toExist(),
-	),
 )

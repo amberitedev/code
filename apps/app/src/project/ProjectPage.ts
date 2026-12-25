@@ -28,11 +28,11 @@ import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BackToParentLink } from '@amberite/ui/components/base/BackToParentLink'
 import { VersionPage } from '@amberite/ui/components/version/VersionPage'
 import { Card } from '@amberite/ui/components/base/Card'
-import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ImageViewerEditor } from '@amberite/ui/components/image-viewer-editor/ImageViewerEditor'
+import { ProjectBackgroundGradient } from '@amberite/ui/components/project/ProjectBackgroundGradient'
 import { ProjectPageDescription } from '@amberite/ui/components/project/ProjectPageDescription'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { ProjectPageHeader } from '@amberite/ui/components/project/ProjectPageHeader'
@@ -76,23 +76,28 @@ import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
 import { InstallToPlayModal } from '../content/components/InstallToPlayModal.ts'
-import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
 	SwitchTarget,
 	SwitchVersion,
 	SwitchVersionModal,
 } from '../content/components/SwitchVersionModal.ts'
+import { InstallProject, ServerInstall, serverInstallOf } from '../content/install.ts'
 import {
-	AlreadyInstalled,
-	InstallModpack,
-	InstallProject,
-	ServerInstall,
-	serverInstallOf,
-} from '../content/install.ts'
-import { JoinServerProject, playsServerProject, StopInstance } from '../playing/commands.ts'
+	ActionFailed,
+	JoinServerProject,
+	playedProjectOf,
+	StopInstance,
+} from '../playing/commands.ts'
+import { LaunchErrorModal } from '../playing/components/LaunchErrorModal.ts'
 import { BrowseHeader } from '../browse/BrowseHeader.ts'
 import { AddServerToInstanceModal, ServerToAdd } from '../browse/AddServerToInstance.ts'
-import { ServerPings } from '../playing/components/InstanceWorlds.ts'
+import {
+	Choosing,
+	ChooseVersionModal,
+	InstallVersionAlone,
+	newestFor,
+} from '../browse/ChooseVersionModal.ts'
+import { ServerPings } from '../playing/serverPings.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { InstallToInstanceModal, Picking, pickingOf } from '../browse/InstallToInstanceModal.ts'
 import {
@@ -110,7 +115,12 @@ import { couldNotSetUp, PrepareServerProject, serverLoadersFor } from '../creati
 import { AppRoute, SetupFrom } from '../routes.ts'
 import { SetUpFromBrowse } from '../servers/components/SetUpFromBrowse.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { InstallServer, NewInstance, PickedProject } from '../shell/new-instance.ts'
+import {
+	CreateNewInstance,
+	InstallServer,
+	NewInstance,
+	PickedProject,
+} from '../shell/new-instance.ts'
 import { ProjectCreators } from './ProjectCreators.ts'
 import {
 	type FilterType,
@@ -147,7 +157,6 @@ const messages = defineMessages({
 	changelog: { id: 'project.version.changelog', defaultMessage: 'Changelog' },
 	files: { id: 'project.version.files', defaultMessage: 'Files' },
 	noChangelog: { id: 'project.version.no-changelog', defaultMessage: 'No changelog provided.' },
-	installFailed: { id: 'project.install-failed', defaultMessage: 'Could not install {project}' },
 	allVersions: { id: 'app.project.version.all-versions', defaultMessage: 'All versions' },
 	installingVersion: { id: 'app.project.version.installing', defaultMessage: 'Installing' },
 	downloadInBrowser: {
@@ -165,12 +174,10 @@ const messages = defineMessages({
 		defaultMessage: 'License text could not be retrieved.',
 	},
 	licenseLoading: { id: 'project.license.loading', defaultMessage: 'Loading license text...' },
-	refreshFailed: {
-		id: 'app.project.versions.refresh-failed',
-		defaultMessage: 'Could not refresh the versions',
+	loadError: {
+		id: 'app.project.load-error',
+		defaultMessage: 'Project data could not be loaded.',
 	},
-	notFound: { id: 'project.not-found', defaultMessage: 'Project not found' },
-	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
 })
 
 export const ProjectTab = Schema.Literals(['description', 'versions', 'version', 'gallery'])
@@ -207,14 +214,15 @@ const Message = UiSchema.TaggedEnum({
 	ClickedCopyLink: {},
 	Installed: { projectId: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
-	AlreadyInstalled: AlreadyInstalled.fields,
-	ClickedDuplicate: {},
-	ClosedDuplicate: {},
+	ChoseVersion: { versionId: Schema.String, compatible: Schema.Boolean },
+	ClosedVersions: {},
 	ClickedPlay: {},
 	Played: {},
 	NeededMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
-	FailedPlay: { reason: Schema.String },
+	FailedPlay: { failure: ActionFailed },
+	ClosedLaunchError: {},
+	FailedStop: { reason: Schema.String },
 	ClickedBack: {},
 	ChangedVersionMenu: { open: Schema.Boolean },
 	ChangedMoreMenu: { open: Schema.Boolean },
@@ -227,7 +235,6 @@ const Message = UiSchema.TaggedEnum({
 	ClosedLicense: {},
 	ToggledDerivative: {},
 	CopiedAddress: {},
-	SearchedContent: { value: Schema.String },
 })
 
 /** Opens an app path, as a click on a table row does. */
@@ -268,21 +275,27 @@ const idsOf = (versions: ReadonlyArray<Version> | undefined) =>
 	versions?.map((version) => version.id) ?? []
 
 /**
- * What the versions tab starts filtered by for an instance, as the old page's `g` and `l`
- * links did: its game version and, for a mod, its loader and the datapack loader.
+ * What the versions tab starts filtered by: for an instance its game version and, for a mod, its
+ * loader and the datapack loader; otherwise what Browse was filtered by.
  */
-const instanceFilters = (
+const startingFilters = (
+	props: {
+		readonly from?: SetupFrom | undefined
+		readonly gameVersions?: ReadonlyArray<string> | undefined
+		readonly loaders?: ReadonlyArray<string> | undefined
+	},
 	instance: { readonly gameVersion: string; readonly loader: string } | undefined,
 	project: Project | undefined,
 ): Filters => {
-	if (instance === undefined || project === undefined) return NO_FILTERS
+	if (instance === undefined || project === undefined || props.from !== undefined)
+		return { ...NO_FILTERS, gameVersion: props.gameVersions ?? [], platform: props.loaders ?? [] }
 	const platform: Array<string> = []
 	if (project.projectType === 'mod') {
 		if (instance.loader !== 'vanilla') platform.push(instance.loader)
 		if (instance.loader === 'vanilla' || project.loaders.includes('datapack'))
 			platform.push('datapack')
 	}
-	return { channel: [], gameVersion: [instance.gameVersion], platform, environment: [] }
+	return { ...NO_FILTERS, gameVersion: [instance.gameVersion], platform }
 }
 
 /**
@@ -302,6 +315,9 @@ export const ProjectPage = Html.component({
 		from: Schema.optional(SetupFrom),
 		/** The history entry of the Browse page this was opened from. */
 		browseIndex: Schema.optional(Schema.Number),
+		/** What Browse was filtered by, which the Versions tab starts with. */
+		gameVersions: Schema.optional(Schema.Array(Schema.String)),
+		loaders: Schema.optional(Schema.Array(Schema.String)),
 	}),
 	model: Schema.Struct({
 		installing: Schema.Boolean,
@@ -312,15 +328,16 @@ export const ProjectPage = Html.component({
 		picking: Schema.NullOr(Picking),
 		/** The server's modpack is not installed yet, while the user confirms its install. */
 		installToPlay: Schema.NullOr(ServerInstall),
-		duplicating: Schema.NullOr(AlreadyInstalled),
+		/** No version fits the instance, while the user picks one to install anyway. */
+		choosing: Schema.NullOr(Choosing),
+		choosingOpen: Schema.Boolean,
 		minecraftRequired: Schema.Boolean,
+		launchFailure: Schema.NullOr(ActionFailed),
 		addingServer: Schema.NullOr(ServerToAdd),
 		licenseOpen: Schema.Boolean,
 		/** Set when the license is hovered or opened, so its text is fetched only for who asks. */
 		licenseWanted: Schema.Boolean,
 		derivativeExpanded: Schema.Boolean,
-		/** The version page's content search, which the old page showed but never applied. */
-		contentSearch: Schema.String,
 		/** What the versions tab filters by, or null until it is touched, when the instance's apply. */
 		filters: Schema.NullOr(
 			Schema.Struct({
@@ -453,13 +470,14 @@ export const ProjectPage = Html.component({
 			settingUp: null,
 			picking: null,
 			installToPlay: null,
-			duplicating: null,
+			choosing: null,
+			choosingOpen: false,
 			minecraftRequired: false,
+			launchFailure: null,
 			addingServer: null,
 			licenseOpen: false,
 			licenseWanted: false,
 			derivativeExpanded: false,
-			contentSearch: '',
 			filters: null,
 			showSnapshots: null,
 			search: '',
@@ -476,8 +494,9 @@ export const ProjectPage = Html.component({
 				$.evolve({
 					filters: {
 						...($.model.filters ??
-							instanceFilters(
-								$.props.from === undefined ? valueOf($.queries.instance[0]?.result) : undefined,
+							startingFilters(
+								$.props,
+								valueOf($.queries.instance[0]?.result),
 								valueOf($.queries.project),
 							)),
 						[type]: values,
@@ -489,8 +508,9 @@ export const ProjectPage = Html.component({
 					showSnapshots: value,
 					filters: {
 						...($.model.filters ??
-							instanceFilters(
-								$.props.from === undefined ? valueOf($.queries.instance[0]?.result) : undefined,
+							startingFilters(
+								$.props,
+								valueOf($.queries.instance[0]?.result),
 								valueOf($.queries.project),
 							)),
 						gameVersion: gameVersions,
@@ -512,7 +532,7 @@ export const ProjectPage = Html.component({
 							Notifications,
 							NotificationChange.Added({
 								notification: {
-									title: $.reads.intl.formatMessage(messages.refreshFailed),
+									title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 									text: causeMessage($.queries.versions.cause),
 									type: 'error',
 								},
@@ -544,6 +564,13 @@ export const ProjectPage = Html.component({
 				const { id, title, projectType, iconUrl } = project.value
 				const { instanceId, coreId, from } = $.props
 				const target = valueOf($.queries.instance[0]?.result)
+				const serverProject = AsyncResult.isSuccess($.queries.projectV3)
+					? serverInstallOf($.queries.projectV3.value)
+					: null
+				if (serverProject !== null)
+					return serverProject.content.kind === 'modpack'
+						? $.evolve({ installToPlay: serverProject })
+						: $.send(NewInstance, InstallServer({ server: serverProject }))
 				const contentType = contentTypeOf(
 					valueOf($.queries.projectV3)?.projectTypes ?? [projectType],
 					projectType,
@@ -567,28 +594,60 @@ export const ProjectPage = Html.component({
 								}),
 							)
 				}
-				const content = $.queries.content[0]?.result
-				const installed =
-					content !== undefined && AsyncResult.isSuccess(content)
-						? content.value.find((row) => row.project_id === id)
-						: undefined
-				// An install adds a file beside the one there, so another version replaces it instead.
-				if (instanceId !== undefined && installed !== undefined && versionId !== null)
-					return $.evolve({ installing: true }).run(
-						SwitchVersion.make({
-							where: whereOf(coreId),
-							instanceId,
-							projectPath: installed.path,
-							versionId,
-							title,
-						}).pipe(
-							Command.map((outcome) =>
-								outcome._tag === 'Failed'
-									? Message.InstallFailed({ projectId: id, reason: outcome.reason })
-									: Message.Installed({ projectId: id }),
-							),
-						),
+				if (projectType === 'modpack' && coreId === undefined) {
+					return $.send(
+						NewInstance,
+						CreateNewInstance({
+							request: {
+								_tag: 'Modpack',
+								projectId: id,
+								...(versionId === null ? {} : { versionId }),
+							},
+						}),
 					)
+				}
+				const installed = valueOf($.queries.content[0]?.result)?.find(
+					(row) => row.project_id === id,
+				)
+				const versions = lastOf($.queries.versions)
+				const fitting =
+					target === undefined || coreId !== undefined || versions === undefined
+						? undefined
+						: versions.filter((version) => fitsInstance(version, projectType, target))
+				const unfit =
+					versionId === null
+						? installed === undefined && fitting?.length === 0
+						: fitting !== undefined && !fitting.some((version) => version.id === versionId)
+				if (unfit)
+					return $.evolve({
+						choosing: {
+							projectId: id,
+							title,
+							iconUrl: iconUrl ?? null,
+							projectType,
+							versionId: versionId ?? undefined,
+							filters: { gameVersions: [], loaders: [] },
+						},
+						choosingOpen: true,
+					})
+				// An install adds a file beside the one there, so another version replaces it instead.
+				if (instanceId !== undefined && installed !== undefined) {
+					const next =
+						versionId ??
+						(fitting && target && newestFor(fitting, target.updateChannel)?.id) ??
+						installed.version_id
+					return next === null || next === installed.version_id
+						? $.model
+						: $.evolve({ installing: true }).run(
+								switchFile(id, {
+									where: whereOf(coreId),
+									instanceId,
+									projectPath: installed.path,
+									versionId: next,
+									title,
+								}),
+							)
+				}
 				const server = collectingFor($.props)
 				if (server !== undefined) {
 					const picks = valueOf($.queries.picks) ?? []
@@ -628,29 +687,6 @@ export const ProjectPage = Html.component({
 							projectType,
 						}),
 					)
-				const serverProject = AsyncResult.isSuccess($.queries.projectV3)
-					? serverInstallOf($.queries.projectV3.value)
-					: null
-				if (serverProject?.content.kind === 'modpack')
-					return $.evolve({ installToPlay: serverProject })
-				if (serverProject !== null)
-					return $.send(NewInstance, InstallServer({ server: serverProject }))
-				if (projectType === 'modpack') {
-					const versions = $.queries.versions
-					const latest =
-						versionId ?? (AsyncResult.isSuccess(versions) ? versions.value[0]?.id : undefined)
-					return latest === undefined
-						? $.model
-						: $.evolve({ installing: true }).run(
-								InstallModpack.make({
-									projectId: id,
-									versionId: latest,
-									title,
-									iconUrl: iconUrl ?? null,
-									duplicate: false,
-								}),
-							)
-				}
 				return $.evolve({ picking: pickingOf(project.value, versionId) })
 			},
 			ClosedSetup: ($) => $.evolve({ settingUp: null }),
@@ -667,16 +703,32 @@ export const ProjectPage = Html.component({
 					: $.send(NewInstance, InstallServer({ server: $.model.installToPlay })),
 			ClosedInstallToPlay: ($) => $.evolve({ installToPlay: null }),
 			ClosedPicker: ($) => $.evolve({ picking: null }),
-			AlreadyInstalled: ($, found) => $.evolve({ installing: false, duplicating: found }),
-			ClickedDuplicate: ($) => {
-				const found = $.model.duplicating
-				if (found === null) return $.model
-				const { projectId, versionId, title, iconUrl } = found
-				return $.evolve({ installing: true }).run(
-					InstallModpack.make({ projectId, versionId, title, iconUrl, duplicate: true }),
+			ChoseVersion: ($, { versionId, compatible }) => {
+				const { choosing } = $.model
+				const { instanceId, coreId } = $.props
+				if (choosing === null || instanceId === undefined) return $.model
+				const { projectId, projectType, title } = choosing
+				const at = { where: whereOf(coreId), instanceId, projectId, versionId }
+				const installed = valueOf($.queries.content[0]?.result)?.find(
+					(row) => row.project_id === projectId,
 				)
+				if (installed?.version_id === versionId) return $.evolve({ choosingOpen: false })
+				const started = $.evolve({ choosingOpen: false, installing: true })
+				if (installed !== undefined)
+					return started.run(
+						switchFile(projectId, {
+							where: at.where,
+							instanceId,
+							projectPath: installed.path,
+							versionId,
+							title,
+						}),
+					)
+				return compatible
+					? started.run(InstallProject.make({ ...at, projectType }))
+					: started.run(InstallVersionAlone.make(at))
 			},
-			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
+			ClosedVersions: ($) => $.evolve({ choosingOpen: false }),
 			ClickedPlay: ($) =>
 				$.run(
 					JoinServerProject.make({
@@ -688,7 +740,7 @@ export const ProjectPage = Html.component({
 							onFailure: (error) =>
 								error._tag === 'MinecraftAccountRequired'
 									? Message.NeededMinecraftAccount()
-									: Message.FailedPlay({ reason: error.reason }),
+									: Message.FailedPlay({ failure: error }),
 						}),
 					),
 				),
@@ -724,7 +776,7 @@ export const ProjectPage = Html.component({
 					StopInstance.make({ instanceId }).pipe(
 						Command.match({
 							onSuccess: () => Message.Stopped(),
-							onFailure: (error) => Message.FailedPlay({ reason: error.reason }),
+							onFailure: ({ reason }) => Message.FailedStop({ reason }),
 						}),
 					),
 				),
@@ -734,7 +786,6 @@ export const ProjectPage = Html.component({
 			ShowedLicense: ($) => $.evolve({ licenseOpen: true, licenseWanted: true }),
 			HoveredLicense: ($) => $.evolve({ licenseWanted: true }),
 			ClosedLicense: ($) => $.evolve({ licenseOpen: false }),
-			SearchedContent: ($, { value }) => $.evolve({ contentSearch: value }),
 			CopiedAddress: ($) => {
 				const address = AsyncResult.isSuccess($.queries.projectV3)
 					? ($.queries.projectV3.value.minecraftJavaServer?.address ?? '')
@@ -753,12 +804,14 @@ export const ProjectPage = Html.component({
 			ToggledDerivative: ($) => $.evolve({ derivativeExpanded: !$.model.derivativeExpanded }),
 			NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
 			ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
-			FailedPlay: ($, { reason }) =>
+			FailedPlay: ($, { failure }) => $.evolve({ launchFailure: () => failure }),
+			ClosedLaunchError: ($) => $.evolve({ launchFailure: null }),
+			FailedStop: ($, { reason }) =>
 				$.send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(messages.couldNotStart),
+							title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 							text: reason,
 							type: 'error',
 						},
@@ -766,14 +819,11 @@ export const ProjectPage = Html.component({
 				),
 			Installed: ($) => $.evolve({ installing: false }),
 			InstallFailed: ($, { reason }) => {
-				const project = $.queries.project
 				return $.evolve({ installing: false }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(messages.installFailed, {
-								project: AsyncResult.isSuccess(project) ? project.value.title : '',
-							}),
+							title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 							text: reason,
 							type: 'error',
 						},
@@ -786,7 +836,7 @@ export const ProjectPage = Html.component({
 		],
 		view: (h, model) => {
 			const intl = h.reads.intl
-			const { instanceId, coreId, from, browseIndex, tab } = h.props
+			const { instanceId, coreId, from, browseIndex, gameVersions: g, loaders: l, tab } = h.props
 			const target =
 				instanceId === undefined
 					? {}
@@ -796,6 +846,8 @@ export const ProjectPage = Html.component({
 							...(from === undefined ? {} : { from }),
 						}
 			const search = { ...target, b: browseIndex }
+			// The project's own pages keep the filters it was opened with, for its Versions tab.
+			const ownSearch = { ...search, g, l }
 			const content = h.queries.content[0]?.result
 			const lastVersions = lastOf(h.queries.versions)
 			const shownVersions =
@@ -804,10 +856,9 @@ export const ProjectPage = Html.component({
 				onInitial: () => PageLayout(h, { main: h.div, loading: true }),
 				onFailure: () =>
 					PageLayout(h, {
-						main: EmptyState(h, {
-							type: 'no-documents',
-							heading: intl.formatMessage(messages.notFound),
-						}),
+						main: h.div
+							.class('flex flex-col gap-4 p-6')
+							.children(intl.formatMessage(messages.loadError)),
 					}),
 				onSuccess: ({ value: project }) => {
 					// What a server has now does not matter to its new setup.
@@ -822,14 +873,11 @@ export const ProjectPage = Html.component({
 					const projectV3 = valueOf(h.queries.projectV3)
 					const instance = valueOf(h.queries.instance[0]?.result)
 					const gameVersions = valueOf(h.queries.tags)?.gameVersions ?? []
-					const server =
-						instanceId === undefined &&
-						projectV3 !== undefined &&
-						serverInstallOf(projectV3) !== null
+					const server = projectV3?.minecraftServer != null
 					const serverInstance = !server
 						? undefined
 						: AsyncResult.isSuccess(h.queries.instances)
-							? h.queries.instances.value.find(({ link }) => playsServerProject(link, project.id))
+							? h.queries.instances.value.find(({ link }) => playedProjectOf(link) === project.id)
 							: undefined
 					// An instance made but still installing plays nothing yet, and needs no second install.
 					const playable = serverInstance?.installStage === 'installed'
@@ -845,24 +893,35 @@ export const ProjectPage = Html.component({
 						model.installing ||
 						model.installingPicks ||
 						h.reads.newInstance.installingServers.includes(project.id) ||
+						h.reads.newInstance.startingModpacks.includes(project.id) ||
 						(serverInstance !== undefined && !playable)
 					const hrefs = {
-						description: AppRoute.Description.href({ params: { id: project.id }, search }),
-						versions: AppRoute.Versions.href({ params: { id: project.id }, search }),
-						gallery: AppRoute.Gallery.href({ params: { id: project.id }, search }),
+						description: AppRoute.Description.href({
+							params: { id: project.id },
+							search: ownSearch,
+						}),
+						versions: AppRoute.Versions.href({
+							params: { id: project.id },
+							search: ownSearch,
+						}),
+						gallery: AppRoute.Gallery.href({
+							params: { id: project.id },
+							search: ownSearch,
+						}),
 					}
 					const currentHref =
 						tab === 'version'
 							? AppRoute.Version.href({
 									params: { id: project.id, version: h.props.versionId ?? '' },
-									search,
+									search: ownSearch,
 								})
 							: hrefs[tab]
 					const versionHref = (version: Version) =>
-						AppRoute.Version.href({ params: { id: project.id, version: version.id }, search })
-					const gallery = project.gallery
-						.filter((image) => image.title !== MC_SERVER_BANNER_NAME)
-						.sort((a, b) => a.ordering - b.ordering)
+						AppRoute.Version.href({
+							params: { id: project.id, version: version.id },
+							search: ownSearch,
+						})
+					const gallery = project.gallery.filter((image) => image.title !== MC_SERVER_BANNER_NAME)
 					const formatGalleryDate = useFormatDateTime(intl, {
 						year: 'numeric',
 						month: 'long',
@@ -878,19 +937,6 @@ export const ProjectPage = Html.component({
 					const modpackProject = valueOf(h.queries.modpackProject[0]?.result)
 					const pingOf = serverAddress ? valueOf(h.queries.pings)?.[serverAddress] : undefined
 					const ownModpack = modpackProject?.id === project.id
-					const modpackLinks =
-						modpackProject !== undefined && modpackVersion !== undefined && !ownModpack
-							? {
-									project: AppRoute.Description.href({
-										params: { id: modpackProject.id },
-										search: {},
-									}),
-									version: AppRoute.Version.href({
-										params: { id: modpackProject.id, version: modpackVersion.id },
-										search: {},
-									}),
-								}
-							: undefined
 					const required =
 						serverContent?.kind === 'modpack' && modpackProject !== undefined
 							? {
@@ -898,6 +944,22 @@ export const ProjectPage = Html.component({
 									versionNumber: modpackVersion?.versionNumber ?? '',
 									icon: modpackProject.iconUrl,
 									custom: ownModpack,
+									...(ownModpack
+										? {}
+										: {
+												href: AppRoute.Description.href({
+													params: { id: modpackProject.id },
+													search: {},
+												}),
+											}),
+									...(ownModpack || modpackVersion === undefined
+										? {}
+										: {
+												versionHref: AppRoute.Version.href({
+													params: { id: modpackProject.id, version: modpackVersion.id },
+													search: {},
+												}),
+											}),
 									...(modpackVersion === undefined
 										? {}
 										: {
@@ -913,17 +975,14 @@ export const ProjectPage = Html.component({
 							? versionLabelsOf(modpackVersion?.gameVersions.slice(0, 1) ?? [], gameVersions).map(
 									(label) => ({ label, recommended: false }),
 								)
-							: serverContent?.kind === 'vanilla'
+							: serverContent?.kind === 'vanilla' && serverContent.recommendedGameVersion
 								? [
-										...versionLabelsOf(
-											serverContent.recommendedGameVersion
-												? [serverContent.recommendedGameVersion]
-												: [],
-											gameVersions,
-										).map((label) => ({
-											label,
-											recommended: serverContent.supportedGameVersions.length > 0,
-										})),
+										...versionLabelsOf([serverContent.recommendedGameVersion], gameVersions).map(
+											(label) => ({
+												label,
+												recommended: serverContent.supportedGameVersions.length > 0,
+											}),
+										),
 										...versionLabelsOf(serverContent.supportedGameVersions, gameVersions).map(
 											(label) => ({ label, recommended: false }),
 										),
@@ -981,6 +1040,7 @@ export const ProjectPage = Html.component({
 							version,
 							gameVersions: versionLabelsOf(version.gameVersions, gameVersions),
 							mrpackLoaders: extra?.mrpackLoaders,
+							environment: extra?.minecraftMod?.environment,
 							dependencies,
 							enrichmentLoading: h.queries.dependencyProjects.some((entry) =>
 								AsyncResult.isInitial(entry.result),
@@ -991,8 +1051,6 @@ export const ProjectPage = Html.component({
 								version.changelog === ''
 									? null
 									: ProjectPageDescription(h, { html: renderHighlightedString(version.changelog) }),
-							contentSearch: model.contentSearch,
-							onContentSearch: (value) => Message.SearchedContent({ value }),
 							dependencyLink: (context) =>
 								context.version !== undefined
 									? AppRoute.Version.href({
@@ -1128,7 +1186,7 @@ export const ProjectPage = Html.component({
 								installed || (picked && !installing)
 									? CheckIcon(h)
 									: installing
-										? SpinnerIcon(h).class('animate-spin')
+										? SpinnerIcon(h)
 										: DownloadIcon(h),
 								intl.formatMessage(
 									installed
@@ -1151,6 +1209,10 @@ export const ProjectPage = Html.component({
 							: button
 					}
 					return PageLayout(h, {
+						...(project.color != null &&
+						valueOf(h.queries.settings)?.featureFlags['project_background'] === true
+							? { background: ProjectBackgroundGradient(h, { project: { color: project.color } }) }
+							: {}),
 						// The old page's root div, so the page's own box sits as deep in the tree as it did.
 						main: h.div.children(
 							h.div.class('flex flex-col gap-4 p-6').children(
@@ -1189,6 +1251,7 @@ export const ProjectPage = Html.component({
 											label: intl.formatMessage(commonMessages.openInModrinthButton),
 											icon: GlobeIcon,
 											href: projectLink(project),
+											external: true,
 										},
 										{
 											id: 'copy_link',
@@ -1197,22 +1260,24 @@ export const ProjectPage = Html.component({
 											onPick: Message.ClickedCopyLink(),
 										},
 									],
-									align: 'start',
+									atPointer: true,
 									view: ({ context }) =>
 										context(h.div).children(
 											ProjectPageHeader(h, {
 												intl,
 												project,
-												server:
-													projectV3?.minecraftServer != null && projectV3.status !== 'draft'
-														? {
+												status: project.status === 'approved' ? undefined : projectV3?.status,
+												server: !server
+													? undefined
+													: projectV3.status === 'draft'
+														? null
+														: {
 																onlinePlayers:
 																	projectV3.minecraftJavaServer?.ping?.data?.playersOnline ?? 0,
 																statusOnline:
 																	projectV3.minecraftJavaServer?.ping?.data !== undefined,
 																recentPlays: projectV3.minecraftJavaServer?.verifiedPlays2w ?? 0,
-															}
-														: undefined,
+															},
 												onCategory: (category) =>
 													Message.OpenedHref({
 														href: AppRoute.Browse.href({
@@ -1254,7 +1319,9 @@ export const ProjectPage = Html.component({
 									Card(h, {
 										key: 'description',
 										slots: {
-											default: ProjectPageDescription(h, { html: renderString(project.body) }),
+											default: ProjectPageDescription(h, {
+												html: renderHighlightedString(project.body),
+											}),
 										},
 									}),
 								tab === 'versions' &&
@@ -1280,9 +1347,7 @@ export const ProjectPage = Html.component({
 														'show_version_environment_column'
 													] === true,
 												gameVersions,
-												filters:
-													model.filters ??
-													instanceFilters(from === undefined ? instance : undefined, project),
+												filters: model.filters ?? startingFilters(h.props, instance, project),
 												page: model.page,
 												search: model.search,
 												sort: model.sort,
@@ -1313,19 +1378,14 @@ export const ProjectPage = Html.component({
 										onFailure: ({ cause }) => h.p.class('text-red').children(causeMessage(cause)),
 										onSuccess: ({ value }) => {
 											const version = versionOf(h.props.versionId, value)
-											return version === undefined
-												? EmptyState(h, {
-														type: 'no-documents',
-														heading: intl.formatMessage(messages.notFound),
-													})
-												: h.div
-														.class('flex flex-col')
-														.children(
-															BackToParentLink(h, { to: hrefs.versions }).children(
-																intl.formatMessage(messages.allVersions),
-															),
-															versionPage(version),
-														)
+											return h.div
+												.class('flex flex-col')
+												.children(
+													BackToParentLink(h, { to: hrefs.versions }).children(
+														intl.formatMessage(messages.allVersions),
+													),
+													version !== undefined && versionPage(version),
+												)
 										},
 									}),
 								tab === 'gallery' &&
@@ -1422,7 +1482,7 @@ export const ProjectPage = Html.component({
 										props: {
 											...collecting,
 											leaving: false,
-											covered: model.licenseOpen || model.viewing !== null,
+											covered: model.licenseOpen || model.choosingOpen || model.viewing !== null,
 										},
 										onEmit: {
 											ChangedInstalling: ({ installing }) =>
@@ -1451,16 +1511,28 @@ export const ProjectPage = Html.component({
 										onEmit: {
 											Closed: () => Message.ClosedSwitchVersion(),
 											PickedPack: () => undefined,
+											Installing: () => undefined,
+											Settled: () => undefined,
 										},
 									}),
-								ModpackAlreadyInstalledModal(h, {
-									key: 'duplicate',
-									props: { found: model.duplicating },
-									onEmit: {
-										Duplicate: () => Message.ClickedDuplicate(),
-										Closed: () => Message.ClosedDuplicate(),
-									},
-								}),
+								instance !== undefined &&
+									ChooseVersionModal(h, {
+										key: 'choose-version',
+										props: {
+											open: model.choosingOpen,
+											choosing: model.choosing,
+											target: {
+												gameVersion: instance.gameVersion,
+												loader: instance.loader,
+												channel: instance.updateChannel,
+											},
+										},
+										onEmit: {
+											Chose: ({ versionId, compatible }) =>
+												Message.ChoseVersion({ versionId, compatible }),
+											Closed: () => Message.ClosedVersions(),
+										},
+									}),
 								NewModal(h, {
 									key: 'license',
 									props: {
@@ -1487,6 +1559,11 @@ export const ProjectPage = Html.component({
 									props: { adding: model.addingServer },
 									onEmit: { Closed: () => Message.ClosedAddServer() },
 								}),
+								LaunchErrorModal(h, {
+									key: 'launch-error',
+									props: { failure: model.launchFailure },
+									onEmit: { Closed: () => Message.ClosedLaunchError() },
+								}),
 								MinecraftRequiredModal(h, {
 									key: 'minecraft-required',
 									props: { open: model.minecraftRequired },
@@ -1503,26 +1580,23 @@ export const ProjectPage = Html.component({
 										versions: serverVersions,
 										loaders: modpackVersion?.mrpackLoaders ?? [],
 										ping: pingOf?.ping ?? undefined,
-										statusOnline: pingOf != null,
-										showPing: projectV3?.status !== 'draft' && pingOf != null,
-										region: projectV3?.minecraftServer?.region,
-										languages: projectV3?.minecraftServer?.languages ?? [],
+										statusOnline:
+											pingOf != null || projectV3.minecraftJavaServer?.ping?.data != null,
+										showPing: projectV3.status !== 'draft',
+										region: projectV3.minecraftServer?.region,
+										languages: projectV3.minecraftServer?.languages ?? [],
 										onCopy: Message.CopiedAddress(),
-										onContentName:
-											modpackLinks && Message.OpenedHref({ href: modpackLinks.project }),
-										onContentVersion:
-											modpackLinks && Message.OpenedHref({ href: modpackLinks.version }),
 									})
 								: ProjectSidebarCompatibility(h, {
 										intl,
 										project,
 										projectV3,
 										versionLabels: versionLabelsOf(project.gameVersions, gameVersions),
-										onPlatform: () =>
+										onPlatform: (platform) =>
 											Message.OpenedHref({
 												href: AppRoute.Browse.href({
 													params: { projectType: project.projectType },
-													search: target,
+													search: { ...target, g: [`categories:${platform}`] },
 												}),
 											}),
 									}),
@@ -1575,7 +1649,7 @@ export const ProjectPage = Html.component({
 				InstallProject.layer,
 				SwitchVersion.layer,
 				RefreshVersions.layer,
-				InstallModpack.layer,
+				InstallVersionAlone.layer,
 				JoinServerProject.layer,
 				StopInstance.layer,
 				Processes.layer,
@@ -1594,6 +1668,27 @@ const whereOf = (coreId: string | undefined) =>
 	coreId === undefined
 		? ({ _tag: 'Local' } as const)
 		: ({ _tag: 'Core', coreId, name: coreId } as const)
+
+/** Puts another version in the place of a project's file. */
+const switchFile = (projectId: string, target: Parameters<typeof SwitchVersion.make>[0]) =>
+	SwitchVersion.make(target).pipe(
+		Command.map((outcome) =>
+			outcome._tag === 'Failed'
+				? Message.InstallFailed({ projectId, reason: outcome.reason })
+				: Message.Installed({ projectId }),
+		),
+	)
+
+/** Whether a version is marked for the instance's Minecraft and, for a mod, its loader. */
+const fitsInstance = (
+	version: Version,
+	projectType: string,
+	instance: { readonly gameVersion: string; readonly loader: string },
+) =>
+	version.gameVersions.includes(instance.gameVersion) &&
+	(projectType !== 'mod' ||
+		version.loaders.includes(instance.loader) ||
+		version.loaders.includes('datapack'))
 
 /** The banner a server project keeps in its gallery, which the gallery tab skips. */
 const MC_SERVER_BANNER_NAME = '__mc_server_banner__'

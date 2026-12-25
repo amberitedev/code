@@ -1,0 +1,24 @@
+.world-card-highlighted {
+	position: relative;
+}
+
+.world-card-highlighted::before {
+	content: '';
+	position: absolute;
+	inset: -1px;
+	border: 2px solid var(--color-brand);
+	border-radius: inherit;
+	pointer-events: none;
+	opacity: 0;
+	animation: world-card-highlight 4s ease-out;
+}
+
+@keyframes world-card-highlight {
+	0%,
+	75% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}

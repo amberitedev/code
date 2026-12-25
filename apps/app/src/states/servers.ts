@@ -26,7 +26,7 @@ import * as Stream from 'effect/Stream'
 import { instance } from '../playing/testInstance.ts'
 import { still, type World } from './world.ts'
 
-type State = { readonly at: string; readonly world: World }
+export type State = { readonly at: string; readonly world: World }
 
 const at = (iso: string) => DateTime.makeUnsafe(iso)
 
@@ -41,7 +41,7 @@ const home: ListedCore = {
 	lastSeen: '2026-12-24T12:00:00Z',
 }
 
-const known = (cores: ReadonlyArray<ListedCore>): World['account'] => ({
+export const known = (cores: ReadonlyArray<ListedCore>): World['account'] => ({
 	_tag: 'Known',
 	user: {
 		id: 'me',
@@ -264,7 +264,7 @@ const outdated = mods.map((row, index): ContentRow => {
 		: { ...row, version_id: older, update_version_id: row.version_id }
 })
 
-const pack: LinkedModpackInfo = {
+export const pack: LinkedModpackInfo = {
 	project: {
 		id: '1KVo5zza',
 		projectType: 'modpack',
@@ -311,7 +311,7 @@ const pack: LinkedModpackInfo = {
 	update_version_id: null,
 	update_version: null,
 }
-const packFile = (
+export const packFile = (
 	name: string,
 	type: ContentItem['project_type'],
 	environment: ContentItem['environment'],
@@ -354,7 +354,7 @@ const packFiles = [
 	packFile('Fresh Animations', 'resourcepack', 'client_only'),
 ]
 
-const file = (name: string, type: 'file' | 'directory', size: number) => ({
+export const file = (name: string, type: 'file' | 'directory', size: number) => ({
 	name,
 	type,
 	path: `/${name}`,
@@ -372,7 +372,7 @@ const files = [
 	file('server.properties', 'file', 35),
 ]
 
-const invited = (id: string, username: string, joined: boolean) => ({
+export const invited = (id: string, username: string, joined: boolean) => ({
 	id,
 	username,
 	displayName: null,
@@ -382,7 +382,7 @@ const invited = (id: string, username: string, joined: boolean) => ({
 	joinType: joined ? ('link' as const) : ('invite' as const),
 })
 
-const friend = (username: string, online: boolean) => ({
+export const friend = (username: string, online: boolean) => ({
 	userId: username,
 	username,
 	displayName: null,
@@ -530,14 +530,14 @@ const sharedWith = {
 		WatchFriends: () =>
 			still({
 				userId: 'me',
-				friends: [friend('steve', true), friend('jellysquid3', true), friend('notch', false)],
+				friends: [friend('jellysquid3', true)],
 				blocked: [],
 				connection: 'online' as const,
 			}),
 	},
 }
 
-const diff = {
+export const diff = {
 	projectId: null,
 	projectName: null,
 	fileName: null,

@@ -1,5 +1,6 @@
 import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { GetUsers } from '@amberite/client-runtime/queries/desktop'
+import { GetProjectV3 } from '@amberite/client-runtime/queries/modrinth'
 import { ShareUpdatePreview } from '@amberite/client-runtime/queries/sharing'
 import { SharedInstanceAttachment } from '@amberite/contracts/engine'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -13,6 +14,7 @@ import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { AppRoute } from '../../routes.ts'
 import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
 import { ManagedCard } from './ManagedCard.ts'
 import { ManagedContentModal } from './ManagedContentModal.ts'
@@ -37,14 +39,19 @@ const Message = UiSchema.TaggedEnum({
 
 const SharedContentCardEvents = UiSchema.TaggedEnum({ OpenedInstallation: {} })
 
-/** What a friend's share or a server put in this instance, who provides it, and its waiting update. */
+/**
+ * What a friend's share, a server, or a server project put in this instance, who provides it, and
+ * its waiting update. A server project's card shows only once it brings something.
+ */
 export const SharedContentCard = Html.component({
 	name: 'SharedContentCard',
 	props: Schema.Struct({
 		instanceId: Schema.String,
 		name: Schema.String,
 		iconPath: Schema.NullOr(Schema.String),
-		share: SharedInstanceAttachment,
+		/** Null for an instance of a server project. */
+		share: Schema.NullOr(SharedInstanceAttachment),
+		serverProjectId: Schema.NullOr(Schema.String),
 		/** The instance installs or updates, so nothing here can be used. */
 		updating: Schema.Boolean,
 	}),
@@ -63,13 +70,19 @@ export const SharedContentCard = Html.component({
 		owner: {
 			query: GetUsers,
 			args: ({ props: { share } }) =>
-				share.managerId === null || share.serverManagerName !== null
+				share === null || share.managerId === null || share.serverManagerName !== null
 					? undefined
 					: { ids: [share.managerId] },
 		},
 		preview: {
 			query: ShareUpdatePreview,
-			args: ({ props: { instanceId, updating } }) => (updating ? undefined : { instanceId }),
+			args: ({ props: { instanceId, share, updating } }) =>
+				updating || share === null ? undefined : { instanceId },
+		},
+		project: {
+			query: GetProjectV3,
+			args: ({ props: { serverProjectId } }) =>
+				serverProjectId === null ? undefined : { id: serverProjectId },
 		},
 	},
 })
@@ -86,14 +99,30 @@ export const SharedContentCard = Html.component({
 			const intl = h.reads.intl
 			const t = intl.formatMessage
 			const { instanceId, name, iconPath, share, updating } = h.props
-			const { content, owner, preview } = h.queries
+			const { content, owner, preview, project } = h.queries
 			const user = AsyncResult.isSuccess(owner) ? owner.value[0] : undefined
-			const server = share.serverManagerName !== null
-			const manager = server
-				? { name: share.serverManagerName, iconUrl: share.serverManagerIconUrl }
-				: { name: user === undefined ? name : nameOf(user), iconUrl: user?.avatarUrl ?? iconPath }
-			const disabled = updating || share.status === 'applying'
+			const listed = AsyncResult.isSuccess(project) ? project.value : undefined
+			const server = share === null || share.serverManagerName !== null
+			const manager =
+				share === null
+					? {
+							name: listed?.name ?? name,
+							iconUrl: listed?.iconUrl ?? null,
+							href: AppRoute.Description.href({
+								params: { id: h.props.serverProjectId ?? '' },
+								search: { i: instanceId },
+							}),
+						}
+					: share.serverManagerName !== null
+						? { name: share.serverManagerName, iconUrl: share.serverManagerIconUrl }
+						: {
+								name: user === undefined ? name : nameOf(user),
+								iconUrl: user?.avatarUrl ?? iconPath,
+							}
+			const disabled = updating || share?.status === 'applying'
 			const checked = AsyncResult.isSuccess(preview) ? preview : null
+			if (share === null && !(AsyncResult.isSuccess(content) && content.value.length > 0))
+				return h.div.class('contents')
 			return h.div.class('contents').children(
 				ManagedCard(h, {
 					intl,
@@ -143,6 +172,11 @@ export const SharedContentCard = Html.component({
 	})
 	.pipe(
 		Component.provide(
-			Layer.mergeAll(LinkedModpackContent.layer, GetUsers.layer, ShareUpdatePreview.layer),
+			Layer.mergeAll(
+				LinkedModpackContent.layer,
+				GetUsers.layer,
+				ShareUpdatePreview.layer,
+				GetProjectV3.layer,
+			),
 		),
 	)

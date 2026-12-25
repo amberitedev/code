@@ -10,16 +10,17 @@ import { QUICK_INSTANCES_MAX } from '@amberite/contracts/settings'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { ActionMenu, OpenMenusOnShiftEnter } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
-import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { Transition, TransitionGroup } from '@amberite/ui/transition'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import * as Effect from 'effect/Effect'
@@ -37,6 +38,7 @@ import { NavButton } from '../../shell/nav-button.ts'
 import { OpenedSettings, Settings } from '../../shell/open-settings.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import {
+	ActionFailed,
 	ChangeInstanceIcon,
 	CreateShortcut,
 	PlayInstance,
@@ -47,10 +49,12 @@ import {
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
 import { byRecentlyPlayed, isInstalling, isPlaying } from '../instance.ts'
 import { messages as actionMessages } from '../libraryText.ts'
+import { DeleteInstanceModal } from './DeleteInstanceModal.ts'
 import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { GoHome } from './InstanceFrame.ts'
 import { folderOption, iconOptions } from './instanceMenu.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
+import { LaunchErrorModal } from './LaunchErrorModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
 const messages = defineMessages({
@@ -172,6 +176,8 @@ const Message = UiSchema.TaggedEnum({
 	Deleted: { instanceId: Schema.String },
 	NeededMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
+	FailedPlay: { failure: ActionFailed },
+	ClosedLaunchError: {},
 	Failed: { title: Schema.String, reason: Schema.String },
 	Finished: {},
 })
@@ -215,6 +221,8 @@ const Model = Schema.Struct({
 			past: Schema.Boolean,
 		}),
 	),
+	/** How many a drag that ended left showing, until the settings say so too. */
+	saving: Schema.NullOr(Schema.Number),
 	overdrag: Schema.Boolean,
 	menu: Schema.NullOr(Schema.String),
 	iconMenu: Schema.Boolean,
@@ -223,13 +231,18 @@ const Model = Schema.Struct({
 	/** The instance a dialog is about, and which one. It stays while the dialog closes. */
 	dialog: Schema.NullOr(
 		Schema.Struct({
-			kind: Schema.Literals(['settings', 'icon', 'duplicate', 'delete']),
+			kind: Schema.Literals(['icon', 'duplicate', 'delete']),
 			instanceId: Schema.String,
 			open: Schema.Boolean,
 			run: Schema.Number,
 		}),
 	),
+	/** The instance whose settings show, under a dialog they opened. */
+	configuring: Schema.NullOr(
+		Schema.Struct({ instanceId: Schema.String, open: Schema.Boolean, run: Schema.Number }),
+	),
 	minecraftRequired: Schema.Boolean,
+	launchFailure: Schema.NullOr(ActionFailed),
 })
 
 /**
@@ -261,18 +274,21 @@ export const QuickInstancesNoDeps = Html.component({
 	init: () => ({
 		fits: 0,
 		drag: null,
+		saving: null,
 		overdrag: false,
 		menu: null,
 		iconMenu: false,
 		shift: false,
 		dialog: null,
+		configuring: null,
 		minecraftRequired: false,
+		launchFailure: null,
 	}),
 	update: ($, message) => {
 		const recent = recentInstances($.queries)
 		// The most the rail can show, and how many it shows.
 		const room = Math.min($.model.fits, recent.length, QUICK_INSTANCES_MAX)
-		const shown = Math.min(savedCount($.queries), room)
+		const shown = Math.min($.model.saving ?? savedCount($.queries), room)
 		const clamp = (target: number) => Math.max(0, Math.min(target, room))
 		const errorTitle = $.reads.intl.formatMessage(commonMessages.errorNotificationTitle)
 		const failed = Command.match({
@@ -280,7 +296,7 @@ export const QuickInstancesNoDeps = Html.component({
 			onFailure: (error: { readonly reason: string }) =>
 				Message.Failed({ title: errorTitle, reason: error.reason }),
 		})
-		const openDialog = (kind: 'settings' | 'icon' | 'duplicate' | 'delete', instanceId: string) =>
+		const openDialog = (kind: 'icon' | 'duplicate' | 'delete', instanceId: string) =>
 			$.evolve({
 				menu: null,
 				iconMenu: false,
@@ -288,6 +304,8 @@ export const QuickInstancesNoDeps = Html.component({
 			})
 		const closeDialog = () =>
 			$.evolve({ dialog: $.model.dialog && { ...$.model.dialog, open: false } })
+		const closeSettings = () =>
+			$.evolve({ configuring: $.model.configuring && { ...$.model.configuring, open: false } })
 		const inform = (title: string, type: 'info' | 'success') =>
 			$.send(Notifications, NotificationChange.Added({ notification: { title, type } }))
 		const nameOf = (instanceId: string) => recent.find(({ id }) => id === instanceId)?.name ?? ''
@@ -299,13 +317,13 @@ export const QuickInstancesNoDeps = Html.component({
 				if (message.steps === null)
 					return drag === null
 						? $.model
-						: $.evolve({ drag: null }).run(
+						: $.evolve({ drag: null, overdrag: false, saving: drag.shown }).run(
 								SaveQuickInstanceCount.make({ count: saved(drag.shown, room) }),
 							)
 				if (room === 0) return $.model
 				const from = drag?.from ?? shown
 				const target = from + message.steps
-				const past = target !== clamp(target)
+				const past = target < 0 || target > $.model.fits
 				const next = $.evolve({ drag: { from, shown: clamp(target), past } })
 				// Only going past an end flashes, not staying there.
 				return past && drag?.past !== true
@@ -343,10 +361,7 @@ export const QuickInstancesNoDeps = Html.component({
 							onFailure: (error) =>
 								error._tag === 'MinecraftAccountRequired'
 									? Message.NeededMinecraftAccount()
-									: Message.Failed({
-											title: $.reads.intl.formatMessage(actionMessages.couldNotStart),
-											reason: error.reason,
-										}),
+									: Message.FailedPlay({ failure: error }),
 						}),
 					),
 				)
@@ -391,7 +406,7 @@ export const QuickInstancesNoDeps = Html.component({
 				return $.evolve({ menu: null }).run(
 					CreateShortcut.make({
 						instanceId: message.instanceId,
-						instanceName: nameOf(message.instanceId),
+						name: nameOf(message.instanceId),
 					}).pipe(
 						Command.match({
 							onSuccess: (path) => Message.CreatedShortcut({ path }),
@@ -408,13 +423,22 @@ export const QuickInstancesNoDeps = Html.component({
 					? $.model
 					: inform($.reads.intl.formatMessage(actionMessages.shortcutCreated), 'success')
 			case 'ClickedSettings':
-				return openDialog('settings', message.instanceId)
+				return $.evolve({
+					menu: null,
+					iconMenu: false,
+					configuring: {
+						instanceId: message.instanceId,
+						open: true,
+						run: ($.model.configuring?.run ?? 0) + 1,
+					},
+				})
 			case 'OpenedAppSettings':
-				return closeDialog().send(Settings, OpenedSettings({ tab: message.tab }))
+				return closeSettings().send(Settings, OpenedSettings({ tab: message.tab }))
 			case 'ClickedDelete':
 				return openDialog('delete', message.instanceId)
-			case 'ClosedIconEditor':
 			case 'ClosedSettings':
+				return closeSettings()
+			case 'ClosedIconEditor':
 			case 'ClosedDuplicate':
 			case 'CancelledDelete':
 				return closeDialog()
@@ -439,15 +463,19 @@ export const QuickInstancesNoDeps = Html.component({
 				return $.evolve({ minecraftRequired: true })
 			case 'ClosedMinecraftRequired':
 				return $.evolve({ minecraftRequired: false })
+			case 'FailedPlay':
+				return $.evolve({ launchFailure: () => message.failure })
+			case 'ClosedLaunchError':
+				return $.evolve({ launchFailure: () => null })
 			case 'Failed':
-				return $.send(
+				return $.evolve({ saving: null }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: { title: message.title, text: message.reason, type: 'error' },
 					}),
 				)
 			case 'Finished':
-				return $.model
+				return $.evolve({ saving: null })
 		}
 	},
 	subscriptions: ({ model }) =>
@@ -465,133 +493,154 @@ export const QuickInstancesNoDeps = Html.component({
 		const intl = h.reads.intl
 		const recent = recentInstances(h.queries)
 		const room = Math.min(model.fits, recent.length, QUICK_INSTANCES_MAX)
-		const shown = model.drag?.shown ?? Math.min(savedCount(h.queries), room)
+		const shown = model.drag?.shown ?? Math.min(model.saving ?? savedCount(h.queries), room)
 		const running = AsyncResult.isSuccess(h.queries.processes) ? h.queries.processes.value : []
 		const canDrag = room > 0
 		const { dialog } = model
 		const about = recent.find(({ id }) => id === dialog?.instanceId)
+		const configured = recent.find(({ id }) => id === model.configuring?.instanceId)
 		return h.div
 			.class('flex min-h-0 shrink-0 flex-col items-center gap-1 overflow-hidden')
 			.onMount(MeasureRoom({}).pipe(Mount.map((fits) => Message.MeasuredRoom({ fits }))))
 			.children(
-				shown > 0 &&
-					h.div
-						.key('top-divider')
-						.class('flex h-[calc(1rem+1px)] shrink-0 items-center justify-center')
-						.children(h.div.class('h-px w-8 bg-surface-5')),
-				h.div
-					.key('instances')
-					.class('flex shrink-0 flex-col items-center gap-1')
-					.onMount(OpenMenusOnShiftEnter({}))
-					.attr('aria-label', intl.formatMessage(messages.title))
-					.children(
-						recent.slice(0, shown).map((instance) => {
-							const playing = isPlaying(running, instance.id)
-							const installed = instance.installStage === 'installed' && !isInstalling(instance)
-							return ActionMenu(h, {
-								key: instance.id,
-								label: intl.formatMessage(messages.instanceActions),
-								align: 'start',
-								open: model.menu === instance.id,
-								onOpenChange: (open) => Message.ToggledMenu({ instanceId: instance.id, open }),
-								options: [
-									playing
-										? {
-												id: 'stop',
-												label: intl.formatMessage(commonMessages.stopButton),
-												icon: StopCircleIcon,
-												danger: true,
-												onPick: Message.ClickedStop({ instanceId: instance.id }),
-											}
-										: !instance.launchBlocked
-											? {
-													id: 'play',
-													label: intl.formatMessage(commonMessages.playButton),
-													icon: PlayIcon,
-													brand: true,
-													disabled: !installed,
-													onPick: Message.ClickedPlay({ instanceId: instance.id }),
-												}
-											: undefined,
-									{
-										...folderOption(intl, model.shift, (use) =>
-											Message.ClickedFolder({ instanceId: instance.id, use }),
-										),
-										divided: playing || !instance.launchBlocked,
-									},
-									{
-										id: 'edit-icon',
-										label: intl.formatMessage(actionMessages.editIcon),
-										icon: EditIcon,
-										submenu: {
-											open: model.iconMenu,
-											onOpenChange: (open: boolean) => Message.ToggledIconMenu({ open }),
-											options: iconOptions<typeof Message.Type>(intl, instance, {
-												onChange: (change) =>
-													Message.ClickedIcon({ instanceId: instance.id, change }),
-												onEdit: Message.ClickedEditIcon({ instanceId: instance.id }),
-											}),
-										},
-									},
-									{
-										id: 'duplicate',
-										label: intl.formatMessage(actionMessages.duplicate),
-										icon: CopyIcon,
-										disabled: !installed || instance.quarantined,
-										onPick: Message.ClickedDuplicate({ instanceId: instance.id }),
-									},
-									instance.launchBlocked
-										? undefined
-										: {
-												id: 'create-shortcut',
-												label: intl.formatMessage(actionMessages.createShortcut),
-												icon: ExternalIcon,
-												onPick: Message.ClickedCreateShortcut({ instanceId: instance.id }),
-											},
-									{
-										id: 'settings',
-										label: intl.formatMessage(commonMessages.settingsLabel),
-										icon: SettingsIcon,
-										disabled: isInstalling(instance),
-										onPick: Message.ClickedSettings({ instanceId: instance.id }),
-									},
-									{
-										id: 'delete',
-										label: intl.formatMessage(actionMessages.deleteInstance),
-										icon: TrashIcon,
-										danger: true,
-										divided: true,
-										onPick: Message.ClickedDelete({ instanceId: instance.id }),
-									},
-								].filter((option) => option !== undefined),
-								view: (triggers) =>
-									triggers.context(h.div.class('flex').attr('data-shift-enter-menu', '')).children(
-										NavButton(
-											h,
+				Transition(h, {
+					key: 'top-divider',
+					props: { name: 'top-divider' },
+					view: (transition) =>
+						transition.el(
+							shown > 0 &&
+								h.div
+									.class('top-divider flex shrink-0 items-center justify-center overflow-hidden')
+									.children(h.div.class('h-px w-8 shrink-0 bg-surface-5')),
+						),
+				}),
+				TransitionGroup(h, {
+					key: 'instances',
+					props: { name: 'quick-instance' },
+					view: (list) =>
+						h.div
+							.class('flex shrink-0 flex-col items-center')
+							.onMount(OpenMenusOnShiftEnter({}))
+							.attr('aria-label', intl.formatMessage(messages.title))
+							.children(
+								recent.slice(0, shown).map((instance) => {
+									const playing = isPlaying(running, instance.id)
+									const installed = instance.installStage === 'installed'
+									const menu = ActionMenu(h, {
+										key: instance.id,
+										label: intl.formatMessage(messages.instanceActions),
+										atPointer: true,
+										open: model.menu === instance.id,
+										onOpenChange: (open) => Message.ToggledMenu({ instanceId: instance.id, open }),
+										options: [
+											playing
+												? {
+														id: 'stop',
+														label: intl.formatMessage(commonMessages.stopButton),
+														icon: StopCircleIcon,
+														danger: true,
+														onPick: Message.ClickedStop({ instanceId: instance.id }),
+													}
+												: !instance.launchBlocked
+													? {
+															id: 'play',
+															label: intl.formatMessage(commonMessages.playButton),
+															icon: PlayIcon,
+															brand: true,
+															disabled: isInstalling(instance),
+															onPick: Message.ClickedPlay({ instanceId: instance.id }),
+														}
+													: undefined,
 											{
-												key: `tooltip:${instance.id}`,
-												label: instance.name,
-												href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
-												primary: h.props.activeInstanceId === instance.id,
-												subpage: h.props.browsedInstanceId === instance.id,
+												...folderOption(intl, model.shift, (use) =>
+													Message.ClickedFolder({ instanceId: instance.id, use }),
+												),
+												divided: playing || !instance.launchBlocked,
 											},
-											InstanceIcon(h, {
-												key: `icon:${instance.id}`,
-												props: {
-													instanceId: instance.id,
-													name: '',
-													iconPath: instance.iconPath,
-													size: '28px',
-													class: installed
-														? 'transition-all'
-														: 'scale-[0.85] brightness-[0.25] transition-all',
+											{
+												id: 'edit-icon',
+												label: intl.formatMessage(actionMessages.editIcon),
+												icon: EditIcon,
+												submenu: {
+													open: model.iconMenu,
+													onOpenChange: (open: boolean) => Message.ToggledIconMenu({ open }),
+													options: iconOptions<typeof Message.Type>(intl, instance, {
+														onChange: (change) =>
+															Message.ClickedIcon({ instanceId: instance.id, change }),
+														onEdit: Message.ClickedEditIcon({ instanceId: instance.id }),
+													}),
 												},
-											}),
-										),
-									),
-							})
-						}),
-					),
+											},
+											{
+												id: 'duplicate',
+												label: intl.formatMessage(actionMessages.duplicate),
+												icon: CopyIcon,
+												disabled: !installed || instance.quarantined,
+												onPick: Message.ClickedDuplicate({ instanceId: instance.id }),
+											},
+											instance.launchBlocked
+												? undefined
+												: {
+														id: 'create-shortcut',
+														label: intl.formatMessage(actionMessages.createShortcut),
+														icon: ExternalIcon,
+														onPick: Message.ClickedCreateShortcut({ instanceId: instance.id }),
+													},
+											{
+												id: 'settings',
+												label: intl.formatMessage(commonMessages.settingsLabel),
+												icon: SettingsIcon,
+												disabled: isInstalling(instance),
+												onPick: Message.ClickedSettings({ instanceId: instance.id }),
+											},
+											{
+												id: 'delete',
+												label: intl.formatMessage(actionMessages.deleteAction),
+												icon: TrashIcon,
+												danger: true,
+												fillsOnHover: true,
+												divided: true,
+												onPick: Message.ClickedDelete({ instanceId: instance.id }),
+											},
+										].filter((option) => option !== undefined),
+										view: (triggers) =>
+											triggers
+												.context(h.div.class('flex').attr('data-shift-enter-menu', ''))
+												.children(
+													NavButton(
+														h,
+														{
+															key: `tooltip:${instance.id}`,
+															label: instance.name,
+															href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
+															primary: h.props.activeInstanceId === instance.id,
+															subpage: h.props.browsedInstanceId === instance.id,
+														},
+														InstanceIcon(h, {
+															key: `icon:${instance.id}`,
+															props: {
+																instanceId: instance.id,
+																name: '',
+																iconPath: instance.iconPath,
+																size: '28px',
+																class: installed
+																	? 'transition-all'
+																	: 'scale-[0.85] brightness-[0.25] transition-all',
+															},
+														}),
+														!installed &&
+															h.div
+																.class(
+																	'pointer-events-none absolute inset-0 z-10 flex items-center justify-center',
+																)
+																.children(SpinnerIcon(h).class('h-4 w-4')),
+													),
+												),
+									})
+									return list.el(h.div.key(instance.id).class('quick-instance-item').children(menu))
+								}),
+							),
+				}),
 				Tooltip(h, {
 					key: 'divider',
 					text:
@@ -652,15 +701,23 @@ export const QuickInstancesNoDeps = Html.component({
 					props: { open: model.minecraftRequired },
 					onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
 				}),
-				about !== undefined &&
-					dialog?.kind === 'settings' &&
+				LaunchErrorModal(h, {
+					key: 'launch-error',
+					props: { failure: model.launchFailure },
+					onEmit: { Closed: () => Message.ClosedLaunchError() },
+				}),
+				configured !== undefined &&
 					InstanceSettingsModal(h, {
-						key: `settings:${dialog.run}`,
-						props: { open: dialog.open, instance: about },
+						key: `settings:${model.configuring?.run}`,
+						props: {
+							open: model.configuring?.open === true,
+							instance: configured,
+							deleting: h.isRunning(RemoveInstance),
+						},
 						onEmit: {
 							Closed: () => Message.ClosedSettings(),
-							Duplicate: () => Message.ClickedDuplicate({ instanceId: about.id }),
-							Delete: () => Message.ClickedDelete({ instanceId: about.id }),
+							Duplicate: () => Message.ClickedDuplicate({ instanceId: configured.id }),
+							Delete: () => Message.ClickedDelete({ instanceId: configured.id }),
 							OpenAppSettings: ({ tab }) => Message.OpenedAppSettings({ tab }),
 						},
 					}),
@@ -686,21 +743,15 @@ export const QuickInstancesNoDeps = Html.component({
 						props: { open: dialog.open, instance: about },
 						onEmit: { Closed: () => Message.ClosedDuplicate() },
 					}),
-				ConfirmModal(h, {
+				DeleteInstanceModal(h, {
 					key: 'delete-instance',
 					props: {
 						open: dialog?.kind === 'delete' && dialog.open,
-						title: intl.formatMessage(actionMessages.deleteInstance),
-						description: intl.formatMessage(actionMessages.deleteInstanceDescription, {
-							name: about?.name ?? '',
-						}),
-						proceedLabel: intl.formatMessage(actionMessages.deleteInstance),
-						danger: true,
+						instances: dialog?.kind === 'delete' && about !== undefined ? [about] : [],
 					},
 					onEmit: {
-						Proceed: () => Message.ConfirmedDelete(),
-						Hide: () => Message.CancelledDelete(),
-						AfterHide: () => undefined,
+						Confirmed: () => Message.ConfirmedDelete(),
+						Closed: () => Message.CancelledDelete(),
 					},
 				}),
 			)

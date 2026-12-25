@@ -67,6 +67,7 @@ it.effect(
 				scene
 					.shared(I18n, englishIntl)
 					.loaded('versions', versions)
+					.keepPending('tags')
 					.expectMount(FocusInputOnClick({}))
 					.click(HtmlLocator.role('button', { name: 'Install anyway' }))
 					.emitted(ChooseVersionModalEvents.Chose({ versionId: 'forge-3', compatible: false })),

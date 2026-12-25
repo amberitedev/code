@@ -8,7 +8,7 @@ export type NotificationType = typeof NotificationType.Type
 
 /**
  * A notification to show. `autoCloseMs: null` never closes; without it, it closes after 30
- * seconds. `supportData` is what its copy button copies, as JSON, instead of its text.
+ * seconds. Its copy button copies `supportData` as JSON, or else `copyText`, or else its text.
  */
 export const NotificationInput = Schema.Struct({
 	id: Schema.optional(Schema.String),
@@ -22,6 +22,7 @@ export const NotificationInput = Schema.Struct({
 	noIcon: Schema.optional(Schema.Boolean),
 	dismissible: Schema.optional(Schema.Boolean),
 	copyable: Schema.optional(Schema.Boolean),
+	copyText: Schema.optional(Schema.String),
 })
 export type NotificationInput = typeof NotificationInput.Type
 

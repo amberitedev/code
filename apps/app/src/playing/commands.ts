@@ -5,25 +5,37 @@ import { Where } from '@amberite/client-runtime/instances'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { AccountShareStorage } from '@amberite/client-runtime/queries/sharing'
-import { InstanceLink, InstanceUpdate } from '@amberite/contracts/engine'
-import { MinecraftAccountRequired, QuickPlay } from '@amberite/contracts/playing'
+import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
+import {
+	type Instance,
+	InstanceLink,
+	InstanceUpdate,
+	PackLocation,
+} from '@amberite/contracts/engine'
+import type { ServerContent } from '@amberite/contracts/modrinth'
+import { MinecraftAccountRequired, NoLoaderVersion, QuickPlay } from '@amberite/contracts/playing'
 import { Dialog, Opener } from '@rsfx/platform-tauri'
 import { SecureRandom } from 'effect/crypto'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Option from 'effect/Option'
+import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
 import { engines, onEngine } from '../content/engineCall.ts'
+import { outlivePage } from '../outlivePage.ts'
 import { joinAddress } from '../servers/servers.ts'
 import { GroupMembership } from './library.ts'
+import { ServerUpdate, ServerUpdates } from './serverUpdates.ts'
 
 /** Why an action on an instance did not happen, as the user reads it. */
 export class ActionFailed extends Schema.TaggedError<ActionFailed>()('ActionFailed', {
 	reason: Schema.String,
+	/** Set when a game did not start for a reason `LaunchErrorModal` helps with. */
+	problem: Schema.optional(Schema.Union([NoLoaderVersion, MinecraftSignInFailed])),
 }) {
 	override get message(): string {
 		return this.reason
@@ -46,32 +58,60 @@ export class PlayInstance extends Command.Service<PlayInstance>()('playing/PlayI
 }
 
 const play = (desktop: Desktop['Service'], args: { instanceId: string; quickPlay: QuickPlay }) =>
-	desktop
-		.PlayInstance(args)
-		.pipe(
-			Effect.mapError((error) =>
-				error._tag === 'MinecraftAccountRequired' ? error : failed(error),
-			),
-		)
+	desktop.PlayInstance(args).pipe(
+		Effect.mapError((error) => {
+			switch (error._tag) {
+				case 'MinecraftAccountRequired':
+					return error
+				case 'MinecraftSignInFailed':
+					return new ActionFailed({ reason: error.detail, problem: error })
+				case 'NoLoaderVersion':
+					return new ActionFailed({ reason: error.reason, problem: error })
+				default:
+					return failed(error)
+			}
+		}),
+	)
 
 const joining = (address: string | null): QuickPlay =>
 	address === null ? { _tag: 'None' } : { _tag: 'Server', address }
 
-/** Whether an instance with `link` plays the server project `projectId`. */
-export const playsServerProject = (link: InstanceLink | null, projectId: string) =>
+/** The server project whose server an instance with `link` plays, or null for one of another kind. */
+export const playedProjectOf = (link: InstanceLink | null | undefined) =>
 	link?._tag === 'ServerProject'
-		? link.projectId === projectId
-		: link?._tag === 'ServerProjectModpack' && link.serverProjectId === projectId
+		? link.projectId
+		: link?._tag === 'ServerProjectModpack'
+			? link.serverProjectId
+			: null
+
+/** The version of the server's modpack to move `instance` to, when the server runs another. */
+const packUpdate = ({ id, name, link }: Instance, content: ServerContent | null | undefined) =>
+	link?._tag === 'ServerProjectModpack' &&
+	content?.kind === 'modpack' &&
+	content.versionId !== link.contentVersionId
+		? ServerUpdate.cases.Modpack.make({
+				instanceId: id,
+				serverProjectId: link.serverProjectId,
+				from: link.contentVersionId,
+				// The engine keeps the instance's name, icon and link only for the project it follows.
+				to: PackLocation.cases.FromVersionId.make({
+					projectId: link.contentProjectId,
+					versionId: content.versionId,
+					title: name,
+					iconUrl: null,
+				}),
+			})
+		: null
 
 /**
- * Joins a server project's server from the installed instance that plays it, first putting the
- * server Modrinth lists in that instance's server list, as the old App did. Answers that
- * instance's id, or `null` when none is installed.
+ * Joins a server project's server from `instanceId`, or else from the installed instance that plays
+ * it. Answers that instance's id, or `null` when none is installed. One the server has moved on
+ * from is updated instead, as Modrinth does it, and `ServerUpdates` hears of it.
  */
 export class JoinServerProject extends Command.Service<JoinServerProject>()(
 	'playing/JoinServerProject',
 	{
-		args: { projectId: Schema.String },
+		args: { projectId: Schema.String, instanceId: Schema.optional(Schema.String) },
 		success: Schema.NullOr(Schema.String),
 		error: Schema.Union([MinecraftAccountRequired, ActionFailed]),
 	},
@@ -81,25 +121,48 @@ export class JoinServerProject extends Command.Service<JoinServerProject>()(
 			const engine = yield* Engine
 			const desktop = yield* Desktop
 			const modrinth = yield* Modrinth
-			return Effect.fn('JoinServerProject')(function* ({ projectId }) {
+			const updates = yield* ServerUpdates
+			const moveTo = Effect.fn('JoinServerProject.moveTo')(
+				function* (instance: Instance, projectId: string, gameVersion: string) {
+					const { id: instanceId, name } = instance
+					yield* engine.EditInstance({ id: instanceId, update: { gameVersion } })
+					yield* engine.InstallExistingInstance({
+						runId: SecureRandom.uuidV4Unsafe(),
+						instanceId,
+						force: false,
+					})
+					yield* Queue.offer(
+						updates,
+						ServerUpdate.cases.Updated.make({ instanceId, projectId, name }),
+					)
+				},
+				outlivePage,
+				Effect.mapError(failed),
+			)
+			return Effect.fn('JoinServerProject')(function* ({ projectId, instanceId }) {
 				const instances = yield* engine
 					.WatchInstances()
 					.pipe(Stream.runHead, Effect.mapError(failed))
-				const instance = Option.flatMap(instances, (all) =>
-					Arr.findFirst(all, ({ link }) => playsServerProject(link, projectId)),
+				const instance = Option.getOrElse(instances, () => []).find(({ id, link }) =>
+					instanceId === undefined ? playedProjectOf(link) === projectId : id === instanceId,
 				)
-				if (Option.isNone(instance)) return null
-				const instanceId = instance.value.id
+				if (instance === undefined) return null
+				const { id } = instance
 				const project = yield* modrinth.api.projectsV3
 					.getProject({ params: { id: projectId } })
 					.pipe(Effect.mapError(failed))
-				const address = project.minecraftJavaServer?.address ?? null
-				if (address !== null)
+				const { address, content } = project.minecraftJavaServer ?? {}
+				if (address)
 					yield* engine
-						.EnsureManagedInstanceServer({ instanceId, name: project.name, address })
+						.EnsureManagedInstanceServer({ instanceId: id, name: project.name, address })
 						.pipe(Effect.mapError(failed))
-				yield* play(desktop, { instanceId, quickPlay: joining(address) })
-				return instanceId
+				const pack = packUpdate(instance, content)
+				const gameVersion = content?.kind === 'vanilla' ? content.recommendedGameVersion : null
+				if (pack !== null) yield* Queue.offer(updates, pack)
+				else if (gameVersion && gameVersion !== instance.gameVersion)
+					yield* moveTo(instance, projectId, gameVersion)
+				else yield* play(desktop, { instanceId: id, quickPlay: joining(address || null) })
+				return id
 			})
 		}),
 	)
@@ -225,22 +288,14 @@ export class SetInstanceHidden extends Command.Service<SetInstanceHidden>()(
 	)
 }
 
-/** Replaces the instance's groups, Favorites among them. */
-export class SetInstanceGroups extends Command.Service<SetInstanceGroups>()(
-	'playing/SetInstanceGroups',
-	{
-		args: { instanceId: Schema.String, groupIds: Schema.Array(Schema.String) },
-		error: ActionFailed,
-	},
-) {
+/** Checks off creating an instance without one, so the library shows in place of the welcome screen. */
+export class SkipWelcome extends Command.Service<SkipWelcome>()('playing/SkipWelcome', {
+	error: ActionFailed,
+}) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Desktop,
-			(desktop) =>
-				({ instanceId, groupIds }) =>
-					desktop
-						.SetInstanceGroupMemberships({ updates: [{ instanceId, groupIds }] })
-						.pipe(Effect.mapError(failed)),
+			(desktop) => () => desktop.SkipCreateInstanceOnboarding().pipe(Effect.mapError(failed)),
 		),
 	)
 }
@@ -355,7 +410,7 @@ export class RemoveInstance extends Command.Service<RemoveInstance>()('playing/R
 			Engine,
 			(engine) =>
 				({ instanceId }) =>
-					engine.RemoveInstance({ id: instanceId }).pipe(Effect.mapError(failed)),
+					engine.RemoveInstance({ id: instanceId }).pipe(outlivePage, Effect.mapError(failed)),
 		),
 	)
 }
@@ -382,33 +437,35 @@ export class GiveUpShare extends Command.Service<GiveUpShare>()('playing/GiveUpS
 	)
 }
 
-/** Copies the instance, its files included. The copy installs in the background. */
+/** Copies the instance, its files included, and answers the copy's id. It installs in the background. */
 export class DuplicateInstance extends Command.Service<DuplicateInstance>()(
 	'playing/DuplicateInstance',
-	{ args: { instanceId: Schema.String, name: Schema.String }, error: ActionFailed },
+	{
+		args: { instanceId: Schema.String, name: Schema.String },
+		success: Schema.String,
+		error: ActionFailed,
+	},
 ) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Engine,
-			(engine) =>
-				({ instanceId, name }) =>
-					engine
-						.CopyInstanceDiscard({
-							instanceId: newInstanceId(),
-							sourceInstanceId: instanceId,
-							name,
-						})
-						.pipe(Effect.asVoid, Effect.mapError(failed)),
-		),
+		Effect.map(Engine, (engine) => ({ instanceId, name }) => {
+			const copy = newInstanceId()
+			return engine
+				.CopyInstanceDiscard({ instanceId: copy, sourceInstanceId: instanceId, name })
+				.pipe(Effect.as(copy), Effect.mapError(failed))
+		}),
 	)
 }
 
 /**
- * Asks where to put a desktop shortcut that starts the instance, then writes it. Answers where it
- * went, or null when no place was picked.
+ * Asks where to put a desktop shortcut that starts the instance, into `quickPlay` when given, then
+ * writes it. Answers where it went, or null when no place was picked.
  */
 export class CreateShortcut extends Command.Service<CreateShortcut>()('playing/CreateShortcut', {
-	args: { instanceId: Schema.String, instanceName: Schema.String },
+	args: {
+		instanceId: Schema.String,
+		name: Schema.String,
+		quickPlay: Schema.optional(QuickPlay),
+	},
 	success: Schema.NullOr(Schema.String),
 	error: ActionFailed,
 }) {
@@ -416,12 +473,12 @@ export class CreateShortcut extends Command.Service<CreateShortcut>()('playing/C
 		Effect.gen(function* () {
 			const desktop = yield* Desktop
 			const dialog = yield* Dialog.Dialog
-			return ({ instanceId, instanceName }) =>
+			return ({ instanceId, name, quickPlay = { _tag: 'None' } }) =>
 				Effect.gen(function* () {
-					const outputPath = yield* dialog.save({ defaultPath: instanceName })
+					const outputPath = yield* dialog.save({ defaultPath: name })
 					if (outputPath === undefined) return null
 					return yield* desktop
-						.CreateShortcut({ instanceId, instanceName, outputPath })
+						.CreateShortcut({ instanceId, quickPlay, name, outputPath })
 						.pipe(Effect.mapError(failed))
 				})
 		}),
@@ -485,25 +542,45 @@ export class PickFolder extends Command.Service<PickFolder>()('playing/PickFolde
 /** The id a new local instance gets. The caller picks it, so a retried call joins the same run. */
 export const newInstanceId = () => `local:${SecureRandom.uuidV4Unsafe()}`
 
-/** Installs the instance's game again, over what is there. It runs in the background. */
+/**
+ * Installs the instance's game again, over what is there, or its `pack` when that never finished.
+ * Without `force` it keeps the files that are right. It runs in the background.
+ */
 export class RepairInstance extends Command.Service<RepairInstance>()('playing/RepairInstance', {
-	args: { instanceId: Schema.String },
+	args: {
+		instanceId: Schema.String,
+		force: Schema.optional(Schema.Boolean),
+		pack: Schema.optional(PackLocation),
+	},
 	error: ActionFailed,
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Engine,
-			(engine) =>
-				({ instanceId }) =>
-					engine
-						.InstallExistingInstanceDiscard({
-							runId: SecureRandom.uuidV4Unsafe(),
-							instanceId,
-							force: true,
-						})
-						.pipe(Effect.asVoid, Effect.mapError(failed)),
-		),
+		Effect.map(Engine, (engine) => ({ instanceId, force = true, pack }) => {
+			const runId = SecureRandom.uuidV4Unsafe()
+			return (
+				pack === undefined
+					? engine.InstallExistingInstanceDiscard({ runId, instanceId, force })
+					: engine.InstallPackToExistingInstanceDiscard({ runId, instanceId, location: pack })
+			).pipe(Effect.asVoid, Effect.mapError(failed))
+		}),
 	)
+}
+
+/** Finishes an install that stopped halfway: its modpack again, unless only the game is missing. */
+export const finishInstall = ({ id, name, link, installStage }: Instance) => {
+	const pack = { _tag: 'FromVersionId', title: name, iconUrl: null } as const
+	return RepairInstance.make({
+		instanceId: id,
+		force: false,
+		pack:
+			installStage === 'packInstalled'
+				? undefined
+				: link?._tag === 'ModrinthModpack'
+					? { ...pack, projectId: link.projectId, versionId: link.versionId }
+					: link?._tag === 'ServerProjectModpack'
+						? { ...pack, projectId: link.contentProjectId, versionId: link.contentVersionId }
+						: undefined,
+	})
 }
 
 /** Saves changes to the instance's settings. A new game version or loader installs it again. */

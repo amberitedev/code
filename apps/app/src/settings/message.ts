@@ -55,7 +55,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 	SearchedLanguages: { query: Schema.String },
 	ClickedOpenFolder: { folder: AppFolder },
 	ClickedExportDebugInfo: {},
-	Failed: { title: Schema.String, detail: Schema.String },
+	ClickedRefresh: {},
+	Failed: { detail: Schema.String },
 	Done: {},
 })
 export type SettingsMessage = typeof SettingsMessage.Type

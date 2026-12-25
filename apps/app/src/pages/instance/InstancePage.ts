@@ -56,6 +56,8 @@ export const InstancePage = <M, F>(
 								route._tag === 'InstanceContentFilter'
 									? AppRoute.InstanceContent.href({ params: { id } })
 									: AppRoute.print(route),
+							openSettings:
+								route._tag === 'InstanceContent' && route.search.settings === 'true',
 						},
 						onEmit: { OpenAppSettings: ({ tab }) => onOpenSettings(tab) },
 						slots: { default: body },
@@ -109,7 +111,11 @@ export const InstancePage = <M, F>(
 		case 'InstanceWorlds':
 			return tab(
 				'worlds',
-				InstanceWorlds(h, { key: `worlds:${id}`, fallback, props: { instanceId: id } }),
+				InstanceWorlds(h, {
+					key: `worlds:${id}`,
+					fallback,
+					props: { instanceId: id, highlight: route.search.highlight },
+				}),
 			)
 		case 'InstanceLogs':
 			return tab(

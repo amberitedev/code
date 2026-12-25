@@ -10,6 +10,7 @@ import { GroupHeader, GroupHeaderEvents } from '@amberite/ui/components/base/Gro
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { AnimateHeight, AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Command, Component } from 'effect/ui'
@@ -28,6 +29,8 @@ import {
 	PlayInstance,
 	SetGroupMemberships,
 	SetInstanceGroupOrder,
+	SetInstanceHidden,
+	SkipWelcome,
 	StopInstance,
 } from '../commands.ts'
 import { SaveLibraryView } from '../keptLibraryView.ts'
@@ -127,6 +130,18 @@ it.effect('welcomes a user with no instances and asks to create one', () =>
 	),
 )
 
+it.effect('skips the welcome screen from its menu', () =>
+	scene(
+		(s) =>
+			s
+				.loaded('instances', [])
+				.childEmit(Menu, 'create', { _tag: 'Picked', value: 'skip' })
+				.expectExact(SkipWelcome)
+				.resolve(SkipWelcome, Component.noop),
+		{ createdInstance: false },
+	),
+)
+
 it.effect('says each tab is empty once the user has had an instance', () =>
 	scene((s) =>
 		s
@@ -158,9 +173,11 @@ it.effect('moves a group of the user', () =>
 				memberships: {},
 			})
 			.expectMount(AnimateHeight({}))
-			.expect(HtmlLocator.role('button', { name: 'Move Farming' }))
-			.toExist()
 			.childEmit(SortableList, SortableListEvents.Reordered({ from: 1, to: 0 }))
+			.resolve(SaveLibraryView, Component.noop)
+			.expectExact(SetInstanceGroupOrder)
+			.resolve(SetInstanceGroupOrder, Component.noop)
+			.childEmit(GroupHeader, 'header:farming', GroupHeaderEvents.MovedUp())
 			.resolve(SaveLibraryView, Component.noop)
 			.expectExact(SetInstanceGroupOrder)
 			.resolve(SetInstanceGroupOrder, Component.noop),
@@ -226,7 +243,7 @@ it.effect('keeps the ungrouped instances after the same groups when one goes', (
 				.childEmit(
 					GroupHeader,
 					'header:building',
-					GroupHeaderEvents.RequestedDelete({ shift: true }),
+					GroupHeaderEvents.RequestedDelete({ shift: false }),
 				)
 				.resolve(DeleteInstanceGroup, Component.noop)
 				.expectExact(SaveLibraryView.make({ view: ungroupedAt(0) }))
@@ -235,7 +252,7 @@ it.effect('keeps the ungrouped instances after the same groups when one goes', (
 	),
 )
 
-it.effect('makes a group, groups the library by them, and asks before deleting one', () =>
+it.effect('makes a group, and asks before deleting one with instances', () =>
 	scene((s) =>
 		listed(s, [instance('Survival')])
 			.click(HtmlLocator.role('button', { name: 'New group' }))
@@ -251,7 +268,6 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 			.click(HtmlLocator.role('button', { name: 'Create group' }))
 			.expectExact(CreateInstanceGroup)
 			.resolve(CreateInstanceGroup, 'building')
-			.resolve(SaveLibraryView, Component.noop)
 			.loaded('groups', {
 				groups: [
 					{ id: FAVORITES_GROUP_ID, name: 'Favorites' },
@@ -266,7 +282,45 @@ it.effect('makes a group, groups the library by them, and asks before deleting o
 				GroupHeaderEvents.RequestedDelete({ shift: false }),
 			)
 			.expect(openModal('the delete group prompt', 'Delete group'))
-			.toExist(),
+			.toExist()
+			.click(button('Delete group'))
+			.expectExact(DeleteInstanceGroup)
+			.resolve(DeleteInstanceGroup, Component.noop)
+			.expect(openModal('the delete group prompt', 'Delete group'))
+			.toBeAbsent(),
+	),
+)
+
+it.effect('puts the picked instances in a new group at once', () =>
+	scene((s) =>
+		listed(s, [instance('Survival'), instance('Creative')])
+			.click(circle(0))
+			.expectMount(FitActionBar({}))
+			.click(button('Group'))
+			.expectExact(CreateInstanceGroup)
+			.resolve(CreateInstanceGroup, 'new')
+			.resolve(SaveLibraryView, Component.noop)
+			.expect(button('Group'))
+			.toBeAbsent(),
+	),
+)
+
+it.effect('says where a hidden instance went', () =>
+	scene((s) =>
+		listed(s, [instance('Survival')])
+			.childEmit(Menu, `menu:${UNGROUPED}:Survival`, { _tag: 'Picked', value: 'hide' })
+			.expectExact(SetInstanceHidden)
+			.resolve(SetInstanceHidden, Component.noop)
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'Hidden from library',
+						text: 'You can show it again in Settings > Behavior.',
+						type: 'success',
+					},
+				}),
+			),
 	),
 )
 
@@ -328,7 +382,12 @@ const oneblock = share('Oneblock')
 
 /** The library on its Cloud tab, with these shares to install. */
 const cloud = (s: HtmlScene.Steps<typeof LibraryNoDeps>, shares: ReadonlyArray<AccessibleShare>) =>
-	withCards(s.loaded('instances', [instance('Survival')]).loaded('shares', shares))
+	withCards(
+		s
+			.loaded('instances', [instance('Survival')])
+			.loaded('shares', shares)
+			.loaded('owners', []),
+	)
 const onCloud = { view: { ...defaultLibraryView, tab: 'cloud' as const } }
 
 const button = (name: string) => HtmlLocator.role('button', { name })
@@ -382,7 +441,6 @@ it.effect('marks every picked share as pending from the click on Install', () =>
 				.expect(pending)
 				.toHaveCount(1)
 				// The second one is back to what it installs.
-				.expectMount(FitActionBar({}))
 				.click(button('Deselect Skyblock'))
 				.click(button('Deselect Oneblock'))
 				.expect(button('Install Oneblock'))
@@ -398,7 +456,7 @@ it.effect('asks before leaving a share it has not installed', () =>
 				.childEmit(Menu, 'menu:none::Skyblock', { _tag: 'Picked', value: 'give-up' })
 				.expect(openModal('the leave prompt', 'Leave shared instance'))
 				.toExist()
-				.click(button('Leave shared instance'))
+				.click(button('Leave'))
 				.expectExact(GiveUpShare)
 				.resolve(GiveUpShare, Component.noop),
 		onCloud,

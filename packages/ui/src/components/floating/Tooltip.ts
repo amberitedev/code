@@ -74,6 +74,7 @@ const OwnedTooltip = Html.component({
 				disabled: p.props.disabled === true || (p.props.truncated === true && !model.truncated),
 				side: p.props.side ?? 'top',
 				delay: p.props.delay ?? 300,
+				closeDelay: 400,
 				sideOffset: 8,
 				collisionPadding: 8,
 				disableHoverablePopup: p.props.interactive !== true,
@@ -144,7 +145,7 @@ export const Tooltip = <M, B extends View.PartTarget<'a' | 'button'>>(
 							tooltip
 								.popup(
 									h.div.class(
-										'tooltip-popup relative rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-1.5 text-sm font-medium text-contrast card-shadow',
+										'tooltip-popup tooltip-box relative border border-solid border-surface-5 bg-surface-3 text-contrast card-shadow',
 										options.class,
 									),
 								)

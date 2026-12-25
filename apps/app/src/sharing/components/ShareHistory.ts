@@ -347,7 +347,8 @@ export const ShareHistoryNoDeps = Html.component({
 		}
 		if (source === null) return empty()
 		return AsyncResult.match(h.queries.history, {
-			onInitial: () => h.div.class('h-64'),
+			onInitial: () =>
+				h.div.class('flex flex-col gap-4').children(storageBar(), h.div.class('h-64')),
 			onFailure: empty,
 			onSuccess: ({ value }) => {
 				if (value.length === 0)

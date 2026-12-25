@@ -57,13 +57,30 @@ it.effect('signs in with an account of the launcher and goes on', () =>
 it.effect("closing Microsoft's window asks again instead of going on", () =>
 	Effect.map(signInModal, (scene) =>
 		scene
-			.click(HtmlLocator.role('button', { name: 'Use another Minecraft account' }))
+			.click(HtmlLocator.role('button', { name: 'Add account' }))
 			.expectExact(SignIn.make({ minecraftId: null }))
-			.expect(Locator.text('Finish signing in in the Microsoft window.'))
+			.expect(Locator.text('Waiting for confirmation...'))
 			.toExist()
 			.resolve(SignIn, false)
 			.expect(HtmlLocator.role('button', { name: 'Steve' }))
 			.toBeDisabled(false),
+	),
+)
+
+it.effect('says that an account is required only when something needs one', () =>
+	Effect.map(HtmlScene.make(SignInModalNoDeps, { open: true, required: true }), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('accounts', [])
+			.expect(Locator.text(/You'll need to sign into/))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Sign in to Amberite' }))
+			.expectExact(SignIn.make({ minecraftId: null }))
+			.expect(Locator.text('Waiting for confirmation...'))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Cancel' }))
+			.emitted(SignInModalEvents.Hide())
+			.resolve(SignIn, false),
 	),
 )
 
@@ -97,7 +114,7 @@ it.effect('signs in from the rail when no account is kept', () =>
 			scene
 				.shared(I18n, englishIntl)
 				.loaded('account', { _tag: 'SignedOut' })
-				.click(HtmlLocator.role('button', { name: 'Sign in to Amberite' }))
+				.click(HtmlLocator.role('button', { name: 'Sign into Amberite' }))
 				.sent(AccountWindows, OpenedSignIn({ required: false })),
 	),
 )
@@ -133,6 +150,8 @@ it.effect("the signed-in account's menu switches between, adds and removes accou
 				.childEmit(Menu, 'submenu:switch-account', picked('account-me'))
 				.childEmit(Menu, 'submenu:switch-account', picked('account-alt'))
 				.expectExact(SwitchAccount.make({ userId: 'alt' }))
+				.expect(Locator.text('Switching accounts...'))
+				.toExist()
 				.resolve(SwitchAccount, { _tag: 'Done' })
 				.click(HtmlLocator.role('button', { name: 'Remove account alex' }))
 				.expectExact(RemoveAccount.make({ userId: 'alt' }))
@@ -158,6 +177,23 @@ it.effect('plays as the account picked in the sidebar', () =>
 	),
 )
 
+it.effect('says why the account could not be switched', () =>
+	Effect.map(HtmlScene.make(MinecraftAccountsCardNoDeps, {}), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('accounts', [steve, alex])
+			.click(HtmlLocator.role('button', { name: 'Alex' }))
+			.expectExact(SetActiveMinecraftAccount)
+			.fail(SetActiveMinecraftAccount, 'disk full')
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: { title: 'An error occurred', text: 'disk full', type: 'error' },
+				}),
+			),
+	),
+)
+
 it.effect('offers a Minecraft sign-in with no account', () =>
 	Effect.map(HtmlScene.make(MinecraftAccountsCardNoDeps, {}), (scene) =>
 		scene
@@ -179,13 +215,12 @@ it.effect('explains a Minecraft sign-in failure it knows', () =>
 	Effect.map(
 		HtmlScene.make(MinecraftSignInErrorModal, {
 			failure: new MinecraftSignInFailed({ reason: 'clockOutOfSync', detail: 'XSTS 401' }),
+			signingIn: false,
 		}),
 		(scene) =>
 			scene
 				.shared(I18n, englishIntl)
 				.expect(Locator.text('system clock or time zone', { exact: false }))
-				.toExist()
-				.expect(Locator.text('XSTS 401'))
 				.toExist(),
 	),
 )

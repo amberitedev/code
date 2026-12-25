@@ -31,11 +31,15 @@ export const ScrollFade = <M, R = never>(
 		...(key === undefined ? {} : { key }),
 		view: (area) =>
 			area
-				.root(h.div.class('scrollable-pane-fades relative', className))
+				.root(h.div.class('scrollable-pane-fades scroll-fade relative', className))
 				.style({ '--_fade-height': size })
 				.children(
 					area
-						.viewport(h.div.class('scroll-area-viewport w-full overflow-y-auto'))
+						.viewport(
+							h.div.class(
+								'scroll-area-viewport w-full overflow-y-auto transition-[max-height] duration-200 ease-out motion-reduce:transition-none',
+							),
+						)
 						.style({ maxHeight })
 						.children(area.content(h.div).children(content)),
 					area.scrollbar({

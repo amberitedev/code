@@ -16,6 +16,7 @@ const baseClasses = [
 	'whitespace-nowrap border-0 no-underline',
 	// Interactions
 	'touch-manipulation cursor-pointer select-none transition-[background-color,color,box-shadow,filter,opacity,transform] duration-150 ease-out',
+	'enabled:active:scale-[0.97]',
 	// Hovering
 	'[&:not(:disabled):not([aria-disabled=true]):hover]:brightness-(--hover-brightness)',
 	// Accessibility
@@ -25,11 +26,11 @@ const baseClasses = [
 ].join(' ')
 
 const sizeClasses: Record<ButtonSize, string> = {
-	xs: 'h-7 gap-1 rounded-lg px-1.5 text-sm font-medium leading-5 [&>svg]:size-4 [&>svg]:min-h-4 [&>svg]:min-w-4 [&>svg]:shrink-0',
-	sm: 'h-8 gap-1 rounded-md px-1.5 text-sm font-medium leading-5 [&>svg]:size-4 [&>svg]:min-h-4 [&>svg]:min-w-4 [&>svg]:shrink-0',
-	md: 'h-9 gap-1.5 rounded-lg px-2.5 text-base font-medium leading-5 [&>svg]:size-5 [&>svg]:min-h-5 [&>svg]:min-w-5 [&>svg]:shrink-0',
-	lg: 'h-10 gap-2 rounded-lg px-4 text-base font-medium leading-5 [&>svg]:size-5 [&>svg]:min-h-5 [&>svg]:min-w-5 [&>svg]:shrink-0',
-	xl: 'h-12 gap-2 rounded-lg px-3.5 text-base font-extrabold leading-5 [&>svg]:size-6 [&>svg]:min-h-6 [&>svg]:min-w-6 [&>svg]:shrink-0',
+	xs: 'h-7 gap-1 rounded-lg px-1.5 text-sm font-semibold leading-5 [&>svg]:size-4 [&>svg]:min-h-4 [&>svg]:min-w-4 [&>svg]:shrink-0',
+	sm: 'h-8 gap-1 rounded-[10px] px-1.5 text-sm font-semibold leading-5 [&>svg]:size-4 [&>svg]:min-h-4 [&>svg]:min-w-4 [&>svg]:shrink-0',
+	md: 'h-9 gap-1.5 rounded-xl px-2.5 text-base font-semibold leading-5 [&>svg]:size-5 [&>svg]:min-h-5 [&>svg]:min-w-5 [&>svg]:shrink-0',
+	lg: 'h-10 gap-2 rounded-[14px] px-4 text-base font-semibold leading-5 [&>svg]:size-5 [&>svg]:min-h-5 [&>svg]:min-w-5 [&>svg]:shrink-0',
+	xl: 'h-12 gap-2 rounded-2xl px-3.5 text-base font-extrabold leading-5 [&>svg]:size-6 [&>svg]:min-h-6 [&>svg]:min-w-6 [&>svg]:shrink-0',
 }
 
 const iconOnlySizeClasses: Record<ButtonSize, string> = {
@@ -40,15 +41,15 @@ const iconOnlySizeClasses: Record<ButtonSize, string> = {
 	xl: 'w-12 !px-0',
 }
 
-// Two looks: pressable (sits on a bottom edge and presses down onto it; only colored is clearly
-// raised) and flat (quiet: no fill until hovered).
-const pressable = 'enabled:active:translate-y-px'
 const typeClasses: Record<ButtonType, string> = {
-	base: `button-frame--base ${pressable} bg-button-bg text-contrast [&>svg]:text-primary`,
-	colored: `button-frame--colored enabled:active:translate-y-[2px] bg-(--button-color) font-semibold text-[var(--color-accent-contrast)] [&>svg]:text-inherit`,
-	'colored-text': `button-frame--colored-text ${pressable} bg-button-bg text-(--button-color) [&>svg]:text-inherit`,
-	outlined: `button-frame--outlined ${pressable} bg-button-bg text-[var(--button-color,var(--color-contrast))] [&>svg]:text-[var(--button-color,var(--color-primary))]`,
-	quiet: 'button-frame--quiet enabled:active:scale-[0.97] bg-transparent [&>svg]:text-inherit',
+	base: 'button-frame--base bg-button-bg text-contrast [&>svg]:text-primary',
+	colored:
+		'button-frame--colored bg-(--button-color) text-[var(--color-accent-contrast)] [&>svg]:text-inherit',
+	'colored-text':
+		'button-frame--colored-text bg-button-bg text-(--button-color) [&>svg]:text-inherit',
+	outlined:
+		'button-frame--outlined bg-transparent text-[var(--button-color,var(--color-contrast))] [&>svg]:text-[var(--button-color,var(--color-primary))]',
+	quiet: 'button-frame--quiet bg-transparent [&>svg]:text-inherit',
 }
 
 const interactionClasses: Record<ButtonInteraction, string> = {
@@ -96,7 +97,7 @@ export const ButtonFrame = <B extends Framed<B>>(
 		type = 'base',
 		color,
 		size = 'md',
-		interaction = 'surface',
+		interaction,
 		iconOnly = false,
 		circular = false,
 		nativeType,
@@ -114,10 +115,11 @@ export const ButtonFrame = <B extends Framed<B>>(
 		.class(
 			baseClasses,
 			typeClasses[type],
-			type === 'quiet' && interactionClasses[interaction],
+			type === 'quiet' && interactionClasses[interaction ?? 'surface'],
+			type === 'outlined' && interaction !== undefined && interactionClasses[interaction],
 			sizeClasses[size],
 			iconOnly && iconOnlySizeClasses[size],
-			circular && '!rounded',
+			circular && '!rounded-full',
 		)
 		.style(style)
 }

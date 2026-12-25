@@ -11,9 +11,19 @@
 		overlay 0.08s allow-discrete;
 }
 
-/* Its trigger was scrolled out of view. */
-.tooltip-positioner[data-anchor-hidden] {
+/* Its trigger was scrolled out of view, or opened its menu. */
+.tooltip-positioner[data-anchor-hidden],
+[aria-haspopup][aria-expanded='true'] + .tooltip-positioner {
 	visibility: hidden;
+}
+
+/* Modrinth's `.v-popper--theme-tooltip.v-popper__inner`, which beats a tooltip's own utilities too. */
+.tooltip-popup.tooltip-box {
+	padding: 0.625rem 0.75rem;
+	border-radius: var(--radius-sm);
+	font-size: 0.9rem;
+	font-weight: 500;
+	line-height: 1;
 }
 
 /* The old floating-vue tooltip: fades and grows in from 90%, and fades out growing to 110%. */

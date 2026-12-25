@@ -67,6 +67,7 @@ export const ContentDiffModal = <M, R = never>(
 		removedLabel,
 		showExternalWarnings = false,
 		externalWarningDescription,
+		versionDate,
 		offerSandbox = false,
 		onConfirm,
 		onSandbox,
@@ -75,7 +76,7 @@ export const ContentDiffModal = <M, R = never>(
 		readonly intl: VIntl
 		readonly open: boolean
 		readonly header: string
-		readonly admonitionHeader: string
+		readonly admonitionHeader?: string | undefined
 		readonly description: View.Content<M, R> | string
 		readonly diffs: ReadonlyArray<ContentDiffItem>
 		readonly confirmLabel: string
@@ -84,6 +85,8 @@ export const ContentDiffModal = <M, R = never>(
 		readonly removedLabel?: string
 		readonly showExternalWarnings?: boolean
 		readonly externalWarningDescription: string
+		/** When the new version came out, shown above the counts. */
+		readonly versionDate?: string | undefined
 		readonly offerSandbox?: boolean
 		readonly onConfirm: M
 		readonly onSandbox: M
@@ -112,23 +115,29 @@ export const ContentDiffModal = <M, R = never>(
 						type: 'warning',
 						header: t(messages.unknownFilesWarning),
 						body: externalWarningDescription,
-					})
+					}).class('shadow-none')
 				: Admonition<M, R>(h, {
 						type: 'info',
 						header: admonitionHeader,
 						children: [description],
-					}),
+					}).class('shadow-none'),
 			diffs.length > 0 &&
 				h.div
-					.class('flex flex-wrap items-center gap-2 text-primary')
+					.class('flex flex-col gap-1')
 					.children(
-						updated > 0 && counted(RefreshCwIcon, t(messages.updatedCount, { count: updated })),
-						added > 0 && counted(PlusIcon, t(messages.addedCount, { count: added })),
-						removed > 0 && counted(MinusIcon, t(messages.removedCount, { count: removed })),
-						removedDisabled > 0 &&
-							counted(MinusIcon, t(messages.removedDisabledCount, { count: removedDisabled })),
-						configFiles > 0 &&
-							counted(FileCogIcon, t(messages.configFileCount, { count: configFiles })),
+						versionDate !== undefined &&
+							h.span.class('font-semibold text-contrast').children(versionDate),
+						h.div
+							.class('flex flex-wrap items-center gap-2 text-primary')
+							.children(
+								updated > 0 && counted(RefreshCwIcon, t(messages.updatedCount, { count: updated })),
+								added > 0 && counted(PlusIcon, t(messages.addedCount, { count: added })),
+								removed > 0 && counted(MinusIcon, t(messages.removedCount, { count: removed })),
+								removedDisabled > 0 &&
+									counted(MinusIcon, t(messages.removedDisabledCount, { count: removedDisabled })),
+								configFiles > 0 &&
+									counted(FileCogIcon, t(messages.configFileCount, { count: configFiles })),
+							),
 					),
 		),
 		ContentDiffList(h, { props: { diffs, addedLabel, removedLabel, showExternalWarnings } }),
@@ -159,6 +168,7 @@ export const ContentDiffModal = <M, R = never>(
 				.class('flex justify-end gap-2 pt-4')
 				.children(
 					Button(h, { type: 'outlined' })
+						.class('!border')
 						.on('click', onCancel)
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'brand' })

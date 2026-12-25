@@ -1,4 +1,5 @@
 import { Toggle } from '../../../components/base/Toggle.ts'
+import { HoverTip } from '../../../components/floating/HoverTip.ts'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -79,7 +80,7 @@ export const SettingsToggleRow = <M>(
 			),
 			tooltip === undefined
 				? toggle
-				: h.span.class('inline-flex shrink-0').attr('title', tooltip).children(toggle),
+				: HoverTip(h, { key: `${id}-tooltip`, text: tooltip, labelled: false, trigger: toggle }),
 		)
 }
 
@@ -91,11 +92,14 @@ export const SettingsFieldRow = <M, R = never>(
 		description,
 		control,
 		muted = false,
+		tight = true,
 	}: {
 		readonly title: string
 		readonly description?: string
 		readonly control: Kids<M, R>
 		readonly muted?: boolean
+		/** Sets the description's lines closer. */
+		readonly tight?: boolean
 	},
 ) =>
 	h.div
@@ -104,5 +108,5 @@ export const SettingsFieldRow = <M, R = never>(
 			h.h2.class('m-0 text-lg font-semibold text-contrast').children(title),
 			control,
 			description !== undefined &&
-				h.p.class('m-0 leading-tight', muted && 'text-secondary').children(description),
+				h.p.class('m-0', tight && 'leading-tight', muted && 'text-secondary').children(description),
 		)

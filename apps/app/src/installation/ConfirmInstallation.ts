@@ -210,7 +210,7 @@ export const ConfirmInstallation = Html.component({
 										type: action === 'reinstall' ? 'critical' : 'warning',
 										header: shown.warning[0],
 										body: shown.warning[1],
-									}),
+									}).class('shadow-none'),
 									InlineBackup(h, {
 										key: `backup:${model.opening}`,
 										props: {

@@ -8,9 +8,9 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { AddedPopup, Popups } from '../../shell/popups.ts'
+import { Popups, StartedModpackExport } from '../../shell/popups.ts'
 import { instance } from '../testInstance.ts'
-import { ExportModpack, ExportModpackModalNoDeps } from './ExportModpackModal.ts'
+import { ChooseModpackFile, ExportModpackModalNoDeps } from './ExportModpackModal.ts'
 
 const candidate = (
 	path: string,
@@ -18,14 +18,16 @@ const candidate = (
 	defaultSelected: boolean,
 ): PackExportCandidate => ({ path, type, disabled: false, defaultSelected })
 
-const exported = (include: ReadonlyArray<string>) =>
-	ExportModpack.make({
+const path = 'C:/Packs/Skyblock.mrpack'
+const chooseFile = ChooseModpackFile.make({ name: 'Skyblock', versionId: '1.0.0' })
+const started = (include: ReadonlyArray<string>) =>
+	StartedModpackExport({
 		instanceId: 'Skyblock',
+		path,
 		name: 'Skyblock',
 		versionId: '1.0.0',
-		description: '',
+		description: null,
 		include,
-		fileType: 'Modrinth modpack',
 	})
 
 const inputBox = (field: number) =>
@@ -52,13 +54,15 @@ const opened = Effect.map(
 )
 const exportButton = HtmlLocator.role('button', { name: 'Export' })
 
-it.effect('an export takes what belongs in a modpack until the user picks', () =>
+it.effect('picking a place closes the popup and exports what belongs in a modpack', () =>
 	Effect.map(opened, (scene) =>
 		scene
 			.click(exportButton)
-			.expectExact(exported(['config']))
-			.resolve(ExportModpack, 'C:/Packs/Skyblock.mrpack')
-			.sent(Popups, AddedPopup.ExportComplete({ path: 'C:/Packs/Skyblock.mrpack' }))
+			.expectExact(chooseFile)
+			.resolve(ChooseModpackFile, null)
+			.click(exportButton)
+			.resolve(ChooseModpackFile, path)
+			.sent(Popups, started(['config']))
 			.emitted({ _tag: 'Closed' }),
 	),
 )
@@ -73,7 +77,8 @@ it.effect('opening a folder lists its files, and the export takes the ones picke
 			])
 			.childEmit(FileTreeSelect, 'files', { _tag: 'Changed', selected: ['config/b.toml'] })
 			.click(exportButton)
-			.expectExact(exported(['config/b.toml']))
-			.resolve(ExportModpack, null),
+			.resolve(ChooseModpackFile, path)
+			.sent(Popups, started(['config/b.toml']))
+			.emitted({ _tag: 'Closed' }),
 	),
 )

@@ -4,6 +4,7 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { instance } from '../../playing/testInstance.ts'
@@ -42,6 +43,27 @@ it.effect('an update that fails says why, and the instance is not updated', () =
 			)
 			.emitted({ _tag: 'Closed', updated: false }),
 	),
+)
+
+it.effect('leaves out files that only might have changed', () =>
+	Effect.map(updating, (scene) => {
+		const updated = {
+			type: 'updated' as const,
+			projectName: null,
+			currentVersionName: null,
+			newVersionName: null,
+		}
+		scene
+			.loaded('preview', {
+				...preview(true),
+				diffs: [
+					{ ...updated, projectId: 'sodium', fileName: 'sodium.jar' },
+					{ ...updated, projectId: null, fileName: 'custom.jar' },
+				],
+			})
+			.expect(Locator.text('1 updated'))
+			.toExist()
+	}),
 )
 
 it.effect('an instance that is up to date by now goes on without asking', () =>

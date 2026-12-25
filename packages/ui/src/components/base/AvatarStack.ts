@@ -1,5 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
+import { Tooltip } from '../floating/Tooltip.ts'
 import { Avatar } from './Avatar.ts'
 
 const ITEM_SIZE = 32
@@ -22,6 +23,7 @@ export const AvatarStack = <M>(
 		readonly max?: number
 	},
 ) => {
+	if (items.length === 0) return undefined
 	const shown = items.slice(0, max)
 	const over = items.length - shown.length
 	const tiles = shown.length + (over > 0 ? 1 : 0)
@@ -31,16 +33,19 @@ export const AvatarStack = <M>(
 		.style({ width: `${ITEM_SIZE + (tiles - 1) * ITEM_OFFSET}px` })
 		.children(
 			shown.map(({ id, name, iconUrl }, index) =>
-				h.div
-					.key(id)
-					.class(TILE)
-					.style({ left: `${index * ITEM_OFFSET}px`, zIndex: String(shown.length - index) })
-					.children(
-						Avatar(h, {
-							key: `icon:${id}`,
-							props: { src: iconUrl, alt: name, tintBy: id, size: '100%', noShadow: true },
-						}),
-					),
+				Tooltip(h, {
+					key: `tile:${id}`,
+					text: name,
+					trigger: h.a
+						.class(TILE, 'no-click-animation')
+						.style({ left: `${index * ITEM_OFFSET}px`, zIndex: String(shown.length - index) })
+						.children(
+							Avatar(h, {
+								key: `icon:${id}`,
+								props: { src: iconUrl, alt: name, tintBy: id, size: '100%', noShadow: true },
+							}),
+						),
+				}),
 			),
 			over > 0 &&
 				h.div

@@ -10,6 +10,7 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import * as ByteSize from 'effect/ByteSize'
@@ -20,6 +21,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
+
+import { RetryAccount } from './AccountTab.ts'
 
 const messages = defineMessages({
 	description: {
@@ -42,6 +45,10 @@ const messages = defineMessages({
 		defaultMessage: 'A short description to tell everyone a little bit about you.',
 	},
 	saveError: { id: 'settings.profile.save-error', defaultMessage: 'Failed to update profile' },
+	loadError: {
+		id: 'settings.profile.load-error',
+		defaultMessage: 'Your profile could not be loaded.',
+	},
 	imageTooLarge: {
 		id: 'settings.profile.image-too-large',
 		defaultMessage: 'A profile picture can be at most 512 KiB.',
@@ -59,6 +66,7 @@ const Message = UiSchema.TaggedEnum({
 	PickedAvatar: { file: Schema.instanceOf(File) },
 	RejectedAvatar: {},
 	ClickedRemoveAvatar: {},
+	ClickedRetry: {},
 	Saved: { displayName: Schema.NullOr(Schema.String), bio: Schema.NullOr(Schema.String) },
 	SavedAvatar: {},
 	Failed: { detail: Schema.String },
@@ -203,6 +211,7 @@ export const ProfileTabNoDeps = Html.component({
 			),
 		ClickedRemoveAvatar: ($) =>
 			$.evolve({ avatarSaving: true }).run(RemoveAvatar.make({ userId: $.props.userId })),
+		ClickedRetry: ($) => $.run(RetryAccount.make().pipe(Command.asNoop)),
 		SavedAvatar: ($) => $.evolve({ avatarSaving: false }),
 		Failed: ($, { detail }) =>
 			$.evolve({ displayName: null, bio: null, avatarSaving: false }).send(
@@ -220,7 +229,20 @@ export const ProfileTabNoDeps = Html.component({
 		const t = h.reads.intl.formatMessage
 		const account = AsyncResult.getOrElse(h.queries.account, () => null)
 		const user = account?._tag === 'Known' ? account.user : null
-		if (user?.id !== h.props.userId) return h.div.class('h-64')
+		if (user?.id !== h.props.userId)
+			return account?._tag === 'Unreachable'
+				? h.div.class('flex flex-col items-center gap-3 text-secondary').children(
+						h.span.attr('role', 'alert').children(t(messages.loadError)),
+						Button(h, { type: 'outlined', disabled: h.isRunning(RetryAccount) })
+							.on('click', Message.ClickedRetry())
+							.children(t(commonMessages.retryButton)),
+					)
+				: h.div
+						.class('flex items-center gap-2 text-secondary')
+						.children(
+							SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true'),
+							t(commonMessages.loadingLabel),
+						)
 		const displayName = model.displayName ?? user.displayName ?? ''
 		const bio = model.bio ?? user.bio ?? ''
 		// A field's heading is its label.
@@ -303,6 +325,12 @@ export const ProfileTabNoDeps = Html.component({
 
 export const ProfileTab = ProfileTabNoDeps.pipe(
 	Component.provide(
-		Layer.mergeAll(WatchAccount.layer, SaveProfile.layer, ChangeAvatar.layer, RemoveAvatar.layer),
+		Layer.mergeAll(
+			WatchAccount.layer,
+			RetryAccount.layer,
+			SaveProfile.layer,
+			ChangeAvatar.layer,
+			RemoveAvatar.layer,
+		),
 	),
 )
