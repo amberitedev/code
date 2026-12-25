@@ -4,7 +4,6 @@ import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
-import { commonMessages } from '@amberite/ui/utils/common-messages'
 import {
 	SettingsFieldRow,
 	SettingsSection,
@@ -12,11 +11,12 @@ import {
 } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
+import LoaderCircleIcon from '@modrinth/assets/icons/loader-circle.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { JavaInstallations } from '../java/JavaInstallations.ts'
-import { memorySlider } from '../java/memory-slider.ts'
+import { MemorySlider } from '../java/memory-slider.ts'
 import { troubleshootingMessages } from '../troubleshooting/messages.ts'
 import { AppCache } from './AppCache.ts'
 import { AppDirectory } from './AppDirectory.ts'
@@ -26,11 +26,7 @@ import { type Draft, SettingsMessage, type SlidingValues } from './message.ts'
 export interface SystemContext {
 	readonly intl: VIntl
 	readonly client: ClientSettings
-	readonly shared: SharedSettings
-	readonly drafts: { readonly [Field in Draft]?: string | undefined }
 	readonly sliding: SlidingValues
-	/** This computer's memory in KiB, once it is known. */
-	readonly systemMemory: number | undefined
 }
 
 const setClient = (client: ClientSettings, patch: Partial<ClientSettings>) =>
@@ -168,7 +164,20 @@ const draftInput = (
 
 export const JavaAndMemoryTab = (
 	h: Html.H<SettingsMessage>,
-	{ intl, shared, drafts, sliding, systemMemory }: SystemContext,
+	{
+		intl,
+		shared,
+		unread,
+		drafts,
+		sliding,
+	}: {
+		readonly intl: VIntl
+		/** Null until they are read, with `unread` in their place. */
+		readonly shared: SharedSettings | null
+		readonly unread: View.Content<SettingsMessage>
+		readonly drafts: { readonly [Field in Draft]?: string | undefined }
+		readonly sliding: SlidingValues
+	},
 ) => {
 	const m = javaMessages
 	return h.div.class('flex flex-col gap-6').children(
@@ -183,48 +192,50 @@ export const JavaAndMemoryTab = (
 		h.div
 			.class('flex flex-col gap-6 border-0 border-t border-solid border-surface-5 pt-6')
 			.children(
-				h.div.class('flex flex-col gap-2.5').children(
-					h.h2
-						.class('m-0 text-lg font-semibold text-contrast')
-						.children(intl.formatMessage(m.memory)),
-					systemMemory === undefined
-						? h.div
-								.attrs({
-									role: 'status',
-									'aria-label': intl.formatMessage(commonMessages.loadingLabel),
-								})
-								.class('h-10 rounded-lg bg-surface-3')
-						: memorySlider(h, {
-								systemKiB: systemMemory,
-								value: sliding.memory ?? shared.memory.maximum,
-								label: intl.formatMessage(m.memory),
-								onInput: (value) => SettingsMessage.Slid({ field: 'memory', value }),
-								onChange: (value) => SettingsMessage.Rested({ field: 'memory', value }),
+				shared === null
+					? unread
+					: [
+							h.div.class('flex flex-col gap-2.5').children(
+								h.h2
+									.class('m-0 text-lg font-semibold text-contrast')
+									.children(intl.formatMessage(m.memory)),
+								MemorySlider(h, {
+									props: {
+										value: sliding.memory ?? shared.memory.maximum,
+										label: intl.formatMessage(m.memory),
+									},
+									onEmit: {
+										Slid: ({ value }) => SettingsMessage.Slid({ field: 'memory', value }),
+										Rested: ({ value }) => SettingsMessage.Rested({ field: 'memory', value }),
+									},
+								}),
+								h.p
+									.class('m-0 mt-1 leading-tight')
+									.children(intl.formatMessage(m.memoryDescription)),
+							),
+							SettingsFieldRow(h, {
+								title: intl.formatMessage(m.javaArguments),
+								description: intl.formatMessage(m.javaArgumentsDescription),
+								control: draftInput(h, {
+									field: 'jvmArgs',
+									id: 'java-args',
+									label: intl.formatMessage(m.javaArguments),
+									placeholder: intl.formatMessage(m.javaArgumentsPlaceholder),
+									text: drafts.jvmArgs ?? formatArgs(shared.jvmArgs),
+								}),
 							}),
-					h.p.class('m-0 mt-1 leading-tight').children(intl.formatMessage(m.memoryDescription)),
-				),
-				SettingsFieldRow(h, {
-					title: intl.formatMessage(m.javaArguments),
-					description: intl.formatMessage(m.javaArgumentsDescription),
-					control: draftInput(h, {
-						field: 'jvmArgs',
-						id: 'java-args',
-						label: intl.formatMessage(m.javaArguments),
-						placeholder: intl.formatMessage(m.javaArgumentsPlaceholder),
-						text: drafts.jvmArgs ?? formatArgs(shared.jvmArgs),
-					}),
-				}),
-				SettingsFieldRow(h, {
-					title: intl.formatMessage(m.environmentVariables),
-					description: intl.formatMessage(m.environmentVariablesDescription),
-					control: draftInput(h, {
-						field: 'envVars',
-						id: 'env-vars',
-						label: intl.formatMessage(m.environmentVariables),
-						placeholder: intl.formatMessage(m.environmentVariablesPlaceholder),
-						text: drafts.envVars ?? formatEnvVars(shared.envVars),
-					}),
-				}),
+							SettingsFieldRow(h, {
+								title: intl.formatMessage(m.environmentVariables),
+								description: intl.formatMessage(m.environmentVariablesDescription),
+								control: draftInput(h, {
+									field: 'envVars',
+									id: 'env-vars',
+									label: intl.formatMessage(m.environmentVariables),
+									placeholder: intl.formatMessage(m.environmentVariablesPlaceholder),
+									text: drafts.envVars ?? formatEnvVars(shared.envVars),
+								}),
+							}),
+						],
 			),
 	)
 }
@@ -385,7 +396,10 @@ const hookMessages = defineMessages({
 	},
 })
 
-export const LaunchHooksTab = (h: Html.H<SettingsMessage>, { intl, shared }: SystemContext) => {
+export const LaunchHooksTab = (
+	h: Html.H<SettingsMessage>,
+	{ intl, shared }: { readonly intl: VIntl; readonly shared: SharedSettings },
+) => {
 	const m = hookMessages
 	const hookRow = (
 		key: keyof SharedSettings['hooks'],
@@ -565,10 +579,13 @@ export const TroubleshootingTab = (
 			title: intl.formatMessage(troubleshootingMessages.debugInfoTitle),
 			description: intl.formatMessage(m.debugInfoDescription),
 			muted: true,
-			control: Button(h, { disabled: exporting })
+			control: Button(h, { loading: exporting })
 				.class('w-fit')
 				.on('click', SettingsMessage.ClickedExportDebugInfo())
-				.children(DownloadIcon(h), intl.formatMessage(troubleshootingMessages.exportDebugInfo)),
+				.children(
+					(exporting ? LoaderCircleIcon(h) : DownloadIcon(h)).attr('aria-hidden', 'true'),
+					intl.formatMessage(troubleshootingMessages.exportDebugInfo),
+				),
 		}),
 		SettingsToggleRow(h, {
 			id: 'always-show-copy-details',

@@ -1,23 +1,35 @@
+import type { Instance } from '@amberite/contracts/engine'
 import { Where } from '@amberite/client-runtime/instances'
 import {
+	InstanceInfo,
 	LinkedModpackContent,
 	type ManagedContentItem,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { JoinPreview, NotInstalledContent } from '@amberite/client-runtime/queries/sharing'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { TypeTabs } from '@amberite/ui/components/base/TypeTabs'
 import { SortMenu } from '@amberite/ui/components/base/SortMenu'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
 import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
+import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
+import BoxIcon from '@modrinth/assets/icons/box.svg?view'
+import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
+import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
+import LockIcon from '@modrinth/assets/icons/lock.svg?view'
+import LockOpenIcon from '@modrinth/assets/icons/lock-open.svg?view'
+import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
@@ -28,11 +40,12 @@ import { Html } from 'effect/ui/html'
 import { causeMessage } from '../../causeMessage.ts'
 import { AppRoute } from '../../routes.ts'
 import { readPreferences } from '../../servers/preferences.ts'
-import { ChangeContent, SetSides } from '../commands.ts'
+import { ChangeContent, CopyLink, SetSides, ShowFile } from '../commands.ts'
 import { DEFAULT_SORT } from '../content-view.ts'
 import {
 	type ContentEntry,
 	ContentFilters,
+	type ContentType as ContentTypeName,
 	ContentSort,
 	ContentType,
 	heldFile,
@@ -52,6 +65,7 @@ import { SIDES_LAYOUT } from './ContentRow.ts'
 import { ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
 import { filterCategories, sortChoices } from './ContentToolbar.ts'
 import { ConfirmSide, EnabledFor, EnabledForHeader } from './EnabledFor.ts'
+import { SwitchTarget, SwitchVersionModal } from './SwitchVersionModal.ts'
 
 const messages = defineMessages({
 	search: {
@@ -78,6 +92,13 @@ const messages = defineMessages({
 		id: 'hosting.content.failed-to-load-modpack-content',
 		defaultMessage: 'Failed to load modpack content',
 	},
+	frozen: {
+		id: 'content.card.frozen',
+		defaultMessage: 'This project is locked to its current version until unfrozen.',
+	},
+	freezeContent: { id: 'app.instance.mods.freeze-content', defaultMessage: 'Freeze version' },
+	unfreezeContent: { id: 'app.instance.mods.unfreeze-content', defaultMessage: 'Unfreeze version' },
+	pleaseWait: { id: 'content.enabled-for.please-wait', defaultMessage: 'Please wait' },
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -92,6 +113,16 @@ const Message = UiSchema.TaggedEnum({
 	Changed: { path: Schema.String },
 	FailedChange: { path: Schema.String, sides: Schema.Boolean, reason: Schema.String },
 	FailedLoad: { reason: Schema.String },
+	ToggledMenu: { path: Schema.String, open: Schema.Boolean },
+	ClickedSwitch: { target: SwitchTarget },
+	ClosedSwitch: {},
+	ClickedFreeze: { path: Schema.String, locked: Schema.Boolean },
+	ClickedShowFile: { path: Schema.String },
+	FailedShow: { reason: Schema.String },
+	StartedSwitch: { paths: Schema.Array(Schema.String) },
+	SettledSwitch: { paths: Schema.Array(Schema.String) },
+	ClickedCopyLink: { url: Schema.String },
+	Ignored: {},
 	Hid: {},
 })
 
@@ -99,6 +130,19 @@ const ManagedContentModalEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 const failure = (title: string, text: string) =>
 	NotificationChange.Added({ notification: { title, text, type: 'error' } })
+
+/** The icon of each type in the footer, as Modrinth has only three. */
+const footerIcon = (type: ContentTypeName) =>
+	type === 'resourcepack' || type === 'shader' ? getProjectTypeIcon(type) : BoxIcon
+
+/** What can be done to an instance's files here, from what the instance is. */
+const changesOf = (instance: Instance | null) => {
+	const link = instance?.link?._tag
+	const fixed =
+		instance === null || instance.contentLocked || instance.sharedInstance?.role === 'member'
+	const server = link === 'ServerProject' || link === 'ServerProjectModpack'
+	return { toggles: !fixed && !server, freezes: !fixed }
+}
 
 const PLAIN_LAYOUT = {
 	columns: 'grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 px-6',
@@ -134,12 +178,12 @@ const entryAt = (items: AsyncResult.AsyncResult<ReadonlyArray<Item>, unknown>, p
 type Pack = Extract<typeof Source.Type, { readonly _tag: 'Modpack' }>
 
 /** What came of a change, whose failure names the file by `title`. */
-const outcome = (path: string, title: string, sides: boolean, { where }: Pack) =>
+const outcome = (path: string, title: string, sides: boolean) =>
 	Command.map((result: ContentMessage) =>
 		result._tag === 'FailedChange' || result._tag === 'FailedSides'
 			? Message.FailedChange({ path, sides, reason: result.reason })
 			: result._tag === 'FileInUse'
-				? Message.FailedChange({ path, sides, reason: heldFile(where, title) })
+				? Message.FailedChange({ path, sides, reason: heldFile(title) })
 				: Message.Changed({ path }),
 	)
 
@@ -149,7 +193,7 @@ const setSides = (
 	sides: ReadonlyArray<{ readonly side: ContentSide; readonly enabled: boolean }>,
 ) =>
 	SetSides.make({ where: pack.where, instanceId: pack.instanceId, path, sides }).pipe(
-		outcome(path, title, true, pack),
+		outcome(path, title, true),
 	)
 
 const Model = Schema.Struct({
@@ -161,6 +205,11 @@ const Model = Schema.Struct({
 	/** The files being changed. */
 	busy: Schema.Array(Schema.String),
 	asking: Schema.Struct({ open: Schema.Boolean, question: SideQuestion }),
+	/** The file whose menu is open. */
+	menu: Schema.NullOr(Schema.String),
+	switching: Schema.NullOr(SwitchTarget),
+	/** The files a new version is replacing. */
+	installing: Schema.Array(Schema.String),
 })
 
 const fresh: typeof Model.Type = {
@@ -173,6 +222,9 @@ const fresh: typeof Model.Type = {
 		open: false,
 		question: { path: '', side: 'server', enabled: true, warning: 'incompatible', title: '' },
 	},
+	menu: null,
+	switching: null,
+	installing: [],
 }
 
 const changing = (path: string) => ({
@@ -206,6 +258,13 @@ export const ManagedContentModal = Html.component({
 			query: LinkedModpackContent,
 			args: ({ props: { open, source } }) =>
 				open && source._tag === 'Modpack'
+					? { where: source.where, instanceId: source.instanceId }
+					: undefined,
+		},
+		instance: {
+			query: InstanceInfo,
+			args: ({ props: { open, source } }) =>
+				open && source._tag === 'Modpack' && source.where._tag === 'Local'
 					? { where: source.where, instanceId: source.instanceId }
 					: undefined,
 		},
@@ -266,7 +325,7 @@ export const ManagedContentModal = Html.component({
 								instanceId: source.instanceId,
 								paths: [path],
 								change: enabled ? 'enable' : 'disable',
-							}).pipe(outcome(path, entry.title, false, source)),
+							}).pipe(outcome(path, entry.title, false)),
 						)
 			},
 			ClickedSide: ($, { path, side, enabled }) => {
@@ -325,6 +384,56 @@ export const ManagedContentModal = Html.component({
 						),
 					)
 			},
+			ToggledMenu: ($, { path, open }) =>
+				$.evolve({ menu: (menu) => (open ? path : menu === path ? null : menu) }),
+			ClickedSwitch: ($, { target }) => $.evolve({ switching: target, menu: null }),
+			ClosedSwitch: ($) => $.evolve({ switching: null }),
+			StartedSwitch: ($, { paths }) =>
+				$.evolve({ installing: (installing) => [...installing, ...paths] }),
+			SettledSwitch: ($, { paths }) =>
+				$.evolve({
+					installing: (installing) => installing.filter((each) => !paths.includes(each)),
+				}),
+			ClickedFreeze: ($, { path, locked }) => {
+				const { source } = $.props
+				const entry = entryAt(itemsOf($.queries, source), path)
+				return entry === undefined || source._tag !== 'Modpack'
+					? $.model
+					: $.evolve({ menu: null })
+							.evolve(changing(path))
+							.run(
+								ChangeContent.make({
+									where: source.where,
+									instanceId: source.instanceId,
+									paths: [path],
+									change: locked ? 'freeze' : 'unfreeze',
+								}).pipe(outcome(path, entry.title, false)),
+							)
+			},
+			ClickedShowFile: ($, { path }) => {
+				const { source } = $.props
+				return source._tag === 'Modpack'
+					? $.evolve({ menu: null }).run(
+							ShowFile.make({ instanceId: source.instanceId, path }).pipe(
+								Command.map((result) =>
+									result._tag === 'FailedChange'
+										? Message.FailedShow({ reason: result.reason })
+										: Message.Ignored(),
+								),
+							),
+						)
+					: $.model
+			},
+			FailedShow: ($, { reason }) =>
+				$.send(
+					Notifications,
+					failure($.reads.intl.formatMessage(commonMessages.errorNotificationTitle), reason),
+				),
+			ClickedCopyLink: ($, { url }) =>
+				$.evolve({ menu: null }).run(
+					CopyLink.make({ url }).pipe(Command.map(() => Message.Ignored())),
+				),
+			Ignored: ($) => $.model,
 			Hid: ($) => $.set(fresh).emit(ManagedContentModalEvents.Closed()),
 		},
 		view: (h, model) => {
@@ -350,6 +459,86 @@ export const ManagedContentModal = Html.component({
 				? { ...SIDES_LAYOUT, columns: `${SIDES_LAYOUT.columns} !px-6` }
 				: PLAIN_LAYOUT
 			const width = sides ? '1080px' : '928px'
+			const core = source._tag === 'Modpack' && source.where._tag === 'Core'
+			const local = source._tag === 'Modpack' && source.where._tag === 'Local'
+			const instance = AsyncResult.isSuccess(h.queries.instance) ? h.queries.instance.value : null
+			const changes = changesOf(instance)
+			const actionsOf = (entry: ContentEntry) => {
+				const { path } = entry.row
+				const { project, version } = entry
+				const target =
+					changes.toggles &&
+					instance !== null &&
+					!entry.row.locked &&
+					project !== undefined &&
+					version !== undefined
+						? {
+								path,
+								projectId: project.id,
+								versionId: version.id,
+								title: entry.title,
+								iconUrl: project.iconUrl ?? null,
+								projectType: entry.type,
+								gameVersion: instance.gameVersion,
+								loader: instance.loader,
+							}
+						: undefined
+				return [
+					...(target === undefined
+						? []
+						: [
+								{
+									id: 'switch-version',
+									label: t(commonMessages.switchVersionButton),
+									icon: ArrowLeftRightIcon,
+									onPick: Message.ClickedSwitch({ target }),
+								},
+							]),
+					{
+						id: 'show-file',
+						label: t(commonMessages.showFileButton),
+						icon: FolderOpenIcon,
+						onPick: Message.ClickedShowFile({ path }),
+					},
+					...(project?.slug
+						? [
+								{
+									id: 'copy-link',
+									label: t(commonMessages.copyLinkButton),
+									icon: ClipboardCopyIcon,
+									onPick: Message.ClickedCopyLink({
+										url: `https://modrinth.com/${entry.row.project_type}/${project.slug}`,
+									}),
+								},
+							]
+						: []),
+					...(changes.freezes
+						? [
+								{
+									id: entry.row.locked ? 'unfreeze-content' : 'freeze-content',
+									label: t(entry.row.locked ? messages.unfreezeContent : messages.freezeContent),
+									icon: entry.row.locked ? LockOpenIcon : LockIcon,
+									onPick: Message.ClickedFreeze({ path, locked: !entry.row.locked }),
+									divided: true,
+								},
+							]
+						: []),
+				]
+			}
+			// The widest row's lock, switch and menu, as Modrinth sizes the column.
+			const actionsWidth = Math.max(
+				56,
+				...ofType.map((entry) =>
+					[entry.row.locked && 36, changes.toggles && 48, 36]
+						.filter((each) => each !== false)
+						.reduce((sum, each) => sum + each + 8, -8),
+				),
+			)
+			const columns = local
+				? {
+						gridTemplateColumns: `minmax(0,1.2fr) minmax(0,1fr) ${actionsWidth}px`,
+					}
+				: {}
 			const column = (label: string) =>
 				h.span.attr('role', 'columnheader').class('font-semibold text-secondary').children(label)
 
@@ -358,16 +547,20 @@ export const ManagedContentModal = Html.component({
 				const { project, version } = entry
 				const on = sidesOf(entry)
 				const summary = {
-					...summarize(entry, intl),
+					// A file of a modpack that Modrinth does not know came in its overrides.
+					...summarize(entry, intl, local ? { provided: 'override' } : {}),
+					installing: model.installing.includes(path),
 					projectHref: project && AppRoute.Description.href({ params: { id: project.id }, search }),
 					versionHref:
 						project &&
 						version &&
 						AppRoute.Version.href({ params: { id: project.id, version: version.id }, search }),
 				}
+				const busy = model.busy.includes(path) || model.installing.includes(path)
 				return h.div
 					.key(path)
 					.attr('role', 'row')
+					.style(columns)
 					.class(
 						layout.columns,
 						layout.row,
@@ -389,6 +582,56 @@ export const ManagedContentModal = Html.component({
 									}),
 							),
 						h.div.class('min-w-0', layout.wideOnly).children(ContentVersion(h, summary)),
+						local &&
+							h.div.class('flex shrink-0 items-center justify-end gap-2').children(
+								entry.row.locked &&
+									h.div.class('flex w-9 shrink-0 items-center justify-center').children(
+										Tooltip(h, {
+											key: `frozen:${path}`,
+											text: t(messages.frozen),
+											trigger: IconButton(h, {
+												label: t(messages.frozen),
+												type: 'quiet',
+												disabled: true,
+											}).children(LockIcon(h).class('size-5')),
+										}),
+									),
+								changes.toggles &&
+									HoverTip(h, {
+										key: `toggle-tip:${path}`,
+										text: refused ?? (busy ? t(messages.pleaseWait) : undefined),
+										labelled: false,
+										trigger: Toggle(h, {
+											key: `toggle:${path}`,
+											value: isOn(entry),
+											disabled: refused !== undefined || busy,
+											label: entry.title,
+											onInput: (enabled) => Message.Toggled({ path, enabled }),
+										}),
+									}),
+								ActionMenu(h, {
+									key: `more:${path}`,
+									label: t(commonMessages.moreOptionsButton),
+									open: model.menu === path,
+									onOpenChange: (open) => Message.ToggledMenu({ path, open }),
+									options: actionsOf(entry),
+									view: (menu) =>
+										Tooltip(h, {
+											key: `more-tip:${path}`,
+											text: model.menu === path ? null : t(commonMessages.moreOptionsButton),
+											trigger: menu
+												.button(
+													IconButton(h, {
+														label: t(commonMessages.moreOptionsButton),
+														type: 'quiet',
+														disabled: refused !== undefined || busy,
+													}),
+													refused !== undefined || busy,
+												)
+												.children(MoreVerticalIcon(h).class('size-5')),
+										}),
+								}),
+							),
 						sides &&
 							h.div.class('flex justify-end').children(
 								HoverTip(h, {
@@ -496,19 +739,22 @@ export const ManagedContentModal = Html.component({
 											.children(
 												h.div
 													.attr('role', 'row')
+													.style(columns)
 													.class(layout.columns, 'sticky top-0 z-10 h-12 bg-surface-3')
 													.children(
 														column(t(commonMessages.projectLabel)),
 														sides && EnabledForHeader(h, intl),
 														column(t(commonMessages.versionLabel)).class(layout.wideOnly),
-														sides && column(t(commonMessages.actionsLabel)).class('text-right'),
+														(sides || local) &&
+															column(t(commonMessages.actionsLabel)).class('text-right'),
 													),
 												shown.map(row),
 											),
-						all.length > 0 &&
+						// Modrinth draws the footer even with nothing to count; a server's shows only with content.
+						(all.length > 0 || !core) &&
 							h.div
 								.class(
-									'flex shrink-0 items-center gap-2 border-0 border-t border-solid border-surface-4 px-6 py-4',
+									'flex shrink-0 items-center justify-between border-0 border-t border-solid border-surface-4 px-6 py-4',
 								)
 								.children(
 									types
@@ -526,7 +772,7 @@ export const ManagedContentModal = Html.component({
 													h.div
 														.class('flex items-center gap-1.5 font-medium text-primary')
 														.children(
-															getProjectTypeIcon(type)(h)
+															(core ? getProjectTypeIcon(type) : footerIcon(type))(h)
 																.class('size-5 text-secondary')
 																.attr('aria-hidden', 'true'),
 															`${count} ${t(getProjectTypeTitleMessage(type), { count })}`,
@@ -534,6 +780,25 @@ export const ManagedContentModal = Html.component({
 												),
 										),
 								),
+						source._tag === 'Modpack' &&
+							source.where._tag === 'Local' &&
+							instance !== null &&
+							SwitchVersionModal(h, {
+								key: 'switch',
+								props: {
+									where: source.where,
+									instanceId: source.instanceId,
+									target: model.switching,
+									locked: refused !== undefined,
+									refused,
+								},
+								onEmit: {
+									Closed: () => Message.ClosedSwitch(),
+									PickedPack: () => Message.ClosedSwitch(),
+									Installing: ({ paths }) => Message.StartedSwitch({ paths }),
+									Settled: ({ paths }) => Message.SettledSwitch({ paths }),
+								},
+							}),
 						ConfirmSide(h, {
 							intl,
 							open: model.asking.open,
@@ -551,7 +816,9 @@ export const ManagedContentModal = Html.component({
 		Component.provide(
 			Layer.mergeAll(
 				LinkedModpackContent.layer,
+				InstanceInfo.layer,
 				NotInstalledContent.layer,
+				ShowFile.layer,
 				ChangeContent.layer,
 				SetSides.layer,
 			),

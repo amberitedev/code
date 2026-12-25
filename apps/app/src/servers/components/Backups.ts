@@ -910,6 +910,7 @@ export const Backups = Html.component({
 										count: selected.length,
 										countLabel,
 										clearDisabled: deleting,
+										hideWhenModalOpen: false,
 										onClear: Message.Selected({ ids: [], anchor: null }),
 										actions: [
 											FloatingActionBarButton(h, {

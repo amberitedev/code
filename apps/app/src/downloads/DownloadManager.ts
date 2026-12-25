@@ -4,6 +4,7 @@ import { Where } from '@amberite/client-runtime/instances'
 import { InstanceInfo } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
+import { LoadingBars } from '@amberite/client-runtime/queries/playing/LoadingBars'
 import { WorkflowName } from '@amberite/contracts/engine'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
@@ -29,20 +30,29 @@ import LoaderSpinnerIcon from '@modrinth/assets/icons/loader-spinner.svg?view'
 import TextSearchIcon from '@modrinth/assets/icons/text-search.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
+import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import { Opener } from '@rsfx/platform-tauri'
+import * as Arr from 'effect/Array'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { HttpClient } from 'effect/http'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Popover } from 'effect/ui/kit'
 
 import { InstanceIcon } from '../components/InstanceIcon.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
+import { AppRoute } from '../routes.ts'
+import {
+	ClearedUploads,
+	DismissedUpload,
+	Pushes,
+	type Upload,
+	uploadedFraction,
+} from '../sharing/pushes.ts'
 import {
 	canCancel,
 	CanceledDebugExport,
@@ -52,9 +62,17 @@ import {
 	DismissedDebugExport,
 	RevealedDebugExport,
 } from '../troubleshooting/debug-exports.ts'
+import { InspectDetails } from '../troubleshooting/inspect-details.ts'
 import { troubleshootingMessages } from '../troubleshooting/messages.ts'
-import { copyAsPaste } from '../troubleshooting/paste.ts'
-import { detailsOf, etaLabel, kindOf, progressLabelOf, rateLabel, textOf } from './run-text.ts'
+import {
+	detailsOf,
+	etaLabel,
+	kindOf,
+	progressLabelOf,
+	rateLabel,
+	textOf,
+	titleOf,
+} from './run-text.ts'
 import { fractionOf, type TrackedRun, TrackedRuns } from './tracked-runs.ts'
 
 const messages = defineMessages({
@@ -83,12 +101,12 @@ const messages = defineMessages({
 		defaultMessage: 'Inspect details',
 	},
 	copied: { id: 'app.action-bar.install.copied-details', defaultMessage: 'Copied' },
-	unknownInstance: {
-		id: 'app.action-bar.install.unknown-instance',
-		defaultMessage: 'Unknown instance',
-	},
 	dismiss: { id: 'app.action-bar.install.dismiss', defaultMessage: 'Dismiss' },
 	remove: { id: 'app.download-manager.remove', defaultMessage: 'Remove from history' },
+	openInstance: {
+		id: 'app.download-manager.open-instance-label',
+		defaultMessage: 'Open instance: {title}',
+	},
 	openInFolder: {
 		id: 'app.download-manager.open-in-folder-label',
 		defaultMessage: 'Open in folder: {title}',
@@ -101,6 +119,12 @@ const exportStages = defineMessages({
 	finishing: { id: 'app.debug-export.finishing', defaultMessage: 'Finishing…' },
 })
 
+const publishStages = defineMessages({
+	preparing: { id: 'app.shared-instance-publish.preparing', defaultMessage: 'Preparing update…' },
+	uploading: { id: 'app.shared-instance-publish.uploading', defaultMessage: 'Pushing update…' },
+	pushed: { id: 'app.shared-instance-publish.pushed', defaultMessage: 'Update pushed' },
+})
+
 const SectionId = Schema.Literals(['active', 'attention', 'complete'])
 
 const Message = UiSchema.TaggedEnum({
@@ -109,13 +133,18 @@ const Message = UiSchema.TaggedEnum({
 	ToggledSection: { section: SectionId },
 	ClickedCancel: { where: Where, executionId: Schema.String },
 	ClickedRetry: { where: Where, executionId: Schema.String, workflow: WorkflowName },
+	/** Undoes a failed run, whose row then goes. */
+	ClickedDismiss: { where: Where, executionId: Schema.String },
+	RemovedRun: { executionId: Schema.String },
+	Celebrated: { id: Schema.String },
 	ClickedDetails: { id: Schema.String, details: Schema.String },
 	CanceledExport: { id: Schema.String },
 	DismissedExport: { id: Schema.String },
 	RevealedExport: { id: Schema.String },
+	DismissedPush: { id: Schema.String },
 	ClearedCompleted: {},
-	/** The engine took a cancel, and the run leaves the list once it is undone. */
-	Canceled: {},
+	/** The engine took a cancel, and the run leaves its list once it is undone. */
+	Canceled: { id: Schema.String },
 	Retried: { id: Schema.String },
 	CopiedDetails: { id: Schema.String },
 	ForgotCopy: { id: Schema.String },
@@ -158,28 +187,7 @@ class RetryRun extends Command.Service<RetryRun>()('downloads/RetryRun', {
 	)
 }
 
-/** Copies a link to why a task failed and opens it. */
-class InspectDetails extends Command.Service<InspectDetails>()('downloads/InspectDetails', {
-	args: { details: Schema.String },
-	error: Schema.String,
-}) {
-	static readonly layer = this.toLayer(
-		Effect.gen(function* () {
-			const opener = yield* Opener.Opener
-			const http = yield* HttpClient.HttpClient
-			return Effect.fn('InspectDetails')(
-				function* ({ details }) {
-					const url = yield* copyAsPaste(details)
-					if (url !== null) yield* opener.openUrl(url)
-				},
-				Effect.mapError(({ message }) => message),
-				Effect.provideService(HttpClient.HttpClient, http),
-			)
-		}),
-	)
-}
-
-/** An install or an export as a row shows it. */
+/** An install, an export or a push as a row shows it. */
 interface Task {
 	readonly id: string
 	readonly section: typeof SectionId.Type
@@ -188,14 +196,21 @@ interface Task {
 	readonly kind: string | null
 	readonly icon: { readonly instanceId: string; readonly path: string } | null
 	readonly placeholder: typeof BoxIcon
-	/** How far the phase it is in is, from 0 to 1; null while it can't tell. */
-	readonly progress: number | null
+	/** How far the phase it is in is, from 0 to 1. */
+	readonly progress: number
+	/** Its phase can't tell how far it is. */
+	readonly waiting: boolean
 	/** How far the whole task is. */
 	readonly overall: number
 	readonly progressLabel: string
 	readonly rate: number | null
 	readonly eta: string
+	readonly startedAt: number
 	readonly finishedAt: number | null
+	/** Its success still has to show in the bar. */
+	readonly celebrating: boolean
+	/** Its instance's page, once that is installed. */
+	readonly href: string | null
 	readonly busy: boolean
 	/** Cancels, dismisses or removes the row. */
 	readonly leave: {
@@ -210,8 +225,8 @@ interface Task {
 }
 
 /**
- * The title bar's download manager: every install still running or waiting on a failure, on this
- * machine and on the account's Cores, and the debug info exports. It is gone while there are none.
+ * The title bar's download manager: every install, on this machine and on the account's
+ * Cores, the debug info exports and the pushes. It is gone while there are none.
  */
 export const DownloadManagerNoDeps = Html.component({
 	name: 'DownloadManager',
@@ -223,9 +238,13 @@ export const DownloadManagerNoDeps = Html.component({
 		/** The tasks a retry or a copy is out for. */
 		busy: Schema.Array(Schema.String),
 		copied: Schema.Array(Schema.String),
+		/** The runs taken off the list, unless they fail again. */
+		dismissed: Schema.Array(Schema.String),
+		/** The finished runs whose success the bar has shown. */
+		celebrated: Schema.Array(Schema.String),
 	}),
 	message: Message,
-	reads: { intl: I18n, exports: DebugExports },
+	reads: { intl: I18n, exports: DebugExports, pushes: Pushes },
 	queries: {
 		settings: { query: WatchClientSettings, args: () => ({}) },
 		cores: { query: AccountCores, args: () => ({}) },
@@ -242,22 +261,58 @@ export const DownloadManagerNoDeps = Html.component({
 		},
 		instances: {
 			queryMany: InstanceInfo,
-			args: ({ queries }) =>
-				located(queries.runs).flatMap(({ where, tracked: { run } }) =>
-					run.title === '' && run.instanceId !== null
-						? [{ where, instanceId: run.instanceId }]
-						: [],
+			args: ({ queries, reads }) =>
+				Arr.dedupeWith(
+					[
+						...located(queries.runs).flatMap(({ where, tracked: { run, finishedAt } }) =>
+							(run.title === '' || finishedAt !== null) && run.instanceId !== null
+								? [{ where, instanceId: run.instanceId }]
+								: [],
+						),
+						...reads.pushes.uploads.map(({ instanceId }) => ({
+							where: { _tag: 'Local' as const },
+							instanceId,
+						})),
+					],
+					(a, b) => a.instanceId === b.instanceId,
 				),
+		},
+		bars: {
+			query: LoadingBars,
+			args: ({ reads }) =>
+				reads.pushes.uploads.some(({ ended }) => ended === null) ? {} : undefined,
 		},
 	},
 }).make({
-	init: () => ({ open: false, folded: [], canceling: [], busy: [], copied: [] }),
-	subscriptions: ({ model }) =>
-		model.copied.map((id) =>
-			Subscription.make('copied', id, (id) =>
-				Stream.fromEffect(Effect.as(Effect.sleep('1500 millis'), Message.ForgotCopy({ id }))),
+	init: () => ({
+		open: false,
+		folded: [],
+		canceling: [],
+		busy: [],
+		copied: [],
+		dismissed: [],
+		celebrated: [],
+	}),
+	subscriptions: ({ model, queries }) => {
+		const runs = located(queries.runs)
+		const active = runs.some(
+			({ tracked: { run, finishedAt } }) => finishedAt === null && run.status._tag === 'Running',
+		)
+		return [
+			...model.copied.map((id) =>
+				Subscription.make('copied', id, (id) =>
+					Stream.fromEffect(Effect.as(Effect.sleep('1500 millis'), Message.ForgotCopy({ id }))),
+				),
 			),
-		),
+			...runs
+				.filter(({ tracked }) => isCelebrating(model, tracked))
+				.map(({ tracked: { run } }) =>
+					Subscription.make('celebrated', [run.executionId, active ? 500 : 1000], ([id, millis]) =>
+						Stream.fromEffect(Effect.as(Effect.sleep(millis), Message.Celebrated({ id }))),
+					),
+				),
+		]
+	},
 	update: {
 		RequestedOpen: ($) => $.evolve({ open: true }),
 		RequestedClose: ($) => $.evolve({ open: false }),
@@ -268,18 +323,21 @@ export const DownloadManagerNoDeps = Html.component({
 					: [...$.model.folded, section],
 			}),
 		ClickedCancel: ($, args) =>
-			$.evolve({ canceling: [...$.model.canceling, args.executionId] }).run(
-				CancelRun.make(args).pipe(
-					Command.match({
-						onSuccess: () => Message.Canceled(),
-						onFailure: (reason) => Message.Failed({ id: args.executionId, reason }),
-					}),
-				),
-			),
+			$.evolve({ canceling: [...$.model.canceling, args.executionId] }).run(cancel(args)),
+		ClickedDismiss: ($, args) =>
+			$.evolve({
+				canceling: [...$.model.canceling, args.executionId],
+				dismissed: [...$.model.dismissed, args.executionId],
+				busy: [...$.model.busy, args.executionId],
+			}).run(cancel(args)),
+		RemovedRun: ($, { executionId }) =>
+			$.evolve({ dismissed: [...$.model.dismissed, executionId] }),
+		Celebrated: ($, { id }) => $.evolve({ celebrated: [...$.model.celebrated, id] }),
 		ClickedRetry: ($, args) =>
 			$.evolve({
 				busy: [...$.model.busy, args.executionId],
 				canceling: without($.model.canceling, args.executionId),
+				dismissed: without($.model.dismissed, args.executionId),
 			}).run(
 				RetryRun.make(args).pipe(
 					Command.match({
@@ -300,8 +358,19 @@ export const DownloadManagerNoDeps = Html.component({
 		CanceledExport: ($, { id }) => $.send(DebugExports, CanceledDebugExport({ id })),
 		DismissedExport: ($, { id }) => $.send(DebugExports, DismissedDebugExport({ id })),
 		RevealedExport: ($, { id }) => $.send(DebugExports, RevealedDebugExport({ id })),
-		ClearedCompleted: ($) => $.send(DebugExports, ClearedSavedDebugExports()),
-		Canceled: ($) => $.model,
+		DismissedPush: ($, { id }) => $.send(Pushes, DismissedUpload({ id })),
+		ClearedCompleted: ($) =>
+			$.evolve({
+				dismissed: [
+					...$.model.dismissed,
+					...located($.queries.runs).flatMap(({ tracked: { run, finishedAt } }) =>
+						finishedAt === null ? [] : [run.executionId],
+					),
+				],
+			})
+				.send(DebugExports, ClearedSavedDebugExports())
+				.send(Pushes, ClearedUploads()),
+		Canceled: ($, { id }) => $.evolve({ busy: without($.model.busy, id) }),
 		Retried: ($, { id }) => $.evolve({ busy: without($.model.busy, id) }),
 		CopiedDetails: ($, { id }) =>
 			$.evolve({
@@ -313,6 +382,7 @@ export const DownloadManagerNoDeps = Html.component({
 			$.evolve({
 				busy: without($.model.busy, id),
 				canceling: without($.model.canceling, id),
+				dismissed: without($.model.dismissed, id),
 			}).send(
 				Notifications,
 				NotificationChange.Added({
@@ -337,18 +407,25 @@ export const DownloadManagerNoDeps = Html.component({
 			busy: model.busy.includes(id),
 			copied: model.copied.includes(id),
 		})
-		const tasks = [
-			...located(h.queries.runs).map(({ where, tracked }): Task => {
-				const { run } = tracked
+		const shownRuns = located(h.queries.runs)
+			.filter(
+				({ tracked: { run, finishedAt } }) =>
+					finishedAt === null || !model.dismissed.includes(run.executionId),
+			)
+			.map((each) => {
+				const { run } = each.tracked
 				const instance = run.instanceId === null ? undefined : instances.get(run.instanceId)
-				const what = kindOf(intl, run)
-				const name =
-					run.title !== ''
-						? run.title
-						: run.instanceId === null
-							? what
-							: (instance?.name ?? intl.formatMessage(messages.unknownInstance))
-				const title = where._tag === 'Core' ? `${name} (${where.name})` : name
+				return { ...each, instance, name: titleOf(intl, run, instance?.name) }
+			})
+		const tasks = [
+			...shownRuns.map(({ where, tracked, instance, name }): Task => {
+				const { run, items, startedAt, finishedAt } = tracked
+				const done = finishedAt !== null
+				const title =
+					where._tag === 'Core' &&
+					shownRuns.some((other) => other.name === name && other.where !== where)
+						? `${name} (${where.name})`
+						: name
 				const failed = run.status._tag === 'Failed'
 				// A cancel whose cleanup failed comes back as failed, and can be asked for again.
 				const canceling = !failed && model.canceling.includes(run.executionId)
@@ -358,26 +435,45 @@ export const DownloadManagerNoDeps = Html.component({
 				return {
 					...state(run.executionId),
 					id: run.executionId,
-					section: failed ? 'attention' : 'active',
+					section: done ? 'complete' : failed ? 'attention' : 'active',
 					title,
-					text: textOf(intl, run, canceling),
-					kind: bulk && name !== what ? what : null,
+					text: textOf(intl, tracked, canceling),
+					kind: bulk && items !== null && (!done || canceling) ? kindOf(intl, tracked) : null,
 					icon:
 						icon === null ? null : { instanceId: run.instanceId ?? run.executionId, path: icon },
 					placeholder: BoxIcon,
-					progress: fractionOf(run),
+					progress: fractionOf(run) ?? 0,
 					overall: tracked.overall,
 					progressLabel: [progressLabelOf(intl, run), bulk && rateLabel(intl, tracked.rate)]
 						.filter(Boolean)
 						.join(' · '),
 					rate: canceling ? null : tracked.rate,
 					eta: canceling ? '' : etaLabel(intl, tracked.eta),
-					finishedAt: null,
-					leave: {
-						label: intl.formatMessage(failed ? messages.dismiss : messages.cancel),
-						message: Message.ClickedCancel(args),
-						disabled: canceling,
-					},
+					waiting: fractionOf(run) === null && !canceling,
+					startedAt,
+					finishedAt,
+					celebrating: isCelebrating(model, tracked),
+					href:
+						done && !canceling && where._tag === 'Local' && instance !== undefined
+							? AppRoute.InstanceContent.href({ params: { id: instance.id } })
+							: null,
+					leave: done
+						? {
+								label: intl.formatMessage(messages.remove),
+								message: Message.RemovedRun({ executionId: run.executionId }),
+								disabled: false,
+							}
+						: failed
+							? {
+									label: intl.formatMessage(messages.dismiss),
+									message: Message.ClickedDismiss(args),
+									disabled: false,
+								}
+							: {
+									label: intl.formatMessage(messages.cancel),
+									message: Message.ClickedCancel(args),
+									disabled: canceling,
+								},
 					retry: failed ? Message.ClickedRetry({ ...args, workflow: run.workflow }) : null,
 					reveal: null,
 					details: failed || alwaysDetails ? detailsOf(run, title) : null,
@@ -387,14 +483,26 @@ export const DownloadManagerNoDeps = Html.component({
 				...state(each.id),
 				...exportTask(intl, each),
 			})),
+			...h.reads.pushes.uploads.map((each) => ({
+				...state(each.id),
+				...pushTask(intl, each, {
+					iconPath: instances.get(each.instanceId)?.iconPath ?? null,
+					sent: uploadedFraction(h.queries.bars, each.instanceId),
+					alwaysDetails,
+				}),
+			})),
 		]
 		const sectionOf = (section: Task['section']) => tasks.filter((task) => task.section === section)
-		const active = sectionOf('active')
-		const attention = sectionOf('attention')
+		const active = sectionOf('active').sort((a, b) => a.startedAt - b.startedAt)
+		const attention = sectionOf('attention').sort((a, b) => b.startedAt - a.startedAt)
 		const complete = sectionOf('complete').sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
 		const rate = rateLabel(
 			intl,
 			active.reduce((total, task) => total + (task.rate ?? 0), 0),
+		)
+		// The bar follows its first task until that one is done, and shows that before the next.
+		const done = complete.find(
+			(task) => task.celebrating && active.every(({ startedAt }) => startedAt >= task.startedAt),
 		)
 		const manager = () =>
 			Popover(h, {
@@ -420,8 +528,8 @@ export const DownloadManagerNoDeps = Html.component({
 							trigger: popover
 								.trigger({ element: h.button })
 								.attr('aria-label', intl.formatMessage(model.open ? messages.hide : messages.show))
-								.class(...barClass(active, attention))
-								.children(Bar(h, intl, active, attention, rate)),
+								.class(...barClass(done, active, attention))
+								.children(Bar(h, intl, { done, active, attention, rate })),
 						}),
 						popover.portal(h.div)?.children(
 							popover
@@ -504,6 +612,7 @@ export const DownloadManager = DownloadManagerNoDeps.pipe(
 			AccountCores.layer,
 			TrackedRuns.layer,
 			InstanceInfo.layer,
+			LoadingBars.layer,
 			CancelRun.layer,
 			RetryRun.layer,
 			InspectDetails.layer,
@@ -512,6 +621,25 @@ export const DownloadManager = DownloadManagerNoDeps.pipe(
 )
 
 type H = Html.H<typeof Message.Type>
+
+const cancel = (args: { readonly where: Where; readonly executionId: string }) =>
+	CancelRun.make(args).pipe(
+		Command.match({
+			onSuccess: () => Message.Canceled({ id: args.executionId }),
+			onFailure: (reason) => Message.Failed({ id: args.executionId, reason }),
+		}),
+	)
+
+const isCelebrating = (
+	model: {
+		readonly canceling: ReadonlyArray<string>
+		readonly dismissed: ReadonlyArray<string>
+		readonly celebrated: ReadonlyArray<string>
+	},
+	{ run: { executionId }, finishedAt }: TrackedRun,
+) =>
+	finishedAt !== null &&
+	![model.canceling, model.dismissed, model.celebrated].some((ids) => ids.includes(executionId))
 
 const without = <A>(all: ReadonlyArray<A>, one: A) => all.filter((each) => each !== one)
 
@@ -553,13 +681,18 @@ const exportTask = (intl: VIntl, task: DebugExport): Omit<Task, 'busy' | 'copied
 				? null
 				: { instanceId: instance.id, path: instance.iconPath },
 		placeholder: DownloadIcon,
-		progress: progress?.stage === 'exporting' ? fraction : null,
+		progress: fraction ?? 0,
 		overall: fraction ?? 0,
 		progressLabel:
 			progress === null || total === null ? '' : `${bytes(progress.done)} / ${bytes(total)}`,
 		rate: null,
 		eta: '',
+		waiting: progress?.stage !== 'exporting' || fraction === null,
+		// Nothing says when an export or a push began, so they come after the installs.
+		startedAt: Number.MAX_SAFE_INTEGER,
 		finishedAt: state._tag === 'Succeeded' ? state.finishedAt : null,
+		celebrating: false,
+		href: null,
 		leave:
 			state._tag === 'Running'
 				? canCancel(task)
@@ -580,13 +713,72 @@ const exportTask = (intl: VIntl, task: DebugExport): Omit<Task, 'busy' | 'copied
 	}
 }
 
+const pushTask = (
+	intl: VIntl,
+	{ id, instanceId, instanceName, ended }: Upload,
+	{
+		iconPath,
+		sent,
+		alwaysDetails,
+	}: {
+		readonly iconPath: string | null
+		/** How much is uploaded; null while it prepares. */
+		readonly sent: number | null
+		readonly alwaysDetails: boolean
+	},
+): Omit<Task, 'busy' | 'copied'> => {
+	const t = intl.formatMessage
+	const failed = ended !== null && ended.error !== null
+	return {
+		id,
+		section: ended === null ? 'active' : failed ? 'attention' : 'complete',
+		title: instanceName,
+		text:
+			ended === null
+				? t(sent === null ? publishStages.preparing : publishStages.uploading)
+				: (ended.error ?? t(publishStages.pushed)),
+		kind: null,
+		icon: iconPath === null ? null : { instanceId, path: iconPath },
+		placeholder: UploadIcon,
+		progress: sent ?? 0,
+		waiting: sent === null,
+		overall: sent ?? 0,
+		progressLabel: '',
+		rate: null,
+		eta: '',
+		startedAt: Number.MAX_SAFE_INTEGER,
+		finishedAt: ended === null || failed ? null : ended.at,
+		celebrating: false,
+		href: null,
+		leave:
+			ended === null
+				? null
+				: {
+						label: t(failed ? messages.dismiss : messages.remove),
+						message: Message.DismissedPush({ id }),
+						disabled: false,
+					},
+		retry: null,
+		reveal: null,
+		details: ended !== null && (failed || alwaysDetails) ? (ended.details ?? ended.error) : null,
+	}
+}
+
 /** A circle for finished tasks only, and a bar naming the first task that is not. */
-const barClass = (active: ReadonlyArray<Task>, attention: ReadonlyArray<Task>) => [
+const barClass = (
+	done: Task | undefined,
+	active: ReadonlyArray<Task>,
+	attention: ReadonlyArray<Task>,
+) => [
 	'relative isolate flex shrink-0 items-center overflow-hidden border border-solid bg-transparent p-0 text-sm font-medium leading-5 text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand',
-	active.length + attention.length === 0
+	done === undefined && active.length + attention.length === 0
 		? 'size-[34px] justify-center rounded-full'
 		: 'h-8 max-w-[min(24rem,40vw)] rounded-xl',
-	needsAttention(active, attention) ? 'border-orange' : 'border-surface-5 hover:bg-surface-4',
+	done !== undefined
+		? 'border-brand'
+		: needsAttention(active, attention)
+			? 'border-orange'
+			: 'border-surface-5 hover:bg-surface-4',
 ]
 
 const needsAttention = (active: ReadonlyArray<Task>, attention: ReadonlyArray<Task>) =>
@@ -595,37 +787,72 @@ const needsAttention = (active: ReadonlyArray<Task>, attention: ReadonlyArray<Ta
 const Bar = (
 	h: H,
 	intl: VIntl,
-	active: ReadonlyArray<Task>,
-	attention: ReadonlyArray<Task>,
-	rate: string,
+	{
+		done,
+		active,
+		attention,
+		rate,
+	}: {
+		/** The task that just finished. */
+		readonly done: Task | undefined
+		readonly active: ReadonlyArray<Task>
+		readonly attention: ReadonlyArray<Task>
+		readonly rate: string
+	},
 ) => {
-	const shown = active[0] ?? attention[0]
-	const failed = needsAttention(active, attention)
+	const shown = done ?? active[0] ?? attention[0]
+	const look =
+		done !== undefined ? 'complete' : needsAttention(active, attention) ? 'failed' : 'running'
+	const highlighted = look !== 'running'
 	const progress = active.reduce((sum, { overall }) => sum + overall, 0) / active.length
+	const count = useFormatNumber(intl)(active.length)
 	return [
 		shown !== undefined &&
 			h.span
 				.attr('aria-hidden', 'true')
 				.class(
 					'pointer-events-none absolute inset-0 -z-10 origin-left transition-transform duration-300 ease-out motion-reduce:transition-none',
-					failed ? 'bg-highlight-orange' : 'bg-surface-4',
+					{
+						complete: 'bg-highlight-green',
+						failed: 'bg-highlight-orange',
+						running: 'bg-surface-4',
+					}[look],
 				)
-				.style({ transform: `scaleX(${failed ? 1 : progress})` }),
+				.style({ transform: `scaleX(${highlighted ? 1 : progress})` }),
 		shown !== undefined &&
 			h.span
 				.class(
 					'flex h-full min-w-0 flex-1 items-center border-0 border-r border-solid px-3',
-					failed ? 'border-orange' : 'border-surface-5',
+					{ complete: 'border-brand', failed: 'border-orange', running: 'border-surface-5' }[look],
 				)
 				.children(
-					failed
-						? CircleAlertIcon(h).class('size-4 shrink-0 text-orange').attr('aria-hidden', 'true')
-						: LoaderSpinnerIcon(h).class('size-5 shrink-0').attr('aria-hidden', 'true'),
-					h.span.class('ml-1.5 min-w-0 truncate text-contrast').children(shown.title),
-					rate !== '' &&
+					h.span
+						.class('relative flex size-4 shrink-0 items-center justify-center')
+						.attr('aria-hidden', 'true')
+						.children(
+							h.span
+								.key(look)
+								.class('download-bar-icon absolute flex')
+								.children(
+									look === 'complete'
+										? CheckIcon(h).class('size-4 text-brand')
+										: look === 'failed'
+											? CircleAlertIcon(h).class('size-4 text-orange')
+											: LoaderSpinnerIcon(h).class('size-5'),
+								),
+						),
+					h.span
+						.key(`${shown.id}:${shown.title}`)
+						.class('download-bar-text ml-1.5 min-w-0 truncate text-contrast')
+						.children(shown.title),
+					look === 'running' &&
 						h.span
-							.class('ml-2 w-[8ch] shrink-0 whitespace-nowrap text-right tabular-nums')
-							.children(rate),
+							.key('rate')
+							.class(
+								'download-bar-rate shrink-0 overflow-hidden whitespace-nowrap text-right tabular-nums',
+								rate !== '' && 'download-bar-rate--known',
+							)
+							.children(h.span.class('inline-block w-[8ch]').children(rate)),
 				),
 		h.span
 			.class(
@@ -634,14 +861,14 @@ const Bar = (
 			)
 			.children(
 				DownloadIcon(h)
-					.class('size-4 shrink-0', failed && 'text-contrast')
+					.class('size-4 shrink-0', highlighted && 'text-contrast')
 					.attr('aria-hidden', 'true'),
 				active.length > 0 &&
 					h.span
 						.class(
-							'flex h-5 min-w-5 items-center justify-center rounded-full border border-solid border-brand bg-brand-highlight px-1 text-xs font-medium leading-4 text-brand tabular-nums',
+							'flex h-5 min-w-5 items-center justify-center overflow-hidden rounded-full border border-solid border-brand bg-brand-highlight px-1 text-xs font-medium leading-4 text-brand tabular-nums',
 						)
-						.children(useFormatNumber(intl)(active.length)),
+						.children(h.span.key(count).class('download-bar-text').children(count)),
 				attention.length > 0 &&
 					h.span
 						.class('flex')
@@ -690,7 +917,11 @@ const Section = (
 					Tooltip(h, {
 						key: 'clear',
 						text: intl.formatMessage(messages.clearCompleted),
-						trigger: Button(h, { type: 'quiet', size: 'xs' })
+						trigger: Button(h, {
+							type: 'quiet',
+							size: 'xs',
+							disabled: tasks.some(({ busy }) => busy),
+						})
 							.class('shrink-0')
 							.attr('aria-label', intl.formatMessage(messages.clearCompleted))
 							.on('click', Message.ClearedCompleted())
@@ -708,8 +939,17 @@ const Section = (
 			}),
 		)
 
+/** A line of text that shows whole on hover when it is cut off. */
+const Line = (h: H, key: string, text: string, className: string) =>
+	Tooltip(h, {
+		key: `${key}:${text}`,
+		text,
+		truncated: true,
+		trigger: h.a.class('block min-w-0 truncate', className).children(text),
+	})
+
 const Row = (h: H, intl: VIntl, task: Task) => {
-	const { id, title, text, icon, leave, reveal, retry, details, busy } = task
+	const { id, title, text, icon, leave, reveal, href, retry, details, busy } = task
 	const failed = task.section === 'attention'
 	const about = [
 		icon === null
@@ -730,52 +970,55 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 						class: '!rounded-xl border border-solid border-surface-5',
 					},
 				}),
-		h.div
-			.class('flex min-w-0 flex-1 flex-col gap-1')
-			.children(
-				h.span
-					.class('truncate text-base font-semibold leading-5 text-contrast')
-					.attr('title', title)
-					.children(title),
-				task.kind !== null &&
-					h.span.class('truncate text-xs font-medium leading-4 text-primary').children(task.kind),
-				h.div
-					.class(
-						'flex min-w-0 items-center gap-1 text-xs font-medium leading-4',
-						failed ? 'text-red' : 'text-primary',
-					)
-					.children(
-						task.finishedAt !== null &&
-							h.span
-								.class('shrink-0')
-								.children(
-									useRelativeTime(intl, { style: 'narrow', numeric: 'always' })(task.finishedAt),
-								),
-						task.finishedAt !== null && BulletDivider(h).class('shrink-0'),
-						h.span.class('truncate').attr('title', text).children(text),
-					),
-			),
+		h.div.class('flex min-w-0 flex-1 flex-col gap-1').children(
+			Line(h, `title:${id}`, title, 'text-base font-semibold leading-5 text-contrast'),
+			task.kind !== null &&
+				h.span.class('truncate text-xs font-medium leading-4 text-primary').children(task.kind),
+			h.div
+				.class(
+					'flex min-w-0 items-center gap-1 text-xs font-medium leading-4',
+					failed ? 'text-red' : 'text-primary',
+				)
+				.children(
+					task.finishedAt !== null &&
+						h.time
+							.attr('datetime', DateTime.formatIso(DateTime.makeUnsafe(task.finishedAt)))
+							.class('shrink-0')
+							.children(
+								useRelativeTime(intl, { style: 'narrow', numeric: 'always' })(task.finishedAt),
+							),
+					task.finishedAt !== null && BulletDivider(h).class('shrink-0'),
+					Line(h, `text:${id}`, text, 'text-inherit'),
+				),
+		),
 	]
+	const rowClass =
+		'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent p-0 text-left text-inherit no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand'
 	return h.div
 		.key(id)
+		.attr('aria-busy', busy ? 'true' : undefined)
 		.class(
 			'flex flex-col gap-2.5 rounded-xl p-1.5',
 			task.section === 'complete' && 'hover:bg-surface-4 focus-within:bg-surface-4',
 		)
 		.children(
 			h.div.class('flex items-center justify-between gap-2').children(
-				reveal === null
-					? h.div.class('flex min-w-0 flex-1 items-center gap-2').children(about)
-					: h.button
-							.attrs({
-								type: 'button',
-								'aria-label': intl.formatMessage(messages.openInFolder, { title }),
-							})
-							.class(
-								'flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border-none bg-transparent p-0 text-left text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand',
-							)
-							.on('click', reveal)
-							.children(about),
+				href !== null
+					? h.a
+							.attrs({ href, 'aria-label': intl.formatMessage(messages.openInstance, { title }) })
+							.class(rowClass)
+							.on('click', Message.RequestedClose())
+							.children(about)
+					: reveal !== null
+						? h.button
+								.attrs({
+									type: 'button',
+									'aria-label': intl.formatMessage(messages.openInFolder, { title }),
+								})
+								.class(rowClass)
+								.on('click', reveal)
+								.children(about)
+						: h.div.class('flex min-w-0 flex-1 items-center gap-2').children(about),
 				leave !== null &&
 					Tooltip(h, {
 						key: `leave:${id}`,
@@ -797,8 +1040,8 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 					h.div.class('download-manager-progress').children(
 						ProgressBar(h, {
 							key: `progress:${id}`,
-							progress: task.progress ?? 0,
-							waiting: task.progress === null,
+							progress: task.progress,
+							waiting: task.waiting,
 							label: `${title}: ${text}`,
 							fullWidth: true,
 						}),

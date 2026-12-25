@@ -8,6 +8,7 @@ import type { Html } from 'effect/ui/html'
 import { defineMessages, type VIntlFormatters } from '../../composables/i18n.ts'
 import type { Icon } from '../../icons/Icon.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { Button } from './buttons/Button.ts'
 import type { ButtonProps } from './buttons/types.ts'
 
@@ -26,7 +27,21 @@ const roomFor = (bar: HTMLElement, parent: HTMLElement) => {
 	return maxWidth.endsWith('%') ? (room * Number.parseFloat(maxWidth)) / 100 : room
 }
 
-/** Marks the bar `data-compact` while its buttons don't fit with their labels. */
+/** Slides a copy of the bar out, since the bar itself is gone with the selection. */
+const slideOut = (bar: Element) => {
+	const copy = bar.cloneNode(true) as HTMLElement
+	copy.classList.add('floating-action-bar-leaving')
+	copy.inert = true
+	copy.ariaHidden = 'true'
+	document.body.append(copy)
+	const sliding = copy.getAnimations().map((animation) => animation.finished)
+	void Promise.allSettled(sliding).then(() => copy.remove())
+}
+
+/**
+ * Marks the bar `data-compact` while its buttons don't fit with their labels, and slides it out
+ * when it leaves.
+ */
 export const FitActionBar = Mount.make('FitActionBar', {}, (bar: HTMLElement) =>
 	Effect.acquireUseRelease(
 		Effect.sync(() => {
@@ -51,10 +66,13 @@ export const FitActionBar = Mount.make('FitActionBar', {}, (bar: HTMLElement) =>
 			resizes.observe(parent)
 			resizes.observe(bar)
 			fit()
-			return resizes
+			return () => {
+				resizes.disconnect()
+				slideOut(parent)
+			}
 		}),
 		() => Effect.never,
-		(resizes) => Effect.sync(() => resizes.disconnect()),
+		(leave) => Effect.sync(leave),
 	),
 )
 
@@ -91,6 +109,7 @@ export const FloatingActionBar = <M, R = never>(
 		prefix,
 		onClear,
 		clearDisabled = false,
+		hideWhenModalOpen = true,
 		actions,
 	}: {
 		readonly intl: VIntlFormatters
@@ -103,11 +122,14 @@ export const FloatingActionBar = <M, R = never>(
 		readonly prefix?: View.Content<M> | undefined
 		readonly onClear: M
 		readonly clearDisabled?: boolean
+		/** Slides out while a popup is open; without it, the bar stays behind the popup. */
+		readonly hideWhenModalOpen?: boolean
 		readonly actions: View.Children<M, R>
 	},
-) =>
-	h.div
-		.attr('aria-live', 'polite')
+) => {
+	const clearLabel = intl.formatMessage(commonMessages.clearButton)
+	return h.div
+		.attrs({ 'aria-live': 'polite', 'data-hides-for-modals': hideWhenModalOpen ? '' : undefined })
 		.class(
 			'floating-action-bar pointer-events-none fixed bottom-0 left-[var(--left-bar-width,0px)] right-[var(--right-bar-width,0px)] z-20 p-4 drop-shadow-2xl',
 		)
@@ -125,16 +147,21 @@ export const FloatingActionBar = <M, R = never>(
 							.class('px-4 py-2.5 text-base font-semibold tabular-nums text-contrast')
 							.children(countLabel),
 						FloatingActionBarDivider(h),
-						Button(h, { type: 'quiet', disabled: clearDisabled })
-							.attr('aria-label', intl.formatMessage(commonMessages.clearButton))
-							.on('click', onClear)
-							.children(
-								XIcon(h).class('floating-action-bar-icon').attr('aria-hidden', 'true'),
-								h.span
-									.class('floating-action-bar-label')
-									.children(intl.formatMessage(commonMessages.clearButton)),
-							),
+						h.span.class('floating-action-bar-clear contents').children(
+							Tooltip(h, {
+								key: 'clear-selection',
+								text: clearLabel,
+								trigger: Button(h, { type: 'quiet', disabled: clearDisabled })
+									.attr('aria-label', clearLabel)
+									.on('click', onClear)
+									.children(
+										XIcon(h).class('floating-action-bar-icon').attr('aria-hidden', 'true'),
+										h.span.class('floating-action-bar-label').children(clearLabel),
+									),
+							}),
+						),
 					),
 					h.div.class('ml-auto flex items-center gap-0.5').children(actions),
 				),
 		)
+}

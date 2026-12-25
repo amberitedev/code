@@ -54,14 +54,14 @@ export const LibraryGroupEditor = (
 ) => {
 	const t = intl.formatMessage
 	const making = editor !== null && editor.groupId === null
-	const nameOf = (id: string | null | undefined) =>
+	const nameOf = (id: string) =>
 		id === UNGROUPED
 			? t(groupingMessages.ungrouped)
-			: (groups.find((group) => group.id === id)?.name ?? '')
+			: (groups.find((group) => group.id === id)?.name ?? t(messages.unknownGroup))
 	const isGrouped = ({ id }: Instance) => (memberships[id]?.length ?? 0) > 0
 	const row = (instance: Instance, members: ReadonlyArray<string>) => {
 		const added = members.includes(instance.id)
-		const groupName = making ? nameOf(memberships[instance.id]?.[0]) : ''
+		const groupId = making ? memberships[instance.id]?.[0] : undefined
 		return h.div
 			.key(instance.id)
 			.class(
@@ -74,13 +74,17 @@ export const LibraryGroupEditor = (
 						key: `member:${instance.id}`,
 						props: {
 							instanceId: instance.id,
-							name: '',
+							name: instance.name,
 							iconPath: instance.iconPath,
 							size: '2rem',
 						},
 					}),
-					h.span.class('truncate font-semibold text-contrast').children(instance.name),
-					groupName !== '' && TagItem(h).class('shrink-0').children(groupName),
+					h.div
+						.class('flex min-w-0 items-center gap-2')
+						.children(
+							h.span.class('truncate font-semibold text-contrast').children(instance.name),
+							groupId !== undefined && TagItem(h).class('shrink-0').children(nameOf(groupId)),
+						),
 				),
 				Button(h, {
 					type: added ? 'outlined' : 'base',
@@ -172,7 +176,7 @@ export const LibraryGroupEditor = (
 			open: editor?.open === true,
 			header: making
 				? t(messages.createGroup)
-				: t(messages.groupMembers, { groupName: nameOf(editor?.groupId) }),
+				: t(messages.groupMembers, { groupName: nameOf(editor?.groupId ?? UNGROUPED) }),
 			noPadding: true,
 			scrollable: true,
 			actionsDivider: true,

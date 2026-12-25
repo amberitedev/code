@@ -3,6 +3,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { ActionMenu, type ActionMenuOption } from '../../floating/ActionMenu.ts'
+import { Tooltip } from '../../floating/Tooltip.ts'
 import { ButtonGroup } from './ButtonGroup.ts'
 import { IconButton } from './IconButton.ts'
 import type { ButtonProps } from './types.ts'
@@ -39,12 +40,18 @@ export const SplitButton = <M, R = never>(
 		view: (menu) =>
 			ButtonGroup(h).children(
 				primary,
-				menu.button(
-					// A Tooltip would sit between this and the group, which joins its own children only.
-					IconButton(h, { ...look, label: menuLabel, circular: false })
-						.attr('title', look.disabled === true ? undefined : menuLabel)
-						.children(DropdownIcon(h).attr('aria-hidden', 'true')),
-					look.disabled,
-				),
+				Tooltip(h, {
+					text: look.disabled === true ? undefined : menuLabel,
+					trigger: menu.button(
+						// The group joins only its own children, and the tooltip sits between.
+						IconButton(h, { ...look, label: menuLabel, circular: false })
+							.class(
+								'!rounded-l-none hover:z-10 focus-visible:z-10 active:z-10',
+								look.type === 'outlined' ? 'ms-px' : '-ms-px',
+							)
+							.children(DropdownIcon(h).attr('aria-hidden', 'true')),
+						look.disabled,
+					),
+				}),
 			),
 	})

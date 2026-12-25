@@ -7,9 +7,9 @@ import {
 import { GroupedRows, GroupedRowsEvents } from '@amberite/ui/components/base/GroupedRows'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { I18n } from '@amberite/ui/providers/i18n'
-import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import { ScreenshotActionFailed } from '@amberite/contracts/desktop'
 import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
@@ -22,8 +22,11 @@ import {
 	ChangeScreenshots,
 	CreateScreenshotGroup,
 	ExportScreenshots,
+	RetryScreenshots,
+	RevealCard,
 	SaveEditedScreenshot,
 	ScreenshotsNoDeps,
+	Wait,
 } from './Screenshots.ts'
 
 const shot = (fileName: string, groupId: string | null = null) => ({
@@ -100,6 +103,7 @@ const scene = (
 				.shared(I18n, englishIntl)
 				.loaded('screenshots', [shot('a.png'), shot('b.png', 'trip')])
 				.loaded('groups', [{ id: 'trip', name: 'Trip' }])
+				.loaded('instances', [])
 				.loaded('view', { ...defaultScreenshotsView, ...view })
 				.expectMount(FocusInputOnClick({}))
 				.expectMount(
@@ -116,7 +120,7 @@ it.effect('opens a screenshot once the only selected one is gone from disk', () 
 			.click(select('a.png'))
 			.expectMount(FitActionBar({}))
 			.loaded('screenshots', [shot('b.png')])
-			.click(HtmlLocator.role('button', { name: 'Open b.png' }))
+			.click(HtmlLocator.role('button', { name: 'b.png' }))
 			.expect(viewer('b.png'))
 			.toExist(),
 	),
@@ -134,13 +138,7 @@ it.effect('exports the selected screenshots', () =>
 			.toExist()
 			.click(HtmlLocator.role('button', { name: 'Export ZIP' }))
 			.expectExact(ExportScreenshots)
-			.resolve(ExportScreenshots, true)
-			.sent(
-				Notifications,
-				NotificationChange.Added({
-					notification: { title: 'Screenshots exported', type: 'success' },
-				}),
-			),
+			.resolve(ExportScreenshots, true),
 	),
 )
 
@@ -168,6 +166,27 @@ it.effect('takes the selection out of its group, and confirms before deleting it
 			)
 			.expect(openModal('Delete screenshot'))
 			.toExist(),
+	),
+)
+
+it.effect('a new group takes selected screenshots the search hides too', () =>
+	scene({}, (s) =>
+		s
+			.click(select('a.png'))
+			.expectMount(FitActionBar({}))
+			.click(select('b.png'))
+			.type(HtmlLocator.role('textbox'), 'b.png')
+			.expect(Locator.text('2 selected'))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Group' }))
+			.expectExact(
+				CreateScreenshotGroup.make({ name: 'Group 2', screenshotIds: ['a.png', 'b.png'] }).pipe(
+					settled,
+				),
+			)
+			.resolve(CreateScreenshotGroup, 'new')
+			.expectExact(SaveScreenshotsView)
+			.resolve(SaveScreenshotsView, Component.noop),
 	),
 )
 
@@ -216,12 +235,53 @@ it.effect('screenshots dropped on a group join it', () =>
 	),
 )
 
-it.effect('opens a screenshot in the viewer and saves an edited copy of it', () =>
+it.effect('shows why the screenshots failed to load, and asks for them again', () =>
+	Effect.map(HtmlScene.make(ScreenshotsNoDeps, { instanceId: 'Survival' }), (s) =>
+		s
+			.shared(I18n, englishIntl)
+			.loadFailed('screenshots', new ScreenshotActionFailed({ reason: 'The App is gone.' }))
+			.loaded('groups', [])
+			.loaded('instances', [])
+			.loaded('view', defaultScreenshotsView)
+			.expect(Locator.text('Failed to load screenshots'))
+			.toExist()
+			.expect(Locator.text('The App is gone.'))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Retry' }))
+			.resolve(RetryScreenshots, Component.noop),
+	),
+)
+
+it.effect(
+	'cancelling an edit started on a card closes the viewer, one started in it does not',
+	() =>
+		scene({}, (s) =>
+			s
+				.click(
+					Locator.inside(
+						HtmlLocator.role('button', { name: 'a.png' }),
+						HtmlLocator.role('button', { name: 'Edit screenshot' }),
+					),
+				)
+				.expect(viewer('a.png', true))
+				.toExist()
+				.childEmit(ImageViewerEditor, 'viewer', ImageViewerEditorEvents.FinishedEditing())
+				.expect(viewer(null))
+				.toExist()
+				.click(HtmlLocator.role('button', { name: 'a.png' }))
+				.childEmit(ImageViewerEditor, 'viewer', ImageViewerEditorEvents.RequestedEdit())
+				.childEmit(ImageViewerEditor, 'viewer', ImageViewerEditorEvents.FinishedEditing())
+				.expect(viewer('a.png'))
+				.toExist(),
+		),
+)
+
+it.effect('opens a screenshot in the viewer, then shows and outlines the edited copy saved', () =>
 	scene({}, (s) =>
 		s
 			.expect(viewer(null))
 			.toExist()
-			.click(HtmlLocator.role('button', { name: 'Open a.png' }))
+			.click(HtmlLocator.role('button', { name: 'a.png' }))
 			.expect(viewer('a.png'))
 			.toExist()
 			.childEmit(ImageViewerEditor, 'viewer', ImageViewerEditorEvents.RequestedEdit())
@@ -238,8 +298,16 @@ it.effect('opens a screenshot in the viewer and saves an edited copy of it', () 
 			)
 			.expectExact(SaveEditedScreenshot)
 			.resolve(SaveEditedScreenshot, 'a (edited).png')
+			.expectExact(
+				Wait.make({ id: 'a (edited).png', millis: 2400 }).pipe(Command.map(() => Component.noop)),
+			)
 			.expect(viewer('a.png'))
 			.toExist()
+			.loaded('screenshots', [shot('a.png'), shot('a (edited).png'), shot('b.png', 'trip')])
+			.expectMount(RevealCard({}))
+			.expect(viewer('a (edited).png'))
+			.toExist()
+			.resolve(Wait, 'a (edited).png')
 			.childEmit(ImageViewerEditor, 'viewer', ImageViewerEditorEvents.Hide())
 			.expect(viewer(null))
 			.toExist(),

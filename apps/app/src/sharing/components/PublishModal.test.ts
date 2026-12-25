@@ -1,3 +1,4 @@
+import { SharingUnavailable } from '@amberite/contracts/engine'
 import { FileTreeSelect } from '@amberite/ui/components/base/FileTreeSelect'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -8,9 +9,9 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { Pushes, StartedPush } from '../pushes.ts'
-import { shareFailedNotification } from '../share-errors.ts'
-import { PublishModalNoDeps, PublishServer, PublishShare } from './PublishModal.ts'
+import { EndedUpload, Pushes, StartedPush, StartedUpload } from '../pushes.ts'
+import { ShareFailed, shareFailedNotification } from '../share-errors.ts'
+import { PublishModalNoDeps, PublishServer, PublishShare, ReadPushReport } from './PublishModal.ts'
 
 const file = (path: string, shared: boolean, blocked = false) => ({
 	path,
@@ -46,6 +47,7 @@ it.effect('pushes the files the owner ticked and drops the ones they unticked', 
 				.childEmit(FileTreeSelect, picks('servers.dat'))
 				.click(pushButton)
 				.sent(Pushes, StartedPush({ instanceId: 'mine' }))
+				.sent(Pushes, StartedUpload({ instanceId: 'mine' }))
 				.expectExact(
 					PublishShare.make({
 						instanceId: 'mine',
@@ -55,7 +57,32 @@ it.effect('pushes the files the owner ticked and drops the ones they unticked', 
 					}),
 				)
 				.resolve(PublishShare, 'share')
+				.resolve(ReadPushReport, { at: 5, details: null })
+				.sent(
+					Pushes,
+					EndedUpload({ instanceId: 'mine', ended: { at: 5, error: null, details: null } }),
+				)
 				.emitted({ _tag: 'Closed', pushed: 'share', restart: false }),
+	),
+)
+
+const unreachable = new SharingUnavailable({ cause: null })
+
+it.effect('an instance whose changes cannot be read says why and closes', () =>
+	Effect.map(
+		HtmlScene.make(PublishModalNoDeps, { instanceId: 'mine', serverCoreId: null }),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.loadFailed('preview', unreachable)
+				.sent(
+					Notifications,
+					shareFailedNotification(
+						englishIntl,
+						new ShareFailed({ kind: 'network', reason: unreachable.message }),
+					),
+				)
+				.emitted({ _tag: 'Closed', pushed: null }),
 	),
 )
 

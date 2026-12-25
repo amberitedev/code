@@ -62,10 +62,9 @@ export const ProjectCombobox = <M>(
 			inputValue: value,
 			items: (results ?? []).map((item) => ({ value: item.id, label: item.title })),
 			filter: 'none',
-			autoHighlight: true,
 			side,
 			align: 'start',
-			sideOffset: hint === undefined ? 4 : 8,
+			sideOffset: 8,
 		},
 		onEmit: {
 			RequestedOpen: () => onOpenChange(true),
@@ -93,8 +92,8 @@ export const ProjectCombobox = <M>(
 							type: 'text',
 							placeholder,
 							autocomplete: 'off',
-							clearable: true,
-							appearance: hint === undefined ? 'button' : 'surface',
+							clearable: hint === undefined,
+							appearance: 'surface',
 							size,
 							wrapperClass: 'w-full',
 							input: (input) => combobox.input(input).attr('autofocus', autofocus ? '' : undefined),
@@ -107,48 +106,40 @@ export const ProjectCombobox = <M>(
 								.popup(
 									h.div
 										.class(
-											'floating-menu flex flex-col overflow-y-auto',
-											hint === undefined
-												? 'max-h-72 gap-0.5 rounded-xl bg-surface-3 p-1 shadow-lg ring-1 ring-surface-5'
-												: 'max-h-[300px] rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl',
+											'floating-menu flex max-h-[300px] flex-col overflow-y-auto rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 										)
 										.style({ width: 'var(--anchor-width)' }),
 								)
 								.children(
 									combobox
-										.empty(h.div.class('px-3 py-2 text-center text-sm text-secondary'))
+										.empty(h.div.class('p-4 text-center text-sm text-secondary empty:hidden'))
 										.children(results === undefined ? loadingLabel : noResultsLabel),
-									combobox
-										.list(h.div.class('flex flex-col', hint === undefined && 'gap-0.5'))
-										.children(
-											combobox.items.map((item) => {
-												const project = results?.find((result) => result.id === item.value)
-												return combobox
-													.item({ element: h.div.key(item.value), value: item.value })
-													.class(
-														'group/option flex w-full cursor-pointer items-center gap-2 text-left text-contrast',
-														hint === undefined
-															? 'rounded-lg px-2 py-1.5 font-medium data-[highlighted]:bg-surface-4'
-															: 'bg-surface-4 px-4 py-3 font-semibold data-[highlighted]:brightness-115',
-													)
-													.children(
-														project?.iconUrl
-															? h.img
-																	.attr('src', project.iconUrl)
-																	.attr('alt', '')
-																	.class('size-6 shrink-0 rounded-md object-cover')
-																	.key('icon')
-															: PackageIcon(h).class('size-6 shrink-0 text-secondary'),
-														h.span.class('min-w-0 truncate').children(item.label),
-														hint !== undefined &&
-															h.span
-																.class(
-																	'ml-auto flex shrink-0 items-center gap-1.5 text-sm font-semibold text-secondary opacity-0 transition-opacity group-data-[highlighted]/option:opacity-100 [&>svg]:size-5 [&>svg]:shrink-0',
-																)
-																.children(hint(item.value)),
-													)
-											}),
-										),
+									combobox.list(h.div.class('flex flex-col')).children(
+										combobox.items.map((item) => {
+											const project = results?.find((result) => result.id === item.value)
+											return combobox
+												.item({ element: h.div.key(item.value), value: item.value })
+												.class(
+													'group/option flex w-full cursor-pointer items-center gap-2.5 bg-surface-4 px-4 py-3 text-left font-semibold leading-tight text-primary data-[highlighted]:brightness-115',
+												)
+												.children(
+													project?.iconUrl
+														? h.img
+																.attr('src', project.iconUrl)
+																.attr('alt', '')
+																.class('size-5 shrink-0 rounded object-cover')
+																.key('icon')
+														: PackageIcon(h).class('size-5 shrink-0 text-secondary'),
+													h.span.class('min-w-0 truncate').children(item.label),
+													hint !== undefined &&
+														h.span
+															.class(
+																'ml-auto flex shrink-0 items-center gap-1.5 text-sm font-semibold text-secondary opacity-0 transition-opacity group-data-[highlighted]/option:opacity-100 [&>svg]:size-5 [&>svg]:shrink-0',
+															)
+															.children(hint(item.value)),
+												)
+										}),
+									),
 								),
 						),
 				),

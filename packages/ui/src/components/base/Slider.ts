@@ -46,12 +46,15 @@ export const Slider = <M>(
 ) => {
 	const fit = (raw: number) =>
 		Number.isFinite(raw)
-			? Math.max(min, Math.min(max, min + Math.round((raw - min) / step) * step))
+			? Math.max(
+					min,
+					Math.min(max, Number((min + Math.round((raw - min) / step) * step).toFixed(8))),
+				)
 			: min
 	const snap = (raw: number) => {
 		const near = snapPoints
 			.map((point) => ({ point, distance: Math.abs(point - raw) }))
-			.filter(({ distance }) => distance < snapRange)
+			.filter(({ point, distance }) => distance < snapRange && distance < Math.abs(point - value))
 			.toSorted((a, b) => a.distance - b.distance)[0]
 		return near === undefined ? fit(raw) : near.point
 	}
@@ -68,9 +71,12 @@ export const Slider = <M>(
 				)
 				.style({ left: `${at(point)}%` }),
 		)
-	const chars = Math.max(String(min).length, String(max).length, 2)
+	const decimals = (String(step).split('.')[1] ?? '').length
+	const chars = Math.max(min.toFixed(decimals).length, max.toFixed(decimals).length, 2)
 	const end = (text: string) =>
-		h.span.class('shrink-0 whitespace-nowrap py-2 leading-5 text-secondary').children(text)
+		h.span
+			.class('shrink-0 whitespace-nowrap py-2 text-base leading-5 text-secondary')
+			.children(text)
 	return h.div.class('flex w-full items-center gap-4').children(
 		end(minLabel ?? String(min)),
 		h.div
@@ -105,11 +111,13 @@ export const Slider = <M>(
 					.on('change', ({ value: raw }) => onChange(snap(Number(raw)))),
 				marks.length > 0 &&
 					h.div
-						.class('pointer-events-none absolute inset-x-0 top-1/2 h-[18px] -translate-y-1/2')
+						.class(
+							'snap-points pointer-events-none absolute inset-x-0 top-1/2 h-[18px] -translate-y-1/2',
+						)
 						.children(
 							markRow(false),
 							h.div
-								.class('absolute inset-0')
+								.class('snap-points-filled absolute inset-0')
 								.style({ clipPath: `inset(0 ${100 - percent}% 0 0)` })
 								.children(markRow(true)),
 						),
@@ -132,6 +140,7 @@ export const Slider = <M>(
 		Input(h, {
 			value,
 			type: 'number',
+			size: 'medium',
 			min,
 			max,
 			step,

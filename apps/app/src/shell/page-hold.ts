@@ -36,8 +36,6 @@ export const pageOf = (route: typeof AppRoute.Type): string => {
 		case 'InstanceScreenshots':
 		case 'InstanceLogs':
 			return `instance/${route.params.id}`
-		case 'ShareInvite':
-			return `share/${route.params.inviteId}`
 		case 'NotFound':
 			return 'not-found'
 		default:

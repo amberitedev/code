@@ -1,10 +1,13 @@
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import * as Effect from 'effect/Effect'
+import { Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { Admonition } from '../../../../components/base/Admonition.ts'
 import { CheckCircleButton } from '../../../../components/base/buttons/CheckCircleButton.ts'
 import { Input } from '../../../../components/base/inputs/Input.ts'
 import { IntlFormatted } from '../../../../components/base/IntlFormatted.ts'
+import { HoverTip } from '../../../../components/floating/HoverTip.ts'
 import { defineMessages, LOCALES, type VIntl } from '../../../../composables/i18n.ts'
 import {
 	commonSettingsMessages,
@@ -13,6 +16,22 @@ import {
 import type { LanguageProduct } from './language-settings-coverage.ts'
 import { languageCoverage } from './language-settings-coverage.generated.ts'
 
+/** Enter in the search field moves to the first language listed. */
+export const EnterFocusesFirst = Mount.make('LanguageEnterFocusesFirst', {}, (list: HTMLElement) =>
+	Effect.acquireUseRelease(
+		Effect.sync(() => {
+			const onKeydown = (event: KeyboardEvent) => {
+				if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return
+				list.querySelector<HTMLElement>('[role="radio"]')?.focus()
+			}
+			list.addEventListener('keydown', onKeydown)
+			return () => list.removeEventListener('keydown', onKeydown)
+		}),
+		() => Effect.never,
+		(stop) => Effect.sync(stop),
+	),
+)
+
 const messages = defineMessages({
 	coverageLabel: {
 		id: 'settings.language.coverage.label',
@@ -20,7 +39,7 @@ const messages = defineMessages({
 	},
 	appCoverageTooltip: {
 		id: 'settings.language.coverage.app-tooltip',
-		defaultMessage: 'About {percentage}% of the Modrinth App is available in this language.',
+		defaultMessage: 'About {percentage}% of Amberite is available in this language.',
 	},
 	websiteCoverageTooltip: {
 		id: 'settings.language.coverage.website-tooltip',
@@ -112,7 +131,7 @@ export const LanguageSettings = <M>(
 		Admonition(h, {
 			type: 'warning',
 			body: intl.formatMessage(languageSelectorMessages.languageWarning, { platform }),
-		}).class('mb-4 mt-2'),
+		}).class('mb-4 mt-2 shadow-none'),
 		h.p.class('m-0 mb-4 text-secondary').children(
 			IntlFormatted(h, {
 				intl,
@@ -127,82 +146,89 @@ export const LanguageSettings = <M>(
 				},
 			}),
 		),
-		h.div.class('flex flex-col gap-4').children(
-			h.div.class('-mb-4').children(
-				Input(h, {
-					id: 'language-search',
-					type: 'search',
-					name: 'language',
-					icon: SearchIcon,
-					value: query,
-					placeholder: intl.formatMessage(languageSelectorMessages.searchFieldPlaceholder),
-					wrapperClass: 'w-full',
-					onInput: (value) => onQuery(String(value ?? '')),
-				}),
+		h.div
+			.class('flex flex-col gap-4')
+			.onMount(EnterFocusesFirst())
+			.children(
+				LOCALES.length > 1 &&
+					h.div.class('-mb-4').children(
+						Input(h, {
+							id: 'language-search',
+							type: 'search',
+							name: 'language',
+							icon: SearchIcon,
+							value: query,
+							placeholder: intl.formatMessage(languageSelectorMessages.searchFieldPlaceholder),
+							wrapperClass: 'w-full',
+							onInput: (value) => onQuery(String(value ?? '')),
+						}),
+						h.div
+							.class('sr-only')
+							.attr('aria-live', 'polite')
+							.children(
+								searching
+									? intl.formatMessage(languageSelectorMessages.searchResultsAnnouncement, {
+											matches: shown.length,
+										})
+									: '',
+							),
+					),
 				h.div
-					.class('visually-hidden')
-					.attr('aria-live', 'polite')
+					.attrs({ role: 'radiogroup', 'aria-label': category })
+					.class('flex flex-col gap-1')
 					.children(
-						searching
-							? intl.formatMessage(languageSelectorMessages.searchResultsAnnouncement, {
-									matches: shown.length,
-								})
-							: '',
+						h.strong.class('pb-1 pt-3 font-semibold text-contrast').children(category),
+						searching &&
+							shown.length === 0 &&
+							h.div
+								.class('p-4 text-secondary')
+								.attr('tabindex', '0')
+								.children(intl.formatMessage(languageSelectorMessages.noResults)),
+						shown.map((entry) => {
+							const flag = flagUrl(entry.code)
+							const translated =
+								entry.translatedName.localeCompare(entry.displayName, undefined, {
+									sensitivity: 'base',
+								}) !== 0
+							const label = [
+								entry.displayName,
+								translated && entry.translatedName,
+								entry.coverage !== undefined &&
+									intl.formatMessage(messages.coverageLabel, { percentage: entry.coverage }),
+							]
+								.filter((part) => part !== false)
+								.join('. ')
+							return CheckCircleButton(h, {
+								checked: entry.code === locale,
+								children: [
+									flag !== undefined &&
+										h.img
+											.attrs({ src: flag, alt: '', 'aria-hidden': 'true', loading: 'lazy' })
+											.class('h-4 w-6 shrink-0 rounded-sm object-cover'),
+									h.span
+										.class('flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden')
+										.children(
+											h.span.class('truncate text-sm sm:text-base').children(entry.displayName),
+											translated &&
+												h.span
+													.class('truncate text-xs font-normal text-secondary sm:text-sm')
+													.children(entry.translatedName),
+										),
+									entry.coverage !== undefined &&
+										HoverTip(h, {
+											key: `coverage-${entry.code}`,
+											text: intl.formatMessage(coverageTip, { percentage: entry.coverage }),
+											labelled: false,
+											class: 'ml-auto shrink-0 text-xs font-normal text-secondary sm:text-sm',
+											trigger: h.span.children(`${entry.coverage}%`),
+										}),
+								],
+							})
+								.key(entry.code)
+								.attr('aria-label', label)
+								.on('click', onPick(entry.code))
+						}),
 					),
 			),
-			h.div
-				.attrs({ role: 'radiogroup', 'aria-label': category })
-				.class('flex flex-col gap-1')
-				.children(
-					h.strong.class('pb-1 pt-3 font-semibold text-contrast').children(category),
-					searching &&
-						shown.length === 0 &&
-						h.div
-							.class('p-4 text-secondary')
-							.attr('tabindex', '0')
-							.children(intl.formatMessage(languageSelectorMessages.noResults)),
-					shown.map((entry) => {
-						const flag = flagUrl(entry.code)
-						const translated =
-							entry.translatedName.localeCompare(entry.displayName, undefined, {
-								sensitivity: 'base',
-							}) !== 0
-						const label = [
-							entry.displayName,
-							translated && entry.translatedName,
-							entry.coverage !== undefined &&
-								intl.formatMessage(messages.coverageLabel, { percentage: entry.coverage }),
-						]
-							.filter((part) => part !== false)
-							.join('. ')
-						return CheckCircleButton(h, {
-							checked: entry.code === locale,
-							children: [
-								flag !== undefined &&
-									h.img
-										.attrs({ src: flag, alt: '', 'aria-hidden': 'true', loading: 'lazy' })
-										.class('h-4 w-6 shrink-0 rounded-sm object-cover'),
-								h.span
-									.class('flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden')
-									.children(
-										h.span.class('truncate text-sm sm:text-base').children(entry.displayName),
-										translated &&
-											h.span
-												.class('truncate text-xs font-normal text-secondary sm:text-sm')
-												.children(entry.translatedName),
-									),
-								entry.coverage !== undefined &&
-									h.span
-										.class('ml-auto shrink-0 text-xs font-normal text-secondary sm:text-sm')
-										.attr('title', intl.formatMessage(coverageTip, { percentage: entry.coverage }))
-										.children(`${entry.coverage}%`),
-							],
-						})
-							.key(entry.code)
-							.attr('aria-label', label)
-							.on('click', onPick(entry.code))
-					}),
-				),
-		),
 	)
 }

@@ -42,7 +42,7 @@ it('reads each share invite once from the notifications and leaves the rest', ()
 			icon: null,
 			iconConfig: null,
 			inviterId: 'ana-id',
-			inviter: { username: 'ana_mc', name: 'Ana (ana_mc)' },
+			inviter: 'Ana',
 			avatar: null,
 		},
 	])
@@ -56,7 +56,7 @@ it.effect('turns an invite down', () =>
 			.loaded('installed', [])
 			.expectMount(IntoPopupPanel({}))
 			.expect(HtmlLocator.role('status'))
-			.toHaveText(/Ana \(ana_mc\) invited you to Skyblock instance/)
+			.toHaveText(/Ana invited you to Skyblock instance/)
 			.click(HtmlLocator.role('button', { name: 'Decline' }))
 			.expectExact(AnswerInvite.make({ invite: invites([invite])[0]!, outcome: 'declined' }))
 			.resolve(AnswerInvite, undefined as never),

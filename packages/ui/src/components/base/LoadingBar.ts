@@ -44,9 +44,9 @@ export const LoadingBar = <M>(
 		top: offsetTop,
 		right: offsetRight,
 		left: offsetLeft,
-		height: `${height}px`,
 		borderRadius: `${height}px`,
 		background: color,
+		'--loading-bar-height': `${height}px`,
 		'--loading-bar-duration': `${duration}ms`,
 		'--loading-bar-delay': `${throttle}ms`,
 	})

@@ -1,5 +1,3 @@
-import './Toggle.css'
-
 import type { Html } from 'effect/ui/html'
 import { Switch } from 'effect/ui/kit'
 
@@ -38,25 +36,22 @@ export const Toggle = <M>(
 					h.button
 						.attrs({ id, 'aria-label': label })
 						.class(
-							'toggle group m-0 inline-flex shrink-0 touch-manipulation items-center rounded border-0 bg-surface-5 p-0.5 transition-[background-color,box-shadow,opacity] duration-200 data-[checked]:bg-brand',
-							small ? 'h-5 !w-9' : 'h-6 !w-11',
+							'group m-0 inline-flex shrink-0 touch-manipulation items-center rounded-full border border-solid border-surface-5 bg-button-bg p-1 transition-[background-color,border-color,opacity] duration-200 data-[checked]:bg-brand',
+							small ? 'h-5 !w-[40px]' : 'h-6 !w-[48px]',
 							disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
 						),
 				)
 				.children(
 					parts.thumb(
 						h.span.class(
-							'toggle-knob rounded-[calc(var(--radius-control)-2px)] bg-white transition-[transform,width] duration-200 ease-out',
-							small ? 'size-4' : 'size-5',
-							value ? (small ? 'translate-x-4' : 'translate-x-5') : '',
+							'rounded-full transition-[transform,background-color,width,height,margin] duration-200',
+							small ? 'size-3' : 'size-4',
+							value ? 'bg-brand-inverted' : 'bg-gray',
+							value && (small ? 'translate-x-[20px]' : 'translate-x-[24px]'),
 							!disabled &&
 								(small
-									? value
-										? 'group-active:w-5 group-active:translate-x-3'
-										: 'group-active:w-5'
-									: value
-										? 'group-active:w-6 group-active:translate-x-4'
-										: 'group-active:w-6'),
+									? 'group-hover:m-[-1px] group-hover:size-[14px] group-active:m-[1px] group-active:size-[10px]'
+									: 'group-hover:m-[-1px] group-hover:size-[18px] group-active:m-[1px] group-active:size-[14px]'),
 						),
 					),
 				),

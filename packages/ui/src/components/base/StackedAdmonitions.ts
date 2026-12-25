@@ -1,10 +1,12 @@
 import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import type { View } from 'effect/ui'
+import * as Effect from 'effect/Effect'
+import { Component, Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { defineMessages, type VIntl } from '../../composables/i18n.ts'
 import { Button } from './buttons/Button.ts'
+import { Collapsible } from './Collapsible.ts'
 
 type StackedAdmonitionType = 'info' | 'warning' | 'critical' | 'success'
 
@@ -25,9 +27,12 @@ const placeholderClasses: Record<StackedAdmonitionType, string> = {
 
 const MAX_BEHIND = 2
 
+const Shown = Mount.make('FoldStack', {}, () => Effect.succeed(Component.noop))
+
 /**
  * Admonitions as one pile, the first in front and up to two peeking out behind it, which the
- * header opens into a list. One alone shows as itself. The caller keeps `expanded`.
+ * header, or a click on the pile, opens into a list. One alone shows as itself, and folds the pile
+ * for the next. The caller keeps `expanded`.
  */
 export const StackedAdmonitions = <M, R = never>(
 	h: Html.H<M>,
@@ -52,11 +57,18 @@ export const StackedAdmonitions = <M, R = never>(
 ) => {
 	const card = ({ id, content }: (typeof items)[number]) =>
 		h.div.key(id).class('rounded-2xl bg-bg').children(content)
-	const [front] = items
-	if (front === undefined) return null
-	if (items.length === 1) return h.div.class('w-full').children(card(front))
+	const [front, ...rest] = items
+	if (front === undefined || rest.length === 0)
+		return [
+			expanded &&
+				h.span
+					.key('fold')
+					.attr('hidden', '')
+					.onMount(Shown().pipe(Mount.map(() => onToggle))),
+			front && h.div.key('alone').class('w-full').children(card(front)),
+		]
 
-	const behind = items.slice(1, MAX_BEHIND + 1)
+	const behind = rest.slice(0, MAX_BEHIND)
 	return h.div.class('w-full').children(
 		h.div.class('flex items-center justify-between pb-2').children(
 			Button(h, { type: 'quiet' })
@@ -76,36 +88,42 @@ export const StackedAdmonitions = <M, R = never>(
 						intl.formatMessage(messages.dismissAll),
 					),
 		),
-		expanded
-			? h.div.key('expanded').class('flex flex-col gap-3').children(items.map(card))
-			: h.div
-					.key('collapsed')
-					.class(
-						'relative pb-[calc(var(--peek)*var(--behind))] transition-[padding] duration-200 [--peek:8px] [--step:0.04] hover:[--peek:16px] hover:[--step:0.025]',
-					)
-					.style({ '--behind': String(behind.length) })
+		h.div
+			.class(
+				'relative transition-[padding] duration-300 ease-out motion-reduce:transition-none [--pad:0px] [--peek:8px] [--step:0.04]',
+				!expanded &&
+					'pb-[calc(var(--peek)*var(--behind)+var(--pad))] hover:[--pad:6px] hover:[--peek:16px] hover:[--step:0.025]',
+			)
+			.style({ '--behind': String(behind.length) })
+			.on('click', onToggle)
+			.children(
+				h.div
+					.key(front.id)
+					.class('relative isolate')
 					.children(
-						h.div.key(front.id).class('relative z-[3]').children(card(front)),
-						h.div
-							.class('absolute inset-x-0 top-0 bottom-[calc(var(--peek)*var(--behind))]')
-							.attr('aria-hidden', 'true')
-							.on('click', onToggle)
-							.children(
-								behind.map((item, index) =>
-									h.div
-										.key(item.id)
-										.class(
-											'absolute inset-0 origin-top cursor-pointer rounded-2xl bg-bg transition-transform duration-200 [transform:translateY(calc(var(--peek)*var(--depth)))_scale(calc(1-var(--step)*var(--depth)))]',
-										)
-										.style({ '--depth': String(index + 1), zIndex: String(MAX_BEHIND - index) })
-										.children(
-											h.div.class(
-												'absolute inset-0 rounded-2xl border border-solid',
-												placeholderClasses[item.type],
-											),
-										),
+						card(front),
+						behind.map((item, index) =>
+							h.div
+								.key(item.id)
+								.attr('aria-hidden', 'true')
+								.class(
+									'absolute inset-0 origin-top rounded-2xl bg-bg transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none [transform:translateY(calc(var(--peek)*var(--depth)))_scale(calc(1-var(--step)*var(--depth)))]',
+									expanded && 'pointer-events-none opacity-0',
+								)
+								.style({ '--depth': String(index + 1), zIndex: String(-1 - index) })
+								.children(
+									h.div.class(
+										'absolute inset-0 rounded-2xl border border-solid',
+										placeholderClasses[item.type],
+									),
 								),
-							),
+						),
 					),
+				Collapsible(h, {
+					key: 'rest',
+					props: { collapsed: !expanded, overflowVisible: true, unmountFolded: true },
+					slots: { body: h.div.class('flex flex-col gap-3 pt-3').children(rest.map(card)) },
+				}),
+			),
 	)
 }

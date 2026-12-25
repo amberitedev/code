@@ -150,9 +150,11 @@ export const NotificationPanel = <M>(
 																}
 															: {
 																	label: 'Copy to clipboard',
-																	text: [toast.title, toast.description, errorCode]
-																		.filter(Boolean)
-																		.join('\n'),
+																	text:
+																		notification?.copyText ??
+																		[toast.title, toast.description, errorCode]
+																			.filter(Boolean)
+																			.join('\n'),
 																},
 													}),
 												dismissible &&

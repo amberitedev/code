@@ -5,6 +5,7 @@ import { AppDirectory, AppInfo, AppUpdate, Onboarding } from '@amberite/contract
 import { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
 import { RpcClientError } from 'effect/rpc'
 import { Query } from 'effect/ui'
 
@@ -109,11 +110,21 @@ export class WatchSharedSettings extends Query.StreamService<WatchSharedSettings
 	{
 		args: {},
 		success: SharedSettings,
-		error: Schema.instanceOf(RpcClientError.RpcClientError),
+		error: Schema.String,
 	},
 ) {
 	static readonly layer = this.toLayer(
-		Effect.map(Desktop, (desktop) => () => desktop.WatchSharedSettings()),
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.WatchSharedSettings().pipe(
+					Stream.mapError((error) => error.message),
+					// The desktop host has no typed failure for settings it could not read.
+					Stream.catchDefect((defect) =>
+						Stream.fail(defect instanceof Error ? defect.message : String(defect)),
+					),
+				),
+		),
 	)
 }
 

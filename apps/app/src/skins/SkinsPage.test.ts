@@ -1,17 +1,21 @@
+import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import type { Skin } from '@amberite/contracts/skins'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { ScrollFadesMount } from '@amberite/ui/components/modal/scroll-fades'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import { Subscription } from 'effect/ui'
+import { Component, Subscription } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { FileDrop, RadioGroup } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
+import { MinecraftSignInErrorModal, SignInToMinecraft } from '../account/components/MinecraftAccounts.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
+import { FitCapeList } from './EditSkinModal.ts'
 import { EquipSkin, PickSkinTexture, RemoveSkin, SaveSkin, SkinsPageNoDeps } from './SkinsPage.ts'
 
 const skin = (textureKey: string, overrides: Partial<Skin> = {}): Skin => ({
@@ -123,6 +127,7 @@ it.effect('editing a saved skin saves its new arms only once they change', () =>
 				),
 			)
 			.keepPending('editTexture')
+			.expectMount(FitCapeList({}))
 			.expectMount(ScrollFadesMount({}))
 			// Nothing changed yet, so Save is off.
 			.expect(HtmlLocator.role('button', { name: 'Save skin' }))
@@ -159,5 +164,35 @@ it.effect('skins cannot be changed while offline', () =>
 			.toBeDisabled()
 			.expect(HtmlLocator.role('button', { name: 'Add skin' }))
 			.toBeDisabled(),
+	),
+)
+
+it.effect('a skin that could not be worn says why', () =>
+	Effect.map(scene, (scene) =>
+		scene
+			.click(HtmlLocator.role('button', { name: 'Select Alex' }))
+			.keepPending('texture')
+			.click(HtmlLocator.role('button', { name: 'Apply' }))
+			.expectExact(EquipSkin.make({ skin: alex }))
+			.resolve(EquipSkin, { _tag: 'Failed', reason: 'other', detail: 'disk full' })
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: { title: 'An error occurred', text: 'disk full', type: 'error' },
+				}),
+			),
+	),
+)
+
+it.effect('a failed sign-in from the demo banner explains itself', () =>
+	Effect.map(scene, (scene) =>
+		scene
+			.loaded('accounts', [])
+			.click(HtmlLocator.role('button', { name: 'Sign in to Microsoft' }))
+			.expectExact(SignInToMinecraft.make())
+			.fail(SignInToMinecraft, new MinecraftSignInFailed({ reason: 'unknown', detail: 'no' }))
+			.childEmit(MinecraftSignInErrorModal, 'sign-in-failed', { _tag: 'SignInAgain' })
+			.expectExact(SignInToMinecraft.make())
+			.resolve(SignInToMinecraft, Component.noop),
 	),
 )

@@ -1,11 +1,21 @@
-import type { Instance } from '@amberite/contracts/engine'
+import type { Instance, ServerStatus } from '@amberite/contracts/engine'
 import { PageHeaderMetadataItem } from '@amberite/ui/components/base/page-header/metadata/page-header-metadata-item'
 import { PageHeaderBadgeItem } from '@amberite/ui/components/base/page-header/page-header-badge-item'
 import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
-import { formatRelativeTime } from '@amberite/ui/composables/how-ago'
+import { TagItem } from '@amberite/ui/components/base/TagItem'
+import {
+	ServerOnlinePlayers,
+	ServerPing,
+	ServerRegion,
+} from '@amberite/ui/components/project/server/ServerCardParts'
+import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
+import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import ClockIcon from '@modrinth/assets/icons/clock.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
+import SignalIcon from '@modrinth/assets/icons/signal.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TimerIcon from '@modrinth/assets/icons/timer.svg?view'
 import UnknownIcon from '@modrinth/assets/icons/unknown.svg?view'
 import type { Html } from 'effect/ui/html'
@@ -38,6 +48,9 @@ const messages = defineMessages({
 	playtimeTooltip: { id: 'instance.metadata.playtime-tooltip', defaultMessage: 'Total playtime' },
 	neverPlayed: { id: 'instance.playtime.never-played', defaultMessage: 'Never played' },
 	lastPlayed: { id: 'instance.last-played', defaultMessage: 'Last played' },
+	serverOnline: { id: 'project.server.status.online', defaultMessage: 'Online' },
+	serverOffline: { id: 'project.server.status.offline', defaultMessage: 'Offline' },
+	serverUnknown: { id: 'app.instance.server.status.unknown', defaultMessage: 'Status unknown' },
 })
 
 /** Whether an instance is locked or shared, beside its name in a page header. */
@@ -74,6 +87,92 @@ export const loaderItem = <M>(h: Html.H<M>, intl: VIntl, instance: Instance) =>
 		children: [loaderLabel(instance)],
 	})
 
+/** The server an instance plays, as its page header tells it. */
+export interface PlayedServer {
+	/** Where Minecraft joins it, null while that is unknown. */
+	readonly address: string | null
+	readonly region: string | null
+	/** Whether a server on one of the account's Cores runs. Undefined for any other server. */
+	readonly running?: boolean | null
+}
+
+/** Who is on the server an instance plays, where it is and whether it runs, and the time played. */
+export const serverItems = <M>(
+	h: Html.H<M>,
+	intl: VIntl,
+	instance: Instance,
+	{ region, running }: PlayedServer,
+	{
+		pinged,
+		status,
+		showPlayTime,
+	}: {
+		/** The ping answered, or found the server offline. */
+		readonly pinged: boolean
+		readonly status: ServerStatus | null
+		readonly showPlayTime: boolean
+	},
+) => {
+	const t = intl.formatMessage
+	const online = status?.players?.online
+	const ping = status?.ping ?? undefined
+	return [
+		pinged &&
+			online !== undefined &&
+			PageHeaderMetadataItem(h, {
+				key: 'players',
+				children: [
+					ServerOnlinePlayers(h, {
+						key: 'instance',
+						intl,
+						online,
+						statusOnline: status !== null,
+					}),
+				],
+			}),
+		PageHeaderMetadataItem(h, {
+			key: 'server',
+			children: [
+				region !== null && ServerRegion(h, { intl, region }),
+				running !== undefined
+					? TagItem(h)
+							.class(
+								'w-max border border-solid !font-medium',
+								running === true && 'border-green bg-highlight-green text-green',
+								running === false && 'border-red bg-highlight-red text-red',
+							)
+							.children(
+								SignalIcon(h),
+								t(
+									running === null
+										? messages.serverUnknown
+										: running
+											? messages.serverOnline
+											: messages.serverOffline,
+								),
+							)
+					: !pinged &&
+						SpinnerIcon(h)
+							.class('size-4')
+							.attrs({ role: 'status', 'aria-label': t(commonMessages.loadingLabel) }),
+				(running === undefined ? pinged : ping !== undefined) &&
+					ServerPing(h, {
+						intl,
+						...(ping !== undefined && { ping }),
+						statusOnline: status !== null,
+					}),
+			],
+		}),
+		showPlayTime &&
+			PageHeaderMetadataItem(h, {
+				key: 'playtime',
+				icon: TimerIcon,
+				tooltip: t(messages.playtimeTooltip),
+				children: [playtimeLabel(intl, timePlayed(instance)) ?? t(messages.neverPlayed)],
+			}),
+	]
+}
+
 /** How long an instance was played, and when last. */
 export const playedItems = <M>(
 	h: Html.H<M>,
@@ -82,6 +181,7 @@ export const playedItems = <M>(
 	{ showPlayTime }: { readonly showPlayTime: boolean },
 ) => {
 	const playtime = showPlayTime ? playtimeLabel(intl, timePlayed(instance)) : undefined
+	const lastPlayed = instance.lastPlayed?.epochMilliseconds
 	return [
 		playtime !== undefined &&
 			PageHeaderMetadataItem(h, {
@@ -93,14 +193,14 @@ export const playedItems = <M>(
 		PageHeaderMetadataItem(h, {
 			key: 'last-played',
 			icon: ClockIcon,
-			tooltip: intl.formatMessage(messages.lastPlayed),
+			tooltip:
+				lastPlayed === undefined
+					? intl.formatMessage(messages.lastPlayed)
+					: useFormatDateTime(intl, { dateStyle: 'medium', timeStyle: 'short' })(lastPlayed),
 			children: [
-				instance.lastPlayed === null
+				lastPlayed === undefined
 					? intl.formatMessage(messages.neverPlayed)
-					: formatRelativeTime(
-							instance.lastPlayed.epochMilliseconds,
-							new Intl.RelativeTimeFormat(intl.locale, { numeric: 'auto' }),
-						),
+					: `${intl.formatMessage(messages.lastPlayed)} ${useRelativeTime(intl)(lastPlayed)}`,
 			],
 		}),
 	]

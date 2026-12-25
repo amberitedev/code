@@ -1,3 +1,4 @@
+import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { LinkedModpack } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { Instance, PackLocation } from '@amberite/contracts/engine'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -7,9 +8,10 @@ import { commonMessages } from '@amberite/ui/utils/common-messages'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { FileUrl } from '../../components/InstanceIcon.ts'
 import { SwitchVersionModal } from '../../content/components/SwitchVersionModal.ts'
 import { ConfirmInstallation } from '../../installation/ConfirmInstallation.ts'
 import {
@@ -21,6 +23,7 @@ import { InstallModpackOver, PickModpackFile } from '../../installation/modpack.
 import { AppRoute } from '../../routes.ts'
 import { RelinkShare } from '../../sharing/components/RelinkShare.ts'
 import { UnlinkShare } from '../../sharing/components/UnlinkShare.ts'
+import { offlineChanges } from '../../shell/offline.ts'
 import { type ActionFailed, EditInstance, RepairInstance } from '../commands.ts'
 
 const messages = defineMessages({
@@ -37,9 +40,9 @@ const Picked = Schema.Struct({
 })
 
 const Message = UiSchema.TaggedEnum({
+	ChangedOffline: { offline: Schema.Boolean },
 	Saved: { installation: Installation },
 	ClickedRepair: {},
-	Repairing: {},
 	ClickedReinstall: {},
 	ClickedUnlink: {},
 	ClickedChangeVersion: {},
@@ -48,12 +51,13 @@ const Message = UiSchema.TaggedEnum({
 	PickedVersion: Picked.fields,
 	ConfirmedVersion: {},
 	CancelledVersion: {},
+	StartedVersion: {},
 	Done: {},
 	Failed: { reason: Schema.String },
 })
 
 const InstanceInstallationEvents = UiSchema.TaggedEnum({
-	/** An install started, which the download manager shows. */
+	/** Another version of the modpack started installing, which the download manager shows. */
 	Started: {},
 })
 
@@ -81,13 +85,23 @@ export const InstanceInstallation = Html.component({
 	name: 'InstanceInstallation',
 	props: Schema.Struct({ instance: Instance }),
 	model: Schema.Struct({
+		offline: Schema.Boolean,
 		choosing: Schema.Boolean,
+		/** The version asked about, over the list it was picked from. */
 		chosen: Schema.NullOr(Picked),
 	}),
 	message: Message,
 	events: InstanceInstallationEvents,
 	reads: { intl: I18n },
 	queries: {
+		client: { query: WatchClientSettings, args: () => ({}) },
+		icon: {
+			query: FileUrl,
+			args: ({ props: { instance } }) =>
+				instance.link?._tag === 'ImportedModpack' && instance.iconPath !== null
+					? { path: instance.iconPath }
+					: undefined,
+		},
 		modpack: {
 			query: LinkedModpack,
 			args: ({ props: { instance } }) =>
@@ -98,7 +112,12 @@ export const InstanceInstallation = Html.component({
 	},
 })
 	.make({
-		init: () => ({ choosing: false, chosen: null }),
+		init: () => ({ offline: false, choosing: false, chosen: null }),
+		subscriptions: () => [
+			Subscription.make('network', null, () =>
+				offlineChanges((offline) => Message.ChangedOffline({ offline })),
+			),
+		],
 		update: ($, message) => {
 			const { instance } = $.props
 			const install = (location: PackLocation, reset: boolean) =>
@@ -107,7 +126,7 @@ export const InstanceInstallation = Html.component({
 					instanceId: instance.id,
 					location,
 					reset,
-				}).pipe(done)
+				})
 			const modpack = (versionId: string) => {
 				const linked = AsyncResult.isSuccess($.queries.modpack) ? $.queries.modpack.value : null
 				return linked === null
@@ -119,11 +138,26 @@ export const InstanceInstallation = Html.component({
 							iconUrl: linked.project.iconUrl ?? null,
 						})
 			}
+			const changeVersion = (versionId: string) => {
+				const location = modpack(versionId)
+				const next = $.evolve({ choosing: false, chosen: null })
+				return location === null
+					? next
+					: next.run(
+							install(location, false).pipe(
+								Command.match({
+									onSuccess: () => Message.StartedVersion(),
+									onFailure: ({ reason }) => Message.Failed({ reason }),
+								}),
+							),
+						)
+			}
 			const pickFile = (reset: boolean) =>
 				$.run(
 					PickModpackFile.make().pipe(Command.map((path) => Message.PickedFile({ path, reset }))),
 				)
 			return Message.match(message, {
+				ChangedOffline: ({ offline }) => $.evolve({ offline }),
 				Saved: ({ installation }) => {
 					const { loader, gameVersion, loaderVersion } = installation
 					return $.run(
@@ -137,20 +171,11 @@ export const InstanceInstallation = Html.component({
 						}).pipe(done),
 					)
 				},
-				ClickedRepair: () =>
-					$.run(
-						RepairInstance.make({ instanceId: instance.id }).pipe(
-							Command.match({
-								onSuccess: () => Message.Repairing(),
-								onFailure: ({ reason }) => Message.Failed({ reason }),
-							}),
-						),
-					),
-				Repairing: () => $.emit(InstanceInstallationEvents.Started()),
+				ClickedRepair: () => $.run(RepairInstance.make({ instanceId: instance.id }).pipe(done)),
 				ClickedReinstall: () => {
 					if (instance.link?._tag === 'ImportedModpack') return pickFile(true)
 					const location = modpack(packOf(instance)?.versionId ?? '')
-					return location === null ? $.model : $.run(install(location, true))
+					return location === null ? $.model : $.run(install(location, true).pipe(done))
 				},
 				ClickedUnlink: () =>
 					$.run(EditInstance.make({ instanceId: instance.id, update: { link: null } }).pipe(done)),
@@ -161,20 +186,19 @@ export const InstanceInstallation = Html.component({
 				PickedFile: ({ path, reset }) =>
 					path === null
 						? $.model
-						: $.run(install(PackLocation.cases.FromFile.make({ path }), reset)),
+						: $.run(install(PackLocation.cases.FromFile.make({ path }), reset).pipe(done)),
 				ClosedVersions: () => $.evolve({ choosing: false }),
 				PickedVersion: ({ versionId, ask }) => {
-					if (ask !== null) return $.evolve({ choosing: false, chosen: { versionId, ask } })
-					const location = modpack(versionId)
-					const next = $.evolve({ choosing: false })
-					return location === null ? next : next.run(install(location, false))
+					const { client } = $.queries
+					const skips = AsyncResult.isSuccess(client) && client.value.skipNonEssentialWarnings
+					return ask === null || skips
+						? changeVersion(versionId)
+						: $.evolve({ chosen: { versionId, ask } })
 				},
-				ConfirmedVersion: () => {
-					const location = $.model.chosen === null ? null : modpack($.model.chosen.versionId)
-					const next = $.evolve({ chosen: null })
-					return location === null ? next : next.run(install(location, false))
-				},
+				ConfirmedVersion: () =>
+					$.model.chosen === null ? $.model : changeVersion($.model.chosen.versionId),
 				CancelledVersion: () => $.evolve({ chosen: null }),
+				StartedVersion: () => $.emit(InstanceInstallationEvents.Started()),
 				Done: () => $.model,
 				Failed: ({ reason }) =>
 					$.send(
@@ -189,7 +213,7 @@ export const InstanceInstallation = Html.component({
 					),
 			})
 		},
-		view: (h, { choosing, chosen }) => {
+		view: (h, { offline, choosing, chosen }) => {
 			const { instance } = h.props
 			const { link } = instance
 			const where = { _tag: 'Local' } as const
@@ -202,6 +226,7 @@ export const InstanceInstallation = Html.component({
 						...none,
 						kind: 'file',
 						title: link.name ?? instance.name,
+						iconUrl: AsyncResult.isSuccess(h.queries.icon) ? h.queries.icon.value : null,
 						versionNumber: link.versionNumber,
 						filename: link.filename,
 					}
@@ -222,7 +247,7 @@ export const InstanceInstallation = Html.component({
 							versionNumber: linked.version?.versionNumber ?? null,
 						}
 			}
-			const busy = instance.contentLocked || instance.installStage !== 'installed'
+			const busy = instance.contentLocked || instance.installStage !== 'installed' || offline
 			const of = { _tag: 'Instance', instanceId: instance.id, name: instance.name } as const
 			return h.div.class('contents').children(
 				InstallationSettings(h, {
@@ -241,6 +266,9 @@ export const InstanceInstallation = Html.component({
 						busyMessage: instance.contentLocked
 							? h.reads.intl.formatMessage(messages.locked)
 							: null,
+						skipWarnings:
+							AsyncResult.isSuccess(h.queries.client) &&
+							h.queries.client.value.skipNonEssentialWarnings,
 						running: h.isRunning(RepairInstance)
 							? 'repair'
 							: h.isRunning(InstallModpackOver)
@@ -266,7 +294,7 @@ export const InstanceInstallation = Html.component({
 									busy: busy || h.isRunning(RepairInstance) || h.isRunning(InstallModpackOver),
 								},
 							}),
-							RelinkShare(h, { key: 'relink', props: { instance } }),
+							RelinkShare(h, { key: 'relink', props: { instance, offline } }),
 						),
 					},
 				}),
@@ -293,6 +321,8 @@ export const InstanceInstallation = Html.component({
 					onEmit: {
 						Closed: () => Message.ClosedVersions(),
 						PickedPack: (picked) => Message.PickedVersion(picked),
+						Installing: () => undefined,
+						Settled: () => undefined,
 					},
 				}),
 				ConfirmInstallation(h, {
@@ -302,7 +332,7 @@ export const InstanceInstallation = Html.component({
 						of,
 						packTitle: linked?.project.title ?? null,
 						followsInstance: false,
-						shiftSkips: false,
+						shiftSkips: true,
 					},
 					onEmit: {
 						Confirmed: () => Message.ConfirmedVersion(),
@@ -315,6 +345,8 @@ export const InstanceInstallation = Html.component({
 	.pipe(
 		Component.provide(
 			Layer.mergeAll(
+				WatchClientSettings.layer,
+				FileUrl.layer,
 				LinkedModpack.layer,
 				EditInstance.layer,
 				RepairInstance.layer,

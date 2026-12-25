@@ -1,3 +1,4 @@
+import type { Instance, Process } from '@amberite/contracts/engine'
 import type { Project, SearchHit } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { AnimateHeight, AnimateWidth } from '@amberite/ui/composables/animated-size'
@@ -5,7 +6,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import { Router } from 'effect/ui'
+import { Component, Router } from 'effect/ui'
 import { Combobox, Popover } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -15,11 +16,7 @@ import {
 	InstallToPlayModal,
 	InstallToPlayModalEvents,
 } from '../content/components/InstallToPlayModal.ts'
-import {
-	ModpackAlreadyInstalledModal,
-	ModpackAlreadyInstalledModalEvents,
-} from '../content/components/ModpackAlreadyInstalledModal.ts'
-import { InstallModpack, InstallProject } from '../content/install.ts'
+import { InstallProject } from '../content/install.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
@@ -27,12 +24,12 @@ import { SetUpFromBrowse } from '../servers/components/SetUpFromBrowse.ts'
 import { BrowseHeader } from './BrowseHeader.ts'
 import { BrowsePage, conflictOf } from './BrowsePage.ts'
 import { ChooseVersionModal, ChooseVersionModalEvents } from './ChooseVersionModal.ts'
-import { JoinServerProject } from '../playing/commands.ts'
+import { JoinServerProject, StopInstance } from '../playing/commands.ts'
 import { instance } from '../playing/testInstance.ts'
 import { AppRoute } from '../routes.ts'
 import { RevealOpened } from './BrowseSidebar.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
-import { InstallServer, NewInstance } from '../shell/new-instance.ts'
+import { CreateNewInstance, InstallServer, NewInstance } from '../shell/new-instance.ts'
 
 const pack: SearchHit = {
 	projectId: 'pack',
@@ -51,8 +48,8 @@ const pack: SearchHit = {
 }
 
 const install = HtmlLocator.role('button', { name: 'Install' })
-const args = { projectId: 'pack', versionId: 'v1', title: 'Pack', iconUrl: null }
-const found = { instanceId: 'local:survival', name: 'Survival' }
+/** The buttons of a card, which glide to their width. */
+const cardButton = Locator.className('[justify-content:safe_center]')
 
 const filterSection = (title: string) =>
 	Locator.make(`the ${title} section`, (root) =>
@@ -61,10 +58,27 @@ const filterSection = (title: string) =>
 		),
 	)
 
-/** The page with its tags, instances and one result there. */
-const noNewInstance = { tab: null, project: null, run: 0, duplicate: null, installingServers: [] }
+interface Playing {
+	readonly instances?: ReadonlyArray<Instance>
+	readonly processes?: ReadonlyArray<Process>
+}
 
-const openPage = (props: Schema.Schema.Type<typeof BrowsePage.props>, hit: SearchHit = pack) =>
+/** The page with its tags, instances and one result there. */
+const noNewInstance = {
+	tab: null,
+	run: 0,
+	duplicate: null,
+	unknownPack: null,
+	warning: false,
+	installingServers: [],
+	startingModpacks: [],
+}
+
+const openPage = (
+	props: Schema.Schema.Type<typeof BrowsePage.props>,
+	hit: SearchHit = pack,
+	{ instances = [], processes = [] }: Playing = {},
+) =>
 	Effect.map(HtmlScene.make(BrowsePage, props), (scene) => {
 		const withTags = scene
 			.shared(I18n, englishIntl)
@@ -105,32 +119,24 @@ const openPage = (props: Schema.Schema.Type<typeof BrowsePage.props>, hit: Searc
 					)
 				: withDepends(withTags)
 		return settled
-			.loaded('instances', [])
+			.loaded('instances', instances)
+			.loaded('processes', processes)
 			.loaded('pings', {})
 			.loaded('settings', clientSettings)
 			.loaded('results', { hits: [hit], hitsPerPage: 20, totalHits: 1 })
 			.expectMount(HtmlLocator.role('button', { name: 'Results per page: 20' }), AnimateWidth({}))
 			.expectMount(HtmlLocator.role('button', { name: 'Sort: Relevance' }), AnimateWidth({}))
 			.expectMount(RevealOpened({}))
+			.expectMount(cardButton, AnimateWidth({}))
 	})
 
-it.effect('a modpack this machine has asks before it becomes a second instance', () =>
+it.effect('a modpack becomes an instance of its own, which the shell makes', () =>
 	Effect.map(openPage({ projectType: 'modpack' }), (scene) =>
 		scene
 			.click(install)
-			.expectExact(InstallModpack.make({ ...args, duplicate: false }))
-			.resolve(InstallModpack, { _tag: 'AlreadyInstalled', ...args, ...found })
-			.childEmit(
-				ModpackAlreadyInstalledModal,
-				'duplicate',
-				ModpackAlreadyInstalledModalEvents.Duplicate(),
-			)
-			.expectExact(InstallModpack.make({ ...args, duplicate: true }))
-			.resolve(InstallModpack, { _tag: 'Installed', projectId: 'pack' })
-			.childEmit(
-				ModpackAlreadyInstalledModal,
-				'duplicate',
-				ModpackAlreadyInstalledModalEvents.Closed(),
+			.sent(
+				NewInstance,
+				CreateNewInstance({ request: { _tag: 'Modpack', projectId: 'pack', versionId: 'v1' } }),
 			),
 	),
 )
@@ -164,6 +170,30 @@ it.effect('playing a modpack server no instance has asks first, then installs an
 	)
 })
 
+it.effect('a server an instance is playing shows Stop, which ends that game', () => {
+	const smp = { ...pack, projectId: 'smp', projectTypes: ['minecraft_java_server'], title: 'SMP' }
+	const playing = {
+		instances: [instance('survival', { link: { _tag: 'ServerProject', projectId: 'smp' } })],
+		processes: [
+			{
+				processId: 'game',
+				instanceId: 'survival',
+				instancePath: 'survival',
+				instanceName: 'Survival',
+				startTime: DateTime.makeUnsafe(0),
+			},
+		],
+	}
+	return Effect.map(openPage({ projectType: 'server' }, smp, playing), (scene) =>
+		scene
+			.expect(HtmlLocator.role('button', { name: 'Play' }))
+			.toBeAbsent()
+			.click(HtmlLocator.role('button', { name: 'Stop' }))
+			.expectExact(StopInstance.make({ instanceId: 'survival' }))
+			.resolve(StopInstance, Component.noop),
+	)
+})
+
 const matches = {
 	hits: [{ ...pack, projectId: 'create', projectTypes: ['mod'], title: 'Create' }],
 	hitsPerPage: 10,
@@ -176,7 +206,11 @@ it.effect(
 		Effect.map(openPage({ projectType: 'modpack' }), (scene) =>
 			scene
 				.childEmit(Combobox, 'depends-search', { _tag: 'RequestedOpen', reason: 'input-press' })
-				// Open, the search runs: it waits for matches only now.
+				.childEmit(Combobox, 'depends-search', {
+					_tag: 'RequestedInputValue',
+					inputValue: 'crea',
+					reason: 'input-change',
+				})
 				.loaded('dependsMatches', matches)
 				.childEmit(Combobox, 'depends-search', {
 					_tag: 'Picked',
@@ -196,7 +230,6 @@ it.effect('closing the included content search without a pick leaves nothing add
 	Effect.map(openPage({ projectType: 'modpack' }), (scene) =>
 		scene
 			.childEmit(Combobox, 'depends-search', { _tag: 'RequestedOpen', reason: 'input-press' })
-			.keepPending('dependsMatches')
 			.childEmit(Combobox, 'depends-search', { _tag: 'RequestedClose', reason: 'escape-key' })
 			.expect(HtmlLocator.role('button', { name: 'Remove Create' }))
 			.toBeAbsent(),
@@ -292,6 +325,7 @@ it.effect(
 					)
 					.loaded('content', at, [])
 					.loaded('instances', [])
+					.loaded('processes', [])
 					.loaded('pings', {})
 					.loaded('settings', clientSettings)
 					// Enough for page numbers above and below, each with a gap.
@@ -307,6 +341,7 @@ it.effect(
 					)
 					.expectMount(AnimateHeight({}))
 					.expectMount(RevealOpened({}))
+					.expectMount(cardButton, AnimateWidth({}))
 					.click(Locator.inside(loaderSection, HtmlLocator.role('button', { name: 'Unlock' })))
 					.expectMount(
 						Locator.inside(loaderSection, Locator.className('overflow-y-clip')),

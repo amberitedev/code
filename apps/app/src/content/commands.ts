@@ -9,6 +9,7 @@ import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
 import { ContentGroup, type ContentRow, ContentSide, SandboxMode } from '@amberite/contracts/engine'
 import { Where } from '@amberite/client-runtime/instances'
+import { Opener } from '@rsfx/platform-tauri'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Hex from 'effect/encoding/Hex'
@@ -93,7 +94,8 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 							if (first === undefined) return ContentMessage.FinishedChange({ paths })
 							const failed = failures.map(({ item }) => item)
 							const error = Option.getOrUndefined(Cause.findErrorOption(first.cause))
-							return error?._tag === 'FileBusy'
+							// An instance's error says the rest itself.
+							return error?._tag === 'FileBusy' && where._tag === 'Core'
 								? ContentMessage.FileInUse({ paths, failed, change, path: error.path })
 								: ContentMessage.FailedChange({
 										paths,
@@ -203,15 +205,28 @@ export class RetryContent extends Command.Service<RetryContent>()('content/Retry
 	)
 }
 
+/** Modrinth's version of `file`, found by its hash. */
+const versionOf = Effect.fn('versionOf')(function* (modrinth: Modrinth['Service'], file: File) {
+	const bytes = yield* Effect.promise(() => file.arrayBuffer())
+	const digest = yield* Effect.promise(() => crypto.subtle.digest('SHA-1', bytes))
+	return yield* modrinth.api.versions.getVersionFromHash({
+		params: { hash: Hex.encode(new Uint8Array(digest)) },
+		query: { algorithm: 'sha1' },
+	})
+})
+
+/** The title of the project Modrinth has `file` in, else the file's name. */
+const titleOf = (modrinth: Modrinth['Service'], file: File) =>
+	versionOf(modrinth, file).pipe(
+		Effect.flatMap(({ projectId }) => modrinth.getProject(projectId)),
+		Effect.map(({ title }) => title),
+		Effect.catchCause(() => Effect.succeed(file.name)),
+	)
+
 /** Whether Modrinth knows `file`. When it can't say, the file counts as known. */
 const isKnown = Effect.fn('isKnown')(
 	function* (modrinth: Modrinth['Service'], file: File) {
-		const bytes = yield* Effect.promise(() => file.arrayBuffer())
-		const digest = yield* Effect.promise(() => crypto.subtle.digest('SHA-1', bytes))
-		yield* modrinth.api.versions.getVersionFromHash({
-			params: { hash: Hex.encode(new Uint8Array(digest)) },
-			query: { algorithm: 'sha1' },
-		})
+		yield* versionOf(modrinth, file)
 		return true
 	},
 	Effect.catchTags({ HashNotFound: () => Effect.succeed(false) }),
@@ -278,8 +293,8 @@ export class UploadContent extends Command.Service<UploadContent>()('content/Upl
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			engines,
-			(context) =>
+			Effect.all([engines, Modrinth]),
+			([context, modrinth]) =>
 				({ where, instanceId, files, sandbox }) =>
 					Effect.andThen(
 						sandbox
@@ -294,12 +309,47 @@ export class UploadContent extends Command.Service<UploadContent>()('content/Upl
 							),
 						),
 					).pipe(
+						// Only an instance tells of the upload, by its projects' titles.
+						Effect.andThen(
+							where._tag === 'Core'
+								? Effect.succeed([])
+								: Effect.forEach(files, (file) => titleOf(modrinth, file), {
+										concurrency: 'unbounded',
+									}),
+						),
 						Effect.matchCause({
-							onSuccess: () =>
-								ContentMessage.FinishedUpload({ names: files.map(({ name }) => name) }),
+							onSuccess: (names) => ContentMessage.FinishedUpload({ names }),
 							onFailure: (cause) => ContentMessage.FailedUpload({ reason: causeMessage(cause) }),
 						}),
 						Effect.provideContext(context),
+					),
+		),
+	)
+}
+
+/** Opens the instance's folder in the system's file manager, with `path` picked. */
+export class ShowFile extends Command.Service<ShowFile>()('content/ShowFile', {
+	args: { instanceId: Schema.String, path: Schema.String },
+	success: ContentMessage,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Effect.all([Desktop, Opener.Opener]),
+			([desktop, opener]) =>
+				({ instanceId, path }) =>
+					desktop.GetInstancePath({ instanceId }).pipe(
+						Effect.flatMap((folder) => opener.revealItemInDir(`${folder}/${path}`)),
+						Effect.as(ContentMessage.Ignored()),
+						Effect.catchCause((cause) =>
+							Effect.succeed(
+								ContentMessage.FailedChange({
+									paths: [],
+									failed: [],
+									change: null,
+									reason: causeMessage(cause),
+								}),
+							),
+						),
 					),
 		),
 	)

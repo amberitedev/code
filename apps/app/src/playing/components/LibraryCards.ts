@@ -11,20 +11,19 @@ import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/float
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
-import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import minecraftServerIcon from '@modrinth/assets/external/illustrations/minecraft_server_icon.png?url'
-import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
+import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
-import SquarePlusIcon from '@modrinth/assets/icons/square-plus.svg?view'
 import StarIcon from '@modrinth/assets/icons/star.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import CloudIcon from '@modrinth/assets/icons/tags/categories/cloud.svg?view'
@@ -52,6 +51,8 @@ const SHOWN_ON_HOVER =
 /** A card gives way while it is pressed, but not under a press on its circle. */
 const PRESSED = '[&:active:not(:has([data-pick]:active))]:scale-[0.95]'
 
+type Sharing = Pick<Person, 'userId' | 'username' | 'displayName' | 'avatarUrl'>
+
 /** What the cards read of the library, the same for all of them. */
 export interface LibraryCardsState {
 	readonly intl: VIntl
@@ -66,11 +67,12 @@ export interface LibraryCardsState {
 	/** The open right-click menu, and the menu open inside it. */
 	readonly menu: string | null
 	readonly submenu: string | null
-	/** The user's own groups, in order. */
-	readonly groups: ReadonlyArray<{ readonly id: string; readonly name: string }>
 	/** Each instance's group ids. */
 	readonly memberships: Readonly<Record<string, ReadonlyArray<string>>>
-	readonly people: ReadonlyArray<Person>
+	/** Everyone who shares something here, as far as their name is known. */
+	readonly people: ReadonlyArray<Sharing>
+	/** Only an account can hide something from its library. */
+	readonly signedIn: boolean
 	readonly repairing: boolean
 	/** The keys of the cards being dragged. */
 	readonly dragging: ReadonlyArray<string>
@@ -98,12 +100,7 @@ export const draggedCard = (
 		picture: instanceIcon(h, compact, `icon:preview:${instance.id}`, instance),
 	}).class('opacity-90 shadow-lg')
 
-const instanceIcon = (
-	h: Html.H<LibraryMessage>,
-	compact: boolean,
-	key: string,
-	{ id, iconPath }: Instance,
-) =>
+const instanceIcon = <M>(h: Html.H<M>, compact: boolean, key: string, { id, iconPath }: Instance) =>
 	InstanceIcon(h, {
 		key,
 		props: {
@@ -111,7 +108,32 @@ const instanceIcon = (
 			name: '',
 			iconPath,
 			size: '100%',
+			noShadow: true,
 			class: compact ? '!rounded-lg' : '!rounded-2xl',
+		},
+	})
+
+/** The icon of a share this computer does not have. */
+export const shareIcon = <M>(
+	h: Html.H<M>,
+	share: AccessibleShare,
+	{
+		key,
+		size,
+		class: className,
+	}: { readonly key: string; readonly size: string; readonly class: string },
+) =>
+	drawnIcon(h, share.iconConfig, '') ??
+	Avatar(h, {
+		key,
+		props: {
+			src: share.icon,
+			alt: '',
+			size,
+			tintBy: share.id,
+			padTransparentCorners: true,
+			noShadow: true,
+			class: className,
 		},
 	})
 
@@ -165,7 +187,7 @@ const withMenu = <R>(
 		open: menu === key,
 		onOpenChange: (open) => LibraryMessage.ToggledMenu({ id: key, open }),
 		options: options.filter((option) => option !== false),
-		align: 'start',
+		atPointer: true,
 		// The card itself is no tab stop: its link or button is.
 		view: ({ context }) => context(card.attrs({ tabindex: '-1', 'data-shift-enter-menu': '' })),
 	})
@@ -180,10 +202,11 @@ interface Sharer {
 }
 
 /** The cloud on a shared instance's picture, which says who shares it. */
-const sharedBadge = (
-	h: Html.H<LibraryMessage>,
-	{ intl, compact }: LibraryCardsState,
+export const sharedBadge = <M>(
+	h: Html.H<M>,
+	{ intl, compact }: Pick<LibraryCardsState, 'intl' | 'compact'>,
 	{ owner }: Sharer,
+	className = '',
 ) => {
 	const label =
 		owner === null
@@ -225,14 +248,15 @@ const sharedBadge = (
 			.class(
 				'absolute z-[2] flex items-center justify-center rounded-full bg-white/70 text-surface-1',
 				compact ? 'left-0 top-0 size-4' : 'left-1.5 top-1.5 size-6',
+				className,
 			)
 			.children(CloudIcon(h).class(compact ? 'size-2.5' : 'size-4', '[stroke-width:2.5]')),
 	})
 }
 
 /** Who shares something, or undefined when this computer cannot tell. */
-const sharedBy = (
-	{ people }: LibraryCardsState,
+export const sharedBy = (
+	{ people }: Pick<LibraryCardsState, 'people'>,
 	owned: boolean,
 	ownerId: string | null,
 	server: { readonly name: string; readonly avatarUrl: string | null } | null = null,
@@ -244,7 +268,7 @@ const sharedBy = (
 }
 
 // The spinner stands still: a turning one on every waiting card would repaint the whole time.
-const waiting = (h: Html.H<LibraryMessage>, compact: boolean, label: string) =>
+export const waiting = <M>(h: Html.H<M>, compact: boolean, label: string) =>
 	h.div
 		.class('pointer-events-none absolute inset-0 z-[1] flex items-center justify-center')
 		.children(
@@ -254,156 +278,218 @@ const waiting = (h: Html.H<LibraryMessage>, compact: boolean, label: string) =>
 				.class('relative text-contrast', compact ? 'size-5' : 'size-[30%]'),
 		)
 
-/**
- * Whether installing the game again finishes a failed install. It brings no content back, so not
- * for one that stopped before its modpack or its share was in.
- */
-const canRepair = ({ installStage, contentLocked, link, sharedInstance }: Instance) =>
-	!contentLocked &&
-	(installStage === 'packInstalled' ||
-		(sharedInstance === null && (link === null || link._tag === 'ServerProject')))
-
 const FilledStarIcon: Icon = (h) => StarIcon(h).class('fill-current')
 
-/** What an instance's menu does, Play or Stop first. `key` is the menu's, and `groupId` the group it opened in. */
-export const instanceMenu = (
-	state: LibraryMenuState,
-	key: string,
-	groupId: string | null,
+/** What each action on an instance does. One left out is not offered. */
+interface InstanceActions<M> {
+	readonly play: M
+	readonly stop: M
+	readonly favorite?: { readonly on: boolean; readonly toggle: M } | undefined
+	readonly folder: (use: 'open' | 'copy') => M
+	readonly icon: (change: 'pick' | 'remove') => M
+	readonly editIcon: M
+	readonly duplicate: M
+	readonly shortcut: M
+	readonly settings: M
+	readonly removeFromGroup?: M | undefined
+	readonly visibility?: ActionMenuOption<M> | undefined
+	readonly delete: M
+}
+
+/** Hides an instance or a share from the library, or shows it there again. */
+export const visibilityOption = <M>(
+	intl: VIntl,
+	hidden: boolean,
+	onPick: M,
+): ActionMenuOption<M> => ({
+	id: 'hide',
+	label: intl.formatMessage(hidden ? messages.showInLibrary : messages.hideFromLibrary),
+	icon: hidden ? EyeIcon : EyeOffIcon,
+	onPick,
+})
+
+/** The menu of an instance, wherever it is listed. */
+export const instanceOptions = <M>(
+	intl: VIntl,
 	instance: Instance,
-): ReadonlyArray<ActionMenuOption<LibraryMessage>> => {
-	const t = state.intl.formatMessage
-	const { id, name } = instance
-	const playing = isPlaying(state.running, id)
-	const starting = state.starting.includes(id)
+	{
+		playing,
+		starting,
+		shift,
+		iconMenu,
+	}: {
+		readonly playing: boolean
+		readonly starting: boolean
+		readonly shift: boolean
+		readonly iconMenu: { readonly open: boolean; readonly onOpenChange: (open: boolean) => M }
+	},
+	on: InstanceActions<M>,
+): ReadonlyArray<ActionMenuOption<M>> => {
+	const t = intl.formatMessage
 	const installing = isInstalling(instance)
-	const installed = instance.installStage === 'installed'
-	const groupIds = state.memberships[id] ?? []
-	const favorite = groupIds.includes(FAVORITES_GROUP_ID)
-	const setGroups = (groupIds: ReadonlyArray<string>) =>
-		LibraryMessage.SetGroups({ instanceId: id, groupIds })
-	const submenu = (
-		id: string,
-		options: ReadonlyArray<ActionMenuOption<LibraryMessage> | false>,
-	) => ({
-		open: state.menu === key && state.submenu === id,
-		onOpenChange: (open: boolean) => LibraryMessage.ToggledSubmenu({ id, open }),
-		options: options.filter((option) => option !== false),
-	})
-	const options: ReadonlyArray<ActionMenuOption<LibraryMessage> | false> = [
+	const { launchBlocked } = instance
+	const options: ReadonlyArray<ActionMenuOption<M> | false | undefined> = [
 		playing
 			? {
 					id: 'stop',
 					label: t(commonMessages.stopButton),
 					icon: StopCircleIcon,
 					danger: true,
-					onPick: LibraryMessage.ClickedStop({ instanceId: id }),
+					onPick: on.stop,
 				}
-			: {
+			: !launchBlocked && {
 					id: 'play',
 					label: t(commonMessages.playButton),
 					icon: PlayIcon,
 					brand: true,
-					disabled: !installed || starting,
-					onPick: LibraryMessage.ClickedPlay({ instanceId: id }),
+					disabled: installing,
+					onPick: starting ? undefined : on.play,
 				},
-		{
+		on.favorite && {
 			id: 'favorite',
-			label: t(favorite ? messages.removeFromFavorites : messages.addToFavorites),
-			icon: favorite ? FilledStarIcon : StarIcon,
-			onPick: setGroups(
-				favorite
-					? groupIds.filter((other) => other !== FAVORITES_GROUP_ID)
-					: [...groupIds, FAVORITES_GROUP_ID],
-			),
+			label: t(on.favorite.on ? messages.removeFromFavorites : messages.addToFavorites),
+			icon: on.favorite.on ? FilledStarIcon : StarIcon,
+			onPick: on.favorite.toggle,
 		},
 		{
-			...folderOption(state.intl, state.shift, (use) =>
-				LibraryMessage.UsedFolder({ instanceId: id, use }),
-			),
-			divided: true,
+			...folderOption(intl, shift, on.folder),
+			divided: playing || !launchBlocked || on.favorite !== undefined,
 		},
 		{
 			id: 'edit-icon',
 			label: t(messages.editIcon),
 			icon: EditIcon,
-			submenu: submenu(
-				'edit-icon',
-				iconOptions<LibraryMessage>(state.intl, instance, {
-					onChange: (change) => LibraryMessage.ClickedIcon({ instanceId: id, change }),
-					onEdit: LibraryMessage.ClickedEditIcon({ instanceId: id }),
-				}),
-			),
+			submenu: {
+				...iconMenu,
+				options: iconOptions<M>(intl, instance, { onChange: on.icon, onEdit: on.editIcon }),
+			},
 		},
 		{
 			id: 'duplicate',
 			label: t(messages.duplicate),
 			icon: CopyIcon,
-			disabled: !installed || instance.quarantined,
-			onPick: LibraryMessage.ClickedDuplicate({ instanceId: id }),
+			disabled: instance.installStage !== 'installed' || instance.quarantined,
+			onPick: on.duplicate,
 		},
-		{
+		!launchBlocked && {
 			id: 'create-shortcut',
 			label: t(messages.createShortcut),
 			icon: ExternalIcon,
-			onPick: LibraryMessage.ClickedCreateShortcut({ instance: { id, name } }),
+			onPick: on.shortcut,
 		},
 		{
 			id: 'settings',
 			label: t(commonMessages.settingsLabel),
 			icon: SettingsIcon,
 			disabled: installing,
-			onPick: LibraryMessage.ClickedSettings({ instanceId: id }),
+			onPick: on.settings,
 		},
-		{
-			id: 'add-to-group',
-			label: t(messages.addToGroup),
-			icon: SquarePlusIcon,
-			submenu: submenu('add-to-group', [
-				...state.groups.map((group) => {
-					const member = groupIds.includes(group.id)
-					return {
-						id: `group:${group.id}`,
-						label: group.name,
-						icon: member ? CheckIcon : undefined,
-						disabled: member,
-						onPick: setGroups([...groupIds, group.id]),
-					}
-				}),
-				{
-					id: 'new-group',
-					label: t(groupingMessages.newGroup),
-					icon: SquarePlusIcon,
-					divided: state.groups.length > 0,
-					onPick: LibraryMessage.ClickedNewGroup({ instanceIds: [id] }),
-				},
-			]),
+		on.removeFromGroup !== undefined && {
+			id: 'remove-from-group',
+			label: t(messages.removeFromGroup),
+			icon: MinusIcon,
+			onPick: on.removeFromGroup,
 		},
-		groupId !== null &&
-			groupIds.includes(groupId) &&
-			groupId !== FAVORITES_GROUP_ID &&
-			groupId !== UNGROUPED && {
-				id: 'remove-from-group',
-				label: t(messages.removeFromGroup),
-				icon: MinusIcon,
-				onPick: setGroups(groupIds.filter((other) => other !== groupId)),
-			},
-		{
-			id: 'hide',
-			label: t(messages.hideFromLibrary),
-			icon: EyeOffIcon,
-			onPick: LibraryMessage.ClickedHide({ instanceId: id }),
-		},
+		on.visibility,
 		{
 			id: 'delete',
 			label: t(messages.deleteAction),
 			icon: TrashIcon,
 			danger: true,
+			fillsOnHover: true,
 			divided: true,
-			onPick: LibraryMessage.ClickedDelete({ instances: [{ id, name }] }),
+			onPick: on.delete,
 		},
 	]
-	return options.filter((option) => option !== false)
+	return options.filter((option) => option !== false && option !== undefined)
+}
+
+/** The menu of a share this computer does not have. */
+export const shareOptions = <M>(
+	intl: VIntl,
+	share: AccessibleShare,
+	on: { readonly install: M; readonly visibility: ActionMenuOption<M>; readonly giveUp: M },
+): ReadonlyArray<ActionMenuOption<M>> => [
+	{
+		id: 'install',
+		label: intl.formatMessage(commonMessages.installButton),
+		icon: DownloadIcon,
+		brand: true,
+		onPick: on.install,
+	},
+	on.visibility,
+	{
+		id: 'give-up',
+		label: intl.formatMessage(giveUpLabel([share]), { count: 1 }),
+		icon: share.owned ? UnlinkIcon : LogOutIcon,
+		warning: true,
+		divided: true,
+		onPick: on.giveUp,
+	},
+]
+
+/**
+ * An instance's menu in the library. `key` is the menu's, and `groupId` the group it opened in:
+ * null outside the library's cards, where it is not favorited, grouped or hidden.
+ */
+export const instanceMenu = (
+	state: LibraryMenuState,
+	key: string,
+	groupId: string | null,
+	instance: Instance,
+	play: LibraryMessage = LibraryMessage.ClickedPlay({ instanceId: instance.id }),
+) => {
+	const { id, name } = instance
+	const groupIds = state.memberships[id] ?? []
+	const favorite = groupIds.includes(FAVORITES_GROUP_ID)
+	const setGroups = (groupIds: ReadonlyArray<string>) =>
+		LibraryMessage.SetGroups({ instanceId: id, groupIds })
+	return instanceOptions<LibraryMessage>(
+		state.intl,
+		instance,
+		{
+			playing: isPlaying(state.running, id),
+			starting: state.starting.includes(id),
+			shift: state.shift,
+			iconMenu: {
+				open: state.menu === key && state.submenu === 'edit-icon',
+				onOpenChange: (open) => LibraryMessage.ToggledSubmenu({ id: 'edit-icon', open }),
+			},
+		},
+		{
+			play,
+			stop: LibraryMessage.ClickedStop({ instanceId: id }),
+			favorite:
+				groupId === null
+					? undefined
+					: {
+							on: favorite,
+							toggle: setGroups(
+								favorite
+									? groupIds.filter((other) => other !== FAVORITES_GROUP_ID)
+									: [...groupIds, FAVORITES_GROUP_ID],
+							),
+						},
+			folder: (use) => LibraryMessage.UsedFolder({ instanceId: id, use }),
+			icon: (change) => LibraryMessage.ClickedIcon({ instanceId: id, change }),
+			editIcon: LibraryMessage.ClickedEditIcon({ instanceId: id }),
+			duplicate: LibraryMessage.ClickedDuplicate({ instanceId: id }),
+			shortcut: LibraryMessage.ClickedCreateShortcut({ instance: { id, name } }),
+			settings: LibraryMessage.ClickedSettings({ instanceId: id }),
+			removeFromGroup:
+				groupId !== null &&
+				groupId !== FAVORITES_GROUP_ID &&
+				groupId !== UNGROUPED &&
+				groupIds.includes(groupId)
+					? setGroups(groupIds.filter((other) => other !== groupId))
+					: undefined,
+			visibility:
+				groupId !== null && state.signedIn
+					? visibilityOption(state.intl, false, LibraryMessage.ClickedHide({ instanceId: id }))
+					: undefined,
+			delete: LibraryMessage.ClickedDelete({ instanceIds: [id] }),
+		},
+	)
 }
 
 /** An instance on this computer: the card opens it, and its button plays or stops it. */
@@ -421,7 +507,8 @@ const instanceCard = (
 	const playing = isPlaying(state.running, id)
 	const starting = state.starting.includes(id)
 	const installing = isInstalling(instance)
-	const installed = instance.installStage === 'installed'
+	// The engine refuses to repair locked content.
+	const playable = instance.installStage === 'installed' || instance.contentLocked
 	const size = compact ? 'md' : 'lg'
 	const action = playing
 		? Tooltip(h, {
@@ -436,9 +523,9 @@ const instanceCard = (
 					.on('click', LibraryMessage.ClickedStop({ instanceId: id }))
 					.children(StopCircleIcon(h).attr('aria-hidden', 'true')),
 			})
-		: select.selecting || installing || (!installed && !canRepair(instance))
+		: select.selecting || installing || starting || (playable && instance.launchBlocked)
 			? undefined
-			: installed
+			: playable
 				? Tooltip(h, {
 						key: `play:${key}`,
 						text: t(commonMessages.playButton),
@@ -447,7 +534,6 @@ const instanceCard = (
 							type: 'colored',
 							color: 'brand',
 							size,
-							disabled: starting,
 						})
 							.class(SHOWN_ON_HOVER)
 							.on('click', LibraryMessage.ClickedPlay({ instanceId: id }))
@@ -559,17 +645,15 @@ const shareCard = (
 		h,
 		state,
 		key,
-		[
-			{ id: 'install', label, icon: DownloadIcon, brand: true, disabled: pending, onPick: install },
-			{
-				id: 'give-up',
-				label: t(giveUpLabel([share]), { count: 1 }),
-				icon: share.owned ? UnlinkIcon : LogOutIcon,
-				warning: true,
-				divided: true,
-				onPick: LibraryMessage.ClickedGiveUp({ shares: [share] }),
-			},
-		],
+		shareOptions<LibraryMessage>(intl, share, {
+			install,
+			visibility: visibilityOption(
+				intl,
+				false,
+				LibraryMessage.ClickedHide({ instanceId: share.id }),
+			),
+			giveUp: LibraryMessage.ClickedGiveUp({ shares: [share] }),
+		}),
 		LibraryCard(h, {
 			key,
 			name: share.name,
@@ -583,18 +667,11 @@ const shareCard = (
 				h.div
 					.class('size-full overflow-hidden opacity-25', compact ? 'rounded-lg' : 'rounded-2xl')
 					.children(
-						drawnIcon(h, share.iconConfig, '') ??
-							Avatar(h, {
-								key: `icon:${key}`,
-								props: {
-									src: share.icon,
-									alt: '',
-									size: '100%',
-									tintBy: share.id,
-									padTransparentCorners: true,
-									class: compact ? '!rounded-lg' : '!rounded-2xl',
-								},
-							}),
+						shareIcon(h, share, {
+							key: `icon:${key}`,
+							size: '100%',
+							class: compact ? '!rounded-lg' : '!rounded-2xl',
+						}),
 					),
 				by !== undefined && sharedBadge(h, state, by),
 				pending && waiting(h, compact, t(messages.pendingInstall)),

@@ -6,7 +6,7 @@
  *
  * `inline` puts each value straight into its utility: the names below are the theme CSS
  * variables in `omorphia/variables.css` (`--color-brand`, `--radius-xl`), and some mean something
- * else here (`rounded-xl` is `--radius-panel`), so Tailwind must not define them.
+ * else here (`rounded-xl` is 0.75rem, `--radius-xl` 1.25rem), so Tailwind must not define them.
  */
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css';
@@ -14,13 +14,13 @@
 @source '..';
 
 @theme inline {
-	--radius-sm: var(--radius-xs);
-	--radius: var(--radius-control);
-	--radius-md: var(--radius-control);
-	--radius-lg: var(--radius-control);
-	--radius-xl: var(--radius-panel);
-	--radius-2xl: var(--radius-panel);
-	--radius-3xl: var(--radius-panel);
+	--radius-sm: 0.125rem;
+	--radius: 0.25rem;
+	--radius-md: 0.375rem;
+	--radius-lg: 0.5rem;
+	--radius-xl: 0.75rem;
+	--radius-2xl: 1rem;
+	--radius-3xl: 1.5rem;
 
 	--shadow-card: var(--shadow-card);
 

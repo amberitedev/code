@@ -6,14 +6,15 @@ import {
 	type InvitePrivacy,
 	SocialPreferences,
 } from '@amberite/contracts/backend'
+import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { Table } from '@amberite/ui/components/base/Table'
-import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
@@ -95,12 +96,28 @@ const messages = defineMessages({
 		defaultMessage: "You haven't blocked anyone.",
 	},
 	saveError: {
-		id: 'settings.social.save-error',
-		defaultMessage: 'Could not save your preferences',
+		id: 'settings.preferences.update-failed.title',
+		defaultMessage: 'Failed to sync settings',
+	},
+	saveErrorDescription: {
+		id: 'settings.preferences.update-failed.amberite-description',
+		defaultMessage: 'Your settings could not be saved to your Amberite account. Please try again.',
+	},
+	loadError: {
+		id: 'settings.social.blocked-users.load-error',
+		defaultMessage: 'Blocked users could not be loaded.',
+	},
+	userAvatar: {
+		id: 'settings.social.blocked-users.user-avatar',
+		defaultMessage: "{username}'s avatar",
 	},
 	unblockError: {
 		id: 'settings.social.blocked-users.unblock-error',
 		defaultMessage: 'Failed to unblock user',
+	},
+	unblockErrorDescription: {
+		id: 'settings.social.blocked-users.unblock-error-description',
+		defaultMessage: 'An error occurred while unblocking this user. Please try again.',
 	},
 })
 
@@ -134,9 +151,10 @@ const SocialUpdate = SocialPreferences.mapFields(Struct.map(Schema.optionalKey))
 
 const Message = UiSchema.TaggedEnum({
 	Picked: { social: SocialUpdate },
-	FailedSave: { detail: Schema.String },
+	FailedSave: {},
 	ClickedUnblock: { userId: Schema.String },
-	Failed: { title: Schema.String, detail: Schema.String },
+	Unblocked: {},
+	FailedUnblock: {},
 	Done: {},
 })
 
@@ -170,7 +188,7 @@ export const SocialTabNoDeps = Html.component({
 	name: 'SocialTab',
 	props: Schema.Struct({ userId: Schema.String }),
 	/** What was picked here, shown over the saved choices, which catch up a moment later. */
-	model: Schema.Struct({ picked: SocialUpdate }),
+	model: Schema.Struct({ picked: SocialUpdate, unblocking: Schema.NullOr(Schema.String) }),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -178,45 +196,47 @@ export const SocialTabNoDeps = Html.component({
 		friends: { query: WatchFriends, args: () => ({}) },
 	},
 }).make({
-	init: () => ({ picked: {} }),
+	init: () => ({ picked: {}, unblocking: null }),
 	update: {
 		Picked: ($, { social }) =>
 			$.evolve({ picked: { ...$.model.picked, ...social } }).run(
 				SetSocialPreferences.make({ userId: $.props.userId, social }).pipe(
 					Command.match({
 						onSuccess: () => Message.Done(),
-						onFailure: (detail) => Message.FailedSave({ detail }),
+						onFailure: () => Message.FailedSave(),
 					}),
 				),
 			),
-		FailedSave: ($, { detail }) =>
-			$.set({ picked: {} }).send(
+		FailedSave: ($) =>
+			$.evolve({ picked: () => ({}) }).send(
 				Notifications,
 				NotificationChange.Added({
 					notification: {
 						title: $.reads.intl.formatMessage(messages.saveError),
-						text: detail,
-						type: 'error',
+						text: $.reads.intl.formatMessage(messages.saveErrorDescription),
+						type: 'warning',
 					},
 				}),
 			),
 		ClickedUnblock: ($, { userId }) =>
-			$.run(
+			$.evolve({ unblocking: () => userId }).run(
 				ActOnFriend.make({ action: 'unblock', userId }).pipe(
 					Command.map((result) =>
-						result._tag === 'FailedAction'
-							? Message.Failed({
-									title: $.reads.intl.formatMessage(messages.unblockError),
-									detail: result.reason,
-								})
-							: Message.Done(),
+						result._tag === 'FailedAction' ? Message.FailedUnblock() : Message.Unblocked(),
 					),
 				),
 			),
-		Failed: ($, { title, detail }) =>
-			$.send(
+		Unblocked: ($) => $.evolve({ unblocking: () => null }),
+		FailedUnblock: ($) =>
+			$.evolve({ unblocking: () => null }).send(
 				Notifications,
-				NotificationChange.Added({ notification: { title, text: detail, type: 'error' } }),
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(messages.unblockError),
+						text: $.reads.intl.formatMessage(messages.unblockErrorDescription),
+						type: 'error',
+					},
+				}),
 			),
 		Done: ($) => $.model,
 	},
@@ -245,7 +265,7 @@ export const SocialTabNoDeps = Html.component({
 			value: T | undefined,
 			onSelect: (value: T) => typeof Message.Type,
 		) =>
-			h.div.class('flex flex-col items-start gap-2.5').children(
+			h.div.class('flex flex-col gap-2.5').children(
 				h.h2.class('m-0 text-lg font-semibold text-contrast').children(title),
 				SegmentedControl(h, {
 					key: title,
@@ -261,8 +281,19 @@ export const SocialTabNoDeps = Html.component({
 				}),
 				h.p.class('m-0 text-secondary').children(description),
 			)
-		const known = AsyncResult.isSuccess(h.queries.friends)
-		const blocked = AsyncResult.isSuccess(h.queries.friends) ? h.queries.friends.value.blocked : []
+		// The friends list never fails. Before its first read it is empty, and only `connection` says so.
+		const friends = AsyncResult.getOrElse(h.queries.friends, () => null)
+		const blocked = friends?.blocked ?? []
+		const connection = friends?.connection ?? 'connecting'
+		const noRows =
+			connection === 'connecting'
+				? h.div
+						.class('flex items-center gap-2')
+						.children(
+							SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true'),
+							t(messages.loadingBlocked),
+						)
+				: h.span.children(t(connection === 'online' ? messages.noBlocked : messages.loadError))
 		return h.div.class('flex flex-col gap-8').children(
 			h.section.class('flex flex-col gap-6').children(
 				choice(
@@ -302,44 +333,63 @@ export const SocialTabNoDeps = Html.component({
 								h.li.children(t(messages.sharedInstancesRestriction)),
 							),
 					),
-				ScrollFade(h, {
-					maxHeight: '20.5rem',
-					size: '0.75rem',
-					content: Table(h, {
-						noShadow: true,
-						columns: [
-							{ key: 'user', label: t(messages.userColumn) },
-							{ key: 'actions', label: t(messages.actionsColumn), align: 'right', width: '8rem' },
-						],
-						data: blocked,
-						rowKey: 'userId',
-						emptyState: [
-							h.div
-								.class('flex h-40 items-center justify-center px-4 text-center text-secondary')
-								.children(t(known ? messages.noBlocked : messages.loadingBlocked)),
-						],
-						cells: {
-							user: ({ row }) => [
-								h.div.class('flex min-w-0 items-center gap-3').children(
-									UserAvatar(h, {
-										key: `blocked-${row.userId}`,
-										src: row.avatarUrl,
-										size: '2rem',
-									}),
-									h.span.class('truncate font-semibold text-contrast').children(nameOf(row)),
-								),
+				h.div.class('card-surface overflow-hidden bg-transparent shadow-none').children(
+					ScrollFade(h, {
+						maxHeight: '20.5rem',
+						size: '0.75rem',
+						content: Table(h, {
+							noShadow: true,
+							noFrame: true,
+							columns: [
+								{ key: 'user', label: t(messages.userColumn) },
+								{ key: 'actions', label: t(messages.actionsColumn), align: 'right', width: '8rem' },
 							],
-							actions: ({ row }) => [
-								h.div.class('flex justify-end').children(
-									Button(h, { type: 'outlined', disabled: h.isRunning(ActOnFriend) })
-										.attr('aria-label', t(messages.unblockUser, { username: nameOf(row) }))
-										.on('click', Message.ClickedUnblock({ userId: row.userId }))
-										.children(t(messages.unblock)),
-								),
+							data: blocked,
+							rowKey: 'userId',
+							emptyState: [
+								h.div
+									.class('flex h-40 items-center justify-center px-4 text-center text-secondary')
+									.children(noRows),
 							],
-						},
+							cells: {
+								user: ({ row }) => [
+									h.div.class('flex min-w-0 items-center gap-3').children(
+										Avatar(h, {
+											key: `blocked-${row.userId}`,
+											props: {
+												src: row.avatarUrl,
+												alt: t(messages.userAvatar, { username: row.username }),
+												tintBy: row.username,
+												size: '32px',
+												circle: true,
+												noShadow: true,
+											},
+										}),
+										h.div
+											.class('flex min-w-0 flex-col')
+											.children(
+												h.span.class('truncate font-semibold text-contrast').children(nameOf(row)),
+												row.displayName !== null &&
+													h.span.class('truncate text-sm text-secondary').children(row.username),
+											),
+									),
+								],
+								actions: ({ row }) => [
+									h.div.class('flex justify-end').children(
+										Button(h, { type: 'outlined', disabled: model.unblocking !== null })
+											.attr('aria-label', t(messages.unblockUser, { username: row.username }))
+											.on('click', Message.ClickedUnblock({ userId: row.userId }))
+											.children(
+												model.unblocking === row.userId &&
+													SpinnerIcon(h).attr('aria-hidden', 'true'),
+												t(messages.unblock),
+											),
+									),
+								],
+							},
+						}),
 					}),
-				}),
+				),
 			),
 		)
 	},

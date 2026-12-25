@@ -1,4 +1,4 @@
-import type { Instance } from '@amberite/contracts/engine'
+import type { Instance, InstanceWorld } from '@amberite/contracts/engine'
 import type { SearchHit } from '@amberite/contracts/modrinth'
 import { SearchIndex } from '@amberite/contracts/modrinth'
 import { Where } from '@amberite/client-runtime/instances'
@@ -14,6 +14,7 @@ import {
 	type Tags,
 } from '@amberite/client-runtime/queries/modrinth'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
+import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
@@ -22,15 +23,14 @@ import { ButtonGroup } from '@amberite/ui/components/base/buttons/ButtonGroup'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { PhotosensitivityWarningModal } from '@amberite/ui/components/modal/PhotosensitivityWarningModal'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
-import { EmptyState } from '@amberite/ui/components/base/EmptyState'
-import { GhostBlock } from '@amberite/ui/components/base/GhostBlock'
+import { LoadingIndicator } from '@amberite/ui/components/base/LoadingIndicator'
 import { Pagination } from '@amberite/ui/components/base/Pagination'
 import { SelectMenu } from '@amberite/ui/components/base/SelectMenu'
 import { ToolbarTabs } from '@amberite/ui/components/base/ToolbarTabs'
 import { ProjectCard } from '@amberite/ui/components/project/card/ProjectCard'
 import { ProjectCardList } from '@amberite/ui/components/project/ProjectCardList'
+import { AnimateWidth } from '@amberite/ui/composables/animated-size'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
-import { useGhostReveal } from '@amberite/ui/composables/use-ghost-reveal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import {
@@ -48,33 +48,39 @@ import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
+import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 import { Command, Component, Head, Router, Subscription, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { causeMessage } from '../causeMessage.ts'
 import { CopyText } from '../CopyText.ts'
 import { InstallToPlayModal } from '../content/components/InstallToPlayModal.ts'
-import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
+import { InstallProject, ServerInstall } from '../content/install.ts'
 import {
-	AlreadyInstalled,
-	InstallModpack,
-	InstallProject,
-	loadersOf,
-	ServerInstall,
-} from '../content/install.ts'
-import { JoinServerProject } from '../playing/commands.ts'
+	ActionFailed,
+	JoinServerProject,
+	playedProjectOf,
+	StopInstance,
+} from '../playing/commands.ts'
+import { LaunchErrorModal } from '../playing/components/LaunchErrorModal.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
-import { ServerPings } from '../playing/components/InstanceWorlds.ts'
+import { InstanceWorldList } from '../playing/instanceWorldList.ts'
+import { ServerPings } from '../playing/serverPings.ts'
 import { SERVER_SETUP_TYPES, serverProjectOf } from '../creation/ProjectSearch.ts'
 import { couldNotSetUp, PrepareServerProject } from '../creation/serverProject.ts'
 import { AppRoute, SetupFrom } from '../routes.ts'
 import { backToSetup, SetUpFromBrowse } from '../servers/components/SetUpFromBrowse.ts'
+import { offlineChanges } from '../shell/offline.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { InstallServer, NewInstance, PickedProject } from '../shell/new-instance.ts'
+import {
+	CreateNewInstance,
+	InstallServer,
+	NewInstance,
+	PickedProject,
+} from '../shell/new-instance.ts'
 import { BrowseHeader } from './BrowseHeader.ts'
 import { BrowseSidebar } from './BrowseSidebar.ts'
 import { Choosing, ChooseVersionModal, InstallVersionAlone } from './ChooseVersionModal.ts'
@@ -124,37 +130,6 @@ import {
 	SaveBrowseSetting,
 } from './BrowseSettings.ts'
 
-/** Results are on their way with none to show: the first load, or a search after one found nothing. */
-const ghosted = (
-	results: AsyncResult.AsyncResult<{ readonly hits: ReadonlyArray<unknown> }, unknown>,
-) =>
-	AsyncResult.isInitial(results) ||
-	(results.waiting && AsyncResult.isSuccess(results) && results.value.hits.length === 0)
-
-/** One ghost per result, in the card's own box, so the real cards land in place. */
-const GhostCards = <M>(h: Html.H<M>, count: number) =>
-	ProjectCardList(h)
-		.attr('aria-busy', 'true')
-		.children(
-			Array.from({ length: count }, (_, n) =>
-				h.div
-					.key(`ghost-${n}`)
-					.class(
-						'flex h-[134px] gap-3 overflow-hidden rounded-2xl border border-solid border-surface-4 bg-surface-3 p-4',
-					)
-					.children(
-						GhostBlock(h).class('aspect-square h-full shrink-0 rounded-xl!'),
-						h.div
-							.class('flex grow flex-col gap-2.5')
-							.children(
-								GhostBlock(h).class('h-6 w-56 max-w-full'),
-								GhostBlock(h).class('h-4 w-2/3'),
-								GhostBlock(h).class('mt-auto h-6 w-72 max-w-full'),
-							),
-					),
-			),
-		)
-
 /** The results per page the View menu offers. */
 const VIEW_SIZES = [5, 10, 15, 20, 50, 100] as const
 
@@ -189,6 +164,10 @@ const fits = (
 
 const messages = defineMessages({
 	searchPlaceholder: { id: 'browse.search.placeholder', defaultMessage: 'Search {projectType}...' },
+	offline: {
+		id: 'browse.offline',
+		defaultMessage: 'You are currently offline. Connect to the internet to browse Modrinth!',
+	},
 	noResults: { id: 'browse.no-results', defaultMessage: 'No results found for your query!' },
 	projectTypes: { id: 'browse.project-types', defaultMessage: 'Project types' },
 	resultsPerPage: { id: 'browse.results-per-page', defaultMessage: 'Results per page' },
@@ -220,10 +199,9 @@ const messages = defineMessages({
 	followers: { id: 'browse.sort.followers', defaultMessage: 'Followers' },
 	datePublished: { id: 'browse.sort.date-published', defaultMessage: 'Date Published' },
 	dateUpdated: { id: 'browse.sort.date-updated', defaultMessage: 'Date Updated' },
-	addServerFailed: { id: 'app.browse.add-server.failed', defaultMessage: 'Could not add {server}' },
 	alreadyAdded: { id: 'app.browse.already-added', defaultMessage: 'Already added' },
-	playFailed: { id: 'browse.server.play-failed', defaultMessage: 'Could not start the game' },
-	installFailed: { id: 'browse.install-failed', defaultMessage: 'Could not install {project}' },
+	addServer: { id: 'app.browse.add-to-instance', defaultMessage: 'Add to instance' },
+	added: { id: 'app.browse.added', defaultMessage: 'Added' },
 	addToInstance: { id: 'app.browse.add-to-an-instance', defaultMessage: 'Add to an instance' },
 	hideInstalledModpacks: {
 		id: 'app.browse.hide-installed-modpacks',
@@ -234,7 +212,6 @@ const messages = defineMessages({
 		defaultMessage: 'Hide servers already added',
 	},
 	projectActions: { id: 'app.browse.project-actions.label', defaultMessage: 'Project actions' },
-	installing: { id: 'app.browse.server.installing', defaultMessage: 'Installing' },
 })
 
 const SORT_LABELS = {
@@ -277,7 +254,8 @@ const DependencyTypeSchema = Schema.Literals(DEPENDENCY_TYPES)
 
 const Message = UiSchema.TaggedEnum({
 	Searched: { query: Schema.String },
-	ShowedGhosts: {},
+	ChangedOffline: { offline: Schema.Boolean },
+	PickedTab: { projectType: Schema.String },
 	Sorted: { sort: SearchIndex },
 	Viewed: { size: Schema.Number },
 	Paged: { page: Schema.Number },
@@ -315,7 +293,6 @@ const Message = UiSchema.TaggedEnum({
 		projectType: Schema.String,
 		latestVersion: Schema.String,
 		iconUrl: Schema.NullOr(Schema.String),
-		targets: Schema.Array(Schema.Struct({ game_version: Schema.String, loader: Schema.String })),
 	},
 	/** Asks which version of a project goes in, starting from what the filters ask for if they are given. */
 	AskedVersion: { choosing: Choosing },
@@ -337,19 +314,20 @@ const Message = UiSchema.TaggedEnum({
 	ClickedPlay: { server: Schema.Struct(ServerInstall.fields) },
 	Played: { projectId: Schema.String },
 	NeededMinecraftAccount: { projectId: Schema.String },
-	FailedPlay: { projectId: Schema.String, reason: Schema.String },
+	FailedPlay: { projectId: Schema.String, failure: ActionFailed },
+	ClosedLaunchError: {},
+	ClickedStop: { instanceId: Schema.String },
+	Stopped: {},
+	FailedStop: { reason: Schema.String },
 	ClosedMinecraftRequired: {},
 	ClickedAddServer: { server: ServerToAdd },
 	ClosedAddServer: {},
 	AddedServer: { projectId: Schema.String },
-	FailedAddServer: { name: Schema.String, reason: Schema.String },
+	FailedAddServer: { reason: Schema.String },
 	ClickedBack: {},
 	ClosedPicker: {},
 	Installed: { projectId: Schema.String },
 	InstallFailed: { projectId: Schema.String, reason: Schema.String },
-	AlreadyInstalled: AlreadyInstalled.fields,
-	ClickedDuplicate: {},
-	ClosedDuplicate: {},
 })
 
 /**
@@ -381,8 +359,8 @@ export const BrowsePage = Html.component({
 	model: Schema.Struct({
 		/** What the search box holds. */
 		text: Schema.String,
-		/** Ghost cards have stood in for the results, so the results fade in when they land. */
-		hadGhosts: Schema.Boolean,
+		/** This computer has no network. */
+		offline: Schema.Boolean,
 		/** The header glides in, for a page opened from the instance's or server's own. */
 		glides: Schema.Boolean,
 		sort: SearchIndex,
@@ -417,21 +395,19 @@ export const BrowsePage = Html.component({
 		/** Installed into the instance since the page opened, which its content lists only later. */
 		justInstalled: Schema.Array(Schema.String),
 		minecraftRequired: Schema.Boolean,
+		launchFailure: Schema.NullOr(ActionFailed),
 		/** The server waiting for an instance to go into. */
 		addingServer: Schema.NullOr(ServerToAdd),
 		/** Servers added to an instance since the page opened. */
 		addedServers: Schema.Array(Schema.String),
 		/** A modpack server no instance has yet, while the user confirms its install. */
 		installToPlay: Schema.NullOr(ServerInstall),
-		/** The title of each project an install was asked for, to name it if the install fails. */
-		titles: Schema.Record(Schema.String, Schema.String),
 		picking: Schema.NullOr(Picking),
 		/** The project whose version is chosen; it stays while the window closes. */
 		choosing: Schema.NullOr(Choosing),
 		choosingOpen: Schema.Boolean,
 		/** What the server's setup is open with. */
 		settingUp: Schema.NullOr(PickedProject),
-		duplicating: Schema.NullOr(AlreadyInstalled),
 	}),
 	restore: (model) => ({ ...model, installingPicks: false, leaving: false }),
 	message: Message,
@@ -490,7 +466,7 @@ export const BrowsePage = Html.component({
 			query: SearchProjects,
 			debounce: '250 millis',
 			args: ({ model }) =>
-				model.dependsOpen
+				model.dependsOpen && model.dependsText.trim() !== ''
 					? {
 							query: model.dependsText,
 							index: 'relevance' as const,
@@ -516,6 +492,15 @@ export const BrowsePage = Html.component({
 			}),
 		},
 		instances: { query: LocalInstances, args: () => ({}) },
+		processes: { query: Processes, args: () => ({}) },
+		/** The servers of the instance that servers are added to. */
+		worlds: {
+			query: InstanceWorldList,
+			args: ({ props }) =>
+				props.projectType === 'server' && props.instanceId !== undefined
+					? { instanceId: props.instanceId }
+					: undefined,
+		},
 		results: {
 			query: SearchProjects,
 			// Typing and several picks in a row make one search, as in the old App.
@@ -524,21 +509,28 @@ export const BrowsePage = Html.component({
 				// What the instance runs decides the search, so it waits for it.
 				if (props.instanceId !== undefined && AsyncResult.isInitial(queries.instance))
 					return undefined
-				const collecting = collectingFor(props) !== undefined
-				if (
-					collecting &&
-					model.hideInstalled &&
-					queries.content.some(({ result }) => AsyncResult.isInitial(result))
-				)
-					return undefined
-				const hidden = !collecting
-					? []
-					: [
-							...(model.hideInstalled ? contentIds(queries.content[0]?.result) : []),
-							...(model.hidePicked
-								? pickedIds(AsyncResult.getOrElse(queries.picks, () => []))
-								: []),
-						]
+				const modpacks = props.projectType === 'modpack'
+				if (modpacks && AsyncResult.isInitial(queries.settings)) return undefined
+				const hides = modpacks
+					? AsyncResult.isSuccess(queries.settings) && queries.settings.value.hideInstalledModpacks
+					: model.hideInstalled && props.instanceId !== undefined && props.from === undefined
+				const content = queries.content[0]?.result
+				const waits = modpacks
+					? AsyncResult.isInitial(queries.instances)
+					: props.projectType === 'server'
+						? AsyncResult.isInitial(queries.worlds)
+						: content !== undefined && AsyncResult.isInitial(content)
+				if (hides && waits) return undefined
+				const installed = modpacks
+					? modpackIds(queries.instances)
+					: props.projectType === 'server'
+						? serverIds(queries.worlds)
+						: contentIds(content)
+				const hidden = [
+					// What was just installed stays, to say so.
+					...(hides ? installed.filter((id) => !model.justInstalled.includes(id)) : []),
+					...(model.hidePicked ? pickedIds(AsyncResult.getOrElse(queries.picks, () => [])) : []),
+				]
 				const selected = settle(
 					model.selected,
 					props.projectType,
@@ -554,8 +546,10 @@ export const BrowsePage = Html.component({
 							...page,
 							index: sortOf('server', model.sort),
 							filters: [
-								anyOf('project_types', ['minecraft_java_server']),
+								// Quoted, Modrinth ranks the servers differently.
+								'project_types = minecraft_java_server',
 								...serverClausesOf(selected),
+								...noneOf('project_id', hidden),
 							],
 						}
 					: {
@@ -584,7 +578,7 @@ export const BrowsePage = Html.component({
 	.make({
 		init: ({ props }) => ({
 			text: '',
-			hadGhosts: false,
+			offline: false,
 			glides: props.fromTarget === true,
 			sort: 'relevance',
 			size: 20,
@@ -616,19 +610,27 @@ export const BrowsePage = Html.component({
 			installing: [],
 			justInstalled: [],
 			minecraftRequired: false,
+			launchFailure: null,
 			installToPlay: null,
 			addingServer: null,
 			addedServers: [],
-			titles: {},
 			picking: null,
 			choosing: null,
 			choosingOpen: false,
 			settingUp: null,
-			duplicating: null,
 		}),
 		update: {
 			Searched: ($, { query }) => $.evolve({ text: query, page: 0 }),
-			ShowedGhosts: ($) => $.evolve({ hadGhosts: true }),
+			ChangedOffline: ($, { offline }) => $.evolve({ offline }),
+			// Back leaves Browse, not the tab before this one.
+			PickedTab: ($, { projectType }) =>
+				$.run(
+					Router.replace(AppRoute, {
+						_tag: 'Browse',
+						params: { projectType },
+						search: tabSearchOf($.props, $.model),
+					}).pipe(Command.asNoop),
+				),
 			Sorted: ($, { sort }) => $.evolve({ sort, page: 0 }),
 			Viewed: ($, { size }) => $.evolve({ size, page: 0 }),
 			Paged: ($, { page }) => $.evolve({ page }),
@@ -843,18 +845,16 @@ export const BrowsePage = Html.component({
 								PickForServer.make({ ...server, project: hit, target, versionId: null }),
 							)
 				}
-				const titled = $.evolve({ titles: (titles) => ({ ...titles, [hit.projectId]: hit.title }) })
 				if (hit.projectType === 'modpack' && instanceId === undefined)
-					return titled.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
-						InstallModpack.make({
-							projectId: hit.projectId,
-							versionId: hit.latestVersion,
-							title: hit.title,
-							iconUrl: hit.iconUrl,
-							duplicate: false,
+					return $.send(
+						NewInstance,
+						CreateNewInstance({
+							request: { _tag: 'Modpack', projectId: hit.projectId, versionId: hit.latestVersion },
 						}),
 					)
-				if (instanceId === undefined)
+				if (instanceId === undefined) {
+					const [loader] = pickedOf($.model.selected, 'loader')
+					const [gameVersion] = pickedOf($.model.selected, 'game_version')
 					return $.evolve({
 						picking: {
 							projectId: hit.projectId,
@@ -862,9 +862,11 @@ export const BrowsePage = Html.component({
 							title: hit.title,
 							iconUrl: hit.iconUrl,
 							projectType: hit.projectType,
-							targets: hit.targets,
+							...(loader === undefined ? {} : { preferredLoader: loader }),
+							...(gameVersion === undefined ? {} : { preferredGameVersion: gameVersion }),
 						},
 					})
+				}
 				// Filters unlocked to what the instance can't run ask for a version it can't run either.
 				const conflict = conflictOf(
 					hit.projectType,
@@ -873,7 +875,7 @@ export const BrowsePage = Html.component({
 					$.model.unlocked,
 				)
 				if (conflict !== undefined)
-					return titled.evolve({
+					return $.evolve({
 						choosingOpen: true,
 						choosing: {
 							projectId: hit.projectId,
@@ -883,7 +885,7 @@ export const BrowsePage = Html.component({
 							filters: conflict,
 						},
 					})
-				return titled.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
+				return $.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
 					InstallProject.make({
 						where: whereOf(coreId),
 						instanceId,
@@ -893,28 +895,23 @@ export const BrowsePage = Html.component({
 					}),
 				)
 			},
-			AskedVersion: ($, { choosing }) =>
-				$.evolve({
-					choosing,
-					choosingOpen: true,
-					titles: (titles) => ({ ...titles, [choosing.projectId]: choosing.title }),
-				}),
+			AskedVersion: ($, { choosing }) => $.evolve({ choosing, choosingOpen: true }),
 			ClosedVersions: ($) => $.evolve({ choosingOpen: false }),
 			PickedForSetup: ($, { project }) => {
 				if (project.projectType === 'modpack') return $.evolve({ settingUp: project })
-				const picked = (type: string) =>
-					settle(
-						$.model.selected,
-						$.props.projectType,
-						AsyncResult.isSuccess($.queries.tags) ? $.queries.tags.value : undefined,
-					)
-						.filter((s) => s.type === type && s.negative !== true)
-						.map((s) => s.option)
+				const selected = settle(
+					$.model.selected,
+					$.props.projectType,
+					AsyncResult.isSuccess($.queries.tags) ? $.queries.tags.value : undefined,
+				)
 				return $.evolve({ installing: (ids) => [...ids, project.projectId] }).run(
 					PrepareServerProject.make({
 						project,
 						channel: serverTargetOf($.queries.instance)?.channel ?? 'release',
-						wanted: { gameVersions: picked('game_version'), loaders: picked('loader') },
+						wanted: {
+							gameVersions: pickedOf(selected, 'game_version'),
+							loaders: pickedOf(selected, 'loader'),
+						},
 					}),
 				)
 			},
@@ -985,10 +982,7 @@ export const BrowsePage = Html.component({
 			// Plays the server from the instance that has it, installing one first if none does. A
 			// modpack asks before it installs, as in Modrinth.
 			ClickedPlay: ($, { server }) =>
-				$.evolve({
-					installing: (ids) => [...ids, server.projectId],
-					titles: (titles) => ({ ...titles, [server.projectId]: server.name }),
-				}).run(join(server)),
+				$.evolve({ installing: (ids) => [...ids, server.projectId] }).run(join(server)),
 			InstallServerForPlay: ($, { server }) =>
 				server.content.kind === 'modpack'
 					? $.evolve(without(server.projectId)).evolve({ installToPlay: server })
@@ -1002,17 +996,20 @@ export const BrowsePage = Html.component({
 			NeededMinecraftAccount: ($, { projectId }) =>
 				$.evolve(without(projectId)).evolve({ minecraftRequired: true }),
 			ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
-			FailedPlay: ($, { projectId, reason }) =>
-				$.evolve(without(projectId)).send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.playFailed),
-							text: reason,
-							type: 'error',
-						},
-					}),
+			FailedPlay: ($, { projectId, failure }) =>
+				$.evolve({ ...without(projectId), launchFailure: () => failure }),
+			ClosedLaunchError: ($) => $.evolve({ launchFailure: null }),
+			ClickedStop: ($, { instanceId }) =>
+				$.run(
+					StopInstance.make({ instanceId }).pipe(
+						Command.match({
+							onSuccess: () => Message.Stopped(),
+							onFailure: ({ reason }) => Message.FailedStop({ reason }),
+						}),
+					),
 				),
+			Stopped: ($) => $.model,
+			FailedStop: ($, { reason }) => $.send(Notifications, failed($.reads.intl, reason)),
 			// With an instance open the server goes straight into it, otherwise the user picks one.
 			ClickedAddServer: ($, { server }) =>
 				$.props.instanceId === undefined
@@ -1025,22 +1022,11 @@ export const BrowsePage = Html.component({
 							}).pipe(
 								Command.match({
 									onSuccess: () => Message.AddedServer({ projectId: server.projectId }),
-									onFailure: (error) =>
-										Message.FailedAddServer({ name: server.name, reason: error.reason }),
+									onFailure: ({ reason }) => Message.FailedAddServer({ reason }),
 								}),
 							),
 						),
-			FailedAddServer: ($, { name, reason }) =>
-				$.send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.addServerFailed, { server: name }),
-							text: reason,
-							type: 'error',
-						},
-					}),
-				),
+			FailedAddServer: ($, { reason }) => $.send(Notifications, failed($.reads.intl, reason)),
 			ClosedAddServer: ($) => $.evolve({ addingServer: null }),
 			AddedServer: ($, { projectId }) => $.evolve({ addedServers: (ids) => [...ids, projectId] }),
 			ClickedBack: ($) => {
@@ -1072,44 +1058,19 @@ export const BrowsePage = Html.component({
 				)
 			},
 			ClosedPicker: ($) => $.evolve({ picking: null }),
-			AlreadyInstalled: ($, found) =>
-				$.evolve({
-					installing: (ids) => ids.filter((id) => id !== found.projectId),
-					duplicating: found,
-				}),
-			ClickedDuplicate: ($) => {
-				const found = $.model.duplicating
-				if (found === null) return $.model
-				const { projectId, versionId, title, iconUrl } = found
-				return $.evolve({ installing: (ids) => [...ids, projectId] }).run(
-					InstallModpack.make({ projectId, versionId, title, iconUrl, duplicate: true }),
-				)
-			},
-			ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
 			Installed: ($, { projectId }) =>
 				$.evolve({
 					installing: (ids) => ids.filter((id) => id !== projectId),
-					justInstalled: (ids) => ($.props.instanceId === undefined ? ids : [...ids, projectId]),
+					justInstalled: (ids) => [...ids, projectId],
 				}),
 			InstallFailed: ($, { projectId, reason }) =>
-				$.evolve(without(projectId)).send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: $.reads.intl.formatMessage(messages.installFailed, {
-								project: $.model.titles[projectId] ?? projectId,
-							}),
-							text: reason,
-							type: 'error',
-						},
-					}),
-				),
+				$.evolve(without(projectId)).send(Notifications, failed($.reads.intl, reason)),
 		},
 		head: () => [Head.title('Discover content')],
-		subscriptions: ({ model, queries }) => [
-			!model.hadGhosts &&
-				ghosted(queries.results) &&
-				Subscription.make('ghosts', null, () => Stream.make(Message.ShowedGhosts())),
+		subscriptions: () => [
+			Subscription.make('network', null, () =>
+				offlineChanges((offline) => Message.ChangedOffline({ offline })),
+			),
 		],
 		view: (h, model) => {
 			const intl = h.reads.intl
@@ -1126,29 +1087,15 @@ export const BrowsePage = Html.component({
 			const picks = AsyncResult.getOrElse(h.queries.picks, () => [])
 			const pickedRoots = new Set(picks.map(({ projectId }) => projectId))
 			const picked = pickedIds(picks)
-			const instances = h.queries.instances
-			const installedModpacks = new Set(
-				AsyncResult.isSuccess(instances)
-					? instances.value.flatMap(({ link }) =>
-							link?._tag === 'ModrinthModpack' ? [link.projectId] : [],
-						)
-					: [],
+			const instances = AsyncResult.getOrElse(h.queries.instances, () => [])
+			const playing = new Set(
+				AsyncResult.getOrElse(h.queries.processes, () => []).map(({ instanceId }) => instanceId),
 			)
 			const settings = AsyncResult.isSuccess(h.queries.settings)
 				? h.queries.settings.value
 				: undefined
 			const pings = AsyncResult.isSuccess(h.queries.pings) ? h.queries.pings.value : undefined
-			const serverProjectIds = new Set(
-				AsyncResult.isSuccess(instances)
-					? instances.value.flatMap(({ link }) =>
-							link?._tag === 'ServerProject'
-								? [link.projectId]
-								: link?._tag === 'ServerProjectModpack'
-									? [link.serverProjectId]
-									: [],
-						)
-					: [],
-			)
+			const addedServers = new Set([...model.addedServers, ...serverIds(h.queries.worlds)])
 			const hideInstalled =
 				projectType === 'modpack' ? settings?.hideInstalledModpacks === true : model.hideInstalled
 			const hideable = (instanceId !== undefined && !setup) || projectType === 'modpack'
@@ -1161,11 +1108,18 @@ export const BrowsePage = Html.component({
 							...(from === undefined ? {} : { from }),
 							b: h.props.historyIndex,
 						}
-			const tabSearch = tabSearchOf(h.props, model)
 			// Content for a server is asked where it runs in a section of its own.
 			const asksEnvironment = coreId !== undefined && projectType !== 'modpack'
 			const tags = AsyncResult.isSuccess(h.queries.tags) ? h.queries.tags.value : undefined
 			const selected = settle(model.selected, projectType, tags)
+			// The project's Versions tab starts with these; with an instance open, with what that runs.
+			const versionFilters =
+				instanceId !== undefined && !setup
+					? {}
+					: {
+							...linkedOf('g', pickedOf(selected, 'game_version')),
+							...linkedOf('l', pickedOf(selected, 'loader')),
+						}
 			const groups =
 				tags === undefined
 					? []
@@ -1232,23 +1186,19 @@ export const BrowsePage = Html.component({
 						)
 					: undefined
 			const results = h.queries.results
-			const loaded = AsyncResult.isSuccess(results) ? results.value : undefined
+			// The results before stay until the next ones are there. A search that failed found nothing.
+			const loaded =
+				AsyncResult.isSuccess(results) || results.waiting
+					? Option.getOrUndefined(AsyncResult.value(results))
+					: undefined
+			const loading = loaded === undefined && (AsyncResult.isInitial(results) || results.waiting)
 			const pager = {
 				page: model.page + 1,
 				count: loaded === undefined ? 1 : Math.max(1, Math.ceil(loaded.totalHits / model.size)),
 				onPage: (page: number) => Message.Paged({ page: page - 1 }),
 			}
 			const sort = sortOf(projectType, model.sort)
-			const added = (id: string) =>
-				projectType === 'server'
-					? serverProjectIds.has(id) || model.addedServers.includes(id)
-					: (projectType === 'modpack' ? installedModpacks : installed).has(id)
-			const hits =
-				loaded === undefined
-					? []
-					: hideInstalled && collecting === undefined
-						? loaded.hits.filter((hit) => !added(hit.projectId))
-						: loaded.hits
+			const hits = loaded?.hits ?? []
 			return PageLayout(h, {
 				loading: AsyncResult.isInitial(results),
 				sidebar: [
@@ -1270,7 +1220,7 @@ export const BrowsePage = Html.component({
 										label: intl.formatMessage(
 											projectType === 'server'
 												? messages.hideAddedServers
-												: instanceId === undefined
+												: projectType === 'modpack'
 													? messages.hideInstalledModpacks
 													: commonMessages.hideInstalledContentLabel,
 										),
@@ -1334,22 +1284,16 @@ export const BrowsePage = Html.component({
 								from,
 								addingServer: projectType === 'server',
 								glides: model.glides,
+								warning:
+									target?.playsServer === true &&
+									target.loader !== 'vanilla' &&
+									projectType !== 'server'
+										? intl.formatMessage(messages.serverInstanceWarning)
+										: undefined,
 								class: 'mb-2',
 							},
 							onEmit: { Back: () => Message.ClickedBack() },
 						}),
-					target?.playsServer === true &&
-						target.loader !== 'vanilla' &&
-						projectType !== 'server' &&
-						h.div
-							.key('managed')
-							.class('mb-1 mt-4')
-							.children(
-								Admonition(h, {
-									type: 'warning',
-									body: intl.formatMessage(messages.serverInstanceWarning),
-								}),
-							),
 					h.div
 						.key('toolbar')
 						.class('flex flex-col gap-4')
@@ -1363,11 +1307,8 @@ export const BrowsePage = Html.component({
 									tabs: tabs.map((tab) => ({
 										value: tab as string,
 										label: intl.formatMessage(getProjectTypeCategoryMessage(tab)),
-										href: AppRoute.Browse.href({
-											params: { projectType: tab },
-											search: tabSearch,
-										}),
 									})),
+									onSelect: (projectType) => Message.PickedTab({ projectType }),
 								}),
 							ListToolbar(h, {
 								key: 'search',
@@ -1435,16 +1376,17 @@ export const BrowsePage = Html.component({
 						.key('results')
 						.class('mt-2 [overflow-anchor:none]')
 						.children(
-							ghosted(results)
-								? GhostCards(h, model.size)
-								: AsyncResult.isFailure(results)
-									? EmptyState(h, { type: 'no-documents', heading: causeMessage(results.cause) })
+							loading
+								? h.section.key('loading').children(LoadingIndicator(h))
+								: model.offline && (loaded?.totalHits ?? 0) === 0
+									? h.section.key('offline').children(intl.formatMessage(messages.offline))
 									: hits.length === 0
 										? h.section
-												.class('offline text-center')
+												.key('none')
+												.class('text-center')
 												.children(h.p.children(intl.formatMessage(messages.noResults)))
 										: ProjectCardList(h)
-												.class(useGhostReveal(model.hadGhosts))
+												.key('cards')
 												.children(
 													hits.map((hit) =>
 														withMenu(
@@ -1458,12 +1400,21 @@ export const BrowsePage = Html.component({
 																			params: { id: hit.slug ?? hit.projectId },
 																			search,
 																		}),
+																		toInstance: instanceId !== undefined,
 																		installed:
-																			serverProjectIds.has(hit.projectId) ||
-																			model.addedServers.includes(hit.projectId),
-																		busy:
-																			model.installing.includes(hit.projectId) ||
-																			h.reads.newInstance.installingServers.includes(hit.projectId),
+																			instanceId === undefined
+																				? instances.some(
+																						({ link }) => playedProjectOf(link) === hit.projectId,
+																					)
+																				: addedServers.has(hit.projectId),
+																		runningIn: instances.find(
+																			({ id, link }) =>
+																				playing.has(id) && playedProjectOf(link) === hit.projectId,
+																		)?.id,
+																		preparing: model.installing.includes(hit.projectId),
+																		installing: h.reads.newInstance.installingServers.includes(
+																			hit.projectId,
+																		),
 																		ping:
 																			pings?.[hit.minecraftJavaServer?.address ?? '']?.ping ??
 																			undefined,
@@ -1471,13 +1422,23 @@ export const BrowsePage = Html.component({
 																: Card(h, intl, hit, {
 																		href: AppRoute.Description.href({
 																			params: { id: hit.projectId },
-																			search,
+																			search: { ...search, ...versionFilters },
 																		}),
-																		installed: !setup && installed.has(hit.projectId),
+																		installed:
+																			!setup &&
+																			projectType !== 'modpack' &&
+																			installed.has(hit.projectId),
 																		installing:
 																			model.installing.includes(hit.projectId) ||
+																			h.reads.newInstance.startingModpacks.includes(
+																				hit.projectId,
+																			) ||
+																			model.settingUp?.projectId === hit.projectId ||
 																			(model.installingPicks && pickedRoots.has(hit.projectId)),
-																		validating: coreId !== undefined && !model.installingPicks,
+																		validating:
+																			coreId !== undefined &&
+																			projectType !== 'modpack' &&
+																			!model.installingPicks,
 																		pick: pickedRoots.has(hit.projectId)
 																			? 'picked'
 																			: picked.has(hit.projectId)
@@ -1572,13 +1533,10 @@ export const BrowsePage = Html.component({
 						props: { open: model.minecraftRequired },
 						onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
 					}),
-					ModpackAlreadyInstalledModal(h, {
-						key: 'duplicate',
-						props: { found: model.duplicating },
-						onEmit: {
-							Duplicate: () => Message.ClickedDuplicate(),
-							Closed: () => Message.ClosedDuplicate(),
-						},
+					LaunchErrorModal(h, {
+						key: 'launch-error',
+						props: { failure: model.launchFailure },
+						onEmit: { Closed: () => Message.ClosedLaunchError() },
 					}),
 				),
 			})
@@ -1593,9 +1551,11 @@ export const BrowsePage = Html.component({
 				GetProject.layer,
 				GetTags.layer,
 				LocalInstances.layer,
+				Processes.layer,
+				InstanceWorldList.layer,
+				StopInstance.layer,
 				InstallProject.layer,
 				InstallVersionAlone.layer,
-				InstallModpack.layer,
 				JoinServerProject.layer,
 				AddServerToInstance.layer,
 				ServerPings.layer,
@@ -1626,7 +1586,7 @@ const join = (server: ServerInstall) =>
 			onFailure: (error) =>
 				error._tag === 'MinecraftAccountRequired'
 					? Message.NeededMinecraftAccount({ projectId: server.projectId })
-					: Message.FailedPlay({ projectId: server.projectId, reason: error.reason }),
+					: Message.FailedPlay({ projectId: server.projectId, failure: error }),
 		}),
 	)
 
@@ -1642,6 +1602,28 @@ const contentIds = (
 	content !== undefined && AsyncResult.isSuccess(content)
 		? content.value.flatMap(({ project_id }) => (project_id === null ? [] : [project_id]))
 		: []
+
+/** The modpacks this computer has an instance of. */
+const modpackIds = (instances: AsyncResult.AsyncResult<ReadonlyArray<Instance>, unknown>) =>
+	AsyncResult.getOrElse(instances, () => []).flatMap(({ link }) =>
+		link?._tag === 'ModrinthModpack' ? [link.projectId] : [],
+	)
+
+/** The server projects in an instance's server list. */
+const serverIds = (worlds: AsyncResult.AsyncResult<ReadonlyArray<InstanceWorld>, unknown>) =>
+	AsyncResult.getOrElse(worlds, () => []).flatMap(({ kind }) =>
+		kind._tag === 'Server' && kind.projectId !== null ? [kind.projectId] : [],
+	)
+
+/** Says that something failed, and why. */
+const failed = (intl: VIntl, reason: string) =>
+	NotificationChange.Added({
+		notification: {
+			title: intl.formatMessage(commonMessages.errorNotificationTitle),
+			text: reason,
+			type: 'error',
+		},
+	})
 
 /** What a tab's link keeps: what is added to, whether its content is hidden, and where it runs. */
 const tabSearchOf = (
@@ -1715,6 +1697,14 @@ const savedExclusions = (projectType: string) =>
 		.filter((id) => readAdvancedPrefs().includes(id))
 		.map((option) => ({ type: 'advanced', option, negative: true }))
 
+/** The options picked of one filter, without those left out. */
+const pickedOf = (selected: ReadonlyArray<FilterValue>, type: string) =>
+	selected.filter((s) => s.type === type && s.negative !== true).map((s) => s.option)
+
+/** A link's list of options, left out of it while there are none. */
+const linkedOf = <const Key extends string>(key: Key, options: ReadonlyArray<string>) =>
+	options.length === 0 ? {} : { [key]: options }
+
 /** The versions and loaders the unlocked filters ask for, when what they are added to runs none of them. */
 export const conflictOf = (
 	projectType: string,
@@ -1722,25 +1712,18 @@ export const conflictOf = (
 	selected: ReadonlyArray<FilterValue>,
 	unlocked: ReadonlyArray<string>,
 ) => {
-	const picked = (type: string) =>
-		selected.filter((s) => s.type === type && s.negative !== true).map((s) => s.option)
 	if (target === undefined) return undefined
 	const fixed = providedBy(projectType, target).map(({ type }) => type)
 	const locked = (type: string) => fixed.includes(type) && !unlocked.includes(type)
-	const gameVersions = locked('game_version') ? [target.gameVersion] : picked('game_version')
-	const loaders = projectType !== 'mod' ? [] : locked('loader') ? [target.loader] : picked('loader')
+	const gameVersions = locked('game_version')
+		? [target.gameVersion]
+		: pickedOf(selected, 'game_version')
+	const loaders =
+		projectType !== 'mod' ? [] : locked('loader') ? [target.loader] : pickedOf(selected, 'loader')
 	return (gameVersions.length > 0 && !gameVersions.includes(target.gameVersion)) ||
 		(loaders.length > 0 && !loaders.includes(target.loader))
 		? { gameVersions, loaders }
 		: undefined
-}
-
-/** Every game version and loader pair a project names, for asking which instances fit it. */
-const targetsOf = (gameVersions: ReadonlyArray<string>, categories: ReadonlyArray<string>) => {
-	const loaders = loadersOf(categories)
-	return gameVersions.flatMap((game_version) =>
-		(loaders.length === 0 ? ['vanilla'] : loaders).map((loader) => ({ game_version, loader })),
-	)
 }
 
 /** A card with the right-click menu the old Browse gave it: open the project on Modrinth, or copy its link. */
@@ -1757,6 +1740,7 @@ const withMenu = (
 		label: intl.formatMessage(messages.projectActions),
 		open: open === hit.projectId,
 		onOpenChange: (isOpen) => Message.ChangedMenu({ id: hit.projectId, open: isOpen }),
+		atPointer: true,
 		options: [
 			{
 				id: 'open_link',
@@ -1772,25 +1756,32 @@ const withMenu = (
 				onPick: Message.ClickedCopyLink({ url }),
 			},
 		],
-		align: 'start',
 		view: ({ context }) => context(h.div.class('contents')).children(card),
 	})
 }
 
-/** A server search result: its stats and tags, and adding or playing it. */
+/** A server search result: its stats and tags, and adding, playing or stopping it. */
 const ServerCard = (
 	h: H,
 	intl: VIntl,
 	hit: SearchHit,
 	{
 		href,
+		toInstance,
 		installed,
-		busy,
+		runningIn,
+		preparing,
+		installing,
 		ping,
 	}: {
 		readonly href: string
+		/** An instance is open, so the server can only be added to it. */
+		readonly toInstance: boolean
 		readonly installed: boolean
-		readonly busy: boolean
+		/** The instance whose running game plays it. */
+		readonly runningIn: string | undefined
+		readonly preparing: boolean
+		readonly installing: boolean
 		/** Milliseconds, once the App has pinged the server. */
 		readonly ping: number | undefined
 	},
@@ -1798,14 +1789,17 @@ const ServerCard = (
 	const server = hit.minecraftJavaServer
 	const content = server?.content
 	const address = server?.address
-	const modpack =
-		content?.kind === 'modpack' && content.projectName
-			? {
-					name: content.projectName,
-					icon: content.projectIcon,
-					custom: content.projectId === hit.projectId,
-				}
-			: undefined
+	const busy = preparing || installing
+	const add = Message.ClickedAddServer({
+		server: {
+			projectId: hit.projectId,
+			name: hit.title,
+			address: address ?? '',
+			contentKind: content?.kind ?? null,
+		},
+	})
+	const addable = !installed && address != null
+	const addIcon = (installed ? CheckIcon : PlusIcon)(h).attr('aria-hidden', 'true')
 	return ProjectCard(h, {
 		key: hit.projectId,
 		intl,
@@ -1815,8 +1809,7 @@ const ServerCard = (
 		title: hit.title,
 		summary: hit.description,
 		tags: hit.categories,
-		// One pill fewer leaves the modpack's name room, where the old App squeezed it to a letter.
-		maxTags: modpack === undefined ? 2 : 1,
+		maxTags: 2,
 		excludeLoaders: true,
 		server: {
 			online: server?.ping?.data?.playersOnline ?? 0,
@@ -1824,49 +1817,71 @@ const ServerCard = (
 			recentPlays: server?.verifiedPlays2w ?? 0,
 			ping,
 			region: hit.minecraftServer?.region,
-			modpack,
+			modpack:
+				content?.kind === 'modpack' && content.projectName
+					? {
+							name: content.projectName,
+							icon: content.projectIcon,
+							custom: content.projectId === hit.projectId,
+							link:
+								content.projectId === hit.projectId || content.projectId == null
+									? undefined
+									: AppRoute.Description.href({ params: { id: content.projectId } }),
+						}
+					: undefined,
 		},
 		actions: h.div.class('flex gap-2').children(
-			Tooltip(h, {
-				key: `add:${hit.projectId}`,
-				text: intl.formatMessage(
-					installed ? messages.alreadyAdded : commonMessages.addServerToInstanceButton,
-				),
-				trigger: IconButton(h, {
-					label: intl.formatMessage(commonMessages.addServerToInstanceButton),
-					disabled: installed || address == null,
-				})
-					.on(
-						'click',
-						Message.ClickedAddServer({
-							server: {
-								projectId: hit.projectId,
-								name: hit.title,
-								address: address ?? '',
-								contentKind: content?.kind ?? null,
-							},
-						}),
-					)
-					.children(installed ? CheckIcon(h) : PlusIcon(h)),
-			}),
-			Button(h, { disabled: busy || address == null || content == null })
-				.key('play')
-				.on(
-					'click',
-					Message.ClickedPlay({
-						server: {
-							projectId: hit.projectId,
-							name: hit.title,
-							iconUrl: hit.iconUrl ?? null,
-							address: address ?? '',
-							content: content ?? { kind: 'vanilla', supportedGameVersions: [] },
-						},
+			toInstance
+				? ActionButton(h, { color: 'brand', disabled: !addable })
+						.key('add-to-instance')
+						.on('click', add)
+						.children(addIcon, intl.formatMessage(installed ? messages.added : messages.addServer))
+				: Tooltip(h, {
+						key: `add:${hit.projectId}`,
+						text: intl.formatMessage(
+							installed ? messages.alreadyAdded : commonMessages.addServerToInstanceButton,
+						),
+						trigger: IconButton(h, {
+							label: intl.formatMessage(
+								installed ? messages.alreadyAdded : commonMessages.addServerToInstanceButton,
+							),
+							disabled: !addable,
+						})
+							.on('click', add)
+							.children(addIcon),
 					}),
-				)
-				.children(
-					PlayIcon(h),
-					intl.formatMessage(busy ? commonMessages.installingLabel : commonMessages.playButton),
-				),
+			!toInstance &&
+				(runningIn === undefined
+					? ActionButton(h, {
+							color: 'brand',
+							disabled: busy || address == null || content == null,
+						})
+							.key('play')
+							.on(
+								'click',
+								Message.ClickedPlay({
+									server: {
+										projectId: hit.projectId,
+										name: hit.title,
+										iconUrl: hit.iconUrl ?? null,
+										address: address ?? '',
+										content: content ?? { kind: 'vanilla', supportedGameVersions: [] },
+									},
+								}),
+							)
+							.children(
+								(busy ? SpinnerIcon : PlayIcon)(h).attr('aria-hidden', 'true'),
+								intl.formatMessage(
+									installing ? commonMessages.installingLabel : commonMessages.playButton,
+								),
+							)
+					: ActionButton(h, { color: 'red' })
+							.key('stop')
+							.on('click', Message.ClickedStop({ instanceId: runningIn }))
+							.children(
+								StopCircleIcon(h).attr('aria-hidden', 'true'),
+								intl.formatMessage(commonMessages.stopButton),
+							)),
 		),
 	})
 }
@@ -1924,16 +1939,13 @@ const Card = (
 		iconUrl: hit.iconUrl ?? null,
 		tintBy: hit.projectId,
 		title: hit.title,
-		author:
-			hit.organization == null
-				? {
-						name: hit.author,
-						link: AppRoute.User.href({ params: { user: hit.authorId ?? hit.author } }),
-					}
-				: {
-						name: hit.organization,
-						link: `https://modrinth.com/organization/${hit.organizationId}`,
-					},
+		author: {
+			name: hit.organization ?? hit.author,
+			link:
+				hit.organizationId == null
+					? AppRoute.User.href({ params: { user: hit.authorId ?? hit.author } })
+					: `https://modrinth.com/organization/${hit.organizationId}`,
+		},
 		summary: hit.description,
 		tags: cardTags(hit, true),
 		allTags: cardTags(hit, false),
@@ -1965,6 +1977,15 @@ const Card = (
 const splitClass =
 	'transition-[background-color,color,box-shadow,filter,opacity,transform,border-radius,width,margin] duration-200 ease-[cubic-bezier(0.4,0,0.2,1)]'
 
+/** A card's button, which glides to its width when its label changes. */
+const ActionButton = (
+	h: H,
+	options: { readonly color: 'brand' | 'green' | 'red'; readonly disabled?: boolean },
+) =>
+	Button(h, { type: 'outlined', ...options })
+		.class(splitClass, 'overflow-hidden [justify-content:safe_center]')
+		.onMount(AnimateWidth({}))
+
 /** A card's Install, joined for an instance or a server by a button that asks which version. */
 const InstallButtons = (
 	h: H,
@@ -1991,7 +2012,6 @@ const InstallButtons = (
 		| 'locked'
 	>,
 ) => {
-	const style = { type: 'outlined', color: 'brand' } as const
 	const project = {
 		projectId: hit.projectId,
 		title: hit.title,
@@ -2000,58 +2020,64 @@ const InstallButtons = (
 	}
 	const chooseVersion = intl.formatMessage(messages.chooseVersion)
 	const picked = pick !== null && !installed && !installing
-	const alone = installed || picked
-	const install = Button(h, {
-		...style,
-		disabled: installed || installing || locked || (picked && pick === 'needed'),
-	})
-		.key('install')
-		.class(splitClass, alone && '!rounded-r-xl')
-		.on(
-			'click',
-			picked
-				? Message.ClickedPicked({ projectId: hit.projectId })
-				: setup
-					? Message.PickedForSetup({ project: serverProjectOf(hit, projectType) })
-					: Message.ClickedInstall({
-							...project,
-							latestVersion: hit.versionId ?? '',
-							targets: targetsOf(hit.projectLoaderFields?.gameVersions ?? [], hit.loaders),
-						}),
-		)
-		.children(
-			// Still, where the old App spun it: the App has no endless animations.
-			(alone ? CheckIcon : installing ? SpinnerIcon : PlusIcon)(h).attr('aria-hidden', 'true'),
-			intl.formatMessage(
-				installed
-					? commonMessages.installedLabel
-					: installing
-						? validating
-							? commonMessages.validatingLabel
-							: messages.installing
-						: picked
-							? commonMessages.selectedLabel
-							: inInstance || projectType === 'modpack'
-								? commonMessages.installButton
-								: messages.addToInstance,
-			),
-		)
-	if (!inInstance || (setup && projectType !== 'modpack')) return install
-	return ButtonGroup(h).children(
-		install,
-		Tooltip(h, {
-			key: `choose:${hit.projectId}`,
-			text: alone || installing || locked ? undefined : chooseVersion,
-			trigger: IconButton(h, {
-				...style,
-				label: chooseVersion,
-				circular: false,
-				disabled: alone || installing || locked,
-			})
-				.class(splitClass, 'overflow-hidden', alone && 'pointer-events-none !ms-0 !w-0 !opacity-0')
-				.attr('aria-hidden', alone ? 'true' : undefined)
-				.on('click', Message.AskedVersion({ choosing: { ...project, filters: null } }))
-				.children(MoreHorizontalIcon(h).attr('aria-hidden', 'true')),
-		}),
+	const disabled = installed || installing || locked || (picked && pick === 'needed')
+	const choosable = inInstance && !picked && (!setup || projectType === 'modpack')
+	return h.div.class('flex gap-2').children(
+		ButtonGroup(h).children(
+			ActionButton(h, { color: picked ? 'green' : 'brand', disabled })
+				.key('install')
+				.class(choosable && installed && '!rounded-r-xl')
+				.on(
+					'click',
+					picked
+						? Message.ClickedPicked({ projectId: hit.projectId })
+						: setup
+							? Message.PickedForSetup({ project: serverProjectOf(hit, projectType) })
+							: Message.ClickedInstall({
+									...project,
+									latestVersion: hit.versionId ?? '',
+								}),
+				)
+				.children(
+					(picked || installed ? CheckIcon : installing ? SpinnerIcon : PlusIcon)(h).attr(
+						'aria-hidden',
+						'true',
+					),
+					intl.formatMessage(
+						installed
+							? commonMessages.installedLabel
+							: installing
+								? validating
+									? commonMessages.validatingLabel
+									: commonMessages.installingLabel
+								: picked
+									? commonMessages.selectedLabel
+									: inInstance || projectType === 'modpack'
+										? commonMessages.installButton
+										: messages.addToInstance,
+					),
+				),
+			choosable &&
+				Tooltip(h, {
+					key: `choose:${hit.projectId}`,
+					text: disabled ? undefined : chooseVersion,
+					trigger: IconButton(h, {
+						type: 'outlined',
+						color: 'brand',
+						label: chooseVersion,
+						circular: false,
+						disabled,
+					})
+						.class(
+							splitClass,
+							// The tooltip's own box keeps the group from joining this one.
+							'ms-px overflow-hidden !rounded-l-none',
+							installed && 'pointer-events-none !ms-0 !w-0 !opacity-0',
+						)
+						.attr('aria-hidden', installed ? 'true' : undefined)
+						.on('click', Message.AskedVersion({ choosing: { ...project, filters: null } }))
+						.children(MoreHorizontalIcon(h).attr('aria-hidden', 'true')),
+				}),
+		),
 	)
 }

@@ -1,15 +1,22 @@
+import type { ServerOnCore } from '@amberite/client-runtime/instanceList'
+import type { Server } from '@amberite/contracts/core'
+import type { WorldKind } from '@amberite/contracts/engine'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { describe, expect, it } from '@effect/vitest'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
-import { it } from '@effect/vitest'
+import { Menu } from 'effect/ui/kit'
 
 import { englishIntl } from '../../i18n.ts'
-import { InstanceWorldsNoDeps, RenameWorld } from './InstanceWorlds.ts'
+import { RemoveWorld } from '../instanceWorldList.ts'
+import { instance } from '../testInstance.ts'
+import type { WorldWithIcon } from '../worlds.ts'
+import { InstanceWorldsNoDeps, serverRows } from './InstanceWorlds.ts'
 
-const world = {
+const world: WorldWithIcon = {
 	key: 'singleplayer:Castle',
 	name: 'Castle',
 	lastPlayed: null,
@@ -23,66 +30,100 @@ const world = {
 		hardcore: false,
 		locked: false,
 	},
-} as const
+}
+const server = (
+	index: number,
+	address: string,
+	over: Partial<Extract<WorldKind, { readonly _tag: 'Server' }>> = {},
+): WorldWithIcon => ({
+	...world,
+	key: `server:${index}`,
+	name: address,
+	kind: {
+		_tag: 'Server',
+		index,
+		serverId: null,
+		source: 'localDesynced',
+		address,
+		packStatus: 'prompt',
+		projectId: null,
+		contentKind: null,
+		...over,
+	},
+})
+const linked = (ip: string): ServerOnCore => ({
+	coreId: 'core',
+	coreName: 'Home',
+	online: true,
+	server: {
+		serverId: 'mine',
+		name: 'My server',
+		net: { ip, port: 25565, outside: null },
+	} as Server,
+})
 
-const server = (index: number, address: string) =>
-	({
-		key: `server:${index}`,
-		name: address,
-		lastPlayed: null,
-		icon: null,
-		iconUrl: null,
-		displayStatus: 'normal',
-		kind: {
-			_tag: 'Server',
-			index,
-			serverId: null,
-			source: 'userSynced',
-			address,
-			packStatus: 'prompt',
-			projectId: null,
-			contentKind: null,
-		},
-	}) as const
+describe('serverRows', () => {
+	it("shows a Core's server once, with the play time of the instance's own entry", () => {
+		const lastPlayed = DateTime.makeUnsafe('2026-01-01T00:00:00Z')
+		const rows = serverRows(
+			[server(0, 'other.net'), { ...server(1, 'home.net'), lastPlayed }],
+			[linked('home.net')],
+			null,
+		)
+		expect(rows.map(({ world }) => [world.name, world.lastPlayed])).toEqual([
+			['My server', lastPlayed],
+			['other.net', null],
+		])
+	})
 
-const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceWorldsNoDeps>) => void) =>
-	Effect.map(HtmlScene.make(InstanceWorldsNoDeps, { instanceId: 'Survival' }), (scene) =>
+	it("marks only the project's own server as managed", () => {
+		const rows = serverRows([server(0, 'other.net'), server(1, 'play.net:25565')], [], {
+			id: 'play',
+			name: 'Play',
+			address: 'play.net',
+		})
+		expect(rows.map(({ world, managed }) => [world.name, managed])).toEqual([
+			['other.net', false],
+			['play.net:25565', true],
+		])
+	})
+})
+
+const scene = (
+	worlds: ReadonlyArray<WorldWithIcon>,
+	steps: (scene: HtmlScene.Steps<typeof InstanceWorldsNoDeps>) => void,
+) =>
+	Effect.map(HtmlScene.make(InstanceWorldsNoDeps, { instanceId: 'survival' }), (scene) =>
 		steps(
 			scene
 				.shared(I18n, englishIntl)
-				.loaded('worlds', [world, server(0, 'play.example.net'), server(1, 'down.example.net')])
+				.loaded('instances', [instance('survival', {})])
+				.loaded('worlds', worlds)
 				.loaded('processes', [])
 				.loaded('launching', [])
-				.loaded('instances', [])
-				.loaded('pings', {
-					'play.example.net': { online: 3, max: 20, ping: 42 },
-					'down.example.net': null,
-				})
-				.expectMount(FocusInputOnClick({})),
+				.loaded('gameVersions', [])
+				.loaded('cores', []),
 		),
 	)
 
-it.effect("shows each server's players and ping, or that it is offline", () =>
-	scene((s) =>
-		s
-			.expect(Locator.text('play.example.net, 3/20 online, 42 ms', { exact: false }))
-			.toExist()
-			.expect(Locator.text('down.example.net, Offline', { exact: false }))
-			.toExist(),
-	),
-)
+describe('the Quickplay tab', () => {
+	it.effect('opens on Worlds when there are no servers', () =>
+		scene([world], (s) =>
+			s
+				.expectMount(FocusInputOnClick({}))
+				.expect(HtmlLocator.role('tab', { name: 'Worlds' }))
+				.toExist(),
+		),
+	)
 
-it.effect('renames a singleplayer world', () =>
-	scene((s) =>
-		s
-			.click(HtmlLocator.role('button', { name: 'Rename world' }))
-			.expectMount(
-				Locator.inside(Locator.tag('form'), Locator.className('self-stretch')),
-				FocusInputOnClick({}),
-			)
-			.type(Locator.inside(Locator.tag('form'), HtmlLocator.role('textbox')), 'Keep')
-			.click(HtmlLocator.role('button', { name: 'Rename' }))
-			.expectExact(RenameWorld)
-			.resolve(RenameWorld, Component.noop),
-	),
-)
+	it.effect('deletes a world after asking', () =>
+		scene([world], (s) =>
+			s
+				.expectMount(FocusInputOnClick({}))
+				.childEmit(Menu, 'more:singleplayer:Castle', { _tag: 'Picked', value: 'delete' })
+				.click(HtmlLocator.role('button', { name: 'Delete world' }))
+				.expectExact(RemoveWorld)
+				.resolve(RemoveWorld, Component.noop),
+		),
+	)
+})

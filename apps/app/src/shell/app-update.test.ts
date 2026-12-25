@@ -4,6 +4,7 @@ import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../i18n.ts'
 import { DownloadUpdate, RestartApp, UpdateButtonNoDeps } from './app-update.ts'
@@ -38,6 +39,8 @@ it.effect('on a metered network an update downloads from the pill, then restarts
 			.loaded('update', { _tag: 'Downloaded', version: '1.1.0' })
 			.click(HtmlLocator.role('button', { name: 'Reload to update' }))
 			.expectExact(RestartApp)
+			.expect(Locator.text('Restarting...'))
+			.toExist()
 			.resolve(RestartApp, Component.noop),
 	),
 )

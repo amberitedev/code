@@ -80,7 +80,7 @@ export const EmptyState = <M, R = never>(
 					heading !== undefined &&
 						h.h2.class('m-0 text-2xl leading-8 font-semibold text-contrast').children(heading),
 					description !== undefined &&
-						h.p.class('m-0 text-base leading-6 text-balance text-primary').children(description),
+						h.p.class('m-0 text-base leading-6 text-primary').children(description),
 				),
 			actions &&
 				h.div.class('relative mt-6 flex flex-wrap justify-center gap-2').children(...actions),

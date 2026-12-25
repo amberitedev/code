@@ -7,17 +7,20 @@ import {
 } from '@amberite/client-runtime/queries/desktop'
 import type { User } from '@amberite/contracts/backend'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { Transition } from '@amberite/ui/transition'
 import { commonMessages, commonSettingsMessages } from '@amberite/ui/utils/common-messages'
 import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import LogInIcon from '@modrinth/assets/icons/log-in.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
+import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import ToggleRightIcon from '@modrinth/assets/icons/toggle-right.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -33,17 +36,17 @@ import { nameOf } from '@amberite/ui/utils/names'
 import { AccountWindows, OpenedSignIn } from '../windows.ts'
 
 const messages = defineMessages({
-	accountChangeFailed: {
-		id: 'app.account.change-failed',
-		defaultMessage: 'Could not change accounts',
-	},
 	account: { id: 'app.nav.amberite-account', defaultMessage: 'Amberite account' },
 	addFriend: { id: 'friends.action.add-friend', defaultMessage: 'Add a friend' },
-	signIn: { id: 'app.nav.sign-in-to-amberite', defaultMessage: 'Sign in to Amberite' },
-	loadingProfile: { id: 'app.nav.loading-profile', defaultMessage: 'Loading profile' },
+	signIn: { id: 'app.nav.sign-in-to-amberite', defaultMessage: 'Sign into Amberite' },
+	loadingProfile: { id: 'app.nav.loading-profile', defaultMessage: 'Loading profile...' },
 	switchAccount: { id: 'button.switch-account', defaultMessage: 'Switch account' },
 	addAccount: { id: 'app.nav.add-account', defaultMessage: 'Add account' },
 	removeAccount: { id: 'app.nav.remove-account', defaultMessage: 'Remove account' },
+	switching: {
+		id: 'layout.account-switcher.switching',
+		defaultMessage: 'Switching accounts...',
+	},
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -121,7 +124,7 @@ const userOf = (users: ReadonlyArray<User>, id: string) => users.find((user) => 
 
 /**
  * The account at the bottom of the nav rail: a sign-in button, or the signed-in account's avatar
- * with its menu, which views the profile, switches between the kept accounts and signs out.
+ * with its menu, which switches between the kept accounts and signs out.
  * `saved` holds every kept account, the signed-in one too. Null while they load.
  */
 export const AccountMenu = Html.component({
@@ -136,6 +139,8 @@ export const AccountMenu = Html.component({
 		menu: Schema.Boolean,
 		/** The "Switch account" submenu. */
 		switcher: Schema.Boolean,
+		/** The signed-in account is changing, which covers the whole App. */
+		switching: Schema.Boolean,
 	}),
 	message: Message,
 	events: AccountButtonEvents,
@@ -150,36 +155,38 @@ export const AccountMenu = Html.component({
 		},
 	},
 }).make({
-	init: () => ({ addingFriend: false, menu: false, switcher: false }),
+	init: () => ({ addingFriend: false, menu: false, switcher: false, switching: false }),
 	update: {
 		ClickedSignIn: ($) => $.send(AccountWindows, OpenedSignIn({ required: false })),
 		ToggledMenu: ($, { open }) => $.evolve({ menu: open, switcher: false }),
 		ToggledSwitcher: ($, { open }) => $.evolve({ switcher: open }),
 		ClickedSwitch: ($, { userId }) =>
-			userId === $.props.signedIn ? $.model : $.run(SwitchAccount.make({ userId })),
-		ClickedRemove: ($, { userId }) => $.run(RemoveAccount.make({ userId })),
-		ClickedSignOut: ($) => $.run(SignOut.make()),
+			userId === $.props.signedIn
+				? $.model
+				: $.evolve({ switching: true }).run(SwitchAccount.make({ userId })),
+		ClickedRemove: ($, { userId }) =>
+			$.evolve({ switching: userId === $.props.signedIn }).run(RemoveAccount.make({ userId })),
+		ClickedSignOut: ($) => $.evolve({ switching: true }).run(SignOut.make()),
 		ClickedFeatureFlags: ($) => $.emit(AccountButtonEvents.OpenFeatureFlags()),
 		ClickedAddFriend: ($) => $.evolve({ addingFriend: true }),
 		ClosedAddFriend: ($) => $.evolve({ addingFriend: false }),
 		Failed: ($, { detail }) =>
-			$.send(
+			$.evolve({ switching: false }).send(
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.accountChangeFailed),
+						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 						text: detail,
 						type: 'error',
 					},
 				}),
 			),
-		Done: ($) => $.model,
+		Done: ($) => $.evolve({ switching: false }),
 	},
 	view: (h, model) => {
 		const { signedIn, saved, developerMode } = h.props
 		const intl = h.reads.intl
-		const railButton = (label: string) =>
-			h.button.attrs({ type: 'button', 'aria-label': label }).class(RAIL_BUTTON)
+		const railButton = (label: string) => IconButton(h, { label, type: 'quiet', size: 'xl' })
 		if (saved === null)
 			return Tooltip(h, {
 				text: intl.formatMessage(messages.loadingProfile),
@@ -187,13 +194,15 @@ export const AccountMenu = Html.component({
 				trigger: railButton(intl.formatMessage(messages.loadingProfile))
 					.class('pointer-events-none')
 					.disabled(true)
-					.children(SpinnerIcon(h).class('text-secondary')),
+					.children(SpinnerIcon(h)),
 			})
 		if (signedIn === null && saved.length === 0)
 			return Tooltip(h, {
 				text: intl.formatMessage(messages.signIn),
 				side: 'right',
-				trigger: railButton(intl.formatMessage(messages.signIn))
+				trigger: h.button
+					.attrs({ type: 'button', 'aria-label': intl.formatMessage(messages.signIn) })
+					.class(RAIL_BUTTON)
 					.on('click', Message.ClickedSignIn())
 					.children(LogInIcon(h).class('text-brand')),
 			})
@@ -298,6 +307,35 @@ export const AccountMenu = Html.component({
 		})
 		return h.div.class('contents').children(
 			menu,
+			Transition(h, {
+				key: 'switching',
+				props: {
+					enterActiveClass: 'transition duration-[250ms] ease-in-out',
+					enterFromClass: 'opacity-0',
+				},
+				view: (transition) =>
+					h.div.class('contents').children(
+						transition.el(
+							model.switching &&
+								h.div
+									.key('overlay')
+									.attrs({ role: 'status', 'data-switching-account': '' })
+									.class(
+										'fixed inset-0 flex items-center justify-center bg-[color-mix(in_srgb,var(--color-bg)_82%,transparent)] backdrop-blur',
+									)
+									.children(
+										h.span
+											.class(
+												'flex cursor-default items-center gap-4 text-xl font-semibold text-contrast select-none',
+											)
+											.children(
+												RefreshCwIcon(h).class('h-6 w-6').attr('aria-hidden', 'true'),
+												intl.formatMessage(messages.switching),
+											),
+									),
+						),
+					),
+			}),
 			AddFriendModal(h, {
 				props: { open: model.addingFriend },
 				onEmit: { Hide: () => Message.ClosedAddFriend() },

@@ -9,7 +9,7 @@ export const nameOf = ({ username, displayName }: Named) => displayName ?? usern
 
 /**
  * Their Minecraft name when they go by another one, or null. Display names are not unique, so
- * friend requests and invites show it too.
+ * friend requests show it too.
  */
 export const minecraftNameOf = ({ username, displayName }: Named) =>
 	displayName === null || displayName === username ? null : username

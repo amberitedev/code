@@ -90,7 +90,7 @@ export const MultiSelect = <M, V extends string, R = never>(
 							.popup(
 								h.div
 									.class(
-										'floating-expand flex max-h-[var(--available-height)] w-[var(--anchor-width)] flex-col overflow-hidden rounded-lg border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none',
+										'floating-expand flex max-h-[var(--available-height)] w-[var(--anchor-width)] flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 									)
 									.style({ minWidth: `${minWidth}px` }),
 							)
@@ -110,7 +110,6 @@ export const MultiSelect = <M, V extends string, R = never>(
 											}),
 										),
 								selection !== undefined &&
-									shown.length > 0 &&
 									h.div
 										.key('selection')
 										.class(
@@ -157,15 +156,16 @@ export const MultiSelect = <M, V extends string, R = never>(
 														.children(
 															h.span
 																.class(
-																	'min-w-0 flex-1 truncate text-base font-semibold leading-tight',
+																	'min-w-0 flex-1 truncate font-semibold leading-tight',
 																	picked ? 'text-contrast' : 'text-primary',
 																)
 																.children(option.label),
 															h.span
-																.class(
-																	'flex size-5 shrink-0 items-center justify-center text-brand',
-																)
-																.children(picked && CheckIcon(h).attr('aria-hidden', 'true')),
+																.class('flex shrink-0 items-center justify-center text-brand')
+																.children(
+																	picked &&
+																		CheckIcon(h).class('size-5').attr('aria-hidden', 'true'),
+																),
 														)
 												}),
 											)

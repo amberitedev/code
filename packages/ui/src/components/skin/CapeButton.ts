@@ -47,7 +47,7 @@ export const CapeButton = <M>(
 				.children(
 					h.span
 						.class(
-							'block magical-cape-transform rounded',
+							'block magical-cape-transform rounded-[5px]',
 							highlighted && 'highlighted-inner-shadow',
 							faded && 'brightness-[0.3] contrast-[0.8]',
 						)

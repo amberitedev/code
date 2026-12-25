@@ -158,10 +158,8 @@ export const ShareModal = Html.component({
 							Tooltip(h, {
 								key: 'copy-qr-code',
 								text: t(messages.copyQrCode),
-								trigger: IconButton(h, { label: t(messages.copyQrCode) })
-									.class(
-										'!absolute right-0 top-0 m-2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100',
-									)
+								trigger: IconButton(h, { type: 'quiet', label: t(messages.copyQrCode) })
+									.class('absolute right-0 top-0 m-2')
 									.on('click', Message.ClickedCopyQrCode())
 									.children(ClipboardCopyIcon(h).class('size-5').attr('aria-hidden', 'true')),
 							}),
@@ -178,14 +176,15 @@ export const ShareModal = Html.component({
 									.on('click', Message.ClickedCopyLink())
 									.children(
 										h.span
-											.class('min-w-0 truncate text-left font-semibold text-primary')
+											.class('min-w-0 cursor-pointer truncate text-left font-semibold text-primary')
 											.children(url),
 										h.div
-											.class('grid size-10 shrink-0 place-content-center')
+											.class('grid size-10 place-content-center')
 											.children(ClipboardCopyIcon(h).class('size-5').attr('aria-hidden', 'true')),
 									),
 							}),
 							ButtonLink(h, { href: url, target: '_blank' })
+								.attr('aria-label', t(messages.openInNewTab))
 								.class('w-full')
 								.children(t(messages.openInNewTab), ExternalIcon(h).attr('aria-hidden', 'true')),
 						),

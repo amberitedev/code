@@ -19,7 +19,7 @@ import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Combobox } from 'effect/ui/kit'
 
-import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
+import { nameOf } from '@amberite/ui/utils/names'
 import { peopleToAdd } from '../friends.ts'
 
 const messages = defineMessages({
@@ -63,7 +63,7 @@ export class SendFriendRequests extends Command.Service<SendFriendRequests>()(
 }
 
 /** The shortest name worth a search. */
-const MIN_SEARCH = 2
+const MIN_SEARCH = 1
 
 export const FocusSearch = Mount.make('FocusFriendSearch', {}, (row: HTMLElement) =>
 	Effect.sync(() => {
@@ -151,7 +151,6 @@ export const AddFriendsRowNoDeps = Html.component({
 							inputValue: model.query,
 							items: found.map((user) => ({ value: user.id, label: nameOf(user) })),
 							filter: 'none',
-							autoHighlight: true,
 							side: 'bottom',
 							align: 'start',
 							sideOffset: 8,
@@ -203,18 +202,21 @@ export const AddFriendsRowNoDeps = Html.component({
 											.popup(
 												h.div
 													.class(
-														'floating-menu flex max-h-72 flex-col overflow-y-auto rounded-[14px] bg-surface-3 shadow-lg ring-1 ring-surface-5',
+														'floating-menu flex max-h-[300px] flex-col overflow-y-auto rounded-[14px] bg-surface-3 shadow-lg ring-1 ring-surface-5',
 													)
 													.style({ width: 'var(--anchor-width)' }),
 											)
 											.children(
 												combobox
-													.empty(h.div.class('p-4 text-center text-sm text-secondary empty:hidden'))
+													.empty(
+														h.div.class(
+															'px-3 py-2.5 text-center text-sm text-secondary empty:hidden',
+														),
+													)
 													.children(t(searching ? messages.searching : messages.noResults)),
 												combobox.list(h.div.class('flex flex-col p-2 empty:hidden')).children(
 													combobox.items.map((item) => {
 														const user = found.find(({ id }) => id === item.value)
-														const minecraftName = user === undefined ? null : minecraftNameOf(user)
 														return combobox
 															.item({ element: h.div.key(String(item.value)), value: item.value })
 															.class(
@@ -225,6 +227,7 @@ export const AddFriendsRowNoDeps = Html.component({
 																	key: `found-${item.value}`,
 																	props: {
 																		src: user?.avatarUrl ?? null,
+																		tintBy: item.label,
 																		size: large ? '2rem' : '1.5rem',
 																		circle: true,
 																		noShadow: true,
@@ -236,10 +239,6 @@ export const AddFriendsRowNoDeps = Html.component({
 																		large ? 'text-base' : 'text-sm',
 																	)
 																	.children(item.label),
-																minecraftName !== null &&
-																	h.span
-																		.class('min-w-0 truncate text-sm text-secondary')
-																		.children(minecraftName),
 															)
 													}),
 												),
@@ -289,6 +288,7 @@ export const AddFriendsRowNoDeps = Html.component({
 												key: `picked-${user.id}`,
 												props: {
 													src: user.avatarUrl,
+													tintBy: nameOf(user),
 													size: large ? '1.5rem' : '1.25rem',
 													circle: true,
 													noShadow: true,

@@ -9,4 +9,9 @@ import { TabFrame, type TabFrameOptions } from './TabFrame.ts'
 export const ToolbarTabs = <M, V extends string>(
 	h: Html.H<M>,
 	options: Omit<TabFrameOptions<M, V>, 'size' | 'color'>,
-) => TabFrame(h, { ...options, size: 'md' })
+) =>
+	TabFrame(h, {
+		...options,
+		size: 'md',
+		class: `shadow-[0_5px_8px_rgba(0,0,0,0.03),0_2px_4px_rgba(0,0,0,0.03)] [.light-mode_&]:shadow-none ${options.class ?? ''}`,
+	})

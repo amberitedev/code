@@ -1,11 +1,14 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
+import { ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
 import { Session } from '@amberite/client-runtime/session'
 import { OpenRequest } from '@amberite/contracts/host'
 import type { MinecraftAccountRequired } from '@amberite/contracts/playing'
 import { UnknownFileWarningModal } from '@amberite/ui/components/modal/UnknownFileWarningModal'
+import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -17,6 +20,7 @@ import { Html } from 'effect/ui/html'
 
 import { SignInModal } from '../account/components/SignInModal.ts'
 import { InstallToInstanceModal } from '../browse/InstallToInstanceModal.ts'
+import { StopWarning } from '../content/commands.ts'
 import { InstallToPlayModal } from '../content/components/InstallToPlayModal.ts'
 import { ModpackAlreadyInstalledModal } from '../content/components/ModpackAlreadyInstalledModal.ts'
 import {
@@ -26,16 +30,18 @@ import {
 	serverInstallOf,
 } from '../content/install.ts'
 import {
-	type ActionFailed,
+	ActionFailed,
 	JoinHostedServer,
 	JoinServerProject,
 	PlayInstance,
 } from '../playing/commands.ts'
+import { LaunchErrorModal } from '../playing/components/LaunchErrorModal.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { offersSandbox } from '../playing/sandbox.ts'
 import { AppRoute } from '../routes.ts'
 import { AddCore } from '../servers/components/AddCore.ts'
-import { InstallLinkModal } from './InstallLinkModal.ts'
+import { InstallShare, JoinShare } from '../sharing/components/JoinShare.ts'
+import { ShareFailed, shareFailedNotification } from '../sharing/share-errors.ts'
 import { takeOpenRequests } from './open-requests.ts'
 import { InstallServer, NewInstance } from './new-instance.ts'
 import { FindOpenedInstall, InstallModpackFile, OpenedInstall } from './opened-installs.ts'
@@ -56,26 +62,34 @@ const Message = UiSchema.TaggedEnum({
 	SignedInForRequest: {},
 	CanceledSignInForRequest: {},
 	ChangedAccount: { signedIn: Schema.Boolean },
-	FoundInstall: { install: OpenedInstall, linkedVersion: Schema.NullOr(Schema.String) },
+	FoundInstall: { install: OpenedInstall },
 	ClosedInstall: {},
-	ConfirmedModpack: {},
 	ModpackAlreadyInstalled: AlreadyInstalled.fields,
 	ClickedDuplicate: {},
 	ClosedDuplicate: {},
 	FoundUnknownPack: { pack: UnknownPack },
 	InstallPack: { path: Schema.String, sandbox: Schema.Boolean },
+	InstalledAnyway: { path: Schema.String, dontShowAgain: Schema.Boolean },
 	ClosedUnknownPack: {},
-	StartedInstall: {},
 	ClosedApprove: {},
-	JoinedServerProject: { projectId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
+	AcceptedInvite: {
+		inviteId: Schema.String,
+		preview: ShareJoinPreview.success,
+		sandbox: Schema.Boolean,
+	},
+	ClosedInvite: {},
+	FailedShare: { failed: ShareFailed },
+	NoInstancePlays: { projectId: Schema.String },
 	FoundServerProject: { install: ServerInstall },
 	ConfirmedServerProject: {},
 	ClosedServerProject: {},
 	JoinedHostedServer: { serverId: Schema.String, instanceId: Schema.NullOr(Schema.String) },
-	Played: {},
 	PlayNeedsMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
-	FailedOpening: { title: Schema.String, detail: Schema.String },
+	FailedPlay: { failure: ActionFailed },
+	ClosedLaunchError: {},
+	FailedOpening: { detail: Schema.String },
+	Ignored: {},
 })
 
 /** The opened links this acts on. A feature that acts on a kind itself takes it instead. */
@@ -155,19 +169,14 @@ export class PreviewModpackFile extends Command.Service<PreviewModpackFile>()(
 						})
 					}).pipe(
 						Effect.catch((error) =>
-							Effect.succeed(
-								Message.FailedOpening({
-									title: 'Could not read the modpack',
-									detail: error.message,
-								}),
-							),
+							Effect.succeed(Message.FailedOpening({ detail: error.message })),
 						),
 					),
 		),
 	)
 }
 
-/** Reads what a play link's server project installs, to offer when no instance plays it. */
+/** Reads what a play link's server project installs, when no instance plays it. */
 export class FindServerProject extends Command.Service<FindServerProject>()(
 	'shell/FindServerProject',
 	{
@@ -183,20 +192,10 @@ export class FindServerProject extends Command.Service<FindServerProject>()(
 					modrinth.api.projectsV3.getProject({ params: { id: projectId } }).pipe(
 						Effect.map((project) => {
 							const install = serverInstallOf(project)
-							return install === null
-								? Message.FailedOpening({
-										title: 'Could not install the server',
-										detail: 'This project is not a Java server.',
-									})
-								: Message.FoundServerProject({ install })
+							return install === null ? Message.Ignored() : Message.FoundServerProject({ install })
 						}),
 						Effect.catch((error) =>
-							Effect.succeed(
-								Message.FailedOpening({
-									title: 'Could not install the server',
-									detail: error.message,
-								}),
-							),
+							Effect.succeed(Message.FailedOpening({ detail: error.message })),
 						),
 					),
 		),
@@ -216,12 +215,9 @@ const installModpack = (
 		Command.map((outcome) => {
 			switch (outcome._tag) {
 				case 'Installed':
-					return Message.StartedInstall()
+					return Message.Ignored()
 				case 'InstallFailed':
-					return Message.FailedOpening({
-						title: 'Could not install the modpack',
-						detail: outcome.reason,
-					})
+					return Message.FailedOpening({ detail: outcome.reason })
 				case 'AlreadyInstalled':
 					return Message.ModpackAlreadyInstalled(outcome)
 			}
@@ -231,9 +227,8 @@ const installModpack = (
 export const installPack = (path: string, sandbox: boolean) =>
 	InstallModpackFile.make({ path, sandbox }).pipe(
 		Command.match({
-			onSuccess: () => Message.StartedInstall(),
-			onFailure: (detail) =>
-				Message.FailedOpening({ title: 'Could not install the modpack', detail }),
+			onSuccess: () => Message.Ignored(),
+			onFailure: (detail) => Message.FailedOpening({ detail }),
 		}),
 	)
 
@@ -246,12 +241,13 @@ const instanceRoute = (instanceId: string): typeof AppRoute.Type => ({
 const failedPlay = (error: MinecraftAccountRequired | ActionFailed) =>
 	error._tag === 'MinecraftAccountRequired'
 		? Message.PlayNeedsMinecraftAccount()
-		: Message.FailedOpening({ title: 'Could not start the game', detail: error.reason })
+		: Message.FailedPlay({ failure: error })
 
 const joinServerProject = (projectId: string) =>
 	JoinServerProject.make({ projectId }).pipe(
 		Command.match({
-			onSuccess: (instanceId) => Message.JoinedServerProject({ projectId, instanceId }),
+			onSuccess: (instanceId) =>
+				instanceId === null ? Message.NoInstancePlays({ projectId }) : Message.Ignored(),
 			onFailure: failedPlay,
 		}),
 	)
@@ -265,29 +261,37 @@ export const OpenedLinksView = Html.component({
 	model: Schema.Struct({
 		/** An opened link held until an account signs in. */
 		signInFor: Schema.NullOr(OpenRequest),
-		/** An opened pack the warning asks about. */
+		/** The last opened pack the warning asked about, drawn until it has faded out. */
 		unknownPack: Schema.NullOr(UnknownPack),
-		/** What an install link offers, while the user picks an instance or confirms. */
-		offer: Schema.NullOr(OpenedInstall),
-		/** A server project a play link names and no instance plays, while the user confirms. */
+		warning: Schema.Boolean,
+		/** The project of an install link, while the user picks an instance for it. */
+		picking: Schema.NullOr(OpenedInstall.cases.Project.fields.picking),
+		/** The modpack server a play link names and no instance plays, while the user confirms. */
 		serverOffer: Schema.NullOr(ServerInstall),
 		/** A linked modpack this machine has already, asking whether to make another. */
 		duplicating: Schema.NullOr(AlreadyInstalled),
 		/** The code of an opened `amberite://approve` link, while its Core is being added. */
 		approveCode: Schema.NullOr(Schema.String),
+		/** The invite of an opened link to a share, while the user decides on it. */
+		inviteId: Schema.NullOr(Schema.String),
 		/** An opened link started a game, which needs a Minecraft account first. */
 		minecraftRequired: Schema.Boolean,
+		launchFailure: Schema.NullOr(ActionFailed),
 	}),
 	message: Message,
+	reads: { intl: I18n },
 }).make({
 	init: () => ({
 		signInFor: null,
 		unknownPack: null,
-		offer: null,
+		warning: false,
+		picking: null,
 		serverOffer: null,
 		duplicating: null,
 		approveCode: null,
+		inviteId: null,
 		minecraftRequired: false,
+		launchFailure: null,
 	}),
 	update: {
 		OpenedRequest: ($, { request }) => $.run(AllowRequest.make({ request })),
@@ -302,42 +306,43 @@ export const OpenedLinksView = Html.component({
 				? $.model
 				: $.evolve({ signInFor: null }).run(AllowRequest.make({ request: $.model.signInFor })),
 		CanceledSignInForRequest: ($) => $.evolve({ signInFor: null }),
-		// The project's page shows what the link installs, under the offer.
-		FoundInstall: ($, { install, linkedVersion }) => {
-			const projectId = install._tag === 'Modpack' ? install.projectId : install.picking.projectId
-			return $.evolve({ offer: install }).run(
-				Router.push(
-					AppRoute,
-					linkedVersion === null
-						? { _tag: 'Description', params: { id: projectId }, search: {} }
-						: { _tag: 'Version', params: { id: projectId, version: linkedVersion }, search: {} },
-				).pipe(Command.asNoop),
-			)
-		},
-		ClosedInstall: ($) => $.evolve({ offer: null }),
-		ConfirmedModpack: ($) =>
-			$.model.offer?._tag === 'Modpack' ? $.run(installModpack($.model.offer, false)) : $.model,
+		FoundInstall: ($, { install }) =>
+			install._tag === 'Modpack'
+				? $.run(installModpack(install, install.duplicate))
+				: $.evolve({ picking: install.picking }),
+		ClosedInstall: ($) => $.evolve({ picking: null }),
 		ModpackAlreadyInstalled: ($, found) => $.evolve({ duplicating: found }),
 		ClickedDuplicate: ($) =>
 			$.model.duplicating === null ? $.model : $.run(installModpack($.model.duplicating, true)),
 		ClosedDuplicate: ($) => $.evolve({ duplicating: null }),
-		FoundUnknownPack: ($, { pack }) => $.evolve({ unknownPack: pack }),
+		FoundUnknownPack: ($, { pack }) => $.evolve({ unknownPack: pack, warning: true }),
 		InstallPack: ($, { path, sandbox }) => $.run(installPack(path, sandbox)),
-		ClosedUnknownPack: ($) => $.evolve({ unknownPack: null }),
-		StartedInstall: ($) => $.model,
+		InstalledAnyway: ($, { path, dontShowAgain }) => {
+			const installing = $.run(installPack(path, false))
+			return dontShowAgain
+				? installing.run(StopWarning.make({}).pipe(Command.map(() => Message.Ignored())))
+				: installing
+		},
+		ClosedUnknownPack: ($) => $.evolve({ warning: false }),
 		ClosedApprove: ($) => $.evolve({ approveCode: null }),
-		// With no instance, the project's page shows what the offer installs, under it.
-		JoinedServerProject: ($, { projectId, instanceId }) =>
-			instanceId === null
-				? $.run(
-						Router.push(AppRoute, {
-							_tag: 'Description',
-							params: { id: projectId },
-							search: {},
-						}).pipe(Command.asNoop),
-					).run(FindServerProject.make({ projectId }))
-				: $.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)),
-		FoundServerProject: ($, { install }) => $.evolve({ serverOffer: install }),
+		AcceptedInvite: ($, { inviteId, preview, sandbox }) =>
+			$.run(
+				InstallShare.make({ source: { _tag: 'Link', inviteId }, preview, sandbox }).pipe(
+					Command.match({
+						onSuccess: () => Message.Ignored(),
+						onFailure: (failed) => Message.FailedShare({ failed }),
+					}),
+				),
+			),
+		ClosedInvite: ($) => $.evolve({ inviteId: null }),
+		FailedShare: ($, { failed }) =>
+			$.send(Notifications, shareFailedNotification($.reads.intl, failed)),
+		NoInstancePlays: ($, { projectId }) => $.run(FindServerProject.make({ projectId })),
+		// Only a server with its own modpack asks first, as on its page.
+		FoundServerProject: ($, { install }) =>
+			install.content.kind === 'modpack'
+				? $.evolve({ serverOffer: install })
+				: $.send(NewInstance, InstallServer({ server: install })),
 		ClosedServerProject: ($) => $.evolve({ serverOffer: null }),
 		ConfirmedServerProject: ($) =>
 			$.model.serverOffer === null
@@ -352,14 +357,22 @@ export const OpenedLinksView = Html.component({
 						: instanceRoute(instanceId),
 				).pipe(Command.asNoop),
 			),
-		Played: ($) => $.model,
 		PlayNeedsMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
 		ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
-		FailedOpening: ($, { title, detail }) =>
+		FailedPlay: ($, { failure }) => $.evolve({ launchFailure: () => failure }),
+		ClosedLaunchError: ($) => $.evolve({ launchFailure: null }),
+		FailedOpening: ($, { detail }) =>
 			$.send(
 				Notifications,
-				NotificationChange.Added({ notification: { title, text: detail, type: 'error' } }),
+				NotificationChange.Added({
+					notification: {
+						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+						text: detail,
+						type: 'error',
+					},
+				}),
 			),
+		Ignored: ($) => $.model,
 		AllowedRequest: ($, { request }) => {
 			switch (request._tag) {
 				case 'InstallProject':
@@ -369,9 +382,8 @@ export const OpenedLinksView = Html.component({
 					return $.run(
 						FindOpenedInstall.make({ projectId, versionId }).pipe(
 							Command.match({
-								onSuccess: (install) => Message.FoundInstall({ install, linkedVersion: versionId }),
-								onFailure: (detail) =>
-									Message.FailedOpening({ title: 'Could not open this link', detail }),
+								onSuccess: (install) => Message.FoundInstall({ install }),
+								onFailure: (detail) => Message.FailedOpening({ detail }),
 							}),
 						),
 					)
@@ -381,13 +393,7 @@ export const OpenedLinksView = Html.component({
 				case 'ApproveCore':
 					return $.evolve({ approveCode: request.code })
 				case 'AcceptInvite':
-					return $.run(
-						Router.push(AppRoute, {
-							_tag: 'ShareInvite',
-							params: { inviteId: request.inviteId },
-							search: {},
-						}).pipe(Command.asNoop),
-					)
+					return $.evolve({ inviteId: request.inviteId })
 				case 'LaunchInstance': {
 					const { instanceId, server, singleplayerWorld } = request
 					const quickPlay =
@@ -396,14 +402,20 @@ export const OpenedLinksView = Html.component({
 							: singleplayerWorld !== null
 								? ({ _tag: 'World', world: singleplayerWorld } as const)
 								: ({ _tag: 'None' } as const)
-					return $.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)).run(
+					return $.run(
 						PlayInstance.make({ instanceId, quickPlay }).pipe(
-							Command.match({ onSuccess: () => Message.Played(), onFailure: failedPlay }),
+							Command.match({ onSuccess: () => Message.Ignored(), onFailure: failedPlay }),
 						),
 					)
 				}
 				case 'PlayServerProject':
-					return $.run(joinServerProject(request.projectId))
+					return $.run(
+						Router.push(AppRoute, {
+							_tag: 'Description',
+							params: { id: request.projectId },
+							search: {},
+						}).pipe(Command.asNoop),
+					).run(joinServerProject(request.projectId))
 				case 'PlayHostingServer': {
 					const { serverId } = request
 					return $.run(
@@ -447,23 +459,41 @@ export const OpenedLinksView = Html.component({
 					props: { open: true, code: model.approveCode },
 					onEmit: { Added: () => undefined, Hide: () => Message.ClosedApprove() },
 				}),
+			model.inviteId !== null &&
+				JoinShare(h, {
+					key: `invite-${model.inviteId}`,
+					props: { source: { _tag: 'Link', inviteId: model.inviteId } },
+					onEmit: {
+						Accepted: ({ preview, sandbox }) =>
+							model.inviteId === null
+								? undefined
+								: Message.AcceptedInvite({ inviteId: model.inviteId, preview, sandbox }),
+						Closed: () => Message.ClosedInvite(),
+						Skipped: () => undefined,
+					},
+				}),
 			MinecraftRequiredModal(h, {
 				props: { open: model.minecraftRequired },
 				onEmit: { Closed: () => Message.ClosedMinecraftRequired() },
 			}),
+			LaunchErrorModal(h, {
+				key: 'launch-error',
+				props: { failure: model.launchFailure },
+				onEmit: { Closed: () => Message.ClosedLaunchError() },
+			}),
 			UnknownFileWarningModal(h, {
 				props: {
-					open: model.unknownPack !== null,
-					mode: 'modpack',
+					open: model.warning,
+					mode: (model.unknownPack?.externalFiles.length ?? 0) > 0 ? 'modpack' : 'mod',
 					fileName: model.unknownPack?.fileName ?? '',
 					externalFiles: model.unknownPack?.externalFiles ?? [],
 					offerSandbox: model.unknownPack?.offerSandbox ?? false,
 				},
 				onEmit: {
-					Continue: () =>
+					Continue: ({ dontShowAgain }) =>
 						model.unknownPack === null
 							? undefined
-							: Message.InstallPack({ path: model.unknownPack.path, sandbox: false }),
+							: Message.InstalledAnyway({ path: model.unknownPack.path, dontShowAgain }),
 					Sandbox: () =>
 						model.unknownPack === null
 							? undefined
@@ -473,21 +503,9 @@ export const OpenedLinksView = Html.component({
 			}),
 			InstallToInstanceModal(h, {
 				key: 'install-project',
-				props: {
-					picking: model.offer?._tag === 'Project' ? model.offer.picking : null,
-					showProject: true,
-				},
+				props: { picking: model.picking, showProject: true },
 				onEmit: { Closed: () => Message.ClosedInstall() },
 			}),
-			model.offer?._tag === 'Modpack' &&
-				InstallLinkModal(h, {
-					key: 'install-modpack',
-					props: { pack: model.offer },
-					onEmit: {
-						Install: () => Message.ConfirmedModpack(),
-						Closed: () => Message.ClosedInstall(),
-					},
-				}),
 			model.serverOffer !== null &&
 				InstallToPlayModal(h, {
 					key: 'install-server',
@@ -515,8 +533,10 @@ export const OpenedLinks = OpenedLinksView.pipe(
 			PreviewModpackFile.layer,
 			FindOpenedInstall.layer,
 			InstallModpackFile.layer,
+			StopWarning.layer,
 			InstallModpack.layer,
 			FindServerProject.layer,
+			InstallShare.layer,
 			PlayInstance.layer,
 			JoinServerProject.layer,
 			JoinHostedServer.layer,

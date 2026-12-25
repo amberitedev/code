@@ -6,6 +6,7 @@ import {
 } from '../../composables/i18n.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
 import type { Html } from 'effect/ui/html'
+import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import StaffBadge from '@modrinth/assets/icons/badges/staff.svg?view'
 import ModeratorBadge from '@modrinth/assets/icons/badges/moderator.svg?view'
 import AlphaBadge from '@modrinth/assets/icons/badges/alpha.svg?view'
@@ -48,8 +49,6 @@ type EarlyAdopterProjectType =
 export type UserBadgeFacts = {
 	readonly role: string
 	readonly badges: number
-	readonly hasMidas?: boolean | undefined
-	readonly hasPride?: boolean | undefined
 	readonly downloads: number
 	/** Epoch milliseconds. */
 	readonly joinedAt: number
@@ -316,32 +315,40 @@ const badge = <M>(
 		readonly link?: Badge['link']
 	},
 ) => {
-	const text = [
-		intl.formatMessage(name, values),
-		...about.map((message) => intl.formatMessage(message, values)),
-		...(link === undefined ? [] : [intl.formatMessage(link.message, values)]),
-	].join('\n')
+	const title = intl.formatMessage(name, values)
 	const face = icon(h).class('size-full p-0.5')
 	return Tooltip(h, {
 		key: name.id,
-		text,
-		class: 'max-w-[22rem] whitespace-pre-line leading-tight',
+		text: title,
+		content: h.div.class('flex max-w-[22rem] flex-col gap-0.5 leading-tight').children(
+			h.span.class('mb-1 text-contrast').children(title),
+			about.map((message) =>
+				h.span.key(message.id).class('text-primary').children(intl.formatMessage(message, values)),
+			),
+			link !== undefined &&
+				h.span
+					.class('text-xs text-secondary opacity-80')
+					.children(
+						`${intl.formatMessage(link.message, values)} `,
+						ExternalIcon(h).attr('aria-hidden', 'true'),
+					),
+		),
 		trigger:
 			link === undefined
 				? h.button
-						.attr('type', 'button')
+						.attrs({ type: 'button', 'aria-label': title })
 						.class('flex rounded-2xl border-0 bg-transparent p-0')
 						.children(face)
 				: h.a
 						.attr('href', link.href)
-						.attr('target', '_blank')
+						.attrs({ target: '_blank', 'aria-label': title })
 						.class('flex rounded-2xl hover:bg-surface-4 focus:bg-surface-4')
 						.children(face),
 	})
 }
 
 /**
- * The badges a user earned, as the old profile's sidebar drew them: from their role, the bits
+ * The badges a user earned, for a profile's sidebar: from their role, the bits
  * they were given, when they joined and when they first published each kind of project, plus
  * the largest download milestone.
  */

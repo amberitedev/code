@@ -197,7 +197,13 @@ export const UpdateModalNoDeps = Html.component({
 								values: { name: instance.name },
 								tags: { name: (chunks) => h.span.class('font-medium').children(...chunks) },
 							}),
-					diffs: shareDiffItems(preview.value.diffs),
+					// The backend cannot tell yet whether such a file really changed.
+					diffs: shareDiffItems(
+						preview.value.diffs.filter(
+							({ type, projectId, fileName }) =>
+								!(type === 'updated' && projectId === null && fileName !== null),
+						),
+					),
 					confirmLabel: t(commonMessages.updateButton),
 					confirmIcon: DownloadIcon,
 					addedLabel: t(messages.addedLabel),

@@ -6,6 +6,7 @@ import * as Schema from 'effect/Schema'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
+import { MinecraftSignInFailed } from './accounts'
 import { ImportLauncherType } from './engine/installs'
 import { hostPath, InstanceNotFound, Num } from './engine/shared'
 import { InstanceWorld } from './engine/worlds'
@@ -45,6 +46,16 @@ export class InstallPaused extends Schema.TaggedError<InstallPaused>()('InstallP
 }) {
 	override get message(): string {
 		return 'Finish or cancel the install of this instance before playing it.'
+	}
+}
+
+/** No version of the instance's loader is chosen or found. Repairing the instance finds one. */
+export class NoLoaderVersion extends Schema.TaggedError<NoLoaderVersion>()('NoLoaderVersion', {
+	instanceId: Schema.String,
+	reason: Schema.String,
+}) {
+	override get message(): string {
+		return this.reason
 	}
 }
 
@@ -116,6 +127,8 @@ export const PlayingRpcs = RpcGroup.make(
 			MinecraftAccountRequired,
 			InstanceLocked,
 			InstallPaused,
+			MinecraftSignInFailed,
+			NoLoaderVersion,
 			LaunchFailed,
 		]),
 	}),
@@ -176,11 +189,21 @@ export const PlayingRpcs = RpcGroup.make(
 		success: Schema.Array(RecentWorld),
 		stream: true,
 	}),
-	/** Writes a desktop shortcut that starts the instance, and answers where it went. */
+	/** Writes a desktop shortcut called `name` that starts the instance, and answers where it went. */
 	Rpc.make('CreateShortcut', {
-		payload: { instanceId: Schema.String, instanceName: Schema.String, outputPath: hostPath() },
+		payload: {
+			instanceId: Schema.String,
+			quickPlay: QuickPlay,
+			name: Schema.String,
+			outputPath: hostPath(),
+		},
 		success: hostPath(),
 		error: FileNotWritten,
+	}),
+	/** The instance keeps the servers it has, and no longer shares its list with other instances. */
+	Rpc.make('StopSyncingServers', {
+		payload: { instanceId: Schema.String },
+		error: InstanceNotFound,
 	}),
 	/**
 	 * Writes the instance as a Modrinth modpack at `path`, with the files and folders of

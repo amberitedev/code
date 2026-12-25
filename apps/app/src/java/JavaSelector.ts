@@ -5,6 +5,7 @@ import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Table } from '@amberite/ui/components/base/Table'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -20,6 +21,7 @@ import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import XCircleIcon from '@modrinth/assets/icons/x-circle.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
@@ -36,6 +38,7 @@ import {
 	JavaAt,
 	javaStatus,
 	ReadJava,
+	RefreshJavaInstalls,
 } from './java.ts'
 
 const messages = defineMessages({
@@ -50,10 +53,6 @@ const messages = defineMessages({
 	copyFailedTitle: {
 		id: 'app.java-selector.copy-failed-title',
 		defaultMessage: 'Failed to copy path',
-	},
-	installFailedTitle: {
-		id: 'app.java-selector.install-failed-title',
-		defaultMessage: 'Could not install Java',
 	},
 	valid: { id: 'app.java-selector.valid', defaultMessage: 'Valid' },
 	invalid: { id: 'app.java-selector.invalid', defaultMessage: 'Invalid' },
@@ -80,11 +79,12 @@ const DetectionEvents = UiSchema.TaggedEnum({ Picked: { java: JavaVersion }, Hid
 
 const DetectionMessage = UiSchema.TaggedEnum({
 	ClickedSelect: { java: JavaVersion },
+	ClickedRefresh: {},
 	RequestedHide: {},
 })
 
 /** The Java installs found on this computer, to pick one from. */
-const JavaDetectionModal = Html.component({
+const JavaDetectionModalNoDeps = Html.component({
 	name: 'JavaDetectionModal',
 	props: Schema.Struct({
 		open: Schema.Boolean,
@@ -105,6 +105,7 @@ const JavaDetectionModal = Html.component({
 	init: () => null,
 	update: {
 		ClickedSelect: ($, { java }) => $.emit(DetectionEvents.Picked({ java })),
+		ClickedRefresh: ($) => $.run(RefreshJavaInstalls.make({ version: $.props.version })),
 		RequestedHide: ($) => $.emit(DetectionEvents.Hide()),
 	},
 	view: (h) => {
@@ -138,10 +139,15 @@ const JavaDetectionModal = Html.component({
 							h.span.class('font-semibold text-primary').children(row.version),
 						],
 						path: ({ row }) => [
-							h.span
-								.class('block truncate font-mono text-xs')
-								.attr('title', row.path)
-								.children(row.path),
+							HoverTip(h, {
+								key: `path:${row.path}`,
+								text: row.path,
+								labelled: false,
+								class: 'w-full min-w-0',
+								trigger: h.span
+									.class('block min-w-0 truncate font-mono text-xs')
+									.children(row.path),
+							}),
 						],
 						actions: ({ row }) => [
 							h.div.class('flex items-center justify-end').children(
@@ -157,13 +163,28 @@ const JavaDetectionModal = Html.component({
 						],
 					},
 					emptyState: [
-						h.div
-							.class('p-4 text-secondary')
-							.children(
-								AsyncResult.isSuccess(installs)
-									? intl.formatMessage(messages.noInstallationsFound)
-									: intl.formatMessage(commonMessages.loadingLabel),
-							),
+						AsyncResult.isFailure(installs) && !AsyncResult.isWaiting(installs)
+							? h.div
+									.key('failed')
+									.class('p-4')
+									.children(
+										Button(h)
+											.on('click', DetectionMessage.ClickedRefresh())
+											.children(intl.formatMessage(commonMessages.refreshButton)),
+									)
+							: AsyncResult.isSuccess(installs)
+								? h.div
+										.key('none')
+										.class('p-4 text-secondary')
+										.children(intl.formatMessage(messages.noInstallationsFound))
+								: h.div
+										.key('loading')
+										.attr('role', 'status')
+										.class('flex items-center gap-2 p-4 text-secondary')
+										.children(
+											SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true'),
+											intl.formatMessage(commonMessages.loadingLabel),
+										),
 					],
 				}),
 				actions: h.div
@@ -177,6 +198,10 @@ const JavaDetectionModal = Html.component({
 		})
 	},
 })
+
+const JavaDetectionModal = JavaDetectionModalNoDeps.pipe(
+	Component.provide(Layer.mergeAll(FoundJavaInstalls.layer, RefreshJavaInstalls.layer)),
+)
 
 const JavaSelectorEvents = UiSchema.TaggedEnum({
 	/** The user chose this Java. */
@@ -271,7 +296,7 @@ const JavaSelectorView = Html.component({
 								onSuccess: (java) => Message.Chose({ java }),
 								onFailure: ({ reason }) =>
 									Message.Failed({
-										title: $.reads.intl.formatMessage(messages.installFailedTitle),
+										title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 										reason,
 									}),
 							}),
@@ -397,12 +422,13 @@ const JavaSelectorView = Html.component({
 								open: model.menuOpen,
 								onOpenChange: (open) => Message.ToggledMenu({ open }),
 								options: [
-									...(version !== null && status === 'valid' && !installing
+									...(version !== null && status === 'valid'
 										? [
 												{
 													id: 'install',
-													label: installLabel,
+													label: intl.formatMessage(messages.installJava, { version }),
 													icon: DownloadIcon,
+													disabled: installing,
 													onPick: Message.ClickedInstall(),
 												},
 											]
@@ -454,7 +480,6 @@ export const JavaSelector = JavaSelectorView.pipe(
 	Component.provide(
 		Layer.mergeAll(
 			JavaAt.layer,
-			FoundJavaInstalls.layer,
 			InstallJava.layer,
 			ReadJava.layer,
 			BrowseJava.layer,

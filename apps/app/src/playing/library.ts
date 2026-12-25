@@ -249,7 +249,7 @@ export const filterValues = (entries: ReadonlyArray<ListedInstance>, filter: Lib
 export const isSearching = ({ search }: Pick<LibraryView, 'search'>) => search.trim() !== ''
 
 /** Whether the search or a filter narrows the library. */
-export const isNarrowed = (search: string, filters: LibraryFilters) =>
+const isNarrowed = (search: string, filters: LibraryFilters) =>
 	isSearching({ search }) || Object.values(filters).some((values) => values.length > 0)
 
 const loaderPriority: Record<string, number> = { fabric: 0, forge: 1, neoforge: 2 }

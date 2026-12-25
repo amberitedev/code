@@ -123,7 +123,7 @@ export interface AdmonitionOptions<M, R> {
 	/** Needed when one component draws several admonitions with a timestamp. */
 	readonly key?: string | undefined
 	readonly type?: AdmonitionType
-	readonly header?: string
+	readonly header?: string | undefined
 	readonly body?: string
 	readonly inlineActions?: boolean
 	readonly showActionsUnderneath?: boolean

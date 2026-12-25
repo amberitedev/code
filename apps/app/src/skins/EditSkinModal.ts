@@ -14,7 +14,9 @@ import SaveIcon from '@modrinth/assets/icons/save.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
+import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
+import { Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { editorMessages, skinMessages } from './messages.ts'
@@ -50,6 +52,28 @@ const saveBlocker = (editor: Editor, demo: boolean) =>
 				: !hasEdits(editor)
 					? editorMessages.makeEditFirst
 					: undefined
+
+/** Ends the cape list at the dialog's bottom edge in a short window, so only the list scrolls. */
+export const FitCapeList = Mount.make('FitCapeList', {}, (list: HTMLElement) => {
+	const content = list.closest<HTMLElement>('[data-modal-content]')
+	if (content === null) return Effect.never
+	const fit = () => {
+		const { bottom, height } = content.getBoundingClientRect()
+		// The dialog is scaled while it opens.
+		const scale = height / content.offsetHeight || 1
+		const room = (bottom - list.getBoundingClientRect().top) / scale
+		list.style.maxHeight = `${Math.min(334, Math.max(0, Math.floor(room)))}px`
+	}
+	return Effect.callback<never>(() => {
+		const resize = new ResizeObserver(fit)
+		resize.observe(content)
+		window.addEventListener('resize', fit, { passive: true })
+		return Effect.sync(() => {
+			resize.disconnect()
+			window.removeEventListener('resize', fit)
+		})
+	})
+})
 
 const FADE =
 	'pointer-events-none absolute left-0 right-0 z-10 h-6 opacity-0 transition-opacity duration-200'
@@ -136,14 +160,14 @@ export const EditSkinModal = <M>(
 							),
 						h.section.children(
 							heading(t(editorMessages.cape)),
-							h.div.class('group relative w-fit max-w-full').children(
+							h.div.class('group relative max-h-[334px] w-fit max-w-full').onMount(FitCapeList({})).children(
 								h.div.class(
 									FADE,
 									'top-0 bg-linear-to-b from-bg-raised to-transparent group-data-[fade-top]:opacity-100',
 								),
 								h.div
 									.class(
-										'grid max-h-[334px] auto-rows-max grid-cols-[repeat(4,max-content)] gap-2 overflow-y-auto pr-1',
+										'grid max-h-[inherit] auto-rows-max grid-cols-[repeat(4,max-content)] gap-2 overflow-y-auto pr-1',
 									)
 									.onMount(ScrollFadesMount({}))
 									.children(

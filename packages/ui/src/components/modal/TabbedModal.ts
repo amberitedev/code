@@ -5,6 +5,7 @@ import ArrowUpRightIcon from '@modrinth/assets/icons/arrow-up-right.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import PanelLeftCloseIcon from '@modrinth/assets/icons/panel-left-close.svg?view'
 import PanelLeftOpenIcon from '@modrinth/assets/icons/panel-left-open.svg?view'
+import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
@@ -112,7 +113,7 @@ const FADES = {
 	contentTop:
 		'pointer-events-none absolute top-0 right-0 left-0 z-10 h-4 max-h-0 bg-linear-to-b from-surface-2 to-transparent opacity-0 transition-all duration-200 ease-out group-data-[fade-top]:max-h-4 group-data-[fade-top]:opacity-100',
 	contentBottom:
-		'pointer-events-none absolute right-0 bottom-0 left-0 z-10 h-6 max-h-0 bg-linear-to-t from-surface-2 to-transparent opacity-0 transition-all duration-200 ease-out group-data-[fade-bottom]:max-h-6 group-data-[fade-bottom]:opacity-100',
+		'pointer-events-none absolute right-0 bottom-0 left-0 z-10 h-14 max-h-0 bg-linear-to-t from-surface-2 to-transparent opacity-0 transition-all duration-200 ease-out group-data-[fade-bottom]:max-h-14 group-data-[fade-bottom]:opacity-100',
 	railDivider:
 		'pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-surface-5 opacity-0 transition-opacity duration-200 ease-out group-data-[fade-bottom]:opacity-100 group-data-[fade-top]:opacity-100',
 	sidebarDivider:
@@ -211,6 +212,15 @@ export const TabbedModal = Html.component({
 			const category = tabs[index]?.category
 			return category !== undefined && category !== tabs[index - 1]?.category
 		}
+		const startsGroup = (index: number) => {
+			const tab = tabs[index]
+			const previous = tabs[index - 1]
+			if (tab === undefined || previous === undefined) return false
+			return (
+				tab.category !== previous.category ||
+				(tab.href === undefined) !== (previous.href === undefined)
+			)
+		}
 		const fadeClass = (visible: boolean) => [
 			'transition-opacity',
 			RAIL_TRANSITION,
@@ -251,7 +261,7 @@ export const TabbedModal = Html.component({
 		const railTab = (tab: TabbedModalTab, index: number) => {
 			const isSelected = tab.href === undefined && tab.value === selected
 			return [
-				index > 0 && tab.category !== tabs[index - 1]?.category
+				startsGroup(index)
 					? h.div
 							.key(`divider-${tab.value}`)
 							.attr('aria-hidden', 'true')
@@ -294,6 +304,10 @@ export const TabbedModal = Html.component({
 								.attr('aria-hidden', 'true')
 								.class('min-w-0 flex-1 truncate', ...fadeClass(railExpanded))
 								.children(tab.label),
+							tab.href !== undefined &&
+								RightArrowIcon(h)
+									.attr('aria-hidden', 'true')
+									.class('size-4 shrink-0', ...fadeClass(railExpanded)),
 							tab.badge !== undefined && [
 								h.span
 									.attr('aria-hidden', 'true')
@@ -337,7 +351,7 @@ export const TabbedModal = Html.component({
 							tab.icon(h).class('size-5 shrink-0', isSelected && 'text-(--color-selected-icon)'),
 							h.span.class('min-w-0 flex-1 truncate').children(tab.label),
 							tab.badge !== undefined && h.span.class(BADGE_CLASS).children(tab.badge),
-							tab.href !== undefined && ArrowUpRightIcon(h).class('ml-auto size-4 shrink-0'),
+							tab.href !== undefined && RightArrowIcon(h).class('ml-auto size-4 shrink-0'),
 						),
 				}),
 			] as const
@@ -346,7 +360,7 @@ export const TabbedModal = Html.component({
 		const mobileList = () => {
 			const groups: Array<Array<{ tab: TabbedModalTab; index: number }>> = []
 			tabs.forEach((tab, index) => {
-				if (index === 0 || tab.category !== tabs[index - 1]?.category) groups.push([])
+				if (index === 0 || startsGroup(index)) groups.push([])
 				groups[groups.length - 1]?.push({ tab, index })
 			})
 			return groups.map((group, groupIndex) =>
@@ -355,6 +369,7 @@ export const TabbedModal = Html.component({
 					.class('flex shrink-0 flex-col gap-2')
 					.children(
 						group[0]?.tab.category !== undefined &&
+							startsCategory(group[0].index) &&
 							h.div
 								.class('truncate px-4 text-sm leading-5 font-extrabold text-secondary uppercase')
 								.children(group[0].tab.category),
@@ -480,8 +495,9 @@ export const TabbedModal = Html.component({
 										'aria-label': intl.formatMessage(commonMessages.closeButton),
 									})
 									.class(
-										'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-none bg-surface-4 text-primary transition-all hover:text-contrast active:scale-95',
+										'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-none bg-surface-4 text-primary transition-all hover:text-contrast active:scale-95 disabled:cursor-not-allowed disabled:opacity-50',
 									)
+									.disabled(disableClose)
 									.on('click', Message.Hid())
 									.children(XIcon(h).class('size-5').attr('aria-hidden', 'true')),
 							),

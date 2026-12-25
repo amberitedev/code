@@ -1,7 +1,8 @@
-import { InstallFailed, type WorkflowRun } from '@amberite/contracts/engine'
+import { InstallFailed, type Instance, type WorkflowRun } from '@amberite/contracts/engine'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { Popover } from 'effect/ui/kit'
@@ -10,6 +11,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
+import { DismissedUpload, Pushes } from '../sharing/pushes.ts'
 import { DebugExports } from '../troubleshooting/debug-exports.ts'
 import { CancelRun, DownloadManagerNoDeps } from './DownloadManager.ts'
 import { track, type TrackedRun } from './tracked-runs.ts'
@@ -44,18 +46,73 @@ it('never takes a run back when a later step has nothing to count yet', () => {
 	expect(only(next)?.overall).toBe(only(half)?.overall)
 })
 
-const tracked = (value: WorkflowRun): TrackedRun => ({
+const tracked = (value: WorkflowRun, at: Partial<TrackedRun> = {}): TrackedRun => ({
 	run: value,
 	overall: 0,
 	rate: null,
 	eta: null,
+	items: null,
+	startedAt: 0,
+	finishedAt: null,
+	...at,
 })
 const error = new InstallFailed({
 	phase: 'downloading_minecraft',
 	kind: 'filesystem',
 	cause: new Error('locked'),
 })
+
+const instance: Instance = {
+	id: 'survival',
+	kind: { _tag: 'Client' },
+	path: 'survival',
+	installStage: 'installed',
+	name: 'Survival',
+	iconPath: null,
+	iconConfig: null,
+	gameVersion: '1.21.1',
+	protocolVersion: null,
+	loader: 'fabric',
+	loaderVersion: null,
+	link: null,
+	sharedInstance: null,
+	quarantined: false,
+	launchBlocked: false,
+	contentLocked: false,
+	updateChannel: 'release',
+	created: DateTime.makeUnsafe(0),
+	modified: DateTime.makeUnsafe(0),
+	lastPlayed: null,
+	submittedTimePlayed: 0,
+	recentTimePlayed: 0,
+	javaPath: null,
+	extraLaunchArgs: null,
+	customEnvVars: null,
+	memory: null,
+	forceFullscreen: null,
+	gameResolution: null,
+	hooks: { preLaunch: null, wrapper: null, postExit: null },
+	sandbox: {
+		mode: null,
+		allowNetwork: null,
+		allowDownloads: null,
+		allowDocuments: null,
+		extraPaths: null,
+	},
+	visibleTabs: { files: true, worlds: true, screenshots: true },
+}
+
 const local = { where: { _tag: 'Local' as const } }
+
+it('keeps a run that finished, and forgets one that failed and was undone', () => {
+	const running = track(new Map(), [run({})], 0)
+	expect(only(track(running[0], [], 5))).toMatchObject({ finishedAt: 5 })
+	const failed = track(running[0], [run({ status: { _tag: 'Failed', error } })], 1)
+	const undoing = track(failed[0], [run({})], 2)
+	expect(only(track(undoing[0], [], 3))).toBeUndefined()
+	const retried = track(failed[0], [run({ phase: 'finalizing', progress: null })], 2)
+	expect(only(track(retried[0], [], 3))).toMatchObject({ finishedAt: 3 })
+})
 
 it.effect(
 	'is gone while there are no tasks, and lets a run be cancelled again when that did not work',
@@ -64,6 +121,7 @@ it.effect(
 			scene
 				.shared(I18n, englishIntl)
 				.shared(DebugExports, { exports: [], choosing: [] })
+				.shared(Pushes, { ongoing: [], uploads: [] })
 				.loaded('settings', clientSettings)
 				.loaded('cores', [])
 				.loaded('runs', local, [])
@@ -100,11 +158,35 @@ it.effect(
 		),
 )
 
+it.effect('keeps a finished run until it is removed, with a link to its instance', () =>
+	Effect.map(HtmlScene.make(DownloadManagerNoDeps, {}), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.shared(DebugExports, { exports: [], choosing: [] })
+			.shared(Pushes, { ongoing: [], uploads: [] })
+			.loaded('settings', clientSettings)
+			.loaded('cores', [])
+			.loaded('runs', local, [tracked(run({ instanceId: 'survival' }), { finishedAt: 1 })])
+			.loaded('instances', { ...local, instanceId: 'survival' }, instance)
+			.childEmit(Popover, 'tasks', {
+				_tag: 'RequestedOpen',
+				triggerId: null,
+				reason: 'trigger-press',
+			})
+			.expect(HtmlLocator.role('link', { name: 'Open instance: Survival' }))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Remove from history' }))
+			.expect(HtmlLocator.role('link', { name: 'Open instance: Survival' }))
+			.toBeAbsent(),
+	),
+)
+
 it.effect('shows two running downloads with pictures side by side', () =>
 	Effect.map(HtmlScene.make(DownloadManagerNoDeps, {}), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.shared(DebugExports, { exports: [], choosing: [] })
+			.shared(Pushes, { ongoing: [], uploads: [] })
 			.loaded('settings', clientSettings)
 			.loaded('cores', [])
 			.loaded('runs', local, [
@@ -119,4 +201,45 @@ it.effect('shows two running downloads with pictures side by side', () =>
 			.expect(Locator.text('Creative'))
 			.toExist(),
 	),
+)
+
+it.effect('shows a push from its start until its row is removed', () =>
+	Effect.map(HtmlScene.make(DownloadManagerNoDeps, {}), (scene) => {
+		const upload = { id: 'push-0', instanceId: 'mine', instanceName: 'Skyblock', ended: null }
+		scene
+			.shared(I18n, englishIntl)
+			.shared(DebugExports, { exports: [], choosing: [] })
+			.shared(Pushes, { ongoing: [], uploads: [upload] })
+			.loaded('settings', clientSettings)
+			.loaded('cores', [])
+			.loaded('runs', local, [])
+			.keepPending('instances')
+			.keepPending('bars')
+			.childEmit(Popover, 'tasks', {
+				_tag: 'RequestedOpen',
+				triggerId: null,
+				reason: 'trigger-press',
+			})
+			.expect(Locator.text('Preparing update…'))
+			.toExist()
+			.loaded('bars', [
+				{
+					id: 'bar',
+					message: '',
+					total: 1,
+					current: 0.5,
+					kind: { _tag: 'SharedInstancePublish', instanceId: 'mine', instanceName: 'Skyblock' },
+				},
+			])
+			.expect(Locator.text('Pushing update…'))
+			.toExist()
+			.shared(Pushes, {
+				ongoing: [],
+				uploads: [{ ...upload, ended: { at: 0, error: null, details: null } }],
+			})
+			.expect(Locator.text('Update pushed'))
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Remove from history' }))
+			.sent(Pushes, DismissedUpload({ id: 'push-0' }))
+	}),
 )

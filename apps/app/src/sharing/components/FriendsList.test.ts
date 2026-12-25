@@ -23,19 +23,18 @@ it.effect('asks a signed-out user to sign in', () =>
 	scene((s) =>
 		s
 			.loaded('friends', { userId: null, friends: [], blocked: [], connection: 'offline' })
-			.expect(HtmlLocator.role('button', { name: 'Sign in' }))
+			.expect(HtmlLocator.role('button', { name: 'Sign in to an Amberite account' }))
 			.toExist(),
 	),
 )
 
-it.effect('keeps a signed-in user signed in while friends cannot be reached', () =>
+it.effect('asks a signed-in user without friends to add some, also while offline', () =>
 	scene((s) =>
 		s
 			.loaded('friends', { userId: 'me', friends: [], blocked: [], connection: 'offline' })
-			.expect(HtmlLocator.role('status'))
-			.toHaveText('Cannot reach friends right now. Amberite keeps trying.')
-			.expect(HtmlLocator.role('button', { name: 'Sign in' }))
-			.toHaveCount(0),
+			.click(HtmlLocator.role('button', { name: 'Add friends' }))
+			.expect(HtmlLocator.role('button', { name: 'Cancel' }))
+			.toExist(),
 	),
 )
 

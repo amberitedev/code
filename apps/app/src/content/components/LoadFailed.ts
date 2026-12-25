@@ -16,13 +16,13 @@ const messages = defineMessages({
 		id: 'app.instance.missing-hint',
 		defaultMessage: 'It may have been deleted, or the link is out of date.',
 	},
-	backHome: { id: 'app.instance.missing-back-home', defaultMessage: 'Back to home' },
 	backServers: { id: 'app.instance.missing-back-servers', defaultMessage: 'Back to servers' },
 })
 
 /**
- * What an instance's tab shows when its data failed to load under `title`: a missing instance
- * with a way back, anything else as its message, with a button when `retry` can load it again.
+ * What an instance's tab shows when its data failed to load under `title`: a missing server with
+ * a way back, anything else as its message, with a button when `retry` can load it again. A
+ * missing instance shows nothing, as its page goes Home.
  */
 export const LoadFailed = <M>(
 	h: Html.H<M>,
@@ -33,20 +33,20 @@ export const LoadFailed = <M>(
 	retry?: M,
 ) => {
 	const error = Cause.findErrorOption(cause)
-	if (Option.isSome(error) && error.value._tag === 'InstanceNotFound')
+	const missing = Option.isSome(error) && error.value._tag === 'InstanceNotFound'
+	if (missing && where._tag === 'Local') return h.div
+	if (missing)
 		return EmptyState(h, {
 			type: 'no-gps',
 			heading: intl.formatMessage(messages.missing),
 			description: intl.formatMessage(messages.missingHint),
 			actions: [
 				h.a
-					.attr('href', where._tag === 'Core' ? AppRoute.Servers.href() : AppRoute.Home.href())
+					.attr('href', AppRoute.Servers.href())
 					.class(
 						'inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 font-semibold text-[var(--color-accent-contrast)] no-underline hover:brightness-(--hover-brightness)',
 					)
-					.children(
-						intl.formatMessage(where._tag === 'Core' ? messages.backServers : messages.backHome),
-					),
+					.children(intl.formatMessage(messages.backServers)),
 			],
 		})
 	if (retry !== undefined)

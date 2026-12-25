@@ -598,13 +598,6 @@ a:not(.no-click-animation):active:not(
 	hyphens: auto;
 }
 
-.sr-only {
-	position: absolute;
-	width: 0;
-	height: 0;
-	overflow: hidden;
-}
-
 .card-divider {
 	background-color: var(--color-button-bg);
 	border: none;
@@ -688,8 +681,8 @@ a:not(.no-click-animation):active:not(
 .v-popper--theme-dropdown,
 .v-popper--theme-dropdown.v-popper--theme-ribbit-popout,
 .v-popper--theme-analytics-controls-menu {
-	--_popper-arrow-bg: var(--surface-4);
-	--_popper-arrow-border: var(--color-divider-dark);
+	--_popper-arrow-bg: var(--surface-3);
+	--_popper-arrow-border: var(--surface-5);
 }
 .v-popper--theme-dropdown.v-popper__inner,
 .v-popper--theme-dropdown .v-popper__inner,
@@ -697,11 +690,11 @@ a:not(.no-click-animation):active:not(
 .v-popper--theme-dropdown.v-popper--theme-ribbit-popout .v-popper__inner,
 .v-popper--theme-analytics-controls-menu.v-popper__inner,
 .v-popper--theme-analytics-controls-menu .v-popper__inner {
-	border: 1px solid var(--color-divider-dark);
+	border: 1px solid var(--surface-5);
 	padding: var(--gap-sm);
 	width: fit-content;
-	border-radius: var(--radius-control);
-	background-color: var(--surface-4);
+	border-radius: 12px;
+	background-color: var(--surface-3);
 	box-shadow: var(--shadow-floating);
 }
 
@@ -770,7 +763,7 @@ a:not(.no-click-animation):active:not(
 	border: 1px solid var(--color-button-border);
 	color: var(--color-tooltip-text);
 	padding: 0.75rem 1rem;
-	border-radius: var(--radius-control);
+	border-radius: 0.75rem;
 	font-size: 0.9rem;
 	font-weight: bold;
 	line-height: 1;
@@ -979,7 +972,7 @@ html:is(.dark-mode, .oled-mode, .cocoa-mode, .retro-mode)
 	border-spacing: 0;
 	line-height: 1.5;
 	border: 1px solid var(--surface-5);
-	border-radius: var(--radius-xl);
+	border-radius: 0.75rem;
 }
 .markdown-body table th {
 	font-weight: 600;
@@ -1126,8 +1119,6 @@ select {
 }
 .preview-radio.selected {
 	color: var(--color-contrast);
-	outline: 2px solid var(--color-contrast);
-	outline-offset: -1px;
 }
 .preview-radio.selected .label .radio {
 	color: var(--color-brand);

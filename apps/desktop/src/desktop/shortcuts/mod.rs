@@ -5,6 +5,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use url::Url;
 
+rsfx::import!({ QuickPlay } from "@amberite/contracts/playing");
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -21,8 +23,9 @@ use windows::{SHORTCUT_EXTENSION, create_shortcut};
 
 /// Writes the shortcut at `output_path` with the platform's extension, and returns that path.
 pub async fn create_instance_shortcut(
-    instance_name: String,
+    name: String,
     instance_id: String,
+    quick_play: QuickPlay,
     output_path: PathBuf,
 ) -> Result<PathBuf> {
     let mut launch_url = Url::parse("modrinth://launch/instance")
@@ -31,13 +34,23 @@ pub async fn create_instance_shortcut(
         .path_segments_mut()
         .expect("launch URL should support path segments")
         .push(&instance_id);
+    match quick_play {
+        QuickPlay::None {} => {}
+        QuickPlay::Server { address } => {
+            launch_url.query_pairs_mut().append_pair("server", &address);
+        }
+        QuickPlay::World { world } => {
+            launch_url
+                .query_pairs_mut()
+                .append_pair("singleplayer_world", &world);
+        }
+    }
 
     let output_path = shortcut_path_with_extension(output_path);
     let output_path_existed =
         tokio::fs::try_exists(&output_path).await.unwrap_or(false);
 
-    if let Err(error) =
-        create_shortcut(&instance_name, &launch_url, &output_path).await
+    if let Err(error) = create_shortcut(&name, &launch_url, &output_path).await
     {
         cleanup_shortcut_artifact(&output_path, output_path_existed).await;
         return Err(error);

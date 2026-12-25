@@ -1,10 +1,12 @@
 import type { Instance, InstanceUpdate } from '@amberite/contracts/engine'
+import type { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
 import * as Schema from 'effect/Schema'
 
 /** The instance settings' sections, in their sidebar order. */
 export const SettingsSection = Schema.Literals([
 	'general',
 	'installation',
+	'sharing',
 	'troubleshooting',
 	'sandbox',
 	'java',
@@ -17,7 +19,7 @@ export type SettingsSection = typeof SettingsSection.Type
 export const CustomSection = Schema.Literals(['sandbox', 'java', 'window', 'hooks'])
 export type CustomSection = typeof CustomSection.Type
 
-/** A field typed into, which saves when it loses focus. */
+/** A field typed into, which saves once typing rests or it loses focus. */
 export const DraftField = Schema.Literals([
 	'name',
 	'javaArgs',
@@ -46,6 +48,53 @@ export const customizes = (instance: Instance, section: CustomSection): boolean 
 			return instance.forceFullscreen !== null || instance.gameResolution !== null
 		case 'hooks':
 			return Object.values(instance.hooks).some((value) => value !== null)
+	}
+}
+
+/** The section's values as the instance has them, which Customize brings back after a reset. */
+export const customValues = (instance: Instance, section: CustomSection): InstanceUpdate => {
+	switch (section) {
+		case 'sandbox':
+			return { sandbox: instance.sandbox }
+		case 'java': {
+			const { memory, javaPath, extraLaunchArgs, customEnvVars } = instance
+			return { memory, javaPath, extraLaunchArgs, customEnvVars }
+		}
+		case 'window': {
+			const { forceFullscreen, gameResolution } = instance
+			return { forceFullscreen, gameResolution }
+		}
+		case 'hooks':
+			return { hooks: instance.hooks }
+	}
+}
+
+/** The App's values of the section, which an instance takes as its own when it is customized. */
+export const appValues = (
+	section: CustomSection,
+	app: {
+		readonly client: ClientSettings
+		readonly shared: SharedSettings
+		/** The Java the App runs this instance on, or null when it has none yet. */
+		readonly javaPath: string | null
+	},
+): InstanceUpdate => {
+	switch (section) {
+		case 'sandbox':
+			return { sandbox: app.client.sandbox }
+		case 'java':
+			return {
+				memory: app.shared.memory,
+				javaPath: app.javaPath,
+				extraLaunchArgs: app.shared.jvmArgs,
+				customEnvVars: app.shared.envVars.map(([name, value]) => ({ name, value })),
+			}
+		case 'window': {
+			const { forceFullscreen, gameResolution } = app.client
+			return { forceFullscreen, gameResolution }
+		}
+		case 'hooks':
+			return { hooks: app.shared.hooks }
 	}
 }
 
@@ -126,3 +175,17 @@ export const draftUpdate = (
 			return { hooks: { ...instance.hooks, [field]: text.trim() === '' ? null : text } }
 	}
 }
+
+/** What saving several typed fields changes at once, each on top of the ones before it. */
+export const draftUpdates = (
+	drafts: Readonly<Record<string, string>>,
+	instance: Instance,
+	fallback: Parameters<typeof draftUpdate>[3],
+): InstanceUpdate =>
+	DraftField.literals.reduce<InstanceUpdate>((update, field) => {
+		const text = drafts[field]
+		const { hooks = instance.hooks, gameResolution = instance.gameResolution } = update
+		return text === undefined
+			? update
+			: { ...update, ...draftUpdate(field, text, { ...instance, hooks, gameResolution }, fallback) }
+	}, {})

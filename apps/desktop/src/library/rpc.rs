@@ -4,6 +4,7 @@ use engine::ErrorKind;
 use engine::instance::QuickPlayType;
 use engine::pack::import;
 use engine::server_address::ServerAddress;
+use engine::state::SyncedOption;
 use futures::{Stream, StreamExt as _, stream};
 use rsfx::rpc::{Failure, RpcServerBuilder};
 
@@ -13,7 +14,7 @@ use crate::state::Desktop;
 rsfx::import!({
     FileNotWritten, InstallPaused, InstanceGroup, InstanceGroups, InstanceLocked,
     InvalidGroupName, LaunchFailed, LauncherFolderUnreadable,
-    MinecraftAccountRequired, PlayingRpcs, QuickPlay, RecentWorld
+    MinecraftAccountRequired, NoLoaderVersion, PlayingRpcs, QuickPlay, RecentWorld
 } from "@amberite/contracts/playing");
 rsfx::import!({ ImportLauncherType, InstanceNotFound } from "@amberite/contracts/engine");
 
@@ -22,7 +23,8 @@ use playing_rpcs::{
     GetDefaultLauncherPath, GetInstancePath, ListImportableInstances,
     PlayInstance, PlayInstanceError, RenameInstanceGroup,
     SetInstanceGroupMemberships, SetInstanceGroupOrder, SetInstanceHidden,
-    WatchHiddenInstances, WatchInstanceGroups, WatchRecentWorlds,
+    StopSyncingServers, WatchHiddenInstances, WatchInstanceGroups,
+    WatchRecentWorlds,
 };
 
 use crate::library::groups;
@@ -214,13 +216,15 @@ pub fn handlers(
         .handle(
             |CreateShortcut {
                  instance_id,
-                 instance_name,
+                 quick_play,
+                 name,
                  output_path,
              },
              _| async move {
                 crate::desktop::shortcuts::create_instance_shortcut(
-                    instance_name,
+                    name,
                     instance_id,
+                    quick_play,
                     output_path.into(),
                 )
                 .await
@@ -228,6 +232,27 @@ pub fn handlers(
                 .map_err(|error| not_written(format!("{error:#}")))
             },
         )
+        .handle({
+            let ready = ready.clone();
+            move |StopSyncingServers { instance_id }, _| {
+                let ready = ready();
+                async move {
+                    let desktop = ready.await.map_err(Failure::die)?;
+                    let found = crate::synced_options::stop_instance_option(
+                        &desktop,
+                        &instance_id,
+                        SyncedOption::MultiplayerServers,
+                    )
+                    .await
+                    .map_err(die)?;
+                    if found {
+                        Ok(())
+                    } else {
+                        Err(Failure::Fail(InstanceNotFound { instance_id }))
+                    }
+                }
+            }
+        })
         .handle({
             let ready = ready.clone();
             move |ExportModpack {
@@ -313,11 +338,27 @@ async fn play(
                     InstallPaused { instance_id }.into()
                 } else {
                     tracing::warn!("Could not launch {instance_id}: {error:#}");
-                    LaunchFailed {
-                        instance_id,
-                        reason: format!("{error:#}"),
+                    let reason = format!("{error:#}");
+                    if crate::accounts::error_code(&error)
+                        .starts_with("minecraft_auth_")
+                    {
+                        crate::accounts::rpc::minecraft_sign_in_failed(&error)
+                            .into()
+                    } else if kinds().any(|kind| {
+                        matches!(kind, ErrorKind::NoLoaderVersion { .. })
+                    }) {
+                        NoLoaderVersion {
+                            instance_id,
+                            reason,
+                        }
+                        .into()
+                    } else {
+                        LaunchFailed {
+                            instance_id,
+                            reason,
+                        }
+                        .into()
                     }
-                    .into()
                 },
             )
         })

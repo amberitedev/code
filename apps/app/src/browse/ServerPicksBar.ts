@@ -18,7 +18,6 @@ import { AppRoute } from '../routes.ts'
 import { InstallPicks, ServerPicks, ServerPicksLayer, Unpick } from './serverPicks.ts'
 
 const messages = defineMessages({
-	installFailed: { id: 'browse.install-failed', defaultMessage: 'Could not install {project}' },
 	bar: {
 		id: 'browse.selected-projects-floating-bar.aria-label',
 		defaultMessage: 'Selected projects',
@@ -105,14 +104,14 @@ export const ServerPicksBar = Html.component({
 				$.evolve({ installing: false })
 					.emit(ServerPicksBarEvents.ChangedInstalling({ installing: false }))
 					.run(backToContent($.props.serverId)),
-			PicksFailed: ($, { title, reason }) =>
+			PicksFailed: ($, { reason }) =>
 				$.evolve({ installing: false })
 					.emit(ServerPicksBarEvents.ChangedInstalling({ installing: false }))
 					.send(
 						Notifications,
 						NotificationChange.Added({
 							notification: {
-								title: $.reads.intl.formatMessage(messages.installFailed, { project: title }),
+								title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 								text: reason,
 								type: 'error',
 							},

@@ -4,6 +4,7 @@ import { engineAt, feedKeys, Where } from '@amberite/client-runtime/instances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { Log, LogType } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
+import { ProblemsAdmonition } from '@amberite/ui/components/base/ProblemsAdmonition'
 import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
@@ -31,10 +32,11 @@ import ExpandIcon from '@modrinth/assets/icons/expand.svg?view'
 import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
 import ShareIcon from '@modrinth/assets/icons/share.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
+import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
-import { HttpClient } from 'effect/http'
+import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import * as FiberHandle from 'effect/FiberHandle'
 import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
@@ -47,6 +49,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { CommandInput } from '../../servers/components/CommandInput.ts'
 import { engines, onEngine } from '../../content/engineCall.ts'
+import { offlineChanges } from '../../shell/offline.ts'
 import { createPaste } from '../../troubleshooting/paste.ts'
 import { isPlaying } from '../instance.ts'
 import { isShownLog, liveLines, textLines } from '../logLines.ts'
@@ -79,16 +82,32 @@ const messages = defineMessages({
 		id: 'app.instance.logs.delete.description',
 		defaultMessage: 'Deleting this log file cannot be undone. Are you sure you want to continue?',
 	},
-	emptyLive: {
-		id: 'app.instance.logs.empty-live',
-		defaultMessage: 'Start the instance to see live logs',
-	},
 	emptyServer: {
 		id: 'servers.console.empty',
 		defaultMessage: 'Start the server to see its console',
 	},
 	scrollToBottom: { id: 'ui.terminal.scroll-to-bottom', defaultMessage: 'Scroll to bottom' },
+	problems: {
+		id: 'app.instance.logs.problems-detected',
+		defaultMessage: '{count, plural, one {# problem} other {# problems}} detected',
+	},
 })
+
+/** Modrinth's empty live log: a frog asking to start the game. Written into the terminal. */
+const FROG = [
+	'   _____________________________________________________________',
+	' /  Start your instance in the top right to start               \\',
+	'|   receiving live logs!                                        |',
+	' \\_____________________________________________________________/',
+	'\x1B[32m     _    _ \x1B[37m',
+	'\x1B[32m    (o)--(o)      \x1B[37m',
+	'\x1B[32m   /.______.\\\x1B[37m',
+	'\x1B[32m   \\________/     \x1B[37m',
+	'\x1B[32m  ./        \\.    \x1B[37m',
+	'\x1B[32m ( .        , )\x1B[37m',
+	'\x1B[32m  \\ \\_\\\\ //_/ /\x1B[37m',
+	'\x1B[32m   ~~  ~~  ~~\x1B[37m',
+]
 
 /** What the console shows: the running game's output, or a saved log. */
 const LogSource = Schema.TaggedUnion({
@@ -188,6 +207,64 @@ class ShareLog extends Command.Service<ShareLog>()('playing/ShareLog', {
 	)
 }
 
+const Problem = Schema.Struct({ message: Schema.String, solutions: Schema.Array(Schema.String) })
+
+const Insights = Schema.Struct({
+	analysis: Schema.Struct({
+		problems: Schema.Array(
+			Schema.Struct({
+				message: Schema.String,
+				solutions: Schema.Array(Schema.Struct({ message: Schema.String })),
+			}),
+		),
+	}),
+})
+
+/**
+ * Asks mclo.gs what went wrong in the game's last output, the live log, as Modrinth does. Answers
+ * nothing when the live log is empty or mclo.gs cannot be asked.
+ */
+export class AnalyseLog extends Command.Service<AnalyseLog>()('playing/AnalyseLog', {
+	args: { instanceId: Schema.String },
+	success: Schema.Array(Problem),
+}) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const engine = yield* Engine
+			const http = yield* HttpClient.HttpClient
+			return ({ instanceId }: { readonly instanceId: string }) =>
+				Effect.gen(function* () {
+					const first = yield* Stream.runHead(engine.WatchLiveLog({ instanceId }))
+					const lines =
+						first._tag === 'Some' && first.value._tag === 'Buffered'
+							? textLines(first.value.output)
+							: []
+					if (lines.length === 0) return []
+					const insights = yield* http
+						.execute(
+							HttpClientRequest.post('https://api.mclo.gs/1/analyse').pipe(
+								HttpClientRequest.bodyUrlParams({
+									content: lines.map(({ text }) => text).join('\n'),
+								}),
+							),
+						)
+						.pipe(
+							Effect.flatMap(HttpClientResponse.schemaBodyJson(Insights)),
+							// mclo.gs refuses a browser request that carries the tracing headers.
+							Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+						)
+					return insights.analysis.problems.map(({ message, solutions }) => ({
+						message,
+						solutions: solutions.map((solution) => solution.message),
+					}))
+				}).pipe(
+					Effect.tapError((error) => Effect.logWarning('Could not analyse the log', error)),
+					Effect.orElseSucceed(() => []),
+				)
+		}),
+	)
+}
+
 /** What the log console reports to its component. */
 const ConsoleReport = UiSchema.TaggedEnum({
 	HasLines: { any: Schema.Boolean, debug: Schema.Boolean, trace: Schema.Boolean },
@@ -248,9 +325,18 @@ export const ShowLog = Mount.makeStream(
 						trace: lines.some((line) => line.level === 'trace'),
 					})
 				let written = false
+				let showingFrog = false
 				const shownOf = (some: ReadonlyArray<LogLine>) =>
 					some.filter(isShownLine(args.filters, args.search))
 				const redraw = () => {
+					showingFrog =
+						args.where._tag === 'Local' && args.source._tag === 'Live' && lines.length === 0
+					if (showingFrog) {
+						written = false
+						terminal.terminal.reset()
+						for (const line of FROG) terminal.terminal.writeln(line)
+						return
+					}
 					const shown = shownOf(lines)
 					written = shown.length > 0
 					rewriteTerminal(terminal.terminal, shown, null, args.search)
@@ -271,6 +357,7 @@ export const ShowLog = Mount.makeStream(
 						after.trace !== before.trace
 					)
 						report(after)
+					if (showingFrog) return redraw()
 					const shown = shownOf(more)
 					if (shown.length === 0) return
 					const { terminal: xterm } = terminal
@@ -384,6 +471,12 @@ const Message = UiSchema.TaggedEnum({
 	ClosedShare: {},
 	/** The game or the server runs, so its `latest.log` is the live log. */
 	StartedRunning: {},
+	/** The game is not running: on opening the tab, and when it ends. */
+	StoppedRunning: {},
+	AnalysedLog: { problems: Schema.Array(Problem) },
+	ToggledProblems: {},
+	DismissedProblems: {},
+	ChangedOffline: { offline: Schema.Boolean },
 	ToggledFullscreen: {},
 	ClickedScroll: {},
 	DeletedLog: {},
@@ -404,6 +497,10 @@ const Model = Schema.Struct({
 	sharedUrl: Schema.String,
 	fullscreen: Schema.Boolean,
 	atBottom: Schema.Boolean,
+	/** What mclo.gs found wrong in the game's last output, until dismissed. */
+	problems: Schema.Array(Problem),
+	problemsOpen: Schema.Boolean,
+	offline: Schema.Boolean,
 	clears: Schema.Number,
 	scrolls: Schema.Number,
 	shares: Schema.Number,
@@ -467,6 +564,9 @@ export const InstanceLogsNoDeps = Html.component({
 		sharedUrl: '',
 		fullscreen: false,
 		atBottom: true,
+		problems: [],
+		problemsOpen: false,
+		offline: false,
 		clears: 0,
 		scrolls: 0,
 		shares: 0,
@@ -475,10 +575,18 @@ export const InstanceLogsNoDeps = Html.component({
 		Subscription.make(
 			'running',
 			props.server?.running ??
-				(AsyncResult.isSuccess(queries.processes) &&
-					isPlaying(queries.processes.value, props.instanceId)),
-			(running) => (running ? Stream.make(Message.StartedRunning()) : Stream.empty),
+				(AsyncResult.isSuccess(queries.processes)
+					? isPlaying(queries.processes.value, props.instanceId)
+					: null),
+			(running) =>
+				running === null
+					? Stream.empty
+					: Stream.make(running ? Message.StartedRunning() : Message.StoppedRunning()),
 		),
+		props.server === undefined &&
+			Subscription.make('network', null, () =>
+				offlineChanges((offline) => Message.ChangedOffline({ offline })),
+			),
 		model.fullscreen &&
 			HtmlSubscription.onDocument('keydown', ({ key, modal }) =>
 				key === 'Escape' && !modal ? Message.ToggledFullscreen() : undefined,
@@ -507,9 +615,23 @@ export const InstanceLogsNoDeps = Html.component({
 		SharedLog: ($, { url }) => $.evolve({ sharing: true, sharedUrl: url }),
 		ClosedShare: ($) => $.evolve({ sharing: false }),
 		StartedRunning: ($) =>
-			$.model.source._tag === 'File' && $.model.source.filename === 'latest.log'
+			$.props.server === undefined ||
+			($.model.source._tag === 'File' && $.model.source.filename === 'latest.log')
 				? $.evolve({ source: LogSource.cases.Live.make({}) })
 				: $.model,
+		// Modrinth sends the live log to mclo.gs only here, and only for an instance.
+		StoppedRunning: ($) =>
+			$.props.server === undefined
+				? $.run(
+						AnalyseLog.make({ instanceId: $.props.instanceId }).pipe(
+							Command.map((problems) => Message.AnalysedLog({ problems })),
+						),
+					)
+				: $.model,
+		AnalysedLog: ($, { problems }) => (problems.length > 0 ? $.evolve({ problems }) : $.model),
+		ToggledProblems: ($) => $.evolve({ problemsOpen: !$.model.problemsOpen }),
+		DismissedProblems: ($) => $.evolve({ problems: [], problemsOpen: false }),
+		ChangedOffline: ($, { offline }) => $.evolve({ offline }),
 		FailedShare: ($, { reason }) =>
 			$.send(
 				Notifications,
@@ -595,10 +717,11 @@ export const InstanceLogsNoDeps = Html.component({
 			...listed.map((log) => ({ value: sourceKey(fileSource(log)), label: log.filename })),
 		]
 		const disconnected = server?.connected === false
+		const sharing = h.isRunning(ShareLog)
 		return h.div
 			.class(
 				'flex flex-1 flex-col gap-2',
-				server === undefined || model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
+				model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
 				model.fullscreen && 'fixed inset-0 z-[15] bg-surface-1 p-6 py-8 pt-12',
 			)
 			.attr('data-console-fullscreen', model.fullscreen ? '' : undefined)
@@ -608,6 +731,23 @@ export const InstanceLogsNoDeps = Html.component({
 						.key('drag')
 						.attr('data-tauri-drag-region', '')
 						.class('absolute inset-x-0 top-0 h-12'),
+				model.problems.length > 0 &&
+					!model.fullscreen &&
+					h.div
+						.key('problems')
+						.class('mb-2 shrink-0')
+						.children(
+							ProblemsAdmonition(h, {
+								header: intl.formatMessage(messages.problems, { count: model.problems.length }),
+								items: model.problems.map(({ message, solutions }) => ({
+									title: message,
+									descriptions: solutions,
+								})),
+								expanded: model.problemsOpen,
+								onToggle: Message.ToggledProblems(),
+								onDismiss: Message.DismissedProblems(),
+							}),
+						),
 				h.div.class('flex shrink-0 flex-col gap-2').children(
 					h.div.class('flex items-center gap-2').children(
 						Input(h, {
@@ -665,23 +805,35 @@ export const InstanceLogsNoDeps = Html.component({
 								model.hasLines &&
 								Button(h, { type: 'quiet', size: 'lg' })
 									.on('click', Message.ClickedClear())
-									.children(XIcon(h), intl.formatMessage(commonMessages.clearButton)),
+									.children(
+										XIcon(h).attr('aria-hidden', 'true'),
+										intl.formatMessage(commonMessages.clearButton),
+									),
 							!live &&
 								Button(h, { type: 'quiet', size: 'lg', color: 'red', interaction: 'filled' })
 									.on('click', Message.ClickedDelete())
-									.children(TrashIcon(h), intl.formatMessage(commonMessages.deleteLabel)),
+									.children(
+										TrashIcon(h).attr('aria-hidden', 'true'),
+										intl.formatMessage(commonMessages.deleteLabel),
+									),
 							model.hasLines &&
 								Button(h, {
 									type: 'quiet',
 									size: 'lg',
-									disabled: disconnected || h.isRunning(ShareLog),
+									disabled: disconnected || (server === undefined && model.offline) || sharing,
 								})
 									.on('click', Message.ClickedShare())
-									.children(ShareIcon(h), intl.formatMessage(messages.share)),
+									.children(
+										(server === undefined && sharing ? SpinnerIcon : ShareIcon)(h).attr(
+											'aria-hidden',
+											'true',
+										),
+										intl.formatMessage(messages.share),
+									),
 							Button(h, { type: 'quiet', size: 'lg' })
 								.on('click', Message.ToggledFullscreen())
 								.children(
-									model.fullscreen ? ContractIcon(h) : ExpandIcon(h),
+									(model.fullscreen ? ContractIcon : ExpandIcon)(h).attr('aria-hidden', 'true'),
 									intl.formatMessage(model.fullscreen ? messages.collapse : messages.expand),
 								),
 						),
@@ -689,14 +841,18 @@ export const InstanceLogsNoDeps = Html.component({
 				),
 				h.div
 					.class(
-						server === undefined || model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
+						model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
 						'card-surface flex w-full flex-1 flex-col overflow-hidden rounded-[20px] bg-surface-2',
 					)
 					.children(
 						h.div
 							.class(
 								'relative mb-2 mt-1 flex-1 overflow-hidden',
-								server === undefined || model.fullscreen ? 'min-h-0' : 'min-h-[28rem]',
+								model.fullscreen
+									? 'min-h-0'
+									: server === undefined
+										? 'min-h-[550px]'
+										: 'min-h-[28rem]',
 							)
 							.children(
 								h.div.class('absolute inset-0').onMount(
@@ -711,7 +867,8 @@ export const InstanceLogsNoDeps = Html.component({
 										shares: model.shares,
 									}).pipe(Mount.map((report) => Message.Reported({ report }))),
 								),
-								live &&
+								server !== undefined &&
+									live &&
 									!model.hasLines &&
 									h.div
 										.class(
@@ -721,11 +878,7 @@ export const InstanceLogsNoDeps = Html.component({
 											TerminalSquareIcon(h).class('size-12').attr('aria-hidden', 'true'),
 											h.span
 												.class('font-medium')
-												.children(
-													intl.formatMessage(
-														server === undefined ? messages.emptyLive : messages.emptyServer,
-													),
-												),
+												.children(intl.formatMessage(messages.emptyServer)),
 										),
 								disconnected &&
 									h.div
@@ -814,6 +967,7 @@ export const InstanceLogs = InstanceLogsNoDeps.pipe(
 			ClearLiveLog.layer,
 			DeleteLog.layer,
 			ShareLog.layer,
+			AnalyseLog.layer,
 		),
 	),
 )

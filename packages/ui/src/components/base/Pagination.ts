@@ -152,10 +152,16 @@ export const Pagination = <M>(
 		.attr('aria-label', 'Pagination')
 		.children(
 			page > 1 &&
-				IconButton(h, { label: intl.formatMessage(messages.previousPage), type: 'quiet' })
-					.key('previous')
-					.on('click', onPage(page - 1))
-					.children(ChevronLeftIcon(h).attr('aria-hidden', 'true')),
+				Tooltip(h, {
+					key: `${key}:previous`,
+					text: intl.formatMessage(messages.previousPage),
+					trigger: IconButton(h, {
+						label: intl.formatMessage(messages.previousPage),
+						type: 'quiet',
+					})
+						.on('click', onPage(page - 1))
+						.children(ChevronLeftIcon(h).attr('aria-hidden', 'true')),
+				}),
 			items.map((item, index) =>
 				item === '-'
 					? PageGap(h, {
@@ -165,22 +171,23 @@ export const Pagination = <M>(
 								Picked: (picked) => (picked.page === page ? undefined : onPage(picked.page)),
 							},
 						})
-					: Button(h, { type: 'quiet' })
+					: Button(h, { type: 'quiet', interaction: page === item ? 'none' : undefined })
 							.key(`page:${item}`)
 							.attr('aria-current', page === item ? 'page' : undefined)
 							.class(
 								'!min-w-9 !rounded-full',
-								page === item &&
-									'!cursor-default !bg-button-bgSelected font-semibold !text-button-textSelected',
-								item > 99 && 'shrink',
+								page === item && '!cursor-default !bg-button-bgSelected !text-button-textSelected',
 							)
 							.on('click', () => (page === item ? undefined : onPage(item)))
 							.children(String(item)),
 			),
 			page < count &&
-				IconButton(h, { label: intl.formatMessage(messages.nextPage), type: 'quiet' })
-					.key('next')
-					.on('click', onPage(page + 1))
-					.children(ChevronRightIcon(h).attr('aria-hidden', 'true')),
+				Tooltip(h, {
+					key: `${key}:next`,
+					text: intl.formatMessage(messages.nextPage),
+					trigger: IconButton(h, { label: intl.formatMessage(messages.nextPage), type: 'quiet' })
+						.on('click', onPage(page + 1))
+						.children(ChevronRightIcon(h).attr('aria-hidden', 'true')),
+				}),
 		)
 }

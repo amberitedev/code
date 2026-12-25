@@ -17,12 +17,12 @@ import { Html } from 'effect/ui/html'
 
 import type { PickedProject } from '../shell/new-instance.ts'
 
-/** Who the project belongs to, its type, and the version with one. */
+/** Who the project belongs to, and its type and version with those. */
 const ProjectFacts = Html.component({
 	name: 'PickedProjectFacts',
 	props: Schema.Struct({
 		projectId: Schema.String,
-		projectType: Schema.String,
+		projectType: Schema.NullOr(Schema.String),
 		/** Shown until Modrinth answers with the owner. */
 		owner: Schema.optional(Schema.String),
 		versionId: Schema.NullOr(Schema.String),
@@ -77,13 +77,15 @@ const ProjectFacts = Html.component({
 						}),
 						h.span.class('truncate font-medium').children(name),
 					),
-					divider(),
 				],
-				h.span
-					.class('shrink-0 whitespace-nowrap')
-					.children(
-						h.reads.intl.formatMessage(getProjectTypeTitleMessage(projectType), { count: 1 }),
-					),
+				projectType !== null && [
+					name !== undefined && divider(),
+					h.span
+						.class('shrink-0 whitespace-nowrap')
+						.children(
+							h.reads.intl.formatMessage(getProjectTypeTitleMessage(projectType), { count: 1 }),
+						),
+				],
 				AsyncResult.isSuccess(version) && [
 					divider(),
 					h.span.class('truncate').children(version.value.versionNumber),
@@ -104,7 +106,7 @@ const ProjectFacts = Html.component({
 
 /**
  * The project a custom setup starts from, above its loader and game version. A server's setup is
- * for one `version`, so it names it.
+ * for one `version`, so it names it and the project's type.
  */
 export const PickedProjectCard = <M>(
 	h: Html.H<M>,
@@ -119,7 +121,13 @@ export const PickedProjectCard = <M>(
 			.children(
 				project.iconUrl !== null &&
 					Avatar(h, {
-						props: { src: project.iconUrl, alt: project.title, size: '100%', noShadow: true },
+						props: {
+							src: project.iconUrl,
+							alt: project.title,
+							size: '100%',
+							noShadow: true,
+							class: '!rounded-2xl',
+						},
 					}),
 			),
 		h.div.class('flex min-w-0 flex-col gap-1').children(
@@ -128,7 +136,7 @@ export const PickedProjectCard = <M>(
 				key: 'facts',
 				props: {
 					projectId: project.projectId,
-					projectType: project.projectType,
+					projectType: version ? project.projectType : null,
 					owner: project.owner,
 					versionId: version ? project.versionId : null,
 				},

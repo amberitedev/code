@@ -47,16 +47,6 @@ export const messages = defineMessages({
 	custom: { id: 'app.library.filter.instance-type.custom', defaultMessage: 'Custom' },
 	modpack: { id: 'app.library.filter.instance-type.modpack', defaultMessage: 'Modpack' },
 	server: { id: 'app.library.filter.instance-type.server', defaultMessage: 'Server' },
-	moveGroup: { id: 'app.library.group.move', defaultMessage: 'Move {name}' },
-	groupPickedUp: {
-		id: 'app.library.group.picked-up',
-		defaultMessage:
-			'{name} picked up, position {position} of {count}. Use the arrow keys to move it, then press Enter to drop it.',
-	},
-	groupMoved: {
-		id: 'app.library.group.moved',
-		defaultMessage: '{name}, position {position} of {count}.',
-	},
 	libraryActions: { id: 'app.library.actions.label', defaultMessage: 'Library actions' },
 	groupActions: { id: 'app.library.group.actions.label', defaultMessage: 'Group actions' },
 	createGroup: { id: 'app.library.group.create', defaultMessage: 'Create group' },
@@ -74,6 +64,11 @@ export const messages = defineMessages({
 		id: 'app.library.group.name-empty',
 		defaultMessage: 'Group names cannot be empty.',
 	},
+	groupNameTooLong: {
+		id: 'app.library.group.name-too-long',
+		defaultMessage: 'Group names cannot be longer than {maxLength} characters.',
+	},
+	unknownGroup: { id: 'app.library.group.unknown', defaultMessage: 'Unknown group' },
 	groupNameReserved: {
 		id: 'app.library.group.name-reserved',
 		defaultMessage: '"None" is reserved and cannot be used as a group name.',
@@ -115,7 +110,7 @@ export const messages = defineMessages({
 		defaultMessage: 'Drag and drop to add instances.',
 	},
 	deleteGroupDescription: {
-		id: 'app.library.group.delete.description',
+		id: 'app.library.group.delete-description',
 		defaultMessage: 'Instances in this group will be ungrouped.',
 	},
 	instanceActions: {
@@ -145,7 +140,10 @@ export const messages = defineMessages({
 		id: 'app.library.instance.pending-install',
 		defaultMessage: 'Pending install',
 	},
-	installWithName: { id: 'app.library.share.install-with-name', defaultMessage: 'Install {name}' },
+	installWithName: {
+		id: 'app.library.instance.install-with-name',
+		defaultMessage: 'Install {name}',
+	},
 	addToFavorites: {
 		id: 'app.library.instance.action.add-to-favorites',
 		defaultMessage: 'Add to favorites',
@@ -157,9 +155,9 @@ export const messages = defineMessages({
 	duplicate: { id: 'app.library.instance.action.duplicate', defaultMessage: 'Duplicate' },
 	copyPath: { id: 'app.library.instance.action.copy-path', defaultMessage: 'Copy path' },
 	deleteAction: { id: 'app.library.instance.action.delete', defaultMessage: 'Delete' },
-	createShortcut: { id: 'app.instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
+	createShortcut: { id: 'instance.action.create-shortcut', defaultMessage: 'Create shortcut' },
 	shortcutCreated: {
-		id: 'app.instance.action.shortcut-created',
+		id: 'app.instance.shortcut.created',
 		defaultMessage: 'Shortcut created',
 	},
 	shortcutFailed: {
@@ -192,56 +190,89 @@ export const messages = defineMessages({
 		id: 'app.library.instance.action.remove-from-group',
 		defaultMessage: 'Remove from group',
 	},
+	showInLibrary: {
+		id: 'app.library.instance.action.show-in-library',
+		defaultMessage: 'Show in library',
+	},
 	hideFromLibrary: {
-		id: 'app.library.instance.hide-from-library',
+		id: 'app.library.instance.action.hide-from-library',
 		defaultMessage: 'Hide from library',
 	},
 	deleteInstance: {
 		id: 'instance.settings.tabs.general.delete',
 		defaultMessage: 'Delete instance',
 	},
-	deleteInstances: {
-		id: 'app.instance.confirm-delete.bulk-header',
-		defaultMessage: 'Delete {count} instances',
-	},
-	deleteInstanceDescription: {
-		id: 'app.instance.delete.description',
-		defaultMessage:
-			'This permanently deletes {name} from your device, including its worlds, configs and content. It cannot be undone.',
-	},
-	deleteInstancesDescription: {
-		id: 'app.instance.delete.many-description',
-		defaultMessage:
-			'This permanently deletes {names} from your device, including their worlds, configs and content. It cannot be undone.',
-	},
 	coreOffline: { id: 'app.library.server.core-offline', defaultMessage: 'Offline · {name}' },
 	notSetUp: { id: 'app.library.server.not-set-up', defaultMessage: 'Not set up' },
-	leaveShare: {
-		id: 'app.library.share.leave',
+	unpublish: { id: 'app.library.instance.action.unpublish', defaultMessage: 'Unpublish' },
+	leave: { id: 'app.library.instance.action.leave', defaultMessage: 'Leave' },
+	unpublishAndLeave: {
+		id: 'app.library.instance.action.unpublish-and-leave',
+		defaultMessage: 'Unpublish and leave',
+	},
+	unpublishHeader: {
+		id: 'app.library.unpublish-shared-instance.modal.header',
+		defaultMessage:
+			'{count, plural, one {Unpublish shared instance} other {Unpublish # shared instances}}',
+	},
+	unpublishAdmonitionHeader: {
+		id: 'app.library.unpublish-shared-instance.modal.admonition-header',
+		defaultMessage:
+			'{count, plural, one {Unpublishing shared instance} other {Unpublishing # shared instances}}',
+	},
+	unpublishBody: {
+		id: 'app.library.unpublish-shared-instance.modal.admonition-body',
+		defaultMessage:
+			'{count, plural, one {This stops sharing the instance. People using it will stop receiving updates, and it will be removed from your library.} other {This stops sharing these instances. People using them will stop receiving updates, and they will be removed from your library.}}',
+	},
+	leaveHeader: {
+		id: 'app.library.leave-shared-instance.modal.header',
 		defaultMessage: '{count, plural, one {Leave shared instance} other {Leave # shared instances}}',
 	},
-	leavingShare: {
-		id: 'app.library.share.leave.heading',
+	leaveAdmonitionHeader: {
+		id: 'app.library.leave-shared-instance.modal.admonition-header',
 		defaultMessage:
 			'{count, plural, one {Leaving shared instance} other {Leaving # shared instances}}',
 	},
-	stoppingSharing: { id: 'app.library.share.stop.heading', defaultMessage: 'Stopping sharing' },
-	leaveShareDescription: {
-		id: 'app.library.share.leave.description',
+	leaveBody: {
+		id: 'app.library.leave-shared-instance.modal.admonition-body',
 		defaultMessage:
-			'This also removes you from servers that use {names}. You need a new invite to install {count, plural, one {it} other {them}} again.',
+			"{count, plural, one {You'll lose access to this shared instance and it will be removed from your library. You'll need a new invite to join it again.} other {You'll lose access to these shared instances and they will be removed from your library. You'll need a new invite to join them again.}}",
 	},
-	stopSharing: { id: 'app.library.share.stop', defaultMessage: 'Stop sharing' },
-	stopSharingDescription: {
-		id: 'app.library.share.stop.description',
+	unpublishAndLeaveHeader: {
+		id: 'app.library.unpublish-and-leave-shared-instances.modal.header',
 		defaultMessage:
-			'This deletes the shared {names} for everyone. Friends who installed {count, plural, one {it} other {them}} keep their copy but get no more updates.',
+			'{count, plural, one {Unpublish and leave # shared instance} other {Unpublish and leave # shared instances}}',
 	},
-	stopSharingAndLeave: {
-		id: 'app.library.share.stop-and-leave',
-		defaultMessage: 'Stop sharing and leave',
+	unpublishAndLeaveAdmonitionHeader: {
+		id: 'app.library.unpublish-and-leave-shared-instances.modal.admonition-header',
+		defaultMessage: 'Unpublishing and leaving shared instances',
 	},
-	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
+	unpublishAndLeaveBody: {
+		id: 'app.library.unpublish-and-leave-shared-instances.modal.admonition-body',
+		defaultMessage:
+			"{unpublishCount, plural, one {The # shared instance you own will stop being shared, and people using it} other {The # shared instances you own will stop being shared, and people using them}} will stop receiving updates. {leaveCount, plural, one {You'll lose access to the other shared instance and need a new invite to rejoin it.} other {You'll lose access to the other # shared instances and need a new invite to rejoin them.}} All of them will be removed from your library.",
+	},
+	selectionLabel: {
+		id: 'app.library.selection.aria-label',
+		defaultMessage: 'Selected instances',
+	},
+	deletingSelection: {
+		id: 'app.library.selection.deleting',
+		defaultMessage: 'Deleting selected instances',
+	},
+	removingSelectedShares: {
+		id: 'app.library.selection.removing-shared-instances',
+		defaultMessage: 'Removing selected shared instances',
+	},
+	hiddenTitle: {
+		id: 'app.library.instance-hidden.title',
+		defaultMessage: 'Hidden from library',
+	},
+	hiddenText: {
+		id: 'app.library.instance-hidden.text',
+		defaultMessage: 'You can show it again in Settings > Behavior.',
+	},
 	welcomeTitle: { id: 'app.welcome-screen.title', defaultMessage: 'Welcome to Amberite' },
 	welcomeDescription: {
 		id: 'app.welcome-screen.description',
@@ -251,6 +282,8 @@ export const messages = defineMessages({
 		id: 'app.welcome-screen.create-instance',
 		defaultMessage: 'Create an instance',
 	},
+	welcomeOptions: { id: 'app.welcome-screen.more-options', defaultMessage: 'More options' },
+	skipWelcome: { id: 'app.welcome-screen.skip', defaultMessage: 'Skip' },
 	quickCreateHint: {
 		id: 'app.welcome-screen.quick-create-hint',
 		defaultMessage: 'Press <shortcut>N</shortcut> to quick create an instance',
@@ -265,8 +298,32 @@ export const messages = defineMessages({
 	},
 })
 
-/** What giving up `shares` does: the owner's stop for everyone, the others are left. */
-export const giveUpLabel = (shares: ReadonlyArray<Pick<AccessibleShare, 'owned'>>) => {
-	if (!shares.some(({ owned }) => owned)) return messages.leaveShare
-	return shares.every(({ owned }) => owned) ? messages.stopSharing : messages.stopSharingAndLeave
+const giveUps = {
+	unpublish: {
+		label: messages.unpublish,
+		header: messages.unpublishHeader,
+		admonition: messages.unpublishAdmonitionHeader,
+		body: messages.unpublishBody,
+	},
+	leave: {
+		label: messages.leave,
+		header: messages.leaveHeader,
+		admonition: messages.leaveAdmonitionHeader,
+		body: messages.leaveBody,
+	},
+	both: {
+		label: messages.unpublishAndLeave,
+		header: messages.unpublishAndLeaveHeader,
+		admonition: messages.unpublishAndLeaveAdmonitionHeader,
+		body: messages.unpublishAndLeaveBody,
+	},
 }
+
+/** The words for giving up `shares`: the owner unpublishes for everyone, the others are left. */
+export const giveUpTexts = (shares: ReadonlyArray<Pick<AccessibleShare, 'owned'>>) => {
+	if (!shares.some(({ owned }) => owned)) return giveUps.leave
+	return shares.every(({ owned }) => owned) ? giveUps.unpublish : giveUps.both
+}
+
+export const giveUpLabel = (shares: ReadonlyArray<Pick<AccessibleShare, 'owned'>>) =>
+	giveUpTexts(shares).label

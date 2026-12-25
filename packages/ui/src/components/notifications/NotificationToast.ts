@@ -10,6 +10,7 @@ import { Avatar } from '../base/Avatar.ts'
 import { Button } from '../base/buttons/Button.ts'
 import { IconButton } from '../base/buttons/IconButton.ts'
 import { IntlFormatted } from '../base/IntlFormatted.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 
 const messages = defineMessages({
 	instanceInvite: {
@@ -20,6 +21,12 @@ const messages = defineMessages({
 	review: { id: 'notifications.invite.review', defaultMessage: 'Review' },
 	decline: { id: 'notifications.invite.decline', defaultMessage: 'Decline' },
 	someone: { id: 'notifications.actor.unknown', defaultMessage: 'Someone' },
+	launchGame: { id: 'notifications.instance-ready.launch-game', defaultMessage: 'Launch game' },
+	instance: { id: 'notifications.instance-ready.open-instance', defaultMessage: 'Instance' },
+	installedReady: {
+		id: 'notifications.instance-ready.status',
+		defaultMessage: 'Installed and ready to play.',
+	},
 })
 
 const Frame = <M>(h: Html.H<M>) =>
@@ -49,7 +56,6 @@ export const InstanceInviteToast = <M, R = never>(
 		onReview,
 		onDecline,
 		onDismiss,
-		onOpenInviter,
 	}: {
 		readonly key: string
 		readonly intl: VIntl
@@ -60,8 +66,6 @@ export const InstanceInviteToast = <M, R = never>(
 		readonly onReview: M
 		readonly onDecline: M
 		readonly onDismiss: M
-		/** Absent when nobody knows who sent it. */
-		readonly onOpenInviter: M | undefined
 	},
 ) => {
 	const t = intl.formatMessage
@@ -91,15 +95,7 @@ export const InstanceInviteToast = <M, R = never>(
 								values: { actor, entity: name },
 								tags: {
 									actor: (chunks) =>
-										onOpenInviter === undefined
-											? h.span.class('font-semibold text-contrast').children(...chunks)
-											: h.button
-													.attr('type', 'button')
-													.class(
-														'm-0 inline border-0 bg-transparent p-0 text-lg font-semibold leading-6 text-contrast hover:underline',
-													)
-													.on('click', onOpenInviter)
-													.children(...chunks),
+										h.span.class('font-semibold text-contrast').children(...chunks),
 									entity: (chunks) =>
 										h.span.children(
 											icon,
@@ -125,10 +121,78 @@ export const InstanceInviteToast = <M, R = never>(
 	)
 }
 
+/** A line of text that shows whole on hover when it is cut off. */
+const Line = <M>(h: Html.H<M>, key: string, text: string) =>
+	Tooltip(h, {
+		key: `${key}:${text}`,
+		text,
+		truncated: true,
+		trigger: h.a.class('block truncate text-inherit').children(text),
+	})
+
+const nameClass =
+	'col-start-1 col-end-3 row-start-1 m-0 min-w-0 pr-9 text-lg font-semibold leading-6 text-contrast'
+const lineClass = 'm-0 min-w-0 flex-1 font-normal leading-tight text-contrast/85'
+
+/** An instance that finished installing, to start or look at. */
+export const InstanceReadyToast = <M, R = never>(
+	h: Html.H<M>,
+	{
+		key,
+		intl,
+		icon,
+		name,
+		onLaunch,
+		onOpenInstance,
+		onDismiss,
+	}: {
+		readonly key: string
+		readonly intl: VIntl
+		/** The 44px picture. */
+		readonly icon: View.Content<M, R>
+		readonly name: string
+		readonly onLaunch: M
+		readonly onOpenInstance: M
+		readonly onDismiss: M
+	},
+) => {
+	const t = intl.formatMessage
+	const status = t(messages.installedReady)
+	return Frame(h).children(
+		h.div
+			.class('flex w-full items-start gap-3')
+			.children(
+				icon,
+				h.div
+					.class('notification-toast-main-grid min-w-0 flex-1 text-base leading-5')
+					.children(
+						h.p.class(nameClass).children(Line(h, `name:${key}`, name)),
+						h.div
+							.class('col-start-2 row-start-1 justify-self-end')
+							.children(Dismiss(h, intl, onDismiss)),
+						h.div
+							.class('col-start-1 col-end-3 row-start-2 flex min-w-0 items-center')
+							.children(h.p.class(lineClass).children(Line(h, `status:${key}`, status))),
+						h.div
+							.class('col-start-1 col-end-3 row-start-3 mt-2 flex min-w-0 items-center gap-2')
+							.children(
+								Button(h, { type: 'colored', color: 'brand' })
+									.on('click', onLaunch)
+									.children(t(messages.launchGame)),
+								Button(h, { type: 'outlined' })
+									.on('click', onOpenInstance)
+									.children(t(messages.instance)),
+							),
+					),
+			),
+	)
+}
+
 /** Something running that has a name and how far it is, with a bar along the bottom. */
 export const DownloadToast = <M, R = never>(
 	h: Html.H<M>,
 	{
+		key,
 		intl,
 		icon,
 		name,
@@ -137,6 +201,7 @@ export const DownloadToast = <M, R = never>(
 		progressLabel,
 		onDismiss,
 	}: {
+		readonly key: string
 		readonly intl: VIntl
 		/** The 44px picture. */
 		readonly icon: View.Content<M, R>
@@ -157,12 +222,7 @@ export const DownloadToast = <M, R = never>(
 				h.div
 					.class('notification-toast-main-grid min-w-0 flex-1 text-base leading-5')
 					.children(
-						h.p
-							.class(
-								'col-start-1 col-end-3 row-start-1 m-0 min-w-0 truncate pr-9 text-lg font-semibold leading-6 text-contrast',
-							)
-							.attr('title', name)
-							.children(name),
+						h.p.class(nameClass).children(Line(h, `name:${key}`, name)),
 						h.div
 							.class('col-start-2 row-start-1 justify-self-end')
 							.children(Dismiss(h, intl, onDismiss)),
@@ -171,10 +231,7 @@ export const DownloadToast = <M, R = never>(
 								'col-start-1 col-end-3 row-start-2 flex min-w-0 items-center justify-between gap-0.5',
 							)
 							.children(
-								h.p
-									.class('m-0 min-w-0 flex-1 truncate font-normal leading-tight text-contrast/85')
-									.attr('title', text)
-									.children(text),
+								h.p.class(lineClass).children(Line(h, `text:${key}`, text)),
 								percent !== null &&
 									h.div
 										.class(

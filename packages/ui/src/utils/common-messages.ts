@@ -564,6 +564,10 @@ export const commonMessages = defineMessages({
 		id: 'label.actions',
 		defaultMessage: 'Actions',
 	},
+	noVersionsAvailableLabel: {
+		id: 'label.no-versions-available',
+		defaultMessage: 'No versions available',
+	},
 	noItemsLabel: {
 		id: 'label.no-items',
 		defaultMessage: 'No items',

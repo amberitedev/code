@@ -5,9 +5,11 @@ import { it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
+import { CreateNewInstance, NewInstance } from '../shell/new-instance.ts'
 import { IntoSidebar } from '../shell/sidebar.ts'
 import { UserPage } from './UserPage.ts'
 
@@ -37,20 +39,46 @@ const project = (id: string, projectType: Project['projectType']): Project => ({
 	updated: created,
 })
 
-it.effect('a user with several project types opens without one picked', () =>
-	Effect.map(HtmlScene.make(UserPage, { user: 'steve' }), (scene) =>
+const profile = (projects: ReadonlyArray<Project>, projectType?: string) =>
+	Effect.map(HtmlScene.make(UserPage, { user: 'steve', projectType }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
+			.shared(NewInstance, {
+				tab: null,
+				run: 0,
+				duplicate: null,
+				unknownPack: null,
+				warning: false,
+				installingServers: [],
+				startingModpacks: [],
+			})
 			.loaded('user', steve)
-			.loaded('projects', [project('sodium', 'mod'), project('fabulous', 'modpack')])
-			.keepPending('organizations')
-			.keepPending('collections')
-			.keepPending('accounts')
-			.keepPending('friends')
+			.loaded('projects', projects)
+			.loaded('organizations', [])
+			.loaded('collections', [])
 			.expectMount(OverlayScrollbarsMount({ self: true, options: { overflow: { x: 'hidden' } } }))
 			.expectMount(TrackRows())
-			.expectMount(IntoSidebar())
-			.expect(HtmlLocator.role('heading', { name: 'steve' }))
-			.toExist(),
+			.expectMount(IntoSidebar()),
+	)
+
+it.effect('plugins, which Modrinth calls mods, have a tab of their own', () =>
+	Effect.map(
+		profile(
+			[project('sodium', 'mod'), { ...project('via', 'mod'), loaders: ['paper', 'fabric'] }],
+			'plugins',
+		),
+		(scene) =>
+			scene.expect(Locator.text('via')).toExist().expect(Locator.text('sodium')).toBeAbsent(),
+	),
+)
+
+it.effect("a modpack's Install makes an instance of it", () =>
+	Effect.map(profile([project('fabulous', 'modpack')]), (scene) =>
+		scene
+			.click(HtmlLocator.role('button', { name: 'Install' }))
+			.sent(
+				NewInstance,
+				CreateNewInstance({ request: { _tag: 'Modpack', projectId: 'fabulous' } }),
+			),
 	),
 )

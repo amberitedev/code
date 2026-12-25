@@ -41,7 +41,6 @@ const messages = defineMessages({
 	adding: { id: 'app.instance.add-server.adding', defaultMessage: 'Adding...' },
 	added: { id: 'app.instance.add-server.added', defaultMessage: 'Added' },
 	add: { id: 'app.instance.add-server.add', defaultMessage: 'Add' },
-	failed: { id: 'app.browse.add-server.failed', defaultMessage: 'Could not add {server}' },
 })
 
 /** A server project waiting for an instance to go into. */
@@ -178,7 +177,7 @@ export const AddServerToInstanceModalNoDeps = Html.component({
 						Notifications,
 						NotificationChange.Added({
 							notification: {
-								title: $.reads.intl.formatMessage(messages.failed, { server: server.name }),
+								title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 								text: failure,
 								type: 'error',
 							},

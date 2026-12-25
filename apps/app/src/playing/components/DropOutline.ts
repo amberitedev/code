@@ -7,8 +7,7 @@ const Rested = Mount.make('RestedOnGroup', {}, () => Effect.sleep('750 millis'))
 
 /**
  * The dashed line around a group that would take what is held over it, with a `key` of its own per
- * group. `rested` is sent once that
- * lasted a while, such as to open a folded group.
+ * group. `rested` is sent once that lasted a while, such as to open a folded group.
  */
 export const DropOutline = <M>(
 	h: Html.H<M>,

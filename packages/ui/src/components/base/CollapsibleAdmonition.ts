@@ -56,10 +56,7 @@ export const CollapsibleAdmonition = <M, R = never>(
 ) => {
 	const look = types[type]
 	return h.div
-		.class(
-			'flex flex-col overflow-hidden rounded-2xl border border-solid text-contrast',
-			look.border,
-		)
+		.class('card-surface flex flex-col overflow-hidden bg-transparent text-contrast', look.border)
 		.children(
 			h.div
 				.class(

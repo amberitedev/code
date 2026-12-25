@@ -77,7 +77,14 @@ export const FilterChip = <M>(
 			)
 			.on('click', onToggle)
 			.children(
-				mark ? mark(h).class('size-4 shrink-0').attr('aria-hidden', 'true') : idleIcon,
+				mark
+					? mark(h)
+							.class('size-4 shrink-0')
+							.attrs({
+								'aria-hidden': 'true',
+								'stroke-width': mark === CheckIcon ? '3' : undefined,
+							})
+					: idleIcon,
 				text,
 			)
 	}

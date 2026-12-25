@@ -28,29 +28,26 @@ const messages = defineMessages({
 		id: 'creation-flow.modal.custom-setup.content-loader.label',
 		defaultMessage: 'Content loader',
 	},
-	noVersions: {
-		id: 'creation-flow.modal.custom-setup.options.no-versions-available',
-		defaultMessage: 'No versions available',
-	},
-	selectGameVersion: {
-		id: 'creation-flow.modal.custom-setup.game-version.placeholder',
-		defaultMessage: 'Select game version',
+	noVersions: { id: 'label.no-versions-available', defaultMessage: 'No versions available' },
+	searchGameVersion: {
+		id: 'input.search-game-version.placeholder',
+		defaultMessage: 'Search game version...',
 	},
 	loaderVersion: {
 		id: 'creation-flow.modal.custom-setup.loader-version.label',
 		defaultMessage: 'Loader version',
 	},
-	selectLoaderVersion: {
-		id: 'creation-flow.modal.custom-setup.loader-version.placeholder',
-		defaultMessage: 'Select loader version',
+	searchLoaderVersion: {
+		id: 'creation-flow.modal.custom-setup.loader-version.search-placeholder',
+		defaultMessage: 'Search loader version...',
 	},
 	buildNumber: {
 		id: 'creation-flow.modal.custom-setup.build-number.label',
 		defaultMessage: 'Build number',
 	},
-	selectBuildNumber: {
-		id: 'creation-flow.modal.custom-setup.build-number.placeholder',
-		defaultMessage: 'Select build number',
+	searchBuildNumber: {
+		id: 'creation-flow.modal.custom-setup.build-number.search-placeholder',
+		defaultMessage: 'Search build number...',
 	},
 	stable: {
 		id: 'creation-flow.modal.custom-setup.loader-version-type.stable',
@@ -119,6 +116,10 @@ type LoaderVersions = AsyncResult.AsyncResult<
 const offered = (choice: LoaderChoice, offer: Offer) => {
 	if (!AsyncResult.isSuccess(offer.gameVersions)) return undefined
 	const all = offer.gameVersions.value
+	const { projectVersions } = offer
+	const onlySnapshots =
+		projectVersions.length > 0 &&
+		!all.some((each) => each.versionType === 'release' && projectVersions.includes(each.version))
 	const versions = offeredGameVersions(
 		offer.server ? serverGameVersions(all) : all,
 		choice.loader === 'vanilla'
@@ -126,11 +127,11 @@ const offered = (choice: LoaderChoice, offer: Offer) => {
 			: AsyncResult.isSuccess(offer.loaderGameVersions)
 				? new Set(offer.loaderGameVersions.value)
 				: undefined,
-		choice.snapshots,
+		choice.snapshots || onlySnapshots,
 	)
-	return offer.projectVersions.length === 0
+	return projectVersions.length === 0
 		? versions
-		: versions?.filter((version) => offer.projectVersions.includes(version))
+		: versions?.filter((version) => projectVersions.includes(version))
 }
 
 /** The game version in effect, or `undefined` while there is none. */
@@ -199,7 +200,7 @@ export const GameVersionField = <M>(
 				props: {
 					options: (versions ?? []).map((id) => ({ value: id, label: id })),
 					value: pickedGameVersion(choice, offer) ?? null,
-					placeholder: t(messages.selectGameVersion),
+					placeholder: t(messages.searchGameVersion),
 					emptyLabel: t(versions === undefined ? commonMessages.loadingLabel : messages.noVersions),
 					footer: {
 						label: t(
@@ -222,7 +223,8 @@ export const GameVersionField = <M>(
 
 /**
  * The custom setup step of a new instance and of a server: its loader, game version and loader
- * version. `loaders` are listed, and those not in `supported` are off.
+ * version. `loaders` are listed, and those not in `supported` are off. One that is alone leaves
+ * nothing to pick, and says so of the project.
  */
 export const LoaderFields = <M>(
 	h: Html.H<M>,
@@ -234,6 +236,7 @@ export const LoaderFields = <M>(
 		supported,
 		projectType,
 		loaderVersions,
+		picksLoaderVersion = true,
 		onChange,
 	}: {
 		readonly intl: VIntl
@@ -241,9 +244,11 @@ export const LoaderFields = <M>(
 		readonly offer: Offer
 		readonly loaders: ReadonlyArray<ModLoader>
 		readonly supported: ReadonlyArray<ModLoader>
-		/** The type of the picked project. One that has a single loader leaves none to pick. */
+		/** The type of the picked project. */
 		readonly projectType?: string | undefined
 		readonly loaderVersions: LoaderVersions
+		/** False leaves the loader version to whoever makes it. */
+		readonly picksLoaderVersion?: boolean
 		readonly onChange: (choice: LoaderChoice) => M
 	},
 ) => {
@@ -259,13 +264,13 @@ export const LoaderFields = <M>(
 			.children(
 				SearchableCombobox(h, {
 					props: {
-						options: list.map(({ id, channel }) => ({
+						options: list.map(({ id, stable, channel }) => ({
 							value: id,
-							label: loaderVersionLabel(choice.loader, id),
+							label: stable && !paper ? `${id} (stable)` : loaderVersionLabel(choice.loader, id),
 							...(channel === undefined ? {} : { channel }),
 						})),
 						value: loaderVersionId(choice, loaderVersions),
-						placeholder: t(paper ? messages.selectBuildNumber : messages.selectLoaderVersion),
+						placeholder: t(paper ? messages.searchBuildNumber : messages.searchLoaderVersion),
 						emptyLabel: t(
 							AsyncResult.isSuccess(loaderVersions)
 								? messages.noVersions
@@ -284,7 +289,7 @@ export const LoaderFields = <M>(
 			.class('flex flex-col gap-2')
 			.children(
 				label(h, loaderLabel),
-				projectType !== undefined && supported.length === 1
+				loaders.length === 1
 					? HoverTip(h, {
 							key: 'locked',
 							text: t(messages.lockedLoader, {
@@ -311,12 +316,12 @@ export const LoaderFields = <M>(
 								tooltip: supported.includes(loader) ? undefined : t(messages.unsupportedLoader),
 							})),
 							value: choice.loader,
-							onSelect: (loader) =>
-								onChange({ ...choice, loader, gameVersion: null, loaderVersionId: null }),
+							onSelect: (loader) => onChange({ ...choice, loader, loaderVersionId: null }),
 						}),
 			),
 		GameVersionField(h, { intl, choice, offer, onChange }),
-		choice.loader !== 'vanilla' &&
+		picksLoaderVersion &&
+			choice.loader !== 'vanilla' &&
 			Collapsible(h, {
 				key: 'loader-version',
 				props: {
@@ -339,7 +344,13 @@ export const LoaderFields = <M>(
 									}
 								}),
 								value: type,
-								onSelect: (loaderVersionType) => onChange({ ...choice, loaderVersionType }),
+								// "Other" starts on the version that was in effect.
+								onSelect: (loaderVersionType) =>
+									onChange({
+										...choice,
+										loaderVersionType,
+										loaderVersionId: loaderVersionId(choice, loaderVersions),
+									}),
 							}),
 						(paper || type === 'other') && picker(),
 					),

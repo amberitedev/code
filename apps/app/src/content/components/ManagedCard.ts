@@ -210,9 +210,7 @@ export const ManagedCard = <M>(
 							h.div
 								.class('flex min-w-0 flex-1 flex-col gap-1.5')
 								.children(
-									h.h2
-										.class('m-0 truncate text-2xl font-semibold leading-8 text-contrast')
-										.children(title),
+									h.h2.class('m-0 text-2xl font-semibold leading-8 text-contrast').children(title),
 									Summary(h, intl, content, installing),
 								),
 						),
@@ -302,7 +300,10 @@ export const ManagedCard = <M>(
 											),
 											labelled: false,
 											trigger: h.div
-												.class('flex cursor-help items-center gap-2 whitespace-nowrap')
+												.class(
+													'flex cursor-help items-center whitespace-nowrap',
+													updatedAt === undefined ? 'gap-1.5' : 'gap-2',
+												)
 												.children(
 													ClockIcon(h).attr('aria-hidden', 'true').class('size-5 shrink-0'),
 													h.span.children(

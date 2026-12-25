@@ -133,9 +133,9 @@ it.effect('a queued backup can be cancelled, one that runs cannot', () =>
 			s
 				.expect(Locator.text('Creating backup'))
 				.toExist()
-				.expect(button('Cancel'))
-				.toBeAbsent()
 				.click(button('2 alerts'))
+				.expect(button('Cancel'))
+				.toHaveCount(1)
 				.click(button('Cancel'))
 				.expectExact(StepServerBackup.make({ ...target, step: { _tag: 'Cancel', operationId: 2 } }))
 				.resolve(StepServerBackup, { _tag: 'Succeeded' }),

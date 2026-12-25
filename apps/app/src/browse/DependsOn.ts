@@ -6,6 +6,7 @@ import {
 	type ProjectComboboxItem,
 } from '@amberite/ui/components/project/ProjectCombobox'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import BanIcon from '@modrinth/assets/icons/ban.svg?view'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import PackageIcon from '@modrinth/assets/icons/package.svg?view'
@@ -45,7 +46,6 @@ const messages = defineMessages({
 	embedded: { id: 'search.filter.dependency_type.embedded', defaultMessage: 'Embedded' },
 	typeCount: { id: 'search.filter.dependency_type.count', defaultMessage: '{count} types' },
 	loading: { id: 'project-combobox.loading', defaultMessage: 'Loading...' },
-	noResults: { id: 'project-combobox.no-results', defaultMessage: 'No projects found' },
 })
 
 export interface DependencyProject {
@@ -110,12 +110,13 @@ export const DependsOn = <M>(
 	const combobox = (placeholder: string) =>
 		ProjectCombobox(h, {
 			key: 'depends-search',
-			open,
+			// Nothing typed finds nothing, so there is no list to open.
+			open: open && text.trim() !== '',
 			value: text,
 			results,
 			placeholder,
 			loadingLabel: intl.formatMessage(messages.loading),
-			noResultsLabel: intl.formatMessage(messages.noResults),
+			noResultsLabel: intl.formatMessage(commonMessages.noResultsFoundLabel),
 			onOpenChange,
 			onInput,
 			onPick,

@@ -25,7 +25,7 @@ const lastPress = { x: 0, y: 0, at: Number.NEGATIVE_INFINITY }
  * How the page was last used. Like the old `NewModal`, a modal opened by a press focuses without a
  * ring, so its Close button shows no ring or tooltip, and one opened by a key shows the ring.
  */
-let lastInput: 'mouse' | 'keyboard' | undefined
+let lastInput: 'mouse' | 'keyboard' = 'mouse'
 globalThis.addEventListener?.(
 	'pointerdown',
 	(event) => {
@@ -38,8 +38,8 @@ globalThis.addEventListener?.(
 )
 globalThis.addEventListener?.(
 	'keydown',
-	() => {
-		lastInput = 'keyboard'
+	({ metaKey, altKey, ctrlKey }) => {
+		if (!metaKey && !altKey && !ctrlKey) lastInput = 'keyboard'
 	},
 	{ capture: true },
 )
@@ -153,8 +153,8 @@ export const NewModal = Html.component({
 			h.div.class(
 				'pointer-events-none absolute left-0 right-0 z-10 h-6 opacity-0 transition-opacity duration-200',
 				edge === 'top'
-					? 'top-0 bg-linear-to-b from-bg-raised to-transparent group-data-[overflow-y-start]:opacity-100'
-					: 'bottom-0 bg-linear-to-t from-bg-raised to-transparent group-data-[overflow-y-end]:opacity-100',
+					? 'top-0 bg-linear-to-b from-bg-raised to-transparent group-data-[overflow-y-start]/scroll:opacity-100'
+					: 'bottom-0 bg-linear-to-t from-bg-raised to-transparent group-data-[overflow-y-end]/scroll:opacity-100',
 			)
 		// Classes, not an element: `ReturnType<typeof h.div>` widens the modal's requirements to `unknown`.
 		const body = (...classes: ReadonlyArray<string | false>) =>
@@ -281,21 +281,23 @@ export const NewModal = Html.component({
 											? ScrollArea(h, {
 													key: 'scrollable',
 													view: (area) =>
-														area.root(h.div.class('group flex min-h-0 flex-1 flex-col')).children(
-															edgeFade('top'),
-															area
-																.viewport(
-																	h.div
-																		.class('scroll-area-viewport min-h-0 flex-1')
-																		.style({ maxHeight: h.props.maxContentHeight ?? '70vh' }),
-																)
-																.children(area.content(body(!noPadding && 'p-6'))),
-															edgeFade('bottom'),
-															area.scrollbar({
-																element: h.div.class('scroll-area-scrollbar'),
-																thumb: h.div.class('scroll-area-thumb'),
-															}),
-														),
+														area
+															.root(h.div.class('group/scroll flex min-h-0 flex-1 flex-col'))
+															.children(
+																edgeFade('top'),
+																area
+																	.viewport(
+																		h.div
+																			.class('scroll-area-viewport min-h-0 flex-1')
+																			.style({ maxHeight: h.props.maxContentHeight ?? '70vh' }),
+																	)
+																	.children(area.content(body('!min-w-0', !noPadding && 'p-6'))),
+																edgeFade('bottom'),
+																area.scrollbar({
+																	element: h.div.class('scroll-area-scrollbar'),
+																	thumb: h.div.class('scroll-area-thumb'),
+																}),
+															),
 												})
 											: body('min-h-0', !noPadding && 'overflow-y-auto p-6').key('content'),
 										hasActions &&

@@ -1,16 +1,19 @@
 import { LinkedModpackInfo } from '@amberite/contracts/engine'
 import { Where } from '@amberite/client-runtime/instances'
 import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
+import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import ArrowLeftRightIcon from '@modrinth/assets/icons/arrow-left-right.svg?view'
 import * as Layer from 'effect/Layer'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { FileUrl } from '../../components/InstanceIcon.ts'
 import { ConfirmInstallation } from '../../installation/ConfirmInstallation.ts'
 import { InstallModpackOver } from '../../installation/modpack.ts'
 import type { ActionFailed } from '../../playing/commands.ts'
@@ -53,11 +56,11 @@ const install = (
 	{
 		where,
 		instanceId,
-		linked: { project },
+		project,
 	}: {
 		readonly where: Where
 		readonly instanceId: string
-		readonly linked: LinkedModpackInfo
+		readonly project: LinkedModpackInfo['project']
 	},
 	versionId: string,
 ) =>
@@ -78,7 +81,7 @@ const LinkedModpackCardEvents = UiSchema.TaggedEnum({ OpenedInstallation: {} })
 
 /**
  * The modpack an instance follows, above its own content: what it brings, its version, and
- * switching to another.
+ * switching to another. A modpack uploaded from a file has no project, so only what it brings.
  */
 export const LinkedModpackCard = Html.component({
 	name: 'LinkedModpackCard',
@@ -87,7 +90,12 @@ export const LinkedModpackCard = Html.component({
 		instanceId: Schema.String,
 		/** The instance's name, which its backups are named after. */
 		name: Schema.String,
-		linked: LinkedModpackInfo,
+		/** Null for a modpack uploaded from a file. */
+		linked: Schema.NullOr(LinkedModpackInfo),
+		/** The uploaded modpack's name, if it has one. */
+		packName: Schema.NullOr(Schema.String),
+		/** The instance's icon, which an uploaded modpack shows. */
+		iconPath: Schema.NullOr(Schema.String),
 		/** The instance installs or updates, so nothing here can be used. */
 		updating: Schema.Boolean,
 		canSwitch: Schema.Boolean,
@@ -100,7 +108,7 @@ export const LinkedModpackCard = Html.component({
 	model: Schema.Struct({
 		viewing: Schema.Boolean,
 		choosing: Schema.Boolean,
-		/** The version to install, once confirmed. */
+		/** The version to install, once confirmed. The versions stay open under the question. */
 		chosen: Schema.NullOr(Picked),
 	}),
 	message: Message,
@@ -112,6 +120,12 @@ export const LinkedModpackCard = Html.component({
 			args: ({ props: { where, instanceId, updating } }) =>
 				updating ? undefined : { where, instanceId },
 		},
+		settings: { query: WatchClientSettings, args: () => ({}) },
+		icon: {
+			query: FileUrl,
+			args: ({ props: { linked, iconPath } }) =>
+				linked === null && iconPath !== null ? { path: iconPath } : undefined,
+		},
 	},
 })
 	.make({
@@ -121,17 +135,23 @@ export const LinkedModpackCard = Html.component({
 			ClosedView: ($) => $.evolve({ viewing: false }),
 			ClickedSwitch: ($) => $.evolve({ choosing: true }),
 			ClosedVersions: ($) => $.evolve({ choosing: false }),
-			PickedVersion: ($, { versionId, ask }) =>
-				ask === null
-					? $.evolve({ choosing: false }).run(install($.props, versionId))
-					: $.evolve({ choosing: false, chosen: { versionId, ask } }),
+			PickedVersion: ($, { versionId, ask }) => {
+				const { linked } = $.props
+				const { settings } = $.queries
+				const skips = AsyncResult.isSuccess(settings) && settings.value.skipNonEssentialWarnings
+				if (linked === null) return $.evolve({ choosing: false })
+				return ask === null || skips
+					? $.evolve({ choosing: false }).run(install({ ...$.props, ...linked }, versionId))
+					: $.evolve({ chosen: { versionId, ask } })
+			},
 			Cancelled: ($) => $.evolve({ chosen: null }),
 			Confirmed: ($) => {
 				const { chosen } = $.model
-				const next = $.evolve({ chosen: null })
-				return chosen === null || $.props.updating
+				const { linked, updating } = $.props
+				const next = $.evolve({ chosen: null, choosing: false })
+				return chosen === null || linked === null || updating
 					? next
-					: next.run(install($.props, chosen.versionId))
+					: next.run(install({ ...$.props, ...linked }, chosen.versionId))
 			},
 			ClickedSettings: ($) => $.emit(LinkedModpackCardEvents.OpenedInstallation()),
 			Done: ($) => $.model,
@@ -150,19 +170,30 @@ export const LinkedModpackCard = Html.component({
 		view: (h, model) => {
 			const intl = h.reads.intl
 			const { linked, updating, canSwitch, instanceId, where } = h.props
-			const { project, version } = linked
 			const search =
 				where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
-			const projectHref = AppRoute.Description.href({ params: { id: project.id }, search })
+			const project = linked?.project
+			const version = linked?.version ?? null
+			const manager =
+				project === undefined
+					? {
+							name: h.props.packName ?? h.props.name,
+							iconUrl: AsyncResult.isSuccess(h.queries.icon) ? h.queries.icon.value : null,
+						}
+					: {
+							name: project.title,
+							iconUrl: project.iconUrl ?? null,
+							href: AppRoute.Description.href({ params: { id: project.id }, search }),
+						}
 			const running = updating || h.isRunning(InstallModpackOver)
 			const disabled = running || h.props.busy !== undefined
 			return h.div.class('contents').children(
 				ManagedCard(h, {
 					intl,
 					title: intl.formatMessage(messages.modpackContent),
-					manager: { name: project.title, iconUrl: project.iconUrl ?? null, href: projectHref },
+					manager,
 					content: h.queries.content,
-					...(version === null
+					...(project === undefined || version === null
 						? {}
 						: {
 								version: {
@@ -191,40 +222,43 @@ export const LinkedModpackCard = Html.component({
 							}
 						: {}),
 				}),
-				SwitchVersionModal(h, {
-					key: 'versions',
-					props: {
-						where,
-						instanceId,
-						target: model.choosing
-							? {
-									path: null,
-									projectId: project.id,
-									versionId: version?.id ?? '',
-									...(linked.update_version_id === null
-										? {}
-										: { initialVersionId: linked.update_version_id }),
-									title: project.title,
-									iconUrl: project.iconUrl ?? null,
-									projectType: 'modpack',
-									gameVersion: h.props.gameVersion,
-									loader: h.props.loader,
-								}
-							: null,
-						locked: disabled,
-						refused: h.props.busy,
-					},
-					onEmit: {
-						Closed: () => Message.ClosedVersions(),
-						PickedPack: (picked) => Message.PickedVersion(picked),
-					},
-				}),
+				project !== undefined &&
+					SwitchVersionModal(h, {
+						key: 'versions',
+						props: {
+							where,
+							instanceId,
+							target: model.choosing
+								? {
+										path: null,
+										projectId: project.id,
+										versionId: version?.id ?? '',
+										...(linked?.update_version_id == null
+											? {}
+											: { initialVersionId: linked.update_version_id }),
+										title: project.title,
+										iconUrl: project.iconUrl ?? null,
+										projectType: 'modpack',
+										gameVersion: h.props.gameVersion,
+										loader: h.props.loader,
+									}
+								: null,
+							locked: disabled,
+							refused: h.props.busy,
+						},
+						onEmit: {
+							Closed: () => Message.ClosedVersions(),
+							PickedPack: (picked) => Message.PickedVersion(picked),
+							Installing: () => undefined,
+							Settled: () => undefined,
+						},
+					}),
 				ConfirmInstallation(h, {
 					key: 'confirm',
 					props: {
 						action: model.chosen?.ask ?? null,
 						of: { _tag: 'Instance', instanceId, name: h.props.name },
-						packTitle: project.title,
+						packTitle: manager.name,
 						followsInstance: false,
 						shiftSkips: false,
 					},
@@ -239,8 +273,8 @@ export const LinkedModpackCard = Html.component({
 						open: model.viewing,
 						source: { _tag: 'Modpack', where, instanceId },
 						title: intl.formatMessage(messages.modpackContent),
-						sourceName: project.title,
-						sourceIconUrl: project.iconUrl ?? null,
+						sourceName: manager.name,
+						sourceIconUrl: manager.iconUrl,
 						sides: where._tag === 'Core',
 						refused: h.props.busy,
 					},
@@ -249,4 +283,13 @@ export const LinkedModpackCard = Html.component({
 			)
 		},
 	})
-	.pipe(Component.provide(Layer.mergeAll(LinkedModpackContent.layer, InstallModpackOver.layer)))
+	.pipe(
+		Component.provide(
+			Layer.mergeAll(
+				LinkedModpackContent.layer,
+				InstallModpackOver.layer,
+				WatchClientSettings.layer,
+				FileUrl.layer,
+			),
+		),
+	)

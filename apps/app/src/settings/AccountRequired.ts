@@ -14,7 +14,7 @@ import { AccountWindows, OpenedSignIn } from '../account/windows.ts'
 const messages = defineMessages({
 	heading: {
 		id: 'settings.account-required.title',
-		defaultMessage: 'Sign in to Amberite',
+		defaultMessage: 'Amberite account required',
 	},
 })
 

@@ -1,12 +1,18 @@
-import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { WatchClientSettings, WatchSharedSettings } from '@amberite/client-runtime/queries/desktop'
-import { IconConfig, Instance, InstanceUpdate, ReleaseChannel } from '@amberite/contracts/engine'
+import {
+	IconConfig,
+	Instance,
+	InstanceUpdate,
+	type JavaVersion,
+	ReleaseChannel,
+} from '@amberite/contracts/engine'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { Checkbox } from '@amberite/ui/components/base/Checkbox'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
+import { LoadingIndicator } from '@amberite/ui/components/base/LoadingIndicator'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { TabbedModal, type TabbedModalTab } from '@amberite/ui/components/modal/TabbedModal'
 import {
 	SettingsFieldRow,
@@ -26,34 +32,40 @@ import RotateClockwiseIcon from '@modrinth/assets/icons/rotate-clockwise.svg?vie
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import ShieldIcon from '@modrinth/assets/icons/shield.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
+import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema, type View } from 'effect/ui'
+import * as Stream from 'effect/Stream'
+import { Command, Component, Subscription, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
-import { JavaVersions, RecommendedJava, SystemMemory } from '../../java/java.ts'
+import { JavaVersions, RecommendedJava, windowless } from '../../java/java.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
-import { memorySlider } from '../../java/memory-slider.ts'
+import { MemorySlider } from '../../java/memory-slider.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { InstanceTroubleshooting } from '../../troubleshooting/InstanceTroubleshooting.ts'
 import { troubleshootingMessages } from '../../troubleshooting/messages.ts'
-import { ChangeInstanceIcon, EditInstance, SetInstanceGroups } from '../commands.ts'
+import { ChangeInstanceIcon, EditInstance } from '../commands.ts'
 import { RandomizeInstanceIcon, RecentIcons, SaveEditedIcon } from '../icons.ts'
 import {
+	appValues,
 	CustomSection,
 	customizes,
+	customValues,
 	DraftField,
-	draftUpdate,
+	draftUpdates,
 	formatArgs,
 	formatEnvVars,
 	resetSection,
 	SettingsSection,
 } from '../instanceSettings.ts'
 import { InstanceInstallation } from './InstanceInstallation.ts'
+import { InstanceSharingSettings } from './InstanceSharingSettings.ts'
 import { SandboxSettingsForm } from './SandboxSettingsForm.ts'
 
 const messages = defineMessages({
@@ -62,6 +74,7 @@ const messages = defineMessages({
 	gameCategory: { id: 'instance.settings.sidebar.label.game', defaultMessage: 'Game' },
 	general: { id: 'instance.settings.tabs.general', defaultMessage: 'General' },
 	installation: { id: 'instance.settings.tabs.installation', defaultMessage: 'Installation' },
+	sharing: { id: 'instance.settings.tabs.sharing', defaultMessage: 'Sharing' },
 	sandbox: { id: 'instance.settings.tabs.sandbox', defaultMessage: 'Sandboxing' },
 	java: { id: 'instance.settings.tabs.java.label', defaultMessage: 'Java and memory' },
 	window: { id: 'instance.settings.tabs.window.label', defaultMessage: 'Window' },
@@ -78,6 +91,10 @@ const messages = defineMessages({
 	duplicateButton: {
 		id: 'instance.settings.tabs.general.duplicate-button',
 		defaultMessage: 'Duplicate',
+	},
+	duplicateLocked: {
+		id: 'instance.settings.tabs.general.duplicate-button.tooltip.locked',
+		defaultMessage: 'Locked instances cannot be duplicated.',
 	},
 	updateChannel: {
 		id: 'instance.settings.tabs.general.update-channel',
@@ -105,11 +122,6 @@ const messages = defineMessages({
 		id: 'instance.settings.tabs.general.update-channel.alpha.description',
 		defaultMessage: 'Release, beta, and alpha versions will be shown as available updates.',
 	},
-	groups: { id: 'instance.settings.tabs.general.library-groups', defaultMessage: 'Library groups' },
-	noGroups: {
-		id: 'app.instance.settings.no-groups',
-		defaultMessage: 'Make groups from the library to sort your instances.',
-	},
 	deleteInstance: {
 		id: 'instance.settings.tabs.general.delete',
 		defaultMessage: 'Delete instance',
@@ -122,6 +134,10 @@ const messages = defineMessages({
 	deleteButton: {
 		id: 'instance.settings.tabs.general.delete.button',
 		defaultMessage: 'Delete instance',
+	},
+	deleting: {
+		id: 'instance.settings.tabs.general.deleting.button',
+		defaultMessage: 'Deleting...',
 	},
 	usingDefaults: {
 		id: 'instance.settings.source.using-app-defaults',
@@ -271,12 +287,13 @@ const Message = UiSchema.TaggedEnum({
 	PickedTab: { tab: Schema.String },
 	Changed: { update: InstanceUpdate },
 	Typed: { field: DraftField, text: Schema.String },
-	Committed: { field: DraftField },
+	/** Typing rested, or the field was left. */
+	Rested: {},
+	Left: { field: DraftField },
 	SlidMemory: { memory: Schema.Number },
 	Customized: { section: CustomSection },
 	Reset: { section: CustomSection },
 	ClickedAppSettings: { section: CustomSection },
-	ToggledGroup: { groupId: Schema.String },
 	ClickedRandomizeIcon: {},
 	ClickedIcon: { change: Schema.Literals(['pick', 'remove']) },
 	ToggledIconEditor: { open: Schema.Boolean },
@@ -298,42 +315,64 @@ const InstanceSettingsModalEvents = UiSchema.TaggedEnum({
 	OpenAppSettings: { tab: SettingsTab },
 })
 
+/** The path of the Java the App runs the instance on, or empty when it has none yet. */
+const defaultJava = ({
+	recommendedJava,
+	javaVersions,
+}: {
+	readonly recommendedJava: AsyncResult.AsyncResult<number, unknown>
+	readonly javaVersions: AsyncResult.AsyncResult<ReadonlyArray<JavaVersion>, unknown>
+}) =>
+	AsyncResult.isSuccess(recommendedJava) && AsyncResult.isSuccess(javaVersions)
+		? (javaVersions.value.find((java) => java.parsedVersion === recommendedJava.value)?.path ?? '')
+		: ''
+
+/** Only its owner manages a share, and a locked instance's is out of reach. */
+const managesShare = ({ sharedInstance, quarantined }: Instance) =>
+	sharedInstance?.role === 'owner' && !quarantined
+
 const done = Command.match({
 	onSuccess: () => Message.Done(),
 	onFailure: (error: { readonly reason: string }) => Message.Failed({ reason: error.reason }),
 })
 
+const isCustomSection = Schema.is(CustomSection)
+
 /**
  * The instance's own settings, as the old App's tabbed modal: its name, icon and update channel,
  * its installation, and the sandbox, Java, window and launch hook settings that follow the App's
- * until a section is customized. Every change saves at once; typed fields save when they lose focus.
+ * until a section is customized. Every change saves at once, and typed text once typing rests.
  */
-const InstanceSettingsModalNoDeps = Html.component({
+export const InstanceSettingsModalNoDeps = Html.component({
 	name: 'InstanceSettingsModal',
 	props: Schema.Struct({
 		open: Schema.Boolean,
 		instance: Instance,
 		/** The section it starts on, the first unless given. */
 		section: Schema.optional(SettingsSection),
+		/** An instance is being deleted. */
+		deleting: Schema.Boolean,
 	}),
 	model: Schema.Struct({
 		tab: SettingsSection,
-		/** Typed text not yet saved, by field. */
+		/** Typed text by field, kept until the field is left. */
 		drafts: Schema.Record(Schema.String, Schema.String),
+		/** The drafts typed since their last save. */
+		unsaved: Schema.Array(DraftField),
 		/** Memory while the slider drags, saved once it rests. */
 		memory: Schema.NullOr(Schema.Number),
-		/** Sections switched to custom that set no value of their own yet. */
+		/** Sections switched to custom, which may set no value of their own. */
 		customized: Schema.Array(CustomSection),
+		/** The values a reset section had, by section. */
+		lastCustom: Schema.Record(Schema.String, InstanceUpdate),
 		iconEditor: Schema.Boolean,
 	}),
 	message: Message,
 	events: InstanceSettingsModalEvents,
 	reads: { intl: I18n },
 	queries: {
-		groups: { query: InstanceGroups, args: () => ({}) },
 		client: { query: WatchClientSettings, args: () => ({}) },
 		shared: { query: WatchSharedSettings, args: () => ({}) },
-		systemMemory: { query: SystemMemory, args: () => ({}) },
 		recommendedJava: {
 			query: RecommendedJava,
 			args: ({ props }) => ({ instanceId: props.instance.id }),
@@ -345,92 +384,133 @@ const InstanceSettingsModalNoDeps = Html.component({
 	init: ($) => ({
 		tab: $.props.section ?? 'general',
 		drafts: {},
+		unsaved: [],
 		memory: null,
 		customized: [],
+		lastCustom: {},
 		iconEditor: false,
 	}),
-	update: {
-		PickedTab: ($, { tab }) => (isSection(tab) ? $.evolve({ tab }) : $.model),
-		Changed: ($, { update }) =>
-			$.run(EditInstance.make({ instanceId: $.props.instance.id, update }).pipe(done)),
-		Typed: ($, { field, text }) => $.evolve({ drafts: { ...$.model.drafts, [field]: text } }),
-		Committed: ($, { field }) => {
-			const text = $.model.drafts[field]
-			const { [field]: _, ...drafts } = $.model.drafts
-			const fallback = AsyncResult.isSuccess($.queries.client)
-				? $.queries.client.value.gameResolution
-				: { width: 854, height: 480 }
-			const update =
-				text === undefined ? null : draftUpdate(field, text, $.props.instance, fallback)
-			return update === null
-				? $.evolve({ drafts })
-				: $.evolve({ drafts }).run(
-						EditInstance.make({ instanceId: $.props.instance.id, update }).pipe(done),
-					)
-		},
-		SlidMemory: ($, { memory }) => $.evolve({ memory }),
-		Customized: ($, { section }) =>
-			$.evolve({ customized: [...$.model.customized.filter((each) => each !== section), section] }),
-		Reset: ($, { section }) =>
-			$.evolve({
-				customized: $.model.customized.filter((each) => each !== section),
-				...(section === 'java' ? { memory: null } : {}),
-				drafts: {},
-			}).run(
-				EditInstance.make({
-					instanceId: $.props.instance.id,
-					update: resetSection(section),
-				}).pipe(done),
+	subscriptions: ({ model: { drafts, unsaved } }) => {
+		const resting = unsaved.filter((field) => field !== 'name')
+		return [
+			Subscription.make(
+				'typing',
+				resting.map((field) => `${field}:${drafts[field] ?? ''}`).join('\n'),
+				(typed) =>
+					typed === ''
+						? Stream.empty
+						: Stream.fromEffect(Effect.as(Effect.sleep('500 millis'), Message.Rested())),
 			),
-		ClickedAppSettings: ($, { section }) =>
-			$.emit(InstanceSettingsModalEvents.OpenAppSettings({ tab: appSettingsTab[section] })),
-		ToggledGroup: ($, { groupId }) => {
-			const current = AsyncResult.isSuccess($.queries.groups)
-				? ($.queries.groups.value.memberships[$.props.instance.id] ?? [])
-				: []
-			return $.run(
-				SetInstanceGroups.make({
-					instanceId: $.props.instance.id,
-					groupIds: current.includes(groupId)
-						? current.filter((id) => id !== groupId)
-						: [...current, groupId],
-				}).pipe(done),
+		]
+	},
+	update: ($, message) => {
+		const { instance } = $.props
+		const { drafts, unsaved } = $.model
+		const edit = (update: InstanceUpdate) =>
+			Object.keys(update).length === 0
+				? []
+				: [EditInstance.make({ instanceId: instance.id, update }).pipe(done)]
+		const typed = (fields: ReadonlyArray<DraftField>) =>
+			draftUpdates(
+				Object.fromEntries(fields.map((field) => [field, drafts[field] ?? ''])),
+				instance,
+				AsyncResult.isSuccess($.queries.client)
+					? $.queries.client.value.gameResolution
+					: { width: 854, height: 480 },
 			)
-		},
-		ClickedRandomizeIcon: ($) =>
-			$.run(
-				RandomizeInstanceIcon.make({
-					instanceId: $.props.instance.id,
-					current: $.props.instance.iconConfig,
-				}).pipe(done),
-			),
-		ClickedIcon: ($, { change }) =>
-			$.run(ChangeInstanceIcon.make({ instanceId: $.props.instance.id, change }).pipe(done)),
-		ToggledIconEditor: ($, { open }) => $.evolve({ iconEditor: open }),
-		SavedIcon: ($, { config, symbolAsset }) =>
-			$.run(
-				SaveEditedIcon.make({ instanceId: $.props.instance.id, config, symbolAsset }).pipe(
-					Command.match({
-						onSuccess: () => Message.ToggledIconEditor({ open: false }),
-						onFailure: (error) => Message.Failed({ reason: error.reason }),
+		/** Saves what is still typed, for when its fields go away. */
+		const flush = () => $.evolve({ drafts: {}, unsaved: [] }).run(...edit(typed(unsaved)))
+		return Message.match(message, {
+			PickedTab: ({ tab }) =>
+				isSection(tab)
+					? $.evolve({ tab, drafts: {}, unsaved: [] }).run(...edit(typed(unsaved)))
+					: $.model,
+			Changed: ({ update }) => $.run(...edit(update)),
+			Typed: ({ field, text }) =>
+				$.evolve({
+					drafts: { ...drafts, [field]: text },
+					unsaved: [...unsaved.filter((each) => each !== field), field],
+				}),
+			Rested: () =>
+				$.evolve({ unsaved: unsaved.filter((field) => field === 'name') }).run(
+					...edit(typed(unsaved.filter((field) => field !== 'name'))),
+				),
+			Left: ({ field }) => {
+				const { [field]: _, ...rest } = drafts
+				return $.evolve({
+					drafts: rest,
+					unsaved: unsaved.filter((each) => each !== field),
+				}).run(...(unsaved.includes(field) ? edit(typed([field])) : []))
+			},
+			SlidMemory: ({ memory }) => $.evolve({ memory }),
+			Customized: ({ section }) => {
+				const { client, shared } = $.queries
+				if (!AsyncResult.isSuccess(client) || !AsyncResult.isSuccess(shared)) return $.model
+				return $.evolve({
+					customized: [...$.model.customized.filter((each) => each !== section), section],
+				}).run(
+					...edit(
+						$.model.lastCustom[section] ??
+							appValues(section, {
+								client: client.value,
+								shared: shared.value,
+								javaPath: windowless(defaultJava($.queries)) || null,
+							}),
+					),
+				)
+			},
+			Reset: ({ section }) => {
+				const saved = typed(unsaved)
+				const current = { ...instance, ...saved, link: instance.link }
+				return $.evolve({
+					customized: $.model.customized.filter((each) => each !== section),
+					...(customizes(current, section)
+						? {
+								lastCustom: { ...$.model.lastCustom, [section]: customValues(current, section) },
+							}
+						: {}),
+					...(section === 'java' ? { memory: null } : {}),
+					drafts: {},
+					unsaved: [],
+				}).run(...edit({ ...saved, ...resetSection(section) }))
+			},
+			ClickedAppSettings: ({ section }) =>
+				flush().emit(InstanceSettingsModalEvents.OpenAppSettings({ tab: appSettingsTab[section] })),
+			ClickedRandomizeIcon: () =>
+				$.run(
+					RandomizeInstanceIcon.make({
+						instanceId: instance.id,
+						current: instance.iconConfig,
+					}).pipe(done),
+				),
+			ClickedIcon: ({ change }) =>
+				$.run(ChangeInstanceIcon.make({ instanceId: instance.id, change }).pipe(done)),
+			ToggledIconEditor: ({ open }) => $.evolve({ iconEditor: open }),
+			SavedIcon: ({ config, symbolAsset }) =>
+				$.run(
+					SaveEditedIcon.make({ instanceId: instance.id, config, symbolAsset }).pipe(
+						Command.match({
+							onSuccess: () => Message.ToggledIconEditor({ open: false }),
+							onFailure: (error) => Message.Failed({ reason: error.reason }),
+						}),
+					),
+				),
+			ClickedDuplicate: () => $.emit(InstanceSettingsModalEvents.Duplicate()),
+			ClickedDelete: () => $.emit(InstanceSettingsModalEvents.Delete()),
+			Done: () => $.evolve({ memory: null }),
+			Failed: ({ reason }) =>
+				$.send(
+					Notifications,
+					NotificationChange.Added({
+						notification: {
+							title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+							text: reason,
+							type: 'error',
+						},
 					}),
 				),
-			),
-		ClickedDuplicate: ($) => $.emit(InstanceSettingsModalEvents.Duplicate()),
-		ClickedDelete: ($) => $.emit(InstanceSettingsModalEvents.Delete()),
-		Done: ($) => $.evolve({ memory: null }),
-		Failed: ($, { reason }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
-						text: reason,
-						type: 'error',
-					},
-				}),
-			),
-		RequestedHide: ($) => $.emit(InstanceSettingsModalEvents.Closed()),
+			RequestedHide: () => flush().emit(InstanceSettingsModalEvents.Closed()),
+		})
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
@@ -439,7 +519,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 		const client = AsyncResult.isSuccess(h.queries.client) ? h.queries.client.value : undefined
 		const shared = AsyncResult.isSuccess(h.queries.shared) ? h.queries.shared.value : undefined
 		const draft = (field: DraftField, saved: string) => model.drafts[field] ?? saved
-		/** An input that saves its text when it loses focus. */
+		/** An input that saves its text once typing rests. */
 		const draftInput = (
 			field: DraftField,
 			saved: string,
@@ -455,58 +535,61 @@ const InstanceSettingsModalNoDeps = Html.component({
 				...(options.type === undefined ? {} : { type: options.type }),
 				inputAttrs: { 'aria-label': options.label },
 				onInput: (text) => Message.Typed({ field, text: String(text ?? '') }),
-				input: (input) => input.on('change', Message.Committed({ field })),
+				input: (input) => input.on('blur', Message.Left({ field })),
 			})
 		const heading = (text: string) =>
 			h.h2.class('m-0 text-lg font-semibold text-contrast').children(text)
 
+		const isCustom = (section: CustomSection) =>
+			customizes(instance, section) || model.customized.includes(section)
 		/**
 		 * The line over a section that follows the App: where its values come from, a way to the App
-		 * settings and to customize, or back to the defaults. While it follows the App, its fields
-		 * show the App's values and take no input.
+		 * settings and to customize, or back to the defaults.
 		 */
+		const sourceHeader = (section: CustomSection, title: string) => {
+			const custom = isCustom(section)
+			return h.div
+				.class(
+					'flex items-center justify-between gap-4 border-0 border-b border-solid border-surface-5 pb-6',
+				)
+				.children(
+					h.div
+						.class('flex min-w-0 flex-col gap-1')
+						.children(
+							heading(title),
+							h.p
+								.class('m-0 text-secondary')
+								.children(t(custom ? messages.usingCustom : messages.usingDefaults)),
+						),
+					custom
+						? Button(h, {})
+								.class('shrink-0')
+								.on('click', Message.Reset({ section }))
+								.children(
+									RotateClockwiseIcon(h).attr('aria-hidden', 'true'),
+									t(messages.resetToDefaults),
+								)
+						: h.div
+								.class('flex shrink-0 items-center gap-2')
+								.children(
+									Button(h, {})
+										.on('click', Message.ClickedAppSettings({ section }))
+										.children(SettingsIcon(h).attr('aria-hidden', 'true'), t(messages.appSettings)),
+									Button(h, { type: 'colored', color: 'brand' })
+										.on('click', Message.Customized({ section }))
+										.children(EditIcon(h).attr('aria-hidden', 'true'), t(messages.customize)),
+								),
+				)
+		}
+		/** While a section follows the App, its fields show the App's values and take no input. */
 		const sourced = <R = never>(
 			section: CustomSection,
 			title: string,
 			...children: ReadonlyArray<View.Content<Message, R>>
 		) => {
-			const custom = customizes(instance, section) || model.customized.includes(section)
+			const custom = isCustom(section)
 			return h.div.class('flex flex-col gap-6').children(
-				h.div
-					.class(
-						'flex items-center justify-between gap-4 border-0 border-b border-solid border-surface-5 pb-6',
-					)
-					.children(
-						h.div
-							.class('flex min-w-0 flex-col gap-1')
-							.children(
-								heading(title),
-								h.p
-									.class('m-0 text-secondary')
-									.children(t(custom ? messages.usingCustom : messages.usingDefaults)),
-							),
-						custom
-							? Button(h, {})
-									.class('shrink-0')
-									.on('click', Message.Reset({ section }))
-									.children(
-										RotateClockwiseIcon(h).attr('aria-hidden', 'true'),
-										t(messages.resetToDefaults),
-									)
-							: h.div
-									.class('flex shrink-0 items-center gap-2')
-									.children(
-										Button(h, {})
-											.on('click', Message.ClickedAppSettings({ section }))
-											.children(
-												SettingsIcon(h).attr('aria-hidden', 'true'),
-												t(messages.appSettings),
-											),
-										Button(h, { type: 'colored', color: 'brand' })
-											.on('click', Message.Customized({ section }))
-											.children(EditIcon(h).attr('aria-hidden', 'true'), t(messages.customize)),
-									),
-					),
+				sourceHeader(section, title),
 				h.div
 					.class(
 						'flex flex-col transition-opacity',
@@ -519,7 +602,6 @@ const InstanceSettingsModalNoDeps = Html.component({
 		}
 
 		const generalTab = () => {
-			const groups = AsyncResult.isSuccess(h.queries.groups) ? h.queries.groups.value : undefined
 			const channelDescription = {
 				release: messages.releaseDescription,
 				beta: messages.betaDescription,
@@ -559,20 +641,24 @@ const InstanceSettingsModalNoDeps = Html.component({
 						maxlength: 80,
 						wrapperClass: 'w-full max-w-md',
 						onInput: (text) => Message.Typed({ field: 'name', text: String(text ?? '') }),
-						input: (input) => input.on('change', Message.Committed({ field: 'name' })),
+						input: (input) => input.on('blur', Message.Left({ field: 'name' })),
 					}),
 				),
 				instance.installStage === 'installed' &&
-					h.div
-						.class('mt-6 flex flex-col gap-2.5')
-						.children(
-							heading(t(messages.duplicateInstance)),
-							Button(h, { disabled: instance.quarantined })
+					h.div.class('mt-6 flex flex-col gap-2.5').children(
+						heading(t(messages.duplicateInstance)),
+						HoverTip(h, {
+							key: 'duplicate',
+							text: instance.quarantined ? t(messages.duplicateLocked) : undefined,
+							labelled: false,
+							class: 'w-max',
+							trigger: Button(h, { disabled: instance.quarantined })
 								.class('w-max')
 								.on('click', Message.ClickedDuplicate())
 								.children(CopyIcon(h).attr('aria-hidden', 'true'), t(messages.duplicateButton)),
-							h.p.class('m-0').children(t(messages.duplicateDescription)),
-						),
+						}),
+						h.p.class('m-0').children(t(messages.duplicateDescription)),
+					),
 				h.div.class('mt-6 flex flex-col gap-2.5').children(
 					heading(t(messages.updateChannel)),
 					SegmentedControl(h, {
@@ -588,30 +674,16 @@ const InstanceSettingsModalNoDeps = Html.component({
 					h.p.class('m-0').children(t(channelDescription[instance.updateChannel])),
 				),
 				h.div.class('mt-6 flex flex-col gap-2.5').children(
-					heading(t(messages.groups)),
-					groups === undefined || groups.groups.length === 0
-						? h.p.class('m-0').children(t(messages.noGroups))
-						: h.div.class('flex flex-col gap-2').children(
-								groups.groups.map((group) =>
-									Checkbox(h, {
-										key: `group:${group.id}`,
-										value: (groups.memberships[instance.id] ?? []).includes(group.id),
-										label: group.name,
-										onInput: () => Message.ToggledGroup({ groupId: group.id }),
-									}),
-								),
-							),
+					heading(t(messages.deleteInstance)),
+					Button(h, { type: 'colored', color: 'red', disabled: h.props.deleting })
+						.class('w-fit')
+						.on('click', Message.ClickedDelete())
+						.children(
+							TrashIcon(h).attr('aria-hidden', 'true'),
+							t(h.props.deleting ? messages.deleting : messages.deleteButton),
+						),
+					h.p.class('m-0').children(t(messages.deleteDescription)),
 				),
-				h.div
-					.class('mt-6 flex flex-col gap-2.5')
-					.children(
-						heading(t(messages.deleteInstance)),
-						Button(h, { type: 'colored', color: 'red' })
-							.class('w-fit')
-							.on('click', Message.ClickedDelete())
-							.children(TrashIcon(h).attr('aria-hidden', 'true'), t(messages.deleteButton)),
-						h.p.class('m-0').children(t(messages.deleteDescription)),
-					),
 			)
 		}
 
@@ -625,27 +697,19 @@ const InstanceSettingsModalNoDeps = Html.component({
 			const recommended = AsyncResult.isSuccess(h.queries.recommendedJava)
 				? h.queries.recommendedJava.value
 				: null
-			const defaultJavaPath =
-				recommended === null || !AsyncResult.isSuccess(h.queries.javaVersions)
-					? ''
-					: (h.queries.javaVersions.value.find((java) => java.parsedVersion === recommended)
-							?.path ?? '')
 			return sourced(
 				'java',
 				t(messages.javaHeading),
 				javaSection(
 					t(messages.memory),
-					AsyncResult.isSuccess(h.queries.systemMemory)
-						? memorySlider(h, {
-								systemKiB: h.queries.systemMemory.value,
-								value: memory,
-								label: t(messages.memory),
-								onInput: (memory) => Message.SlidMemory({ memory }),
-								onChange: (maximum) => Message.Changed({ update: { memory: { maximum } } }),
-							})
-						: h.div
-								.attrs({ role: 'status', 'aria-label': t(commonMessages.loadingLabel) })
-								.class('h-10 rounded-lg bg-surface-3'),
+					MemorySlider(h, {
+						key: 'memory',
+						props: { value: memory, label: t(messages.memory) },
+						onEmit: {
+							Slid: ({ value }) => Message.SlidMemory({ memory: value }),
+							Rested: ({ value }) => Message.Changed({ update: { memory: { maximum: value } } }),
+						},
+					}),
 				),
 				h.section.class('flex flex-col').children(
 					h.div
@@ -661,7 +725,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 						JavaSelector(h, {
 							key: 'java-path',
 							props: {
-								path: instance.javaPath ?? defaultJavaPath,
+								path: instance.javaPath ?? defaultJava(h.queries),
 								version: null,
 								placeholder: t(messages.javaPathPlaceholder),
 							},
@@ -705,7 +769,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 				h.div.class('flex items-center justify-between gap-4').children(
 					h.div
 						.class('flex flex-col gap-1')
-						.children(heading(title), h.p.class('m-0 leading-tight').children(description)),
+						.children(heading(title), h.p.class('m-0').children(description)),
 					Input(h, {
 						key: field,
 						id: field,
@@ -714,10 +778,9 @@ const InstanceSettingsModalNoDeps = Html.component({
 						placeholder,
 						autocomplete: 'off',
 						disabled: fullscreen,
-						wrapperClass: 'w-[250px] shrink-0',
 						inputAttrs: { 'aria-label': title },
 						onInput: (text) => Message.Typed({ field, text: String(text ?? '') }),
-						input: (input) => input.on('change', Message.Committed({ field })),
+						input: (input) => input.on('blur', Message.Left({ field })),
 					}),
 				)
 			return sourced(
@@ -749,6 +812,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 				description: string,
 			) =>
 				SettingsFieldRow(h, {
+					tight: false,
 					title,
 					description,
 					control: draftInput(field, instance.hooks[field] ?? shared?.hooks[field] ?? '', {
@@ -801,60 +865,74 @@ const InstanceSettingsModalNoDeps = Html.component({
 
 		const sandboxTab = () => {
 			const defaults = client?.sandbox
-			if (defaults === undefined) return sourced('sandbox', t(messages.sandboxHeading))
 			const overrides = instance.sandbox
-			return sourced(
-				'sandbox',
-				t(messages.sandboxHeading),
-				SandboxSettingsForm(h, {
-					key: 'sandbox-form',
-					props: {
-						settings: {
-							mode: overrides.mode ?? defaults.mode,
-							allowNetwork: overrides.allowNetwork ?? defaults.allowNetwork,
-							allowDownloads: overrides.allowDownloads ?? defaults.allowDownloads,
-							allowDocuments: overrides.allowDocuments ?? defaults.allowDocuments,
-							extraPaths: overrides.extraPaths ?? defaults.extraPaths,
+			return h.div.class('flex flex-col gap-6').children(
+				sourceHeader('sandbox', t(messages.sandboxHeading)),
+				defaults !== undefined &&
+					SandboxSettingsForm(h, {
+						key: 'sandbox-form',
+						props: {
+							settings: {
+								mode: overrides.mode ?? defaults.mode,
+								allowNetwork: overrides.allowNetwork ?? defaults.allowNetwork,
+								allowDownloads: overrides.allowDownloads ?? defaults.allowDownloads,
+								allowDocuments: overrides.allowDocuments ?? defaults.allowDocuments,
+								extraPaths: overrides.extraPaths ?? defaults.extraPaths,
+							},
+							instance: true,
+							disabled: !isCustom('sandbox'),
 						},
-						instance: true,
-					},
-					onEmit: { Changed: ({ settings }) => Message.Changed({ update: { sandbox: settings } }) },
-				}),
+						onEmit: {
+							Changed: ({ settings }) => Message.Changed({ update: { sandbox: settings } }),
+						},
+					}),
 			)
 		}
 
-		const tabs = sidebarTabs(intl)
-		const content =
-			model.tab === 'general'
+		const tabs = sidebarTabs(intl, managesShare(instance))
+		const tab = tabs.some(({ value }) => value === model.tab) ? model.tab : 'general'
+		const { client: clientLoad, shared: sharedLoad, javaVersions, recommendedJava } = h.queries
+		const loading =
+			isCustomSection(tab) &&
+			(AsyncResult.isInitial(clientLoad) ||
+				AsyncResult.isInitial(sharedLoad) ||
+				(tab === 'java' &&
+					(AsyncResult.isInitial(javaVersions) || AsyncResult.isInitial(recommendedJava))))
+		const content = loading
+			? h.div.class('py-2').children(LoadingIndicator(h))
+			: tab === 'general'
 				? generalTab()
-				: model.tab === 'installation'
+				: tab === 'installation'
 					? InstanceInstallation(h, {
 							key: 'installation',
 							props: { instance },
 							onEmit: { Started: () => Message.RequestedHide() },
 						})
-					: model.tab === 'troubleshooting'
-						? InstanceTroubleshooting(h, {
-								key: 'troubleshooting',
-								props: {
-									instance: { id: instance.id, name: instance.name, iconPath: instance.iconPath },
-								},
-							})
-						: model.tab === 'sandbox'
-							? sandboxTab()
-							: model.tab === 'java'
-								? javaTab()
-								: model.tab === 'window'
-									? windowTab()
-									: hooksTab()
+					: tab === 'sharing'
+						? InstanceSharingSettings(h, { key: 'sharing', props: { instance } })
+						: tab === 'troubleshooting'
+							? InstanceTroubleshooting(h, {
+									key: 'troubleshooting',
+									props: {
+										instance: { id: instance.id, name: instance.name, iconPath: instance.iconPath },
+									},
+								})
+							: tab === 'sandbox'
+								? sandboxTab()
+								: tab === 'java'
+									? javaTab()
+									: tab === 'window'
+										? windowTab()
+										: hooksTab()
 		return h.div.class('contents').children(
 			TabbedModal(h, {
 				props: {
 					open: h.props.open,
 					header: t(messages.header),
 					tabs,
-					selected: model.tab,
+					selected: tab,
 					hasBreadcrumb: true,
+					opensOnPage: h.props.section !== undefined,
 					width: '1080px',
 					short: true,
 				},
@@ -885,7 +963,7 @@ const InstanceSettingsModalNoDeps = Html.component({
 })
 
 /** The sidebar: the instance's own sections, then the game's. */
-const sidebarTabs = (intl: VIntl): ReadonlyArray<TabbedModalTab> => {
+const sidebarTabs = (intl: VIntl, sharing: boolean): ReadonlyArray<TabbedModalTab> => {
 	const t = intl.formatMessage
 	const instance = t(messages.instanceCategory)
 	const game = t(messages.gameCategory)
@@ -897,6 +975,9 @@ const sidebarTabs = (intl: VIntl): ReadonlyArray<TabbedModalTab> => {
 			icon: WrenchIcon,
 			category: instance,
 		},
+		...(sharing
+			? [{ value: 'sharing', label: t(messages.sharing), icon: UsersIcon, category: instance }]
+			: []),
 		{
 			value: 'troubleshooting',
 			label: t(troubleshootingMessages.tabTitle),
@@ -919,13 +1000,10 @@ const sidebarTabs = (intl: VIntl): ReadonlyArray<TabbedModalTab> => {
 export const InstanceSettingsModal = InstanceSettingsModalNoDeps.pipe(
 	Component.provide(
 		Layer.mergeAll(
-			InstanceGroups.layer,
 			WatchClientSettings.layer,
 			WatchSharedSettings.layer,
-			SystemMemory.layer,
 			RecommendedJava.layer,
 			JavaVersions.layer,
-			SetInstanceGroups.layer,
 			ChangeInstanceIcon.layer,
 			RecentIcons.layer,
 			RandomizeInstanceIcon.layer,

@@ -77,10 +77,13 @@ export class JumpServer extends Query.Service<JumpServer>()('playing/JumpServer'
 }
 export type JumpServerState = typeof JumpServer.success.Type
 
-/** Pings the servers in Jump in again. */
-export class RefreshJumpServers extends Command.Service<RefreshJumpServers>()(
-	'playing/RefreshJumpServers',
-	{ args: {}, invalidates: () => [JumpServer] },
+/** Pings a server again. */
+export class RefreshJumpServer extends Command.Service<RefreshJumpServer>()(
+	'playing/RefreshJumpServer',
+	{
+		args: { instanceId: Schema.String, address: Schema.String },
+		invalidates: (args) => [JumpServer.entry(args)],
+	},
 ) {
 	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
 }

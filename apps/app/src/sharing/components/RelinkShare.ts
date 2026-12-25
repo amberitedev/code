@@ -156,7 +156,7 @@ const Message = UiSchema.TaggedEnum({
  */
 export const RelinkShare = Html.component({
 	name: 'RelinkShare',
-	props: Schema.Struct({ instance: Instance }),
+	props: Schema.Struct({ instance: Instance, offline: Schema.Boolean }),
 	model: Schema.Struct({
 		open: Schema.Boolean,
 		/** Counts the openings, so a lookup from an earlier one is ignored. */
@@ -264,7 +264,7 @@ export const RelinkShare = Html.component({
 							blocker.type === 'already_linked'
 								? t(messages.alreadyLinked, { name: blocker.instanceName })
 								: t(blocker.type === 'not_owner' ? messages.notOwner : messages.serverManaged),
-					}),
+					}).class('shadow-none'),
 				blocker === null &&
 					(preview.gameVersionMismatch || preview.loaderMismatch) &&
 					Admonition(h, {
@@ -276,7 +276,7 @@ export const RelinkShare = Html.component({
 							loader: formatLoaderLabel(preview.loader),
 							gameVersion: preview.gameVersion,
 						}),
-					}),
+					}).class('shadow-none'),
 				blocker === null && h.span.class('text-primary').children(t(messages.confirmBody)),
 			]
 
@@ -287,7 +287,7 @@ export const RelinkShare = Html.component({
 						.children(
 							h.h2.class('m-0 text-lg font-semibold text-contrast').children(t(messages.title)),
 							h.div.children(
-								Button(h, { disabled: !signedIn })
+								Button(h, { disabled: !signedIn || h.props.offline })
 									.on('click', Message.Opened())
 									.children(LinkIcon(h).attr('aria-hidden', 'true'), t(messages.open)),
 							),

@@ -47,6 +47,7 @@ import { SERVER_LANGUAGES } from '../../utils/server-search.ts'
 import { formatTag } from '../../utils/tag-messages.ts'
 import { Avatar } from '../base/Avatar.ts'
 import { BasicMarkdownText } from '../base/BasicMarkdownText.ts'
+import { ButtonFrame } from '../base/buttons/ButtonFrame.ts'
 import { IntlFormatted } from '../base/IntlFormatted.ts'
 import { getLoaderIcon } from '../base/TagIcon.ts'
 import { TagItem } from '../base/TagItem.ts'
@@ -93,8 +94,8 @@ const messages = defineMessages({
 	source: { id: 'project.about.links.source', defaultMessage: 'View source' },
 	wiki: { id: 'project.about.links.wiki', defaultMessage: 'Visit wiki' },
 	discord: { id: 'project.about.links.discord', defaultMessage: 'Join Discord server' },
-	site: { id: 'project.about.links.site', defaultMessage: 'Visit site' },
-	store: { id: 'project.about.links.store', defaultMessage: 'Visit store' },
+	site: { id: 'project.about.links.site', defaultMessage: 'Visit website' },
+	store: { id: 'project.about.links.store', defaultMessage: 'Visit store page' },
 	donateBmac: { id: 'project.about.links.donate.bmac', defaultMessage: 'Buy Me a Coffee' },
 	donatePatreon: { id: 'project.about.links.donate.patreon', defaultMessage: 'Donate on Patreon' },
 	donatePayPal: { id: 'project.about.links.donate.paypal', defaultMessage: 'Donate on PayPal' },
@@ -203,6 +204,8 @@ type CompatibilityProject = {
 	readonly projectType: string
 	readonly loaders: ReadonlyArray<string>
 	readonly versions: ReadonlyArray<string>
+	readonly clientSide: string
+	readonly serverSide: string
 }
 
 type CompatibilityV3 = {
@@ -255,6 +258,29 @@ const environmentTags: ReadonlyArray<{
 	},
 ]
 
+/** The environments v2 knows of, for a mod or modpack whose v3 environments are unknown. */
+const legacyEnvironmentTags = ({
+	projectType,
+	clientSide: client,
+	serverSide: server,
+}: CompatibilityProject) => {
+	if (projectType !== 'mod' && projectType !== 'modpack') return []
+	if (client === server && (client === 'unsupported' || client === 'unknown')) return []
+	const bothOptional = client === 'optional' && server === 'optional'
+	const known = (side: string) => side !== 'unsupported' && side !== 'unknown'
+	return [
+		...((client === 'required' && server !== 'required') || bothOptional
+			? [{ icon: ClientIcon, message: messages.clientSide }]
+			: []),
+		...((server === 'required' && client !== 'required') || bothOptional
+			? [{ icon: ServerIcon, message: messages.serverSide }]
+			: []),
+		...(known(client) && known(server)
+			? [{ icon: MonitorSmartphoneIcon, message: messages.clientAndServer }]
+			: []),
+	]
+}
+
 /** Game versions, platforms and supported environments of a project, as the old sidebar showed. */
 export const ProjectSidebarCompatibility = <M>(
 	h: Html.H<M>,
@@ -285,9 +311,7 @@ export const ProjectSidebarCompatibility = <M>(
 	const showEnvironments =
 		(projectV3?.projectTypes?.some((type) => type === 'mod' || type === 'modpack') ?? false) &&
 		environments.some((environment) => environment !== 'unknown')
-	const tags = environmentTags.filter((tag) =>
-		environments.some((environment) => tag.environments.includes(environment)),
-	)
+	const tags = showEnvironments ? environmentTagsOf(environments) : legacyEnvironmentTags(project)
 	return section(h).children(
 		heading(h, intl.formatMessage(messages.compatibility)),
 		h.section
@@ -315,11 +339,13 @@ export const ProjectSidebarCompatibility = <M>(
 							}),
 				),
 			),
-		showEnvironments &&
+		(showEnvironments || tags.length > 0) &&
 			h.section
 				.class('flex flex-col gap-3')
 				.children(
-					subheading(h, intl.formatMessage(messages.environments)),
+					subheading(h, intl.formatMessage(messages.environments)).class(
+						!showEnvironments && '!font-semibold',
+					),
 					h.div
 						.class('flex flex-wrap gap-1')
 						.children(
@@ -424,7 +450,6 @@ export const ProjectSidebarTags = <M>(
 			readonly categories: ReadonlyArray<string>
 			readonly additionalCategories: ReadonlyArray<string>
 		}
-		readonly onTag?: ((tag: string) => M) | undefined
 	},
 ) => {
 	const all = [...project.categories, ...project.additionalCategories]
@@ -496,6 +521,9 @@ export const ProjectSidebarCreators = <M>(
 	return section(h).children(
 		heading(h, intl.formatMessage(messages.creators)),
 		h.div.class('flex flex-col gap-3 font-semibold').children(
+			!organization &&
+				sorted.length === 0 &&
+				h.span.class('text-red').children("Error: Project has no members. This shouldn't happen."),
 			organization
 				? [
 						carded(h.a.key('organization'), organization.id)
@@ -811,7 +839,7 @@ export const ProjectSidebarDetails = <M>(
 						item(
 							'derivative',
 							GitForkIcon,
-							h.div.class('flex flex-col gap-3').children(
+							h.div.class('flex flex-col gap-2').children(
 								h.span.children(titled(messages.derivativeWork)),
 								shownSources.map((source, index) =>
 									h.div
@@ -916,8 +944,11 @@ export type RequiredContent = {
 	readonly name: string
 	readonly versionNumber: string
 	readonly icon?: string | null | undefined
-	/** The server project is its own modpack: no links, and a tooltip says so. */
+	/** The server project is its own modpack, which a tooltip says. */
 	readonly custom: boolean
+	/** Where the modpack and that version of it open, unless it is this project's own. */
+	readonly href?: string | undefined
+	readonly versionHref?: string | undefined
 	readonly downloadUrl?: string | undefined
 }
 
@@ -936,8 +967,6 @@ export const ProjectSidebarServerInfo = <M>(
 		region,
 		languages,
 		onCopy,
-		onContentName,
-		onContentVersion,
 	}: {
 		readonly intl: VIntl
 		readonly address: string
@@ -951,20 +980,29 @@ export const ProjectSidebarServerInfo = <M>(
 		readonly region: string | null | undefined
 		readonly languages: ReadonlyArray<string>
 		readonly onCopy: M
-		readonly onContentName: M | undefined
-		readonly onContentVersion: M | undefined
 	},
 ) => {
 	const title = (text: string) =>
 		h.h3.class('m-0 text-base font-semibold leading-none text-primary').children(text)
-	const line = (className: string, tooltip: string, text: string, message: M | undefined) =>
-		message === undefined
-			? h.div.class(className).attr('title', tooltip).children(text)
-			: h.div
-					.class(className, 'cursor-pointer hover:underline')
-					.attr('title', tooltip)
-					.on('click', message)
-					.children(text)
+	const line = (
+		key: string,
+		className: string,
+		tooltip: string,
+		text: string,
+		href: string | undefined,
+	) =>
+		Tooltip(h, {
+			key,
+			text: tooltip,
+			trigger: h.a
+				.attrs({ href, tabindex: '0' })
+				.class(
+					'block max-w-full truncate text-sm text-primary',
+					className,
+					href !== undefined && 'hover:underline',
+				)
+				.children(text),
+		})
 	const hasVersions = versions.length > 0
 	if (
 		address === '' &&
@@ -977,25 +1015,22 @@ export const ProjectSidebarServerInfo = <M>(
 	return section(h).children(
 		heading(h, intl.formatMessage(messages.serverDetails)),
 		address !== '' &&
-			h.div
-				.key('address')
-				.on('click', onCopy)
-				.class(
-					'flex h-12 cursor-pointer items-center justify-between gap-2 rounded-2xl bg-button-bg px-3 pr-1.5 transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
-				)
-				.children(
-					Tooltip(h, {
-						key: 'address',
-						text: intl.formatMessage(messages.serverAddressTooltip),
-						trigger: h.button
-							.attr('type', 'button')
-							.class(
-								'm-0 min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[length:inherit] font-semibold text-primary',
-							)
-							.children(address),
-					}),
-					h.div.class('grid h-9 w-9 place-content-center').children(CopyIcon(h).class('shrink-0')),
-				),
+			Tooltip(h, {
+				key: 'address',
+				text: intl.formatMessage(messages.serverAddressTooltip),
+				trigger: h.button
+					.attr('type', 'button')
+					.on('click', onCopy)
+					.class(
+						'm-0 flex h-12 w-full cursor-pointer items-center justify-between gap-2 rounded-2xl border-0 bg-button-bg py-0 pl-3 pr-1.5 text-left font-[inherit] text-[length:inherit] text-primary transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
+					)
+					.children(
+						h.span.class('min-w-0 truncate font-semibold').children(address),
+						h.span
+							.class('grid h-9 w-9 shrink-0 place-content-center')
+							.children(CopyIcon(h).class('shrink-0').attr('aria-hidden', 'true')),
+					),
+			}),
 		requiredContent !== null &&
 			h.section
 				.key('required')
@@ -1015,25 +1050,28 @@ export const ProjectSidebarServerInfo = <M>(
 										alt: '',
 										size: '34px',
 										raised: true,
+										class: '!rounded-xl !shadow-none',
 									},
 								}),
 								h.div
 									.class('flex flex-col items-start overflow-hidden')
 									.children(
 										line(
-											'max-w-full truncate text-sm font-semibold',
+											'required-name',
+											'font-semibold',
 											requiredContent.custom
 												? intl.formatMessage(messages.customModpack)
 												: requiredContent.name,
 											requiredContent.name,
-											onContentName,
+											requiredContent.href,
 										),
 										requiredContent.versionNumber !== '' &&
 											line(
-												'max-w-full truncate text-sm font-medium',
+												'required-version',
+												'font-medium',
 												requiredContent.versionNumber,
 												requiredContent.versionNumber,
-												onContentVersion,
+												requiredContent.versionHref,
 											),
 									),
 							),
@@ -1041,16 +1079,13 @@ export const ProjectSidebarServerInfo = <M>(
 								Tooltip(h, {
 									key: 'required-download',
 									text: intl.formatMessage(messages.downloadModpack),
-									trigger: h.a
+									trigger: ButtonFrame(h.a, { type: 'quiet', iconOnly: true, circular: true })
 										.attrs({
 											href: requiredContent.downloadUrl,
 											target: '_blank',
 											rel: 'noopener noreferrer',
 											'aria-label': intl.formatMessage(messages.downloadModpack),
 										})
-										.class(
-											'flex size-9 items-center justify-center rounded-full text-primary hover:bg-button-bg',
-										)
 										.children(DownloadIcon(h)),
 								}),
 						),
@@ -1082,7 +1117,7 @@ export const ProjectSidebarServerInfo = <M>(
 						),
 					),
 				),
-		(ping !== undefined || statusOnline || region) &&
+		(ping !== undefined || region) &&
 			h.section
 				.key('region')
 				.class('flex flex-col gap-3')

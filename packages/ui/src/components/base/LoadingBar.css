@@ -2,17 +2,23 @@
 	z-index: 999999;
 	pointer-events: none;
 	transform-origin: left;
+	height: 0;
 	opacity: 0;
-	transition: opacity 0.4s;
+	transition:
+		height 0.1s ease-out 0.5s,
+		opacity 0.4s 0.5s;
 }
 
-/* Dropping the animation snaps the bar to full width, so a finished load fades out complete.
+/* Dropping the animation snaps the bar to full width, so a finished load stays complete for half a second.
    A host runs its bar while anything inside it is `data-loading`, as a ReadyTransition is. */
 .modrinth-loading-bar.active,
 .loading-bar-host:has([data-loading]) .modrinth-loading-bar {
+	height: var(--loading-bar-height);
 	opacity: 1;
-	transition: opacity 0.1s linear var(--loading-bar-delay);
-	animation: modrinth-loading-bar-fill var(--loading-bar-duration) ease-out var(--loading-bar-delay)
+	transition:
+		height 0.1s ease-out var(--loading-bar-delay),
+		opacity 0.4s var(--loading-bar-delay);
+	animation: modrinth-loading-bar-fill var(--loading-bar-duration) linear var(--loading-bar-delay)
 		both;
 }
 
