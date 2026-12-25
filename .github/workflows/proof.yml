@@ -1,0 +1,76 @@
+name: Proof (temporary)
+# Tries a branch's Core as an installed service with a real Minecraft server. Never merged.
+on:
+  push:
+    branches: ['tmp/core-proof-**']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: true
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: 1
+      AMBERITE_ENV: staging
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: { submodules: true, persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - run: node scripts/ci-restore-mtimes.ts target/ci-mtimes.json
+      - run: corepack enable && pnpm install --frozen-lockfile --filter . --filter '@amberite/contracts...'
+      - run: cargo build -p copal --locked
+      - run: node .github/proof/proof.mjs target/debug/copal
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with: { node-version-file: .nvmrc }
+      - run: |
+          run=$(gh run list --workflow dev-programs.yml --branch "$(cat .github/proof/branch)" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run view "$run" --json headSha,url --jq '.headSha+" "+.url'
+          gh run download "$run" --dir programs
+          find programs -name 'copal*'
+          cp "$(find programs -name copal.exe | head -1)" copal.exe
+      - run: node .github/proof/proof.mjs copal.exe
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    env:
+      CARGO_INCREMENTAL: 1
+      CARGO_PROFILE_DEV_DEBUG: 0
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: { submodules: true, persist-credentials: false }
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with: { node-version-file: .nvmrc }
+      - run: Set-MpPreference -DisableRealtimeMonitoring $true
+        shell: pwsh
+      - run: |
+          if node scripts/ci-fetch-build.ts | zstd -dcq | tar -x; then
+            cp -r target/home/. ~/ && rm -r target/home
+          else
+            rm -rf target
+          fi
+      - run: node scripts/ci-restore-mtimes.ts target/dev/ci-mtimes.json
+      - run: corepack enable && pnpm install --frozen-lockfile --filter . --filter '@amberite/contracts...' --filter '@amberite/prewarm...'
+      - run: rustup toolchain install
+      - run: node scripts/dev-runner.ts test copal
