@@ -44,7 +44,7 @@ CREATE TABLE blocks (
   PRIMARY KEY(user_id,blocked_id), CHECK(user_id != blocked_id)
 );
 CREATE INDEX blocks_blocked ON blocks(blocked_id);
--- The accounts with an App open, as each one's `FriendsHub` keeps it.
+-- The accounts with an App open, as each one's `AccountHub` keeps it.
 CREATE TABLE online_accounts (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
 );
@@ -167,8 +167,8 @@ CREATE TABLE shared_instance_users (
 );
 CREATE INDEX shared_instance_users_user ON shared_instance_users(user_id);
 
--- `version_hash` is the hash of the version's sorted object hashes, which tickets and holdings
--- name. `bytes` is the sum of its distinct object sizes, and `added` the bytes of objects the
+-- `version_hash` is the hash of the version's sorted object hashes and their sizes, which tickets
+-- and holdings name. `bytes` is the sum of its distinct object sizes, and `added` the bytes of objects the
 -- previous kept version did not have (NULL counts the whole version). A version is ready once its
 -- home Core has confirmed it holds `version_hash`, and a version with no files is ready at once.
 -- `game_version` and `loader` copy the manifest's, so listing shares never reads R2. `objects`

@@ -100,6 +100,12 @@ async fn share(
         payload.instance_icon_config.as_ref().map(modrinth),
     )
     .await?;
+    if payload.version.is_some_and(|shown| shown != data.version) {
+        return Err(crate::ErrorKind::InputError(
+            "The shared instance was updated just now. Install it again to see what it has.".into(),
+        )
+        .into());
+    }
     let instance = shared_instance(engine, &data).await?;
     Ok((data, instance))
 }

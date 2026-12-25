@@ -31,7 +31,7 @@ pub fn handlers(
     let startup = move || startup.clone();
     let social = {
         let presence = Arc::clone(&presence);
-        move || presence.friends_socket.social().clone()
+        move || presence.main_socket.social().clone()
     };
     builder
         .handle_stream({
@@ -213,7 +213,7 @@ async fn changed<E: SocialError>(
     presence: &Presence,
     desktop: &Desktop,
 ) -> Result<(), Failure<E>> {
-    let socket = &presence.friends_socket;
+    let socket = &presence.main_socket;
     socket.connect(desktop).await.map_err(unavailable)
 }
 

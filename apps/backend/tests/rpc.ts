@@ -146,9 +146,16 @@ const objectsOf = (files: readonly PushedFile[]) =>
 		a < b ? -1 : 1,
 	)
 
-/** A version's hash: the hash of its distinct object hashes, sorted, as raw bytes. */
-export const rootOf = (files: readonly PushedFile[]) =>
-	sha256(Buffer.concat(objectsOf(files).map(([object]) => Buffer.from(object, 'hex'))))
+/** The distinct objects of `files` as a push lists them: every hash, then every size. */
+function listOf(files: readonly PushedFile[]) {
+	const objects = objectsOf(files)
+	const sizes = Buffer.alloc(objects.length * 4)
+	for (const [index, [, size]] of objects.entries()) sizes.writeUInt32LE(size, index * 4)
+	return Buffer.concat([...objects.map(([object]) => Buffer.from(object, 'hex')), sizes])
+}
+
+/** A version's hash: the hash of its list. */
+export const rootOf = (files: readonly PushedFile[]) => sha256(listOf(files))
 
 export const bytesOf = (files: readonly PushedFile[]) =>
 	objectsOf(files).reduce((sum, [, size]) => sum + size, 0)
@@ -164,8 +171,6 @@ export function versionOf(files: readonly PushedFile[], overrides: Partial<Versi
 		}),
 	)
 	const versionHash = rootOf(files)
-	const sizes = Buffer.alloc(objects.length * 4)
-	for (const [index, [, size]] of objects.entries()) sizes.writeUInt32LE(size, index * 4)
 	return {
 		payload: {
 			versionHash,
@@ -175,8 +180,7 @@ export function versionOf(files: readonly PushedFile[], overrides: Partial<Versi
 			loader: pushed.loader,
 		},
 		attachment: Buffer.concat([
-			...objects.map(([object]) => Buffer.from(object, 'hex')),
-			sizes,
+			listOf(files),
 			preview,
 			Buffer.from(JSON.stringify({ content: pushed, versionHash, externalFiles: files })),
 		]),

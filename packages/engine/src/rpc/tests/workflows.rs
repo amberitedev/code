@@ -697,6 +697,7 @@ fn join(instance_id: &str) -> CreateSharedInstance {
     CreateSharedInstance {
         instance_id: instance_id.into(),
         shared_instance_id: "share".into(),
+        version: None,
         name: "Friends".into(),
         manager_id: None,
         server_manager_name: None,
@@ -738,8 +739,7 @@ async fn a_shared_instance_is_attached_to_its_share_and_a_cancel_deletes_it() {
 }
 
 #[tokio::test]
-async fn a_share_the_backend_does_not_know_makes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
+async fn a_share_that_is_gone_or_not_as_it_was_shown_makes_nothing() {
     let fake = FakeBackend::default();
     fake.fail::<GetShare>(BackendError::NotFound(BackendNotFound {
         resource: NotFoundResource::Share,
@@ -750,20 +750,32 @@ async fn a_share_the_backend_does_not_know_makes_nothing() {
         .handle(fake.handler::<GetShare>())
         .build()
         .unwrap();
-    let engine = signed_in(dir.path(), &fake.serve(server).await).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
-    let execution_id = client
-        .call(CreateSharedInstanceDiscard(join("local:unknown")))
-        .await
-        .unwrap();
+    let gone = fake.serve(server).await;
+    let shown = CreateSharedInstance {
+        version: Some(2),
+        ..join("local:unknown")
+    };
+    for (backend, payload) in [
+        (gone, join("local:unknown")),
+        (share_backend().await, shown),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = signed_in(dir.path(), &backend).await;
+        let client = serve(Arc::clone(&engine), Arc::new(Host));
+        let execution_id = client
+            .call(CreateSharedInstanceDiscard(payload))
+            .await
+            .unwrap();
 
-    let rows =
-        watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
-            .await;
-    let error = failed_with(&rows, &execution_id).unwrap();
-    assert_eq!(error.phase, InstallPhaseId::PreparingInstance);
-    assert!(!exists(&engine, "local:unknown").await);
-    assert!(folders(&engine).is_empty());
+        let rows = watch_until(&client, |rows| {
+            failed_with(rows, &execution_id).is_some()
+        })
+        .await;
+        let error = failed_with(&rows, &execution_id).unwrap();
+        assert_eq!(error.phase, InstallPhaseId::PreparingInstance);
+        assert!(!exists(&engine, "local:unknown").await);
+        assert!(folders(&engine).is_empty());
+    }
 }
 
 #[tokio::test]

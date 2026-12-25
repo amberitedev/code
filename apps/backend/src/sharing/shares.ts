@@ -14,41 +14,48 @@ import type { Statement } from 'effect/sql'
 
 import { IMAGE_HEADERS, imageType } from '../common/images'
 import { iconConfigJson } from '../common/json'
-import { notifyUsers, type OnlineRow, onlineMembers, tellMembers } from '../common/notifications'
+import { onlineReaders, type OnlineRow, onlineMembers, tellMembers } from '../common/notifications'
 import { writeR2 } from '../common/r2'
-import { all, Bindings, Origin, run } from '../common/services'
+import { Bindings, Origin, run } from '../common/services'
+import { holdingsOf, orderDrops } from '../cores/orders'
 import type { Handlers } from '../served'
-import { type InstanceRow, PLAYERS, owned, sharer } from './access'
+import { type InstanceRow, owned, sharer } from './access'
 import { shareReads, sharesFrom, versionKey } from './pool'
 import { readShare, type SummaryRow, summary, summaryRow } from './read'
 
 // A share itself: naming and deleting it, its icon, and what it stores. Its first push makes it.
 
-/** Everything R2 keeps of the shares `which` picks from `shared_instances i`: read before they go. */
-export const storedKeys = Effect.fn('sharing.shares.storedKeys')(function* (
+/**
+ * What is stored of the shares `which` picks from `shared_instances i`, in R2 and on Cores, and who
+ * reads them: read before they go, for `dropStored` and for telling those readers.
+ */
+export const leavingShares = Effect.fn('sharing.shares.leavingShares')(function* (
 	which: Statement.Fragment,
 ) {
-	const rows = yield* all<{
-		id: string
-		icon: string | null
-		version: number | null
-	}>`SELECT i.id, i.icon, v.version FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id WHERE ${which}`
-	return [
-		...new Set(
-			rows.flatMap(({ id, icon, version }) => [
-				...(version === null ? [] : [versionKey(id, version)]),
-				...(icon === null ? [] : [iconKey(id, uploadOf(icon))]),
-			]),
-		),
-	]
+	const sql = yield* D1Client
+	const [rows, holdings, readers] = yield* Effect.orDie(
+		sql.batch([
+			sql<{
+				id: string
+				icon: string | null
+				version: number | null
+			}>`SELECT i.id, i.icon, v.version FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id WHERE ${which}`,
+			holdingsOf(sql, which),
+			onlineReaders(sql, which),
+		]),
+	)
+	const keys = rows.flatMap(({ id, icon, version }) => [
+		...(version === null ? [] : [versionKey(id, version)]),
+		...(icon === null ? [] : [iconKey(id, uploadOf(icon))]),
+	])
+	return { keys: Arr.dedupe(keys), holdings, readers }
 })
+type Leaving = Effect.Success<ReturnType<typeof leavingShares>>
 
 /** The most keys R2 deletes in one request. */
 const MAX_KEYS = 1000
 
-export const deleteKeys = Effect.fn('sharing.shares.deleteKeys')(function* (
-	keys: readonly string[],
-) {
+const deleteKeys = Effect.fn('sharing.shares.deleteKeys')(function* (keys: readonly string[]) {
 	const env = yield* Bindings
 	yield* Effect.forEach(
 		Arr.chunksOf(keys, MAX_KEYS),
@@ -57,23 +64,21 @@ export const deleteKeys = Effect.fn('sharing.shares.deleteKeys')(function* (
 	)
 })
 
-/** The Cores holding the files learn what to drop at their next full storage report. */
+/** Drops what the shares that `leavingShares` read before they went left in R2 and on Cores. */
+export const dropStored = Effect.fn('sharing.shares.dropStored')(function* ({
+	keys,
+	holdings,
+}: Pick<Leaving, 'keys' | 'holdings'>) {
+	yield* deleteKeys(keys)
+	yield* orderDrops(holdings)
+})
+
 export const deleteShare = Effect.fn('sharing.shares.deleteShare')(function* (id: string) {
 	const sql = yield* D1Client
-	const keys = yield* storedKeys(sql`i.id = ${id}`)
-	const [people] = yield* Effect.orDie(
-		sql.batch([
-			sql<{
-				user_id: string
-			}>`SELECT user_id FROM online_accounts WHERE user_id IN (SELECT user_id FROM shared_instance_users WHERE instance_id = ${id} AND joined_at IS NOT NULL UNION SELECT owner_id FROM shared_instances WHERE id = ${id} UNION SELECT p.user_id FROM ${sql.literal(PLAYERS)} WHERE s.instance_id = ${id} AND p.joined_at IS NOT NULL)`,
-			sql`DELETE FROM shared_instances WHERE id = ${id}`,
-		]),
-	)
-	yield* notifyUsers(
-		people.map((row) => row.user_id),
-		{ id, list: 'users', summary: null },
-	)
-	yield* deleteKeys(keys)
+	const leaving = yield* leavingShares(sql`i.id = ${id}`)
+	yield* run`DELETE FROM shared_instances WHERE id = ${id}`
+	yield* tellMembers(leaving.readers, { id, list: 'users', summary: null })
+	yield* dropStored(leaving)
 })
 
 /**
@@ -101,15 +106,21 @@ const iconKey = (share: string, upload: string) => `icons/${share}/${upload}`
 /** The upload an icon's URL names. */
 const uploadOf = (icon: string) => icon.slice(icon.lastIndexOf('/') + 1)
 
+/** The type of an icon's image, refused for anything a browser would not show as one. */
+export const iconType = (image: Uint8Array) =>
+	Effect.fromNullishOr(imageType(image)).pipe(
+		Effect.mapError(
+			() => new InvalidInput({ message: 'Icons must be PNG, JPEG, GIF or WebP images' }),
+		),
+	)
+
 /** Keeps `image` as an icon of the share, and answers the URL this backend serves it at. */
 const uploadIcon = Effect.fn('sharing.shares.uploadIcon')(function* (
 	share: string,
 	image: Uint8Array,
 ) {
 	const env = yield* Bindings
-	const contentType = imageType(image)
-	if (!contentType)
-		return yield* new InvalidInput({ message: 'Icons must be PNG, JPEG, GIF or WebP images' })
+	const contentType = yield* iconType(image)
 	const upload = SecureRandom.uuidV4Unsafe()
 	yield* writeR2(() =>
 		env.FILES.put(iconKey(share, upload), image, { httpMetadata: { contentType } }),

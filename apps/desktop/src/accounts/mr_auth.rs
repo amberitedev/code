@@ -39,7 +39,7 @@ pub async fn logout(
 async fn sign_out(state: &Desktop, presence: &Presence) -> engine::Result<()> {
     ModrinthCredentials::deactivate_all(state.pool()).await?;
     crate::accounts::self_hosted::set_sessions(&state.sessions, None);
-    presence.friends_socket.disconnect().await?;
+    presence.main_socket.disconnect().await?;
 
     Ok(())
 }
@@ -86,7 +86,7 @@ pub async fn remove_user(
 
     if ModrinthCredentials::get_active(state.db()).await?.is_none() {
         crate::accounts::self_hosted::set_sessions(&state.sessions, None);
-        presence.friends_socket.disconnect().await?;
+        presence.main_socket.disconnect().await?;
     }
 
     Ok(())
@@ -96,8 +96,8 @@ async fn reconnect_friends(
     state: &Desktop,
     presence: &Presence,
 ) -> engine::Result<()> {
-    if let Err(error) = presence.friends_socket.reconnect(state).await {
-        tracing::warn!("Failed to reconnect friends socket: {error}");
+    if let Err(error) = presence.main_socket.reconnect(state).await {
+        tracing::warn!("Failed to reconnect main socket: {error}");
     }
 
     Ok(())
@@ -112,7 +112,7 @@ pub async fn get_credentials(
         ModrinthCredentials::get_and_refresh(state.pool(), &state.sessions)
             .await?;
     if current.is_none() {
-        presence.friends_socket.disconnect().await?;
+        presence.main_socket.disconnect().await?;
     }
 
     crate::accounts::self_hosted::set_sessions(

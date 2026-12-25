@@ -375,11 +375,11 @@ const send =
 	(tag: 'CreateVersion' | 'CreateServerShareVersion', token: string) =>
 	({ share: id, base, payload, attachment }: Push) =>
 		attempt(tag, { id, base, name: NAME, ...payload }, token, attachment)
-/** Opens `token`'s friends socket, which sends the whole account, and closes it. */
+/** Opens `token`'s main socket, which sends the whole account, and closes it. */
 const connect = async (token: string) => {
 	requests++
 	const socket = new WebSocket(
-		`${url.replace(/^http/, 'ws').replace(/\/rpc$/, client.Paths.friends)}?code=${token}`,
+		`${url.replace(/^http/, 'ws').replace(/\/rpc$/, client.Paths.mainSocket)}?code=${token}`,
 	)
 	const outcome = await new Promise<string>((resolve) => {
 		socket.addEventListener('message', () => resolve('ok'), { once: true })
@@ -422,7 +422,7 @@ async function calls() {
 	await measure(COLD, first, (send) => send())
 
 	await measure('CheckHealth', RUNS, () => attempt('CheckHealth', undefined))
-	await measure(`friends socket (${FRIENDS} friends)`, RUNS, () => connect(owner))
+	await measure(`main socket (${FRIENDS} friends)`, RUNS, () => connect(owner))
 	await measure(`GetAccount (${FRIENDS} friends)`, RUNS, () =>
 		attempt('GetAccount', undefined, owner),
 	)

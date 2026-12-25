@@ -50,7 +50,7 @@ use account_rpcs::{
 const MICROSOFT_REDIRECT: &str = "https://login.live.com/oauth20_desktop.srf";
 const MICROSOFT_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// What the handlers reach: the engine once it starts, the friends socket a sign-in reconnects,
+/// What the handlers reach: the engine once it starts, the main socket a sign-in reconnects,
 /// and the Tauri app that opens the sign-in windows.
 #[derive(Clone)]
 pub struct AccountsHost {

@@ -1,8 +1,4 @@
-import {
-	FriendsClientMessage,
-	FriendsServerMessage,
-	type UserStatus,
-} from '@amberite/contracts/backend'
+import { MainClientMessage, MainServerMessage, type UserStatus } from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
 import { iso, nowMillis } from '../common/time'
 import * as Cause from 'effect/Cause'
@@ -28,10 +24,10 @@ type Connection = {
 }
 
 const encodeMessage = Schema.encodeSync(
-	Schema.fromJsonString(Schema.toCodecJson(FriendsServerMessage)),
+	Schema.fromJsonString(Schema.toCodecJson(MainServerMessage)),
 )
 const decodeMessage = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.toCodecJson(FriendsClientMessage)),
+	Schema.fromJsonString(Schema.toCodecJson(MainClientMessage)),
 )
 
 /**
@@ -40,7 +36,7 @@ const decodeMessage = Schema.decodeUnknownOption(
  * `revalidateSessions`. While it has a socket its account is in `online_accounts`, so a presence
  * change calls only the objects of friends who are online.
  */
-export class FriendsHub extends DurableObject<Env> {
+export class AccountHub extends DurableObject<Env> {
 	/** The last change of the account's activity setting, for a socket opening meanwhile. */
 	private activityChange: { readonly hidden: boolean } | null = null
 
@@ -104,7 +100,7 @@ export class FriendsHub extends DurableObject<Env> {
 	}
 
 	/** Sends each message to every online installation of this account. */
-	private send(messages: readonly FriendsServerMessage[]): void {
+	private send(messages: readonly MainServerMessage[]): void {
 		const sockets = this.online()
 		if (!sockets.length) return
 		const texts = messages.map((message) => encodeMessage(message))
@@ -113,25 +109,15 @@ export class FriendsHub extends DurableObject<Env> {
 
 	/** Sends this account the first letter and passes the others on (`deliver`). */
 	async relay([mine, ...others]: readonly Letter[]): Promise<void> {
-		if (mine) {
-			this.changes++
-			this.send(mine.messages)
-		}
-		await deliver(this.env, others)
+		await Promise.all([mine && this.receive(mine), deliver(this.env, others)])
 	}
 
-	/**
-	 * Sends the account `userId` what it now has in `parts`, after `messages`. Read here, so an
-	 * account with no App open reads nothing.
-	 */
-	async refresh(
-		userId: string,
-		parts: readonly AccountPart[],
-		messages: readonly FriendsServerMessage[],
-	): Promise<void> {
+	/** An account's parts are read here, so one with no App open reads nothing. */
+	private async receive({ to, messages, parts }: Letter): Promise<void> {
 		if (!this.online().length) return
 		this.changes++
-		const account = await this.latest(() => this.run(accountParts(userId, parts)))
+		if (!parts) return this.send(messages)
+		const account = await this.latest(() => this.run(accountParts(to, parts)))
 		this.send([...messages, { _tag: 'AccountChanged', account }])
 	}
 
@@ -143,7 +129,7 @@ export class FriendsHub extends DurableObject<Env> {
 	 */
 	async friendPresence(
 		[userId, ...others]: readonly string[],
-		message: FriendsServerMessage | null,
+		message: MainServerMessage | null,
 	): Promise<UserStatus[]> {
 		if (userId === undefined) return []
 		if (message) this.send([message])
@@ -258,11 +244,11 @@ export class FriendsHub extends DurableObject<Env> {
 	 */
 	private async broadcast(
 		userId: string,
-		gone: FriendsServerMessage | null = null,
+		gone: MainServerMessage | null = null,
 	): Promise<UserStatus[]> {
 		const friends = await this.run(onlineFriends(userId))
 		const status = this.status()
-		const message: FriendsServerMessage | null = status ? { _tag: 'StatusUpdate', status } : gone
+		const message: MainServerMessage | null = status ? { _tag: 'StatusUpdate', status } : gone
 		return tellPresence(this.env, friends, message)
 	}
 
@@ -279,18 +265,22 @@ function attachment(socket: WebSocket): Connection {
 const setOnline = (userId: string) =>
 	run`INSERT OR IGNORE INTO online_accounts (user_id) VALUES (${userId})`
 
-const onlineFriends = (userId: string) =>
+export const onlineFriends = (userId: string) =>
 	all<{
 		id: string
 	}>`SELECT o.user_id AS id FROM friends f JOIN online_accounts o ON o.user_id = CASE WHEN f.user_id = ${userId} THEN f.friend_id ELSE f.user_id END WHERE f.accepted = 1 AND (f.user_id = ${userId} OR f.friend_id = ${userId})`.pipe(
 		Effect.map((rows) => rows.map((row) => row.id)),
 	)
 
-/** Messages for one account. */
-type Letter = { readonly to: string; readonly messages: readonly FriendsServerMessage[] }
+/** Messages for one account, and then what it now has in `parts`. */
+export type Letter = {
+	readonly to: string
+	readonly messages: readonly MainServerMessage[]
+	readonly parts?: readonly AccountPart[]
+}
 
 /** The most accounts' objects one request calls. Each of them passes the rest on the same way. */
-const BRANCHES = 20
+const BRANCHES = 10
 
 /** `items` in at most `BRANCHES` groups, as even as they come. */
 const branches = <A>(items: readonly A[]) =>
@@ -298,43 +288,51 @@ const branches = <A>(items: readonly A[]) =>
 		items.filter((_, index) => index % BRANCHES === branch),
 	)
 
-/** Delivers each letter, in a few hops however many there are. */
+/**
+ * Delivers each letter, in a few hops however many there are. An object that a deploy just restarted
+ * fails the first call to it, so each is tried twice.
+ */
 const deliver = (env: Env, letters: readonly Letter[]) =>
-	Promise.all(branches(letters).map((group) => env.FRIENDS.getByName(group[0]!.to).relay(group)))
+	Promise.all(
+		branches(letters).map((group) => {
+			const relay = () => env.ACCOUNT_HUB.getByName(group[0]!.to).relay(group)
+			return relay().catch(relay)
+		}),
+	)
 
-/** `FriendsHub.friendPresence` of every one of `userIds`, in a few hops however many there are. */
+/** `AccountHub.friendPresence` of every one of `userIds`, in a few hops however many there are. */
 const tellPresence = async (
 	env: Env,
 	userIds: readonly string[],
-	message: FriendsServerMessage | null,
+	message: MainServerMessage | null,
 ) =>
 	(
 		await Promise.all(
 			branches(userIds).map((group) =>
-				env.FRIENDS.getByName(group[0]!).friendPresence(group, message),
+				env.ACCOUNT_HUB.getByName(group[0]!).friendPresence(group, message),
 			),
 		)
 	).flat()
 
-/** A failure is logged, not raised: what is stored stays right if a live connection disappears. */
-const live = (call: (env: Env) => Promise<unknown>) =>
-	Effect.flatMap(Bindings, (env) => Effect.promise(() => call(env))).pipe(
+/**
+ * Sends each letter to the online Apps of its account. A failure is logged, not raised: what is
+ * stored stays right.
+ */
+export const send = (letters: readonly Letter[]) =>
+	Effect.flatMap(Bindings, (env) => Effect.promise(() => deliver(env, letters))).pipe(
 		Effect.asVoid,
 		Effect.catchCause((cause) => Effect.logError('Live notification failed', Cause.squash(cause))),
 	)
-
-/** Sends each letter to the online Apps of its account. */
-export const send = (letters: readonly Letter[]) => live((env) => deliver(env, letters))
 
 /** Sends the online Apps of `userId` what it now has in `parts`, after `messages`. */
 export const accountChanged = (
 	userId: string,
 	parts: readonly AccountPart[],
-	...messages: readonly FriendsServerMessage[]
-) => live((env) => env.FRIENDS.getByName(userId).refresh(userId, parts, messages))
+	...messages: readonly MainServerMessage[]
+) => send([{ to: userId, messages, parts }])
 
-/** Hands the App's socket to its account's `FriendsHub`. */
-export const friendsSocket = Effect.fn('social.socket.friendsSocket')(function* (request: Request) {
+/** Hands the App's socket to its account's `AccountHub`. */
+export const mainSocket = Effect.fn('social.socket.mainSocket')(function* (request: Request) {
 	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
 		return new Response('WebSocket required', { status: 426 })
 	const code = new URL(request.url).searchParams.get('code') ?? ''
@@ -343,6 +341,6 @@ export const friendsSocket = Effect.fn('social.socket.friendsSocket')(function* 
 	headers.set('authorization', `Bearer ${code}`)
 	const env = yield* Bindings
 	return yield* Effect.promise(() =>
-		env.FRIENDS.getByName(account.id).fetch(new Request(request, { headers })),
+		env.ACCOUNT_HUB.getByName(account.id).fetch(new Request(request, { headers })),
 	)
 })

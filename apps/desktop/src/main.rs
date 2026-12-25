@@ -237,7 +237,7 @@ fn main() {
     let engine = engine_handle::EngineHandle::default();
     let presence = Arc::new(
         presence::Presence::init()
-            .expect("failed to set up Discord and the friends socket"),
+            .expect("failed to set up Discord and the main socket"),
     );
     let desktop = desktop::AppSlot::default();
     let updater = Arc::new(desktop::updater::Updater::new(desktop.clone()));
@@ -580,7 +580,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     /// Builds a TLS config the way crates relying on rustls's process-level
-    /// provider do (e.g. async-tungstenite for the friends socket), with the
+    /// provider do (e.g. async-tungstenite for the main socket), with the
     /// app's full dependency graph. This only fails here, not in app-lib's
     /// own tests, because a conflicting provider feature can come from
     /// unifying app-lib's dependencies with the Tauri plugins'.

@@ -1,5 +1,5 @@
 //! The signed-in account as the windows watch it: its profile, preferences, Cores, shares, friends
-//! and unread notifications, with each friend's presence. The friends socket sends all of it on
+//! and unread notifications, with each friend's presence. The main socket sends all of it on
 //! connecting and then each change, so nothing here asks the backend, but [`Social::refresh`]
 //! when the socket does not open.
 
@@ -21,7 +21,7 @@ rsfx::import!({
 
 use backend_rpcs::GetAccount;
 
-/// The friends socket's view of the account, which `FriendsSocket` keeps.
+/// The main socket's view of the account, which `MainSocket` keeps.
 #[derive(Clone)]
 pub struct Social {
     known: Arc<Mutex<Known>>,

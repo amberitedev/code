@@ -94,6 +94,9 @@ NodeTest.test('a share from its first push to its last member', async () => {
 		const jar = file('private-mod.jar', 'mod', 300_000)
 		const config = file('config/private-mod/client.toml', 'config', 20)
 		await refused(push(id, [jar, config]), 'NoStorage')
+		// A refused icon leaves nothing behind for the next push to wait on.
+		const scripted = { icon: { _tag: 'Image', image: script } }
+		await refused(push(id, [], scripted), 'InvalidInput')
 		NodeAssert.deepEqual(await report('core2', []), { drop: [], pull: [] })
 
 		// The push: the backend keeps the manifest, picks another person's Core, and hands out a
@@ -355,7 +358,7 @@ NodeTest.test('where versions live, and what they use', async () => {
 		// allowance, deleting an old version frees the space.
 		const usage = () => call('GetShareStorage', undefined)
 		NodeAssert.equal((await usage()).used, 2 * GB)
-		// Files said to be smaller than they are never count as held.
+		// Files said to be smaller than they are make another version, which no store ever holds.
 		const understated = await newShare([{ ...shares[0].files[0], objectSize: 1 }])
 		await holding([shares[0].root, shares[1].root])
 		NodeAssert.equal((await share(understated.id)).latest.ready, false)
@@ -388,21 +391,17 @@ NodeTest.test('where versions live, and what they use', async () => {
 		const pushedWorld = await push(served.id, world, { serverCore: 'core' })
 		NodeAssert.equal(pushedWorld.upload.core.id, 'core')
 		NodeAssert.deepEqual(await placed(served.id), { home: 'core', replica: 'core2' })
-		// The replica is told to copy it over its link the moment the home confirms it.
-		const { webSocket: link } = await sharing.backend.fetch('http://local.test/core/link', {
-			headers: { upgrade: 'websocket', authorization: 'Bearer amc_core2' },
-		})
-		const offered = new Promise((resolve) =>
-			link.addEventListener('message', (event) => resolve(JSON.parse(event.data))),
-		)
-		link.accept()
+		// A Core hears on its link what to store: first what changed while it had none, which is the
+		// version deleted above.
+		const link = await sharing.link('core2')
+		NodeAssert.deepEqual(await link.next(), { _tag: 'Store', drop: [shares[1].root], pull: [] })
+		// The replica is told to copy a version the moment the home confirms it.
 		await report('core', [{ root: root(world), bytes: bytesOf(world) }], { gone: [] })
-		const message = await offered
-		NodeAssert.equal(message._tag, 'Pull')
-		NodeAssert.deepEqual(
-			message.orders.map((entry) => entry.root),
-			[root(world)],
-		)
+		const copy = await link.next()
+		NodeAssert.deepEqual([copy.drop, copy.pull.map((entry) => entry.root)], [[], [root(world)]])
+		// And to drop a deleted share's files as it goes.
+		await call('DeleteSharedInstance', { id: shares[0].id })
+		NodeAssert.deepEqual((await link.next()).drop, [shares[0].root])
 		link.close()
 		// A Core whose owner turns storage off runs privately: other people's shares move off it.
 		await report('core2', [], { enabled: false })

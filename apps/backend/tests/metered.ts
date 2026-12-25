@@ -1,7 +1,7 @@
 import { allRowsRead, current, describe, invocation, meter } from './meter'
 import type { Env } from '../src/common/types'
 // Imported after `meter`, which wraps the bindings it takes as it loads.
-import worker, { CoreLink, CoreSignIn, FriendsHub } from '../src/index'
+import worker, { CoreLink, CoreSignIn, AccountHub, PushDesk } from '../src/index'
 import { warmUp } from '../src/warm'
 
 // The Worker only logs a warm-up that failed, so here it fails the tests.
@@ -30,13 +30,15 @@ function metered(Base: ObjectClass): ObjectClass {
 	}
 }
 
-const MeteredFriendsHub = metered(FriendsHub)
+const MeteredAccountHub = metered(AccountHub)
 const MeteredCoreLink = metered(CoreLink)
 const MeteredCoreSignIn = metered(CoreSignIn)
+const MeteredPushDesk = metered(PushDesk)
 export {
-	MeteredFriendsHub as FriendsHub,
+	MeteredAccountHub as AccountHub,
 	MeteredCoreLink as CoreLink,
 	MeteredCoreSignIn as CoreSignIn,
+	MeteredPushDesk as PushDesk,
 }
 
 export default {

@@ -62,7 +62,7 @@ async fn follow_games(
     running: impl Stream<Item = Vec<ProcessMetadata>>,
 ) {
     let mut running = std::pin::pin!(running);
-    // The friends socket shows the games running when it connects.
+    // The main socket shows the games running when it connects.
     let Some(mut before) = running.next().await else {
         return;
     };

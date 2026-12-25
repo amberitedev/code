@@ -1,28 +1,19 @@
 import { D1Client } from '@effect/sql-d1/D1Client'
-import { heldJson, idList, movesJson } from '../common/json'
-import type { PullOrder, StorageReport } from '@amberite/contracts/backend'
+import { idList, movesJson, rowsJson } from '../common/json'
+import type { StorageReport } from '@amberite/contracts/backend'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { nowIso, iso } from '../common/time'
 
 import { all, run } from '../common/services'
 import { versionReady } from '../sharing'
-import {
-	REPORT_FRESH_MS,
-	UNCONFIRMED_TTL_MS,
-	eligibleCores,
-	holders,
-	placeFrom,
-} from '../sharing/pool'
-import { pullTicket } from './tickets'
+import { REPORT_FRESH_MS, eligibleCores, placeFrom } from '../sharing/pool'
+import { dropList, dropUnneeded, pullList } from './orders'
 
-// A Core's storage report: what its store holds and how much room it has. It sends everything on
-// starting and twice a day, and after an upload or a pull only what changed. The backend confirms
-// the versions whose home it is and tells it which to drop, and on a full report also moves what
-// it no longer offers room for and tells it what to pull. Only what changed is written.
+// A Core's storage report: everything its store holds on starting and twice a day, and only what
+// changed after an upload or a pull. It confirms versions, and the answer is what to drop, and on a
+// full report what to pull. What changes between reports goes over the Core's link (`orders.ts`).
 
-/** Pull orders per report, so one report cannot ask a Core to copy everything at once. */
-const MAX_PULLS = 20
 /** A report that changed nothing still refreshes `reported` once it is this old. */
 const REFRESH_MS = 12 * 3_600_000
 
@@ -38,7 +29,7 @@ export const reportStorage = Effect.fn('cores.storage.reportStorage')(function* 
 	const refreshed = iso((yield* Clock.currentTimeMillis) - REFRESH_MS)
 	const flag = (value: boolean) => (value ? 1 : 0)
 	const roots = idList(report.versions.map((version) => version.root))
-	const held = heldJson(report.versions)
+	const held = rowsJson(report.versions)
 	const gone = report.gone
 		? sql`IN (SELECT value FROM json_each(${idList(report.gone)}))`
 		: sql`NOT IN (SELECT value FROM json_each(${roots}))`
@@ -50,38 +41,22 @@ export const reportStorage = Effect.fn('cores.storage.reportStorage')(function* 
 			sql`DELETE FROM core_holdings WHERE core_id = ${core.id} AND version_hash ${gone}`,
 			sql`INSERT INTO core_holdings (core_id,version_hash,bytes,confirmed) SELECT ${core.id}, value ->> 'root', value ->> 'bytes', ${nowText} FROM json_each(${held}) WHERE true
 				ON CONFLICT(core_id,version_hash) DO UPDATE SET bytes = excluded.bytes, confirmed = excluded.confirmed WHERE bytes != excluded.bytes`,
-			// Versions whose home this Core is and whose objects it now holds are ready. One pushed as
-			// smaller than it is would count for less than it takes, so it never is.
+			// Versions whose home this Core is and whose objects it now holds are ready.
 			sql<{
 				instance_id: string
 				version: number
-			}>`SELECT v.instance_id, v.version FROM json_each(${held}) r CROSS JOIN shared_instance_versions v ON v.version_hash = r.value ->> 'root' AND v.bytes >= r.value ->> 'bytes' AND v.ready = 0 JOIN shared_instances i ON i.id = v.instance_id AND i.home = ${core.id}`,
+			}>`SELECT v.instance_id, v.version FROM json_each(${held}) r CROSS JOIN shared_instance_versions v ON v.version_hash = r.value ->> 'root' AND v.ready = 0 JOIN shared_instances i ON i.id = v.instance_id AND i.home = ${core.id}`,
 		]),
 	)
 	const pruned: string[] = []
 	for (const row of confirmed) pruned.push(...(yield* versionReady(row.instance_id, row.version)))
 
-	if (report.gone)
-		return { drop: pruned.length ? yield* unneeded(core.id, pruned) : [], pull: [] }
+	if (report.gone) {
+		const dropped = yield* dropUnneeded(pruned.map((hash) => ({ core_id: core.id, hash })))
+		return { drop: dropped.map((row) => row.version_hash), pull: [] }
+	}
 	if (!report.enabled) yield* handOn(core)
 	return { drop: yield* dropList(core.id), pull: yield* pullList(core.id) }
-})
-
-/**
- * Those of `hashes` this Core holds that no share homed or replicated on it keeps any more, for it
- * to drop. They stop counting as held at once: a push of the same files uploads them again.
- */
-const unneeded = Effect.fn('cores.storage.unneeded')(function* (
-	coreId: string,
-	hashes: readonly string[],
-) {
-	const fresh = iso((yield* Clock.currentTimeMillis) - UNCONFIRMED_TTL_MS)
-	const rows = yield* all<{
-		version_hash: string
-	}>`DELETE FROM core_holdings AS h WHERE h.core_id = ${coreId} AND h.version_hash IN (SELECT value FROM json_each(${idList(hashes)}))
-			AND NOT EXISTS (SELECT 1 FROM shared_instance_versions v JOIN shared_instances i ON i.id = v.instance_id
-				WHERE v.version_hash = h.version_hash AND (i.home = ${coreId} OR i.replica = ${coreId}) AND (v.ready = 1 OR v.created > ${fresh})) RETURNING version_hash`
-	return rows.map((row) => row.version_hash)
 })
 
 /** Shares moved per report, so one report never carries more than it can place. */
@@ -136,52 +111,4 @@ const handOn = Effect.fn('cores.storage.handOn')(function* (core: StoringCore) {
 		if (home) moves.push({ id: share.id, home, replica })
 	}
 	yield* run`UPDATE shared_instances SET home = m.value ->> 'home', replica = m.value ->> 'replica' FROM json_each(${movesJson(moves)}) m WHERE shared_instances.id = m.value ->> 'id'`
-})
-
-/**
- * Roots this Core holds that no share on it needs: not a kept version (ready, or still being
- * uploaded) of a share homed or replicated here, and not the newest version this Core itself
- * confirmed for such a share, so a replica keeps an old version until it holds a newer one. They
- * stop counting as held at once, as in `unneeded`.
- */
-const dropList = Effect.fn('cores.storage.dropList')(function* (coreId: string) {
-	const fresh = iso((yield* Clock.currentTimeMillis) - UNCONFIRMED_TTL_MS)
-	const rows = yield* all<{
-		version_hash: string
-	}>`DELETE FROM core_holdings AS h WHERE h.core_id = ${coreId}
-			AND h.version_hash NOT IN (
-				SELECT v.version_hash FROM shared_instance_versions v JOIN shared_instances i ON i.id = v.instance_id
-				WHERE (i.home = ${coreId} OR i.replica = ${coreId}) AND (v.ready = 1 OR v.created > ${fresh}))
-			AND h.version_hash NOT IN (
-				SELECT v.version_hash FROM shared_instance_versions v JOIN shared_instances i ON i.id = v.instance_id
-				WHERE (i.home = ${coreId} OR i.replica = ${coreId})
-				AND v.version = (SELECT MAX(v2.version) FROM shared_instance_versions v2 JOIN core_holdings h2 ON h2.core_id = ${coreId} AND h2.version_hash = v2.version_hash WHERE v2.instance_id = i.id)) RETURNING version_hash`
-	return rows.map((row) => row.version_hash)
-})
-
-/**
- * Versions this Core should hold but does not, each with a pull ticket for the other holder that
- * has it: every kept ready version of every share homed or replicated here, newest first.
- */
-const pullList = Effect.fn('cores.storage.pullList')(function* (coreId: string) {
-	const rows = yield* all<{
-		version_hash: string
-		source: string
-	}>`SELECT DISTINCT v.version_hash, CASE WHEN i.home = ${coreId} THEN i.replica ELSE i.home END AS source
-			FROM shared_instance_versions v JOIN shared_instances i ON i.id = v.instance_id
-			WHERE (i.home = ${coreId} OR i.replica = ${coreId}) AND v.ready = 1
-			AND v.version_hash NOT IN (SELECT version_hash FROM core_holdings WHERE core_id = ${coreId})
-			AND EXISTS (SELECT 1 FROM core_holdings s WHERE s.version_hash = v.version_hash AND s.core_id = CASE WHEN i.home = ${coreId} THEN i.replica ELSE i.home END)
-			ORDER BY v.created DESC LIMIT ${MAX_PULLS}`
-	const sources = yield* holders([...new Set(rows.map((row) => row.source))])
-	const orders: PullOrder[] = []
-	for (const row of rows) {
-		const source = sources.find((core) => core.id === row.source)
-		if (source)
-			orders.push({
-				root: row.version_hash,
-				ticket: yield* pullTicket(coreId, row.version_hash, source),
-			})
-	}
-	return orders
 })
