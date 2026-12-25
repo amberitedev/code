@@ -575,8 +575,9 @@ async fn a_server_id_that_names_no_server_is_not_found() {
 async fn console_lines_stream_from_the_last_ones() {
     let core = core().await;
     let owner = core.client(&core.sign_in("owner").await).await;
-    let log = core.state.servers.paths().console_log(&core.server);
-    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let run_folder = core.state.servers.paths().minecraft(&core.server);
+    let log = run_folder.join("output.log");
+    std::fs::create_dir_all(&run_folder).unwrap();
     std::fs::write(&log, "[Server thread/INFO]: Done\n").unwrap();
     let mut console = owner.stream(WatchConsole {
         server_id: core.server.clone(),
@@ -588,6 +589,19 @@ async fn console_lines_stream_from_the_last_ones() {
         server_id: core.server.clone(),
     });
     assert_eq!(again.next().await.unwrap().unwrap(), done);
+    // Minecraft prints what a command changed by itself, but not every answer.
+    let kicked = "[Server thread/INFO]: [Rcon: Kicked Bob]";
+    std::fs::write(&log, format!("[Server thread/INFO]: Done\n{kicked}\n"))
+        .unwrap();
+    for answer in ["Kicked Bob", "§6There are §c0§6 players\n"] {
+        core.state.consoles.answered(&core.server, answer.into());
+    }
+    assert_eq!(console.next().await.unwrap().unwrap().text, kicked);
+    let answer = console.next().await.unwrap().unwrap().text;
+    assert!(
+        answer.ends_with("[Server thread/INFO]: There are 0 players"),
+        "{answer}"
+    );
     refused!(
         owner
             .call(SendCommand {
@@ -1288,12 +1302,7 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
     let pending = || core.count("SELECT pending FROM follows");
     tokio::spawn(super::follow::apply_on_stop(Arc::clone(&core.state)));
 
-    let shim = crate::servers::shim::try_lock(
-        core.state.servers.paths(),
-        &core.server,
-    )
-    .unwrap()
-    .unwrap();
+    core.state.servers.pretend_running(&core.server);
     owner.call(follow_instance(&core, "share")).await.unwrap();
     assert_eq!(pending().await, 1);
     let linked = servers(&owner).await[0].linked_instance.clone().unwrap();
@@ -1307,12 +1316,7 @@ async fn a_running_server_takes_the_newest_pushed_version_once_it_stops() {
 
     let mut watch = owner.stream(WatchServers {});
     watch.next().await.unwrap().unwrap();
-    drop(shim);
-    let _ = core
-        .state
-        .servers
-        .events
-        .send(crate::servers::Lifecycle::Ended(core.server.clone()));
+    core.state.servers.pretend_ended(&core.server);
     // The version leaves the queue before the server's list says it changed.
     while pending().await != 0 {
         watch.next().await.unwrap().unwrap();
@@ -1523,11 +1527,9 @@ async fn a_waiting_version_is_not_an_owner_action() {
     let core = core_with_backend(Some(&share_versions(version).await)).await;
     let owner = core.client(&core.sign_in("owner").await).await;
     let servers = &core.state.servers;
-    let shim = crate::servers::shim::try_lock(servers.paths(), &core.server)
-        .unwrap()
-        .unwrap();
+    servers.pretend_running(&core.server);
     owner.call(follow_instance(&core, "share")).await.unwrap();
-    drop(shim);
+    servers.pretend_ended(&core.server);
     let generation = servers.generation(&core.server);
 
     super::follow::apply_pending(Arc::clone(&core.state), core.server.clone())

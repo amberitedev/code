@@ -1,5 +1,5 @@
-//! The two OS accounts `core-cli setup` creates. Core and its shims run as `amberite-core`; Java
-//! and anything else that runs a server's code runs as `amberite-servers`, which reaches only the
+//! The two OS accounts `core-cli setup` creates. Core runs as `amberite-core`; Java and
+//! anything else that runs a server's code runs as `amberite-servers`, which reaches only the
 //! folders `paths::FOLDERS` grants it. Neither can log on interactively.
 
 use color_eyre::eyre::{Result, WrapErr};
@@ -30,7 +30,7 @@ pub struct Id {
 }
 
 /// What `create` made. Windows also returns the passwords: `amberite-core`'s goes to the service
-/// manager only, `amberite-servers`' to the install record so the shim can log on as it.
+/// manager only, `amberite-servers`' to the install record so Core can log on as it.
 pub struct Created {
     pub accounts: Accounts,
     #[cfg(windows)]
@@ -308,7 +308,7 @@ mod platform {
         "SeAssignPrimaryTokenPrivilege",
         "SeIncreaseQuotaPrivilege",
     ];
-    /// The shim logs on as `amberite-servers` with a batch logon.
+    /// Core logs on as `amberite-servers` with a batch logon.
     const SERVERS_RIGHTS: [&str; 1] = ["SeBatchLogonRight"];
 
     pub fn find() -> Result<Option<Accounts>> {

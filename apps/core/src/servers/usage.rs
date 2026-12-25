@@ -12,10 +12,7 @@ use sysinfo::{
 };
 use tracing::warn;
 
-use super::{
-    Phase, Servers,
-    shim::{self, RunRecord},
-};
+use super::Servers;
 
 const EVERY: Duration = Duration::from_secs(5);
 const MB: u64 = 1024 * 1024;
@@ -166,17 +163,12 @@ impl Servers {
         }
     }
 
-    /// The Java pid of each server whose shim runs Java, as its shim recorded it.
+    /// The Java pid of each server that runs.
     fn javas(&self) -> HashMap<String, u32> {
-        self.phases()
-            .into_iter()
-            .filter(|(_, phase)| {
-                matches!(phase, Phase::Running | Phase::Stopping)
-            })
-            .filter_map(|(id, _)| {
-                let record: RunRecord =
-                    shim::read_versioned(&self.paths.run_record(&id)).ok()?;
-                Some((id, record.java_pid))
+        self.watched()
+            .iter()
+            .filter_map(|(id, watched)| {
+                Some((id.clone(), watched.java.as_ref()?.pid()))
             })
             .collect()
     }
@@ -185,7 +177,6 @@ impl Servers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::servers::Live;
 
     #[test]
     fn a_process_counts_against_every_thread() {
@@ -223,13 +214,7 @@ mod tests {
         };
         servers.usage().servers.insert("a".into(), used);
         assert_eq!(servers.server_use("a"), None);
-        servers.live().insert(
-            "a".into(),
-            Live {
-                phase: Phase::Running,
-                child: None,
-            },
-        );
+        servers.pretend_running("a");
         assert_eq!(servers.server_use("a"), Some(used));
     }
 }
