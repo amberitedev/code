@@ -17,7 +17,7 @@ import * as Digest from 'effect/crypto/Digest'
 import * as Effect from 'effect/Effect'
 
 import { received } from '../common/attachments'
-import { onlineReaders } from '../common/notifications'
+import { onlineReaders, tellListed } from '../common/notifications'
 import { writeR2 } from '../common/r2'
 import { Bindings, first, run } from '../common/services'
 import { iso, nowMillis } from '../common/time'
@@ -45,8 +45,7 @@ import {
 	versionKey,
 	versionUpload,
 } from './pool'
-import { summaryRow } from './read'
-import { iconType, tellListed, updateShare } from './shares'
+import { iconType, updateShare } from './shares'
 
 // A share's versions: pushing one and dropping old ones. Every version lists all of the share's
 // files, so dropping older ones loses nothing.
@@ -70,27 +69,25 @@ export const versionReady = Effect.fn('sharing.versions.versionReady')(function*
 	const env = yield* Bindings
 	const sql = yield* D1Client
 	const versions = sql.literal('shared_instance_versions')
-	const [[updated], [share], people, pruned, [row], invited, members, players] =
-		yield* Effect.orDie(
-			sql.batch([
-				sql<
-					Pick<VersionRow, 'version_hash' | 'bytes'>
-				>`UPDATE ${versions} SET ready = 1 WHERE instance_id = ${id} AND version = ${version} AND ready = 0 RETURNING version_hash, bytes`,
-				sql<Placement>`SELECT home, replica FROM shared_instances WHERE id = ${id}`,
-				onlineReaders(sql, sql`i.id = ${id}`),
-				sql<
-					Pick<VersionRow, 'version' | 'version_hash'>
-				>`DELETE FROM ${versions} WHERE instance_id = ${id} AND (
+	const [[updated], [share], people, pruned, invited, members, players] = yield* Effect.orDie(
+		sql.batch([
+			sql<
+				Pick<VersionRow, 'version_hash' | 'bytes'>
+			>`UPDATE ${versions} SET ready = 1 WHERE instance_id = ${id} AND version = ${version} AND ready = 0 RETURNING version_hash, bytes`,
+			sql<Placement>`SELECT home, replica FROM shared_instances WHERE id = ${id}`,
+			onlineReaders(sql, sql`i.id = ${id}`),
+			sql<
+				Pick<VersionRow, 'version' | 'version_hash'>
+			>`DELETE FROM ${versions} WHERE instance_id = ${id} AND (
 				version < (SELECT MIN(version) FROM (SELECT version FROM ${versions} WHERE instance_id = ${id} AND ready = 1 ORDER BY version DESC LIMIT ${KEPT_VERSIONS}))
 				OR (ready = 0 AND version < (SELECT MAX(version) FROM ${versions} WHERE instance_id = ${id} AND ready = 1)))
 			RETURNING version, version_hash`,
-				summaryRow(sql, id),
-				...readyInvites(sql, id),
-			]),
-		)
+			...readyInvites(sql, id),
+		]),
+	)
 	if (!updated || !share) return []
 	yield* tellInvited(invited, members, players)
-	yield* tellListed(id, 'versions', people, row)
+	yield* tellListed(people, { id, list: 'versions' })
 	if (share.home && share.replica && updated.bytes)
 		yield* orderCopy(share.replica, share.home, updated.version_hash)
 	const hashes = pruned.map((row) => row.version_hash)

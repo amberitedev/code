@@ -178,10 +178,6 @@ export const summary = (row: SummaryRow): SharedInstanceSummary => ({
 	loader: row.loader,
 })
 
-/** What {@link summary} makes of one share. No row while there is nothing to install. */
-export const summaryRow = (sql: D1Client, id: string) =>
-	sql<SummaryRow>`${sql.literal(SUMMARY)} = ${id}`
-
 /**
  * Every share `userId` can install: their own, those they joined, and those of servers they play
  * on. None while sharing is closed to them.
@@ -190,3 +186,13 @@ export const summaryRead = (sql: D1Client, userId: string) =>
 	sql<SummaryRow>`${sql.literal(SUMMARY)} IN (SELECT instance_id FROM shared_instance_users WHERE user_id = ${userId} AND joined_at IS NOT NULL
 		UNION SELECT s.instance_id FROM ${sql.literal(PLAYERS)} WHERE p.user_id = ${userId} AND p.joined_at IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM sharing_blacklist WHERE user_id = ${userId})`
+
+/** How the list of `userId` shows the share `id`: null when it does not. */
+export const listedShare = Effect.fn('sharing.read.listedShare')(function* (
+	userId: string,
+	id: string,
+) {
+	const sql = yield* D1Client
+	const [row] = yield* Effect.orDie(sql<SummaryRow>`${summaryRead(sql, userId)} AND i.id = ${id}`)
+	return row ? summary(row) : null
+})

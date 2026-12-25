@@ -54,10 +54,11 @@ export default Alchemy.Stack(
 			// Workers parse the whole script before an isolate's first request.
 			build: { output: { minify: true } },
 			workersDev: true,
-			// Off, as before Alchemy, to stay within the free plan.
+			// Only what the backend logs itself, which is what went wrong, and not each request. Past
+			// the free plan's daily limit Cloudflare drops logs and charges nothing.
 			observability: {
-				enabled: false,
-				logs: { enabled: false, invocationLogs: false },
+				enabled: true,
+				logs: { enabled: true, invocationLogs: false },
 				traces: { enabled: false },
 			},
 			env,

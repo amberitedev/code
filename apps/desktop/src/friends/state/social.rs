@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use engine::Sessions;
+use engine::changes::ShareChange;
 use engine::sharing::backend::Backend;
 use rsfx::SubscriptionRef;
 
 use crate::accounts::self_hosted::{backend, client};
 
 rsfx::import!({
-    Account as WholeAccount, AccountChange, BackendRpcs, Friendship, Notification, SearchUser, SharedInstanceSummary, UserStatus
+    Account as WholeAccount, AccountChange, BackendRpcs, Friendship, Notification, SearchUser, ShareList, SharedInstanceSummary, UserStatus
 } from "@amberite/contracts/backend");
 rsfx::import!({
     AccountState, Friend, FriendPresence, Friends, FriendsConnection, Person
@@ -83,11 +84,32 @@ impl Social {
         Ok(())
     }
 
-    /// What changed of the account, all of it on connecting.
-    pub fn changed(&self, changed: AccountChange) {
+    /// What changed of the account, all of it on connecting. Answers the shares it shows
+    /// differently than before, whose own message was lost.
+    pub fn changed(
+        &self,
+        changed: AccountChange,
+    ) -> Vec<(String, ShareChange)> {
         let mut known = self.lock();
+        let mut told = Vec::new();
         match &mut known.account {
             Some(account) => {
+                for share in changed.shares.iter().flatten() {
+                    let before =
+                        account.shares.iter().find(|old| old.id == share.id);
+                    if let Some(before) = before
+                        && before != share
+                    {
+                        let list = if before.version == share.version {
+                            ShareList::Users
+                        } else {
+                            ShareList::Versions
+                        };
+                        let change =
+                            ShareChange::of(&list, Some(share.clone()));
+                        told.push((share.id.clone(), change));
+                    }
+                }
                 macro_rules! take {
                     ($($part:ident),+) => {
                         $(if let Some(part) = changed.$part {
@@ -119,7 +141,7 @@ impl Social {
                 } = changed
                 else {
                     tracing::warn!("A change to an account that is not known");
-                    return;
+                    return told;
                 };
                 known.account = Some(WholeAccount {
                     user,
@@ -134,6 +156,7 @@ impl Social {
             }
         }
         self.publish(&known);
+        told
     }
 
     /// How the account's list of shares shows `share_id` now, `None` once it left the list.
@@ -230,6 +253,13 @@ impl Social {
             known.account = None;
             known.online.clear();
         }
+        known.connection = FriendsConnection::Connecting;
+        self.publish(&known);
+    }
+
+    /// The socket was lost and opens again within seconds. Who is online stays as known until then.
+    pub fn lost(&self) {
+        let mut known = self.lock();
         known.connection = FriendsConnection::Connecting;
         self.publish(&known);
     }
@@ -348,5 +378,41 @@ fn person(user: &SearchUser) -> Person {
         username: user.username.clone(),
         display_name: user.display_name.clone(),
         avatar_url: user.avatar_url.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_share_update_that_was_lost_is_found_when_the_account_comes_again() {
+        let account = |version: i32| -> AccountChange {
+            let share = |id: &str, version: i32| {
+                serde_json::json!({
+                    "id": id, "name": id, "icon": null, "iconConfig": null,
+                    "ownerId": "owner", "version": version,
+                    "gameVersion": "1.21.1", "loader": "fabric",
+                })
+            };
+            serde_json::from_value(serde_json::json!({
+                "user": {
+                    "id": "me", "username": "me", "displayName": null,
+                    "avatarUrl": null, "bio": null,
+                    "created": "2026-01-01T00:00:00.000Z", "role": "developer",
+                },
+                "minecraftAccounts": [], "preferences": {}, "friends": [],
+                "blocked": [], "notifications": [], "cores": [],
+                "shares": [share("same", 1), share("pushed", version)],
+            }))
+            .unwrap()
+        };
+        let social = Social::default();
+        assert!(social.changed(account(1)).is_empty());
+        let told = social.changed(account(2));
+        assert!(matches!(
+            told.as_slice(),
+            [(share, ShareChange::Version(2))] if share == "pushed"
+        ));
     }
 }

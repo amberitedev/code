@@ -1,4 +1,9 @@
-import { MainClientMessage, MainServerMessage, type UserStatus } from '@amberite/contracts/backend'
+import {
+	MainClientMessage,
+	MainServerMessage,
+	type ShareList,
+	type UserStatus,
+} from '@amberite/contracts/backend'
 import { DurableObject } from 'cloudflare:workers'
 import { iso, nowMillis } from '../common/time'
 import * as Cause from 'effect/Cause'
@@ -8,6 +13,7 @@ import * as Schema from 'effect/Schema'
 import { Headers as HttpHeaders } from 'effect/http'
 
 import { accountFor, tokenOf } from '../common/auth'
+import { listedShare } from '../sharing/read'
 import { type AccountPart, accountParts, wholeAccount } from './account'
 import { activityHidden } from './preferences'
 import { all, Bindings, requestServices, run, type Services } from '../common/services'
@@ -21,7 +27,21 @@ type Connection = {
 	presence: UserStatus
 	/** The account shows its friends nothing of its presence. */
 	hidden: boolean
+	/** When the App last asked for the whole account again. */
+	refreshed: number
 }
+
+/** How long an account stays online with no App open, so its friends never hear of a reconnect. */
+const AWAY_MS = 10_000
+
+/** How often an App may ask for the whole account again. */
+const REFRESH_MS = 60_000
+
+/** The longest name of a game an App may send. */
+const MAX_PROFILE = 256
+
+/** Closes a socket whose session ended. */
+const SESSION_ENDED = 4001
 
 const encodeMessage = Schema.encodeSync(
 	Schema.fromJsonString(Schema.toCodecJson(MainServerMessage)),
@@ -46,20 +66,27 @@ export class AccountHub extends DurableObject<Env> {
 	async fetch(request: Request): Promise<Response> {
 		const changeBefore = this.activityChange
 		const account = await this.run(accountFor(tokenOf(HttpHeaders.fromInput(request.headers))))
+		const playing = new URL(request.url).searchParams.get('playing')
 		const pair = new WebSocketPair()
 		const connection: Connection = {
 			userId: account.id,
 			sessionId: account.session_id,
 			expires: account.expires,
-			presence: { userId: account.id, profileName: null, lastUpdate: iso(nowMillis()) },
+			presence: {
+				userId: account.id,
+				profileName: playing?.slice(0, MAX_PROFILE) || null,
+				lastUpdate: iso(nowMillis()),
+			},
 			hidden:
 				this.activityChange !== null && this.activityChange !== changeBefore
 					? this.activityChange.hidden
 					: activityHidden(account),
+			refreshed: 0,
 		}
 		pair[1].serializeAttachment(connection)
 		// Accepted before the account is listed online, so a friend who finds it there is heard.
 		this.ctx.acceptWebSocket(pair[1])
+		// Also takes back the alarm of an App that just left.
 		await this.scheduleExpiry()
 		await this.run(setOnline(account.id))
 		// The same call that tells each friend this account is online answers with their presence.
@@ -116,20 +143,41 @@ export class AccountHub extends DurableObject<Env> {
 		])
 	}
 
-	/** An account's parts are read here, so one with no App open reads nothing. */
-	private async receive({ to, messages, parts }: Letter): Promise<void> {
+	/**
+	 * What a letter only names is read here: an account with no App open reads nothing, and one that
+	 * arrives late still tells what is so now.
+	 */
+	private async receive({ to, messages = [], parts, listed }: Letter): Promise<void> {
 		if (!this.online().length) return
 		this.changes++
-		if (!parts) return this.send(messages)
-		const account = await this.latest(() => this.run(accountParts(to, parts)))
-		this.send([...messages, { _tag: 'AccountChanged', account }])
+		const found = await this.latest(() =>
+			this.run(
+				Effect.all(
+					{
+						account: parts ? accountParts(to, parts) : Effect.undefined,
+						summary: listed ? listedShare(to, listed.id) : Effect.undefined,
+					},
+					{ concurrency: 'unbounded' },
+				),
+			),
+		)
+		const news = [...messages]
+		if (listed && found.summary !== undefined)
+			news.push({
+				_tag: 'SharedInstanceChanged',
+				sharedInstanceId: listed.id,
+				list: listed.list,
+				summary: found.summary,
+			})
+		if (found.account) news.push({ _tag: 'AccountChanged', account: found.account })
+		this.send(news)
 	}
 
 	/**
 	 * A friend's presence changed: passes it on to this account, the first of `userIds`, and to the
 	 * others, and answers with the presence of each. A friend who hides theirs only asks, with no
-	 * message. An account with no socket left is still listed when a deploy dropped its sockets
-	 * without a close event, so it takes itself off.
+	 * message. An account whose sockets went without a close event is still listed, so it takes
+	 * itself off.
 	 */
 	async friendPresence(
 		[userId, ...others]: readonly string[],
@@ -147,10 +195,7 @@ export class AccountHub extends DurableObject<Env> {
 
 	async webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): Promise<void> {
 		const connection = attachment(socket)
-		if (Date.parse(connection.expires) <= nowMillis()) {
-			socket.close(4001, 'Session expired')
-			return
-		}
+		if (Date.parse(connection.expires) <= nowMillis()) return this.alarm()
 		if (typeof raw !== 'string' || raw.length > 4096) {
 			socket.close(1009, 'Invalid message')
 			return
@@ -160,8 +205,10 @@ export class AccountHub extends DurableObject<Env> {
 			socket.close(1007, 'Invalid message')
 			return
 		}
+		if (message.value._tag === 'Refresh') return this.refresh(socket, connection)
 		const { profileName } = message.value
-		if (profileName !== null && profileName.length > 256) return
+		if (profileName !== null && profileName.length > MAX_PROFILE) return
+		if (profileName === connection.presence.profileName) return
 		connection.presence = {
 			userId: connection.userId,
 			profileName,
@@ -171,17 +218,33 @@ export class AccountHub extends DurableObject<Env> {
 		if (!connection.hidden) await this.broadcast(connection.userId)
 	}
 
-	async webSocketClose(socket: WebSocket): Promise<void> {
-		const connection = attachment(socket)
+	/** Sends the App on `socket` the whole account, as it asked. */
+	private async refresh(socket: WebSocket, connection: Connection): Promise<void> {
+		const now = nowMillis()
+		if (now - connection.refreshed < REFRESH_MS) return
+		socket.serializeAttachment({ ...connection, refreshed: now })
+		const account = await this.latest(() => this.run(wholeAccount(connection.userId)))
+		if (socket.readyState === WebSocket.OPEN)
+			socket.send(encodeMessage({ _tag: 'AccountChanged', account }))
+	}
+
+	async webSocketClose(socket: WebSocket, code?: number): Promise<void> {
 		socket.close()
-		if (!this.online().length) await this.wentOffline(connection)
+		// Whoever ended the session took the account offline.
+		if (code === SESSION_ENDED || this.online().length) return
+		const { userId, hidden } = attachment(socket)
+		await this.ctx.storage.put<Left>(LEFT, { userId, hidden })
+		await this.ctx.storage.setAlarm(nowMillis() + AWAY_MS)
 	}
 
 	async webSocketError(socket: WebSocket): Promise<void> {
 		await this.webSocketClose(socket)
 	}
 
-	/** Set for the earliest session expiry: closes the installations whose session ended. */
+	/**
+	 * Set for the earliest session expiry, to close the installations whose session ended, or for
+	 * when the last App to leave has been away for long enough.
+	 */
 	async alarm(): Promise<void> {
 		const now = nowMillis()
 		const expired = this.ctx
@@ -190,8 +253,11 @@ export class AccountHub extends DurableObject<Env> {
 				(socket) =>
 					socket.readyState === WebSocket.OPEN && Date.parse(attachment(socket).expires) <= now,
 			)
-		for (const socket of expired) socket.close(4001, 'Session expired')
-		if (expired[0] && !this.online().length) await this.wentOffline(attachment(expired[0]))
+		for (const socket of expired) socket.close(SESSION_ENDED, 'Session expired')
+		if (!this.online().length) {
+			const left = expired[0] ? attachment(expired[0]) : await this.ctx.storage.get<Left>(LEFT)
+			if (left) await this.wentOffline(left)
+		}
 		await this.scheduleExpiry()
 	}
 
@@ -206,7 +272,7 @@ export class AccountHub extends DurableObject<Env> {
 		)
 		const live = new Set(results.map((row) => row.id))
 		const revoked = sockets.filter((socket) => !live.has(attachment(socket).sessionId))
-		for (const socket of revoked) socket.close(4001, 'Session expired')
+		for (const socket of revoked) socket.close(SESSION_ENDED, 'Session expired')
 		if (revoked[0] && !this.online().length) await this.wentOffline(attachment(revoked[0]))
 	}
 
@@ -229,7 +295,7 @@ export class AccountHub extends DurableObject<Env> {
 			)
 	}
 
-	private async wentOffline({ userId, hidden }: Connection): Promise<void> {
+	private async wentOffline({ userId, hidden }: Left): Promise<void> {
 		await this.takeOffline(userId)
 		if (hidden || this.online().length) return
 		await this.broadcast(userId, { _tag: 'UserOffline', id: userId })
@@ -262,6 +328,10 @@ export class AccountHub extends DurableObject<Env> {
 	}
 }
 
+/** Whose last App left, kept for the alarm. */
+type Left = Pick<Connection, 'userId' | 'hidden'>
+const LEFT = 'left'
+
 function attachment(socket: WebSocket): Connection {
 	return socket.deserializeAttachment() as Connection
 }
@@ -276,11 +346,13 @@ export const onlineFriends = (userId: string) =>
 		Effect.map((rows) => rows.map((row) => row.id)),
 	)
 
-/** Messages for one account, and then what it now has in `parts`. */
+/** Messages for one account, and then what it now has in `parts` and of the share `listed`. */
 export type Letter = {
 	readonly to: string
-	readonly messages: readonly MainServerMessage[]
+	readonly messages?: readonly MainServerMessage[]
 	readonly parts?: readonly AccountPart[]
+	/** A share that the account's list may show differently now, and what of it changed. */
+	readonly listed?: { readonly id: string; readonly list: ShareList }
 }
 
 /** The most accounts' objects one request calls. Each of them passes the rest on the same way. */
@@ -304,7 +376,10 @@ const deliver = (env: Env, letters: readonly Letter[]) =>
 		}),
 	)
 
-/** `AccountHub.friendPresence` of every one of `userIds`, in a few hops however many there are. */
+/**
+ * `AccountHub.friendPresence` of every one of `userIds`, in a few hops however many there are. Those
+ * that fail twice count as offline, so no friend's object keeps this account from connecting.
+ */
 const tellPresence = async (
 	env: Env,
 	userIds: readonly string[],
@@ -312,9 +387,15 @@ const tellPresence = async (
 ) =>
 	(
 		await Promise.all(
-			branches(userIds).map((group) =>
-				env.ACCOUNT_HUB.getByName(group[0]!).friendPresence(group, message),
-			),
+			branches(userIds).map((group) => {
+				const ask = () => env.ACCOUNT_HUB.getByName(group[0]!).friendPresence(group, message)
+				return ask()
+					.catch(ask)
+					.catch((error: unknown): UserStatus[] => {
+						Effect.runSync(Effect.logError('Could not reach friends', error))
+						return []
+					})
+			}),
 		)
 	).flat()
 
@@ -339,12 +420,7 @@ export const accountChanged = (
 export const mainSocket = Effect.fn('social.socket.mainSocket')(function* (request: Request) {
 	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
 		return new Response('WebSocket required', { status: 426 })
-	const code = new URL(request.url).searchParams.get('code') ?? ''
-	const account = yield* accountFor(code)
-	const headers = new Headers(request.headers)
-	headers.set('authorization', `Bearer ${code}`)
+	const account = yield* accountFor(tokenOf(HttpHeaders.fromInput(request.headers)))
 	const env = yield* Bindings
-	return yield* Effect.promise(() =>
-		env.ACCOUNT_HUB.getByName(account.id).fetch(new Request(request, { headers })),
-	)
+	return yield* Effect.promise(() => env.ACCOUNT_HUB.getByName(account.id).fetch(request))
 })
