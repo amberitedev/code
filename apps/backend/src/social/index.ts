@@ -6,7 +6,7 @@ import {
 	CurrentAccount,
 	DisplayName,
 	Forbidden,
-	type FriendsServerMessage,
+	type MainServerMessage,
 	InvalidInput,
 	NotFound,
 	SearchUser,
@@ -23,14 +23,15 @@ import { valid } from '../accounts'
 import { accountFor, accountLock, findUser, publicUser, tokenOf } from '../common/auth'
 import { randomId } from '../common/crypto'
 import { IMAGE_HEADERS, imageType } from '../common/images'
+import { onlinePlayers, removedLetters } from '../common/notifications'
 import { all, Bindings, first, Origin, run } from '../common/services'
 import type { UserRow } from '../common/types'
 import { coresPlayedBy, playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
-import { coresFollowing, deleteKeys, storedKeys } from '../sharing'
+import { coresFollowing, dropStored, leavingShares } from '../sharing'
 import { wholeAccount } from './account'
 import { blockedEitherWay, patchPreferences, preferences, withDefaults } from './preferences'
-import { accountChanged } from './socket'
+import { accountChanged, onlineFriends, send } from './socket'
 import { nowIso } from '../common/time'
 
 type FriendRow = { user_id: string; friend_id: string; accepted: number; created: string }
@@ -94,10 +95,10 @@ const addFriend = Effect.fn('social.addFriend')(function* (user: UserRow, target
 		const env = yield* Bindings
 		const [mine, theirs] = yield* Effect.forEach(
 			[user.id, target.id],
-			(id) => Effect.promise(() => env.FRIENDS.getByName(id).status()),
+			(id) => Effect.promise(() => env.ACCOUNT_HUB.getByName(id).status()),
 			{ concurrency: 'unbounded' },
 		)
-		const presence = (status: UserStatus | null): FriendsServerMessage[] =>
+		const presence = (status: UserStatus | null): MainServerMessage[] =>
 			status ? [{ _tag: 'StatusUpdate', status }] : []
 		yield* Effect.all(
 			[
@@ -196,24 +197,36 @@ const editUser = Effect.fn('social.editUser')(function* (target: UserRow, update
 
 /**
  * The owner deletes the account. D1 cascades to its shared instances, Cores and their rows; their
- * manifests and icons, and the avatar, are R2 objects deleted here.
+ * manifests and icons, and the avatar, are R2 objects deleted here. Its friends, and whoever read
+ * its shares or played on its Cores, are told.
  */
 const deleteUser = Effect.fn('social.deleteUser')(function* (target: UserRow) {
 	const env = yield* Bindings
 	const sql = yield* D1Client
-	const keys = yield* storedKeys(sql`i.owner_id = ${target.id}`)
-	const [played, following] = yield* Effect.orDie(
+	const [leaving, friends] = yield* Effect.all(
+		[leavingShares(sql`i.owner_id = ${target.id}`), onlineFriends(target.id)],
+		{ concurrency: 'unbounded' },
+	)
+	const [players, played, following] = yield* Effect.orDie(
 		sql.batch([
+			onlinePlayers(sql, sql`s.core_id IN (SELECT id FROM cores WHERE owner_id = ${target.id})`),
 			coresPlayedBy(sql, target.id),
 			coresFollowing(sql, sql`SELECT id FROM shared_instances WHERE owner_id = ${target.id}`),
 			sql`DELETE FROM users WHERE id = ${target.id}`,
 		]),
 	)
 	yield* playersChanged([...played, ...following].map(({ core_id }) => core_id))
-	yield* Effect.promise(() => env.FRIENDS.getByName(target.id).revalidateSessions())
+	yield* Effect.promise(() => env.ACCOUNT_HUB.getByName(target.id).revalidateSessions())
+	yield* send([
+		...removedLetters([...leaving.readers, ...players]),
+		...friends.map((to) => ({ to, messages: [], parts: ['friends' as const] })),
+	])
 	// Listed rather than read from the row: overlapping uploads can each leave an image behind.
 	const avatars = yield* Effect.promise(() => env.FILES.list({ prefix: `avatars/${target.id}/` }))
-	yield* deleteKeys([...keys, ...avatars.objects.map((object) => object.key)])
+	yield* dropStored({
+		keys: [...leaving.keys, ...avatars.objects.map((object) => object.key)],
+		holdings: leaving.holdings,
+	})
 })
 
 /** Marks the caller's notifications among `ids` read, or deletes them. */
@@ -321,7 +334,9 @@ export const socialHandlers = {
 		if (update.social?.activityPrivacy !== undefined) {
 			const hidden = next.social.activityPrivacy === 'none'
 			const env = yield* Bindings
-			yield* Effect.promise(() => env.FRIENDS.getByName(target.id).hideActivity(target.id, hidden))
+			yield* Effect.promise(() =>
+				env.ACCOUNT_HUB.getByName(target.id).hideActivity(target.id, hidden),
+			)
 		}
 		return next
 	}),

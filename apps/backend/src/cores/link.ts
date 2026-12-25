@@ -2,8 +2,8 @@ import {
 	type CoreMessage,
 	type Dialer,
 	Introduced,
-	type PullOrder,
 	type ReachedCore,
+	type StorageAnswer,
 } from '@amberite/contracts/backend'
 import { D1Client } from '@effect/sql-d1/D1Client'
 import { DurableObject } from 'cloudflare:workers'
@@ -17,9 +17,8 @@ import { Headers } from 'effect/http'
 import { listedCoreFor, tokenOf } from '../common/auth'
 import { Bindings, run } from '../common/services'
 import { nowIso } from '../common/time'
-import { holders } from '../sharing/pool'
 import { accountChanged } from '../social/socket'
-import { pullTicket } from './tickets'
+import { orderMissed } from './orders'
 import type { Env } from '../common/types'
 
 /** How long a Core may take to answer an introduction. It asks a STUN server first. */
@@ -30,8 +29,8 @@ type Candidates = ReachedCore['candidates']
 const readIntroduced = Schema.decodeUnknownOption(Schema.fromJsonString(Introduced))
 
 /**
- * Where a signed-in Core waits to be introduced, one object per Core, on a WebSocket it holds while
- * it runs. The runtime answers its pings, so the object stays hibernated and a waiting Core costs
+ * Where a signed-in Core waits to be introduced and to hear what to store, one object per Core, on a
+ * WebSocket it holds while it runs. The runtime answers its pings, so the object stays hibernated and a waiting Core costs
  * nothing. No address is ever stored.
  */
 export class CoreLink extends DurableObject<Env> {
@@ -78,9 +77,9 @@ export class CoreLink extends DurableObject<Env> {
 		this.send({ _tag: 'PlayersChanged' })
 	}
 
-	/** Tells the Core to copy versions. One that is off is told at its next full storage report. */
-	pull(orders: readonly PullOrder[]): void {
-		this.send({ _tag: 'Pull', orders })
+	/** Tells the Core what to drop and copy. False when it is off. */
+	order(orders: StorageAnswer): boolean {
+		return this.send({ _tag: 'Store', ...orders })
 	}
 
 	webSocketMessage(_socket: WebSocket, raw: string | ArrayBuffer): void {
@@ -151,23 +150,9 @@ export const accountsChanged = Effect.fn('cores.link.accountsChanged')(function*
 	yield* playersChanged(cores.map(({ core_id }) => core_id))
 })
 
-/** Tells `replica` to copy the version `hash` from `home`, which has just confirmed it. */
-export const offerPull = Effect.fn('cores.link.offerPull')(
-	function* (replica: string, home: string, hash: string) {
-		const env = yield* Bindings
-		const [source] = yield* holders([home])
-		if (!source) return
-		const ticket = yield* pullTicket(replica, hash, source)
-		yield* Effect.promise(() => env.CORE_LINK.getByName(replica).pull([{ root: hash, ticket }]))
-	},
-	Effect.catchCause((cause) =>
-		Effect.logWarning('Could not tell a Core to copy a version', Cause.squash(cause)),
-	),
-)
-
 /**
- * Core, signed in: the WebSocket it is introduced to dialers on. Its owner's Apps hear of it, so
- * one that gave up on the Core while it had none tries again.
+ * Core, signed in: the WebSocket it is introduced to dialers on and told what to store. Its owner's
+ * Apps hear of it, so one that gave up on the Core while it had none tries again.
  */
 export const linkCore = Effect.fn('cores.link.linkCore')(function* (request: Request) {
 	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
@@ -176,6 +161,9 @@ export const linkCore = Effect.fn('cores.link.linkCore')(function* (request: Req
 	const env = yield* Bindings
 	const linked = yield* Effect.promise(() => env.CORE_LINK.getByName(core.id).fetch(request))
 	yield* run`UPDATE cores SET last_seen = ${yield* nowIso} WHERE id = ${core.id}`
-	yield* accountChanged(core.owner_id, ['cores'])
+	yield* Effect.all([accountChanged(core.owner_id, ['cores']), orderMissed(core.id)], {
+		concurrency: 'unbounded',
+		discard: true,
+	})
 	return linked
 })

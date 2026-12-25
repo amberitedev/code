@@ -724,8 +724,8 @@ export const CoreMessage = Schema.Union([
 		request: Schema.String,
 		dialer: Dialer,
 	}),
-	/** Versions to copy from another Core, which has them from now. */
-	Schema.TaggedStruct('Pull', { orders: Schema.Array(PullOrder) }),
+	/** What changed of what it should store. */
+	Schema.TaggedStruct('Store', StorageAnswer.fields),
 	/** `ListPlayerAccounts` answers something else than before. */
 	Schema.TaggedStruct('PlayersChanged', {}),
 ])
@@ -900,7 +900,7 @@ export type SharedInstanceSummary = typeof SharedInstanceSummary.Type
  */
 export const VersionManifest = Schema.Struct({
 	content: VersionContent,
-	/** The hash of its sorted distinct object hashes, which names it on the stores. */
+	/** The hash of its sorted distinct object hashes and their sizes, which names it on the stores. */
 	versionHash: Sha256,
 	externalFiles: Schema.Array(ExternalFile),
 })
@@ -988,6 +988,7 @@ export type CreatedVersion = typeof CreatedVersion.Type
 export const NewInstanceVersion = Schema.Struct({
 	/** The version it changes, which must be the share's latest. 0 for a first version. */
 	base: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2_147_483_647 })),
+	/** The SHA-256 of the attachment's hashes and sizes. */
 	versionHash: Sha256,
 	/** How many objects the attachment lists. */
 	objects: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_VERSION_FILES })),
@@ -1215,7 +1216,7 @@ export const PublicRpcs = RpcGroup.make(
 /** Calls made with an account's session. */
 export const AccountRpcs = RpcGroup.make(
 	/**
-	 * The whole account at once. The friends socket sends the same on opening, and then only what
+	 * The whole account at once. The main socket sends the same on opening, and then only what
 	 * changes, so an App asks only while it has no socket.
 	 */
 	Rpc.make('GetAccount', { success: Account }),
@@ -1510,7 +1511,7 @@ const DevRpcs = RpcGroup.make(
 /** Every call the backend answers. */
 export const BackendRpcs = PublicRpcs.merge(AccountRpcs, CoreRpcs, DevRpcs)
 
-// The App holds the socket at `Paths.friends` open while signed in. Messages are JSON, one per
+// The App holds the socket at `Paths.mainSocket` open while signed in. Messages are JSON, one per
 // frame, in these shapes.
 
 /** An account's id. */
@@ -1526,7 +1527,7 @@ export const ShareList = Schema.Literals(['users', 'versions'])
 export type ShareList = typeof ShareList.Type
 
 /** What the backend sends the App. */
-export const FriendsServerMessage = Schema.Union([
+export const MainServerMessage = Schema.Union([
 	/** A friend's presence changed. */
 	Schema.TaggedStruct('StatusUpdate', { status: UserStatus }),
 	Schema.TaggedStruct('UserOffline', { id: UserId }),
@@ -1545,14 +1546,14 @@ export const FriendsServerMessage = Schema.Union([
 		summary: Schema.optionalKey(Schema.NullOr(SharedInstanceSummary)),
 	}),
 ])
-export type FriendsServerMessage = typeof FriendsServerMessage.Type
+export type MainServerMessage = typeof MainServerMessage.Type
 
 /** What the App sends the backend. */
-export const FriendsClientMessage = Schema.Union([
+export const MainClientMessage = Schema.Union([
 	/** What the account plays now, or null. */
 	Schema.TaggedStruct('StatusUpdate', { profileName: Schema.NullOr(Schema.String) }),
 ])
-export type FriendsClientMessage = typeof FriendsClientMessage.Type
+export type MainClientMessage = typeof MainClientMessage.Type
 
 /**
  * What stays plain HTTP: sockets the Durable Objects hold (with hibernation, which keeps idle
@@ -1564,6 +1565,6 @@ export const Paths = {
 	waitForSignIn: '/core/auth/wait',
 	/** A paired Core keeps this socket open: `CoreMessage`s in, `Introduced`s out. */
 	linkCore: '/core/link',
-	/** The App's friends socket, `?code=<session>`: `FriendsServerMessage`s in, `FriendsClientMessage`s out. */
-	friends: '/_internal/launcher_socket',
+	/** The App's one socket to the backend, `?code=<session>`: `MainServerMessage`s in, `MainClientMessage`s out. */
+	mainSocket: '/_internal/launcher_socket',
 } as const

@@ -4,9 +4,9 @@
 //! Nobody reaches a Core at an address they looked up. For each device that wants to connect, the
 //! backend sends an introduction; Core lets that device's addresses in, sends toward them so the
 //! home router does too, and answers with where it can be reached itself. The connection that
-//! follows is direct (`network::connect`). The link also brings the versions this Core is to copy
-//! from another, once that one has them, and says when who may play on this Core's servers changed.
-//! It costs the backend nothing while it waits.
+//! follows is direct (`network::connect`). The link also brings the versions this Core is to drop,
+//! and to copy from another once that one has them, and says when who may play on this Core's
+//! servers changed. It costs the backend nothing while it waits.
 
 use std::time::{Duration, Instant};
 
@@ -136,7 +136,7 @@ async fn open(
     Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await)
 }
 
-/// Answer introductions, and pull what the backend says to, until the link drops.
+/// Answer introductions, and store what the backend says to, until the link drops.
 async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
@@ -154,8 +154,8 @@ async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
                     Ok(CoreMessage::Introduction { request, dialer }) => {
                         (request, dialer)
                     }
-                    Ok(CoreMessage::Pull { orders }) => {
-                        sync.storage.follow_orders(Vec::new(), orders);
+                    Ok(CoreMessage::Store { drop, pull }) => {
+                        sync.storage.follow_orders(drop, pull);
                         continue;
                     }
                     Ok(CoreMessage::PlayersChanged {}) => {

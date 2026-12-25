@@ -3,33 +3,33 @@ use engine::state::ProcessMetadata;
 use std::sync::Arc;
 
 use crate::discord::DiscordGuard;
-use crate::friends::state::FriendsSocket;
+use crate::friends::state::MainSocket;
 
 /// Long-running social integrations.
 pub struct Presence {
     pub discord_rpc: DiscordGuard,
-    pub friends_socket: FriendsSocket,
+    pub main_socket: MainSocket,
 }
 
 impl Presence {
     pub(crate) fn init() -> engine::Result<Self> {
         Ok(Self {
             discord_rpc: DiscordGuard::init()?,
-            friends_socket: FriendsSocket::new(),
+            main_socket: MainSocket::new(),
         })
     }
 }
 
-/// Starts Discord following the running games, then connects the friends socket and keeps it
+/// Starts Discord following the running games, then connects the main socket and keeps it
 /// connected.
 pub async fn start_presence(engine: Desktop, presence: Arc<Presence>) {
     tokio::spawn(presence.discord_rpc.follow(&engine));
-    let _ = presence.friends_socket.connect(&engine).await;
-    let _ = FriendsSocket::socket_loop(engine, presence).await;
+    let _ = presence.main_socket.connect(&engine).await;
+    let _ = MainSocket::socket_loop(engine, presence).await;
 }
 
 /// Shows friends the first of the `running` games, or none.
 pub async fn show_playing(presence: &Presence, running: &[ProcessMetadata]) {
     let playing = running.first().map(|game| game.instance_name.clone());
-    let _ = presence.friends_socket.update_status(playing).await;
+    let _ = presence.main_socket.update_status(playing).await;
 }

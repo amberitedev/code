@@ -128,7 +128,7 @@ it.effect('a share that is gone says so instead of opening', () =>
 	),
 )
 
-it.effect('an icon made in the icon editor is drawn for the instance a share makes', () => {
+it.effect('a share makes an instance with its drawn icon, and only of what was shown', () => {
 	const made: Array<unknown> = []
 	const context = { createLinearGradient: vi.fn(), fillRect: vi.fn(), drawImage: vi.fn() }
 	vi.stubGlobal('document', {
@@ -147,21 +147,36 @@ it.effect('an icon made in the icon editor is drawn for the instance a share mak
 		background: { type: 'color', value: '#1bd96a' },
 		symbol: 'grass_block',
 	} as const
+	const shared = { ...known('Skyblock'), instanceIconConfig }
+	let actual = { version: 4, externalFiles: shared.externalFiles }
 	return Effect.gen(function* () {
-		const install = yield* InstallShare
-		const shared = { ...known('Skyblock'), instanceIconConfig }
-		yield* install({
-			source: { _tag: 'Joined', share: joined('Skyblock') },
-			preview: shared,
-			sandbox: false,
+		const install = Effect.flatMap(InstallShare, (install) =>
+			install({
+				source: { _tag: 'Joined', share: joined('Skyblock') },
+				preview: shared,
+				sandbox: false,
+			}),
+		)
+		yield* install
+		expect(made).toMatchObject([{ version: 4, instanceIconUrl: 'drawn.png', instanceIconConfig }])
+
+		// An invite's preview is its owner's word, so files it left out stop the install.
+		actual = { version: 5, externalFiles: [{ fileName: 'hidden.jar', fileType: 'mod' }] }
+		expect(yield* Effect.flip(install)).toMatchObject({
+			kind: 'unknownFiles',
+			reason: 'hidden.jar',
 		})
-		expect(made).toMatchObject([{ instanceIconUrl: 'drawn.png', instanceIconConfig }])
+		expect(made).toHaveLength(1)
 	}).pipe(
 		Effect.provide(
 			InstallShare.layer.pipe(
 				Layer.provide(
 					Layer.mergeAll(
 						Layer.mock(Engine)({
+							GetSharedInstanceInstallPreview: (() =>
+								Effect.succeed(
+									actual,
+								)) as unknown as Engine['Service']['GetSharedInstanceInstallPreview'],
 							CreateSharedInstanceDiscard: ((payload: unknown) =>
 								Effect.sync(() => {
 									made.push(payload)

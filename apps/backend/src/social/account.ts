@@ -10,7 +10,7 @@ import { type ListedRow, publicCore } from '../cores'
 import { type SummaryRow, summary, summaryRead } from '../sharing/read'
 import { chosenPreferences } from './preferences'
 
-// Everything an App shows of its account, read in one batch. The friends socket sends it on
+// Everything an App shows of its account, read in one batch. The main socket sends it on
 // connecting and then only the parts that change, so an App never asks for any of it again.
 
 /** Unread notifications an account is sent. */

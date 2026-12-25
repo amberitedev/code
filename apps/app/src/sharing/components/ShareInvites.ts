@@ -178,7 +178,8 @@ export const ShareInvitesNoDeps = Html.component({
 		JoinedShare: ($, { invite }) => $.run(AnswerInvite.make({ invite, outcome: 'read' })),
 		FailedShare: ($, { invite, failed }) => {
 			const told = $.send(Notifications, shareFailedNotification($.reads.intl, failed))
-			return failed.kind === 'deleted'
+			// Unknown files are only found once the invite is accepted.
+			return failed.kind === 'deleted' || failed.kind === 'unknownFiles'
 				? told.run(AnswerInvite.make({ invite, outcome: 'read' }))
 				: told.evolve({
 						dismissed: (dismissed) => dismissed.filter((id) => id !== invite.notificationId),

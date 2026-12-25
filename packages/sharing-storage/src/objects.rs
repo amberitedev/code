@@ -17,7 +17,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use sha2::{Digest, Sha256};
@@ -52,7 +52,8 @@ pub trait ListExt {
     /// The hash of the listed objects ([`Hash::version_root`]). It names the list once
     /// [`Self::check`] has found it sorted and without repeats.
     fn root(&self) -> Hash;
-    /// Require the list to be sorted, without repeats, and to name `root`.
+    /// Require the list to be sorted, without repeats, and to name `root`, which covers each
+    /// object's hash and size.
     fn check(&self, root: &Hash) -> Result<(), &'static str>;
     fn bytes(&self) -> u64;
     /// The listed size of `hash`, when the list has it.
@@ -61,7 +62,13 @@ pub trait ListExt {
 
 impl ListExt for VersionList {
     fn root(&self) -> Hash {
-        Hash::version_root(self.objects.iter().map(ObjectExt::parsed))
+        Hash::version_root(self.objects.iter().map(|entry| {
+            // `check` refuses a larger one before anything goes by the root.
+            (
+                entry.parsed(),
+                u32::try_from(entry.size).unwrap_or(u32::MAX),
+            )
+        }))
     }
 
     fn check(&self, root: &Hash) -> Result<(), &'static str> {
@@ -74,13 +81,10 @@ impl ListExt for VersionList {
                 "The version's objects are not sorted by hash, or repeat.",
             );
         }
-        // The root names hashes only, so the sizes are the sender's word: a total that
-        // overflows would wrap past every cap.
         if self
             .objects
             .iter()
-            .try_fold(0u64, |sum, entry| sum.checked_add(entry.size))
-            .is_none()
+            .any(|entry| u32::try_from(entry.size).is_err())
         {
             return Err("The version's objects are too large.");
         }
@@ -189,12 +193,18 @@ fn parse_list_name(name: &str) -> Option<(Hash, ListState)> {
     Some((root, state))
 }
 
+/// How long a version that just came is kept whatever the backend says. An order to drop it may have
+/// been sent before the push that brought it back, and that push may count on this copy alone.
+pub const JUST_CAME: Duration = Duration::from_secs(30);
+
 /// Every list the store keeps, held in memory and mirrored in `versions/`.
 #[derive(Debug, Default)]
 pub struct Index {
     pub stored: BTreeMap<Hash, Arc<VersionList>>,
     pub pending: HashMap<Hash, (i64, Arc<VersionList>)>,
     pub dropped: Vec<(Hash, i64, Arc<VersionList>)>,
+    /// When each version of the last [`JUST_CAME`] was last uploaded or pulled.
+    pub came: HashMap<Hash, Instant>,
 }
 
 impl Index {
@@ -228,6 +238,18 @@ impl Index {
             }
         }
         Ok(index)
+    }
+
+    /// `root` is being uploaded or pulled, or just was, though it may have been stored before.
+    pub fn came(&mut self, root: Hash) {
+        self.came.retain(|_, at| at.elapsed() < JUST_CAME);
+        self.came.insert(root, Instant::now());
+    }
+
+    pub fn just_came(&self, root: &Hash) -> bool {
+        self.came
+            .get(root)
+            .is_some_and(|at| at.elapsed() < JUST_CAME)
     }
 
     fn lists(&self) -> impl Iterator<Item = &VersionList> {
@@ -347,6 +369,20 @@ async fn copy_hashed(
     Ok((written, hasher.finalize().into()))
 }
 
+/// Whether the object `hash` is here and `size` bytes long. A list may name one that is here with
+/// another size, to count as less than it is.
+pub async fn holds(
+    layout: &Layout,
+    hash: &Hash,
+    size: u64,
+) -> io::Result<bool> {
+    match tokio::fs::metadata(layout.object(hash)).await {
+        Ok(object) => Ok(object.len() == size),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// The objects of `list` not on disk.
 pub async fn missing(
     layout: &Layout,
@@ -355,7 +391,7 @@ pub async fn missing(
     let mut missing = Vec::new();
     for entry in &list.objects {
         let hash = entry.parsed();
-        if !tokio::fs::try_exists(layout.object(&hash)).await? {
+        if !holds(layout, &hash, entry.size).await? {
             missing.push(hash);
         }
     }
@@ -439,7 +475,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_root_is_the_hash_of_the_sorted_raw_hashes() {
+    fn the_root_covers_the_sorted_hashes_and_their_sizes() {
         assert_eq!(
             VersionList { objects: vec![] }.root().to_string(),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -448,6 +484,9 @@ mod tests {
         let mut raw = Vec::new();
         for entry in &list.objects {
             raw.extend(entry.parsed().0);
+        }
+        for entry in &list.objects {
+            raw.extend((entry.size as u32).to_le_bytes());
         }
         assert_eq!(list.root(), Hash(Sha256::digest(&raw).into()));
         assert!(list.check(&list.root()).is_ok());
@@ -458,10 +497,11 @@ mod tests {
         repeated.objects.push(repeated.objects[1].clone());
         assert!(repeated.check(&repeated.root()).is_err());
         assert!(list.check(&Hash::parse(&"0".repeat(64)).unwrap()).is_err());
-        // Sizes that wrap past u64 would slip under every cap.
+        let mut understated = list.clone();
+        understated.objects[0].size = 1;
+        assert!(understated.check(&list.root()).is_err());
         let mut huge = list;
-        huge.objects[0].size = 1 << 63;
-        huge.objects[1].size = (1 << 63) + 5;
+        huge.objects[0].size = 1 << 32;
         assert!(huge.check(&huge.root()).is_err());
     }
 

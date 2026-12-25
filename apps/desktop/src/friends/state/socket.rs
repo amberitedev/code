@@ -2,10 +2,10 @@ use super::social::Social;
 use crate::accounts::state::ModrinthCredentials;
 use crate::presence::Presence;
 use crate::state::Desktop;
-use async_tungstenite::WebSocketSender;
 use async_tungstenite::tokio::{ConnectStream, connect_async};
 use async_tungstenite::tungstenite::client::IntoClientRequest;
 use async_tungstenite::tungstenite::{self, Message};
+use async_tungstenite::{WebSocketReceiver, WebSocketSender, WebSocketStream};
 use bytes::Bytes;
 use chrono::Utc;
 use engine::changes::ShareChange;
@@ -14,29 +14,59 @@ use reqwest::StatusCode;
 use reqwest::header::HeaderValue;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use tokio::sync::{Mutex, RwLock};
 
 rsfx::import!({
-    FriendsClientMessage, FriendsServerMessage, Paths
+    MainClientMessage, MainServerMessage, Paths
 } from "@amberite/contracts/backend");
 
 pub(super) type WriteSocket =
     Arc<RwLock<Option<WebSocketSender<ConnectStream>>>>;
 
-pub struct FriendsSocket {
+/// How long opening the socket may take before the account is read without it.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// The socket is pinged every 10 seconds and the backend answers each, so one this quiet is lost.
+/// A network that just went away closes nothing.
+const SILENCE: Duration = Duration::from_secs(35);
+
+async fn open(
+    request: impl IntoClientRequest + Unpin,
+) -> Result<WebSocketStream<ConnectStream>, tungstenite::Error> {
+    match tokio::time::timeout(OPEN_TIMEOUT, connect_async(request)).await {
+        Ok(opened) => opened.map(|(socket, _)| socket),
+        Err(_) => {
+            Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into())
+        }
+    }
+}
+
+/// The next message, or `None` once the socket is closed or lost.
+async fn next_message(
+    read: &mut WebSocketReceiver<ConnectStream>,
+) -> Option<tungstenite::Result<Message>> {
+    tokio::time::timeout(SILENCE, read.next())
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The App's one socket to the backend. All the backend says without being asked comes on it: the
+/// account and what changes of it, shares, notifications and which friends are online.
+pub struct MainSocket {
     write: WriteSocket,
     connection_lock: Mutex<()>,
     connection_generation: Arc<AtomicU64>,
     social: Social,
 }
 
-impl Default for FriendsSocket {
+impl Default for MainSocket {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl FriendsSocket {
+impl MainSocket {
     pub fn new() -> Self {
         Self {
             write: Arc::new(RwLock::new(None)),
@@ -70,7 +100,7 @@ impl FriendsSocket {
             let mut request = format!(
                 "{}{}?code={}",
                 socket_base.trim_end_matches('/'),
-                Paths.friends,
+                Paths.main_socket,
                 credentials.session
             )
             .into_client_request()?;
@@ -80,11 +110,9 @@ impl FriendsSocket {
                 HeaderValue::from_str(&crate::user_agent()).unwrap(),
             );
 
-            let res = connect_async(request).await;
-
-            match res {
-                Ok((socket, _)) => {
-                    tracing::info!("Connected to friends socket");
+            match open(request).await {
+                Ok(socket) => {
+                    tracing::info!("Connected to main socket");
                     let (write, read) = socket.split();
                     let connection_generation = self
                         .connection_generation
@@ -115,7 +143,9 @@ impl FriendsSocket {
 
                     tokio::spawn(async move {
                         let mut read_stream = read;
-                        while let Some(msg_result) = read_stream.next().await {
+                        while let Some(msg_result) =
+                            next_message(&mut read_stream).await
+                        {
                             if connection_generation_handle
                                 .load(Ordering::Acquire)
                                 != connection_generation
@@ -128,14 +158,14 @@ impl FriendsSocket {
                                     let server_message = match msg {
                                         Message::Text(text) => {
                                             match serde_json::from_str::<
-                                                FriendsServerMessage,
+                                                MainServerMessage,
                                             >(
                                                 &text
                                             ) {
                                                 Ok(message) => message,
                                                 Err(error) => {
                                                     tracing::warn!(
-                                                        "Unreadable friends socket message: {error}"
+                                                        "Unreadable main socket message: {error}"
                                                     );
                                                     continue;
                                                 }
@@ -161,26 +191,26 @@ impl FriendsSocket {
                                     };
 
                                     match server_message {
-                                        FriendsServerMessage::StatusUpdate { status } => {
+                                        MainServerMessage::StatusUpdate { status } => {
                                             social.set_status(status);
                                         },
-                                        FriendsServerMessage::UserOffline { id } => {
+                                        MainServerMessage::UserOffline { id } => {
                                             social.set_offline(&id);
                                         }
-                                        FriendsServerMessage::FriendStatuses { statuses } => {
+                                        MainServerMessage::FriendStatuses { statuses } => {
                                             social.set_online(statuses);
                                         }
-                                        FriendsServerMessage::AccountChanged { account } => {
+                                        MainServerMessage::AccountChanged { account } => {
                                             social.changed(account);
                                         }
                                         // The changed friends come beside these.
-                                        FriendsServerMessage::FriendRequest { .. }
-                                        | FriendsServerMessage::FriendRequestRejected { .. } => {}
-                                        FriendsServerMessage::Notified { notification } => {
+                                        MainServerMessage::FriendRequest { .. }
+                                        | MainServerMessage::FriendRequestRejected { .. } => {}
+                                        MainServerMessage::Notified { notification } => {
                                             social.notified(notification);
                                         }
 
-                                        FriendsServerMessage::SharedInstanceChanged { shared_instance_id, list, summary } => {
+                                        MainServerMessage::SharedInstanceChanged { shared_instance_id, list, summary } => {
                                             if let Some(summary) = &summary {
                                                 social.share_changed(&shared_instance_id, summary.clone());
                                             }
@@ -232,9 +262,7 @@ impl FriendsSocket {
                         self.social.forget();
                         return Ok(());
                     }
-                    tracing::error!(
-                        "Error connecting to friends socket: {e:?}"
-                    );
+                    tracing::error!("Error connecting to main socket: {e:?}");
                     let read = self.social.refresh(sessions).await;
                     self.social.connected(false);
                     return read;
@@ -258,7 +286,7 @@ impl FriendsSocket {
             let mut failures = 0;
 
             loop {
-                let connected = presence.friends_socket.is_connected().await;
+                let connected = presence.main_socket.is_connected().await;
 
                 if !connected
                     && Utc::now().signed_duration_since(last_connection)
@@ -266,15 +294,15 @@ impl FriendsSocket {
                 {
                     last_connection = Utc::now();
                     last_ping = Utc::now();
-                    let _ = presence.friends_socket.connect(&state).await;
-                    let open = presence.friends_socket.is_connected().await;
+                    let _ = presence.main_socket.connect(&state).await;
+                    let open = presence.main_socket.is_connected().await;
                     failures = if open { 0 } else { failures + 1 };
                 } else if connected
                     && Utc::now().signed_duration_since(last_ping)
                         > chrono::Duration::seconds(10)
                 {
                     last_ping = Utc::now();
-                    let mut write = presence.friends_socket.write.write().await;
+                    let mut write = presence.main_socket.write.write().await;
                     if let Some(write) = write.as_mut() {
                         let _ = write.send(Message::Ping(Bytes::new())).await;
                     }
@@ -326,7 +354,7 @@ impl FriendsSocket {
     ) -> engine::Result<()> {
         Self::send_message(
             &self.write,
-            FriendsClientMessage::StatusUpdate {
+            MainClientMessage::StatusUpdate {
                 profile_name: instance_name,
             },
         )
@@ -345,7 +373,7 @@ impl FriendsSocket {
     #[tracing::instrument(skip(write))]
     pub(super) async fn send_message(
         write: &WriteSocket,
-        message: FriendsClientMessage,
+        message: MainClientMessage,
     ) -> engine::Result<()> {
         let serialized = Message::text(serde_json::to_string(&message)?);
 
@@ -362,4 +390,38 @@ impl FriendsSocket {
 /// at most 5 minutes, so a backend that is down hears little from each App.
 fn retry_delay(failures: u32) -> chrono::Duration {
     chrono::Duration::seconds((30 << failures.min(4)).min(300))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_socket_that_goes_silent_or_never_opens_is_given_up() {
+        let listen = async || {
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("ws://{}", listener.local_addr().unwrap());
+            (listener, url)
+        };
+        let (listener, url) = listen().await;
+        let server = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            async_tungstenite::tokio::accept_async(stream)
+                .await
+                .unwrap()
+        };
+        let (socket, _silent) = tokio::join!(open(url.as_str()), server);
+        let (_write, mut read) = socket.unwrap().split();
+        tokio::time::pause();
+        assert!(next_message(&mut read).await.is_none());
+
+        // Nobody takes this one's connection, so its handshake is never answered.
+        let (_unanswered, url) = listen().await;
+        assert!(matches!(
+            open(url.as_str()).await,
+            Err(tungstenite::Error::Io(error))
+                if error.kind() == std::io::ErrorKind::TimedOut
+        ));
+    }
 }

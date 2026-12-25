@@ -9,14 +9,20 @@ use sha2::{Digest, Sha256};
 pub struct Hash(pub [u8; 32]);
 
 impl Hash {
-    /// A version's hash: the hash of its distinct object hashes, sorted, as raw bytes.
-    pub fn version_root(objects: impl IntoIterator<Item = Self>) -> Self {
-        let mut objects: Vec<Self> = objects.into_iter().collect();
+    /// A version's hash, from the hash and size of each of its objects: the hash of the distinct
+    /// hashes, sorted, as raw bytes, then their sizes in that order, little endian.
+    pub fn version_root(
+        objects: impl IntoIterator<Item = (Self, u32)>,
+    ) -> Self {
+        let mut objects: Vec<_> = objects.into_iter().collect();
         objects.sort_unstable();
         objects.dedup();
         let mut hasher = Sha256::new();
-        for object in objects {
+        for (object, _) in &objects {
             hasher.update(object.0);
+        }
+        for (_, size) in &objects {
+            hasher.update(size.to_le_bytes());
         }
         Self(hasher.finalize().into())
     }
@@ -109,8 +115,13 @@ mod tests {
     #[test]
     fn a_version_root_hashes_its_distinct_objects_sorted() {
         let (a, b) = (Hash([1; 32]), Hash([2; 32]));
-        let expected = Sha256::digest([a.0, b.0].concat());
-        assert_eq!(Hash::version_root([b, a, b]).0, <[u8; 32]>::from(expected));
+        let listed =
+            [&a.0[..], &b.0, &5u32.to_le_bytes(), &300u32.to_le_bytes()];
+        let expected = Sha256::digest(listed.concat());
+        assert_eq!(
+            Hash::version_root([(b, 300), (a, 5), (b, 300)]).0,
+            <[u8; 32]>::from(expected)
+        );
         assert_eq!(
             Hash::version_root([]).to_string(),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

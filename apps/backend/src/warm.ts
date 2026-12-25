@@ -13,7 +13,7 @@ import { TicketKey } from './cores/tickets'
 import { MojangKeys } from './accounts/proof'
 import { answer, isolate, services } from './rpc'
 import type { InstanceRow } from './sharing/access'
-import { EMPTY_ROOT, ENTRY_BYTES, HASH_BYTES, type VersionRow } from './sharing/pool'
+import { EMPTY_ROOT, ENTRY_BYTES, type VersionRow } from './sharing/pool'
 
 /** What every query answers: an account, a share it owns and that share's one version, in one. */
 const ROW: AccountRow &
@@ -109,7 +109,8 @@ const BINDINGS = {
 		put: async () => ({}),
 		delete: async () => {},
 	} as unknown as R2Bucket,
-	FRIENDS: { getByName: () => ({ relay: async () => {} }) } as unknown as Env['FRIENDS'],
+	ACCOUNT_HUB: { getByName: () => ({ relay: async () => {} }) } as unknown as Env['ACCOUNT_HUB'],
+	CORE_LINK: { getByName: () => ({ order: async () => true }) } as unknown as Env['CORE_LINK'],
 }
 
 /** How many files the push has. */
@@ -120,8 +121,8 @@ const ATTACHMENT = new Uint8Array(OBJECTS * ENTRY_BYTES + 1).fill(1)
 
 /** The calls that do the most: between them they sign in, read, push and sign tickets. */
 const calls = async () => {
-	const hashes = ATTACHMENT.subarray(0, OBJECTS * HASH_BYTES)
-	const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', hashes))
+	const listed = ATTACHMENT.subarray(0, OBJECTS * ENTRY_BYTES)
+	const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', listed))
 	const push = {
 		id: 'warm',
 		base: 1,

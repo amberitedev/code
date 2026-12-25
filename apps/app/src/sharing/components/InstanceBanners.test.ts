@@ -75,7 +75,7 @@ it.effect('still says access was revoked once losing it has unlinked the instanc
 	}),
 )
 
-it.effect('says nothing is lost to an owner who just stopped sharing', () =>
+it.effect('says nothing is lost to an owner who just ended their share', () =>
 	scene({ instance: shared('owner', 'upToDate'), signedInAs: 'me' }, (s) =>
 		s
 			.props({ instance: instance('Skyblock') })

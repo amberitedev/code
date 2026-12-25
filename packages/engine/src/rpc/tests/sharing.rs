@@ -183,6 +183,7 @@ async fn a_member_cannot_manage_the_share() {
     let remove = RemoveSharedInstanceUsers {
         instance_id: "mine".into(),
         user_ids: vec![],
+        has_pending_recipients: false,
     };
     assert_eq!(failed(client.call(remove).await), "NotShareOwner");
     let revoke = RevokeSharedInstanceInvite {
@@ -529,36 +530,6 @@ async fn a_member_plays_and_leaves_a_share_that_is_gone() {
     assert_eq!(failed(client.call(leave()).await), "BackendRefused");
 }
 
-rsfx::rpc::rpc_group!(struct Members { RemoveInstanceUsers, DeleteSharedInstance });
-
-/// The member list leaves out the servers that follow the share, so an empty one never means the
-/// share has no use.
-#[tokio::test]
-async fn removing_the_last_friend_keeps_the_share() {
-    let dir = tempfile::tempdir().unwrap();
-    let fake = FakeBackend::default();
-    fake.succeed::<RemoveInstanceUsers>(
-        serde_json::json!({ "users": [], "tokens": 0, "links": [] }),
-    );
-    let server = fake
-        .server::<Members>()
-        .handle(fake.handler::<RemoveInstanceUsers>())
-        .handle(fake.handler::<DeleteSharedInstance>())
-        .build()
-        .unwrap();
-    let url = fake.serve(server).await;
-    let (engine, client) = host(dir.path(), Some(&url), true).await;
-    attach(&engine, SharedInstanceRole::Owner).await;
-
-    let remove = RemoveSharedInstanceUsers {
-        instance_id: "mine".into(),
-        user_ids: vec!["ana".into()],
-    };
-    client.call(remove).await.unwrap();
-    assert_eq!(fake.tags(), ["RemoveInstanceUsers"]);
-    assert!(shared(&engine).await.is_some());
-}
-
 /// What `mine` is attached to.
 async fn shared(
     engine: &Engine,
@@ -671,6 +642,49 @@ async fn a_share_deleted_from_the_library_leaves_no_history() {
         .unwrap();
     let url = fake.serve(server).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
+    keep_a_version(&engine).await;
+
+    client
+        .call(UnpublishRemoteSharedInstance {
+            shared_instance_id: "share".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(kept_versions(&engine).await, 0);
+}
+
+rsfx::rpc::rpc_group!(struct Members { GetShare, DeleteSharedInstance });
+
+#[tokio::test]
+async fn a_share_that_ends_with_its_last_friend_leaves_no_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.share::<GetShare>(1, "1.21.1", "fabric");
+    let server = fake
+        .server::<Members>()
+        .handle(fake.handler::<GetShare>())
+        .handle(fake.handler::<DeleteSharedInstance>())
+        .build()
+        .unwrap();
+    let url = fake.serve(server).await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    attach(&engine, SharedInstanceRole::Owner).await;
+    keep_a_version(&engine).await;
+
+    client
+        .call(RemoveSharedInstanceUsers {
+            instance_id: "mine".into(),
+            user_ids: vec!["ana".into()],
+            has_pending_recipients: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(fake.tags(), ["GetShare", "DeleteSharedInstance"]);
+    assert_eq!(kept_versions(&engine).await, 0);
+}
+
+/// Version 1 of `share` in its history.
+async fn keep_a_version(engine: &Engine) {
     let entry = serde_json::json!({
         "version": 1,
         "created": 0,
@@ -686,18 +700,13 @@ async fn a_share_deleted_from_the_library_leaves_no_history() {
     .execute(&engine.pool)
     .await
     .unwrap();
+}
 
-    client
-        .call(UnpublishRemoteSharedInstance {
-            shared_instance_id: "share".into(),
-        })
-        .await
-        .unwrap();
-    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM share_history")
+async fn kept_versions(engine: &Engine) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM share_history")
         .fetch_one(&engine.pool)
         .await
-        .unwrap();
-    assert_eq!(left, 0);
+        .unwrap()
 }
 
 /// The bug this guards: a push that stopped waiting for its version left the owner behind it once

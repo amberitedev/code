@@ -38,7 +38,10 @@ use hyper_util::{
 use rsfx::http_api::HttpApiClient;
 use rsfx::import;
 use rsfx::sql_sqlite::SqliteClient;
-use sharing_storage::local::{Caps, Client, Status};
+use sharing_storage::{
+    JUST_CAME,
+    local::{Caps, Client, Dropped, Status},
+};
 use sqlx::SqlitePool;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -67,7 +70,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Reports after uploads wait this long, so a burst of them makes one. Pushes wait it out too.
 const REPORT_DEBOUNCE: Duration = Duration::from_millis(500);
 /// How often everything is reported. Between those only changes are, and the backend sends what
-/// there is to pull over the link as it comes up.
+/// there is to drop and pull over the link, at once or as it comes up.
 const REPORT_EVERY: Duration = Duration::from_secs(12 * 3600);
 /// How long after a failed pull the backend is asked what to pull again.
 const PULL_AGAIN_AFTER: Duration = Duration::from_secs(3600);
@@ -148,15 +151,21 @@ impl Reports {
         (versions, Some(gone.collect()))
     }
 
+    /// The backend said to drop `dropped` and no longer counts them as held, so a store that has one
+    /// again is news.
+    fn forget(&mut self, dropped: &[String]) {
+        for root in dropped {
+            self.held.remove(root);
+        }
+    }
+
     /// The backend answered `report`, and to drop `dropped`. Whether somebody needs a later one.
     fn answered(&mut self, report: Report, dropped: &[String]) -> bool {
         if report.report.gone.is_none() {
             self.known = Some(report.resets);
         }
         self.held = report.held;
-        for root in dropped {
-            self.held.remove(root);
-        }
+        self.forget(dropped);
         self.again.retain(|_, number| *number > report.number);
         self.wanted > report.number
     }
@@ -394,9 +403,9 @@ impl Storage {
         }
     }
 
-    /// The running store's local API. A store that is starting, as right after Core starts,
-    /// gets a few seconds to come up first, so its holdings are not reported as nothing.
-    async fn local(&self) -> Result<Arc<Local>, String> {
+    /// The running store. One that is starting, as right after Core starts, gets a few seconds to
+    /// come up first: the backend's orders may come before it.
+    async fn running(&self) -> Result<Running, String> {
         let mut running = self.running.subscribe();
         let _ = tokio::time::timeout(
             Duration::from_secs(10),
@@ -404,9 +413,12 @@ impl Storage {
         )
         .await;
         let running = running.borrow().clone();
-        running
-            .map(|running| running.local)
-            .ok_or_else(|| "the store is not running".into())
+        running.ok_or_else(|| "the store is not running".into())
+    }
+
+    /// The running store's local API ([`Self::running`]).
+    async fn local(&self) -> Result<Arc<Local>, String> {
+        self.running().await.map(|running| running.local)
     }
 
     /// What the store holds, or `None` when it does not answer. Never waits for a store that is
@@ -591,15 +603,23 @@ impl Storage {
             return;
         }
         let storage = Arc::clone(self);
-        let made = self.reports().made;
+        let made = {
+            let mut reports = self.reports();
+            reports.forget(&drop);
+            reports.made
+        };
         tokio::spawn(async move {
             if !drop.is_empty() {
                 let dropped = match storage.local().await {
                     Ok(local) => local.drop_versions(drop).await,
                     Err(error) => Err(error),
                 };
-                if let Err(error) = dropped {
-                    warn!(%error, "could not drop versions");
+                match dropped {
+                    Ok(Dropped { spared: false }) => {}
+                    Ok(Dropped { spared: true }) => {
+                        tokio::spawn(Arc::clone(&storage).ask_again());
+                    }
+                    Err(error) => warn!(%error, "could not drop versions"),
                 }
                 // A report made meanwhile may have named what is now dropped.
                 if storage.reports().made > made {
@@ -619,11 +639,17 @@ impl Storage {
         });
     }
 
+    /// The answer to a report of everything names a version the store spared if it is still to go.
+    async fn ask_again(self: Arc<Self>) {
+        tokio::time::sleep(JUST_CAME).await;
+        self.owe_whole_report().await;
+    }
+
     async fn pull(self: Arc<Self>, order: PullOrder) {
         let complete = async {
             let root =
                 shared::Hash::parse(&order.root).ok_or("not a version")?;
-            let port = self.port().ok_or("the store is not running")?;
+            let port = self.running().await?.port;
             let store = StoreApi::client(HttpApiClient::with_http_client(
                 format!("http://127.0.0.1:{port}"),
                 self.pull.clone(),
@@ -862,6 +888,9 @@ pub mod tests {
         assert_eq!(named, (set(&["c"]), list(&[])));
         reports.answered(report, &[]);
         assert_eq!(send(&mut reports, &["c"]).1, (set(&[]), list(&[])));
+        // Dropped on the link and uploaded again since, so it is new to the backend.
+        reports.forget(&["c".into()]);
+        assert_eq!(send(&mut reports, &["c"]).1, (set(&["c"]), list(&[])));
 
         reports.resets += 1;
         assert_eq!(send(&mut reports, &["c"]).1, (set(&["c"]), None));

@@ -114,48 +114,101 @@ const removeAna = HtmlLocator.role('button', { name: 'Revoke access for ana' }).
 	Locator.inside(HtmlLocator.role('table')),
 )
 
-it.effect('an owner removes a member once they confirm', () =>
+it.effect(
+	'an owner removes a member once they confirm, telling the backend someone invited is still pending',
+	() =>
+		scene((s) =>
+			s
+				.loaded('instance', shared)
+				.loaded('members', [ana, bo])
+				.loaded('links', [])
+				.expectMount(FocusInputOnClick({}))
+				.click(removeAna)
+				.click(HtmlLocator.role('button', { name: 'Revoke access' }))
+				.expectExact(
+					ShareAction.make({
+						instanceId: 'Skyblock',
+						change: { _tag: 'Remove', userId: 'ana', othersPending: true },
+					}),
+				)
+				.resolve(ShareAction, Component.noop),
+		),
+)
+
+const lastUser = Locator.text('This is the last user', { exact: false })
+
+it.effect('removing the last member ends sharing only while no invite link works', () =>
+	Effect.gen(function* () {
+		const usable = { id: 'abc', expiration: DateTime.makeUnsafe('2999-01-01'), maxUses: 10 }
+		yield* scene((s) =>
+			s
+				.loaded('instance', shared)
+				.loaded('members', [ana])
+				.loaded('links', [{ ...usable, uses: 1 }])
+				.expectMount(FocusInputOnClick({}))
+				.click(removeAna)
+				.expect(lastUser)
+				.toBeAbsent(),
+		)
+		yield* scene((s) =>
+			s
+				.loaded('instance', shared)
+				.loaded('members', [ana])
+				.loaded('links', [{ ...usable, uses: 10 }])
+				.expectMount(FocusInputOnClick({}))
+				.click(removeAna)
+				.expect(lastUser)
+				.toExist(),
+		)
+	}),
+)
+
+it.effect('the warning that sharing ends shows until a link is known to work', () =>
 	scene((s) =>
 		s
 			.loaded('instance', shared)
-			.loaded('members', [ana, bo])
+			.loaded('members', [ana])
+			.loadFailed('links', new SharedInstanceUnavailable({ reason: 'deleted', message: 'gone' }))
 			.expectMount(FocusInputOnClick({}))
 			.click(removeAna)
+			.expect(lastUser)
+			.toExist()
+			.loaded('links', [
+				{ id: 'abc', expiration: DateTime.makeUnsafe('2999-01-01'), maxUses: 10, uses: 1 },
+			])
+			.expect(lastUser)
+			.toBeAbsent(),
+	),
+)
+
+it.effect('cancelling the invite that keeps the share asks first', () =>
+	scene((s) =>
+		s
+			.loaded('instance', shared)
+			.loaded('members', [bo])
+			.loaded('links', [])
+			.expectMount(FocusInputOnClick({}))
+			.click(HtmlLocator.role('button', { name: 'Invite friends' }))
+			.resolve(CreateInviteLink, link)
+			.childEmit(InviteFriendsModal, 'invite', { _tag: 'CancelledLast', member: bo })
+			.expect(lastUser)
+			.toExist()
 			.click(HtmlLocator.role('button', { name: 'Revoke access' }))
 			.expectExact(
-				ShareAction.make({ instanceId: 'Skyblock', change: { _tag: 'Remove', userId: 'ana' } }),
+				ShareAction.make({
+					instanceId: 'Skyblock',
+					change: { _tag: 'Remove', userId: 'bo', othersPending: false },
+				}),
 			)
 			.resolve(ShareAction, Component.noop),
 	),
 )
 
-it.effect('an owner with no friends left stops sharing once they confirm', () => {
-	const stop = HtmlLocator.role('button', { name: 'Stop sharing' })
-	// A Scene draws a child component as a node of its props, with its slots inside.
-	const modal = Locator.make('the Stop sharing modal', (root) => {
-		const nodes = (node: typeof root): ReadonlyArray<typeof root> => [
-			node,
-			...(node.children ?? []).flatMap((child) => nodes(child as typeof root)),
-		]
-		return nodes(root).filter((node) => node.props?.['header'] === 'Stop sharing')
-	})
-	const confirm = Locator.inside(modal, stop)
-	return scene((s) =>
-		s
-			.loaded('instance', shared)
-			.loaded('members', [])
-			.expectMount(FocusInputOnClick({}))
-			.click(Locator.and(stop, Locator.not(confirm)))
-			.click(confirm)
-			.expectExact(ShareAction.make({ instanceId: 'Skyblock', change: { _tag: 'StopSharing' } }))
-			.resolve(ShareAction, Component.noop),
-	)
-})
-
 it.effect('says why the members did not load', () =>
 	scene((s) =>
 		s
 			.loaded('instance', shared)
+			.loaded('links', [])
 			.loadFailed('members', new SharedInstanceUnavailable({ reason: 'deleted', message: 'gone' }))
 			.expect(Locator.text('Shared instance unavailable'))
 			.toExist()

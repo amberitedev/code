@@ -17,9 +17,10 @@ import * as Effect from 'effect/Effect'
 import { isPrivateHost } from '../common/address'
 import { invalidCredentials, tokenOf } from '../common/auth'
 import { digest, randomChars, randomId } from '../common/crypto'
+import { onlinePlayers, tellRemoved } from '../common/notifications'
 import { Bindings, CallerIp, first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { deleteKeys, forgetServer, storedKeys } from '../sharing'
+import { dropStored, forgetServer, leavingShares } from '../sharing'
 import { accountChanged } from '../social/socket'
 import { loggedOnly } from './link'
 import { reportStorage } from './storage'
@@ -162,17 +163,19 @@ const deleteCore = Effect.fn('cores.deleteCore')(function* (
 ) {
 	const env = yield* Bindings
 	const sql = yield* D1Client
-	const keys = yield* storedKeys(sql`i.core_id = ${id} AND i.owner_id = ${ownerId}`)
-	const [deleted] = yield* Effect.orDie(
+	const leaving = yield* leavingShares(sql`i.core_id = ${id} AND i.owner_id = ${ownerId}`)
+	const [players, deleted] = yield* Effect.orDie(
 		sql.batch([
+			onlinePlayers(sql, sql`s.core_id = ${id}`),
 			// With a key: only the pairing that key belongs to, not one made again since under another.
 			sql`DELETE FROM cores WHERE id = ${id} AND owner_id = ${ownerId} AND (${keyHash} IS NULL OR key_hash = ${keyHash}) RETURNING 1`,
 			sql`DELETE FROM shared_instances WHERE core_id = ${id} AND owner_id = ${ownerId} AND NOT EXISTS (SELECT 1 FROM cores WHERE id = ${id})`,
 		]),
 	)
 	if (!deleted.length) return false
-	yield* deleteKeys(keys).pipe(
+	yield* tellRemoved([...leaving.readers, ...players]).pipe(
 		Effect.andThen(accountChanged(ownerId, ['cores', 'shares'])),
+		Effect.andThen(dropStored(leaving)),
 		// Without it the Core learns on its next call to the backend.
 		Effect.ensuring(
 			loggedOnly('Could not drop the link of a removed Core', () =>
