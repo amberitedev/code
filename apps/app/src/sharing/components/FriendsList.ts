@@ -37,7 +37,7 @@ import { minecraftNameOf, nameOf } from '@amberite/ui/utils/names'
 import { AccountWindows, OpenedSignIn } from '../../account/windows.ts'
 import { cardBatch, sections } from '../friends.ts'
 import { AddFriendsRow, SendFriendRequests } from './AddFriendsRow.ts'
-import { FriendCard, friendStatus, profileHref } from './FriendCard.ts'
+import { FriendCard, friendStatus } from './FriendCard.ts'
 import { friendMessages, friendsNotChanged } from './friend-messages.ts'
 
 const messages = defineMessages({
@@ -330,18 +330,12 @@ export const FriendsListNoDeps = Html.component({
 					},
 					view: (card) => {
 						const row = (friend: Friend) => {
-							const { userId, username, accepted, incoming } = friend
+							const { userId, accepted, incoming } = friend
 							const online = friend.presence !== null
 							const waiting = !accepted && incoming
 							const accept = Message.PickedAction({ action: 'add', userId })
 							const remove = Message.PickedAction({ action: 'remove', userId })
 							const options: ReadonlyArray<ActionMenuOption<typeof Message.Type>> = [
-								{
-									id: 'view-profile',
-									label: t(friendMessages.viewProfile),
-									icon: UserIcon,
-									href: profileHref(username),
-								},
 								...(waiting
 									? [
 											{
@@ -410,9 +404,17 @@ export const FriendsListNoDeps = Html.component({
 													delay: model.cardOpen ? 0 : CARD_OPEN_DELAY,
 													closeDelay: CARD_CLOSE_DELAY,
 												})
-												.attr('href', profileHref(username))
-												.class('flex min-w-0 flex-1 items-center gap-2.5 text-inherit no-underline')
-												.on('click', Message.ClosedCard())
+												.attrs({ role: 'button', tabindex: '0' })
+												.class('flex min-w-0 flex-1 cursor-pointer items-center gap-2.5')
+												.on('click', Message.OpenedCard({ userId }))
+												.on(
+													'keydown',
+													({ key }) =>
+														key === 'Enter' || key === ' '
+															? Message.OpenedCard({ userId })
+															: undefined,
+													{ preventDefault: true },
+												)
 												.children(
 													UserAvatar(h, {
 														key: userId,
@@ -581,7 +583,6 @@ export const FriendsListNoDeps = Html.component({
 															Message.PickedAction({ action: 'add', userId: carded.userId }),
 														Removed: () =>
 															Message.PickedAction({ action: 'remove', userId: carded.userId }),
-														OpenedProfile: () => Message.ClosedCard(),
 													},
 												}),
 												card.arrow(

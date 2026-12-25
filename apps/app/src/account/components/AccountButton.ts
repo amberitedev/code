@@ -20,7 +20,6 @@ import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import ToggleRightIcon from '@modrinth/assets/icons/toggle-right.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
-import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -29,7 +28,6 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { AppRoute } from '../../routes.ts'
 import { AddFriendModal } from '../../sharing/components/AddFriendModal.ts'
 import { nameOf } from '@amberite/ui/utils/names'
 import { AccountWindows, OpenedSignIn } from '../windows.ts'
@@ -40,7 +38,6 @@ const messages = defineMessages({
 		defaultMessage: 'Could not change accounts',
 	},
 	account: { id: 'app.nav.amberite-account', defaultMessage: 'Amberite account' },
-	viewProfile: { id: 'app.nav.view-profile', defaultMessage: 'View profile' },
 	addFriend: { id: 'friends.action.add-friend', defaultMessage: 'Add a friend' },
 	signIn: { id: 'app.nav.sign-in-to-amberite', defaultMessage: 'Sign in to Amberite' },
 	loadingProfile: { id: 'app.nav.loading-profile', defaultMessage: 'Loading profile' },
@@ -243,16 +240,6 @@ export const AccountMenu = Html.component({
 				signedIn === null
 					? accounts
 					: [
-							...(me === undefined
-								? []
-								: [
-										{
-											id: 'view-profile',
-											label: intl.formatMessage(messages.viewProfile),
-											icon: UserIcon,
-											href: AppRoute.User.href({ params: { user: me.username } }),
-										},
-									]),
 							{
 								id: 'add-friend',
 								label: intl.formatMessage(messages.addFriend),

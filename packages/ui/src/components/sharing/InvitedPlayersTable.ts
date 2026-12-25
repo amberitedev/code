@@ -141,7 +141,6 @@ export const InvitedPlayersTable = <M, R = never>(
 		inviteDisabled = false,
 		invitePending = false,
 		pushUpdate,
-		userHref,
 		onView,
 		onInvite,
 		onRemove,
@@ -157,7 +156,6 @@ export const InvitedPlayersTable = <M, R = never>(
 		readonly invitePending?: boolean
 		/** Stands before the invite button. */
 		readonly pushUpdate?: View.Content<M, R>
-		readonly userHref: (row: InvitedPlayerRow) => string | undefined
 		readonly onView: (view: InvitedPlayersView) => M
 		readonly onInvite: M
 		readonly onRemove: (row: InvitedPlayerRow) => M
@@ -236,11 +234,7 @@ export const InvitedPlayersTable = <M, R = never>(
 			text: row.username,
 			truncated: true,
 			trigger: h.a
-				.attr('href', userHref(row))
-				.class(
-					'block min-w-0 max-w-full truncate font-medium text-primary',
-					userHref(row) !== undefined && 'hover:underline',
-				)
+				.class('block min-w-0 max-w-full cursor-default truncate font-medium text-primary')
 				.children(
 					h.span.class('mr-2 inline-block align-middle').children(
 						Avatar(h, {

@@ -29,7 +29,6 @@ import { Html } from 'effect/ui/html'
 import { nameOf } from '@amberite/ui/utils/names'
 import { AccountWindows, OpenedSignIn } from '../../account/windows.ts'
 import { causeMessage } from '../../causeMessage.ts'
-import { AppRoute } from '../../routes.ts'
 import { CreateInviteLink, newLinkUses, SHARE_MEMBER_LIMIT } from '../invite-links.ts'
 import {
 	ShareFailed,
@@ -333,10 +332,6 @@ export const ShareTabNoDeps = Html.component({
 							disabled: instance.installStage !== 'installed',
 						},
 					}),
-					userHref: (row) =>
-						AppRoute.User.href({
-							params: { user: value.find(({ id }) => id === row.id)?.username ?? row.id },
-						}),
 					onView: (view) => Message.ChangedMembersView({ view }),
 					onInvite: Message.ClickedInvite({ members: reached.length, unlinkFirst: false }),
 					onRemove: (row) =>

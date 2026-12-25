@@ -97,8 +97,6 @@ const Friend = Schema.Struct({
 	...Person.fields,
 	online: Schema.Boolean,
 	status: Schema.Literals(['available', 'pending', 'added']),
-	/** Their profile. */
-	href: Schema.String,
 })
 export type InviteFriend = typeof Friend.Type
 
@@ -354,9 +352,8 @@ export const InvitePlayersModal = Html.component({
 				.key(user.id)
 				.class('flex h-10 items-center justify-between gap-3 px-6')
 				.children(
-					h.a
-						.attr('href', user.href)
-						.class('inline-flex min-w-0 items-center gap-1.5 text-primary hover:underline')
+					h.span
+						.class('inline-flex min-w-0 items-center gap-1.5 text-primary')
 						.children(
 							h.span
 								.class('relative flex shrink-0')

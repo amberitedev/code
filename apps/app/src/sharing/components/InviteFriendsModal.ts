@@ -17,7 +17,6 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { nameOf } from '@amberite/ui/utils/names'
-import { AppRoute } from '../../routes.ts'
 import { CreateInviteLink, SHARE_MEMBER_LIMIT } from '../invite-links.ts'
 import { inviteUrl } from '../invite-url.ts'
 import { ShareFailed, shareFailedNotification } from '../share-errors.ts'
@@ -212,7 +211,6 @@ export const InviteFriendsModalNoDeps = Html.component({
 					online: friend.presence !== null,
 					status:
 						member === undefined ? 'available' : member.joinedAt === null ? 'pending' : 'added',
-					href: AppRoute.User.href({ params: { user: friend.username } }),
 				},
 			]
 		})

@@ -422,10 +422,6 @@ export const ServerPlay = Html.component({
 								.children(UploadIcon(h).attr('aria-hidden', 'true'), t(messages.pushUpdate)),
 						}
 					: {}),
-				userHref: ({ id }) =>
-					AppRoute.User.href({
-						params: { user: invited.find((player) => player.id === id)?.username ?? id },
-					}),
 				onView: (view) => Message.ChangedView({ view }),
 				onInvite: Message.ClickedInvite(),
 				onRemove: ({ id, username, avatarUrl }) =>
