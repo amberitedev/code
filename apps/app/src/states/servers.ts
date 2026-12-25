@@ -5,6 +5,7 @@ import {
 	type BackupOperation,
 	type BackupsQueue,
 	type DiskUsage,
+	type PlayerLists,
 	PROTOCOL_VERSION,
 	Properties,
 	type Server,
@@ -53,7 +54,7 @@ const known = (cores: ReadonlyArray<ListedCore>): World['account'] => ({
 		role: 'developer',
 		allowFriendRequests: true,
 	},
-	minecraftAccounts: [],
+	minecraftAccounts: [{ id: '853c80ef3c3749fdaa49938b674adae6', name: 'jeb_', main: true }],
 	preferences: {},
 	cores,
 	shares: [],
@@ -402,6 +403,26 @@ const activity = (id: number, action: ActionEntry['action']): ActionEntry => ({
 	at: at(`2026-12-24T0${id}:00:00Z`),
 })
 
+/** Who may join, by accounts that have a skin: the owner alone, or with `others`. */
+const players = (others: Partial<PlayerLists> = {}): PlayerLists => ({
+	whitelistOn: true,
+	banned: [],
+	...others,
+	allowed: [
+		{ id: '853c80ef-3c37-49fd-aa49-938b674adae6', name: 'jeb_', shared: true },
+		...(others.allowed ?? []),
+	],
+})
+const somePlayers = players({
+	allowed: [
+		{ id: '8667ba71-b85a-4004-af54-457a9734eed7', name: 'Steve', shared: true },
+		{ id: '61699b2e-d327-4a01-9f1e-0ea8c3f06bc6', name: 'Dinnerbone', shared: false },
+	],
+	banned: [{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', reason: 'griefing' }],
+})
+const access = (lists: PlayerLists) =>
+	page({ core: { WatchPlayerLists: () => still(lists) } }, '/access')
+
 type Fields = {
 	readonly servers?: ReadonlyArray<Server>
 	readonly backups?: BackupsQueue
@@ -444,6 +465,7 @@ const world = (fields: Fields = {}): World => ({
 						}),
 				),
 			),
+		WatchPlayerLists: () => still(players()),
 		WatchContent: () => still(mods),
 		WatchContentGroups: () => still([]),
 		RefreshContentUpdates: () => Effect.void,
@@ -762,6 +784,42 @@ export const SERVER_STATES: Readonly<Record<string, State>> = {
 		'/access',
 	),
 	'activity-empty': page({}, '/access'),
+	access: access(somePlayers),
+	'access-whitelist-off': access({ ...somePlayers, whitelistOn: false }),
+	'access-many': access(
+		players({
+			allowed: ['Alex', 'Ari', 'Efe', 'Kai', 'Makena', 'Noor', 'Sunny', 'Zuri'].map((name) => ({
+				id: name,
+				name,
+				shared: false,
+			})),
+		}),
+	),
+	'access-unreadable': page(
+		{ core: { WatchPlayerLists: () => Stream.fail(new ServerNotFound({ serverId: 'running' })) } },
+		'/access',
+	),
+	'access-log': page(
+		{
+			core: {
+				WatchPlayerLists: () => still(somePlayers),
+				ListActivity: () =>
+					Effect.succeed({
+						entries: [
+							activity(7, { _tag: 'PlayerUnbanned', name: 'Dinnerbone' }),
+							activity(6, { _tag: 'PlayerBanned', name: 'Notch' }),
+							activity(5, { _tag: 'PlayerDisallowed', name: 'Alex' }),
+							activity(4, { _tag: 'PlayerAllowed', name: 'Dinnerbone' }),
+							activity(3, { _tag: 'WhitelistTurnedOn' }),
+							activity(2, { _tag: 'WhitelistTurnedOff' }),
+						],
+						nextOffset: null,
+						users: { me: { username: 'ui-dev', avatarUrl: null } },
+					}),
+			},
+		},
+		'/access',
+	),
 	history: page(
 		{
 			servers: [running({ sharedInstanceId: 'share' })],

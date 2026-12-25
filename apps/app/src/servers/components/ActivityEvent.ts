@@ -1,5 +1,6 @@
 import type { Action } from '@amberite/contracts/core'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages, type MessageDescriptor, type VIntl } from '@amberite/ui/composables/i18n'
 import type { Html } from 'effect/ui/html'
 
@@ -84,7 +85,7 @@ const messages = defineMessages({
 	},
 	playerDisallowed: {
 		id: 'servers.audit-log.event.player-disallowed',
-		defaultMessage: 'Removed <player></player> from the whitelist',
+		defaultMessage: 'Revoked access for <player></player>',
 	},
 	playerBanned: {
 		id: 'servers.audit-log.event.player-banned',
@@ -107,11 +108,13 @@ const cut = 'max-w-full min-w-0 break-words @[800px]:truncate'
 export const activityEvent = <M>(
 	h: Html.H<M>,
 	{
+		key,
 		action,
 		serverId,
 		backups,
 		intl,
 	}: {
+		readonly key: string
 		readonly action: Action
 		readonly serverId: string
 		readonly backups: ReadonlyMap<string, string>
@@ -119,6 +122,8 @@ export const activityEvent = <M>(
 	},
 ) => {
 	const words = (message: MessageDescriptor) => intl.formatMessage(message)
+	/** A tooltip saying all of `text` while the table cuts it off. */
+	const whole = (text: string) => ({ key: `${key}-text`, text, truncated: true })
 	const backup = (id: string, named: MessageDescriptor, unnamed: MessageDescriptor) => {
 		const name = backups.get(id)
 		return name === undefined
@@ -128,13 +133,13 @@ export const activityEvent = <M>(
 					messageId: named,
 					tags: {
 						backup: () =>
-							h.a
-								.attrs({
-									href: AppRoute.ServerManageBackups.href({ params: { id: serverId } }),
-									title: name,
-								})
-								.class(cut, 'font-medium text-contrast hover:underline')
-								.children(name),
+							Tooltip(h, {
+								...whole(name),
+								trigger: h.a
+									.attr('href', AppRoute.ServerManageBackups.href({ params: { id: serverId } }))
+									.class(cut, 'font-medium text-contrast hover:underline')
+									.children(name),
+							}),
 					},
 				})
 	}
@@ -143,7 +148,11 @@ export const activityEvent = <M>(
 			intl,
 			messageId: message,
 			tags: {
-				player: () => h.span.class(cut, 'font-medium text-contrast').children(name),
+				player: () =>
+					Tooltip(h, {
+						...whole(name),
+						trigger: h.a.class(cut, 'cursor-default font-medium text-contrast').children(name),
+					}),
 			},
 		})
 	const content = () => {
@@ -172,10 +181,12 @@ export const activityEvent = <M>(
 					messageId: messages.commandExecuted,
 					tags: {
 						command: () =>
-							h.span
-								.attr('title', action.command)
-								.class(cut, 'font-mono font-medium text-contrast')
-								.children(action.command),
+							Tooltip(h, {
+								...whole(action.command),
+								trigger: h.a
+									.class(cut, 'cursor-default font-mono font-medium text-contrast')
+									.children(action.command),
+							}),
 					},
 				})
 			case 'BackupCreated':

@@ -3,13 +3,13 @@ import './Activity.css'
 import type { Action, ActionEntry, ActivityUser } from '@amberite/contracts/core'
 import { ServerActivity, ServerBackups } from '@amberite/client-runtime/servers'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
-import { Button } from '@amberite/ui/components/base/buttons/Button'
 import {
 	DropdownFilterBar,
 	type DropdownFilterCategory,
 } from '@amberite/ui/components/base/DropdownFilterBar'
 import { Table } from '@amberite/ui/components/base/Table'
 import { TimeFrame, TimeFramePicker } from '@amberite/ui/components/base/TimeFramePicker'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
 import { useRelativeTime } from '@amberite/ui/composables/how-ago'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -54,11 +54,10 @@ const messages = defineMessages({
 		id: 'servers.access-page.notification.activity-load-failed.title',
 		defaultMessage: 'Activity could not be loaded',
 	},
-	moreFailed: {
-		id: 'servers.access-page.activity-more-failed',
-		defaultMessage: "Couldn't load more. Try again.",
+	loadFailedText: {
+		id: 'servers.access-page.notification.load-failed.text',
+		defaultMessage: 'Refresh the page to try again.',
 	},
-	loadMore: { id: 'servers.access-page.activity-load-more', defaultMessage: 'Load more' },
 	user: { id: 'servers.audit-log.column.user', defaultMessage: 'User' },
 	actions: { id: 'servers.audit-log.column.event', defaultMessage: 'Actions' },
 	time: { id: 'servers.audit-log.column.time', defaultMessage: 'Time' },
@@ -139,9 +138,9 @@ const messages = defineMessages({
 		id: 'servers.access-page.activity-log-filter.action.world-downloaded',
 		defaultMessage: 'Downloaded world',
 	},
-	playersGroup: {
-		id: 'servers.access-page.activity-log-filter.action-group.players',
-		defaultMessage: 'Players',
+	usersGroup: {
+		id: 'servers.access-page.activity-log-filter.action-group.users',
+		defaultMessage: 'Users and invites',
 	},
 	whitelistTurnedOn: {
 		id: 'servers.access-page.activity-log-filter.action.whitelist-turned-on',
@@ -156,8 +155,8 @@ const messages = defineMessages({
 		defaultMessage: 'Added to whitelist',
 	},
 	playerDisallowed: {
-		id: 'servers.access-page.activity-log-filter.action.player-disallowed',
-		defaultMessage: 'Removed from whitelist',
+		id: 'servers.access-page.activity-log-filter.action.user-removed',
+		defaultMessage: 'Revoked access',
 	},
 	playerBanned: {
 		id: 'servers.access-page.activity-log-filter.action.player-banned',
@@ -196,6 +195,19 @@ const actionGroups = [
 		],
 	},
 	{
+		key: 'users',
+		label: messages.usersGroup,
+		icon: UsersIcon,
+		actions: [
+			['WhitelistTurnedOn', messages.whitelistTurnedOn],
+			['WhitelistTurnedOff', messages.whitelistTurnedOff],
+			['PlayerAllowed', messages.playerAllowed],
+			['PlayerDisallowed', messages.playerDisallowed],
+			['PlayerBanned', messages.playerBanned],
+			['PlayerUnbanned', messages.playerUnbanned],
+		],
+	},
+	{
 		key: 'backups',
 		label: messages.backupsGroup,
 		icon: DatabaseBackupIcon,
@@ -206,19 +218,6 @@ const actionGroups = [
 			['BackupDeleted', messages.backupDeleted],
 			['BackupDownloaded', messages.backupDownloaded],
 			['WorldDownloaded', messages.worldDownloaded],
-		],
-	},
-	{
-		key: 'players',
-		label: messages.playersGroup,
-		icon: UsersIcon,
-		actions: [
-			['WhitelistTurnedOn', messages.whitelistTurnedOn],
-			['WhitelistTurnedOff', messages.whitelistTurnedOff],
-			['PlayerAllowed', messages.playerAllowed],
-			['PlayerDisallowed', messages.playerDisallowed],
-			['PlayerBanned', messages.playerBanned],
-			['PlayerUnbanned', messages.playerUnbanned],
 		],
 	},
 ] satisfies ReadonlyArray<{
@@ -240,7 +239,7 @@ const Message = UiSchema.TaggedEnum({
 	Sorted: { order: Order },
 	NearedEnd: {},
 	Loaded: { people: Schema.Array(Person) },
-	FailedLoad: { reason: Schema.String },
+	FailedLoad: { reason: Schema.NullOr(Schema.String) },
 })
 
 const Model = Schema.Struct({
@@ -265,20 +264,29 @@ const bounds = (value: TimeFrame) =>
 		DateTime.makeZonedUnsafe(DateTime.nowUnsafe(), { timeZone: DateTime.zoneMakeLocal() }),
 	)
 
-/** Ends once the end of the list is within 400px of the page's visible part. */
-export const NearEnd = Mount.make('ActivityNearEnd', {}, (element: HTMLElement) =>
-	Effect.callback<void>((resume) => {
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (!entries.some(({ isIntersecting }) => isIntersecting)) return
-				observer.disconnect()
-				resume(Effect.void)
-			},
-			{ root: element.closest('[data-overlayscrollbars-viewport]'), rootMargin: '400px 0px' },
-		)
-		observer.observe(element)
-		return Effect.sync(() => observer.disconnect())
-	}),
+/**
+ * Ends once the end of the list is within 400px of the page's visible part. With `again`, it has
+ * to leave that part first, so a page that failed to load is asked for on the next scroll.
+ */
+export const NearEnd = Mount.make(
+	'ActivityNearEnd',
+	{ args: { again: Schema.Boolean } },
+	(element: HTMLElement, { again }) =>
+		Effect.callback<void>((resume) => {
+			let waiting = again
+			const observer = new IntersectionObserver(
+				(entries) => {
+					const near = entries.some(({ isIntersecting }) => isIntersecting)
+					if (!near) waiting = false
+					if (!near || waiting) return
+					observer.disconnect()
+					resume(Effect.void)
+				},
+				{ root: element.closest('[data-overlayscrollbars-viewport]'), rootMargin: '400px 0px' },
+			)
+			observer.observe(element)
+			return Effect.sync(() => observer.disconnect())
+		}),
 )
 
 /** Who did it. Only people and the `copal` CLI are in the log. */
@@ -314,7 +322,7 @@ export const Activity = Html.component({
 				AsyncResult.isFailure(result)
 					? Message.FailedLoad({
 							reason: Option.match(AsyncResult.error(result), {
-								onNone: () => '',
+								onNone: () => null,
 								onSome: (error) => error.message,
 							}),
 						})
@@ -370,7 +378,7 @@ export const Activity = Html.component({
 					NotificationChange.Added({
 						notification: {
 							title: $.reads.intl.formatMessage(messages.loadFailed),
-							text: reason,
+							text: reason ?? $.reads.intl.formatMessage(messages.loadFailedText),
 							type: 'error',
 						},
 					}),
@@ -418,6 +426,7 @@ export const Activity = Html.component({
 					label: t(messages.actions),
 					searchable: true,
 					searchPlaceholder: t(messages.searchActions),
+					menuClass: 'w-[22rem]',
 					sections: actionGroups.map(({ key, label, icon }) => ({ key, label: t(label), icon })),
 					options: actionGroups.flatMap(({ key, actions }) =>
 						actions.map(([tag, label]) => ({ value: tag, label: t(label), section: key })),
@@ -427,29 +436,38 @@ export const Activity = Html.component({
 
 			const user = (entry: ActionEntry, key: string, size: string) => {
 				const { name, avatarUrl } = actorOf(entry, users)
-				return h.span
-					.attr('title', name)
-					.class('inline-flex min-w-0 max-w-full items-center gap-2 text-primary')
-					.children(
-						Avatar(h, {
-							key,
-							props: {
-								src: avatarUrl,
-								alt: t(messages.avatarAlt, { username: name }),
-								tintBy: name,
-								size,
-								circle: true,
-								noShadow: true,
-							},
-						}),
-						h.span.class('min-w-0 truncate font-medium').children(name),
-					)
+				return Tooltip(h, {
+					key: `${key}-name`,
+					text: name,
+					trigger: h.a
+						.class('inline-flex min-w-0 max-w-full cursor-default items-center gap-2 text-primary')
+						.children(
+							Avatar(h, {
+								key,
+								props: {
+									src: avatarUrl,
+									alt: t(messages.avatarAlt, { username: name }),
+									tintBy: name,
+									size,
+									circle: true,
+									noShadow: true,
+								},
+							}),
+							h.span.class('min-w-0 truncate font-medium').children(name),
+						),
+				})
 			}
-			const event = (entry: ActionEntry) =>
-				activityEvent(h, { action: entry.action, serverId, backups, intl })
-			const time = (entry: ActionEntry) => {
+			const event = (entry: ActionEntry, key: string) =>
+				activityEvent(h, { key, action: entry.action, serverId, backups, intl })
+			const time = (entry: ActionEntry, key: string) => {
 				const at = DateTime.toEpochMillis(entry.at)
-				return h.span.class('truncate whitespace-nowrap').attr('title', date(at)).children(ago(at))
+				return Tooltip(h, {
+					key: `${key}-time`,
+					text: date(at),
+					trigger: h.a
+						.class('min-w-0 cursor-default truncate whitespace-nowrap text-inherit')
+						.children(ago(at)),
+				})
 			}
 
 			const table = () =>
@@ -474,8 +492,8 @@ export const Activity = Html.component({
 							onSort: (_, order) => Message.Sorted({ order }),
 							cells: {
 								user: ({ row }) => [user(row.entry, `row-${row.id}`, '22px')],
-								event: ({ row }) => [event(row.entry)],
-								time: ({ row }) => [time(row.entry)],
+								event: ({ row }) => [event(row.entry, `row-${row.id}`)],
+								time: ({ row }) => [time(row.entry, `row-${row.id}`)],
 							},
 						},
 					),
@@ -495,13 +513,19 @@ export const Activity = Html.component({
 										h.span
 											.class('text-sm font-semibold text-secondary')
 											.children(t(messages.actions)),
-										event(entry),
+										event(entry, `card-${entry.id}`),
 									),
 								h.div
-									.class('flex min-w-0 flex-col gap-1')
+									.class('grid w-full grid-cols-2 gap-3')
 									.children(
-										h.span.class('text-sm font-semibold text-secondary').children(t(messages.time)),
-										time(entry),
+										h.div
+											.class('flex min-w-0 flex-col gap-1')
+											.children(
+												h.span
+													.class('text-sm font-semibold text-secondary')
+													.children(t(messages.time)),
+												time(entry, `card-${entry.id}`),
+											),
 									),
 							),
 					),
@@ -525,11 +549,9 @@ export const Activity = Html.component({
 								'min-h-[88px] border-0 border-solid border-surface-4 bg-surface-2 px-4 py-8 text-center text-secondary @[800px]:border-t',
 							)
 							.children(
-								failed
-									? t(messages.loadFailed)
-									: loaded === undefined
-										? null
-										: t(narrowed ? messages.noMatch : messages.noActivity),
+								loaded === undefined && !failed
+									? null
+									: t(narrowed ? messages.noMatch : messages.noActivity),
 							),
 					)
 
@@ -584,24 +606,15 @@ export const Activity = Html.component({
 							.key('loading-more')
 							.class('h-8 rounded-xl bg-surface-3')
 							.attr('aria-hidden', 'true'),
-					more === 'Failed' &&
-						h.div
-							.key('more-failed')
-							.class('flex flex-col items-center gap-2')
-							.children(
-								h.p
-									.class('m-0 text-sm text-red')
-									.attr('role', 'alert')
-									.children(t(messages.moreFailed)),
-								Button(h).on('click', Message.NearedEnd()).children(t(messages.loadMore)),
-							),
 					// Drawn anew after each page, so it asks again while the end is still in view.
-					more === 'Available' &&
+					(more === 'Available' || more === 'Failed') &&
 						!loadingFilter &&
 						h.div
-							.key(`end-${entries.length}`)
+							.key(`end-${entries.length}-${more}`)
 							.class('h-px')
-							.onMount(NearEnd({}).pipe(Mount.map(() => Message.NearedEnd()))),
+							.onMount(
+								NearEnd({ again: more === 'Failed' }).pipe(Mount.map(() => Message.NearedEnd())),
+							),
 				),
 			)
 		},

@@ -47,6 +47,7 @@ export const OwnedSelect = Html.component({
 			Schema.Struct({
 				value: Schema.String,
 				label: Schema.String,
+				subLabel: Schema.optional(Schema.String),
 				icon: Schema.optional(IconSchema),
 				badge: Schema.optional(BadgeSchema),
 			}),
@@ -55,6 +56,7 @@ export const OwnedSelect = Html.component({
 		label: Schema.optional(Schema.String),
 		size: Schema.optional(Schema.Literals(['sm', 'md', 'lg'])),
 		class: Schema.optional(Schema.String),
+		triggerClass: Schema.optional(Schema.String),
 		menuClass: Schema.optional(Schema.String),
 		maxHeight: Schema.optional(Schema.Number),
 		/** Shown while `value` is none of the options. */
@@ -101,7 +103,10 @@ export const OwnedSelect = Html.component({
 				h.div.class('relative inline-block', h.props.class ?? 'w-full').children(
 					ButtonFrame(select.trigger(h.button), { size: h.props.size ?? 'md' })
 						.attr('aria-label', h.props.label)
-						.class('w-full min-w-full !justify-between overflow-hidden text-left')
+						.class(
+							'w-full min-w-full !justify-between overflow-hidden text-left',
+							h.props.triggerClass,
+						)
 						.children(
 							h.div
 								.class('flex min-w-0 items-center gap-2')
@@ -109,7 +114,8 @@ export const OwnedSelect = Html.component({
 									h.slots.prefix,
 									h.span
 										.class(
-											'min-w-0 truncate font-medium leading-tight',
+											'min-w-0 truncate leading-tight',
+											h.props.triggerClass === undefined && 'font-medium',
 											picked === undefined ? 'text-secondary opacity-70' : 'text-inherit',
 										)
 										.children(picked?.label ?? h.props.placeholder),
@@ -161,16 +167,24 @@ export const OwnedSelect = Html.component({
 																			.attr('aria-hidden', 'true')
 																			.class('size-5 shrink-0 text-primary'),
 																	option.badge?.(h),
-																	select
-																		.itemText(
-																			h.div.class(
-																				'leading-tight',
-																				selected
-																					? 'font-semibold text-contrast'
-																					: 'font-medium text-primary',
-																			),
-																		)
-																		.children(option.label),
+																	h.div
+																		.class('flex flex-col gap-1.5')
+																		.children(
+																			select
+																				.itemText(
+																					h.div.class(
+																						'leading-tight',
+																						selected
+																							? 'font-semibold text-contrast'
+																							: 'font-medium text-primary',
+																					),
+																				)
+																				.children(option.label),
+																			option.subLabel !== undefined &&
+																				h.span
+																					.class('text-sm text-secondary')
+																					.children(option.subLabel),
+																		),
 																),
 															selected &&
 																CheckIcon(h)
@@ -204,6 +218,7 @@ export const Combobox = <M, V extends string | number>(
 		label,
 		size,
 		class: className,
+		triggerClass,
 		menuClass,
 		maxHeight,
 		placeholder,
@@ -214,6 +229,8 @@ export const Combobox = <M, V extends string | number>(
 		readonly options: ReadonlyArray<{
 			readonly value: V
 			readonly label: string
+			/** A second line under the label, which only the list shows. */
+			readonly subLabel?: string | undefined
 			readonly icon?: Icon | undefined
 			readonly badge?: Badge | undefined
 		}>
@@ -226,6 +243,8 @@ export const Combobox = <M, V extends string | number>(
 		readonly size?: 'sm' | 'md' | 'lg' | undefined
 		/** Classes for the wrapper, such as its width. */
 		readonly class?: string | undefined
+		/** Classes for the button itself, such as a pill's shape. */
+		readonly triggerClass?: string | undefined
 		/** Classes for the list, such as a `min-w-*` past the button's width. */
 		readonly menuClass?: string | undefined
 		/** The list's height before it scrolls, in pixels. 300 when left out. */
@@ -242,9 +261,10 @@ export const Combobox = <M, V extends string | number>(
 	OwnedSelect(h, {
 		key,
 		props: {
-			options: options.map(({ value, label, icon, badge }) => ({
+			options: options.map(({ value, label, subLabel, icon, badge }) => ({
 				value: String(value),
 				label,
+				subLabel,
 				icon,
 				badge,
 			})),
@@ -252,6 +272,7 @@ export const Combobox = <M, V extends string | number>(
 			label,
 			size,
 			class: className,
+			triggerClass,
 			menuClass,
 			maxHeight,
 			placeholder,

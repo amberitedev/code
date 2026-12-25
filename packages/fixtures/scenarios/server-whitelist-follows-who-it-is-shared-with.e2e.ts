@@ -43,33 +43,42 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 	/** Waits until the game says `text`, in its log past `since`. */
 	const gameSays = (text: string, since = 0) =>
 		until(`the game says "${text}"`, async () => log().includes(text, since))
-	const access = `/hosting/manage/${survival.id}/access`
+	/** The dropdown in a player's row that says what they are here. */
+	const role = (name: string) =>
+		screen.getByRole('combobox', { name: `Role of ${name}`, exact: true })
+	const row = (name: string) => screen.getByRole('row').filter({ has: role(name) })
+	const add = async (name: string, as: 'Whitelisted' | 'Banned') => {
+		await screen.getByRole('button', { name: 'Add user' }).click()
+		const popup = screen.getByRole('dialog', { name: 'Add user' })
+		await popup.getByRole('textbox', { name: 'Minecraft username' }).fill(name)
+		await popup.getByRole('button', { name: as }).click()
+		await popup.getByRole('button', { name: 'Add user' }).click()
+		await expect(role(name)).toHaveText(as)
+		await expect(popup).toBeHidden()
+	}
+	const switchWhitelist = async () => {
+		await screen.getByRole('button', { name: 'Server settings' }).click()
+		const settings = screen.getByRole('dialog')
+		await settings.getByRole('tab', { name: 'Properties' }).click()
+		await settings.getByRole('switch', { name: 'Enable whitelist' }).click()
+		await settings.getByRole('button', { name: 'Save', exact: true }).click()
+		await expect(settings.getByRole('toolbar', { name: 'Unsaved changes' })).toBeHidden()
+		await settings.getByRole('button', { name: 'Close' }).click()
+		await expect(settings).toBeHidden()
+	}
 
-	await amberite.open(alice, access)
-	const whitelist = screen.getByRole('region', { name: 'Whitelist' })
-	const bans = screen.getByRole('region', { name: 'Banned players' })
-	await expect(
-		whitelist.getByRole('button', { name: `Remove ${bob.account.name} from the whitelist` }),
-	).toBeVisible()
-	await whitelist.getByRole('textbox').fill('MHF_Steve')
-	await whitelist.getByRole('button', { name: 'Add player' }).click()
-	await expect(
-		whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }),
-	).toBeVisible()
+	await amberite.open(alice, `/hosting/manage/${survival.id}/access`)
+	await expect(role(bob.account.name)).toHaveText('Whitelisted')
+	await add('MHF_Steve', 'Whitelisted')
 	await gameSays('Reloaded the whitelist')
-	await bans.getByRole('textbox', { name: 'Minecraft name to ban' }).fill('MHF_Creeper')
-	await bans.getByRole('textbox', { name: 'Reason (optional)' }).fill('Blew up the spawn')
-	await bans.getByRole('button', { name: 'Ban player' }).click()
-	await expect(bans.getByRole('button', { name: 'Unban MHF_Creeper' })).toBeVisible()
-	await gameSays('Banned MHF_Creeper: Blew up the spawn')
+	await add('MHF_Creeper', 'Banned')
+	await gameSays('Banned MHF_Creeper')
 	await app.screenshot('whitelist-and-bans')
 
 	const beforeLink = log().length
 	await linkMinecraft(bob, ['BobAlt'])
 	// On the page that was already open.
-	await expect(
-		whitelist.getByRole('button', { name: 'Remove BobAlt from the whitelist' }),
-	).toBeVisible()
+	await expect(role('BobAlt')).toHaveText('Whitelisted')
 	await gameSays('Reloaded the whitelist', beforeLink)
 	await app.screenshot('linked-account-added')
 
@@ -77,21 +86,28 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 		rpc.SendCommand({ serverId: survival.id, command: 'op MHF_Steve' }),
 	)
 	await gameSays('Made MHF_Steve a server operator')
-	await bans.getByRole('button', { name: 'Unban MHF_Creeper' }).click()
-	await expect(bans.getByRole('button', { name: 'Unban MHF_Creeper' })).toBeHidden()
+	await row('MHF_Creeper').getByRole('button', { name: 'Unban' }).click()
+	await expect(role('MHF_Creeper')).toBeHidden()
 	await gameSays('Unbanned MHF_Creeper')
-	await whitelist.getByRole('switch', { name: 'Whitelist' }).click()
-	await expect(
-		whitelist.getByText('Off. Anyone who finds this server can join, unless they are banned.'),
-	).toBeVisible()
+
+	await role('MHF_Steve').click()
+	await screen.getByRole('option', { name: 'Banned' }).click()
+	await expect(role('MHF_Steve')).toHaveText('Banned')
+	await gameSays('Banned MHF_Steve')
+	await role('MHF_Steve').click()
+	await screen.getByRole('option', { name: 'Whitelisted' }).click()
+	await expect(role('MHF_Steve')).toHaveText('Whitelisted')
+	await gameSays('Unbanned MHF_Steve')
+
+	await switchWhitelist()
 	await gameSays('Whitelist is now turned off')
-	await whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }).click()
-	await expect(
-		whitelist.getByRole('button', { name: 'Remove MHF_Steve from the whitelist' }),
-	).toBeHidden()
+	await row('MHF_Steve').getByRole('button', { name: 'Revoke access' }).click()
+	const revoking = screen.getByRole('dialog', { name: 'Revoke access' })
+	await app.screenshot('revoking-while-the-whitelist-is-off')
+	await revoking.getByRole('button', { name: 'Revoke access' }).click()
+	await expect(role('MHF_Steve')).toBeHidden()
 	await gameSays('Made MHF_Steve no longer a server operator')
-	await app.screenshot('whitelist-off')
-	await whitelist.getByRole('switch', { name: 'Whitelist' }).click()
+	await switchWhitelist()
 	await gameSays('Whitelist is now turned on')
 
 	const beforeUnshare = log().length
@@ -102,10 +118,7 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 	})
 	await gameSays('Reloaded the whitelist', beforeUnshare)
 	await expect(
-		whitelist.getByRole('button', { name: `Remove ${alice.account.name} from the whitelist` }),
+		screen.getByRole('row').filter({ hasText: alice.account.name }).filter({ hasText: 'Owner' }),
 	).toBeVisible()
-	for (const name of [bob.account.name, 'BobAlt'])
-		await expect(
-			whitelist.getByRole('button', { name: `Remove ${name} from the whitelist` }),
-		).toBeHidden()
+	for (const name of [bob.account.name, 'BobAlt']) await expect(role(name)).toBeHidden()
 })

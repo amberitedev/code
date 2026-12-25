@@ -53,6 +53,8 @@ export const DropdownFilterCategory = Schema.Struct({
 	/** A search field above the options, for a long list such as game versions. */
 	searchable: Schema.optionalKey(Schema.Boolean),
 	searchPlaceholder: Schema.optionalKey(Schema.String),
+	/** Classes for its list, such as a width. */
+	menuClass: Schema.optionalKey(Schema.String),
 	/** A switch under the options that changes which are listed, such as "Show all versions". */
 	toggle: Schema.optionalKey(Schema.Struct({ label: Schema.String, checked: Schema.Boolean })),
 })
@@ -305,7 +307,7 @@ export const DropdownFilterBar = Html.component({
 						menu.mounted &&
 							menu.positioner(h.div.class(menuPositionerClass)).children(
 								menu
-									.popup(h.div.class(menuPopupClass, 'min-w-60'))
+									.popup(h.div.class(menuPopupClass, category.menuClass ?? 'min-w-60'))
 									.attr('aria-label', category.label)
 									.children(
 										category.searchable === true &&
