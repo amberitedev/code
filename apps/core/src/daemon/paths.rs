@@ -26,7 +26,7 @@ pub struct Folder {
 
 /// Every top-level folder. `runs/` and `servers/` hold one folder per server, which inherits the
 /// access of its parent.
-pub const FOLDERS: [Folder; 10] = [
+pub const FOLDERS: [Folder; 9] = [
     Folder {
         name: "db",
         servers: ServersAccess::None,
@@ -43,14 +43,9 @@ pub const FOLDERS: [Folder; 10] = [
         holds: "installed Core versions",
     },
     Folder {
-        name: "sockets",
-        servers: ServersAccess::None,
-        holds: "shim command sockets",
-    },
-    Folder {
         name: "runs",
-        servers: ServersAccess::None,
-        holds: "per server: pid, run id, status, console.log",
+        servers: ServersAccess::ReadOnly,
+        holds: "per server: what mcrun keeps about its last run, its output included, and staged packs",
     },
     Folder {
         name: "store",
@@ -70,7 +65,7 @@ pub const FOLDERS: [Folder; 10] = [
     Folder {
         name: "servers",
         servers: ServersAccess::ReadWrite,
-        holds: "per server: world, mods, config. The only place a mod can write",
+        holds: "per server: world, mods, config. A mod can write here, and add files to its own run folder",
     },
     Folder {
         name: "meta",
@@ -149,10 +144,6 @@ impl Paths {
         self.root.join("db").join("before-update")
     }
 
-    pub fn sockets(&self) -> PathBuf {
-        self.root.join("sockets")
-    }
-
     /// Holds the lock that keeps a second Core off this data folder.
     pub fn core_lock(&self) -> PathBuf {
         self.root.join("db").join("core.lock")
@@ -166,55 +157,26 @@ impl Paths {
     /// Where the CLI reaches Core: a Unix socket in the data folder, or on Windows a named pipe
     /// whose name comes from the data folder, so Cores on different data folders never collide.
     pub fn local_socket(&self) -> PathBuf {
-        if cfg!(windows) {
-            PathBuf::from(self.pipe_name(""))
-        } else {
-            self.root.join("copal.sock")
+        if !cfg!(windows) {
+            return self.root.join("copal.sock");
         }
-    }
-
-    /// The command socket of one server's shim: in `sockets/` on Linux and macOS, a named pipe on
-    /// Windows, where the pipe's own permissions do the job of the folder's.
-    pub fn shim_socket(&self, server_id: &str) -> PathBuf {
-        if cfg!(windows) {
-            PathBuf::from(self.pipe_name(&format!("-{server_id}")))
-        } else {
-            self.sockets().join(format!("{server_id}.sock"))
-        }
-    }
-
-    fn pipe_name(&self, suffix: &str) -> String {
         use sha2::{Digest, Sha256};
         let root = std::path::absolute(&self.root)
             .unwrap_or_else(|_| self.root.clone());
         let hash =
             Sha256::digest(root.to_string_lossy().to_lowercase().as_bytes());
-        format!(r"\\.\pipe\copal-{}{suffix}", hex::encode(&hash[..6]))
+        PathBuf::from(format!(r"\\.\pipe\copal-{}", hex::encode(&hash[..6])))
     }
 
-    /// Run state the shim writes for one server.
+    /// What Core keeps about one server's runs and changes. The server can only read it.
     pub fn run(&self, server_id: &str) -> PathBuf {
         self.root.join("runs").join(server_id)
     }
 
-    /// Held by a server's shim for as long as it runs.
-    pub fn run_lock(&self, server_id: &str) -> PathBuf {
-        self.run(server_id).join("lock")
-    }
-
-    /// What Core asks the shim to start. See `servers::shim::Launch`.
-    pub fn launch_spec(&self, server_id: &str) -> PathBuf {
-        self.run(server_id).join("launch.json")
-    }
-
-    /// Who the running shim is. See `servers::shim::RunRecord`.
-    pub fn run_record(&self, server_id: &str) -> PathBuf {
-        self.run(server_id).join("run.json")
-    }
-
-    /// How the last run ended. See `servers::shim::ExitStatus`.
-    pub fn run_status(&self, server_id: &str) -> PathBuf {
-        self.run(server_id).join("status.json")
+    /// The run folder mcrun uses for one server: how to reach it while it runs, what it prints,
+    /// and how it ended. The server can add files here, so Core trusts none that it did not write.
+    pub fn minecraft(&self, server_id: &str) -> PathBuf {
+        self.run(server_id).join("minecraft")
     }
 
     /// What the server ran before the version it is changing to. See `servers::platform`.
@@ -222,19 +184,9 @@ impl Paths {
         self.run(server_id).join("platform-before.json")
     }
 
-    /// The server's output, one line per line, as the shim saw it.
-    pub fn console_log(&self, server_id: &str) -> PathBuf {
-        self.run(server_id).join("console.log")
-    }
-
     /// Downloads for a pack install, kept out of the server folder until all of them arrived.
     pub fn staging(&self, server_id: &str) -> PathBuf {
         self.run(server_id).join("staging")
-    }
-
-    /// The shim's own messages.
-    pub fn shim_log(&self, server_id: &str) -> PathBuf {
-        self.run(server_id).join("shim.log")
     }
 
     pub fn logs(&self) -> PathBuf {
@@ -255,7 +207,7 @@ impl Paths {
         self.root.join("servers")
     }
 
-    /// One server's folder: the only place `copal-servers` can write.
+    /// One server's folder, where `copal-servers` can write anything.
     pub fn server(&self, server_id: &str) -> PathBuf {
         self.servers().join(server_id)
     }
@@ -284,16 +236,10 @@ mod tests {
             paths.launcher_lock(),
             paths.version("1.0.0"),
             paths.database_before_update(),
-            paths.sockets(),
             paths.core_lock(),
             paths.install_record(),
             paths.run("a"),
-            paths.run_lock("a"),
-            paths.launch_spec("a"),
-            paths.run_record("a"),
-            paths.run_status("a"),
-            paths.console_log("a"),
-            paths.shim_log("a"),
+            paths.minecraft("a"),
             paths.staging("a"),
             paths.logs(),
             paths.store(),
@@ -313,11 +259,9 @@ mod tests {
     }
 
     #[test]
-    fn sockets_differ_per_data_folder_and_server() {
+    fn sockets_differ_per_data_folder() {
         let one = Paths::new("one");
         let two = Paths::new("two");
         assert_ne!(one.local_socket(), two.local_socket());
-        assert_ne!(one.shim_socket("a"), one.shim_socket("b"));
-        assert_ne!(one.shim_socket("a"), two.shim_socket("a"));
     }
 }

@@ -1,7 +1,7 @@
 //! The `copal` command line: managing Core on this machine. Servers are created and managed in
 //! the App; here they are only listed, started and stopped.
 //!
-//! `setup`, `uninstall`, `run`, and the hidden `core`, `shim` and `store` work on this machine
+//! `setup`, `uninstall`, `run`, and the hidden `core` and `store` work on this machine
 //! directly; every other command talks to the running Core over the local socket (see `client`),
 //! so it works the same on every OS and with the backend down. Every command draws for a
 //! terminal, prints plain lines anywhere else, and prints one JSON document with `--json` (see
@@ -405,13 +405,6 @@ Tips:
     /// Amberite Core itself, as `copal run` starts it. Not for people.
     #[command(hide = true)]
     Core,
-    /// Supervise one run of a server. Amberite Core starts this; it is not for people.
-    #[command(hide = true)]
-    Shim {
-        #[arg(long)]
-        data_dir: PathBuf,
-        server: String,
-    },
     /// The shared file pool's store. Amberite Core starts this; it is not for people.
     #[command(hide = true)]
     Store(sharing_storage::Args),
@@ -753,7 +746,6 @@ pub async fn run(command: Option<Command>, json: bool) -> u8 {
             | Command::Setup { .. }
             | Command::Run { .. }
             | Command::Core
-            | Command::Shim { .. }
             | Command::Store(_),
         ) => {
             unreachable!(

@@ -134,6 +134,10 @@ pub fn open_to_servers(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Windows only, as `servers::java` uses them.
+#[cfg(windows)]
+pub use platform::{open_output, open_run_folder};
+
 #[cfg(unix)]
 mod platform {
     use std::{
@@ -299,7 +303,7 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use std::path::Path;
+    use std::{io, path::Path};
 
     use color_eyre::eyre::Result;
 
@@ -309,6 +313,10 @@ mod platform {
     const READ: &str = "0x1200a9";
     /// Read, write, and delete, without changing permissions.
     const MODIFY: &str = "0x1301bf";
+    /// [`READ`] of a folder, and adding files to it.
+    const ADD_FILES: &str = "0x1200ab";
+    /// Read and write a file, without deleting it.
+    const WRITE: &str = "0x12019f";
 
     /// SYSTEM, Administrators, and `copal` have full control everywhere.
     fn base(accounts: &Accounts) -> String {
@@ -342,5 +350,35 @@ mod platform {
             path,
             &format!("{}{extra}", base(accounts)),
         )?)
+    }
+
+    fn accounts() -> io::Result<Accounts> {
+        Accounts::find()
+            .map_err(io::Error::other)?
+            .ok_or_else(|| io::Error::other("the copal accounts are gone"))
+    }
+
+    /// Let `copal-servers` add files to `path`, a run folder. It may change its own files there
+    /// and only read those of `copal`.
+    pub fn open_run_folder(path: &Path) -> io::Result<()> {
+        let accounts = accounts()?;
+        let sid = &accounts.servers.sid;
+        // `CO` stands for whoever creates a file.
+        let sddl = format!(
+            "{}(A;;{ADD_FILES};;;{sid})(A;OIIO;{READ};;;{sid})(A;OIIO;{MODIFY};;;CO)",
+            base(&accounts)
+        );
+        win::set_path_permissions(path, &sddl)
+    }
+
+    /// Let `copal-servers` write `path`, a file of `copal` in a run folder.
+    pub fn open_output(path: &Path) -> io::Result<()> {
+        let accounts = accounts()?;
+        let sddl = format!(
+            "{}(A;;{WRITE};;;{})",
+            base(&accounts),
+            accounts.servers.sid
+        );
+        win::set_path_permissions(path, &sddl)
     }
 }

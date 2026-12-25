@@ -77,7 +77,6 @@ pub enum ErrorCode {
     TicketReused,
     ClockWrong,
     EulaNotAccepted,
-    NotManaged,
     AlreadyRunning,
     Installing,
     /// An install on the instance failed and waits for a resume or a cancel.
@@ -206,7 +205,6 @@ impl ErrorCode {
             | Self::AlreadySignedIn
             | Self::CurrentVersion
             | Self::PushInFlight
-            | Self::NotManaged
             | Self::AlreadyRunning
             | Self::Installing
             | Self::InstallPaused

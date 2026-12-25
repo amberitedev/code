@@ -5,6 +5,7 @@
 use std::{collections::HashMap, fs, path::PathBuf};
 
 use serde::Deserialize;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::config;
 
@@ -70,11 +71,7 @@ pub fn program() -> Option<Program> {
     let runtime = fs::read(data.join("runtime.json"))
         .ok()
         .and_then(|text| serde_json::from_slice::<Runtime>(&text).ok())
-        .filter(|runtime| {
-            runtime.pid.is_some_and(|pid| {
-                crate::servers::process::start_time(pid).is_some()
-            })
-        });
+        .filter(|runtime| runtime.pid.is_some_and(runs));
     let Some(runtime) = runtime else {
         return Some(Program::StackDown);
     };
@@ -91,6 +88,17 @@ pub fn program() -> Option<Program> {
         .copied()
         .unwrap_or(State::Stopped);
     Some(Program::Is(state))
+}
+
+fn runs(pid: u32) -> bool {
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system.process(pid).is_some()
 }
 
 fn same_folder(left: &std::path::Path, right: &std::path::Path) -> bool {

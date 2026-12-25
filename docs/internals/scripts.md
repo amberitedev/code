@@ -68,7 +68,8 @@ branch, because setup never puts it on one.
 A stack belongs to whoever started it. On Windows, `vp run` keeps its command and everything it
 starts in a job that ends with it and that no process may leave, so Ctrl+C, killing the runner,
 killing its process tree, or stopping the background task that runs it all stop every program,
-the Core's Minecraft servers included (their shim asks to leave the job, is refused, and stays).
+the Core's Minecraft servers included (the Core asks to start them outside the job, is refused,
+and starts them in it).
 That guarantee is `vp run` on Windows. Elsewhere, or without `vp run`, the runner stops its
 programs on Ctrl+C, `SIGTERM` and `SIGHUP`, but not when it is killed outright. So start a stack
 through `vp run`, and never start one that outlives its terminal. The runner also writes everything it

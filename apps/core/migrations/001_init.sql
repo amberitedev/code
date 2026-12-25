@@ -68,19 +68,19 @@ CREATE TABLE follows (
     start_after INTEGER NOT NULL DEFAULT 0
 );
 
--- Every time a server ran. The live process identity (pid, start time, boot id) is in
--- `runs/<server>/`; this is the history.
+-- Every time a server ran. mcrun knows in `runs/<server>/minecraft/` whether the last one still
+-- does; this is the history.
 CREATE TABLE runs (
-    -- The run id the shim records.
     id TEXT PRIMARY KEY,
     server_id TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
     started_at INTEGER NOT NULL,
     ended_at INTEGER,
     -- Null while running.
     outcome TEXT CHECK (outcome IN ('stopped', 'crashed', 'killed')),
-    exit_code INTEGER,
     -- The last console lines of a crashed run.
-    last_lines TEXT
+    last_lines TEXT,
+    -- Whether the server is still to start again after this crash.
+    start_again INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX runs_server ON runs (server_id, started_at);
 

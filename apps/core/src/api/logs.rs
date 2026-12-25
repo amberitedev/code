@@ -2,7 +2,7 @@
 
 use std::{
     collections::VecDeque,
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -13,7 +13,6 @@ use super::{Core, die, unary};
 use crate::{
     CoreRpcs,
     core_rpcs::{GetLogs, GetLogsError},
-    servers::console,
 };
 
 rsfx::import!({ CoreLogs } from "@amberite/contracts/core");
@@ -56,9 +55,32 @@ impl Core {
 pub fn tail(dir: PathBuf, count: usize) -> Vec<String> {
     logs(&dir)
         .pop()
-        .and_then(|(path, _)| console::tail(&path, count).ok())
-        .map(|(lines, _)| lines)
+        .and_then(|(path, _)| last_lines(&path, count).ok())
         .unwrap_or_default()
+}
+
+/// The last `count` finished lines of a file, without reading all of it.
+fn last_lines(path: &Path, count: usize) -> io::Result<Vec<String>> {
+    let mut file = std::fs::File::open(path)?;
+    let window = (count * 512).max(64 * 1024) as u64;
+    let start = file.metadata()?.len().saturating_sub(window);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let mut lines: Vec<&[u8]> = bytes.split(|&byte| byte == b'\n').collect();
+    // What follows the last line break is unfinished, and the first piece may be cut short.
+    lines.pop();
+    if start > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    Ok(lines[lines.len().saturating_sub(count)..]
+        .iter()
+        .map(|line| {
+            String::from_utf8_lossy(line)
+                .trim_end_matches('\r')
+                .to_owned()
+        })
+        .collect())
 }
 
 /// The last `count` lines of Core's logs in `dir` at or after `from` and before `to`, oldest
@@ -141,6 +163,17 @@ mod tests {
 
     fn utc(text: &str) -> DateTime<Utc> {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn the_last_lines_leave_out_the_unfinished_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("copal.2026-12-01.log"),
+            "one\ntwo\nthree\nhalf",
+        )
+        .unwrap();
+        assert_eq!(tail(dir.path().to_owned(), 2), ["two", "three"]);
     }
 
     #[test]

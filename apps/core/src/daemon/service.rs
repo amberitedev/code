@@ -1,7 +1,7 @@
 //! Core as an OS service running as `copal`: a Windows Service, a systemd unit, or a launchd
 //! daemon. The service runs the launcher (`copal run`, see `update::launcher`), which runs Core
 //! and restarts it after an update. The OS starts the launcher at boot and again whenever it
-//! exits. Stopping the service stops Core only; shims and their servers keep running.
+//! exits. Stopping the service stops Core only; servers keep running.
 
 use std::path::Path;
 
@@ -349,7 +349,7 @@ mod platform {
         _core_password: Option<&str>,
     ) -> Result<String> {
         // KillMode=process: stopping the service signals only the launcher, which closes Core's
-        // stdin to stop it, and never touches the shims Core started.
+        // stdin to stop it, and never touches the servers Core started.
         let unit = format!(
             "[Unit]\n\
              Description=Copal, Amberite's Minecraft server manager\n\
@@ -445,7 +445,7 @@ mod platform {
         _core_password: Option<&str>,
     ) -> Result<String> {
         stop()?;
-        // AbandonProcessGroup: launchd leaves the shims alone when Core exits.
+        // AbandonProcessGroup: launchd leaves the servers alone when Core exits.
         let plist = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -13,8 +13,8 @@ use engine::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Phase, ServerError, Servers, shim};
-use crate::util::if_present;
+use super::{Phase, ServerError, Servers};
+use crate::util::{if_present, write_json};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Platform {
@@ -86,7 +86,7 @@ pub async fn install(
     };
     let record = servers.paths.platform_before(id);
     std::fs::create_dir_all(servers.paths.run(id))?;
-    shim::write_json(&record, &before)?;
+    write_json(&record, &before)?;
     let pointed = point_at(
         engine,
         id,

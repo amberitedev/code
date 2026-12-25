@@ -199,7 +199,6 @@ async fn ran(setup: &Setup) {
         &server_rows::Ended {
             at: now() - 50,
             outcome: server_rows::Outcome::Stopped,
-            exit_code: Some(0),
             last_lines: None,
         },
     )
@@ -699,25 +698,6 @@ async fn a_world_file_a_restore_would_refuse_fails_the_backup() {
     assert!(!setup.backups.file(&setup.server, &id).exists());
 }
 
-#[tokio::test]
-async fn only_a_reported_save_counts_as_flushed() {
-    let (sender, mut lines) = tokio::sync::mpsc::channel(8);
-    sender
-        .send("[Server thread/INFO]: Saved the game".to_owned())
-        .await
-        .unwrap();
-    assert!(saved(&mut lines, Duration::from_secs(5)).await);
-    // Still saving when the time is up.
-    sender
-        .send("[Server thread/INFO]: Saving the game".to_owned())
-        .await
-        .unwrap();
-    assert!(!saved(&mut lines, Duration::from_millis(50)).await);
-    // The log ended without a save.
-    drop(sender);
-    assert!(!saved(&mut lines, Duration::from_secs(5)).await);
-}
-
 #[test]
 fn a_manifest_naming_a_root_twice_is_refused() {
     let manifest = |worlds: &[&str], settings: &[&str]| Manifest {
@@ -760,7 +740,7 @@ fn interrupted(setup: &Setup, step: Step) -> PathBuf {
         server.write("world/level.dat", &mut &b"half"[..]).unwrap();
     }
     drop(aside);
-    crate::servers::shim::write_json(
+    write_json(
         &stage.join(JOURNAL),
         &Journal {
             v: 1,

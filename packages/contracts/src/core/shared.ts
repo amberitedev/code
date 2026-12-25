@@ -35,8 +35,6 @@ export const ServerState = Schema.Literals([
 	'starting',
 	'installing',
 	'backingUp',
-	/** The Core cannot reach the server's shim, so the server runs on its own. */
-	'unmanaged',
 ])
 export type ServerState = typeof ServerState.Type
 
@@ -47,8 +45,6 @@ const busy: Record<ServerState, string> = {
 	installing:
 		'An install of the server is not done. Wait for it, or retry or cancel it if it failed.',
 	backingUp: 'A backup is copying the server. Try again once it is done.',
-	unmanaged:
-		'The Core cannot reach this server, so it keeps running on its own. Stop it from the game, then start it again.',
 }
 
 /** The server is in a state that does not allow the call, such as deleting one that runs. */

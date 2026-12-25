@@ -1540,6 +1540,7 @@ dependencies = [
  "hyper-util",
  "igd-next",
  "libc",
+ "mcrun",
  "minecraft-meta-manifest",
  "minisign-verify",
  "modrinth-content-management",

@@ -4,7 +4,7 @@
 //! Applying an update downloads the new version into `versions/<version>/`, checks it against
 //! the signed manifest, points `versions/state.json` at it, and exits with
 //! [`launcher::RESTART`]. The launcher then runs it on trial (see `launcher`). No running file
-//! is overwritten, and servers keep running throughout: their shims do not depend on Core.
+//! is overwritten, and servers keep running throughout: they do not depend on Core.
 //! Routes are in `api::update`.
 
 pub mod launcher;

@@ -1,6 +1,5 @@
 //! Preparing a server to start: its folder, `eula.txt`, its address in `server.properties`, Java,
-//! and the command line the shim runs: the engine's command for the server, after Core's own
-//! JVM flags.
+//! and the command line: the engine's command for the server, after Core's own JVM flags.
 
 use std::{
     io::{self, Read, Write},
@@ -12,8 +11,7 @@ use color_eyre::eyre::{Result, eyre};
 pub use engine::sandbox::property_key;
 use engine::{Engine, server::ServerCommand};
 
-use super::shim::{Launch, PROTOCOL};
-use super::{platform::Platform, server_rows::ServerRow};
+use super::{java::Launch, platform::Platform, server_rows::ServerRow};
 use crate::daemon::{folders, paths::Paths};
 
 /// Why a server cannot start yet.
@@ -23,14 +21,13 @@ pub enum NotReady {
     NotInstalled,
 }
 
-/// Everything the shim needs to start `server`. Writes `eula.txt` and the address first.
+/// Everything needed to start `server`. Writes `eula.txt` and the address first.
 /// `local_only` is `Config::local_only`.
 pub async fn prepare(
     paths: &Paths,
     engine: &Engine,
     server: &ServerRow,
     platform: Option<&Platform>,
-    run_id: &str,
     local_only: Option<IpAddr>,
 ) -> Result<Launch> {
     platform.ok_or(NotReady::NotInstalled)?;
@@ -49,20 +46,18 @@ pub async fn prepare(
         .await
         .map_err(|error| eyre!("{error:#}"))?;
     let java = java_for(engine, server, &command).await?;
-    Ok(launch(paths, server, java, command, run_id))
+    Ok(launch(paths, server, java, command))
 }
 
-/// What the shim runs: `java`, Core's flags, then the engine's arguments, in the engine's folder.
+/// What the server runs: `java`, Core's flags, then the engine's arguments, in the engine's
+/// folder.
 fn launch(
     paths: &Paths,
     server: &ServerRow,
     java: PathBuf,
     command: ServerCommand,
-    run_id: &str,
 ) -> Launch {
     Launch {
-        v: PROTOCOL,
-        run_id: run_id.to_owned(),
         java,
         args: args(paths, server, command.args),
         dir: command.cwd,
@@ -318,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shim_runs_the_engines_command_after_cores_flags() {
+    fn a_server_runs_the_engines_command_after_cores_flags() {
         let paths = Paths::new("data");
         let server = ServerRow {
             id: "a".into(),
@@ -361,13 +356,8 @@ mod tests {
                 jvm_flags: flags.clone(),
                 ..server.clone()
             };
-            let launch = launch(
-                &paths,
-                &server,
-                command.java.clone(),
-                command.clone(),
-                "run",
-            );
+            let launch =
+                launch(&paths, &server, command.java.clone(), command.clone());
             let mut expected = match flags {
                 Some(_) => core_flags(&["-XX:+UseZGC"]),
                 None => core_flags(&super::super::memory::TUNED_FLAGS),

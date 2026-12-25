@@ -127,7 +127,6 @@ export const Action = Schema.TaggedUnion({
 	CoreRemoved: {},
 	CoreStarted: { version: Schema.String },
 	ServerCrashed: {
-		exitCode: Schema.NullOr(Num.i32),
 		/** Null when the Core cannot tell. */
 		cause: Schema.NullOr(CrashCause),
 		/** The memory the server had. Null when the server is gone. */

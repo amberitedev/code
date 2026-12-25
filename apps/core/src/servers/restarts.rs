@@ -15,7 +15,7 @@ use rsfx::schema::JsonCodec;
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
-use super::{Phase, Servers, insight::Insight};
+use super::{Insight, Phase, Servers};
 
 rsfx::import!({
     Action, ActionUser, RestartSchedule as Schedule, Restarts, TimeOfDay, Weekday
@@ -33,8 +33,8 @@ use crate::access::now;
 
 /// How many seconds before a scheduled restart players are warned in the game.
 pub const WARNINGS: [i64; 3] = [300, 60, 10];
-/// The same for a smart restart. Who is online comes from the console, which can be wrong, so
-/// a smart restart warns too, and stops when anyone joins.
+/// The same for a smart restart. Someone may be joining, so it warns too, and stops when anyone
+/// does.
 const SMART_WARNINGS: [i64; 2] = [60, 10];
 /// How often [`run`] looks at the schedules.
 const TICK: Duration = Duration::from_secs(15);
@@ -124,7 +124,7 @@ pub fn next<Tz: TimeZone>(
         .find(|candidate| candidate > after)
 }
 
-/// Whether a smart restart is due: the server ran `after_hours` and `list` says nobody is on.
+/// Whether a smart restart is due: the server ran `after_hours` and says nobody is on.
 pub fn smart_due(after_hours: u32, uptime_s: i64, insight: &Insight) -> bool {
     insight.players_checked
         && insight.players.is_empty()
@@ -454,21 +454,20 @@ mod tests {
         );
     }
 
-    /// A server Core takes to be running, and the lock that keeps it so.
-    async fn running()
-    -> (tempfile::TempDir, Arc<Servers>, String, std::fs::File) {
+    /// A server Core takes to be running.
+    async fn running() -> (tempfile::TempDir, Arc<Servers>, String) {
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::daemon::paths::Paths::new(dir.path());
         crate::daemon::folders::create(&paths, None).unwrap();
         let servers = Servers::open_for_test(paths, db::memory().await).await;
         let id = servers.create("A").await.unwrap().id;
-        let lock = servers.pretend_running(&id);
-        (dir, servers, id, lock)
+        servers.pretend_running(&id);
+        (dir, servers, id)
     }
 
     #[tokio::test]
     async fn a_countdown_belongs_to_one_run_and_its_settings() {
-        let (_dir, servers, id, lock) = running().await;
+        let (_dir, servers, id) = running().await;
         let bound = Bound::now(&servers, &id).await.unwrap();
         assert!(holds(&servers, &id, Why::Schedule, &bound).await);
         // The settings changed: a new countdown follows them, this one stops.
@@ -483,8 +482,8 @@ mod tests {
         set(&servers.db, &id, &defaults()).await.unwrap();
         assert!(holds(&servers, &id, Why::Schedule, &bound).await);
         // Another run of the same server is not the run it was for.
-        drop(lock);
-        let _lock = servers.pretend_running(&id);
+        servers.pretend_ended(&id);
+        servers.pretend_running(&id);
         assert!(!holds(&servers, &id, Why::Schedule, &bound).await);
         // A smart restart also stops once someone is online.
         let bound = Bound::now(&servers, &id).await.unwrap();
@@ -496,7 +495,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_countdown_that_no_longer_holds_ends_without_a_restart() {
-        let (_dir, servers, id, _lock) = running().await;
+        let (_dir, servers, id) = running().await;
         let bound = Bound::now(&servers, &id).await.unwrap();
         // One that holds keeps counting down.
         let waiting = tokio::time::timeout(
@@ -526,13 +525,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_restart_planned_for_one_run_never_stops_the_next() {
-        let (_dir, servers, id, lock) = running().await;
+        let (_dir, servers, id) = running().await;
         let planned = servers.run_of(&id).unwrap();
-        drop(lock);
-        let _lock = servers.pretend_running(&id);
+        servers.pretend_ended(&id);
+        servers.pretend_running(&id);
         servers.restart_run(&id, planned).await.unwrap();
         assert_eq!(servers.phase(&id), Some(Phase::Running), "left alone");
-        // The run it is for is claimed. Its shim cannot be reached here, so it is let go.
+        // The run it is for is claimed. It cannot be reached here, so it is let go.
         let current = servers.run_of(&id).unwrap();
         assert!(servers.restart_run(&id, current).await.is_err());
         assert_eq!(servers.phase(&id), Some(Phase::Running));

@@ -26,8 +26,8 @@ use crate::{
 };
 
 /// The helper `copal` runs through `sudo` to become `copal-servers`, and the only program the
-/// sudoers file allows. It prints its pid, which the program it runs keeps, so the shim knows
-/// which process is Java.
+/// sudoers file allows. It prints its pid, which the program it runs keeps, so Core knows which
+/// process is Java. What that program prints goes to stderr, which Core points at a file.
 #[cfg(unix)]
 pub const HELPER: &str = "/usr/local/lib/copal/run-as-servers";
 
@@ -35,8 +35,8 @@ pub const HELPER: &str = "/usr/local/lib/copal/run-as-servers";
 const HELPER_SCRIPT: &str = "#!/bin/sh\n\
 # Installed by `copal setup`. sudoers lets the copal account run this, only as copal-servers.\n\
 umask 007\n\
-echo \"copal-pid $$\" >&2\n\
-exec \"$@\"\n";
+echo $$\n\
+exec \"$@\" >&2\n";
 
 #[cfg(unix)]
 const SUDOERS: &str = "/etc/sudoers.d/copal";
@@ -50,7 +50,7 @@ pub struct InstallRecord {
     pub owner: String,
     /// Core's port when setup opened the firewall, so uninstall closes the same rule.
     pub port: u16,
-    /// Windows: the password of `copal-servers`, which the shim needs to log on as it.
+    /// Windows: the password of `copal-servers`, which Core needs to log on as it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub servers_password: Option<String>,
 }
@@ -295,7 +295,7 @@ pub struct Removal {
     pub path: bool,
 }
 
-/// `copal uninstall`. Refuses while a server runs, because its shim runs as an account this
+/// `copal uninstall`. Refuses while a server runs, because it runs as an account this
 /// removes. The data folder (worlds, backups, everything) stays unless `remove_data`; in a
 /// terminal, with neither flag, the person is asked.
 pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
@@ -577,14 +577,16 @@ fn refuse_data_dir_override(command: &str) -> Result<()> {
     Ok(())
 }
 
-/// Stop Core, then refuse while any server runs: its shim runs as an account `command` changes.
-/// Shims outlive Core, so checking after the stop is exact, and no start can slip in between.
+/// Stop Core, then refuse while any server runs: it runs as an account `command` changes.
+/// Servers outlive Core, so checking after the stop is exact, and no start can slip in between.
 /// When servers run, Core is started again so they can be stopped through it.
 fn stop_core_with_no_servers(paths: &Paths, command: &str) -> Result<()> {
     service::stop()?;
-    let running = crate::servers::shim::running(paths);
-    if !running.is_empty() {
+    let running = tokio::runtime::Runtime::new()?
+        .block_on(crate::servers::running(paths));
+    if !running.as_ref().is_ok_and(Vec::is_empty) {
         let _ = service::start();
+        let running = running?;
         bail!(
             "these servers are still running: {}. Stop them first with copal stop --all{}, then run {command} again",
             running.join(", "),
