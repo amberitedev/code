@@ -121,9 +121,9 @@ pub fn invite_only(dir: &Path) -> io::Result<()> {
     PlayerFiles::open(dir.to_owned(), None)?.settle()
 }
 
-fn whitelist_on(dir: &Path) -> io::Result<bool> {
+fn is_set(dir: &Path, property: &str) -> io::Result<bool> {
     Ok(properties::read(dir)?
-        .get(WHITELIST_ON)
+        .get(property)
         .is_some_and(|value| value.eq_ignore_ascii_case("true")))
 }
 
@@ -278,7 +278,7 @@ impl Servers {
             })
             .collect();
         Ok(PlayerLists {
-            whitelist_on: whitelist_on(files.dir())?,
+            whitelist_on: is_set(files.dir(), WHITELIST_ON)?,
             removed,
             allowed: allowed
                 .into_iter()
@@ -319,7 +319,7 @@ impl Servers {
             return Err(ServerError::Starting);
         }
         let dir = self.paths.server(id);
-        let was_on = whitelist_on(&dir)?;
+        let was_on = is_set(&dir, WHITELIST_ON)?;
         set_whitelist(&dir, on)?;
         let followed = async {
             let files = self.player_files(id).await?;
@@ -327,7 +327,7 @@ impl Servers {
                 return Ok(files);
             }
             if on {
-                // While it was off, the server was not told who was put on it.
+                // While it was off, the game may not have been told who was put on it.
                 self.follow_whitelist(id, &files).await?;
             }
             let command = if on { "whitelist on" } else { "whitelist off" };
@@ -414,17 +414,20 @@ impl Servers {
         }
     }
 
-    /// Has a running game read the whitelist when it last read another, and sends away those Core
-    /// took off. One that is loading reads it once it is up ([`Servers::check_players`]). While the
-    /// whitelist is off it is left alone, as with `enforce-whitelist` reading it sends people away.
+    /// Has a running game read the whitelist when it last read another, also while the whitelist is
+    /// off: its own commands write the list as it knows it. While it is on, sends away those Core
+    /// took off. One that is loading reads it once it is up ([`Servers::check_players`]).
     async fn follow_whitelist(
         &self,
         id: &str,
         files: &PlayerFiles,
     ) -> Result<(), ServerError> {
-        if !whitelist_on(files.dir())? {
+        if !is_set(files.dir(), WHITELIST_ON)? {
             self.sent_away(id);
-            return Ok(());
+            // Then reading it sends people away, even while it is off.
+            if is_set(files.dir(), "enforce-whitelist")? {
+                return Ok(());
+            }
         }
         if self.game(id) != Game::On {
             return Ok(());
@@ -900,7 +903,15 @@ impl Servers {
                 theirs.next().is_none()
             }
         };
-        let name = name_in_game(files, account).await?;
+        let before = files.read(*list)?;
+        let listed = before.iter().find(|entry| files.is(entry, account));
+        let name = match listed {
+            // It looks for the name in the list, which may be an old one.
+            Some(entry) if !added && files.finds_by_listed_name() => {
+                entry.name.clone()
+            }
+            _ => name_in_game(files, account).await?,
+        };
         let Some(command) = about(change.command, &name, change.rest) else {
             return Err(ServerError::Unconfirmed);
         };
@@ -920,7 +931,10 @@ impl Servers {
             }
         }
         // Lifts the ban of another account, or one that comes late.
-        if added && let Some(lift) = about("pardon", &name, "") {
+        if added
+            && !before.iter().any(|entry| entry.is_called(&name))
+            && let Some(lift) = about("pardon", &name, "")
+        {
             self.tell_running(id, &lift).await?;
         }
         Err(ServerError::Unconfirmed)
@@ -947,6 +961,9 @@ impl Servers {
     ) -> Result<bool, ServerError> {
         if self.is_frozen(id) {
             return Err(ServerError::Unconfirmed);
+        }
+        if self.phase(id) == Some(Phase::Stopping) {
+            return Ok(false);
         }
         match self.command(id, command).await {
             Err(
@@ -1030,10 +1047,9 @@ async fn name_in_game(
     {
         match profile(&id.simple().to_string()).await {
             Ok(Some(now)) => return Ok(now.name),
-            Err(LookupFailed) if joined.is_none() => {
-                return Err(ServerError::Unconfirmed);
+            Ok(None) | Err(LookupFailed) => {
+                return joined.ok_or(ServerError::Unconfirmed);
             }
-            Ok(None) | Err(LookupFailed) => {}
         }
     }
     Ok(joined.unwrap_or_else(|| account.name.clone()))

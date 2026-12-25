@@ -97,14 +97,14 @@ pub fn offline_id(name: &str) -> String {
         .to_string()
 }
 
-/// Whether `version` keeps text lists of names: any release before 1.7.6.
-fn keeps_names(version: &str) -> bool {
+/// Whether `version` is a release before `release`.
+fn is_before(version: &str, release: [u32; 3]) -> bool {
     let mut parts = version
         .split(['.', '-'])
         .map_while(|part| part.parse::<u32>().ok());
     let version = [parts.next(), parts.next(), parts.next()]
         .map(Option::unwrap_or_default);
-    version[0] == 1 && version < [1, 7, 6]
+    version[0] == 1 && version < release
 }
 
 /// How the ids start that Floodgate gives Bedrock players, on every server.
@@ -121,6 +121,7 @@ pub struct PlayerFiles {
     dir: PathBuf,
     /// Its Minecraft reads the text files.
     names: bool,
+    listed_name: bool,
     /// Its Minecraft does not check who a player is.
     offline: bool,
 }
@@ -132,7 +133,8 @@ impl PlayerFiles {
             .get("online-mode")
             .is_some_and(|value| value.eq_ignore_ascii_case("false"));
         Ok(Self {
-            names: version.is_some_and(keeps_names),
+            names: version.is_some_and(|it| is_before(it, [1, 7, 6])),
+            listed_name: version.is_some_and(|it| is_before(it, [1, 13, 0])),
             offline,
             dir,
         })
@@ -149,6 +151,11 @@ impl PlayerFiles {
     /// Whether its Minecraft knows nobody's id.
     pub fn by_name(&self) -> bool {
         self.names
+    }
+
+    /// Whether `pardon` and `deop` look for a name as the list has it.
+    pub fn finds_by_listed_name(&self) -> bool {
+        self.listed_name
     }
 
     /// Whether its Minecraft makes ids from names.
@@ -363,10 +370,10 @@ mod tests {
     #[test]
     fn only_releases_before_1_7_6_keep_names() {
         for old in ["1.2.5", "1.6.4", "1.7", "1.7.2", "1.7.5"] {
-            assert!(keeps_names(old), "{old}");
+            assert!(is_before(old, [1, 7, 6]), "{old}");
         }
         for new in ["1.7.6", "1.7.10", "1.8", "1.21.1", "26.1", "25w14a"] {
-            assert!(!keeps_names(new), "{new}");
+            assert!(!is_before(new, [1, 7, 6]), "{new}");
         }
     }
 

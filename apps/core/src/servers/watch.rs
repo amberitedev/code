@@ -294,7 +294,12 @@ impl Servers {
     /// game has read its whitelist.
     async fn follow(self: Arc<Self>, id: String, run: u64) {
         let path = self.paths.console_log(&id);
-        let end = console::tail(&path, 0).map_or(0, |(_, end)| end);
+        // An adopted run is ready already. A new one may have printed its "Done" line by now.
+        let end = if self.insight(&id).is_some_and(|insight| insight.ready) {
+            console::tail(&path, 0).map_or(0, |(_, end)| end)
+        } else {
+            0
+        };
         let (sender, mut lines) = mpsc::channel(256);
         console::follow(path, end, sender);
         let mut check = tokio::time::interval(insight::CHECK_EVERY);

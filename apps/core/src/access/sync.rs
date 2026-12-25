@@ -1,6 +1,7 @@
 //! Backend sync. The backend is a phone book and a notifier: Core tells it where this Core is, on
-//! start and on change, never on a timer. Storage reports (see `storage`) are the exception: they
-//! also go twice a day, so the backend knows which Cores still store files.
+//! start and on change, never on a timer. Two things also go twice a day: storage reports (see
+//! `storage`), so the backend knows which Cores still store files, and the question who may play,
+//! as word of a change can be lost.
 //!
 //! A call that must reach the backend is owed: [`owe`] stores it in `backend_owed` in the same
 //! transaction as the change, and [`run`] sends it, retrying with backoff until the backend
@@ -44,6 +45,8 @@ rsfx::import!({ Sha256 } from "@amberite/contracts/store");
 /// How often Core looks for a new address.
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often Core asks who may play when nobody said that it changed.
+const ASK_EVERY: Duration = Duration::from_secs(12 * 3600);
 
 /// Everything sync needs to know about this Core.
 pub struct Sync {
@@ -281,7 +284,10 @@ impl Sync {
                     warn!(?failure, "could not ask who may play");
                 }
             }
-            self.access.players.notified().await;
+            tokio::select! {
+                () = rsfx::clock::sleep(ASK_EVERY) => {}
+                () = self.access.players.notified() => {}
+            }
         }
     }
 

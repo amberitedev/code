@@ -793,7 +793,6 @@ export const SERVER_STATES: Readonly<Record<string, State>> = {
 			allowed: ['Alex', 'Ari', 'Efe', 'Kai', 'Makena', 'Noor', 'Sunny', 'Zuri'].map((name) => ({
 				id: name,
 				name,
-				shared: false,
 			})),
 		}),
 	),
