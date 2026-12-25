@@ -40,7 +40,11 @@ export class RemoveCore extends Command.Service<RemoveCore>()('servers/RemoveCor
 				}).pipe(
 					answer(
 						() => Removal.Removed(),
-						(message) => Removal.Failed({ title: `Could not remove ${core.name}`, message }),
+						() =>
+							Removal.Failed({
+								title: `Could not remove ${core.name}`,
+								message: 'Check your connection, then try again.',
+							}),
 					),
 				)
 		}),

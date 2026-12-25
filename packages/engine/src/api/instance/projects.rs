@@ -227,13 +227,24 @@ pub async fn toggle_disable_project(
 ) -> crate::Result<String> {
     ensure_shared_instance_can_modify_project(instance_id, project, state)
         .await?;
-    let res = crate::state::instances::commands::toggle_disable_project(
+    let res = if super::content::toggle_off_the_server(
+        state,
         instance_id,
         project,
         desired_enabled,
-        state,
     )
-    .await?;
+    .await?
+    {
+        project.trim_end_matches(".disabled").to_owned()
+    } else {
+        crate::state::instances::commands::toggle_disable_project(
+            instance_id,
+            project,
+            desired_enabled,
+            state,
+        )
+        .await?
+    };
     state
         .hooks()
         .content_changed(state, instance_id, &[project])

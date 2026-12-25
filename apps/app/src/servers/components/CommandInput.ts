@@ -3,6 +3,7 @@ import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -14,7 +15,6 @@ import { answer } from '../servers.ts'
 const messages = defineMessages({
 	send: { id: 'servers.console.send-command', defaultMessage: 'Send a command' },
 	notRunning: { id: 'servers.console.not-running', defaultMessage: 'Server is not running' },
-	failed: { id: 'servers.console.send-failed', defaultMessage: 'Could not send the command' },
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -52,8 +52,6 @@ export const CommandInput = Html.component({
 		coreId: Schema.String,
 		serverId: Schema.String,
 		running: Schema.Boolean,
-		/** Its Core can be reached. */
-		connected: Schema.Boolean,
 	}),
 	model: Schema.Struct({ command: Schema.String }),
 	message: Message,
@@ -76,7 +74,7 @@ export const CommandInput = Html.component({
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(messages.failed),
+							title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 							text: message,
 							type: 'error',
 						},
@@ -95,7 +93,7 @@ export const CommandInput = Html.component({
 						value: model.command,
 						icon: TerminalSquareIcon,
 						placeholder: h.reads.intl.formatMessage(
-							h.props.running || !h.props.connected ? messages.send : messages.notRunning,
+							h.props.running ? messages.send : messages.notRunning,
 						),
 						disabled: !h.props.running,
 						wrapperClass: 'w-full',

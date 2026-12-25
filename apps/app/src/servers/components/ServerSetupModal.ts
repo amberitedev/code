@@ -3,30 +3,45 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as Schema from 'effect/Schema'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { AppRoute, type SetupFrom } from '../../routes.ts'
+import { PickedProject } from '../../shell/new-instance.ts'
 import { SetUpServer, SetupPlan } from '../setUpServer.ts'
 import { WorldChanges } from '../world.ts'
 import { ServerSetup } from './setup/ServerSetup.ts'
 
 const messages = defineMessages({
 	failed: { id: 'servers.setup.reinstall-failed.title', defaultMessage: 'Reinstall Failed' },
+	failedText: {
+		id: 'servers.setup.reinstall-failed.text',
+		defaultMessage: 'An unexpected error occurred while reinstalling. Please try again later.',
+	},
 })
 
 const Message = UiSchema.TaggedEnum({
 	Finished: { plan: SetupPlan, world: WorldChanges },
-	Done: {},
-	Failed: { reason: Schema.String },
+	Done: { plan: SetupPlan },
+	Failed: {},
+	ClickedBrowse: {},
 	RequestedClose: {},
 })
 
 const ServerSetupModalEvents = UiSchema.TaggedEnum({
 	/** The server is set up, or its modpack is installing. Sent just before `Closed`. */
-	Done: {},
+	Done: { plan: SetupPlan },
 	/** It closed. The parent sets `open` false. */
 	Closed: {},
 })
+
+/** Opens Browse to pick what a server is set up with. */
+export const browseForServer = (coreId: string, serverId: string, from: SetupFrom) =>
+	Router.push(AppRoute, {
+		_tag: 'Browse',
+		params: { projectType: 'modpack' },
+		search: { i: serverId, core: coreId, from },
+	}).pipe(Command.asNoop)
 
 /**
  * Sets up a server that is there: one with nothing installed, or one that starts over, which asks
@@ -39,6 +54,8 @@ export const ServerSetupModal = Html.component({
 		coreId: Schema.String,
 		coreName: Schema.String,
 		server: Server,
+		/** The project picked in Browse to set it up with. */
+		project: Schema.optional(Schema.NullOr(PickedProject)),
 	}),
 	/** `first` while a server with nothing installed is set up, which installs before that ends. */
 	model: Schema.Struct({ first: Schema.Boolean }),
@@ -64,27 +81,37 @@ export const ServerSetupModal = Html.component({
 						world,
 					}).pipe(
 						Command.match({
-							onSuccess: () => Message.Done(),
-							onFailure: ({ reason }) => Message.Failed({ reason }),
+							onSuccess: () => Message.Done({ plan }),
+							onFailure: () => Message.Failed(),
 						}),
 					),
 				)
 			},
-			Done: ($) =>
+			Done: ($, { plan }) =>
 				$.evolve({ first: false })
-					.emit(ServerSetupModalEvents.Done())
+					.emit(ServerSetupModalEvents.Done({ plan }))
 					.emit(ServerSetupModalEvents.Closed()),
-			Failed: ($, { reason }) =>
+			Failed: ($) =>
 				$.evolve({ first: false }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
 							type: 'error',
 							title: $.reads.intl.formatMessage(messages.failed),
-							text: reason,
+							text: $.reads.intl.formatMessage(messages.failedText),
 						},
 					}),
 				),
+			ClickedBrowse: ($) => {
+				const { coreId, server } = $.props
+				return $.emit(ServerSetupModalEvents.Closed()).run(
+					browseForServer(
+						coreId,
+						server.serverId,
+						server.needsSetup ? 'onboarding' : 'reset-server',
+					),
+				)
+			},
 			RequestedClose: ($) => $.emit(ServerSetupModalEvents.Closed()),
 		},
 		view: (h, model) => {
@@ -96,10 +123,12 @@ export const ServerSetupModal = Html.component({
 					reset: needsSetup || model.first ? null : { coreId, serverId },
 					initial: loader === null || loader === 'vanilla' ? null : { loader, gameVersion },
 					instance: null,
+					project: h.props.project,
 					running: h.isRunning(SetUpServer),
 				},
 				onEmit: {
 					Finished: ({ plan, world }) => Message.Finished({ plan, world }),
+					Browse: () => Message.ClickedBrowse(),
 					Closed: () => Message.RequestedClose(),
 				},
 			})

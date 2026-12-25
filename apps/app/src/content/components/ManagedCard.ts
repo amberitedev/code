@@ -3,6 +3,7 @@ import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
 import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useFormatDateTime } from '@amberite/ui/composables/format-date-time'
@@ -14,6 +15,7 @@ import { formatProjectTypeSentence } from '@amberite/ui/utils/common-messages'
 import ClockIcon from '@modrinth/assets/icons/clock.svg?view'
 import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
 import LockIcon from '@modrinth/assets/icons/lock.svg?view'
+import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
 import * as DateTime from 'effect/DateTime'
@@ -24,6 +26,7 @@ import { ContentType } from '../content.ts'
 
 const messages = defineMessages({
 	settings: { id: 'content.managed-card.settings', defaultMessage: 'Installation settings' },
+	moreActions: { id: 'content.managed-card.more-actions', defaultMessage: 'More actions' },
 	viewContent: { id: 'content.managed-card.view-content', defaultMessage: 'View content' },
 	providedBy: { id: 'content.managed-card.provided-by', defaultMessage: 'Provided by' },
 	updated: { id: 'content.managed-card.updated', defaultMessage: 'Updated {time}' },
@@ -122,6 +125,7 @@ export const ManagedCard = <M>(
 		disabled = false,
 		onView,
 		onSettings,
+		menu,
 		action,
 	}: {
 		readonly intl: VIntl
@@ -149,6 +153,14 @@ export const ManagedCard = <M>(
 		readonly onView: M
 		/** Opens the page of its settings that changes what provides the content. */
 		readonly onSettings: M
+		/** Extra actions behind a "more" button, such as unlinking. */
+		readonly menu?:
+			| {
+					readonly open: boolean
+					readonly onOpenChange: (open: boolean) => M
+					readonly options: ReadonlyArray<ActionMenuOption<M>>
+			  }
+			| undefined
 		readonly action?:
 			| {
 					readonly label: string
@@ -157,8 +169,6 @@ export const ManagedCard = <M>(
 					readonly running: boolean
 					/** Stands out, for an update that waits. */
 					readonly color?: 'brand' | undefined
-					/** Why it can't be done now. */
-					readonly refused?: string | undefined
 			  }
 			| undefined
 	},
@@ -223,6 +233,22 @@ export const ManagedCard = <M>(
 								.on('click', onSettings)
 								.children(WrenchIcon(h)),
 						}),
+						menu !== undefined &&
+							ActionMenu(h, {
+								key: 'more',
+								label: t(messages.moreActions),
+								...menu,
+								view: ({ button }) =>
+									button(
+										IconButton(h, {
+											label: t(messages.moreActions),
+											type: 'outlined',
+											size: 'lg',
+											disabled,
+										}),
+										disabled,
+									).children(MoreVerticalIcon(h)),
+							}),
 					),
 				),
 			h.div.class('h-px bg-surface-4'),
@@ -292,12 +318,11 @@ export const ManagedCard = <M>(
 						Button(h, {
 							type: 'quiet',
 							...(action.color === undefined ? {} : { color: action.color }),
-							disabled: disabled || action.running || action.refused !== undefined,
+							disabled: disabled || action.running,
 						})
 							.class(
 								'w-full shadow-[0_0_0_1px_var(--surface-5)] @[480px]:w-auto @[480px]:shadow-none',
 							)
-							.attr('title', action.refused)
 							.on('click', action.onClick)
 							.children(
 								(action.running ? SpinnerIcon : action.icon)(h).attr('aria-hidden', 'true'),

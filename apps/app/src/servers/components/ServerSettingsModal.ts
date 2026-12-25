@@ -32,7 +32,6 @@ const Message = UiSchema.TaggedEnum({
 	Opened: {},
 	PickedTab: { value: Schema.String },
 	RequestedClose: {},
-	ChangedBusy: { busy: Schema.Boolean },
 	ConfirmedDelete: {},
 })
 
@@ -53,17 +52,12 @@ export const ServerSettingsModal = Html.component({
 		server: Server,
 		tab: Schema.optional(ServerSettingsTab),
 	}),
-	model: Schema.Struct({
-		tab: ServerSettingsTab,
-		/** The page changes the server, so it stays until that is over. */
-		busy: Schema.Boolean,
-	}),
-	restore: (model) => ({ ...model, busy: false }),
+	model: Schema.Struct({ tab: ServerSettingsTab }),
 	message: Message,
 	events: ServerSettingsModalEvents,
 	reads: { intl: I18n },
 }).make({
-	init: ($) => ({ tab: $.props.tab ?? 'general', busy: false }),
+	init: ($) => ({ tab: $.props.tab ?? 'general' }),
 	subscriptions: ({ props }) => [
 		Subscription.make('open', `${props.open} ${props.tab ?? ''}`, () =>
 			props.open ? Stream.make(Message.Opened()) : Stream.empty,
@@ -71,10 +65,8 @@ export const ServerSettingsModal = Html.component({
 	],
 	update: {
 		Opened: ($) => $.evolve({ tab: $.props.tab ?? 'general' }),
-		PickedTab: ($, { value }) =>
-			isTab(value) && !$.model.busy ? $.evolve({ tab: value }) : $.model,
-		RequestedClose: ($) => ($.model.busy ? $.model : $.emit(ServerSettingsModalEvents.Closed())),
-		ChangedBusy: ($, { busy }) => $.evolve({ busy }),
+		PickedTab: ($, { value }) => (isTab(value) ? $.evolve({ tab: value }) : $.model),
+		RequestedClose: ($) => $.emit(ServerSettingsModalEvents.Closed()),
 		ConfirmedDelete: ($) => $.emit(ServerSettingsModalEvents.Deleting()),
 	},
 	view: (h, model) => {
@@ -93,7 +85,6 @@ export const ServerSettingsModal = Html.component({
 			props: { coreId, coreName, server },
 			onEmit: {
 				Closed: () => Message.RequestedClose(),
-				Busy: ({ busy }: { readonly busy: boolean }) => Message.ChangedBusy({ busy }),
 				Deleting: () => Message.ConfirmedDelete(),
 			},
 		}
@@ -106,7 +97,7 @@ export const ServerSettingsModal = Html.component({
 				hasBreadcrumb: true,
 				width: '980px',
 				fillsHeight: true,
-				disableClose: model.busy,
+				opensOnPage: h.props.tab !== undefined,
 			},
 			onEmit: {
 				Hide: () => Message.RequestedClose(),

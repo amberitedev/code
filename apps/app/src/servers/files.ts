@@ -53,9 +53,13 @@ export class DownloadFromCore extends Command.Service<DownloadFromCore>()(
 			return ({ coreId, file, name, extension }) =>
 				Effect.gen(function* () {
 					const path = yield* dialog.save({
-						title: `Save ${name}`,
 						defaultPath: `${name}.${extension}`,
-						filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+						filters: [
+							{
+								name: extension === 'zip' ? 'ZIP archive' : extension.toUpperCase(),
+								extensions: [extension],
+							},
+						],
 					})
 					if (path === undefined) return Transfer.cases.Cancelled.make({})
 					const account = yield* signedInAccount

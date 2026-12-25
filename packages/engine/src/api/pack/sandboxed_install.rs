@@ -1082,11 +1082,17 @@ mod server_pack_tests {
 
     use crate::Engine;
     use crate::api::instance::{
-        ContentSide, repair_content, set_content_side, toggle_disable_project,
+        ContentSide, get_linked_modpack_content, repair_content,
+        set_content_side, toggle_disable_project,
     };
+    use crate::state::instances::ContentSourceKind;
     use crate::state::instances::adapters::sqlite::content_rows;
+    use crate::state::instances::commands::{
+        DownloadedProjectVersion, add_downloaded_project_version_with_enabled,
+    };
     use crate::state::tests::{add_instance, config};
-    use crate::state::{EditInstance, InstanceLink};
+    use crate::state::{EditInstance, InstanceLink, ProjectType};
+    use crate::util::fetch::DownloadedFile;
 
     const ID: &str = "s";
 
@@ -1552,6 +1558,81 @@ mod server_pack_tests {
         std::fs::remove_file(server.dir.join(SCRIPT)).unwrap();
         repair_content(state, ID).await.unwrap();
         assert_eq!(server.read(SCRIPT).as_deref(), Some("one"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_addon_keeps_its_sides_while_it_is_off_and_runs_only_when_on_for_the_server()
+     {
+        let server = server().await;
+        let state = &server.state;
+        let jar = fabric_jar("*");
+        server.install("", &[("overrides/mods/a.jar", &jar)]).await;
+        let toggle =
+            |on| toggle_disable_project(state, ID, "mods/a.jar", Some(on));
+        let for_server = |on| {
+            set_content_side(state, ID, "mods/a.jar", ContentSide::Server, on)
+        };
+        // Whether it is on, whether it is on for the server, and whether the server runs it.
+        let addon = async || {
+            let items =
+                get_linked_modpack_content(state, ID, None).await.unwrap();
+            let sides = items[0].server.clone().unwrap();
+            (
+                items[0].enabled,
+                !sides.disabled_server,
+                server.dir.join("mods/a.jar").exists(),
+            )
+        };
+
+        for_server(false).await.unwrap();
+        assert_eq!(addon().await, (true, false, false));
+        toggle(false).await.unwrap();
+        assert_eq!(addon().await, (false, false, false));
+        toggle(true).await.unwrap();
+        assert_eq!(addon().await, (true, false, false));
+        toggle(false).await.unwrap();
+        for_server(true).await.unwrap();
+        assert_eq!(addon().await, (false, true, false));
+        toggle(true).await.unwrap();
+        assert_eq!(addon().await, (true, true, true));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_version_of_an_addon_keeps_the_sides_it_is_on_for() {
+        let server = server().await;
+        let state = &server.state;
+        let jar = fabric_jar("*");
+        server.install("", &[("overrides/mods/a.jar", &jar)]).await;
+        set_content_side(state, ID, "mods/a.jar", ContentSide::Server, false)
+            .await
+            .unwrap();
+
+        let next = server.dir.join("next.jar");
+        std::fs::write(&next, fabric_jar("server")).unwrap();
+        let stored = state.content_store.store_file(&next).await.unwrap();
+        let path = add_downloaded_project_version_with_enabled(
+            ID,
+            DownloadedProjectVersion {
+                file_name: "a-2.jar".into(),
+                file: DownloadedFile::from_stored_file(stored, false),
+                project_type: ProjectType::Mod,
+                project_id: "a".into(),
+                version_id: "2".into(),
+            },
+            ContentSourceKind::Local,
+            None,
+            Some("mods/a.jar"),
+            state,
+        )
+        .await
+        .unwrap();
+
+        let (_, sides) = content_rows::tracked_file(&state.pool, ID, &path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(sides.enabled && sides.off_for_server());
+        assert!(server.dir.join("mods/a-2.jar.disabled").exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]

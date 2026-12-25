@@ -31,8 +31,6 @@ import { causeMessage } from '../../causeMessage.ts'
 import { CoreRef as Core, CoreRemoval, RemoveCore } from '../removeCore.ts'
 import { AddCore } from './AddCore.ts'
 
-const REACH_LABELS = { online: 'Online', offline: 'Offline', notOnAccount: 'Not on your account' }
-
 /** The picker's last option, which adds a Core. No Core has it as its id. */
 const ADD = 'add'
 
@@ -341,19 +339,9 @@ export const CoresSettings = Html.component({
 									.class(
 										`size-2 shrink-0 rounded-full ${reach === 'online' ? 'bg-green' : 'bg-red'}`,
 									),
-								REACH_LABELS[reach],
+								reach === 'online' ? 'Online' : 'Offline',
 							),
 				),
-				reach === 'notOnAccount' &&
-					Admonition(h, {
-						type: 'critical',
-						body: 'This Core is no longer on your account.',
-						actions: [
-							Button(h, { disabled: h.isRunning(RemoveCore) })
-								.on('click', Message.ClickedRemove({ core: picked }))
-								.children(UnlinkIcon(h), 'Remove'),
-						],
-					}).class('shadow-none'),
 				protocol < PROTOCOL_VERSION &&
 					Admonition(h, {
 						type: 'warning',

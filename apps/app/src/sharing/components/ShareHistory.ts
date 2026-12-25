@@ -14,9 +14,9 @@ import type { SharedInstanceHistoryEntry } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { AvatarGroup } from '@amberite/ui/components/base/AvatarGroup'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
 import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
@@ -31,7 +31,6 @@ import FileCogIcon from '@modrinth/assets/icons/file-cog.svg?view'
 import GameIcon from '@modrinth/assets/icons/game.svg?view'
 import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
-import * as Cause from 'effect/Cause'
 import { SecureRandom } from 'effect/crypto'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -53,7 +52,6 @@ import { countedShares } from '../storage.ts'
 
 const messages = defineMessages({
 	empty: { id: 'sharing.history.empty', defaultMessage: 'No versions' },
-	failedHeading: { id: 'sharing.history.failed-heading', defaultMessage: 'Unable to load history' },
 	shared: { id: 'sharing.history.shared', defaultMessage: 'Shared' },
 	restore: { id: 'sharing.history.restore', defaultMessage: 'Restore' },
 	restoreTitle: { id: 'sharing.history.restore-title', defaultMessage: 'Restore this version?' },
@@ -350,16 +348,7 @@ export const ShareHistoryNoDeps = Html.component({
 		if (source === null) return empty()
 		return AsyncResult.match(h.queries.history, {
 			onInitial: () => h.div.class('h-64'),
-			onFailure: ({ cause }) =>
-				// A followed instance can be on another of the owner's computers.
-				source?.editable === false &&
-				Option.exists(Cause.findErrorOption(cause), (error) => error._tag === 'NotFound')
-					? empty()
-					: EmptyState(h, {
-							type: 'no-connection',
-							heading: t(messages.failedHeading),
-							description: Cause.pretty(cause),
-						}),
+			onFailure: empty,
 			onSuccess: ({ value }) => {
 				if (value.length === 0)
 					return h.div.class('flex flex-col gap-4').children(storageBar(), empty())
@@ -421,15 +410,24 @@ export const ShareHistoryNoDeps = Html.component({
 															h.span
 																.class('truncate font-semibold text-contrast')
 																.children(row.title),
-															versionMeta(h, row.entry, h.reads.intl, false).class('text-sm'),
+															versionMeta(
+																h,
+																`row-${row.entry.version}`,
+																row.entry,
+																h.reads.intl,
+																false,
+															).class('text-sm'),
 														),
 													h.span
 														.class('flex w-2/5 shrink-0 self-stretch')
 														.children(AvatarGroup(h, { items: row.items })),
-													h.span
-														.attr('title', date(row.entry.created))
-														.class('w-16 shrink-0 text-right tabular-nums text-contrast')
-														.children(ago(row.entry.created)),
+													Tooltip(h, {
+														key: `date-${row.entry.version}`,
+														text: date(row.entry.created),
+														trigger: h.a
+															.class('w-16 shrink-0 text-right tabular-nums text-contrast')
+															.children(ago(row.entry.created)),
+													}),
 												),
 										),
 								),
@@ -463,7 +461,9 @@ export const ShareHistoryNoDeps = Html.component({
 								viewing === undefined
 									? h.div.class('h-24').attr('aria-hidden', 'true')
 									: h.div.children(
-											versionMeta(h, viewing.entry, h.reads.intl, true).class('px-6 py-4'),
+											versionMeta(h, 'viewing', viewing.entry, h.reads.intl, true).class(
+												'px-6 py-4',
+											),
 											(viewing.items.length > 0 || viewing.entry.configFiles.length > 0) &&
 												h.div
 													.class(
@@ -560,6 +560,7 @@ export const ShareHistoryNoDeps = Html.component({
  */
 const versionMeta = <M>(
 	h: Html.H<M>,
+	key: string,
 	entry: SharedInstanceHistoryEntry,
 	intl: VIntl,
 	arrows: boolean,
@@ -568,25 +569,37 @@ const versionMeta = <M>(
 	const loader = changeOf(entry.diffs, 'loader_updated')
 	const loaderName = formatLoader(intl.formatMessage, entry.loader)
 	return h.span.class('flex items-center gap-5 whitespace-nowrap text-secondary').children(
-		h.span
-			.attr('title', 'Minecraft')
-			.class('flex items-center gap-1.5', game !== undefined && 'font-semibold text-contrast')
-			.children(
-				GameIcon(h).class('size-4').attr('aria-hidden', 'true'),
-				arrows && game?.from != null ? `${game.from} → ` : '',
-				entry.gameVersion,
-			),
-		h.span
-			.attr('title', `${loaderName} ${entry.loaderVersion}`)
-			.class('flex items-center gap-1.5', loader !== undefined && 'font-semibold text-contrast')
-			.children(
-				(getLoaderIcon(entry.loader) ?? BoxIcon)(h).class('size-4').attr('aria-hidden', 'true'),
-				arrows && loader?.from != null ? `${loader.from} → ${loader.to ?? ''}` : loaderName,
-			),
-		h.span
-			.attr('title', 'Content')
-			.class('flex items-center gap-1.5 tabular-nums')
-			.children(BoxIcon(h).class('size-4').attr('aria-hidden', 'true'), String(entry.contentCount)),
+		Tooltip(h, {
+			key: `${key}-game`,
+			text: 'Minecraft',
+			trigger: h.a
+				.class('flex items-center gap-1.5', game !== undefined && 'font-semibold text-contrast')
+				.children(
+					GameIcon(h).class('size-4').attr('aria-hidden', 'true'),
+					arrows && game?.from != null ? `${game.from} → ` : '',
+					entry.gameVersion,
+				),
+		}),
+		Tooltip(h, {
+			key: `${key}-loader`,
+			text: `${loaderName} ${entry.loaderVersion}`,
+			trigger: h.a
+				.class('flex items-center gap-1.5', loader !== undefined && 'font-semibold text-contrast')
+				.children(
+					(getLoaderIcon(entry.loader) ?? BoxIcon)(h).class('size-4').attr('aria-hidden', 'true'),
+					arrows && loader?.from != null ? `${loader.from} → ${loader.to ?? ''}` : loaderName,
+				),
+		}),
+		Tooltip(h, {
+			key: `${key}-content`,
+			text: 'Content',
+			trigger: h.a
+				.class('flex items-center gap-1.5 tabular-nums')
+				.children(
+					BoxIcon(h).class('size-4').attr('aria-hidden', 'true'),
+					String(entry.contentCount),
+				),
+		}),
 	)
 }
 

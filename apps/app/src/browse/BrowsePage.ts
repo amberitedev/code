@@ -69,13 +69,25 @@ import {
 import { JoinServerProject } from '../playing/commands.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { ServerPings } from '../playing/components/InstanceWorlds.ts'
-import { AppRoute } from '../routes.ts'
+import { SERVER_SETUP_TYPES, serverProjectOf } from '../creation/ProjectSearch.ts'
+import { couldNotSetUp, PrepareServerProject } from '../creation/serverProject.ts'
+import { AppRoute, SetupFrom } from '../routes.ts'
+import { backToSetup, SetUpFromBrowse } from '../servers/components/SetUpFromBrowse.ts'
 import { PageLayout } from '../shell/page-layout.ts'
-import { InstallServer, NewInstance } from '../shell/new-instance.ts'
+import { InstallServer, NewInstance, PickedProject } from '../shell/new-instance.ts'
 import { BrowseHeader } from './BrowseHeader.ts'
 import { BrowseSidebar } from './BrowseSidebar.ts'
 import { Choosing, ChooseVersionModal, InstallVersionAlone } from './ChooseVersionModal.ts'
 import { DependsOn } from './DependsOn.ts'
+import {
+	collectingFor,
+	pickedIds,
+	PickForServer,
+	ServerPicks,
+	ServerPicksLayer,
+	Unpick,
+} from './serverPicks.ts'
+import { backToContent, ServerPicksBar } from './ServerPicksBar.ts'
 import {
 	advancedIds,
 	anyOf,
@@ -87,10 +99,14 @@ import {
 	formatDependencyOption,
 	parseDependencyOption,
 	filterGroups,
+	fitsEnvironment,
 	inForce,
 	LINKED,
+	noneOf,
 	providedBy,
 	serverClausesOf,
+	ServerEnvironment,
+	serverEnvironmentClauses,
 	settle,
 	serverFilterGroups,
 	type FilterValue,
@@ -148,17 +164,22 @@ const TABS = ['modpack', 'mod', 'plugin', 'resourcepack', 'datapack', 'shader', 
 /** The project types a page added to `target` can't take, so their tabs are left out. */
 const fits = (
 	tab: string,
-	target: { readonly loader: string; readonly gameVersion: string; readonly playsServer: boolean },
+	target: {
+		readonly loader: string
+		readonly gameVersion: string
+		readonly playsServer: boolean
+		readonly server: boolean
+	},
 	tags: Tags | undefined,
 ) => {
 	if (tab === 'modpack' || tab === 'server') return false
-	if (tab === 'mod') return target.loader !== 'vanilla'
+	if (tab === 'mod') return target.server || target.loader !== 'vanilla'
 	if (tab === 'plugin')
 		return tags?.loaders.some(
 			({ name, supportedProjectTypes }) =>
 				name === target.loader && supportedProjectTypes.includes('plugin'),
 		)
-	if (tab !== 'datapack') return true
+	if (tab !== 'datapack' || target.server) return true
 	// Newest first: data packs came with 1.13.
 	const position = (version: string) =>
 		(tags?.gameVersions ?? []).findIndex((each) => each.version === version)
@@ -286,6 +307,8 @@ const Message = UiSchema.TaggedEnum({
 	Unlocked: { id: Schema.String },
 	Relocked: { id: Schema.String },
 	HidInstalled: { hide: Schema.Boolean },
+	HidPicked: { hide: Schema.Boolean },
+	PickedEnvironment: { environment: ServerEnvironment },
 	ClickedInstall: {
 		projectId: Schema.String,
 		title: Schema.String,
@@ -298,6 +321,16 @@ const Message = UiSchema.TaggedEnum({
 	AskedVersion: { choosing: Choosing },
 	ChoseVersion: { versionId: Schema.String, compatible: Schema.Boolean },
 	ClosedVersions: {},
+	PickedForSetup: { project: PickedProject },
+	Prepared: { project: PickedProject },
+	NotPrepared: { projectId: Schema.String, title: Schema.String, reason: Schema.String },
+	PickedForServer: { projectId: Schema.String },
+	NotPicked: { projectId: Schema.String, title: Schema.String, reason: Schema.String },
+	ClickedPicked: { projectId: Schema.String },
+	EmptiedPicks: {},
+	ChangedInstallingPicks: { installing: Schema.Boolean },
+	StayedWithPicks: {},
+	ClosedSetup: {},
 	InstallServerForPlay: { server: Schema.Struct(ServerInstall.fields) },
 	ConfirmedInstallToPlay: {},
 	ClosedInstallToPlay: {},
@@ -320,9 +353,10 @@ const Message = UiSchema.TaggedEnum({
 })
 
 /**
- * Modrinth's projects of one type. With an instance (`i`, and `core` for a server's), results
- * fit that instance and install straight into it; without one, a project asks which instance to
- * take it, and a modpack becomes an instance of its own.
+ * Modrinth's projects of one type. With an instance (`i`) results fit it and install straight into
+ * it; without one, a project asks where to go. A server (`core` too) collects what is picked, to
+ * install it all at once. With `from`, that server is set up with the project picked, so nothing
+ * it has now narrows the results.
  */
 export const BrowsePage = Html.component({
 	name: 'BrowsePage',
@@ -330,12 +364,17 @@ export const BrowsePage = Html.component({
 		projectType: Schema.String,
 		instanceId: Schema.optional(Schema.String),
 		coreId: Schema.optional(Schema.String),
+		from: Schema.optional(SetupFrom),
+		/** This page's entry in the history, which a project opened from it goes back to. */
+		historyIndex: Schema.optional(Schema.Number),
 		/** Options a link picked, in the old query's `categories:fabric` form. */
 		filters: Schema.optional(Schema.Array(Schema.String)),
 		/** Projects a link asked to depend on (the old `dep`). */
 		dependencies: Schema.optional(Schema.Array(Schema.String)),
 		/** A link hid what the instance has (the old `ai=true`). */
 		hideInstalled: Schema.optional(Schema.Boolean),
+		/** Where the content for a server runs, kept from one tab to the next. */
+		environment: Schema.optional(ServerEnvironment),
 		/** The page was opened from the instance's or server's own, so its header glides in. */
 		fromTarget: Schema.optional(Schema.Boolean),
 	}),
@@ -364,6 +403,12 @@ export const BrowsePage = Html.component({
 		/** Locked sections (the instance's version and loader) the user unlocked. */
 		unlocked: Schema.Array(Schema.String),
 		hideInstalled: Schema.Boolean,
+		hidePicked: Schema.Boolean,
+		environment: Schema.NullOr(ServerEnvironment),
+		/** The server's picks are being installed. */
+		installingPicks: Schema.Boolean,
+		/** The user is asked what to do with the picks before the page goes back. */
+		leaving: Schema.Boolean,
 		/** The project whose right-click menu is open. */
 		menu: Schema.NullOr(Schema.String),
 		/** The photosensitivity warning is showing. */
@@ -384,8 +429,11 @@ export const BrowsePage = Html.component({
 		/** The project whose version is chosen; it stays while the window closes. */
 		choosing: Schema.NullOr(Choosing),
 		choosingOpen: Schema.Boolean,
+		/** What the server's setup is open with. */
+		settingUp: Schema.NullOr(PickedProject),
 		duplicating: Schema.NullOr(AlreadyInstalled),
 	}),
+	restore: (model) => ({ ...model, installingPicks: false, leaving: false }),
 	message: Message,
 	reads: { intl: I18n, newInstance: NewInstance },
 	queries: {
@@ -409,6 +457,14 @@ export const BrowsePage = Html.component({
 				props.instanceId === undefined
 					? []
 					: [{ where: whereOf(props.coreId), instanceId: props.instanceId }],
+		},
+		picks: {
+			query: ServerPicks,
+			args: ({ props }) => collectingFor(props),
+			onChange: (picks) =>
+				AsyncResult.isSuccess(picks) && picks.value.length === 0
+					? Message.EmptiedPicks()
+					: undefined,
 		},
 		// The projects "Depends on" names, to show their titles and icons.
 		dependents: {
@@ -468,7 +524,21 @@ export const BrowsePage = Html.component({
 				// What the instance runs decides the search, so it waits for it.
 				if (props.instanceId !== undefined && AsyncResult.isInitial(queries.instance))
 					return undefined
-				const target = targetOf(queries.instance)
+				const collecting = collectingFor(props) !== undefined
+				if (
+					collecting &&
+					model.hideInstalled &&
+					queries.content.some(({ result }) => AsyncResult.isInitial(result))
+				)
+					return undefined
+				const hidden = !collecting
+					? []
+					: [
+							...(model.hideInstalled ? contentIds(queries.content[0]?.result) : []),
+							...(model.hidePicked
+								? pickedIds(AsyncResult.getOrElse(queries.picks, () => []))
+								: []),
+						]
 				const selected = settle(
 					model.selected,
 					props.projectType,
@@ -494,9 +564,17 @@ export const BrowsePage = Html.component({
 							filters: [
 								anyOf('project_types', [props.projectType]),
 								...clausesOf(
-									inForce(selected, providedBy(props.projectType, target), model.unlocked),
+									inForce(selected, providedTo(props, queries.instance), model.unlocked),
 									props.projectType,
+									props.coreId === undefined
+										? undefined
+										: serverEnvironmentClauses(
+												props.projectType,
+												model.environment,
+												props.from !== undefined,
+											),
 								),
+								...noneOf('project_id', hidden),
 							],
 						}
 			},
@@ -529,6 +607,10 @@ export const BrowsePage = Html.component({
 			typesOpen: null,
 			unlocked: [],
 			hideInstalled: props.hideInstalled === true,
+			hidePicked: false,
+			environment: props.environment ?? null,
+			installingPicks: false,
+			leaving: false,
 			menu: null,
 			warning: false,
 			installing: [],
@@ -541,6 +623,7 @@ export const BrowsePage = Html.component({
 			picking: null,
 			choosing: null,
 			choosingOpen: false,
+			settingUp: null,
 			duplicating: null,
 		}),
 		update: {
@@ -606,7 +689,7 @@ export const BrowsePage = Html.component({
 				}),
 			// Servers start on those the instance can join, and mods on those a member of a share can add.
 			LoadedInstance: ($, { gameVersion, member }) => {
-				if ($.model.startedOnInstance) return $.model
+				if ($.model.startedOnInstance || $.props.from !== undefined) return $.model
 				const { projectType } = $.props
 				const started = $.evolve({ startedOnInstance: true })
 				const pick =
@@ -710,9 +793,7 @@ export const BrowsePage = Html.component({
 							$.props.projectType,
 							AsyncResult.isSuccess($.queries.tags) ? $.queries.tags.value : undefined,
 						).filter((s) => s.type !== id),
-						...providedBy($.props.projectType, targetOf($.queries.instance)).filter(
-							(s) => s.type === id,
-						),
+						...providedTo($.props, $.queries.instance).filter((s) => s.type === id),
 					],
 				}),
 			Relocked: ($, { id }) =>
@@ -729,7 +810,21 @@ export const BrowsePage = Html.component({
 								Command.map(() => Message.Copied()),
 							),
 						)
-					: $.evolve({ hideInstalled: hide }),
+					: $.evolve({ hideInstalled: hide, page: 0 }),
+			HidPicked: ($, { hide }) => $.evolve({ hidePicked: hide, page: 0 }),
+			// One that has nothing of this type goes to the mods, the only type every one has.
+			PickedEnvironment: ($, { environment }) => {
+				const next = environment === $.model.environment ? null : environment
+				if (fitsEnvironment(next, $.props.projectType))
+					return $.evolve({ environment: next, page: 0 })
+				return $.run(
+					Router.push(AppRoute, {
+						_tag: 'Browse',
+						params: { projectType: 'mod' },
+						search: tabSearchOf($.props, { hideInstalled: $.model.hideInstalled, environment }),
+					}).pipe(Command.asNoop),
+				)
+			},
 			ChangedMenu: ($, { id, open }) =>
 				open ? $.evolve({ menu: id }) : $.model.menu === id ? $.evolve({ menu: null }) : $.model,
 			ClickedCopyLink: ($, { url }) =>
@@ -739,6 +834,15 @@ export const BrowsePage = Html.component({
 			Copied: ($) => $.model,
 			ClickedInstall: ($, hit) => {
 				const { instanceId, coreId } = $.props
+				const server = collectingFor($.props)
+				if (server !== undefined) {
+					const target = serverTargetOf($.queries.instance)
+					return target === undefined
+						? $.model
+						: $.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
+								PickForServer.make({ ...server, project: hit, target, versionId: null }),
+							)
+				}
 				const titled = $.evolve({ titles: (titles) => ({ ...titles, [hit.projectId]: hit.title }) })
 				if (hit.projectType === 'modpack' && instanceId === undefined)
 					return titled.evolve({ installing: (ids) => [...ids, hit.projectId] }).run(
@@ -796,11 +900,79 @@ export const BrowsePage = Html.component({
 					titles: (titles) => ({ ...titles, [choosing.projectId]: choosing.title }),
 				}),
 			ClosedVersions: ($) => $.evolve({ choosingOpen: false }),
+			PickedForSetup: ($, { project }) => {
+				if (project.projectType === 'modpack') return $.evolve({ settingUp: project })
+				const picked = (type: string) =>
+					settle(
+						$.model.selected,
+						$.props.projectType,
+						AsyncResult.isSuccess($.queries.tags) ? $.queries.tags.value : undefined,
+					)
+						.filter((s) => s.type === type && s.negative !== true)
+						.map((s) => s.option)
+				return $.evolve({ installing: (ids) => [...ids, project.projectId] }).run(
+					PrepareServerProject.make({
+						project,
+						channel: serverTargetOf($.queries.instance)?.channel ?? 'release',
+						wanted: { gameVersions: picked('game_version'), loaders: picked('loader') },
+					}),
+				)
+			},
+			Prepared: ($, { project }) =>
+				$.evolve(without(project.projectId)).evolve({ settingUp: project }),
+			NotPrepared: ($, failure) =>
+				$.evolve(without(failure.projectId)).send(
+					Notifications,
+					couldNotSetUp($.reads.intl, failure),
+				),
+			PickedForServer: ($, { projectId }) => $.evolve(without(projectId)),
+			NotPicked: ($, failure) =>
+				$.evolve(without(failure.projectId)).send(
+					Notifications,
+					couldNotSetUp($.reads.intl, failure),
+				),
+			ClickedPicked: ($, { projectId }) => {
+				const server = collectingFor($.props)
+				return server === undefined
+					? $.model
+					: $.run(Unpick.make({ ...server, projectId }).pipe(Command.map(() => Message.Copied())))
+			},
+			EmptiedPicks: ($) => $.evolve({ hidePicked: false }),
+			ChangedInstallingPicks: ($, { installing }) => $.evolve({ installingPicks: installing }),
+			StayedWithPicks: ($) => $.evolve({ leaving: false }),
+			ClosedSetup: ($) => $.evolve({ settingUp: null }),
 			ChoseVersion: ($, { versionId, compatible }) => {
-				const { instanceId, coreId } = $.props
+				const { instanceId, coreId, from } = $.props
 				const { choosing } = $.model
 				if (choosing === null || instanceId === undefined) return $.model
-				const { projectId, projectType } = choosing
+				const { projectId, projectType, title, iconUrl } = choosing
+				if (from !== undefined)
+					return $.evolve({
+						choosingOpen: false,
+						settingUp: {
+							projectId,
+							versionId,
+							title,
+							iconUrl,
+							projectType,
+							loaders: [],
+							gameVersions: [],
+						},
+					})
+				const server = collectingFor($.props)
+				const target = serverTargetOf($.queries.instance)
+				if (server !== undefined && target !== undefined)
+					return $.evolve({
+						choosingOpen: false,
+						installing: (ids) => [...ids, projectId],
+					}).run(
+						PickForServer.make({
+							...server,
+							project: { projectId, projectType, title, iconUrl },
+							target,
+							versionId,
+						}),
+					)
 				const at = { where: whereOf(coreId), instanceId, projectId, versionId }
 				const started = $.evolve({
 					choosingOpen: false,
@@ -872,17 +1044,30 @@ export const BrowsePage = Html.component({
 			ClosedAddServer: ($) => $.evolve({ addingServer: null }),
 			AddedServer: ($, { projectId }) => $.evolve({ addedServers: (ids) => [...ids, projectId] }),
 			ClickedBack: ($) => {
-				const { instanceId, coreId, projectType } = $.props
+				const { instanceId, from, projectType } = $.props
 				if (instanceId === undefined) return $.model
+				if (from !== undefined) return $.run(backToSetup(instanceId, from))
+				const server = collectingFor($.props)
+				if (server !== undefined) {
+					if ($.model.installingPicks) return $.model
+					if (AsyncResult.getOrElse($.queries.picks, () => []).length === 0)
+						return $.run(backToContent(instanceId))
+					const { settings } = $.queries
+					return AsyncResult.isSuccess(settings) && settings.value.skipNonEssentialWarnings
+						? $.run(
+								Unpick.make({ ...server, projectId: null }).pipe(
+									Command.map(() => Message.Copied()),
+								),
+							).run(backToContent(instanceId))
+						: $.evolve({ leaving: true })
+				}
 				const params = { id: instanceId }
 				return $.run(
 					Router.push(
 						AppRoute,
-						coreId !== undefined
-							? { _tag: 'ServerManageContent', params, search: {} }
-							: projectType === 'server'
-								? { _tag: 'InstanceWorlds', params, search: {} }
-								: { _tag: 'InstanceContent', params, search: {} },
+						projectType === 'server'
+							? { _tag: 'InstanceWorlds', params, search: {} }
+							: { _tag: 'InstanceContent', params, search: {} },
 					).pipe(Command.asNoop),
 				)
 			},
@@ -928,17 +1113,19 @@ export const BrowsePage = Html.component({
 		],
 		view: (h, model) => {
 			const intl = h.reads.intl
-			const { projectType, instanceId, coreId } = h.props
+			const { projectType, instanceId, coreId, from } = h.props
+			const setup = from !== undefined
 			const instance = h.queries.instance
 			const instanceInfo = AsyncResult.isSuccess(instance) ? instance.value : undefined
 			const target = targetOf(instance)
-			const content = h.queries.content[0]?.result
 			const installed = new Set([
 				...model.justInstalled,
-				...(content !== undefined && AsyncResult.isSuccess(content)
-					? content.value.flatMap((row) => (row.project_id === null ? [] : [row.project_id]))
-					: []),
+				...contentIds(h.queries.content[0]?.result),
 			])
+			const collecting = collectingFor(h.props)
+			const picks = AsyncResult.getOrElse(h.queries.picks, () => [])
+			const pickedRoots = new Set(picks.map(({ projectId }) => projectId))
+			const picked = pickedIds(picks)
 			const instances = h.queries.instances
 			const installedModpacks = new Set(
 				AsyncResult.isSuccess(instances)
@@ -964,14 +1151,19 @@ export const BrowsePage = Html.component({
 			)
 			const hideInstalled =
 				projectType === 'modpack' ? settings?.hideInstalledModpacks === true : model.hideInstalled
-			const hideable = instanceId !== undefined || projectType === 'modpack'
+			const hideable = (instanceId !== undefined && !setup) || projectType === 'modpack'
 			const search =
 				instanceId === undefined
 					? {}
-					: { i: instanceId, ...(coreId === undefined ? {} : { core: coreId }) }
-			// The tabs also keep whether the instance's content is hidden, as the old links did.
-			const tabSearch =
-				model.hideInstalled && instanceId !== undefined ? { ...search, ai: 'true' } : search
+					: {
+							i: instanceId,
+							...(coreId === undefined ? {} : { core: coreId }),
+							...(from === undefined ? {} : { from }),
+							b: h.props.historyIndex,
+						}
+			const tabSearch = tabSearchOf(h.props, model)
+			// Content for a server is asked where it runs in a section of its own.
+			const asksEnvironment = coreId !== undefined && projectType !== 'modpack'
 			const tags = AsyncResult.isSuccess(h.queries.tags) ? h.queries.tags.value : undefined
 			const selected = settle(model.selected, projectType, tags)
 			const groups =
@@ -979,15 +1171,21 @@ export const BrowsePage = Html.component({
 					? []
 					: projectType === 'server'
 						? serverFilterGroups(intl, tags)
-						: filterGroups(intl, projectType, tags)
+						: filterGroups(intl, projectType, tags).filter(
+								({ id }) => id !== 'environment' || !asksEnvironment,
+							)
 			// A server is added to an instance from its worlds, which has only the one tab.
-			const tabs =
-				instanceId === undefined
+			const tabs = setup
+				? SERVER_SETUP_TYPES.filter((tab) => fitsEnvironment(model.environment, tab))
+				: instanceId === undefined
 					? TABS.filter((tab) => tab !== 'plugin')
 					: projectType === 'server'
 						? []
 						: TABS.filter((tab) =>
-								target === undefined ? tab !== 'plugin' : fits(tab, target, tags),
+								target === undefined
+									? tab !== 'plugin'
+									: fits(tab, { ...target, server: collecting !== undefined }, tags) &&
+										fitsEnvironment(model.environment, tab),
 							)
 			// The loaders of a resource or data pack say nothing about it.
 			const excludeLoaders = ['resourcepack', 'datapack'].includes(projectType)
@@ -1044,11 +1242,11 @@ export const BrowsePage = Html.component({
 			const added = (id: string) =>
 				projectType === 'server'
 					? serverProjectIds.has(id) || model.addedServers.includes(id)
-					: (instanceId === undefined ? installedModpacks : installed).has(id)
+					: (projectType === 'modpack' ? installedModpacks : installed).has(id)
 			const hits =
 				loaded === undefined
 					? []
-					: hideInstalled
+					: hideInstalled && collecting === undefined
 						? loaded.hits.filter((hit) => !added(hit.projectId))
 						: loaded.hits
 			return PageLayout(h, {
@@ -1059,7 +1257,7 @@ export const BrowsePage = Html.component({
 						// How the advanced part was last left is in the settings, so it waits for them.
 						groups: groups.filter((group) => group.part !== 'advanced' || settings !== undefined),
 						selected,
-						provided: providedBy(projectType, target),
+						provided: providedTo(h.props, instance),
 						unlocked: model.unlocked,
 						target:
 							target === undefined
@@ -1079,8 +1277,24 @@ export const BrowsePage = Html.component({
 										value: hideInstalled,
 										onInput: (hide) => Message.HidInstalled({ hide }),
 									},
+									...(picks.length > 0
+										? [
+												{
+													key: 'hide-picked',
+													label: intl.formatMessage(commonMessages.hideSelectedContentLabel),
+													value: model.hidePicked,
+													onInput: (hide: boolean) => Message.HidPicked({ hide }),
+												},
+											]
+										: []),
 								]
 							: [],
+						environment: asksEnvironment
+							? {
+									value: model.environment,
+									onPick: (environment) => Message.PickedEnvironment({ environment }),
+								}
+							: undefined,
 						expanded: model.expanded,
 						advancedOpen: settings?.advancedFiltersCollapsed === false,
 						project: DependsOn(h, {
@@ -1116,7 +1330,8 @@ export const BrowsePage = Html.component({
 							key: 'header',
 							props: {
 								instance: instanceInfo,
-								server: coreId !== undefined,
+								coreId,
+								from,
 								addingServer: projectType === 'server',
 								glides: model.glides,
 								class: 'mb-2',
@@ -1258,10 +1473,20 @@ export const BrowsePage = Html.component({
 																			params: { id: hit.projectId },
 																			search,
 																		}),
-																		installed: installed.has(hit.projectId),
-																		installing: model.installing.includes(hit.projectId),
+																		installed: !setup && installed.has(hit.projectId),
+																		installing:
+																			model.installing.includes(hit.projectId) ||
+																			(model.installingPicks && pickedRoots.has(hit.projectId)),
+																		validating: coreId !== undefined && !model.installingPicks,
+																		pick: pickedRoots.has(hit.projectId)
+																			? 'picked'
+																			: picked.has(hit.projectId)
+																				? 'needed'
+																				: null,
+																		locked: model.installingPicks,
 																		published: model.sort === 'newest',
 																		inInstance: instanceId !== undefined,
+																		setup,
 																		projectType,
 																		excludeLoaders,
 																		deprioritizedTags,
@@ -1291,7 +1516,7 @@ export const BrowsePage = Html.component({
 						props: {
 							open: model.choosingOpen,
 							choosing: model.choosing,
-							...(instanceInfo === undefined
+							...(instanceInfo === undefined || setup
 								? {}
 								: {
 										target: {
@@ -1306,6 +1531,28 @@ export const BrowsePage = Html.component({
 							Closed: () => Message.ClosedVersions(),
 						},
 					}),
+					collecting !== undefined &&
+						ServerPicksBar(h, {
+							key: 'picks',
+							props: {
+								...collecting,
+								leaving: model.leaving,
+								covered: model.choosingOpen || model.warning,
+							},
+							onEmit: {
+								ChangedInstalling: ({ installing }) =>
+									Message.ChangedInstallingPicks({ installing }),
+								Stayed: () => Message.StayedWithPicks(),
+							},
+						}),
+					from !== undefined &&
+						coreId !== undefined &&
+						instanceId !== undefined &&
+						SetUpFromBrowse(h, {
+							key: 'set-up',
+							props: { coreId, serverId: instanceId, from, project: model.settingUp },
+							onEmit: { Closed: () => Message.ClosedSetup() },
+						}),
 					AddServerToInstanceModal(h, {
 						key: 'add-server',
 						props: { adding: model.addingServer },
@@ -1355,6 +1602,8 @@ export const BrowsePage = Html.component({
 				CopyText.layer,
 				WatchClientSettings.layer,
 				BrowseSettingsLayer,
+				PrepareServerProject.layer,
+				ServerPicksLayer,
 			),
 		),
 	)
@@ -1384,6 +1633,52 @@ const join = (server: ServerInstall) =>
 const whereOf = (coreId: string | undefined): Where =>
 	coreId === undefined ? { _tag: 'Local' } : { _tag: 'Core', coreId, name: coreId }
 
+/** The projects an instance or a server has. */
+const contentIds = (
+	content:
+		| AsyncResult.AsyncResult<ReadonlyArray<{ readonly project_id: string | null }>, unknown>
+		| undefined,
+) =>
+	content !== undefined && AsyncResult.isSuccess(content)
+		? content.value.flatMap(({ project_id }) => (project_id === null ? [] : [project_id]))
+		: []
+
+/** What a tab's link keeps: what is added to, whether its content is hidden, and where it runs. */
+const tabSearchOf = (
+	{
+		instanceId,
+		coreId,
+		from,
+	}: {
+		readonly instanceId?: string | undefined
+		readonly coreId?: string | undefined
+		readonly from?: SetupFrom | undefined
+	},
+	{
+		hideInstalled,
+		environment,
+	}: { readonly hideInstalled: boolean; readonly environment: ServerEnvironment | null },
+) =>
+	instanceId === undefined
+		? {}
+		: {
+				i: instanceId,
+				...(coreId === undefined ? {} : { core: coreId }),
+				...(from === undefined ? {} : { from }),
+				...(hideInstalled ? { ai: 'true' } : {}),
+				...(environment === null ? {} : { env: environment }),
+			}
+
+/** What the version picked for a server has to fit. */
+const serverTargetOf = (instance: AsyncResult.AsyncResult<Instance, unknown>) =>
+	AsyncResult.isSuccess(instance)
+		? {
+				gameVersion: instance.value.gameVersion,
+				loader: instance.value.loader,
+				channel: instance.value.updateChannel,
+			}
+		: undefined
+
 /** What decides the filters of a page that adds to an instance or a server. */
 const targetOf = (instance: AsyncResult.AsyncResult<Instance, unknown>) =>
 	AsyncResult.isSuccess(instance)
@@ -1396,6 +1691,17 @@ const targetOf = (instance: AsyncResult.AsyncResult<Instance, unknown>) =>
 					instance.value.link?._tag === 'ServerProjectModpack',
 			}
 		: undefined
+
+/** The filters the page sets: what the instance runs, or a modpack that has to run on the server. */
+const providedTo = (
+	{ projectType, from }: { readonly projectType: string; readonly from?: SetupFrom | undefined },
+	instance: AsyncResult.AsyncResult<Instance, unknown>,
+): ReadonlyArray<FilterValue> =>
+	from === undefined
+		? providedBy(projectType, targetOf(instance))
+		: projectType === 'modpack'
+			? [{ type: 'environment', option: 'server' }]
+			: []
 
 /** The page was opened with filters of its own. */
 const isLinked = (props: {
@@ -1583,8 +1889,12 @@ const Card = (
 		href,
 		installed,
 		installing,
+		validating,
+		pick,
+		locked,
 		published,
 		inInstance,
+		setup,
 		projectType,
 		excludeLoaders,
 		deprioritizedTags,
@@ -1592,8 +1902,16 @@ const Card = (
 		readonly href: string
 		readonly installed: boolean
 		readonly installing: boolean
+		/** A server first gets the project's version settled, so its button says that instead. */
+		readonly validating: boolean
+		/** Whether it is picked for the server, itself or as what a pick needs. */
+		readonly pick: 'picked' | 'needed' | null
+		/** Nothing can be picked while the picks are installed. */
+		readonly locked: boolean
 		readonly published: boolean
 		readonly inInstance: boolean
+		/** The server is set up with what is picked. */
+		readonly setup: boolean
 		readonly projectType: string
 		readonly excludeLoaders: boolean
 		readonly deprioritizedTags: ReadonlyArray<string>
@@ -1632,7 +1950,16 @@ const Card = (
 		actions:
 			hit.versionId === undefined && !installed
 				? undefined
-				: InstallButtons(h, intl, hit, { projectType, inInstance, installed, installing }),
+				: InstallButtons(h, intl, hit, {
+						projectType,
+						inInstance,
+						setup,
+						installed,
+						installing,
+						validating,
+						pick,
+						locked,
+					}),
 	})
 
 const splitClass =
@@ -1646,14 +1973,23 @@ const InstallButtons = (
 	{
 		projectType,
 		inInstance,
+		setup,
 		installed,
 		installing,
-	}: {
-		readonly projectType: string
-		readonly inInstance: boolean
-		readonly installed: boolean
-		readonly installing: boolean
-	},
+		validating,
+		pick,
+		locked,
+	}: Pick<
+		Parameters<typeof Card>[3],
+		| 'projectType'
+		| 'inInstance'
+		| 'setup'
+		| 'installed'
+		| 'installing'
+		| 'validating'
+		| 'pick'
+		| 'locked'
+	>,
 ) => {
 	const style = { type: 'outlined', color: 'brand' } as const
 	const project = {
@@ -1663,48 +1999,57 @@ const InstallButtons = (
 		iconUrl: hit.iconUrl ?? null,
 	}
 	const chooseVersion = intl.formatMessage(messages.chooseVersion)
-	const install = Button(h, { ...style, disabled: installed || installing })
+	const picked = pick !== null && !installed && !installing
+	const alone = installed || picked
+	const install = Button(h, {
+		...style,
+		disabled: installed || installing || locked || (picked && pick === 'needed'),
+	})
 		.key('install')
-		.class(splitClass, installed && '!rounded-r-xl')
+		.class(splitClass, alone && '!rounded-r-xl')
 		.on(
 			'click',
-			Message.ClickedInstall({
-				...project,
-				latestVersion: hit.versionId ?? '',
-				targets: targetsOf(hit.projectLoaderFields?.gameVersions ?? [], hit.loaders),
-			}),
+			picked
+				? Message.ClickedPicked({ projectId: hit.projectId })
+				: setup
+					? Message.PickedForSetup({ project: serverProjectOf(hit, projectType) })
+					: Message.ClickedInstall({
+							...project,
+							latestVersion: hit.versionId ?? '',
+							targets: targetsOf(hit.projectLoaderFields?.gameVersions ?? [], hit.loaders),
+						}),
 		)
 		.children(
 			// Still, where the old App spun it: the App has no endless animations.
-			(installed ? CheckIcon : installing ? SpinnerIcon : PlusIcon)(h).attr('aria-hidden', 'true'),
+			(alone ? CheckIcon : installing ? SpinnerIcon : PlusIcon)(h).attr('aria-hidden', 'true'),
 			intl.formatMessage(
 				installed
 					? commonMessages.installedLabel
 					: installing
-						? messages.installing
-						: inInstance || projectType === 'modpack'
-							? commonMessages.installButton
-							: messages.addToInstance,
+						? validating
+							? commonMessages.validatingLabel
+							: messages.installing
+						: picked
+							? commonMessages.selectedLabel
+							: inInstance || projectType === 'modpack'
+								? commonMessages.installButton
+								: messages.addToInstance,
 			),
 		)
-	if (!inInstance) return install
+	if (!inInstance || (setup && projectType !== 'modpack')) return install
 	return ButtonGroup(h).children(
 		install,
 		Tooltip(h, {
 			key: `choose:${hit.projectId}`,
-			text: installed || installing ? undefined : chooseVersion,
+			text: alone || installing || locked ? undefined : chooseVersion,
 			trigger: IconButton(h, {
 				...style,
 				label: chooseVersion,
 				circular: false,
-				disabled: installed || installing,
+				disabled: alone || installing || locked,
 			})
-				.class(
-					splitClass,
-					'overflow-hidden',
-					installed && 'pointer-events-none !ms-0 !w-0 !opacity-0',
-				)
-				.attr('aria-hidden', installed ? 'true' : undefined)
+				.class(splitClass, 'overflow-hidden', alone && 'pointer-events-none !ms-0 !w-0 !opacity-0')
+				.attr('aria-hidden', alone ? 'true' : undefined)
 				.on('click', Message.AskedVersion({ choosing: { ...project, filters: null } }))
 				.children(MoreHorizontalIcon(h).attr('aria-hidden', 'true')),
 		}),

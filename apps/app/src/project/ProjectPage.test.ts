@@ -7,9 +7,11 @@ import { expect, it } from '@effect/vitest'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
+import { Router } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { BrowseHeader } from '../browse/BrowseHeader.ts'
 import { SwitchVersion } from '../content/components/SwitchVersionModal.ts'
 import {
 	InstallToPlayModal,
@@ -254,6 +256,26 @@ const propsOf = (node: unknown, key: string): unknown => {
 	}
 	return undefined
 }
+
+it.effect('Back returns to the Browse page the project was opened from', () =>
+	scene({ id: 'sodium', tab: 'description', instanceId: instance.id, browseIndex: 3 }, (s) =>
+		quiet(
+			s
+				.keepPending('content')
+				.loadedMany('instance', [
+					{ args: { where: { _tag: 'Local' }, instanceId: instance.id }, value: instance },
+				])
+				.keepPending('versions')
+				.loaded('project', project)
+				.loaded('projectV3', { id: 'sodium', name: 'Sodium' }),
+		)
+			.expectMount(InnerHtml({ html: '<p>Body</p>\n' }))
+			.expectMount(TrackRows())
+			.childEmit(BrowseHeader, 'install-header', { _tag: 'Back' })
+			.expectExact(Router.Retry.make({ attempt: { _tag: 'Go', index: 3 } }))
+			.resolve(Router.Retry, 'navigated'),
+	),
+)
 
 it.effect('Switch version opens the version window on the installed file', () =>
 	scene({ id: 'sodium', tab: 'description', instanceId: instance.id }, (s) => {

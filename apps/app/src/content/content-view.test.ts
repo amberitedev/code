@@ -5,7 +5,12 @@ import { applyGroupChange, GroupChange } from './content-groups.ts'
 import { defaultContentView, layOut } from './content-view.ts'
 import { toEntry } from './content.ts'
 
-const names = { projects: new Map(), versions: new Map(), teams: new Map() }
+const names = {
+	projects: new Map(),
+	versions: new Map(),
+	teams: new Map(),
+	organizations: new Map(),
+}
 
 const entry = (row: Partial<ContentRow> & Pick<ContentRow, 'file_name'>) =>
 	toEntry(
@@ -25,7 +30,7 @@ const entry = (row: Partial<ContentRow> & Pick<ContentRow, 'file_name'>) =>
 			...row,
 		},
 		names,
-		false,
+		{ member: false, locked: false },
 	)
 
 const group = (id: string, itemKeys: ReadonlyArray<string>): ContentGroup => ({
@@ -72,7 +77,7 @@ describe('groups', () => {
 	it('hold an updated project and a turned off file, and leave the rest ungrouped', () => {
 		expect(sections({})).toEqual([
 			['speed', ['sodium-2.jar']],
-			['mine', ['own.jar.disabled']],
+			['mine', ['own.jar']],
 			['ungrouped', ['loose.jar']],
 		])
 	})
@@ -112,9 +117,7 @@ describe('tabs', () => {
 			filters: { mod: { state: ['disabled'] } },
 		}
 		const searches = { mod: 'b' }
-		expect(titles(show({ entries, view, searches, address: 'mod' }).shown)).toEqual([
-			'b.jar.disabled',
-		])
+		expect(titles(show({ entries, view, searches, address: 'mod' }).shown)).toEqual(['b.jar'])
 		expect(titles(show({ entries, view, searches, address: 'shader' }).shown)).toEqual([
 			'x.zip',
 			'y.zip',
@@ -146,7 +149,7 @@ it('a file turned back on stays listed under Disabled until the list is asked fo
 	const view = { ...defaultContentView, filters: { mod: { state: ['disabled'] } } }
 	expect(titles(show({ entries, view, retained: ['mods/a.jar'] }).shown)).toEqual([
 		'a.jar',
-		'b.jar.disabled',
+		'b.jar',
 	])
-	expect(titles(show({ entries, view }).shown)).toEqual(['b.jar.disabled'])
+	expect(titles(show({ entries, view }).shown)).toEqual(['b.jar'])
 })

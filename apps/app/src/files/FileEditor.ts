@@ -126,9 +126,17 @@ export const FillPage = Mount.make('FillPage', {}, (editor: HTMLElement) =>
 		}
 		fill()
 		window.addEventListener('resize', fill)
+		// What is above it folds away over a moment, which moves it.
+		const moved = new ResizeObserver(fill)
+		if (editor.parentElement !== null) moved.observe(editor.parentElement)
 		return Effect.never.pipe(
 			Effect.as(Component.noop),
-			Effect.ensuring(Effect.sync(() => window.removeEventListener('resize', fill))),
+			Effect.ensuring(
+				Effect.sync(() => {
+					window.removeEventListener('resize', fill)
+					moved.disconnect()
+				}),
+			),
 		)
 	}),
 )

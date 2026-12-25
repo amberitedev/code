@@ -215,9 +215,10 @@ export const ServerModpackContent = <M>(
 	HoverTip(h, {
 		key: `modpack-tip:${key}`,
 		text: custom ? intl.formatMessage(messages.customModpack) : name,
+		// Shrinks no further than a readable name, not to an icon and a letter.
+		class: 'min-w-20 shrink',
 		trigger: h.div
-			// Shrinks no further than a readable name, not to an icon and a letter.
-			.class('flex min-w-20 flex-shrink smart-clickable:allow-pointer-events text-primary')
+			.class('flex min-w-0 flex-shrink smart-clickable:allow-pointer-events text-primary')
 			.children(
 				h.div.class('flex gap-1.5 items-center flex-shrink overflow-hidden').children(
 					Avatar(h, {

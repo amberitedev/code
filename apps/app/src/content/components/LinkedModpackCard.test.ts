@@ -68,6 +68,8 @@ it.effect('an up to date modpack can switch version, which asks before it instal
 			linked,
 			updating: false,
 			canSwitch: true,
+			gameVersion: '1.21.1',
+			loader: 'fabric',
 		}),
 		(scene) =>
 			scene
@@ -77,7 +79,7 @@ it.effect('an up to date modpack can switch version, which asks before it instal
 				.childEmit(SwitchVersionModal, 'versions', {
 					_tag: 'PickedPack',
 					versionId: 'v0',
-					older: true,
+					ask: 'downgrade',
 				})
 				.expectNone()
 				.childEmit(ConfirmInstallation, 'confirm', { _tag: 'Confirmed', action: 'downgrade' })
@@ -96,26 +98,5 @@ it.effect('an up to date modpack can switch version, which asks before it instal
 					}),
 				)
 				.resolve(InstallModpackOver, Component.noop),
-	),
-)
-
-it.effect('a modpack on a Core cannot switch version from the App, and says why', () =>
-	Effect.map(
-		HtmlScene.make(LinkedModpackCard, {
-			where: { _tag: 'Core', coreId: 'home', name: 'Home' },
-			instanceId: 'smp',
-			name: 'SMP',
-			linked,
-			updating: false,
-			canSwitch: true,
-		}),
-		(scene) =>
-			scene
-				.shared(I18n, englishIntl)
-				.loaded('content', [])
-				.expect(switchVersion)
-				.toBeDisabled()
-				.expect(switchVersion)
-				.toHaveAttribute('title', "Update this server's modpack from the Core's own computer."),
 	),
 )

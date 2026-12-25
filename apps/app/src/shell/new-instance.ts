@@ -44,6 +44,8 @@ export const PickedProject = Schema.Struct({
 	versionId: Schema.NullOr(Schema.String),
 	title: Schema.String,
 	iconUrl: Schema.NullOr(Schema.String),
+	/** The organization or user it belongs to. */
+	owner: Schema.optionalKey(Schema.String),
 	projectType: Schema.String,
 	loaders: Schema.Array(ModLoader),
 	gameVersions: Schema.Array(Schema.String),

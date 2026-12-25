@@ -10,6 +10,7 @@ import { NestedFilterChips } from '@amberite/ui/components/browse/NestedFilterCh
 import { SearchableOptions } from '@amberite/ui/components/browse/SearchableOptions'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
 import InfoIcon from '@modrinth/assets/icons/info.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
@@ -18,7 +19,12 @@ import * as Effect from 'effect/Effect'
 import { Mount, type View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import type { FilterGroup, FilterValue } from './BrowseFilters.ts'
+import {
+	type FilterGroup,
+	type FilterValue,
+	SERVER_ENVIRONMENTS,
+	type ServerEnvironment,
+} from './BrowseFilters.ts'
 
 const messages = defineMessages({
 	lockedBy: { id: 'browse.filters.locked-by', defaultMessage: 'Locked to match {name}' },
@@ -30,7 +36,19 @@ const messages = defineMessages({
 	},
 	syncInstance: { id: 'search.filter.locked.instance.sync', defaultMessage: 'Sync with instance' },
 	syncServer: { id: 'search.filter.locked.server.sync', defaultMessage: 'Sync with server' },
+	environment: { id: 'search.server-environment.title', defaultMessage: 'Environment' },
+	playerAndServer: {
+		id: 'search.server-environment.player-and-server',
+		defaultMessage: 'Player and server',
+	},
+	playerOnly: { id: 'search.server-environment.player-only', defaultMessage: 'Player only' },
 })
+
+const ENVIRONMENT_LABELS = {
+	server_and_player: messages.playerAndServer,
+	server: commonMessages.serverOnlyLabel,
+	player: messages.playerOnly,
+} as const satisfies Record<ServerEnvironment, unknown>
 
 /** How many chips show before "Show more". */
 const QUICK_COUNT = 8
@@ -74,6 +92,7 @@ export const BrowseSidebar = <M>(
 		unlocked,
 		target,
 		toggles,
+		environment,
 		expanded,
 		advancedOpen,
 		project,
@@ -98,6 +117,13 @@ export const BrowseSidebar = <M>(
 			readonly value: boolean
 			readonly onInput: (value: boolean) => M
 		}>
+		/** Where content for a server runs, when it is asked for in place of the usual environments. */
+		readonly environment:
+			| {
+					readonly value: ServerEnvironment | null
+					readonly onPick: (value: ServerEnvironment) => M
+			  }
+			| undefined
 		/** The sections showing all their chips. */
 		readonly expanded: ReadonlyArray<string>
 		readonly advancedOpen: boolean
@@ -345,21 +371,47 @@ export const BrowseSidebar = <M>(
 					},
 				]
 	})
-	const lead =
+	const lead = [
 		toggles.length > 0 &&
-		h.div
-			.key('lead')
-			.class('flex flex-col gap-2 px-4 py-2')
-			.children(
-				toggles.map(({ key, label, value, onInput }) =>
-					h.label
-						.key(key)
-						.class(
-							'flex h-6 cursor-pointer items-center justify-between gap-3 text-base font-semibold text-contrast',
-						)
-						.children(label, Toggle(h, { key, value, onInput })),
+			h.div
+				.key('toggles')
+				.class('flex flex-col gap-2 px-4 py-2')
+				.children(
+					toggles.map(({ key, label, value, onInput }) =>
+						h.label
+							.key(key)
+							.class(
+								'flex h-6 cursor-pointer items-center justify-between gap-3 text-base font-semibold text-contrast',
+							)
+							.children(label, Toggle(h, { key, value, onInput })),
+					),
 				),
-			)
+		environment !== undefined &&
+			FilterSection(h, {
+				key: 'server-environment',
+				intl,
+				label: intl.formatMessage(messages.environment),
+				content: h.div
+					.attr('role', 'radiogroup')
+					.attr('aria-label', intl.formatMessage(messages.environment))
+					.class('flex flex-wrap gap-1.5')
+					.children(
+						SERVER_ENVIRONMENTS.map((value) =>
+							FilterChip(h, {
+								key: value,
+								intl,
+								label: intl.formatMessage(ENVIRONMENT_LABELS[value]),
+								state: environment.value === value ? 'included' : 'off',
+								onToggle: environment.onPick(value),
+							}).attrs({
+								role: 'radio',
+								'aria-checked': environment.value === value ? 'true' : 'false',
+								'aria-pressed': undefined,
+							}),
+						),
+					),
+			}),
+	].filter((part) => part !== false)
 	return h.div.class('@container flex flex-col pb-2 pt-1').children(
 		lead,
 		parts.map(({ key, body }, index) =>
@@ -367,7 +419,7 @@ export const BrowseSidebar = <M>(
 				.key(key)
 				.class('contents')
 				.children(
-					(index > 0 || (lead !== false && key !== 'compatibility')) &&
+					(index > 0 || (lead.length > 0 && key !== 'compatibility')) &&
 						h.div.class('mx-4 my-2 border-0 border-t border-solid border-surface-5'),
 					body,
 				),

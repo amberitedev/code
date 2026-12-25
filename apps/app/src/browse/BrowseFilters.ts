@@ -48,6 +48,7 @@ import RadioTowerIcon from '@modrinth/assets/icons/radio-tower.svg?view'
 import ScaleIcon from '@modrinth/assets/icons/scale.svg?view'
 import ServerIcon from '@modrinth/assets/icons/server.svg?view'
 import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
+import * as Schema from 'effect/Schema'
 
 /** A picked option; `negative` excludes it instead. */
 export type FilterValue = {
@@ -578,8 +579,11 @@ export const serverClausesOf = (selected: ReadonlyArray<FilterValue>): Array<str
 	})
 }
 
-/** The environments a client or server filter matches, as Modrinth's search names them. */
-const ENVIRONMENTS = {
+/**
+ * The environments a client or server filter matches, as Modrinth's search names them. Its server
+ * filter leaves out what needs both sides; `anyServer` is everything that runs on a server.
+ */
+export const ENVIRONMENTS = {
 	client: [
 		'client_only',
 		'client_only_server_optional',
@@ -600,7 +604,56 @@ const ENVIRONMENTS = {
 		'client_or_server',
 		'client_or_server_prefers_both',
 	],
+	anyServer: [
+		'client_and_server',
+		'server_only',
+		'server_only_client_optional',
+		'dedicated_server_only',
+		'client_or_server',
+		'client_or_server_prefers_both',
+		'client_only_server_optional',
+	],
 }
+
+/** Where content added to a server runs, in place of the client and server filter. */
+export const SERVER_ENVIRONMENTS = ['server_and_player', 'server', 'player'] as const
+export const ServerEnvironment = Schema.Literals(SERVER_ENVIRONMENTS)
+export type ServerEnvironment = typeof ServerEnvironment.Type
+
+const SERVER_ENVIRONMENT: Readonly<
+	Record<
+		ServerEnvironment,
+		{ readonly runs: ReadonlyArray<string>; readonly types: ReadonlyArray<string> }
+	>
+> = {
+	server_and_player: { runs: ENVIRONMENTS.both, types: ['mod'] },
+	server: {
+		runs: ['server_only', 'dedicated_server_only'],
+		types: ['mod', 'plugin', 'datapack'],
+	},
+	player: { runs: ['client_only'], types: ['mod', 'resourcepack', 'shader'] },
+}
+
+/** Whether a project type has anything for `environment`. A modpack is not narrowed by it. */
+export const fitsEnvironment = (environment: ServerEnvironment | null, projectType: string) =>
+	environment === null ||
+	projectType === 'modpack' ||
+	SERVER_ENVIRONMENT[environment].types.includes(projectType)
+
+/**
+ * The environment clauses of a search for a server, or `undefined` where the picked filters say it.
+ * Only what cannot leave singleplayer is left out unless `environment` asks for more.
+ */
+export const serverEnvironmentClauses = (
+	projectType: string,
+	environment: ServerEnvironment | null,
+	setup: boolean,
+) =>
+	projectType === 'mod' && environment !== null
+		? [anyOf('environment', SERVER_ENVIRONMENT[environment].runs)]
+		: projectType === 'mod' || setup
+			? noneOf('environment', ['singleplayer_only'])
+			: undefined
 
 /** The section of "Depends on" (a modpack's "Included content"): the project picked, by id. */
 export const DEPENDS_ON = 'compatible_dependency_project_ids'
@@ -651,16 +704,20 @@ export const anyOf = (field: string, values: ReadonlyArray<string>) =>
 		: `${field} IN [${values.map(quoted).join(', ')}]`
 
 /** `field NOT IN [...]`, for the options left out. */
-const noneOf = (field: string, values: ReadonlyArray<string>) =>
+export const noneOf = (field: string, values: ReadonlyArray<string>) =>
 	values.length === 0 ? [] : [`${field} NOT IN [${values.map(quoted).join(', ')}]`]
 
 /** The project types the Advanced section can leave out. */
 const EXCLUDABLE_TYPES = new Set(Object.values(PROJECT_TYPE_EXCLUSIONS).flat())
 
-/** Modrinth's v3 filter clauses for the picked options: a group's options are alternatives. */
+/**
+ * Modrinth's v3 filter clauses for the picked options: a group's options are alternatives.
+ * `environmentClauses` stand in for a picked environment.
+ */
 export const clausesOf = (
 	selected: ReadonlyArray<FilterValue>,
 	projectType?: string,
+	environmentClauses?: ReadonlyArray<string>,
 ): Array<string> => {
 	const included = selected.filter((s) => !s.negative)
 	const excluded = selected.filter((s) => s.negative)
@@ -706,14 +763,15 @@ export const clausesOf = (
 			'categories',
 			optionsOf(excluded, (type) => type === 'loader' || type.startsWith('category:')),
 		),
-		...(client || server
-			? [
-					anyOf(
-						'environment',
-						ENVIRONMENTS[client && server ? 'both' : client ? 'client' : 'server'],
-					),
-				]
-			: []),
+		...(environmentClauses ??
+			(client || server
+				? [
+						anyOf(
+							'environment',
+							ENVIRONMENTS[client && server ? 'both' : client ? 'client' : 'server'],
+						),
+					]
+				: [])),
 		...(included.some((s) => s.type === 'license' && s.option === 'open_source')
 			? ['open_source = true']
 			: []),

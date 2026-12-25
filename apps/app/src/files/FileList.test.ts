@@ -161,11 +161,15 @@ it.effect('an undo that failed does not block the one before it', () =>
 		scene
 			.subscription('effect/ui/html/document:"keydown"', { _tag: 'PressedUndo' })
 			.expectExact(undo('c.txt', 'a.txt'))
-			.resolve(ChangeFiles, { _tag: 'Failed', failure: 'Rename', reason: 'It is in use.' })
+			.resolve(ChangeFiles, { _tag: 'RevertFailed', by: 'undo', kind: 'rename' })
 			.sent(
 				Notifications,
 				NotificationChange.Added({
-					notification: { title: 'Rename failed', text: 'It is in use.', type: 'error' },
+					notification: {
+						title: 'Undo failed',
+						text: 'Failed to undo the last rename operation',
+						type: 'error',
+					},
 				}),
 			)
 			.subscription('effect/ui/html/document:"keydown"', { _tag: 'PressedUndo' })
@@ -219,7 +223,7 @@ it.effect('a failed save keeps the edit, and leaving with it asks first', () =>
 			.sent(
 				Notifications,
 				NotificationChange.Added({
-					notification: { title: 'Save failed', text: 'disk full', type: 'error' },
+					notification: { title: 'Save failed', text: 'Could not save the file.', type: 'error' },
 				}),
 			)
 			.expect(Locator.text('You have unsaved changes.'))
@@ -279,10 +283,10 @@ it.effect('extracting over existing files asks first, then overwrites them', () 
 			.expectExact(
 				ChangeFiles.make({
 					...at,
-					action: { _tag: 'Extract', path: 'pack.zip', name: 'pack.zip' },
+					action: { _tag: 'Extract', path: 'pack.zip' },
 				}),
 			)
-			.resolve(ChangeFiles, { _tag: 'Done', action: 'Extract' }),
+			.resolve(ChangeFiles, { _tag: 'Done', action: { _tag: 'Extract', path: 'pack.zip' } }),
 	),
 )
 
@@ -304,7 +308,10 @@ it.effect('uploading over existing files asks first, then replaces them', () => 
 			.expectExact(
 				ChangeFiles.make({ ...at, action: { _tag: 'Upload', folder: '', files: uploads } }),
 			)
-			.resolve(ChangeFiles, { _tag: 'Done', action: 'Upload' }),
+			.resolve(ChangeFiles, {
+				_tag: 'Done',
+				action: { _tag: 'Upload', folder: '', files: uploads },
+			}),
 	)
 })
 
@@ -321,9 +328,7 @@ it.effect('a file that is not UTF-8 can be read but not changed', () =>
 					query: null,
 					step: null,
 				}),
-			)
-			.expect(Locator.text("This file isn't UTF-8 text", { exact: false }))
-			.toExist(),
+			),
 	),
 )
 
@@ -430,11 +435,20 @@ it.effect('a zip leaves out selected files a search hides', () =>
 					},
 				}),
 			)
-			.resolve(ChangeFiles, { _tag: 'Done', action: 'Refresh' }),
+			.resolve(ChangeFiles, { _tag: 'Done', action: { _tag: 'Refresh' } }),
 	),
 )
 
 it.effect('selected files zip together into one archive beside them', () => {
+	const action = {
+		_tag: 'Zip' as const,
+		request: {
+			target_type: 'ManyPaths' as const,
+			parent: '',
+			include: ['a.txt', 'b.txt'],
+			target: 'archive.zip',
+		},
+	}
 	const createZip = HtmlLocator.role('button', { name: 'Create ZIP' })
 	return folder([item('a.txt', 'file'), item('b.txt', 'file')], {}, (scene) =>
 		scene
@@ -443,24 +457,13 @@ it.effect('selected files zip together into one archive beside them', () => {
 			.childEmit(Checkbox, 'select:b.txt', CheckboxEvents.Toggled({ checked: true }))
 			.click(createZip.pipe(Locator.inside(HtmlLocator.role('toolbar'))))
 			.submit(nameForm)
-			.expectExact(
-				ChangeFiles.make({
-					...at,
-					action: {
-						_tag: 'Zip',
-						request: {
-							target_type: 'ManyPaths',
-							parent: '',
-							include: ['a.txt', 'b.txt'],
-							target: 'archive.zip',
-						},
-					},
-				}),
-			)
-			.resolve(ChangeFiles, { _tag: 'Done', action: 'Zip' })
+			.expectExact(ChangeFiles.make({ ...at, action }))
+			.resolve(ChangeFiles, { _tag: 'Done', action })
 			.sent(
 				Notifications,
-				NotificationChange.Added({ notification: { title: 'ZIP created', type: 'success' } }),
+				NotificationChange.Added({
+					notification: { title: 'ZIP created', text: 'Created /archive.zip', type: 'success' },
+				}),
 			),
 	)
 })

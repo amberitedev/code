@@ -34,6 +34,11 @@ pub(crate) async fn list_content_rows(
         list_content::server_sides(&resolved.instance.id, state).await?;
     // A Core's own paths mean nothing to the App that reads its list.
     let local = state.side != shared::Side::Server;
+    let enabled = |path: &str, on_disk| {
+        sides
+            .as_ref()
+            .map_or(on_disk, |sides| sides.enabled(path, on_disk))
+    };
     let mut rows = files
         .into_iter()
         .zip(modified)
@@ -47,11 +52,11 @@ pub(crate) async fn list_content_rows(
                 },
             ),
             synced_pack: None,
+            enabled: enabled(&path, file.enabled),
             path,
             file_name: file.file_name,
             hash: file.hash,
             size: file.size,
-            enabled: file.enabled,
             locked: file.locked,
             project_id: file.metadata.as_ref().map(|m| m.project_id.clone()),
             version_id: file.metadata.map(|m| m.version_id),

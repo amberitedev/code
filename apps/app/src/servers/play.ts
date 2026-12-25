@@ -9,7 +9,10 @@ import {
 import { Server } from '@amberite/contracts/core'
 import { MinecraftAccountRequired } from '@amberite/contracts/playing'
 import * as Cause from 'effect/Cause'
+import * as SecureRandom from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -17,6 +20,7 @@ import { Command } from 'effect/ui'
 
 import { causeMessage } from '../causeMessage.ts'
 import { ActionFailed } from '../playing/commands.ts'
+import { drawShareIcon } from '../sharing/components/JoinShare.ts'
 import { ensureShared } from './players.ts'
 import { isUp, joinAddress } from './servers.ts'
 
@@ -26,6 +30,8 @@ const START_TIMEOUT = '3 minutes'
 export const PlayOutcome = Schema.TaggedUnion({
 	/** The game starts, or the instance still installs: its page shows which. */
 	Opened: { instanceId: Schema.String },
+	/** Its owner's first play here started installing the server's instance. */
+	Installing: { instanceId: Schema.String, sharedInstanceId: Schema.String },
 	/** This computer has no instance of the server's share yet. */
 	NeedsInstall: { share: JoinedShare },
 	/** The server's content is newer than the instance's. */
@@ -79,6 +85,8 @@ export class PlayServer extends Command.Service<PlayServer>()('servers/PlayServe
 			const engine = yield* Engine
 			const desktop = yield* Desktop
 			const cores = yield* Cores
+			const fs = yield* FileSystem.FileSystem
+			const random = yield* SecureRandom.SecureRandom
 			return ({ coreId, server }) =>
 				Effect.gen(function* () {
 					const share = yield* ensureShared(coreId, server)
@@ -90,17 +98,26 @@ export class PlayServer extends Command.Service<PlayServer>()('servers/PlayServe
 					)
 					if (instance === undefined) {
 						// The owner is no member of their server's own share, so their list never has it.
-						if (server.linkedInstance === null && server.ownerId !== null)
-							return PlayOutcome.cases.NeedsInstall.make({
-								share: {
-									id: share,
-									name: server.name,
-									icon: null,
-									iconConfig: server.icon?.config ?? null,
-									ownerId: server.ownerId,
-									owned: true,
-								},
+						if (server.linkedInstance === null && server.ownerId !== null) {
+							const installed = `local:${yield* random.uuidV4()}`
+							const instanceIconConfig = server.icon?.config ?? null
+							yield* engine.CreateSharedInstanceDiscard({
+								instanceId: installed,
+								sharedInstanceId: share,
+								name: server.name,
+								// The engine installs a share with no manager as its owner's own.
+								managerId: null,
+								serverManagerName: null,
+								serverManagerIconUrl: null,
+								instanceIconUrl:
+									instanceIconConfig && (yield* drawShareIcon(fs, instanceIconConfig)),
+								instanceIconConfig,
 							})
+							return PlayOutcome.cases.Installing.make({
+								instanceId: installed,
+								sharedInstanceId: share,
+							})
+						}
 						const account = yield* Stream.runHead(desktop.WatchAccount())
 						const listed = Option.match(account, {
 							onNone: () => undefined,
@@ -108,7 +125,8 @@ export class PlayServer extends Command.Service<PlayServer>()('servers/PlayServe
 						})
 						if (listed === undefined)
 							return yield* new ActionFailed({
-								reason: 'This server is no longer active or has not been shared.',
+								reason:
+									'This server is no longer active or has not been shared. Open the server panel and press Play server again.',
 							})
 						return PlayOutcome.cases.NeedsInstall.make({ share: listed })
 					}
@@ -139,5 +157,30 @@ export class PlayServer extends Command.Service<PlayServer>()('servers/PlayServe
 					}),
 				)
 		}),
+	).pipe(Layer.provide(SecureRandom.layerWebCrypto))
+}
+
+/**
+ * Waits until the instance is installed. Answers false if the install failed or its instance is
+ * gone, which its page shows.
+ */
+export class WaitForInstall extends Command.Service<WaitForInstall>()('servers/WaitForInstall', {
+	args: { instanceId: Schema.String },
+	success: Schema.Boolean,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Engine,
+			(engine) =>
+				({ instanceId }) =>
+					engine.WatchInstances().pipe(
+						Stream.map((all) => all.find(({ id }) => id === instanceId)?.installStage),
+						Stream.dropWhile((stage) => stage === undefined),
+						Stream.filter((stage) => stage === undefined || stage === 'installed'),
+						Stream.runHead,
+						Effect.map((ended) => Option.getOrUndefined(ended) === 'installed'),
+						Effect.catchCause(() => Effect.succeed(false)),
+					),
+		),
 	)
 }

@@ -345,7 +345,9 @@ pub async fn set_content_side(
                 }
             }
             let (path, on_disk) = locate(&folder, &path)?;
-            let mut sides = sides(state, instance_id, &path).await?;
+            let mut sides = sides(state, instance_id, &path)
+                .await?
+                .as_on_disk(on_disk == path);
             let requirement = if enabled {
                 ContentRequirement::Required
             } else {
@@ -353,7 +355,12 @@ pub async fn set_content_side(
             };
             match side {
                 ContentSide::Server => {
-                    rename_enabled(&folder, &path, &on_disk, enabled)?;
+                    rename_enabled(
+                        &folder,
+                        &path,
+                        &on_disk,
+                        enabled && sides.enabled,
+                    )?;
                     sides.server_requirement = requirement;
                 }
                 ContentSide::Player => sides.client_requirement = requirement,
@@ -361,6 +368,39 @@ pub async fn set_content_side(
             save_sides(state, &metadata, &folder, &path, &sides).await?;
             changed(state, instance_id, &path);
             Ok(())
+        })
+        .await
+}
+
+/// Turn an addon that is off for the server on or off for its players. Its file stays `.disabled`
+/// either way. False when the server has it, whose file has to move.
+pub(super) async fn toggle_off_the_server(
+    state: &Engine,
+    instance_id: &str,
+    path: &str,
+    desired_enabled: Option<bool>,
+) -> crate::Result<bool> {
+    if state.side != Side::Server {
+        return Ok(false);
+    }
+    let path = path.trim_end_matches(".disabled");
+    let metadata = instance_metadata(state, instance_id).await?;
+    state
+        .instance_locks
+        .content(instance_id, async {
+            let folder = open_folder(&instance_dir(state, &metadata)).await?;
+            let mut sides = sides(state, instance_id, path).await?;
+            if !sides.off_for_server() || folder.exists(path) {
+                return Ok(false);
+            }
+            sides.enabled = desired_enabled.unwrap_or(!sides.enabled);
+            content_rows::set_entry_sides(
+                &state.pool,
+                instance_id,
+                path,
+                &sides,
+            )
+            .await
         })
         .await
 }

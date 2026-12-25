@@ -18,6 +18,7 @@ export const ConfirmDelete = <M, R = never>(
 		body,
 		confirmLabel,
 		warning = false,
+		disabled = false,
 		onConfirm,
 		onClose,
 	}: {
@@ -28,6 +29,7 @@ export const ConfirmDelete = <M, R = never>(
 		readonly body: View.Content<M, R>
 		readonly confirmLabel: string
 		readonly warning?: boolean
+		readonly disabled?: boolean
 		readonly onConfirm: M
 		readonly onClose: M
 	},
@@ -51,7 +53,7 @@ export const ConfirmDelete = <M, R = never>(
 						XIcon(h).attr('aria-hidden', 'true'),
 						intl.formatMessage(commonMessages.cancelButton),
 					),
-				Button(h, { type: 'colored', color: warning ? 'orange' : 'red' })
+				Button(h, { type: 'colored', color: warning ? 'orange' : 'red', disabled })
 					.on('click', onConfirm)
 					.children(TrashIcon(h).attr('aria-hidden', 'true'), confirmLabel),
 			),
