@@ -84,10 +84,13 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 	await amberite.open(alice, `/hosting/manage/${survival.id}/access`)
 	await inSection(bob.account.name, 'Offline')
 	// Sharing lets them in, so only a ban keeps them out.
-	await expect(row(bob.account.name).getByRole('button', { name: 'Ban' })).toBeAttached()
-	await expect(row(bob.account.name).getByRole('button', { name: 'Remove' })).toHaveCount(0)
+	const canBe = (action: 'Ban' | 'Remove', name: string) =>
+		row(name).getByRole('button', { name: `${action} ${name}` })
+	await expect(canBe('Ban', bob.account.name)).toBeAttached()
+	await expect(canBe('Remove', bob.account.name)).toHaveCount(0)
 	await add('MHF_Steve')
 	await gameSays('Reloaded the whitelist')
+	await expect(canBe('Remove', 'MHF_Steve')).toBeAttached()
 	await add('MHF_Creeper')
 	await app.screenshot('adding-players')
 	await confirm('Ban', 'MHF_Creeper')
