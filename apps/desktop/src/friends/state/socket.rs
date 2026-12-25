@@ -142,8 +142,8 @@ impl MainSocket {
                         *write_lock = Some(write);
                     }
 
-                    *self.read.lock().expect("not poisoned") =
-                        Some(Instant::now());
+                    let opened = Instant::now();
+                    *self.read.lock().expect("not poisoned") = Some(opened);
                     self.social.connected(true);
                     // Changes to shares made while the socket was closed were never told.
                     engine::changes::shares(state.engine());
@@ -257,7 +257,11 @@ impl MainSocket {
                                 == connection_generation
                             {
                                 *write = None;
-                                social.lost();
+                                if opened.elapsed() > HELD {
+                                    social.lost();
+                                } else {
+                                    social.connected(false);
+                                }
                                 engine::changes::shares_untold(&engine);
                             }
                         }
@@ -320,7 +324,8 @@ impl MainSocket {
                 } else {
                     next_try = None;
                     // One that drops at once counts as a failure, or it would open forever.
-                    if Utc::now().signed_duration_since(last_try) > HELD {
+                    let held = Utc::now().signed_duration_since(last_try);
+                    if held.num_seconds() > HELD.as_secs() as i64 {
                         tries = 0;
                     }
                     if Utc::now().signed_duration_since(last_ping)
@@ -444,7 +449,7 @@ async fn tell(engine: &engine::Engine, share: &str, change: ShareChange) {
 }
 
 /// A socket open for this long is a good one.
-const HELD: chrono::Duration = chrono::Duration::seconds(30);
+const HELD: Duration = Duration::from_secs(30);
 
 /// The wait before opening a lost socket again: up to 5 seconds at first, then up to 30 after a try
 /// that did not hold, doubling, at most 5 minutes, so a backend that is down hears little from each
