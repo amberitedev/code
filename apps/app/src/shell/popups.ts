@@ -1,3 +1,4 @@
+import { Server } from '@amberite/contracts/core'
 import {
 	PopupNotification,
 	StandardPopup,
@@ -17,6 +18,7 @@ import { Html } from 'effect/ui/html'
 import { JoinServerProject } from '../playing/commands.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
 import { AppRoute } from '../routes.ts'
+import { PlayServer, WaitForInstall } from '../servers/play.ts'
 import { RevealExport } from '../troubleshooting/debug-exports.ts'
 
 const messages = defineMessages({
@@ -35,16 +37,23 @@ const messages = defineMessages({
 	couldNotStart: { id: 'app.instance.launch.failed', defaultMessage: 'Could not start the game' },
 })
 
+const Hosted = { coreId: Schema.String, server: Server, instanceId: Schema.String }
+
 const Popup = UiSchema.TaggedEnum({
 	/** A modpack was saved at `path`. Closes by itself. */
 	ExportComplete: { path: Schema.String },
 	/** The instance that plays a server project finished installing. */
 	ServerInstalled: { projectId: Schema.String, instanceId: Schema.String, name: Schema.String },
+	/** The owner's instance of a server on a Core finished installing. */
+	HostedServerInstalled: Hosted,
 })
 type Popup = typeof Popup.Type
 
 const PopupsMessage = UiSchema.TaggedEnum({
 	Added: { popup: Popup },
+	/** Adds `HostedServerInstalled` once that instance is installed. */
+	AwaitedInstall: Hosted,
+	EndedInstall: { installed: Schema.Boolean, ...Hosted },
 	Closed: { id: Schema.Number },
 	/** The pointer is over a popup, which then stays. */
 	Hovered: { id: Schema.NullOr(Schema.Number) },
@@ -57,7 +66,7 @@ export const Popups = Component.sharedKey({
 	name: 'Popups',
 	schema: Listed,
 	message: PopupsMessage,
-	receives: ['Added', 'Closed', 'Hovered'],
+	receives: ['Added', 'AwaitedInstall', 'Closed', 'Hovered'],
 })
 export const AddedPopup = {
 	ExportComplete: (popup: { readonly path: string }) =>
@@ -67,32 +76,54 @@ export const AddedPopup = {
 		readonly instanceId: string
 		readonly name: string
 	}) => PopupsMessage.Added({ popup: Popup.ServerInstalled(popup) }),
+	/** Shows once the instance is installed. */
+	HostedServerInstalled: (popup: {
+		readonly coreId: string
+		readonly server: Server
+		readonly instanceId: string
+	}) => PopupsMessage.AwaitedInstall(popup),
 }
+
+const PopupsModel = Schema.Struct({
+	popups: Listed,
+	nextId: Schema.Number,
+	hovered: Schema.NullOr(Schema.Number),
+})
+
+const added = (model: typeof PopupsModel.Type, popup: Popup): typeof PopupsModel.Type => ({
+	...model,
+	popups: [...model.popups, { id: model.nextId, popup }],
+	nextId: model.nextId + 1,
+})
 
 /** Keeps the popups anything `view` draws adds. It adds no element; `AppPopups` draws them. */
 export const ProvidePopups = Html.component({
 	name: 'Popups',
-	model: Schema.Struct({
-		popups: Listed,
-		nextId: Schema.Number,
-		hovered: Schema.NullOr(Schema.Number),
-	}),
+	model: PopupsModel,
 	message: PopupsMessage,
 	shares: {
 		key: Popups,
 		value: ({ model }) => model.popups,
 		schema: Listed,
-		receives: ['Added', 'Closed', 'Hovered'],
+		receives: ['Added', 'AwaitedInstall', 'Closed', 'Hovered'],
 	},
 	restore: false,
 }).make({
 	init: () => ({ popups: [], nextId: 0, hovered: null }),
 	update: {
-		Added: ($, { popup }) =>
-			$.evolve({
-				popups: (popups) => [...popups, { id: $.model.nextId, popup }],
-				nextId: (id) => id + 1,
-			}),
+		Added: ($, { popup }) => $.set(added($.model, popup)),
+		AwaitedInstall: ($, { coreId, server, instanceId }) =>
+			$.run(
+				WaitForInstall.make({ instanceId }).pipe(
+					Command.map((installed) =>
+						PopupsMessage.EndedInstall({ installed, coreId, server, instanceId }),
+					),
+				),
+			),
+		EndedInstall: ($, { installed, coreId, server, instanceId }) =>
+			installed
+				? $.set(added($.model, Popup.HostedServerInstalled({ coreId, server, instanceId })))
+				: $.model,
 		Closed: ($, { id }) =>
 			$.evolve({ popups: (popups) => popups.filter((each) => each.id !== id) }),
 		Hovered: ($, { id }) => $.evolve({ hovered: id }),
@@ -114,11 +145,19 @@ const Message = UiSchema.TaggedEnum({
 	Hovered: { id: Schema.NullOr(Schema.Number) },
 	ClickedOpenFolder: { id: Schema.Number, path: Schema.String },
 	ClickedLaunch: { id: Schema.Number, projectId: Schema.String },
+	ClickedLaunchHosted: { id: Schema.Number, coreId: Schema.String, server: Server },
+	LaunchedHosted: { instanceId: Schema.String },
 	ClickedInstance: { id: Schema.Number, instanceId: Schema.String },
 	NeededMinecraftAccount: {},
 	ClosedMinecraftRequired: {},
 	Failed: { title: Schema.String, reason: Schema.String },
 	Done: {},
+})
+
+const instanceRoute = (instanceId: string): typeof AppRoute.Type => ({
+	_tag: 'InstanceContent',
+	params: { id: instanceId },
+	search: {},
 })
 
 const AppPopupsNoDeps = Html.component({
@@ -159,13 +198,30 @@ const AppPopupsNoDeps = Html.component({
 					}),
 				),
 			),
+		ClickedLaunchHosted: ($, { id, coreId, server }) =>
+			$.send(Popups, PopupsMessage.Closed({ id })).run(
+				PlayServer.make({ coreId, server }).pipe(
+					Command.match({
+						// The install dialog belongs to the server's own page, and this instance exists.
+						onSuccess: (outcome) =>
+							'instanceId' in outcome
+								? Message.LaunchedHosted({ instanceId: outcome.instanceId })
+								: Message.Done(),
+						onFailure: (error) =>
+							error._tag === 'MinecraftAccountRequired'
+								? Message.NeededMinecraftAccount()
+								: Message.Failed({
+										title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
+										reason: error.reason,
+									}),
+					}),
+				),
+			),
+		LaunchedHosted: ($, { instanceId }) =>
+			$.run(Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop)),
 		ClickedInstance: ($, { id, instanceId }) =>
 			$.send(Popups, PopupsMessage.Closed({ id })).run(
-				Router.push(AppRoute, {
-					_tag: 'InstanceContent',
-					params: { id: instanceId },
-					search: {},
-				}).pipe(Command.asNoop),
+				Router.push(AppRoute, instanceRoute(instanceId)).pipe(Command.asNoop),
 			),
 		NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),
 		ClosedMinecraftRequired: ($) => $.evolve({ minecraftRequired: false }),
@@ -179,6 +235,18 @@ const AppPopupsNoDeps = Html.component({
 	view: (h, model) => {
 		const { intl, popups } = h.reads
 		const t = intl.formatMessage
+		const ready = (id: number, name: string, instanceId: string, launch: typeof Message.Type) =>
+			StandardPopup(h, {
+				intl,
+				type: 'success',
+				title: t(messages.installComplete),
+				text: t(messages.installCompleteText, { name }),
+				buttons: [
+					{ label: t(messages.launchGame), onClick: launch },
+					{ label: t(messages.instance), onClick: Message.ClickedInstance({ id, instanceId }) },
+				],
+				onDismiss: Message.Closed({ id }),
+			})
 		return h.div.class('contents').children(
 			popups.map(({ id, popup }) =>
 				PopupNotification(h)
@@ -205,23 +273,14 @@ const AppPopupsNoDeps = Html.component({
 									onDismiss: Message.Closed({ id }),
 								}),
 							ServerInstalled: ({ projectId, instanceId, name }) =>
-								StandardPopup(h, {
-									intl,
-									type: 'success',
-									title: t(messages.installComplete),
-									text: t(messages.installCompleteText, { name }),
-									buttons: [
-										{
-											label: t(messages.launchGame),
-											onClick: Message.ClickedLaunch({ id, projectId }),
-										},
-										{
-											label: t(messages.instance),
-											onClick: Message.ClickedInstance({ id, instanceId }),
-										},
-									],
-									onDismiss: Message.Closed({ id }),
-								}),
+								ready(id, name, instanceId, Message.ClickedLaunch({ id, projectId })),
+							HostedServerInstalled: ({ coreId, server, instanceId }) =>
+								ready(
+									id,
+									server.name,
+									instanceId,
+									Message.ClickedLaunchHosted({ id, coreId, server }),
+								),
 						}),
 					),
 			),
@@ -235,5 +294,5 @@ const AppPopupsNoDeps = Html.component({
 
 /** Draws the popups `ProvidePopups` keeps and does what their buttons say. */
 export const AppPopups = AppPopupsNoDeps.pipe(
-	Component.provide(Layer.mergeAll(RevealExport.layer, JoinServerProject.layer)),
+	Component.provide(Layer.mergeAll(RevealExport.layer, JoinServerProject.layer, PlayServer.layer)),
 )

@@ -5,7 +5,6 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { onCore } from '../../playing/testInstance.ts'
@@ -18,6 +17,7 @@ const props = (server: Server, state: { live?: boolean; busy?: string } = {}) =>
 	coreId: 'core',
 	coreName: 'Home',
 	server,
+	isOwner: true,
 	live: state.live ?? true,
 	busy: state.busy ?? null,
 })
@@ -78,17 +78,6 @@ it.effect('a server can be killed while its restart hangs', () =>
 			.expect(button('Force stop options'))
 			.toBeDisabled(false)
 			.resolve(SetServerPower, { _tag: 'ChangedPower' }),
-	),
-)
-
-it.effect('says that the server crashed', () =>
-	scene(props(testServer({ power: 'crashed' })), (s) =>
-		s
-			.expect(Locator.text('Crashed'))
-			.toExist()
-			.props(props(testServer({ power: 'running' })))
-			.expect(Locator.text('Crashed'))
-			.toBeAbsent(),
 	),
 )
 

@@ -120,8 +120,9 @@ export const ActionMenu = <M, R = never>(
 	{
 		view,
 		side = 'bottom',
-		align = 'end',
-		sideOffset = 8,
+		atPointer = false,
+		align = atPointer ? 'start' : 'end',
+		sideOffset = atPointer ? 0 : 8,
 		...menu
 	}: {
 		readonly key: string
@@ -130,6 +131,8 @@ export const ActionMenu = <M, R = never>(
 		readonly options: ReadonlyArray<ActionMenuOption<M>>
 		readonly onOpenChange: (open: boolean) => M
 		readonly view: (triggers: ActionMenuTriggers) => View.Content<M, R>
+		/** Whether a right click opened it: it then starts at the pointer, without an arrow. */
+		readonly atPointer?: boolean
 		/** Which edge lines up with the opener, or with the pointer for a right-click: `end` unless set. */
 		readonly align?: 'start' | 'end'
 		/** Where the menu opens: `bottom` unless set. */
@@ -141,6 +144,7 @@ export const ActionMenu = <M, R = never>(
 	optionsMenu(h, {
 		...menu,
 		position: { side, align, sideOffset },
+		arrow: !atPointer,
 		opener: view,
 	})
 
@@ -159,6 +163,7 @@ const optionsMenu = <M, R>(
 		options,
 		onOpenChange,
 		position,
+		arrow = false,
 		opener,
 	}: {
 		readonly key: string
@@ -177,6 +182,7 @@ const optionsMenu = <M, R>(
 					readonly sideOffset: number
 					readonly alignOffset: number
 			  }
+		readonly arrow?: boolean
 		readonly opener: (parts: Openers) => View.Content<M, R>
 	},
 ): View.Content<M, R> =>
@@ -264,7 +270,7 @@ const optionsMenu = <M, R>(
 							)
 							.attr('aria-label', label)
 							.children(
-								!nested && menu.arrow(h.div.class('action-menu-arrow')),
+								arrow && menu.arrow(h.div.class('action-menu-arrow')),
 								options.flatMap((option) => [
 									option.divided === true &&
 										h.div

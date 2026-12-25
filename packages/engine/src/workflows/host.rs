@@ -1,5 +1,6 @@
 //! Installs a host starts itself, as a Core does for its servers, and waits for.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use rsfx::Exit;
 use rsfx::workflow::WorkflowResult;
 use uuid::Uuid;
 
-use super::Kind;
+use super::{Kind, Runs};
 use crate::Engine;
 
 rsfx::import!({
@@ -91,13 +92,38 @@ pub async fn idle(engine: &Engine, instance_id: &str) {
     engine
         .workflows
         .runs
-        .until(|runs| {
-            let working = runs.for_instance(instance_id).iter().any(|id| {
-                matches!(runs.status(id), Some(WorkflowStatus::Running {}))
-            });
-            (!working).then_some(())
-        })
+        .until(|runs| (!working(runs, instance_id)).then_some(()))
         .await;
+}
+
+fn working(runs: &Runs, instance_id: &str) -> bool {
+    runs.for_instance(instance_id)
+        .iter()
+        .any(|id| matches!(runs.status(id), Some(WorkflowStatus::Running {})))
+}
+
+/// Runs `work` once the instance is [`idle`]. A run that starts meanwhile waits for it to end.
+pub async fn between<T>(
+    engine: &Engine,
+    instance_id: &str,
+    work: impl Future<Output = T>,
+) -> T {
+    let mut work = Box::pin(work);
+    loop {
+        idle(engine, instance_id).await;
+        let turn = async {
+            // One that started since waits for this turn to end, or cleans up outside of its own.
+            if working(&engine.workflows.runs, instance_id) {
+                return None;
+            }
+            Some(work.as_mut().await)
+        };
+        if let Some(answer) =
+            engine.instance_locks.install(instance_id, turn).await
+        {
+            return answer;
+        }
+    }
 }
 
 /// The execution id of the run applying a share to the instance, a failed one included.
@@ -106,6 +132,17 @@ pub fn applying_share(engine: &Engine, instance_id: &str) -> Option<String> {
         .workflows
         .runs
         .find(instance_id, WorkflowName::ApplyShare)
+}
+
+/// The execution id of the run installing Minecraft for the instance, a failed one included.
+pub fn installing_minecraft(
+    engine: &Engine,
+    instance_id: &str,
+) -> Option<String> {
+    engine
+        .workflows
+        .runs
+        .find(instance_id, WorkflowName::InstallExistingInstance)
 }
 
 /// Why a run did not finish.

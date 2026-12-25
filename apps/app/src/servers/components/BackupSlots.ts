@@ -76,7 +76,7 @@ const SlotCard = <M>(
 					h.span.class('tabular-nums').children(String(used)),
 					h.span
 						.class('ml-1 whitespace-nowrap text-2xl font-semibold')
-						.children(` / ${limit} ${limit === 1 ? 'slot' : 'slots'}`),
+						.children(`/ ${limit} ${limit === 1 ? 'slot' : 'slots'}`),
 				),
 		children: [
 			h.div.class('flex flex-col gap-3').children(

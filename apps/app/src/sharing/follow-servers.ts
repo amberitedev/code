@@ -19,9 +19,10 @@ const messages = defineMessages({
 	},
 })
 
-const FollowProblem = Schema.Literals(['coreOffline', 'coreSignedOut', 'coreProblem'])
+/** Why a Core would not do what was asked. */
+export const FollowProblem = Schema.Literals(['coreOffline', 'coreSignedOut', 'coreProblem'])
 
-const followProblem = (tag: string): typeof FollowProblem.Type =>
+export const followProblem = (tag: string): typeof FollowProblem.Type =>
 	tag === 'RpcClientError'
 		? 'coreOffline'
 		: tag === 'SessionEnded' || tag === 'Forbidden'
@@ -66,6 +67,6 @@ export class FollowServers extends Command.Service<FollowServers>()('sharing/Fol
 	)
 }
 
-/** What to do about a server that would not apply a push. */
+/** What to do about a Core that would not do what was asked. */
 export const followProblemText = (intl: VIntl, problem: typeof FollowProblem.Type) =>
 	intl.formatMessage(messages[problem])

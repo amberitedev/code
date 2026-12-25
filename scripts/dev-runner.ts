@@ -331,16 +331,9 @@ async function main(): Promise<void> {
 	if (command === 'shell') return openShell(paths)
 	if (command === 'logs') return openLogs(paths)
 	if (command === 'build') return buildPrograms(paths, commandArgs)
-	const rustCommands = { test: testCrates, check: checkCrates, clippy: clippyCrates }
-	if (command === 'test' || command === 'check' || command === 'clippy') {
-		const crates = commandArgs.filter((arg) => arg !== '--local')
-		return rustCommands[command](
-			paths,
-			readSharedEnv(paths),
-			crates,
-			crates.length < commandArgs.length,
-		)
-	}
+	if (command === 'test') return testCrates(paths, readSharedEnv(paths), commandArgs)
+	if (command === 'check') return checkCrates(paths, readSharedEnv(paths), commandArgs)
+	if (command === 'clippy') return clippyCrates(paths, readSharedEnv(paths), commandArgs)
 	if (command === 'open') return openTerminal(paths, commandArgs)
 	if (command !== 'dev') {
 		throw new DevRunnerError(
@@ -933,13 +926,13 @@ export function resolveWorktreePaths(): WorktreePaths {
 }
 
 /**
- * `build`: gets the App and Core for this checkout's current Rust without starting anything, so a
- * later `dev` finds them ready: from GitHub, or compiled here with `--local`. `dev` runs it before
- * it starts the Cores and Apps. `--artifact` prints the name CI keeps this build's programs under.
+ * `build`: gets the App and Core for this checkout's current Rust without starting anything, so
+ * a later `dev` finds them ready. `dev` runs it before it starts the Cores and Apps. `--artifact`
+ * builds nothing and prints the name CI keeps this build's programs under.
  */
 async function buildPrograms(paths: WorktreePaths, args: ReadonlyArray<string>): Promise<void> {
-	if (args.some((arg) => arg !== '--artifact' && arg !== '--local')) {
-		throw new DevRunnerError('build takes only `--artifact` or `--local`.')
+	if (args.some((arg) => arg !== '--artifact')) {
+		throw new DevRunnerError('build takes only `--artifact`.')
 	}
 	const env = createRuntimeEnvironment({ baseEnv: readSharedEnv(paths), ports: portsForOffset(0) })
 	const build = programsBuild(paths, env)
@@ -947,7 +940,7 @@ async function buildPrograms(paths: WorktreePaths, args: ReadonlyArray<string>):
 		console.log(programsArtifact(programKey(paths.worktree, build)))
 		return
 	}
-	const spec = { env, label: 'build', local: args.includes('--local') }
+	const spec = { env, label: 'build' }
 	if (!(await ensureProgram(paths.worktree, spec, build, new Set(), () => false))) {
 		process.exitCode = 1
 	}

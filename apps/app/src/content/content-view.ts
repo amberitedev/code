@@ -50,7 +50,7 @@ export const defaultContentView: ContentView = {
 	collapsed: [],
 }
 
-const DEFAULT_SORT: ContentSort = { field: 'name', direction: 'asc' }
+export const DEFAULT_SORT: ContentSort = { field: 'name', direction: 'asc' }
 
 export const sectionKey = (type: ContentType, sectionId: string) => `${type}:${sectionId}`
 

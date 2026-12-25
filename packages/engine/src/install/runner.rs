@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use shared::Side;
 use std::collections::HashSet;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 /// What a new instance is made with, before its content installs.
@@ -469,16 +469,13 @@ async fn install_pack_inner(
         )
         .await?;
 
-    let kept_icon = if keep_instance_icon {
-        crate::state::get_instance(&instance_id, &state.pool)
-            .await?
-            .and_then(|instance| instance.instance.icon_path)
-            .map(PathBuf::from)
-    } else {
-        None
-    };
+    let preserve_icon = preserve_icon
+        || keep_instance_icon
+            && crate::state::get_instance(&instance_id, &state.pool)
+                .await?
+                .is_some_and(|instance| instance.instance.icon_path.is_some());
 
-    let mut create_pack = match location {
+    let create_pack = match location {
         CreatePackLocation::FromVersionId {
             project_id,
             version_id,
@@ -489,7 +486,7 @@ async fn install_pack_inner(
             project_id,
             version_id,
             title,
-            icon_url.filter(|_| !preserve_icon && kept_icon.is_none()),
+            icon_url.filter(|_| !preserve_icon),
             instance_id.clone(),
             reason,
             reporter.clone(),
@@ -501,10 +498,6 @@ async fn install_pack_inner(
             generate_pack_from_file(state, path, instance_id.clone()).await?
         }
     };
-
-    if kept_icon.is_some() {
-        create_pack.description.icon = kept_icon;
-    }
 
     diagnostics::install_step(
         report.execution_id(),

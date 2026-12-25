@@ -2,11 +2,12 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { JoinPreview, JoinSource, ShareJoinPreview } from '@amberite/client-runtime/queries/sharing'
-import { SandboxMode } from '@amberite/contracts/engine'
+import { type IconConfig, SandboxMode } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
+import { getIconSymbolAsset } from '@amberite/ui/components/base/icon-editor-modal/editor-catalog'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { Table } from '@amberite/ui/components/base/Table'
@@ -26,6 +27,7 @@ import ShieldCheckIcon from '@modrinth/assets/icons/shield-check.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import { SecureRandom } from 'effect/crypto'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -37,6 +39,7 @@ import { causeMessage } from '../../causeMessage.ts'
 import { InstallToPlayCard } from '../../content/components/InstallToPlayCard.ts'
 import { ManagedContentModal } from '../../content/components/ManagedContentModal.ts'
 import { drawnIcon } from '../../playing/components/DrawnIcon.ts'
+import { drawIconFile } from '../../playing/icons.ts'
 import { enableSandbox, offersSandbox } from '../../playing/sandbox.ts'
 import { AppRoute } from '../../routes.ts'
 import { ShareFailed, shareFailed, shareFailedNotification } from '../share-errors.ts'
@@ -145,6 +148,19 @@ export const JoinShareEvents = UiSchema.TaggedEnum({
 })
 
 /**
+ * Draws the icon its owner made in the icon editor, which a share carries as its settings alone, to
+ * a file. Null when it can't be drawn, as the share still installs without one.
+ */
+export const drawShareIcon = (fs: FileSystem.FileSystem, config: IconConfig) => {
+	const symbol = getIconSymbolAsset(config.symbol)
+	if (symbol === undefined) return Effect.succeed(null)
+	return drawIconFile(fs, config, symbol).pipe(
+		Effect.tapError((cause) => Effect.logError("Could not draw the share's icon", cause)),
+		Effect.orElseSucceed(() => null),
+	)
+}
+
+/**
  * Accepts the invite and starts installing the share's latest version as a new instance. Answers
  * that instance's id. With `sandbox` it turns the sandbox on for it.
  */
@@ -156,6 +172,7 @@ export class InstallShare extends Command.Service<InstallShare>()('sharing/Insta
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
 			const engine = yield* Engine
+			const fs = yield* FileSystem.FileSystem
 			const random = yield* SecureRandom.SecureRandom
 			return ({ source, preview, sandbox }) =>
 				Effect.gen(function* () {
@@ -167,6 +184,10 @@ export class InstallShare extends Command.Service<InstallShare>()('sharing/Insta
 						Pending: () => engine.AcceptPendingSharedInstanceInvite({ sharedInstanceId }),
 						Joined: () => Effect.void,
 					})
+					const { instanceIconConfig } = preview
+					const instanceIconUrl =
+						preview.instanceIconUrl ??
+						(instanceIconConfig && (yield* drawShareIcon(fs, instanceIconConfig)))
 					yield* engine.CreateSharedInstanceDiscard({
 						instanceId,
 						sharedInstanceId,
@@ -174,8 +195,8 @@ export class InstallShare extends Command.Service<InstallShare>()('sharing/Insta
 						managerId: preview.managerId,
 						serverManagerName: preview.serverManagerName,
 						serverManagerIconUrl: preview.serverManagerIconUrl,
-						instanceIconUrl: preview.instanceIconUrl,
-						instanceIconConfig: preview.instanceIconConfig,
+						instanceIconUrl,
+						instanceIconConfig,
 					})
 					if (sandbox) yield* enableSandbox(engine, instanceId)
 					return instanceId

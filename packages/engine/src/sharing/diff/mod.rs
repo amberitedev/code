@@ -90,17 +90,7 @@ impl ShareContent {
                 file.sha1.map(str::to_owned),
             );
         }
-        for file in split.unknown_modpack_files() {
-            let key = file.path.split_once('/').and_then(|(parent, name)| {
-                Some(ExternalFileKey {
-                    content_type: content_type(parent)?,
-                    path: name.to_owned(),
-                })
-            });
-            if let Some(key) = key {
-                external_files.insert(key, file.sha1.clone());
-            }
-        }
+        external_files.extend(modpack_external_files(&split.modpack_files));
         Ok(Self {
             version_ids: split.all_modrinth_ids(),
             external_files,
@@ -118,6 +108,23 @@ impl ShareContent {
             configuration,
         }
     }
+}
+
+/// The files of a modpack Modrinth does not know, as [`ShareContent::external_files`] has them.
+pub fn modpack_external_files<'a, S: 'a>(
+    files: impl IntoIterator<Item = &'a ModpackFile<S>>,
+) -> impl Iterator<Item = (ExternalFileKey, Option<String>)> {
+    files.into_iter().filter_map(|file| {
+        if file.version_id.is_some() {
+            return None;
+        }
+        let (parent, name) = file.path.split_once('/')?;
+        let key = ExternalFileKey {
+            content_type: content_type(parent)?,
+            path: name.to_owned(),
+        };
+        Some((key, file.sha1.clone()))
+    })
 }
 
 /// How [`share_diff`] reads its two sides.

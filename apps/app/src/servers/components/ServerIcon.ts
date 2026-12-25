@@ -37,6 +37,8 @@ class ServerIconImage extends Query.Service<ServerIconImage>()('servers/ServerIc
 const sizeClasses = {
 	'20px': 'size-5 rounded-md',
 	'64px': 'size-16 rounded-2xl shadow-sm',
+	/** As large as `64px`, with the corners a page's header gives it. */
+	header: 'size-16 rounded-xl',
 	'112px': 'size-28 rounded-[20px]',
 	fill: 'size-full',
 }
@@ -50,7 +52,7 @@ export const ServerIcon = Html.component({
 		serverId: Schema.String,
 		icon: Server.fields.icon,
 		/** `fill` takes the whole of a frame that has its own edge and corners. */
-		size: Schema.optional(Schema.Literals(['20px', '64px', '112px', 'fill'])),
+		size: Schema.optional(Schema.Literals(['20px', '64px', 'header', '112px', 'fill'])),
 	}),
 	model: Schema.Null,
 	message: UiSchema.TaggedEnum({}),

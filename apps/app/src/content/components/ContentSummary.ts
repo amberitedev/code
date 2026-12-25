@@ -1,12 +1,12 @@
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import { defineMessages } from '@amberite/ui/composables/i18n'
-import { getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
+import { commonMessages, getProjectTypeTitleMessage } from '@amberite/ui/utils/common-messages'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import type { ContentEntry, ContentType } from '../content.ts'
+import { type ContentEntry, type ContentType, isOn } from '../content.ts'
 
 const messages = defineMessages({
 	uploaded: { id: 'content.card.uploaded-file', defaultMessage: 'Uploaded file' },
@@ -35,28 +35,23 @@ export interface SummarizedContent {
 	readonly fileName: string
 }
 
-export const summarize = ({
-	row,
-	title,
-	project,
-	version,
-	owner,
-	type,
-}: ContentEntry): SummarizedContent => ({
-	type,
-	title,
-	iconUrl: project?.iconUrl ?? null,
-	tintBy: project?.id ?? row.file_name,
-	owner: owner && {
-		name: owner.user.username,
-		avatarUrl: owner.user.avatarUrl ?? null,
-		isUser: true,
-	},
-	uploaded: project === undefined,
-	enabled: row.enabled,
-	versionNumber: version?.versionNumber,
-	fileName: row.file_name,
-})
+export const summarize = (entry: ContentEntry, intl: VIntl): SummarizedContent => {
+	const { row, title, project, version, owner, type } = entry
+	return {
+		type,
+		title,
+		iconUrl: project?.iconUrl ?? null,
+		tintBy: project?.id ?? row.file_name,
+		owner,
+		uploaded: project === undefined,
+		enabled: isOn(entry),
+		versionNumber:
+			version?.versionNumber ??
+			row.embedded_metadata?.version ??
+			intl.formatMessage(commonMessages.unknownLabel),
+		fileName: row.file_name,
+	}
+}
 
 // Handles its own click, so a Ctrl-click opens it rather than selecting the row.
 const linkOr = <M>(h: Html.H<M>, href: string | undefined) =>

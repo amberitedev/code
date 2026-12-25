@@ -3,7 +3,12 @@ import type { Instance } from '@amberite/contracts/engine'
 import { reachOf } from '@amberite/client-runtime/instanceList'
 import { WatchAccounts } from '@amberite/client-runtime/queries/desktop'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
-import { CoreReachable, CoreServers, ServerBackups } from '@amberite/client-runtime/servers'
+import {
+	CoreReachable,
+	CoreServers,
+	ServerBackups,
+	ServerInstalls,
+} from '@amberite/client-runtime/servers'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ErrorInformationCard } from '@amberite/ui/components/base/ErrorInformationCard'
 import { NavTabs } from '@amberite/ui/components/base/NavTabs'
@@ -15,6 +20,7 @@ import DatabaseBackupIcon from '@modrinth/assets/icons/database-backup.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
 import LayoutTemplateIcon from '@modrinth/assets/icons/layout-template.svg?view'
+import LoaderCircleIcon from '@modrinth/assets/icons/loader-circle.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import * as Effect from 'effect/Effect'
@@ -26,7 +32,7 @@ import * as Stream from 'effect/Stream'
 import { Command, Component, Router, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { AppRoute } from '../../routes.ts'
+import { AppRoute, ServerOpens } from '../../routes.ts'
 import { ContentList } from '../../content/components/ContentList.ts'
 import { FileList, FilesPlace } from '../../files/FileList.ts'
 import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
@@ -38,6 +44,7 @@ import { Backups } from './Backups.ts'
 import { ConfigPushPrompt } from './ConfigPushPrompt.ts'
 import { ServerBanners } from './ServerBanners.ts'
 import { ServerHeader } from './ServerHeader.ts'
+import { ServerInviteLink } from './ServerInviteLink.ts'
 import { ServerOnboarding } from './ServerOnboarding.ts'
 import { hasPackCard, ServerPackCard } from './ServerPackCard.ts'
 import { ServerPlay } from './ServerPlay.ts'
@@ -57,6 +64,7 @@ export const ServerTab = Schema.Literals([
 export type ServerTab = typeof ServerTab.Type
 
 const Message = UiSchema.TaggedEnum({
+	Arrived: { open: ServerOpens },
 	OpenedSettings: { tab: ServerSettingsTab },
 	ClosedSettings: {},
 	ConfirmedDelete: { coreId: Schema.String },
@@ -64,6 +72,8 @@ const Message = UiSchema.TaggedEnum({
 	FailedDelete: { reason: Schema.String },
 	ClickedSetUp: {},
 	ClosedSetup: {},
+	FinishedSetup: {},
+	ClosedInvite: {},
 	WroteFile: { path: Schema.String },
 	AnsweredPush: {},
 	ClickedRetry: {},
@@ -236,15 +246,19 @@ export const ServerManage = Html.component({
 		/** The one kind of content the Content tab lists. */
 		projectType: Schema.optional(Schema.String),
 		files: FilesPlace,
+		/** What the link that led here opens. */
+		open: Schema.optional(ServerOpens),
 	}),
 	model: Schema.Struct({
 		/** The tab the settings window opens on. It stays while the window closes. */
 		settings: Schema.Struct({ open: Schema.Boolean, tab: ServerSettingsTab }),
 		settingUp: Schema.Boolean,
+		/** The server was just set up, and its owner is offered a link to invite friends with. */
+		inviting: Schema.Boolean,
 		/** A file just saved in the Files tab, until the user says whether players get it. */
 		wrote: Schema.NullOr(Schema.String),
 	}),
-	restore: (model) => ({ ...model, wrote: null }),
+	restore: (model) => ({ ...model, inviting: false, wrote: null }),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -264,19 +278,52 @@ export const ServerManage = Html.component({
 				return found === null ? undefined : { coreId: found.coreId, serverId: props.serverId }
 			},
 		},
+		installs: {
+			query: ServerInstalls,
+			args: ({ props, queries }) => {
+				const found = findServer(queries.servers, props.serverId)
+				return found === null || !found.server.needsSetup
+					? undefined
+					: { coreId: found.coreId, serverId: props.serverId }
+			},
+		},
 		accounts: { query: WatchAccounts, args: () => ({}) },
 		instances: { query: LocalInstances, args: () => ({}) },
 	},
 })
 	.make({
-		init: () => ({ settings: { open: false, tab: 'general' }, settingUp: false, wrote: null }),
+		init: () => ({
+			settings: { open: false, tab: 'general' },
+			settingUp: false,
+			inviting: false,
+			wrote: null,
+		}),
 		subscriptions: ({ props, model }) => [
+			props.open !== undefined &&
+				Subscription.make('arrived', props.open, (open) =>
+					Stream.succeed(Message.Arrived({ open })),
+				),
 			// The page stays when its tab changes, so what the Files tab would ask goes with that tab.
 			model.wrote !== null &&
 				props.tab !== 'files' &&
 				Subscription.make('left-files', null, () => Stream.succeed(Message.AnsweredPush())),
 		],
 		update: {
+			// The link then forgets it, so that going back to this page does not open it again.
+			Arrived: ($, { open }) =>
+				$.evolve(
+					open === 'setup'
+						? { settingUp: true }
+						: open === 'invite'
+							? { inviting: true }
+							: { settings: { open: true, tab: 'installation' } },
+				).run(
+					Router.replace(AppRoute, {
+						_tag: 'ServerManageOverview',
+						params: { id: $.props.serverId },
+						search: {},
+					}).pipe(Command.asNoop),
+				),
 			OpenedSettings: ($, { tab }) => $.evolve({ settings: { open: true, tab } }),
 			ClosedSettings: ($) => $.evolve({ settings: { ...$.model.settings, open: false } }),
 			ConfirmedDelete: ($, { coreId }) =>
@@ -292,19 +339,19 @@ export const ServerManage = Html.component({
 			FailedDelete: ($, { reason }) => {
 				// The Core can delete a server and still fail to remove its files.
 				const deleted = findServer($.queries.servers, $.props.serverId) === null
-				return (deleted ? $.run(leave) : $).send(
-					Notifications,
-					NotificationChange.Added({
-						notification: {
-							title: deleted ? 'Server deleted' : 'Could not delete the server',
-							text: reason,
-							type: deleted ? 'warning' : 'error',
-						},
-					}),
-				)
+				return deleted
+					? $.run(leave)
+					: $.send(
+							Notifications,
+							NotificationChange.Added({
+								notification: { title: 'Could not delete the server', text: reason, type: 'error' },
+							}),
+						)
 			},
 			ClickedSetUp: ($) => $.evolve({ settingUp: true }),
 			ClosedSetup: ($) => $.evolve({ settingUp: false }),
+			FinishedSetup: ($) => $.evolve({ inviting: true }),
+			ClosedInvite: ($) => $.evolve({ inviting: false }),
 			WroteFile: ($, { path }) => $.evolve({ wrote: path }),
 			AnsweredPush: ($) => $.evolve({ wrote: null }),
 			ClickedRetry: ($) => $.run(RetryServers.make({})),
@@ -338,7 +385,11 @@ export const ServerManage = Html.component({
 						)
 			const unchangeable = server.installing ? t(messages.installing) : busy
 			const up = isUp(server.power)
-			const settingUp = server.needsSetup && !server.installing
+			// A first install that failed keeps its banner on the normal page, to retry or dismiss there.
+			const failedInstall =
+				AsyncResult.isSuccess(h.queries.installs) &&
+				h.queries.installs.value.some(({ status }) => status._tag === 'Failed')
+			const settingUp = server.needsSetup && !server.installing && !failedInstall
 			const tab = h.props.tab
 			const coreName = h.props.cores.find((core) => core.id === coreId)?.name ?? ''
 			const where = { _tag: 'Core' as const, coreId, name: coreName }
@@ -358,27 +409,23 @@ export const ServerManage = Html.component({
 				'relative mx-auto box-border flex w-full min-w-0 flex-col gap-4 px-6 pb-6',
 				fill ? 'flex-1' : 'min-h-[calc(100svh-100px)]',
 			)
-			// One that never got set up shows its failed install, to retry or cancel.
-			const banners = ServerBanners(h, {
-				key: `banners-${server.serverId}`,
-				props: { coreId, server, isOwner },
-			})
 			return h.div.class('w-full pt-6', fill ? 'flex min-h-full flex-col' : 'h-full').children(
 				page.children(
-					h.div.class('w-full', fill && 'shrink-0').children(
-						ServerHeader(h, {
-							key: `header-${server.serverId}`,
-							props: {
-								coreId,
-								coreName,
-								server,
-								live,
-								busy,
-							},
-							onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'general' }) },
-						}),
-					),
-					settingUp && banners,
+					!settingUp &&
+						h.div.class('w-full', fill && 'shrink-0').children(
+							ServerHeader(h, {
+								key: `header-${server.serverId}`,
+								props: {
+									coreId,
+									coreName,
+									server,
+									isOwner,
+									live,
+									busy,
+								},
+								onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'general' }) },
+							}),
+						),
 					settingUp &&
 						h.div.class(fill ? 'my-auto' : 'mt-16').children(
 							ServerOnboarding(h, {
@@ -407,11 +454,17 @@ export const ServerManage = Html.component({
 									.class(
 										'flex w-full flex-row items-center gap-4 rounded-2xl bg-bg-orange p-4 text-sm text-contrast',
 									)
-									.children(t(messages.reconnecting)),
-							banners,
+									.children(
+										LoaderCircleIcon(h).class('size-5 shrink-0').attr('aria-hidden', 'true'),
+										t(messages.reconnecting),
+									),
+							ServerBanners(h, {
+								key: `banners-${server.serverId}`,
+								props: { coreId, server, isOwner },
+							}),
 							tab === 'overview' &&
-								h.div.class('relative flex flex-1 flex-col gap-4').children(
-									ServerStats(h, { key: `stats-${server.serverId}`, props: { server } }),
+								h.div.class('relative flex flex-1 select-none flex-col gap-4').children(
+									ServerStats(h, { key: `stats-${server.serverId}`, props: { coreId, server } }),
 									h.div.class('flex flex-1 flex-col gap-2').children(
 										h.span
 											.class('shrink-0 text-2xl font-semibold text-contrast')
@@ -432,7 +485,12 @@ export const ServerManage = Html.component({
 							tab === 'play' &&
 								ServerPlay(h, {
 									key: `play-${server.serverId}`,
-									props: { coreId, server, isOwner },
+									props: {
+										coreId,
+										server,
+										isOwner,
+										...(unchangeable === null ? {} : { busy: unchangeable }),
+									},
 								}),
 							tab === 'backups' &&
 								Backups(h, {
@@ -444,7 +502,6 @@ export const ServerManage = Html.component({
 										running: up,
 										installing: server.installing,
 									},
-									onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'backups' }) },
 								}),
 							tab === 'access' &&
 								Activity(h, {
@@ -513,8 +570,18 @@ export const ServerManage = Html.component({
 					ServerSetupModal(h, {
 						key: 'setup',
 						props: { open: model.settingUp, coreId, coreName, server },
-						onEmit: { Done: () => undefined, Closed: () => Message.ClosedSetup() },
+						onEmit: {
+							// Players of a server that follows an instance get that instance's share instead.
+							Done: ({ plan }) => (plan._tag === 'Instance' ? undefined : Message.FinishedSetup()),
+							Closed: () => Message.ClosedSetup(),
+						},
 					}),
+					model.inviting &&
+						ServerInviteLink(h, {
+							key: 'invite',
+							props: { coreId, server },
+							onEmit: { Closed: () => Message.ClosedInvite() },
+						}),
 					ServerSettingsModal(h, {
 						key: 'settings',
 						props: { ...model.settings, coreId, coreName, server },
@@ -533,6 +600,7 @@ export const ServerManage = Html.component({
 				CoreServers.layer,
 				CoreReachable.layer,
 				ServerBackups.layer,
+				ServerInstalls.layer,
 				WatchAccounts.layer,
 				LocalInstances.layer,
 				RetryServers.layer,

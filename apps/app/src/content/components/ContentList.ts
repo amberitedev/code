@@ -1,12 +1,17 @@
 import type { ContentGroup, ContentRow, Instance, WorkflowRun } from '@amberite/contracts/engine'
-import type { Project, TeamMember, Version } from '@amberite/contracts/modrinth'
+import type { Organization, Project, TeamMember, Version } from '@amberite/contracts/modrinth'
 import { ContentGroups } from '@amberite/client-runtime/queries/content/ContentGroups'
 import {
 	InstanceContent,
 	InstanceInfo,
 	LinkedModpack,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
-import { GetProject, GetTeamMembers, GetVersion } from '@amberite/client-runtime/queries/modrinth'
+import {
+	GetOrganization,
+	GetProject,
+	GetTeamMembers,
+	GetVersion,
+} from '@amberite/client-runtime/queries/modrinth'
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { Where } from '@amberite/client-runtime/instances'
 import { ReadyTransition } from '@amberite/ui/components/base/ReadyTransition'
@@ -14,6 +19,9 @@ import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { UnknownFileWarningModal } from '@amberite/ui/components/modal/UnknownFileWarningModal'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import type { VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { getProjectTypeIcon } from '@amberite/ui/utils/auto-icons'
@@ -25,21 +33,24 @@ import {
 import BoxIcon from '@modrinth/assets/icons/box.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
-import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles } from 'effect/ui/html'
 
+import { InlineBackup } from '../../installation/InlineBackup.ts'
 import { AppRoute } from '../../routes.ts'
 import {
 	ChangeContent,
 	ChangeContentGroups,
+	CheckFiles,
 	CopyLink,
 	RefreshUpdates,
+	RetryContent,
 	SetSides,
 	ShowTab,
+	StopWarning,
 	UploadContent,
 } from '../commands.ts'
 import {
@@ -56,14 +67,16 @@ import {
 	type ContentEntry,
 	type ContentType,
 	heldFile,
+	isOn,
 	type Names,
 	projectIds,
 	toEntry,
 	versionIds,
 } from '../content.ts'
 import { KeptContentView, SaveContentView } from '../kept-view.ts'
-import { ContentMessage, SideQuestion } from '../message.ts'
+import { type ContentChange, ContentMessage, SideQuestion } from '../message.ts'
 import { messages } from '../messages.ts'
+import { readPreferences } from '../../servers/preferences.ts'
 import { sidesToRestore, sideWarning } from '../sides.ts'
 import { ConfirmDelete } from './ConfirmDelete.ts'
 import { BulkChange, ContentSelectionBar } from './ContentSelectionBar.ts'
@@ -95,24 +108,48 @@ const namesOf = (queries: {
 	readonly projects: Lookups<Project>
 	readonly versions: Lookups<Version>
 	readonly teams: Lookups<ReadonlyArray<TeamMember>>
+	readonly organizations: Lookups<Organization | null>
 }): Names => ({
 	projects: loaded(queries.projects),
 	versions: loaded(queries.versions),
 	teams: loaded(queries.teams),
+	organizations: loaded(queries.organizations),
 })
 
-/** What the engine refuses: a member's quarantined instance, or one an install is changing. */
-const lockOf = (instance: Instance | null, runs: ReadonlyArray<WorkflowRun>, instanceId: string) =>
-	instance?.contentLocked
-		? messages.quarantined
-		: runs.some((run) => run.instanceId === instanceId && run.status._tag === 'Running') ||
-			  instance?.installStage === 'minecraftInstalling' ||
-			  instance?.installStage === 'packInstalling'
-			? messages.installing
-			: null
+/** An install is changing the instance, so the engine refuses any other change. */
+const isInstalling = (
+	instance: Instance | null,
+	runs: ReadonlyArray<WorkflowRun>,
+	instanceId: string,
+) =>
+	runs.some((run) => run.instanceId === instanceId && run.status._tag === 'Running') ||
+	instance?.installStage === 'minecraftInstalling' ||
+	instance?.installStage === 'packInstalling'
 
 const without = (paths: ReadonlyArray<string>, gone: ReadonlyArray<string>) =>
 	paths.filter((path) => !gone.includes(path))
+
+/** Whether a change still runs on one of `paths`, which gives the file another path. */
+const isBusy = ({ busy }: { readonly busy: ReadonlyArray<string> }, paths: ReadonlyArray<string>) =>
+	paths.some((path) => busy.includes(path))
+
+const isSwitch = (change: ContentChange) => change === 'enable' || change === 'disable'
+
+/** Switches a server's files one by one, so that each can be switched back while the rest go. */
+const switchOnServer = (shown: Shown, paths: ReadonlyArray<string>, change: ContentChange) =>
+	shownOf(shown)
+		.entries.filter(({ row }) => paths.includes(row.path) && !isBusy(shown.model, [row.path]))
+		.map((entry) => {
+			const { path } = entry.row
+			// Its file is on already, only no side has it.
+			return change === 'enable' && entry.row.enabled && !isOn(entry)
+				? SetSides.make({
+						...at(shown.props),
+						path,
+						sides: sidesToRestore(entry).map((side) => ({ side, enabled: true })),
+					})
+				: ChangeContent.make({ ...at(shown.props), paths: [path], change })
+		})
 
 /** Starts removing `paths`. */
 const removed = (paths: ReadonlyArray<string>, type: ContentType) => ({
@@ -122,14 +159,20 @@ const removed = (paths: ReadonlyArray<string>, type: ContentType) => ({
 		paths.length > 1 ? { change: 'remove' as const, paths, type } : bulk,
 })
 
-/** Starts a change that keeps the file listed whatever is filtered. */
-const changed = (path: string) => ({
-	busy: (busy: ReadonlyArray<string>) => [...busy, path],
-	retained: (retained: ReadonlyArray<string>) => [...retained, path],
+/** Keeps files listed after a change, whatever is filtered. */
+const retain = (...paths: ReadonlyArray<string>) => ({
+	retained: (retained: ReadonlyArray<string>) => [...retained, ...paths],
 })
 
 const isBulkOn = (bulk: BulkChange | null, paths: ReadonlyArray<string>) =>
 	bulk?.paths.every((path) => paths.includes(path)) === true
+
+/** How many of its files `bulk` has changed, by what the list shows of them now. */
+const changedBy = ({ change, paths }: BulkChange, entries: ReadonlyArray<ContentEntry>) =>
+	paths.filter((path) => {
+		const entry = entries.find(({ row }) => row.path === path)
+		return change === 'remove' ? entry === undefined : entry?.row.enabled === (change === 'enable')
+	}).length
 
 /** A change on `paths` ended, whether it worked or not. */
 const ended = (paths: ReadonlyArray<string>) => ({
@@ -165,7 +208,21 @@ const ContentListModel = Schema.Struct({
 	/** The row picked last, where a Shift-click's range starts. */
 	picked: Schema.NullOr(Schema.String),
 	/** Files waiting for the user to confirm their removal, still counted while the question closes. */
-	removing: Schema.Struct({ open: Schema.Boolean, paths: Schema.Array(Schema.String) }),
+	removing: Schema.Struct({
+		open: Schema.Boolean,
+		paths: Schema.Array(Schema.String),
+		/** Counts the openings, so each offers a backup anew. */
+		opening: Schema.Number,
+		backingUp: Schema.Boolean,
+	}),
+	/** Picked files that wait while the user is asked about the first of `unknown`. */
+	uploading: Schema.Struct({
+		open: Schema.Boolean,
+		files: Schema.Array(Schema.instanceOf(File)),
+		unknown: Schema.Array(Schema.instanceOf(File)),
+		offerSandbox: Schema.Boolean,
+		sandbox: Schema.Boolean,
+	}),
 	/** Files a change is running on. */
 	busy: Schema.Array(Schema.String),
 	/** The change running on what was selected, which the selection bar tells about. */
@@ -214,8 +271,11 @@ const memberShareOf = (instance: Instance | null) =>
 const shownOf = ({ props, model, queries }: Shown) => {
 	const instance = valueOf(queries.instance, null)
 	const names = namesOf(queries)
-	const member = instance?.sharedInstance?.role === 'member'
-	const entries = valueOf(queries.content, []).map((row) => toEntry(row, names, member))
+	const changeable = {
+		member: instance?.sharedInstance?.role === 'member',
+		locked: instance?.contentLocked === true,
+	}
+	const entries = valueOf(queries.content, []).map((row) => toEntry(row, names, changeable))
 	const view = model.view ?? valueOf(queries.view, defaultContentView)
 	const list = layOut({
 		where: props.where,
@@ -231,7 +291,6 @@ const shownOf = ({ props, model, queries }: Shown) => {
 	})
 	return {
 		instance,
-		names,
 		entries,
 		view,
 		list,
@@ -259,23 +318,88 @@ const inCustomGroups = (view: ContentView, type: ContentType): ContentView => ({
 const failed = (title: string, text: string) =>
 	NotificationChange.Added({ notification: { title, text, type: 'error' } })
 
+/** What to call a change that failed. Only a server names it. */
+const failedTitle = (
+	{
+		props,
+		reads,
+	}: { readonly props: { readonly where: Where }; readonly reads: { readonly intl: VIntl } },
+	change: ContentChange | null,
+	paths: ReadonlyArray<string>,
+	name: string,
+) => {
+	const t = reads.intl.formatMessage
+	if (props.where._tag === 'Local') return t(commonMessages.errorNotificationTitle)
+	switch (change) {
+		case 'enable':
+		case 'disable':
+			return t(messages.toggleFailed, { name })
+		case 'remove':
+			return t(paths.length > 1 ? messages.bulkRemoveFailed : messages.removeFailed)
+		default:
+			return t(commonMessages.errorNotificationTitle)
+	}
+}
+
+/** What the picker offers for each kind of content, as Modrinth's does. */
+const UPLOADED: Record<ContentType, string> = {
+	mod: '.jar',
+	plugin: '.jar',
+	datapack: '.zip',
+	resourcepack: '.zip',
+	shader: '.zip',
+}
+
+/** What a file can switch its version from, once its instance is known. */
+const switchTargetOf = (
+	{ row, title, project, type }: ContentEntry,
+	instance: Instance | null,
+): SwitchTarget | undefined =>
+	instance === null || row.project_id === null || row.version_id === null
+		? undefined
+		: {
+				path: row.path,
+				projectId: row.project_id,
+				versionId: row.version_id,
+				title,
+				iconUrl: project?.iconUrl ?? null,
+				projectType: type,
+				gameVersion: instance.gameVersion,
+				loader: instance.loader,
+			}
+
 /** The files of `entries` with an update, as Update all lists them. */
-const updatesOf = (entries: ReadonlyArray<ContentEntry>, names: Names) =>
-	entries.flatMap(({ row, title, project, version, update }) =>
-		update === null
+const updatesOf = (entries: ReadonlyArray<ContentEntry>, instance: Instance | null) =>
+	entries.flatMap((entry): ReadonlyArray<UpdateItem> => {
+		const target = switchTargetOf(entry, instance)
+		return entry.update === null || target === undefined
 			? []
 			: [
 					{
-						path: row.path,
-						title,
-						iconUrl: project?.iconUrl ?? null,
-						current: version?.versionNumber ?? row.file_name,
-						// The engine's update stands even when Modrinth's version lookup failed.
-						next: names.versions.get(update)?.versionNumber ?? update,
-						versionId: update,
+						target: { ...target, initialVersionId: entry.update },
+						path: entry.row.path,
+						current: entry.version?.versionNumber ?? entry.row.file_name,
+						updateTo: entry.update,
 					},
-				],
-	)
+				]
+	})
+
+/** `target` by the name and icon known now, as a popup can open before Modrinth answers with them. */
+const named = <T extends SwitchTarget>(target: T, entries: ReadonlyArray<ContentEntry>): T => {
+	const entry = entries.find(({ row }) => row.project_id === target.projectId)
+	return entry === undefined
+		? target
+		: { ...target, title: entry.title, iconUrl: entry.project?.iconUrl ?? null }
+}
+
+/** `item` as `named` has it, and by its version's number once known. */
+const namedUpdate = (item: UpdateItem, entries: ReadonlyArray<ContentEntry>): UpdateItem => ({
+	...item,
+	target: named(item.target, entries),
+	current:
+		entries.find(({ row }) => row.version_id === item.target.versionId)?.version?.versionNumber ??
+		item.current,
+})
 
 const ContentListEvents = UiSchema.TaggedEnum({
 	/** The user asked for the page's installation settings. */
@@ -346,7 +470,22 @@ export const ContentListNoDeps = Html.component({
 				[
 					...new Set(
 						queries.projects.flatMap(({ result }) =>
-							AsyncResult.isSuccess(result) ? [result.value.team] : [],
+							AsyncResult.isSuccess(result) && !result.value.organization
+								? [result.value.team]
+								: [],
+						),
+					),
+				].map((id) => ({ id })),
+		},
+		organizations: {
+			queryMany: GetOrganization,
+			args: ({ queries }) =>
+				[
+					...new Set(
+						queries.projects.flatMap(({ result }) =>
+							AsyncResult.isSuccess(result) && result.value.organization
+								? [result.value.organization]
+								: [],
 						),
 					),
 				].map((id) => ({ id })),
@@ -360,21 +499,23 @@ export const ContentListNoDeps = Html.component({
 		groupPending: null,
 		updatingAll: false,
 		switching: null,
-		removing: { ...model.removing, open: false },
+		removing: { ...model.removing, open: false, backingUp: false },
+		uploading: { open: false, files: [], unknown: [], offerSandbox: false, sandbox: false },
 		changingSide: { ...model.changingSide, open: false },
 		deletingGroup: { ...model.deletingGroup, open: false },
 	}),
 	// Bound so a run they start outlives a re-render that moves them, such as the lock appearing.
 	children: ($) => {
-		const { where, instanceId } = $.props
+		const { where, instanceId, busy } = $.props
 		const linked = AsyncResult.isSuccess($.queries.linked) ? $.queries.linked.value : null
 		const instance = AsyncResult.isSuccess($.queries.instance) ? $.queries.instance.value : null
-		const lock = lockOf(
+		const installing = isInstalling(
 			instance,
 			AsyncResult.isSuccess($.queries.runs) ? $.queries.runs.value : [],
 			instanceId,
 		)
 		const share = where._tag === 'Local' ? memberShareOf(instance) : null
+		const { entries } = shownOf($)
 		return {
 			sharedCard:
 				share !== null &&
@@ -385,7 +526,7 @@ export const ContentListNoDeps = Html.component({
 						name: instance.name,
 						iconPath: instance.iconPath,
 						share,
-						updating: lock === messages.installing,
+						updating: installing,
 					},
 					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
 				}),
@@ -398,20 +539,36 @@ export const ContentListNoDeps = Html.component({
 						instanceId,
 						name: instance?.name ?? '',
 						linked,
-						updating: lock === messages.installing,
-						// A friend's or a server project's modpack only changes with theirs.
+						updating: installing,
+						busy,
+						gameVersion: instance?.gameVersion ?? '',
+						loader: instance?.loader ?? '',
+						// A Core refuses it, and a friend's or a server project's modpack only changes with theirs.
 						canSwitch:
-							where._tag === 'Core' ||
-							(instance?.link?._tag === 'ModrinthModpack' && !instance.contentLocked),
+							where._tag === 'Local' &&
+							instance?.link?._tag === 'ModrinthModpack' &&
+							!instance.contentLocked,
 					},
 					onEmit: { OpenedInstallation: () => ContentMessage.ClickedInstallation() },
 				}),
 			updateAll: Component.child(UpdateAllModal, {
-				props: { open: $.model.updatingAll, where, instanceId, items: $.model.updateItems },
+				props: {
+					open: $.model.updatingAll,
+					where,
+					instanceId,
+					items: $.model.updateItems.map((item) => namedUpdate(item, entries)),
+					locked: installing || busy !== undefined,
+				},
 				onEmit: { Closed: () => ContentMessage.ClosedUpdateAll() },
 			}),
 			switchVersion: Component.child(SwitchVersionModal, {
-				props: { where, instanceId, target: $.model.switching },
+				props: {
+					where,
+					instanceId,
+					target: $.model.switching === null ? null : named($.model.switching, entries),
+					locked: installing || busy !== undefined,
+					refused: busy,
+				},
 				onEmit: {
 					Closed: () => ContentMessage.ClosedSwitchVersion(),
 					PickedPack: () => undefined,
@@ -428,7 +585,8 @@ export const ContentListNoDeps = Html.component({
 		stuck: false,
 		selected: [],
 		picked: null,
-		removing: { open: false, paths: [] },
+		removing: { open: false, paths: [], opening: 0, backingUp: false },
+		uploading: { open: false, files: [], unknown: [], offerSandbox: false, sandbox: false },
 		busy: [],
 		bulk: null,
 		changingSide: {
@@ -502,14 +660,21 @@ export const ContentListNoDeps = Html.component({
 		StuckHeader: ($, { stuck }) => $.evolve({ stuck }),
 
 		ClickedChange: ($, { paths, change }) =>
-			$.evolve({
-				busy: (busy) => [...busy, ...paths],
-				retained: (retained) =>
-					change === 'enable' || change === 'disable' ? [...retained, ...paths] : retained,
-			}).run(ChangeContent.make({ ...at($.props), paths, change })),
+			isBusy($.model, paths)
+				? $.model
+				: isSwitch(change) && $.props.where._tag === 'Core'
+					? $.evolve(retain(...paths)).run(...switchOnServer($, paths, change))
+					: $.evolve({
+							busy: (busy) => [...busy, ...paths],
+							...(isSwitch(change) && retain(...paths)),
+						}).run(ChangeContent.make({ ...at($.props), paths, change })),
 		ClickedSide: ($, { path, side, enabled }) => {
+			if (isBusy($.model, [path])) return $.model
 			const entry = shownOf($).entries.find(({ row }) => row.path === path)
-			const warning = entry === undefined ? null : sideWarning(entry, side, enabled)
+			const warning =
+				entry === undefined || !readPreferences($.props.instanceId).warnOnIncompatibleContent
+					? null
+					: sideWarning(entry, side, enabled)
 			return entry !== undefined && warning !== null
 				? $.evolve({
 						changingSide: {
@@ -517,7 +682,7 @@ export const ContentListNoDeps = Html.component({
 							question: { path, side, enabled, warning, title: entry.title },
 						},
 					})
-				: $.evolve(changed(path)).run(
+				: $.evolve(retain(path)).run(
 						SetSides.make({ ...at($.props), path, sides: [{ side, enabled }] }),
 					)
 		},
@@ -525,47 +690,46 @@ export const ContentListNoDeps = Html.component({
 		ConfirmedSide: ($) => {
 			const { path, side, enabled } = $.model.changingSide.question
 			return $.evolve({
-				...changed(path),
+				...retain(path),
 				changingSide: (changing) => ({ ...changing, open: false }),
 			}).run(SetSides.make({ ...at($.props), path, sides: [{ side, enabled }] }))
 		},
-		RestoredSides: ($, { path }) => {
-			const entry = shownOf($).entries.find(({ row }) => row.path === path)
-			return entry === undefined
-				? $.model
-				: $.evolve(changed(path)).run(
-						SetSides.make({
-							...at($.props),
-							path,
-							sides: sidesToRestore(entry).map((side) => ({ side, enabled: true })),
-						}),
-					)
-		},
 		FailedSides: ($, { path, reason }) => {
 			const name = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
-			return $.evolve(ended([path])).send(
+			return $.send(
 				Notifications,
 				failed($.reads.intl.formatMessage(messages.sidesFailed, { name }), reason),
 			)
 		},
 		ClickedBulkChange: ($, { paths, change }) =>
-			$.evolve({
-				busy: (busy) => [...busy, ...paths],
-				selected: [],
-				bulk: { change, paths, type: shownOf($).list.type },
-			}).run(ChangeContent.make({ ...at($.props), paths, change })),
+			$.props.where._tag === 'Core'
+				? $.evolve({ ...retain(...paths), selected: [] }).run(...switchOnServer($, paths, change))
+				: $.evolve({
+						busy: (busy) => [...busy, ...paths],
+						selected: [],
+						bulk: { change, paths, type: shownOf($).list.type },
+					}).run(ChangeContent.make({ ...at($.props), paths, change })),
 		ClickedRemove: ($, { paths, immediately }) =>
-			immediately
-				? $.evolve(removed(paths, shownOf($).list.type)).run(
-						ChangeContent.make({ ...at($.props), paths, change: 'remove' }),
-					)
-				: $.evolve({ removing: { open: true, paths } }),
+			isBusy($.model, paths)
+				? $.model
+				: immediately
+					? $.evolve(removed(paths, shownOf($).list.type)).run(
+							ChangeContent.make({ ...at($.props), paths, change: 'remove' }),
+						)
+					: $.evolve({
+							removing: ({ opening }) => ({
+								open: true,
+								paths,
+								opening: opening + 1,
+								backingUp: false,
+							}),
+						}),
 		ClosedRemove: ($) => $.evolve({ removing: (removing) => ({ ...removing, open: false }) }),
 		ConfirmedRemove: ($) => {
 			const { paths } = $.model.removing
 			return $.evolve({
 				...removed(paths, shownOf($).list.type),
-				removing: { open: false, paths },
+				removing: (removing) => ({ ...removing, open: false }),
 			}).run(ChangeContent.make({ ...at($.props), paths, change: 'remove' }))
 		},
 		SelectedRow: ($, { path, range }) => {
@@ -585,7 +749,15 @@ export const ContentListNoDeps = Html.component({
 		ClickedCopyLink: ($, { url }) => $.run(CopyLink.make({ url })),
 		ClickedInstallation: ($) => $.emit(ContentListEvents.OpenedInstallation()),
 		ClickedRefresh: ($) => $.evolve({ retained: [] }).run(RefreshUpdates.make(at($.props))),
-		ClickedUpdateAll: ($, { items }) => $.evolve({ updatingAll: true, updateItems: items }),
+		ClickedRetry: ($) => $.run(RetryContent.make(at($.props))),
+		ChangedBackup: ($, { running }) =>
+			$.evolve({ removing: (removing) => ({ ...removing, backingUp: running }) }),
+		ClickedUpdateAll: ($, { items }) => {
+			const [only] = items
+			return only !== undefined && items.length === 1
+				? $.evolve({ switching: only.target })
+				: $.evolve({ updatingAll: true, updateItems: items })
+		},
 		ClosedUpdateAll: ($) => $.evolve({ updatingAll: false }),
 		ClickedSwitchVersion: ($, { target }) => $.evolve({ switching: target }),
 		ClosedSwitchVersion: ($) => $.evolve({ switching: null }),
@@ -712,110 +884,176 @@ export const ContentListNoDeps = Html.component({
 				failed($.reads.intl.formatMessage(commonMessages.errorNotificationTitle), reason),
 			),
 
-		ClickedUpload: ($) =>
+		ClickedUpload: ($, { type }) =>
 			$.evolve({ addMenuOpen: false }).run(
-				HtmlFiles.pick(({ files }) => ContentMessage.ChoseFiles({ files }), { multiple: true }),
-			),
-		ChoseFiles: ($, { files }) =>
-			files.length === 0 ? $.model : $.run(UploadContent.make({ ...at($.props), files })),
-		FinishedChange: ($, { paths }) => $.evolve(ended(paths)),
-		FailedChange: ($, { paths, failed: left, reason }) =>
-			$.evolve(endedWithout($.model.bulk, paths, left)).send(
-				Notifications,
-				failed($.reads.intl.formatMessage(messages.changeFailed), reason),
-			),
-		FileInUse: ($, { paths, failed: left, path }) => {
-			const title = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
-			return $.evolve(endedWithout($.model.bulk, paths, left)).send(
-				Notifications,
-				failed($.reads.intl.formatMessage(messages.changeFailed), heldFile($.props.where, title)),
-			)
-		},
-		FinishedUpload: ($, { count }) =>
-			$.send(
-				Notifications,
-				NotificationChange.Added({
-					notification: {
-						title: $.reads.intl.formatMessage(messages.uploaded, { count }),
-						type: 'success',
-					},
+				HtmlFiles.pick(({ files }) => ContentMessage.ChoseFiles({ files }), {
+					multiple: true,
+					accept: $.props.where._tag === 'Core' ? [UPLOADED[type]] : undefined,
 				}),
 			),
+		ChoseFiles: ($, { files }) =>
+			files.length === 0
+				? $.model
+				: $.run(
+						CheckFiles.make({
+							where: $.props.where,
+							sandbox: valueOf($.queries.instance, null)?.sandbox.mode ?? null,
+							files,
+						}),
+					),
+		CheckedFiles: ($, { files, unknown, offerSandbox }) =>
+			unknown.length === 0
+				? $.run(UploadContent.make({ ...at($.props), files, sandbox: false }))
+				: $.evolve({ uploading: { open: true, files, unknown, offerSandbox, sandbox: false } }),
+		ConfirmedUnknownFile: ($, { dontShowAgain }) => {
+			const next = $.evolve({
+				uploading: ({ files, unknown, ...uploading }) =>
+					dontShowAgain
+						? { ...uploading, files: [...files, ...unknown], unknown: unknown.slice(0, 1) }
+						: { ...uploading, files: [...files, ...unknown.slice(0, 1)], unknown },
+			})
+			return dontShowAgain ? next.run(StopWarning.make({})) : next
+		},
+		ClickedSandbox: ($) =>
+			$.evolve({
+				uploading: ({ files, unknown, ...uploading }) => ({
+					...uploading,
+					files: [...files, ...unknown.slice(0, 1)],
+					unknown,
+					sandbox: true,
+					offerSandbox: false,
+				}),
+			}),
+		ClosedUnknownFile: ($) => {
+			const { files, unknown, sandbox } = $.model.uploading
+			if (unknown.length > 1)
+				return $.evolve({
+					uploading: (uploading) => ({ ...uploading, unknown: unknown.slice(1) }),
+				})
+			const next = $.evolve({ uploading: (uploading) => ({ ...uploading, open: false }) })
+			return files.length === 0
+				? next
+				: next.run(UploadContent.make({ ...at($.props), files, sandbox }))
+		},
+		FinishedChange: ($, { paths }) => $.evolve(ended(paths)),
+		FailedChange: ($, { paths, failed: left, change, reason }) => {
+			const [path = ''] = left
+			const name = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
+			return $.evolve(endedWithout($.model.bulk, paths, left)).send(
+				Notifications,
+				failed(failedTitle($, change, paths, name), reason),
+			)
+		},
+		FileInUse: ($, { paths, failed: left, change, path }) => {
+			const name = shownOf($).entries.find(({ row }) => row.path === path)?.title ?? path
+			return $.evolve(endedWithout($.model.bulk, paths, left)).send(
+				Notifications,
+				failed(failedTitle($, change, paths, name), heldFile($.props.where, name)),
+			)
+		},
+		FinishedUpload: ($, { names }) => {
+			const t = $.reads.intl.formatMessage
+			const [name] = names
+			return $.props.where._tag === 'Core' || name === undefined
+				? $.model
+				: $.send(
+						Notifications,
+						NotificationChange.Added({
+							notification: {
+								title: t(messages.uploaded),
+								text:
+									names.length === 1
+										? t(messages.uploadedOne, { name })
+										: t(messages.uploadedMany, { count: names.length }),
+								type: 'success',
+							},
+						}),
+					)
+		},
 		FailedUpload: ($, { reason }) =>
-			$.send(Notifications, failed($.reads.intl.formatMessage(messages.changeFailed), reason)),
+			$.send(
+				Notifications,
+				failed(
+					$.reads.intl.formatMessage(
+						$.props.where._tag === 'Core'
+							? messages.uploadFailed
+							: commonMessages.errorNotificationTitle,
+					),
+					reason,
+				),
+			),
 		Ignored: ($) => $.model,
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
 		const t = intl.formatMessage
 		const { where, instanceId } = h.props
-		const { instance, names, entries, list, selected } = shownOf({
+		const { instance, entries, list, selected } = shownOf({
 			props: h.props,
 			model,
 			queries: h.queries,
 		})
-		const lock = lockOf(instance, valueOf(h.queries.runs, []), instanceId)
-		const lockText = lock === null ? h.props.busy : t(lock)
-		const locked = lockText !== undefined
+		const refused = h.props.busy
+		const locked =
+			refused !== undefined || isInstalling(instance, valueOf(h.queries.runs, []), instanceId)
+		const cannotAdd = instance?.contentLocked === true ? t(messages.locked) : undefined
 		const removing = {
 			count: model.removing.paths.length,
 			itemType: formatContentTypeSentence(t, list.type, model.removing.paths.length),
 		}
+		const removedTitles = model.removing.paths
+			.flatMap((path) => entries.find(({ row }) => row.path === path)?.title ?? [])
+			.join(', ')
 		const provided =
 			h.props.provided === true ||
 			valueOf(h.queries.linked, null) !== null ||
 			(where._tag === 'Local' && memberShareOf(instance) !== null)
 		const instanceSearch =
 			where._tag === 'Core' ? { i: instanceId, core: where.coreId } : { i: instanceId }
-		const linksOf = ({ row, title, project, version, type }: ContentEntry): RowLinks => ({
-			project:
-				project &&
-				AppRoute.Description.href({ params: { id: project.id }, search: instanceSearch }),
-			version:
-				project &&
-				version &&
-				AppRoute.Version.href({
-					params: { id: project.id, version: version.id },
-					search: instanceSearch,
-				}),
-			switchTarget:
-				instance === null || project === undefined || row.version_id === null
-					? undefined
-					: {
-							path: row.path,
-							projectId: project.id,
-							versionId: row.version_id,
-							title,
-							iconUrl: project.iconUrl ?? null,
-							gameVersion: instance.gameVersion,
-							loader: type === 'mod' && instance.loader !== 'vanilla' ? instance.loader : null,
-						},
-		})
+		const linksOf = (entry: ContentEntry): RowLinks => {
+			const { project, version } = entry
+			return {
+				project:
+					project &&
+					AppRoute.Description.href({ params: { id: project.id }, search: instanceSearch }),
+				version:
+					project &&
+					version &&
+					AppRoute.Version.href({
+						params: { id: project.id, version: version.id },
+						search: instanceSearch,
+					}),
+				switchTarget: switchTargetOf(entry, instance),
+			}
+		}
 		const browseHref = AppRoute.Browse.href({
 			params: { projectType: list.type },
 			search: instanceSearch,
 		})
 		const refreshing = h.isRunning(RefreshUpdates)
+		const addDisabled = locked || cannotAdd !== undefined
 		const addButtons = (browse: string) => [
-			Button(h, { type: 'outlined', size: 'lg', disabled: locked })
-				.attr('title', lockText)
-				.on('click', ContentMessage.ClickedUpload())
-				.children(FolderOpenIcon(h).attr('aria-hidden', 'true'), t(messages.uploadFiles)),
-			ButtonLink(h, {
-				href: browseHref,
-				type: 'colored',
-				color: 'brand',
-				size: 'lg',
-				disabled: locked,
-			})
-				.attr('title', lockText)
-				.children(CompassIcon(h).attr('aria-hidden', 'true'), browse),
+			Tooltip(h, {
+				key: 'upload',
+				text: refused ?? cannotAdd,
+				trigger: Button(h, { type: 'outlined', size: 'lg', disabled: addDisabled })
+					.on('click', ContentMessage.ClickedUpload({ type: list.type }))
+					.children(FolderOpenIcon(h).attr('aria-hidden', 'true'), t(messages.uploadFiles)),
+			}),
+			Tooltip(h, {
+				key: 'browse',
+				text: refused ?? cannotAdd,
+				trigger: ButtonLink(h, {
+					href: browseHref,
+					type: 'colored',
+					color: 'brand',
+					size: 'lg',
+					disabled: addDisabled,
+				}).children(CompassIcon(h).attr('aria-hidden', 'true'), browse),
+			}),
 		]
 
 		return h.div.class('flex flex-col gap-4 pb-6').children(
-			lock !== null &&
-				h.props.busy === undefined &&
-				Admonition(h, { type: 'info', header: t(messages.readOnly), body: t(lock) }),
 			h.children.sharedCard(),
 			h.children.linkedCard(),
 			ReadyTransition(h, {
@@ -825,8 +1063,16 @@ export const ContentListNoDeps = Html.component({
 					AsyncResult.isInitial(h.queries.view) ||
 					AsyncResult.isInitial(h.queries.groups),
 				content: AsyncResult.match(h.queries.content, {
-					onInitial: () => h.p.class('text-secondary').children(t(messages.loading)),
-					onFailure: ({ cause }) => LoadFailed(h, intl, where, t(messages.failedToLoad), cause),
+					onInitial: () => h.div,
+					onFailure: ({ cause }) =>
+						LoadFailed(
+							h,
+							intl,
+							where,
+							t(messages.failedToLoad),
+							cause,
+							ContentMessage.ClickedRetry(),
+						),
 					onSuccess: () =>
 						entries.length === 0
 							? EmptyState(h, {
@@ -835,33 +1081,22 @@ export const ContentListNoDeps = Html.component({
 										provided ? messages.noExtraContentInstalled : messages.noContentInstalled,
 									),
 									description: t(messages.emptyHint),
-									actions: [
-										...addButtons(t(messages.browseContent)),
-										// Refresh finds a pack's own update, and data packs copied into a server's world,
-										// which the Core does not watch.
-										(provided || where._tag === 'Core') &&
-											Button(h, { type: 'outlined', size: 'lg', disabled: refreshing })
-												.on('click', ContentMessage.ClickedRefresh())
-												.children(
-													RefreshCwIcon(h).attr('aria-hidden', 'true'),
-													t(commonMessages.refreshButton),
-												),
-									],
+									actions: addButtons(t(messages.browseContent)),
 								})
 							: h.div.class('flex flex-col gap-4').children(
 									provided &&
 										h.span
 											.class('text-2xl font-semibold leading-8 text-contrast')
 											.children(t(messages.additionalContent)),
-									entries.some((entry) => entry.managed) &&
-										Admonition(h, { type: 'info', body: t(messages.managed) }),
 									ContentToolbar(h, {
 										intl,
 										list,
 										browseHref,
-										lock: lockText,
+										locked,
+										refused,
+										cannotAdd,
 										addMenuOpen: model.addMenuOpen,
-										updates: updatesOf(entries, names),
+										updates: updatesOf(entries, instance),
 										refreshing,
 										creatingGroup: model.groupPending === 'creating',
 									}),
@@ -876,9 +1111,12 @@ export const ContentListNoDeps = Html.component({
 												intl,
 												list,
 												linksOf,
-												readOnly: locked,
+												menus: where._tag === 'Local',
+												locked,
+												refused,
 												selected: selected.map(({ row }) => row.path),
-												busy: model.busy,
+												// A server's rows stay as they are while a change saves.
+												busy: where._tag === 'Local' ? model.busy : [],
 												stuck: model.stuck,
 												renaming: model.renaming,
 											}),
@@ -886,9 +1124,11 @@ export const ContentListNoDeps = Html.component({
 										ContentSelectionBar(h, {
 											intl,
 											selected,
-											updates: updatesOf(selected, names),
+											updates: updatesOf(selected, instance),
 											bulk: model.bulk,
-											lock: lockText,
+											done: model.bulk === null ? 0 : changedBy(model.bulk, entries),
+											locked,
+											refused,
 											groupable: list.groupable,
 											grouped: selected.some(({ row }) =>
 												list.groups.some((group) => group.itemKeys.includes(itemKey(row))),
@@ -912,15 +1152,45 @@ export const ContentListNoDeps = Html.component({
 				intl,
 				open: model.removing.open,
 				header: t(messages.deleteHeader, removing),
-				body: Admonition(h, {
-					type: 'warning',
-					header: t(messages.deleteWarning),
-					body: t(messages.deleteWarningBody),
-				}),
+				body: h.div.class('flex flex-col gap-6').children(
+					Admonition(h, {
+						type: 'warning',
+						header: t(messages.deleteWarning),
+						body: t(messages.deleteWarningBody),
+					}).class('shadow-none'),
+					InlineBackup(h, {
+						key: `backup:${model.removing.opening}`,
+						props: {
+							of:
+								where._tag === 'Core'
+									? { _tag: 'Server', coreId: where.coreId, serverId: instanceId }
+									: { _tag: 'Instance', instanceId, name: instance?.name ?? '' },
+							name: removedTitles === '' ? 'Before deletion' : `Before deletion (${removedTitles})`,
+							shiftSkips: true,
+						},
+						onEmit: { Busy: ({ busy }) => ContentMessage.ChangedBackup({ running: busy }) },
+					}),
+				),
 				confirmLabel: t(messages.deleteCount, removing),
 				warning: true,
+				disabled: locked || model.removing.backingUp,
 				onConfirm: ContentMessage.ConfirmedRemove(),
 				onClose: ContentMessage.ClosedRemove(),
+			}),
+			UnknownFileWarningModal(h, {
+				key: 'unknown-file',
+				props: {
+					open: model.uploading.open,
+					mode: 'mod',
+					fileName: model.uploading.unknown[0]?.name ?? '',
+					externalFiles: [],
+					offerSandbox: model.uploading.offerSandbox,
+				},
+				onEmit: {
+					Continue: ({ dontShowAgain }) => ContentMessage.ConfirmedUnknownFile({ dontShowAgain }),
+					Sandbox: () => ContentMessage.ClickedSandbox(),
+					Hide: () => ContentMessage.ClosedUnknownFile(),
+				},
 			}),
 			ConfirmDelete(h, {
 				key: 'delete-group',
@@ -950,12 +1220,16 @@ export const ContentList = ContentListNoDeps.pipe(
 			GetProject.layer,
 			GetVersion.layer,
 			GetTeamMembers.layer,
+			GetOrganization.layer,
 			ChangeContent.layer,
 			ChangeContentGroups.layer,
+			CheckFiles.layer,
 			RefreshUpdates.layer,
+			RetryContent.layer,
 			SaveContentView.layer,
 			SetSides.layer,
 			ShowTab.layer,
+			StopWarning.layer,
 			UploadContent.layer,
 		),
 	),

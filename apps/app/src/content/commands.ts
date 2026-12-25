@@ -1,13 +1,23 @@
 import { ContentGroups } from '@amberite/client-runtime/queries/content/ContentGroups'
-import { ContentGroup, ContentSide } from '@amberite/contracts/engine'
+import {
+	InstanceContent,
+	LinkedModpack,
+	LinkedModpackContent,
+} from '@amberite/client-runtime/queries/content/InstanceContent'
+import { Desktop } from '@amberite/client-runtime/desktop'
+import { Engine } from '@amberite/client-runtime/engine'
+import { Modrinth } from '@amberite/client-runtime/modrinth'
+import { ContentGroup, type ContentRow, ContentSide, SandboxMode } from '@amberite/contracts/engine'
 import { Where } from '@amberite/client-runtime/instances'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Hex from 'effect/encoding/Hex'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Command, Router } from 'effect/ui'
 
 import { causeMessage } from '../causeMessage.ts'
+import { enableSandbox, offersSandbox } from '../playing/sandbox.ts'
 import { applyGroupChange, GroupChange } from './content-groups.ts'
 import { engines, onEngine } from './engineCall.ts'
 import { ContentChange, ContentMessage } from './message.ts'
@@ -15,6 +25,24 @@ import { tryEach } from './tryEach.ts'
 import { upload } from './upload.ts'
 
 const At = { where: Where, instanceId: Schema.String }
+const Files = Schema.Array(Schema.instanceOf(File))
+
+/** A server's files as a change will leave them, so that a click shows before its Core answers. */
+const onServer = (
+	{ where, instanceId }: { readonly where: Where; readonly instanceId: string },
+	paths: ReadonlyArray<string>,
+	change: <F extends Pick<ContentRow, 'enabled' | 'server'>>(file: F) => F,
+) =>
+	where._tag === 'Local'
+		? []
+		: [
+				InstanceContent.patch({ where, instanceId }, (rows) =>
+					rows.map((row) => (paths.includes(row.path) ? change(row) : row)),
+				),
+				LinkedModpackContent.patch({ where, instanceId }, (items) =>
+					items.map((item) => (paths.includes(item.file_path) ? change(item) : item)),
+				),
+			]
 
 /**
  * Changes files of the list, one after another; the list's watch shows each as it lands. One that
@@ -23,6 +51,14 @@ const At = { where: Where, instanceId: Schema.String }
 export class ChangeContent extends Command.Service<ChangeContent>()('content/ChangeContent', {
 	args: { ...At, paths: Schema.Array(Schema.String), change: ContentChange },
 	success: ContentMessage,
+	// A second click on a file waits for the first; other files don't.
+	mode: 'queue',
+	group: ['paths'],
+	optimistic: ({ change, paths, ...at }) =>
+		change === 'enable' || change === 'disable'
+			? onServer(at, paths, (file) => ({ ...file, enabled: change === 'enable' }))
+			: [],
+	invalidates: ({ where, instanceId }) => [LinkedModpackContent.entry({ where, instanceId })],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -42,8 +78,6 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 										})
 									case 'remove':
 										return yield* engine.RemoveProject(file)
-									case 'update':
-										return yield* engine.UpdateProject(file)
 									case 'freeze':
 									case 'unfreeze':
 										return yield* engine.SetProjectLocked({
@@ -60,10 +94,11 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 							const failed = failures.map(({ item }) => item)
 							const error = Option.getOrUndefined(Cause.findErrorOption(first.cause))
 							return error?._tag === 'FileBusy'
-								? ContentMessage.FileInUse({ paths, failed, path: error.path })
+								? ContentMessage.FileInUse({ paths, failed, change, path: error.path })
 								: ContentMessage.FailedChange({
 										paths,
 										failed,
+										change,
 										reason: causeMessage(first.cause),
 									})
 						}),
@@ -72,6 +107,7 @@ export class ChangeContent extends Command.Service<ChangeContent>()('content/Cha
 								ContentMessage.FailedChange({
 									paths,
 									failed: paths,
+									change,
 									reason: causeMessage(cause),
 								}),
 							),
@@ -90,6 +126,21 @@ export class SetSides extends Command.Service<SetSides>()('content/SetSides', {
 		sides: Schema.Array(Schema.Struct({ side: ContentSide, enabled: Schema.Boolean })),
 	},
 	success: ContentMessage,
+	mode: 'queue',
+	group: ['path'],
+	optimistic: ({ path, sides, ...at }) =>
+		onServer(at, [path], (file) =>
+			sides.reduce(
+				(file, { side, enabled }) =>
+					file.server === undefined
+						? file
+						: side === 'player'
+							? { ...file, server: { ...file.server, disabled_player: !enabled } }
+							: { ...file, server: { ...file.server, disabled_server: !enabled } },
+				file,
+			),
+		),
+	invalidates: ({ where, instanceId }) => [LinkedModpackContent.entry({ where, instanceId })],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -131,6 +182,7 @@ export class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/R
 								ContentMessage.FailedChange({
 									paths: [],
 									failed: [],
+									change: null,
 									reason: causeMessage(cause),
 								}),
 						}),
@@ -140,26 +192,111 @@ export class RefreshUpdates extends Command.Service<RefreshUpdates>()('content/R
 	)
 }
 
-/** Adds files the user picked or dropped, as content of the instance. */
+/** Reads the content and its linked modpack again. */
+export class RetryContent extends Command.Service<RetryContent>()('content/RetryContent', {
+	args: At,
+	success: ContentMessage,
+	invalidates: (at) => [InstanceContent.entry(at), LinkedModpack.entry(at)],
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() => Effect.succeed(ContentMessage.Ignored())),
+	)
+}
+
+/** Whether Modrinth knows `file`. When it can't say, the file counts as known. */
+const isKnown = Effect.fn('isKnown')(
+	function* (modrinth: Modrinth['Service'], file: File) {
+		const bytes = yield* Effect.promise(() => file.arrayBuffer())
+		const digest = yield* Effect.promise(() => crypto.subtle.digest('SHA-1', bytes))
+		yield* modrinth.api.versions.getVersionFromHash({
+			params: { hash: Hex.encode(new Uint8Array(digest)) },
+			query: { algorithm: 'sha1' },
+		})
+		return true
+	},
+	Effect.catchTags({ HashNotFound: () => Effect.succeed(false) }),
+	Effect.catchCause(() => Effect.succeed(true)),
+)
+
+/** Finds the picked files Modrinth doesn't know, unless the settings say not to warn about them. */
+export class CheckFiles extends Command.Service<CheckFiles>()('content/CheckFiles', {
+	args: { where: Where, sandbox: Schema.NullOr(SandboxMode), files: Files },
+	success: ContentMessage,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Effect.all([Modrinth, Desktop]),
+			([modrinth, desktop]) =>
+				({ where, sandbox, files }) =>
+					Effect.gen(function* () {
+						const known = ContentMessage.CheckedFiles({ files, unknown: [], offerSandbox: false })
+						const settings = yield* desktop.GetClientSettings()
+						if (!settings.warnOnUnknownModpacks) return known
+						const [unknown, rest] = yield* Effect.partition(files, (file) =>
+							Effect.flatMap(isKnown(modrinth, file), (found) =>
+								found ? Effect.succeed(file) : Effect.fail(file),
+							),
+						)
+						return ContentMessage.CheckedFiles({
+							files: rest,
+							unknown,
+							offerSandbox: where._tag === 'Local' && (yield* offersSandbox(desktop, sandbox)),
+						})
+					}).pipe(
+						Effect.catch(({ message }) =>
+							Effect.succeed(ContentMessage.FailedUpload({ reason: message })),
+						),
+					),
+		),
+	)
+}
+
+/** Stops the warning about files Modrinth doesn't know, here and wherever else the App gives it. */
+export class StopWarning extends Command.Service<StopWarning>()('content/StopWarning', {
+	args: {},
+	success: ContentMessage,
+}) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.GetClientSettings().pipe(
+					Effect.flatMap((settings) =>
+						desktop.SetClientSettings({ settings: { ...settings, warnOnUnknownModpacks: false } }),
+					),
+					Effect.ignore,
+					Effect.as(ContentMessage.Ignored()),
+				),
+		),
+	)
+}
+
+/** Adds files the user picked, as content of the instance, with its sandbox turned on first if asked. */
 export class UploadContent extends Command.Service<UploadContent>()('content/UploadContent', {
-	args: { ...At, files: Schema.Array(Schema.instanceOf(File)) },
+	args: { ...At, files: Files, sandbox: Schema.Boolean },
 	success: ContentMessage,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			engines,
 			(context) =>
-				({ where, instanceId, files }) =>
-					onEngine(where, (engine) =>
-						upload(
-							engine,
-							instanceId,
-							'content',
-							files.map((file) => ({ path: file.name, file })),
+				({ where, instanceId, files, sandbox }) =>
+					Effect.andThen(
+						sandbox
+							? Effect.flatMap(Engine, (engine) => enableSandbox(engine, instanceId))
+							: Effect.void,
+						onEngine(where, (engine) =>
+							upload(
+								engine,
+								instanceId,
+								'content',
+								files.map((file) => ({ path: file.name, file })),
+							),
 						),
 					).pipe(
 						Effect.matchCause({
-							onSuccess: () => ContentMessage.FinishedUpload({ count: files.length }),
+							onSuccess: () =>
+								ContentMessage.FinishedUpload({ names: files.map(({ name }) => name) }),
 							onFailure: (cause) => ContentMessage.FailedUpload({ reason: causeMessage(cause) }),
 						}),
 						Effect.provideContext(context),

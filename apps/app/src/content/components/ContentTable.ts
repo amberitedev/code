@@ -13,8 +13,7 @@ import type { ContentSection, layOut } from '../content-view.ts'
 import type { ContentEntry } from '../content.ts'
 import { ContentMessage } from '../message.ts'
 import { messages, sectionLabels } from '../messages.ts'
-import { isOn } from '../sides.ts'
-import { CONTENT_LAYOUT, ContentRow, SIDES_LAYOUT } from './ContentRow.ts'
+import { CONTENT_LAYOUT, ContentRow, SERVER_LAYOUT, SIDES_LAYOUT } from './ContentRow.ts'
 import { ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
 import { EnabledForHeader } from './EnabledFor.ts'
 import type { SwitchTarget } from './SwitchVersionModal.ts'
@@ -33,7 +32,9 @@ export const ContentTable = (
 		intl,
 		list,
 		linksOf,
-		readOnly,
+		menus,
+		locked,
+		refused,
 		selected,
 		busy,
 		stuck,
@@ -42,7 +43,11 @@ export const ContentTable = (
 		readonly intl: VIntl
 		readonly list: ReturnType<typeof layOut>
 		readonly linksOf: (entry: ContentEntry) => RowLinks
-		readonly readOnly: boolean
+		/** Whether a row ends in a menu, which only an instance's does. */
+		readonly menus: boolean
+		/** Nothing can be changed now, and why when there is something to say. */
+		readonly locked: boolean
+		readonly refused: string | undefined
 		/** Paths of the selected files and of those a change is running on. */
 		readonly selected: ReadonlyArray<string>
 		readonly busy: ReadonlyArray<string>
@@ -53,14 +58,14 @@ export const ContentTable = (
 	},
 ) => {
 	const t = intl.formatMessage
-	const layout = list.sides ? SIDES_LAYOUT : CONTENT_LAYOUT
+	const layout = list.sides ? SIDES_LAYOUT : menus ? CONTENT_LAYOUT : SERVER_LAYOUT
 	const grouped = list.sections.length > 0
 	const custom = list.groupBy === 'custom'
 	const sections: ReadonlyArray<ContentSection> = grouped
 		? list.sections
 		: [{ id: list.type, group: null, entries: list.shown, collapsed: false }]
 	const draggable = custom && sections.length > 1
-	const paths = readOnly ? [] : list.shown.map(({ row }) => row.path)
+	const paths = locked ? [] : list.shown.map(({ row }) => row.path)
 	const allSelected = paths.length > 0 && paths.every((path) => selected.includes(path))
 	const someSelected = !allSelected && paths.some((path) => selected.includes(path))
 	const columnHeader = (label: string) =>
@@ -72,23 +77,24 @@ export const ContentTable = (
 		return ContentRow(h, {
 			entry,
 			intl,
-			readOnly,
+			layout,
 			selected: selected.includes(path),
-			busy: busy.includes(path),
+			disabled: locked || busy.includes(path),
+			refused: locked ? refused : busy.includes(path) ? t(messages.pleaseWait) : undefined,
+			menu: menus,
 			dragHandle: draggable,
 			projectHref: links.project,
 			versionHref: links.version,
 			onSelect: (range) => ContentMessage.SelectedRow({ path, range }),
 			onPress: ContentMessage.Ignored(),
 			onToggle: (enabled) =>
-				// Its file is on already, only no side has it.
-				entry.row.enabled && !isOn(entry)
-					? ContentMessage.RestoredSides({ path })
-					: ContentMessage.ClickedChange({
-							paths: [path],
-							change: enabled ? 'enable' : 'disable',
+				ContentMessage.ClickedChange({ paths: [path], change: enabled ? 'enable' : 'disable' }),
+			onUpdate:
+				links.switchTarget === undefined || entry.update === null
+					? undefined
+					: ContentMessage.ClickedSwitchVersion({
+							target: { ...links.switchTarget, initialVersionId: entry.update },
 						}),
-			onUpdate: ContentMessage.ClickedChange({ paths: [path], change: 'update' }),
 			onRemove: (immediately) => ContentMessage.ClickedRemove({ paths: [path], immediately }),
 			onFreeze: (locked) =>
 				ContentMessage.ClickedChange({ paths: [path], change: locked ? 'freeze' : 'unfreeze' }),
@@ -186,7 +192,7 @@ export const ContentTable = (
 						),
 						list.sides && EnabledForHeader(h, intl),
 						columnHeader(t(commonMessages.versionLabel)).class(layout.wideOnly),
-						!readOnly && columnHeader(t(commonMessages.actionsLabel)).class('text-right'),
+						columnHeader(t(commonMessages.actionsLabel)).class('text-right'),
 					),
 				list.shown.length === 0 && !grouped
 					? h.div
@@ -200,7 +206,7 @@ export const ContentTable = (
 									rows: entries.map(({ row }) => row.path),
 								})),
 								selected,
-								disabled: !custom || readOnly,
+								disabled: !custom || locked,
 							},
 							onEmit: {
 								Moved: ({ ids, group }) => ContentMessage.MovedRows({ paths: ids, section: group }),
@@ -242,7 +248,7 @@ export const ContentTable = (
 																		: index % 2 === 1
 																			? 'bg-surface-1.5'
 																			: 'bg-surface-2',
-																draggable && !readOnly && 'hover:brightness-[1.15]',
+																draggable && !locked && 'hover:brightness-[1.15]',
 																rows.dragging.includes(entry.row.path) && 'opacity-50',
 															),
 													),
@@ -259,7 +265,7 @@ export const ContentTable = (
 												draw: (path) => {
 													const entry = list.shown.find(({ row }) => row.path === path)
 													if (entry === undefined) return undefined
-													const content = summarize(entry)
+													const content = summarize(entry, intl)
 													return h.div
 														.class(
 															'relative grid w-[34rem] max-w-[calc(100vw-2rem)] grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] items-center gap-x-4 rounded-2xl border border-solid border-surface-5 bg-surface-2 px-3 py-3 opacity-95 shadow-lg',

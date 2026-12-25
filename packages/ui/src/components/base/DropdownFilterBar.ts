@@ -584,7 +584,11 @@ export const DropdownFilterBar = Html.component({
 					return Button(h, { type: active ? 'base' : 'outlined' })
 						.key(`quick:${quick.key}:${quick.value}`)
 						.attr('aria-pressed', active ? 'true' : 'false')
-						.class(pillClass(compact), '!gap-1.5 !font-medium', !active && '!text-primary')
+						.class(
+							pillClass(compact),
+							'!gap-1.5 !font-medium',
+							active ? '!bg-button-bgSelected !text-button-textSelected' : '!text-primary',
+						)
 						.on('click', Message.Picked({ key: quick.key, item: OPTION + quick.value }))
 						.children(quick.icon?.(h).attr('aria-hidden', 'true'), quick.label)
 				}),

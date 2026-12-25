@@ -122,7 +122,7 @@ const FADES = {
 const BADGE_CLASS =
 	'shrink-0 rounded-full bg-brand-highlight px-1.5 py-0.5 text-xs font-bold text-brand'
 const RAIL_ITEM_CLASS =
-	'relative flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg border-none px-4 text-left text-base leading-5 font-medium no-underline transition-all active:scale-[0.97]'
+	'relative flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-[14px] border-none px-4 text-left text-base leading-5 font-semibold no-underline transition-all active:scale-[0.97]'
 const RAIL_TRANSITION = 'duration-200 ease-out motion-reduce:transition-none'
 
 /**
@@ -330,7 +330,7 @@ export const TabbedModal = Html.component({
 					trigger: tabElement(tab)
 						.attrs({ 'aria-current': isSelected ? 'page' : undefined })
 						.class(
-							'flex min-w-0 shrink-0 scroll-my-8 cursor-pointer items-center gap-2 rounded-lg border-none px-4 py-2.5 text-left text-base leading-5 font-medium no-underline transition-all active:scale-[0.97]',
+							'flex min-w-0 shrink-0 scroll-my-8 cursor-pointer items-center gap-2 rounded-[14px] border-none px-4 py-2.5 text-left text-base leading-5 font-semibold no-underline transition-all active:scale-[0.97]',
 							tabColors(isSelected),
 						)
 						.children(
@@ -415,7 +415,7 @@ export const TabbedModal = Html.component({
 				disableClose,
 				bodyClass: [
 					'!bg-surface-3 [&>[data-modal-content]]:flex [&>[data-modal-content]]:flex-1',
-					!mobile && '!rounded-xl',
+					!mobile && '!rounded-[20px]',
 					!mobile &&
 						(short ? 'h-[min(800px,calc(100dvh-6rem))]' : 'h-[min(1024px,calc(100dvh-6rem))]'),
 				]

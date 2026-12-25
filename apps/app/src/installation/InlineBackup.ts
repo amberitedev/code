@@ -1,6 +1,8 @@
 import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
+import { ServerBackups } from '@amberite/client-runtime/servers'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import CheckCircleIcon from '@modrinth/assets/icons/check-circle.svg?view'
@@ -8,7 +10,9 @@ import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -39,6 +43,11 @@ const messages = defineMessages({
 		defaultMessage:
 			'Creating a backup may take several minutes depending on the size of your server.',
 	},
+	inProgress: {
+		id: 'content.inline-backup.backup-in-progress',
+		defaultMessage:
+			"A backup is in progress, it's recommended to wait for it to finish before performing this action.",
+	},
 	shiftHint: {
 		id: 'content.inline-backup.shift-click-hint',
 		defaultMessage: 'Hold Shift while clicking to skip confirmation.',
@@ -61,6 +70,9 @@ export const nextBackupName = (name: string, taken: ReadonlyArray<string>) => {
 		.filter(Number.isFinite)
 	return `${prefix}${Math.max(0, ...numbers) + 1}`
 }
+
+/** What a Core takes as a backup's name. */
+const LONGEST_NAME = 64
 
 const Message = UiSchema.TaggedEnum({
 	ClickedCreate: {},
@@ -93,7 +105,10 @@ class MakeBackup extends Command.Service<MakeBackup>()('installation/MakeBackup'
 					Server: ({ coreId, serverId }) =>
 						onCore(cores, coreId, (core) =>
 							Effect.gen(function* () {
-								const { backupId } = yield* core.CreateBackup({ serverId, name })
+								const { backupId } = yield* core.CreateBackup({
+									serverId,
+									name: name.slice(0, LONGEST_NAME),
+								})
 								const ended = yield* core.WatchBackups({ serverId }).pipe(
 									Stream.map(({ backups }) => backups.find(({ id }) => id === backupId)?.status),
 									Stream.filter((status) => status === 'done' || status === 'error'),
@@ -130,6 +145,13 @@ export const InlineBackup = Html.component({
 	message: Message,
 	events: InlineBackupEvents,
 	reads: { intl: I18n },
+	queries: {
+		backups: {
+			query: ServerBackups,
+			args: ({ props: { of } }) =>
+				of._tag === 'Server' ? { coreId: of.coreId, serverId: of.serverId } : undefined,
+		},
+	},
 })
 	.make({
 		init: () => ({ made: null }),
@@ -144,6 +166,11 @@ export const InlineBackup = Html.component({
 			const t = h.reads.intl.formatMessage
 			const running = h.isRunning(MakeBackup)
 			const isServer = h.props.of._tag === 'Server'
+			const { backups } = h.queries
+			const another =
+				!running &&
+				AsyncResult.isSuccess(backups) &&
+				backups.value.activeOperations.some(({ operationType }) => operationType === 'create')
 			return h.div.class('flex flex-col gap-3').children(
 				h.span
 					.class('text-primary')
@@ -152,13 +179,17 @@ export const InlineBackup = Html.component({
 					),
 				h.div.class('flex items-center gap-2').children(
 					made === null
-						? Button(h, { disabled: running })
-								.key('create')
-								.on('click', Message.ClickedCreate())
-								.children(
-									PlusIcon(h).class('size-5').attr('aria-hidden', 'true'),
-									t(running ? messages.backingUp : messages.create),
-								)
+						? HoverTip(h, {
+								key: 'create',
+								text: another ? t(messages.inProgress) : undefined,
+								labelled: false,
+								trigger: Button(h, { disabled: running || another })
+									.on('click', Message.ClickedCreate())
+									.children(
+										PlusIcon(h).class('size-5').attr('aria-hidden', 'true'),
+										t(running ? messages.backingUp : messages.create),
+									),
+							})
 						: made
 							? h.div
 									.key('made')
@@ -171,14 +202,17 @@ export const InlineBackup = Html.component({
 									.class('text-sm text-red')
 									.children(t(messages.failed)),
 					isServer &&
-						TriangleAlertIcon(h)
-							.key('slow')
-							.class('size-5 shrink-0 text-orange')
-							.attrs({ role: 'img', 'aria-label': t(messages.takesAWhile) }),
+						HoverTip(h, {
+							key: 'slow',
+							text: t(messages.takesAWhile),
+							trigger: TriangleAlertIcon(h).class(
+								'size-5 shrink-0 text-orange hover:brightness-110',
+							),
+						}),
 				),
 				h.props.shiftSkips &&
 					h.span.key('hint').class('text-secondary').children(t(messages.shiftHint)),
 			)
 		},
 	})
-	.pipe(Component.provide(MakeBackup.layer))
+	.pipe(Component.provide(Layer.mergeAll(MakeBackup.layer, ServerBackups.layer)))

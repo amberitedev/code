@@ -21,7 +21,13 @@ it.effect('a file that fails leaves the rest of a bulk change to go', () => {
 				paths,
 				change: 'remove',
 			}),
-		).toEqual({ _tag: 'FileInUse', paths, failed: ['mods/held.jar'], path: 'mods/held.jar' })
+		).toEqual({
+			_tag: 'FileInUse',
+			paths,
+			failed: ['mods/held.jar'],
+			change: 'remove',
+			path: 'mods/held.jar',
+		})
 		expect(removed).toEqual(['mods/a.jar', 'mods/b.jar'])
 	}).pipe(
 		Effect.provide(

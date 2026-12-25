@@ -11,7 +11,6 @@ import { FileTreeSelect } from '@amberite/ui/components/base/FileTreeSelect'
 import { Tabs } from '@amberite/ui/components/base/Tabs'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { SharedFilesStorageMeter } from '@amberite/ui/components/sharing/SharedFilesStorageMeter'
-import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { ContentDiffList } from '@amberite/ui/layouts/shared/installation-settings/components/ContentDiffList'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -30,9 +29,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../../causeMessage.ts'
-import { OpenedSettings, Settings } from '../../shell/open-settings.ts'
 import { isBehind, LinkedServer } from '../linked-servers.ts'
-import { accountStorage } from '../push-storage.ts'
 import { Pushes, StartedPush } from '../pushes.ts'
 import { shareDiffItems } from '../share-diff.ts'
 import { ShareFailed, shareFailed, shareFailedNotification } from '../share-errors.ts'
@@ -74,7 +71,17 @@ const messages = defineMessages({
 		id: 'servers.play.push-restart-and-play',
 		defaultMessage: 'Push, restart and play',
 	},
-	playDescription: {
+	pushAndStart: { id: 'servers.power.push-and-start', defaultMessage: 'Push update and start' },
+	pushAndRestart: {
+		id: 'servers.power.push-and-restart',
+		defaultMessage: 'Push update and restart',
+	},
+	restartDescription: {
+		id: 'servers.power.share-changes-restart-body',
+		defaultMessage:
+			'Restarting the server will push these changes to all invited players. They will be asked to update their instance the next time they play.',
+	},
+	startDescription: {
 		id: 'servers.play.share-changes-play-body',
 		defaultMessage:
 			'Starting the server will push these changes to all invited players. They will be asked to update their instance the next time they play.',
@@ -108,15 +115,6 @@ const messages = defineMessages({
 		defaultMessage: 'Could not refresh the changes. Retry before publishing.',
 	},
 	retry: { id: 'servers.play.retry', defaultMessage: 'Retry' },
-	overAccount: {
-		id: 'sharing.publish.storage.over-account',
-		defaultMessage:
-			'This push may need more than your {limit} of shared storage. Untick some files, or free space in Settings > Sharing.',
-	},
-	openSettings: {
-		id: 'sharing.publish.open-settings',
-		defaultMessage: 'Open Settings > Sharing',
-	},
 	playersHeader: {
 		id: 'instance.linked-servers.players-online.header',
 		defaultMessage: 'Players are online',
@@ -136,6 +134,13 @@ const messages = defineMessages({
 	},
 })
 
+const PUSH_LABELS = {
+	push: messages.publishButton,
+	play: messages.pushAndPlay,
+	start: messages.pushAndStart,
+	restart: messages.pushAndRestart,
+}
+
 const Tab = Schema.Literals(['changes', 'files'])
 
 const Message = UiSchema.TaggedEnum({
@@ -150,7 +155,6 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 	Pushed: { sharedInstanceId: Schema.String, restart: Schema.Boolean },
 	FailedPush: { failed: ShareFailed },
-	ClickedSettings: {},
 })
 type Message = typeof Message.Type
 
@@ -269,8 +273,8 @@ export const PublishModalNoDeps = Html.component({
 				coreId: Schema.String,
 				/** It runs, so what changed needs a restart to take effect. */
 				running: Schema.Boolean,
-				/** The server is played once the push went through. */
-				thenPlay: Schema.Boolean,
+				/** What its parent has the server do once the push went through. */
+				before: Schema.NullOr(Schema.Literals(['play', 'start', 'restart'])),
 			}),
 		),
 		/** A member's share: nothing is published, and only their servers apply its latest version. */
@@ -295,10 +299,6 @@ export const PublishModalNoDeps = Html.component({
 					? { where: whereOf(props.server), instanceId: props.instanceId }
 					: undefined,
 			onChange: () => Message.ChangedPreview(),
-		},
-		storage: {
-			query: AccountShareStorage,
-			args: ({ props }) => (props.memberOf === undefined ? {} : undefined),
 		},
 	},
 }).make({
@@ -395,11 +395,6 @@ export const PublishModalNoDeps = Html.component({
 					? $.send(Notifications, notification).emit(PublishModalEvents.Closed({ pushed: null }))
 					: $.evolve({ phase: 'review' }).send(Notifications, notification)
 			},
-			// Settings take the review's place, so two modals never stack.
-			ClickedSettings: () =>
-				$.evolve({ phase: 'closed' })
-					.send(Settings, OpenedSettings({ tab: 'sharing' }))
-					.emit(PublishModalEvents.Closed({ pushed: null })),
 		})
 	},
 	view: (h, model) => {
@@ -407,7 +402,7 @@ export const PublishModalNoDeps = Html.component({
 		const t = intl.formatMessage
 		const { servers = [], memberOf, server } = h.props
 		const pushing = model.phase === 'pushing'
-		const { preview: loaded, storage } = h.queries
+		const { preview: loaded } = h.queries
 		const failed = memberOf === undefined && AsyncResult.isFailure(loaded)
 		const preview =
 			memberOf !== undefined
@@ -422,13 +417,17 @@ export const PublishModalNoDeps = Html.component({
 		const restarts =
 			server === undefined
 				? servers.length > 0
-				: server.running && preview !== null && preview.diffs.length > 0
+				: server.running &&
+					server.before !== 'restart' &&
+					preview !== null &&
+					preview.diffs.length > 0
 		// A member's server can always be told to apply the latest version.
 		const behind =
 			memberOf !== undefined ||
 			(preview !== null && servers.some((server) => isBehind(server, preview)))
 		const disabled =
 			preview === null ||
+			(memberOf === undefined && loaded.waiting) ||
 			pushing ||
 			bytes > MAX_SHARE_BYTES ||
 			(server === undefined &&
@@ -436,10 +435,6 @@ export const PublishModalNoDeps = Html.component({
 				preview.diffs.length === 0 &&
 				added.length === 0 &&
 				removed.length === 0)
-		const account =
-			preview !== null && AsyncResult.isSuccess(storage)
-				? accountStorage(preview, chosen, storage.value)
-				: null
 		const changes = model.tab === 'changes'
 
 		const body = h.div.children(
@@ -460,9 +455,11 @@ export const PublishModalNoDeps = Html.component({
 						t(
 							!changes
 								? messages.filesDescription
-								: server?.thenPlay
-									? messages.playDescription
-									: messages.changesDescription,
+								: server?.before === 'restart'
+									? messages.restartDescription
+									: server?.before
+										? messages.startDescription
+										: messages.changesDescription,
 						),
 					),
 				failed &&
@@ -504,21 +501,9 @@ export const PublishModalNoDeps = Html.component({
 						Opened: () => undefined,
 					},
 				}),
-				h.div.class('flex flex-col gap-4 px-6 pt-4').children(
-					SharedFilesStorageMeter(h, { intl, used: bytes, limit: MAX_SHARE_BYTES }),
-					account?.over === true &&
-						Admonition(h, {
-							type: 'warning',
-							body: t(messages.overAccount, {
-								limit: useFormatBytes(intl)(account.allowance, 0),
-							}),
-							actions: [
-								Button(h, { size: 'sm', disabled: pushing })
-									.on('click', Message.ClickedSettings())
-									.children(t(messages.openSettings)),
-							],
-						}).class('shadow-none'),
-				),
+				h.div
+					.class('flex flex-col gap-4 px-6 pt-4')
+					.children(SharedFilesStorageMeter(h, { intl, used: bytes, limit: MAX_SHARE_BYTES })),
 			),
 		)
 
@@ -544,7 +529,11 @@ export const PublishModalNoDeps = Html.component({
 								.on('click', Message.ClickedPush({ restart: true }))
 								.children(
 									RotateCounterClockwiseIcon(h).attr('aria-hidden', 'true'),
-									t(server?.thenPlay ? messages.pushRestartAndPlay : messages.pushAndRestartButton),
+									t(
+										server?.before === 'play'
+											? messages.pushRestartAndPlay
+											: messages.pushAndRestartButton,
+									),
 								),
 							menuLabel: t(messages.moreOptions),
 							options: [
@@ -562,7 +551,7 @@ export const PublishModalNoDeps = Html.component({
 							.on('click', Message.ClickedPush({ restart: false }))
 							.children(
 								UploadIcon(h).attr('aria-hidden', 'true'),
-								t(server?.thenPlay ? messages.pushAndPlay : messages.publishButton),
+								t(PUSH_LABELS[server?.before ?? 'push']),
 							),
 			),
 		)
@@ -621,7 +610,6 @@ export const PublishModal = PublishModalNoDeps.pipe(
 	Component.provide(
 		Layer.mergeAll(
 			PublishPreview.layer,
-			AccountShareStorage.layer,
 			PublishShare.layer,
 			PublishServer.layer,
 			RetryPreview.layer,

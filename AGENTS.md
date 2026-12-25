@@ -103,6 +103,7 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `packages/prewarm` - TypeScript. Builds the dev App and Core once per set of Rust inputs and shares them between checkouts, and runs Cargo tests and Clippy, for the dev runner.
 - `packages/modrinth-ui-dev` - TypeScript. Runs the UI of any version of Modrinth App in a browser, Modrinth Hosting included, without Rust: `vp run modrinth:dev [ref]`. Use it to see how Modrinth does something. [How it works](docs/internals/modrinth-ui-dev.md).
 - `packages/connect` - Rust. Direct connections between Apps and Cores with no port forwarded. Imports none of our crates.
+- `packages/mcrun` - Rust. Runs Minecraft servers and games, and installs Java, for any program. It becomes its own tool later, so it stands alone: of our crates it imports only rsfx, reads no file outside its folder, and nothing in it is about Amberite. CI checks the first two.
 - `packages/effect-rs` - rsfx, the bridge between Rust and TypeScript Effect, as a git submodule. To use rsfx, read `packages/effect-rs/LLMS.md`. Fix an rsfx bug in rsfx, never around it: the submodule checks out with no branch, so switch to one, commit, push it to effect-rs and open a pull request there, then commit the moved submodule in Amberite. Push rsfx first, or Amberite points at a commit nobody else can fetch.
 - `apps/app` - Effect UI. The App's UI.
 - `packages/client-runtime` - TypeScript. The Effect services the App calls: the backend, the desktop host, Cores and Modrinth.

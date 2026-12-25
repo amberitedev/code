@@ -109,13 +109,18 @@ it.effect('an instance from a modpack file is unlinked before it is shared', () 
 	),
 )
 
+// Narrow windows draw the same people as cards, so a button is there twice.
+const removeAna = HtmlLocator.role('button', { name: 'Revoke access for ana' }).pipe(
+	Locator.inside(HtmlLocator.role('table')),
+)
+
 it.effect('an owner removes a member once they confirm', () =>
 	scene((s) =>
 		s
 			.loaded('instance', shared)
 			.loaded('members', [ana, bo])
 			.expectMount(FocusInputOnClick({}))
-			.click(HtmlLocator.role('button', { name: 'Revoke access for ana' }))
+			.click(removeAna)
 			.click(HtmlLocator.role('button', { name: 'Revoke access' }))
 			.expectExact(
 				ShareAction.make({ instanceId: 'Skyblock', change: { _tag: 'Remove', userId: 'ana' } }),

@@ -3,8 +3,10 @@ import { Collapsible } from '@amberite/ui/components/base/Collapsible'
 import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
-import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
+import { commonMessages, formatProjectTypeSentence } from '@amberite/ui/utils/common-messages'
 import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
+import LockIcon from '@modrinth/assets/icons/lock.svg?view'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import type { Html } from 'effect/ui/html'
@@ -18,6 +20,10 @@ const messages = defineMessages({
 		defaultMessage: 'This project does not support this loader.',
 	},
 	loader: { id: 'creation-flow.modal.custom-setup.loader.label', defaultMessage: 'Loader' },
+	lockedLoader: {
+		id: 'creation-flow.modal.custom-setup.content-loader.locked',
+		defaultMessage: 'This {projectType} is only available for {loader}',
+	},
 	contentLoader: {
 		id: 'creation-flow.modal.custom-setup.content-loader.label',
 		defaultMessage: 'Content loader',
@@ -30,10 +36,6 @@ const messages = defineMessages({
 		id: 'creation-flow.modal.custom-setup.game-version.placeholder',
 		defaultMessage: 'Select game version',
 	},
-	searchGameVersion: {
-		id: 'creation-flow.modal.custom-setup.game-version.search-placeholder',
-		defaultMessage: 'Search game version...',
-	},
 	loaderVersion: {
 		id: 'creation-flow.modal.custom-setup.loader-version.label',
 		defaultMessage: 'Loader version',
@@ -42,10 +44,6 @@ const messages = defineMessages({
 		id: 'creation-flow.modal.custom-setup.loader-version.placeholder',
 		defaultMessage: 'Select loader version',
 	},
-	searchLoaderVersion: {
-		id: 'creation-flow.modal.custom-setup.loader-version.search-placeholder',
-		defaultMessage: 'Search loader version...',
-	},
 	buildNumber: {
 		id: 'creation-flow.modal.custom-setup.build-number.label',
 		defaultMessage: 'Build number',
@@ -53,10 +51,6 @@ const messages = defineMessages({
 	selectBuildNumber: {
 		id: 'creation-flow.modal.custom-setup.build-number.placeholder',
 		defaultMessage: 'Select build number',
-	},
-	searchBuildNumber: {
-		id: 'creation-flow.modal.custom-setup.build-number.search-placeholder',
-		defaultMessage: 'Search build number...',
 	},
 	stable: {
 		id: 'creation-flow.modal.custom-setup.loader-version-type.stable',
@@ -73,10 +67,6 @@ const messages = defineMessages({
 	noStable: {
 		id: 'creation-flow.modal.custom-setup.loader-version-type.none',
 		defaultMessage: 'No such versions available',
-	},
-	versionsFailed: {
-		id: 'app.new-instance.versions-failed',
-		defaultMessage: 'Could not load the game versions. Check your connection.',
 	},
 })
 
@@ -174,12 +164,11 @@ export const loaderVersionId = (choice: LoaderChoice, versions: LoaderVersions) 
 	if (choice.loader === 'vanilla') return null
 	const list = listOf(versions)
 	const picked = list.find(({ id }) => id === choice.loaderVersionId)?.id
-	const stable = list.find((each) => each.stable)?.id
 	const newest = list[0]?.id ?? null
-	// Paper's builds have no Stable or Latest to pick: its list starts on the newest stable one.
-	if (choice.loader === 'paper') return picked ?? stable ?? newest
-	const type = effectiveType(choice, versions)
-	return type === 'stable' ? (stable ?? newest) : type === 'latest' ? newest : (picked ?? newest)
+	// Paper's builds have no Stable or Latest to pick.
+	const type = choice.loader === 'paper' ? 'other' : effectiveType(choice, versions)
+	if (type === 'other') return picked ?? newest
+	return type === 'stable' ? (list.find((each) => each.stable)?.id ?? newest) : newest
 }
 
 const label = <M>(h: Html.H<M>, text: string) =>
@@ -204,35 +193,30 @@ export const GameVersionField = <M>(
 	const versions = offered(choice, offer)
 	return h.div.class('flex flex-col gap-2').children(
 		label(h, t(commonMessages.gameVersionLabel)),
-		AsyncResult.isFailure(offer.gameVersions) || AsyncResult.isFailure(offer.loaderGameVersions)
-			? h.p.class('m-0 text-red').children(t(messages.versionsFailed))
-			: h.div.class('max-w-72').children(
-					SearchableCombobox(h, {
-						key: 'game-version',
-						props: {
-							options: (versions ?? []).map((id) => ({ value: id, label: id })),
-							value: pickedGameVersion(choice, offer) ?? null,
-							placeholder: t(messages.selectGameVersion),
-							searchPlaceholder: t(messages.searchGameVersion),
-							emptyLabel: t(
-								versions === undefined ? commonMessages.loadingLabel : messages.noVersions,
-							),
-							footer: {
-								label: t(
-									choice.snapshots
-										? commonMessages.hideSnapshotsButton
-										: commonMessages.showAllVersionsButton,
-								),
-								on: choice.snapshots,
-							},
-						},
-						onEmit: {
-							Selected: ({ value }) =>
-								onChange({ ...choice, gameVersion: value, loaderVersionId: null }),
-							FooterClicked: () => onChange({ ...choice, snapshots: !choice.snapshots }),
-						},
-					}),
-				),
+		h.div.class('max-w-72').children(
+			SearchableCombobox(h, {
+				key: 'game-version',
+				props: {
+					options: (versions ?? []).map((id) => ({ value: id, label: id })),
+					value: pickedGameVersion(choice, offer) ?? null,
+					placeholder: t(messages.selectGameVersion),
+					emptyLabel: t(versions === undefined ? commonMessages.loadingLabel : messages.noVersions),
+					footer: {
+						label: t(
+							choice.snapshots
+								? commonMessages.hideSnapshotsButton
+								: commonMessages.showAllVersionsButton,
+						),
+						on: choice.snapshots,
+					},
+				},
+				onEmit: {
+					Selected: ({ value }) =>
+						onChange({ ...choice, gameVersion: value, loaderVersionId: null }),
+					FooterClicked: () => onChange({ ...choice, snapshots: !choice.snapshots }),
+				},
+			}),
+		),
 	)
 }
 
@@ -248,6 +232,7 @@ export const LoaderFields = <M>(
 		offer,
 		loaders,
 		supported,
+		projectType,
 		loaderVersions,
 		onChange,
 	}: {
@@ -256,6 +241,8 @@ export const LoaderFields = <M>(
 		readonly offer: Offer
 		readonly loaders: ReadonlyArray<ModLoader>
 		readonly supported: ReadonlyArray<ModLoader>
+		/** The type of the picked project. One that has a single loader leaves none to pick. */
+		readonly projectType?: string | undefined
 		readonly loaderVersions: LoaderVersions
 		readonly onChange: (choice: LoaderChoice) => M
 	},
@@ -279,7 +266,6 @@ export const LoaderFields = <M>(
 						})),
 						value: loaderVersionId(choice, loaderVersions),
 						placeholder: t(paper ? messages.selectBuildNumber : messages.selectLoaderVersion),
-						searchPlaceholder: t(paper ? messages.searchBuildNumber : messages.searchLoaderVersion),
 						emptyLabel: t(
 							AsyncResult.isSuccess(loaderVersions)
 								? messages.noVersions
@@ -298,18 +284,36 @@ export const LoaderFields = <M>(
 			.class('flex flex-col gap-2')
 			.children(
 				label(h, loaderLabel),
-				SegmentedControl(h, {
-					label: loaderLabel,
-					items: loaders.map((loader) => ({
-						value: loader,
-						label: formatLoaderLabel(loader),
-						disabled: !supported.includes(loader),
-						tooltip: supported.includes(loader) ? undefined : t(messages.unsupportedLoader),
-					})),
-					value: choice.loader,
-					onSelect: (loader) =>
-						onChange({ ...choice, loader, gameVersion: null, loaderVersionId: null }),
-				}),
+				projectType !== undefined && supported.length === 1
+					? HoverTip(h, {
+							key: 'locked',
+							text: t(messages.lockedLoader, {
+								projectType: formatProjectTypeSentence(t, projectType),
+								loader: formatLoaderLabel(choice.loader),
+							}),
+							labelled: false,
+							trigger: h.span
+								.class(
+									'inline-flex h-9 w-fit cursor-default items-center gap-1.5 rounded-xl border border-solid border-brand bg-brand-highlight px-[13px] text-sm font-medium text-brand',
+								)
+								.children(
+									LockIcon(h).attr('aria-hidden', 'true').class('size-4 shrink-0'),
+									formatLoaderLabel(choice.loader),
+								),
+						})
+					: SegmentedControl(h, {
+							key: 'loaders',
+							label: loaderLabel,
+							items: loaders.map((loader) => ({
+								value: loader,
+								label: formatLoaderLabel(loader),
+								disabled: !supported.includes(loader),
+								tooltip: supported.includes(loader) ? undefined : t(messages.unsupportedLoader),
+							})),
+							value: choice.loader,
+							onSelect: (loader) =>
+								onChange({ ...choice, loader, gameVersion: null, loaderVersionId: null }),
+						}),
 			),
 		GameVersionField(h, { intl, choice, offer, onChange }),
 		choice.loader !== 'vanilla' &&

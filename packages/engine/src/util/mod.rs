@@ -5,7 +5,6 @@ pub(crate) mod blocking_reader;
 pub mod content_hash;
 pub mod fetch;
 pub mod io;
-pub mod jre;
 pub mod network;
 pub mod pack_hosts;
 pub mod platform;

@@ -1,7 +1,6 @@
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { IconConfig, ImportLauncherType, type ModLoader } from '@amberite/contracts/engine'
-import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Checkbox } from '@amberite/ui/components/base/Checkbox'
@@ -10,7 +9,6 @@ import {
 	IconEditorModal,
 	randomIcon,
 } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
-import { renderIcon } from '@amberite/ui/components/base/icon-editor-modal/render-icon'
 import { InstanceIconPicker } from '@amberite/ui/components/base/InstanceIconPicker'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
@@ -42,6 +40,7 @@ import {
 	loaderVersionArg,
 	pickedGameVersion,
 } from '../../creation/LoaderFields.ts'
+import { PickedProjectCard } from '../../creation/PickedProjectCard.ts'
 import { ProjectSearch } from '../../creation/ProjectSearch.ts'
 import { TypeStep } from '../../creation/TypeStep.ts'
 import { PickModpackFile } from '../../installation/modpack.ts'
@@ -54,7 +53,7 @@ import {
 	Ticked,
 } from '../../shell/new-instance.ts'
 import { ActionFailed } from '../commands.ts'
-import { RecentIcons } from '../icons.ts'
+import { drawIconFile, RecentIcons } from '../icons.ts'
 import { newInstanceLoaders } from '../newInstance.ts'
 import { GameVersions, LoaderGameVersions, LoaderVersions } from '../versions.ts'
 
@@ -122,8 +121,6 @@ const messages = defineMessages({
 
 const launchers = ImportLauncherType.literals.filter((launcher) => launcher !== 'Unknown')
 
-const failed = (error: { readonly message: string }) => new ActionFailed({ reason: error.message })
-
 const lastSegment = (path: string) => path.split(/[\\/]/).findLast((part) => part !== '') ?? path
 
 /** A launcher folder with instances in it, which the import stage lists. */
@@ -181,20 +178,11 @@ class DetectedLaunchers extends Query.Service<DetectedLaunchers>()('playing/Dete
 	)
 }
 
-/** Draws a generated icon into a file the engine copies as the new instance's icon. */
-const draw = Effect.fn('NewInstance.draw')(function* (
-	fs: FileSystem.FileSystem,
-	config: IconConfig,
-	symbolAsset: string,
-) {
-	const image = yield* Effect.tryPromise({
-		try: async () => new Uint8Array(await (await renderIcon(config, symbolAsset)).arrayBuffer()),
-		catch: () => new ActionFailed({ reason: 'Could not draw the icon.' }),
-	})
-	const path = yield* fs.makeTempFile({ suffix: '.png' }).pipe(Effect.mapError(failed))
-	yield* fs.writeFile(path, image).pipe(Effect.mapError(failed))
-	return { path, config } satisfies ChosenIcon
-})
+const draw = (fs: FileSystem.FileSystem, config: IconConfig, symbolAsset: string) =>
+	Effect.map(
+		drawIconFile(fs, config, symbolAsset),
+		(path) => ({ path, config }) satisfies ChosenIcon,
+	)
 
 /** A random generated icon, drawn to a file. Answers null when there is none to pick. */
 class RandomizeIcon extends Command.Service<RandomizeIcon>()('playing/RandomizeIcon', {
@@ -661,25 +649,7 @@ const NewInstanceModalNoDeps = Html.component({
 			const offer = offerOf(model, h.queries)
 			const version = pickedGameVersion(model.loader, offer)
 			return h.div.class('flex flex-col gap-6').children(
-				project !== null &&
-					h.div.class('flex items-center gap-2.5 rounded-xl bg-surface-2 p-3').children(
-						h.div
-							.class(
-								'size-14 shrink-0 overflow-hidden rounded-2xl border border-solid border-surface-5',
-							)
-							.children(
-								project.iconUrl !== null &&
-									Avatar(h, {
-										props: {
-											src: project.iconUrl,
-											alt: project.title,
-											size: '100%',
-											noShadow: true,
-										},
-									}),
-							),
-						label(project.title),
-					),
+				project !== null && PickedProjectCard(h, { intl, project }),
 				InstanceIconPicker(h, {
 					intl,
 					picture: InstanceIcon(h, {
@@ -715,6 +685,7 @@ const NewInstanceModalNoDeps = Html.component({
 					// From the install dialog every loader is listed, so it shows which ones the project lacks.
 					loaders: fromInstall ? newInstanceLoaders : supported,
 					supported,
+					projectType: project?.projectType,
 					loaderVersions: h.queries.loaderVersions,
 					onChange: (choice) => Message.ChangedLoader({ choice }),
 				}),

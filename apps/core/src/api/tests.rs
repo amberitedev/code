@@ -1439,16 +1439,17 @@ async fn a_failed_loader_install_leaves_the_server_as_it_was() {
     stub::installs(&core.server, [Install::Fail]);
 
     let failed =
-        platform::install(engine, &core.server, &fabric("1.21.4")).await;
+        platform::install(&core.state.servers, &core.server, &fabric("1.21.4"))
+            .await;
     assert!(failed.is_err());
     assert!(!core.state.servers.engine_installing(&core.server));
     let now = platform::platform(engine, &core.server).await.unwrap();
     assert_eq!(now, Some(before));
 }
 
-/// It would open its world with a version whose install was cancelled.
+/// It would open its world with a version whose install was cancelled, or not start at all.
 #[tokio::test]
-async fn a_version_change_core_stopped_during_cannot_start_once_cancelled() {
+async fn a_version_change_core_stopped_during_is_undone_once_cancelled() {
     use crate::servers::platform::{self, Platform};
 
     let core = core().await;
@@ -1463,8 +1464,9 @@ async fn a_version_change_core_stopped_during_cannot_start_once_cancelled() {
         .unwrap();
     stub::installs(&core.server, [Install::Hang]);
     let install = tokio::spawn({
-        let (engine, id) = (Arc::clone(engine), core.server.clone());
-        async move { platform::install(&engine, &id, &vanilla("1.21.4")).await }
+        let (servers, id) =
+            (Arc::clone(&core.state.servers), core.server.clone());
+        async move { platform::install(&servers, &id, &vanilla("1.21.4")).await }
     });
     let token = core.sign_in("owner").await;
     let client = rpc_socket::<EngineRpcs>(&core.router, Some(&token))
@@ -1480,6 +1482,8 @@ async fn a_version_change_core_stopped_during_cannot_start_once_cancelled() {
     // The engine takes the install up again after a restart; what waited for it is gone.
     install.abort();
     let _ = install.await;
+    let taken_up =
+        tokio::spawn(platform::take_up(Arc::clone(&core.state.servers)));
     let (_, execution_id) = engine_run(&core).await;
     // The cancel would put its files over the restored ones.
     let restore = core
@@ -1492,12 +1496,15 @@ async fn a_version_change_core_stopped_during_cannot_start_once_cancelled() {
         Err(crate::backups::Error::Server(ServerError::Installing))
     ));
     engine::install::cancel(engine, &execution_id).await;
+    taken_up.await.unwrap();
 
     let instance = engine::instance::get(engine, &core.server).await.unwrap();
     assert_eq!(
         instance.unwrap().instance.install_stage,
-        engine::state::InstanceInstallStage::NotInstalled
+        engine::state::InstanceInstallStage::Installed
     );
+    let now = platform::platform(engine, &core.server).await.unwrap();
+    assert_eq!(now, Some(vanilla("1.21.1")));
 }
 
 #[tokio::test]

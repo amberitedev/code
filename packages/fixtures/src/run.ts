@@ -10,7 +10,6 @@ import * as NodeURL from 'node:url'
 import { restartIfPatched } from './call.ts'
 import { begin, FixtureError, type Runner, state } from './context.ts'
 import { keepGameFiles } from './downloads.ts'
-import { rememberJava } from './java.ts'
 import { PACKAGES } from './packages.ts'
 
 /** A fixture kept in `packages/fixtures/fixtures` by name, or any fixture file by path. */
@@ -97,7 +96,6 @@ export async function apply<T>(runner: Runner, build: () => Promise<T>): Promise
 	if (!made)
 		throw new FixtureError({ message: 'The fixture never called stack(), so nothing was applied.' })
 	for (const label of [...state.dirty]) await restartIfPatched(label)
-	await Promise.all(made.apps.map(rememberJava))
 	// Everything a helper started has finished by now, so no download is half written.
 	const kept =
 		made.apps.reduce((sum, app) => sum + keepGameFiles(runner.primary, 'app', app.dir), 0) +

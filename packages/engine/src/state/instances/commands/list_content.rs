@@ -282,7 +282,8 @@ pub(super) async fn content_scope(
     .await?;
     let imported_modpack_scope = is_imported_modpack_scope(&link);
     let shared_instance_scope =
-        matches!(link, InstanceLink::SharedInstance { .. });
+        is_shared_instance_scope(&link, &resolved.instance.id, &state.pool)
+            .await?;
     let linked_modpack_source_kind = linked_modpack_source_kind(&link);
     let modpack_ids = if imported_modpack_scope || shared_instance_scope {
         None
@@ -331,6 +332,18 @@ pub(super) async fn content_scope(
     )
     .await?;
     Ok((resolved, files.into_iter().collect()))
+}
+
+/// Reads which files the linked modpack holds, if nothing has yet: [`list_content`] takes the
+/// user's own files for the modpack's until then.
+pub(crate) async fn read_linked_modpack(
+    instance_id: &str,
+    state: &Engine,
+) -> crate::Result<()> {
+    let resolved =
+        resolve_content_scope_with_instance(instance_id, None, &state.pool)
+            .await?;
+    linked_modpack_selection(&resolved, state).await.map(drop)
 }
 
 pub(crate) async fn list_linked_modpack_content(
@@ -480,7 +493,8 @@ async fn linked_modpack_selection(
     )
     .await?;
     let shared_instance_scope =
-        matches!(link, InstanceLink::SharedInstance { .. });
+        is_shared_instance_scope(&link, &resolved.instance.id, &state.pool)
+            .await?;
     if shared_instance_scope || is_imported_modpack_scope(&link) {
         return Ok(Some(LinkedModpackSelection::SourceKind {
             source_kind: if shared_instance_scope {
@@ -1100,6 +1114,7 @@ async fn content_files_to_content_items(
     if let Some(sides) = server_sides(&instance.id, state).await? {
         for item in &mut items {
             item.server = Some(sides.of(&item.file_path, item.enabled));
+            item.enabled = sides.enabled(&item.file_path, item.enabled);
         }
     }
     sort_content_items(&mut items);
@@ -1162,20 +1177,27 @@ pub(super) async fn server_sides(
 }
 
 impl Sides {
+    /// Whether the addon is on for any side. One off for the server alone is `.disabled` on
+    /// disk, though it is on.
+    pub(super) fn enabled(&self, path: &str, on_disk: bool) -> bool {
+        on_disk
+            || self
+                .recorded
+                .get(path)
+                .is_some_and(|sides| sides.enabled && sides.off_for_server())
+    }
+
     pub(super) fn of(&self, path: &str, enabled: bool) -> ServerSides {
         let recorded = self.recorded.get(path);
-        let unsupported = |requirement| {
-            requirement == crate::state::ContentRequirement::Unsupported
-        };
         let installed = !self.skipped.contains(path);
         ServerSides {
             disabled_server: !installed
                 || (!enabled
-                    && recorded.is_some_and(|sides| {
-                        unsupported(sides.server_requirement)
-                    })),
-            disabled_player: recorded
-                .is_some_and(|sides| unsupported(sides.client_requirement)),
+                    && recorded.is_some_and(EntrySides::off_for_server)),
+            disabled_player: recorded.is_some_and(|sides| {
+                sides.client_requirement
+                    == crate::state::ContentRequirement::Unsupported
+            }),
             sides_unlocked: recorded.is_some_and(|sides| sides.unlocked),
             server_override: recorded
                 .is_some_and(|sides| sides.server_override),
@@ -1311,6 +1333,24 @@ fn file_metadata_from_entry_or_cache(
         project_id,
         version_id,
     })
+}
+
+/// Whether a share provides the instance's content. An owner's install of their own share is
+/// theirs to change, so its content lists like any other.
+async fn is_shared_instance_scope(
+    link: &InstanceLink,
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> crate::Result<bool> {
+    if !matches!(link, InstanceLink::SharedInstance { .. }) {
+        return Ok(false);
+    }
+    let metadata =
+        sqlite::instance_rows::get_instance_metadata_by_id(instance_id, pool)
+            .await?;
+    Ok(metadata
+        .and_then(|metadata| metadata.shared_instance)
+        .is_none_or(|attachment| attachment.role.is_member()))
 }
 
 fn is_imported_modpack_scope(link: &InstanceLink) -> bool {
@@ -1476,10 +1516,6 @@ async fn get_cached_modpack_identifiers(
     else {
         return Ok(None);
     };
-
-    if cached.project_ids.is_empty() {
-        return Ok(None);
-    }
 
     Ok(Some(ModpackIdentifiers {
         hashes: cached.file_hashes.into_iter().collect(),

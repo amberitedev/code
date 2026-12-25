@@ -5,7 +5,15 @@ import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 
 import type { ProgramBuild } from './programs.ts'
-import { CARGO_RUNNING, CARGO_STARTED, cargoRunning, seedBuildOutput } from './seed.ts'
+import { rustcVersion, rustcWrapper } from './rustc-wrapper.ts'
+import {
+	CARGO_RUNNING,
+	CARGO_STARTED,
+	cargoRunning,
+	cargoStart,
+	dropOtherRust,
+	seedBuildOutput,
+} from './seed.ts'
 import { log, pipeOutput, type RunSpec } from './util.ts'
 
 /** Whether Cargo succeeded. */
@@ -14,9 +22,14 @@ export async function runCargo(
 	build: Pick<ProgramBuild, 'cwd' | 'env' | 'targetDir'>,
 	builds: Set<NodeChildProcess.ChildProcess>,
 	args: ReadonlyArray<string>,
+	stopped: () => boolean = () => false,
 ): Promise<boolean> {
+	const env = cargoEnv({ ...spec.env, ...build.env, CARGO_TARGET_DIR: build.targetDir })
+	const rust = rustcVersion(build.cwd, env)
+	dropOtherRust(build.targetDir, spec.label, rust)
 	if (!NodeFS.existsSync(NodePath.join(build.targetDir, 'debug'))) {
-		await seedBuildOutput(build.cwd, build.targetDir, spec.label)
+		await seedBuildOutput(build.cwd, build.targetDir, spec.label, rust, stopped)
+		if (stopped()) return false
 	}
 	NodeFS.mkdirSync(build.targetDir, { recursive: true })
 	cargoRunning(build.targetDir)
@@ -27,11 +40,15 @@ export async function runCargo(
 	)
 	NodeFS.writeFileSync(running, '')
 	try {
-		NodeFS.writeFileSync(NodePath.join(build.targetDir, CARGO_STARTED), NodeCrypto.randomUUID())
+		// Not in CI, which always builds in one folder, nor over a wrapper the environment names.
+		if (rust && !env.CI && !env.RUSTC_WRAPPER) {
+			env.RUSTC_WRAPPER = rustcWrapper(build.cwd, build.targetDir, rust, env)
+		}
+		NodeFS.writeFileSync(NodePath.join(build.targetDir, CARGO_STARTED), cargoStart(rust))
 		const child = NodeChildProcess.spawn('cargo', args, {
 			cwd: build.cwd,
 			detached: process.platform !== 'win32',
-			env: cargoEnv({ ...spec.env, ...build.env, CARGO_TARGET_DIR: build.targetDir }),
+			env,
 			stdio: ['ignore', 'pipe', 'pipe'],
 			windowsHide: true,
 		})

@@ -95,7 +95,7 @@ export const VersionDetails = <M>(
 				),
 			h.div.class('h-px bg-divider'),
 			h.div
-				.class('min-h-0 flex-1 overflow-y-auto bg-bg p-4 pb-14')
+				.class('min-h-0 flex-1 overflow-y-auto bg-bg p-4 pb-14 [&_ul]:pl-5')
 				.children(
 					version.changelog
 						? ProjectPageDescription(h, { html: renderHighlightedString(version.changelog) })

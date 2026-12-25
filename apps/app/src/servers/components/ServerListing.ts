@@ -100,7 +100,7 @@ export const ServerListing = Html.component({
 										configuring &&
 											h.div
 												.class(
-													'flex h-[28px] min-w-0 items-center gap-2 truncate rounded-full border border-solid border-transparent bg-brand-highlight px-2.5 text-sm font-medium text-brand',
+													'flex h-[28px] min-w-0 items-center gap-2 truncate rounded-full border border-solid border-brand bg-brand-highlight px-2.5 text-sm font-medium text-brand',
 												)
 												.children(
 													SparklesIcon(h).class('size-5 shrink-0 font-semibold'),

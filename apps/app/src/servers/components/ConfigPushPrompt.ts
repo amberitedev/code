@@ -8,6 +8,7 @@ import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { getFileExtension } from '@amberite/ui/utils/file-extensions'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -44,7 +45,6 @@ const messages = defineMessages({
 	},
 	later: { id: 'servers.files.config-push.later', defaultMessage: 'Later' },
 	pushUpdate: { id: 'servers.files.config-push.push', defaultMessage: 'Push update' },
-	failed: { id: 'servers.files.config-push.failed', defaultMessage: 'Could not push the update' },
 })
 
 /** Whether a server's share can carry the file at `path`. */
@@ -133,7 +133,7 @@ export const ConfigPushPrompt = Html.component({
 					Notifications,
 					NotificationChange.Added({
 						notification: {
-							title: $.reads.intl.formatMessage(messages.failed),
+							title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
 							text: reason,
 							type: 'error',
 						},

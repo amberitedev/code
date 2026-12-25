@@ -14,6 +14,10 @@ const messages = defineMessages({
 		defaultMessage: 'Installation failed',
 	},
 	platformErrorHeader: {
+		id: 'servers.installing-banner.error.header.platform',
+		defaultMessage: 'Failed to install {loader} {loaderVersion} for Minecraft {gameVersion}',
+	},
+	platformWithoutVersionErrorHeader: {
 		id: 'servers.installing-banner.error.header.platform-without-version',
 		defaultMessage: 'Failed to install {loader} for Minecraft {gameVersion}',
 	},
@@ -67,7 +71,7 @@ const messages = defineMessages({
 export const installHeader = (
 	{ formatMessage }: VIntl,
 	run: Pick<WorkflowRun, 'workflow' | 'details' | 'status'>,
-	server: Pick<Server, 'loader' | 'gameVersion'>,
+	server: Pick<Server, 'loader' | 'loaderVersion' | 'gameVersion'>,
 ) => {
 	const failed = run.status._tag === 'Failed'
 	if (run.workflow === 'InstallPackToExistingInstance')
@@ -77,16 +81,20 @@ export const installHeader = (
 			run.details.type === 'minecraft'
 				? { loader: run.details.loader, version: run.details.game_version }
 				: { loader: server.loader ?? 'vanilla', version: server.gameVersion }
+		const loaderVersion = loader === server.loader ? server.loaderVersion : null
 		if (version !== null)
 			return loader === 'vanilla'
 				? formatMessage(failed ? messages.minecraftErrorHeader : messages.installingMinecraft, {
 						version,
 					})
-				: formatMessage(failed ? messages.platformErrorHeader : messages.installingPlatform, {
-						loader: formatLoaderLabel(loader),
-						version,
-						gameVersion: version,
-					})
+				: formatMessage(
+						!failed
+							? messages.installingPlatform
+							: loaderVersion === null
+								? messages.platformWithoutVersionErrorHeader
+								: messages.platformErrorHeader,
+						{ loader: formatLoaderLabel(loader), loaderVersion, version, gameVersion: version },
+					)
 	}
 	return formatMessage(failed ? messages.errorHeader : messages.preparingHeader)
 }

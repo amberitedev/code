@@ -596,12 +596,15 @@ impl Servers {
         crashed: Option<&str>,
     ) -> Result<(), ServerError> {
         let server = loop {
-            // A server a backup copies starts once the copy is done. A crash restart also waits
-            // for what Core holds the server stopped for.
+            // A server a backup copies starts once the copy is done, as does one whose install ended
+            // during a backup. A crash restart also waits for what Core holds the server stopped
+            // for, which refuses other starts.
             self.until(|servers| {
-                !servers.is_copying(id)
-                    && (crashed.is_none()
-                        || servers.phase(id) != Some(Phase::Installing))
+                if servers.phase(id) == Some(Phase::Installing) {
+                    crashed.is_none()
+                } else {
+                    !servers.is_copying(id)
+                }
             })
             .await;
             let server = server_rows::get(&self.db, &self.engine, id)
@@ -621,8 +624,9 @@ impl Servers {
             let installing = live
                 .get(id)
                 .is_some_and(|live| live.phase == Phase::Installing);
-            // Both can begin while the row is read.
-            if self.is_copying(id) || (installing && crashed.is_some()) {
+            if installing && crashed.is_some()
+                || !installing && self.is_copying(id)
+            {
                 continue;
             }
             match crashed {
@@ -876,7 +880,7 @@ impl Servers {
         }
     }
 
-    fn is_copying(&self, id: &str) -> bool {
+    pub fn is_copying(&self, id: &str) -> bool {
         self.copying.lock().expect("not poisoned").contains(id)
     }
 

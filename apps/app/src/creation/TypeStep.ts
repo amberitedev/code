@@ -89,6 +89,7 @@ export const TypeStep = <M, R = never>(
 		search,
 		options,
 		picking = false,
+		disabled = false,
 	}: {
 		readonly intl: VIntl
 		readonly title: 'instanceTitle' | 'serverTitle'
@@ -96,6 +97,7 @@ export const TypeStep = <M, R = never>(
 		readonly options: ReadonlyArray<readonly [keyof typeof OPTIONS, M]>
 		/** The file picker is open. */
 		readonly picking?: boolean
+		readonly disabled?: boolean
 	},
 ) => {
 	const t = intl.formatMessage
@@ -119,7 +121,7 @@ export const TypeStep = <M, R = never>(
 						icon: OPTIONS[option].icon,
 						title: t(messages[option]),
 						description: t(OPTIONS[option].description),
-						disabled: option === 'upload' && picking,
+						disabled: disabled || (option === 'upload' && picking),
 					})
 						.key(option)
 						.on('click', message),

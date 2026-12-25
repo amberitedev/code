@@ -6,6 +6,7 @@ import { GroupMenu } from '@amberite/ui/components/base/GroupMenu'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { SortMenu } from '@amberite/ui/components/base/SortMenu'
 import { TypeTabs } from '@amberite/ui/components/base/TypeTabs'
+import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import type { VIntl } from '@amberite/ui/composables/i18n'
 import {
@@ -23,7 +24,12 @@ import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
 import type { Html } from 'effect/ui/html'
 
 import type { layOut } from '../content-view.ts'
-import { type FilterKey, QUICK_FILTERS } from '../content.ts'
+import {
+	type ContentSortField,
+	type FilterKey,
+	type filterOptions,
+	QUICK_FILTERS,
+} from '../content.ts'
 import { ContentMessage } from '../message.ts'
 import {
 	enabledForLabels,
@@ -52,6 +58,30 @@ const optionLabel = ({ formatMessage }: VIntl, key: FilterKey, value: string) =>
 /** Filters with one option, picked straight from the menu. */
 const DIRECT: ReadonlyArray<FilterKey> = ['updates', 'open_source', 'external', 'shared_content']
 
+/** The filters a list offers, as its toolbar shows them. */
+export const filterCategories = (intl: VIntl, offered: ReturnType<typeof filterOptions>) =>
+	offered.map(({ key, values }) => {
+		const options = values.map((value) => ({ value, label: optionLabel(intl, key, value) }))
+		return {
+			key,
+			label: intl.formatMessage(filterLabels[key]),
+			direct: DIRECT.includes(key),
+			searchable: key === 'category',
+			options:
+				key === 'environment' || key === 'enabled_for'
+					? options
+					: options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })),
+		}
+	})
+
+/** The fields a list can sort by, as its sort menu shows them. */
+export const sortChoices = (intl: VIntl, fields: ReadonlyArray<ContentSortField>) =>
+	fields.map((field) => ({
+		value: field,
+		label: intl.formatMessage(sortLabels[field]),
+		kind: field === 'updated' || field === 'added' ? ('date' as const) : ('alphabetical' as const),
+	}))
+
 /** The rows above the list: its tabs and what adds or updates content, then search and filters. */
 export const ContentToolbar = (
 	h: Html.H<ContentMessage>,
@@ -59,7 +89,9 @@ export const ContentToolbar = (
 		intl,
 		list,
 		browseHref,
-		lock,
+		locked,
+		refused,
+		cannotAdd,
 		addMenuOpen,
 		updates,
 		refreshing,
@@ -68,8 +100,11 @@ export const ContentToolbar = (
 		readonly intl: VIntl
 		readonly list: ReturnType<typeof layOut>
 		readonly browseHref: string
-		/** Why nothing can be changed now. */
-		readonly lock: string | undefined
+		/** Nothing can be changed now, and why when there is something to say. */
+		readonly locked: boolean
+		readonly refused: string | undefined
+		/** Why nothing can be added even when the rest can change. */
+		readonly cannotAdd: string | undefined
 		readonly addMenuOpen: boolean
 		/** Every update there is, whichever tab it is on. */
 		readonly updates: ReadonlyArray<UpdateItem>
@@ -78,10 +113,14 @@ export const ContentToolbar = (
 	},
 ) => {
 	const t = intl.formatMessage
-	const locked = lock !== undefined
 	const newGroup = t(groupingMessages.newGroup)
 	const refresh = t(refreshing ? messages.refreshing : commonMessages.refreshButton)
-	const add = { type: 'colored', color: 'brand', size: 'lg', disabled: locked } as const
+	const add = {
+		type: 'colored',
+		color: 'brand',
+		size: 'lg',
+		disabled: locked || cannotAdd !== undefined,
+	} as const
 	return h.div.class('flex flex-col gap-4').children(
 		h.div.class('flex min-h-[42px] flex-wrap items-center justify-between gap-2').children(
 			list.types.length > 1 &&
@@ -94,34 +133,43 @@ export const ContentToolbar = (
 				}),
 			h.div.class('ml-auto flex items-center gap-2').children(
 				updates.length > 0 &&
-					Button(h, {
-						type: 'quiet',
-						color: 'brand',
-						size: 'lg',
-						interaction: 'filled',
-						disabled: locked,
-					})
-						.key('update-all')
-						.attr('title', lock)
-						.on('click', ContentMessage.ClickedUpdateAll({ items: updates }))
-						.children(DownloadIcon(h).attr('aria-hidden', 'true'), t(messages.updateAll)),
-				SplitButton(h, {
+					Tooltip(h, {
+						key: 'update-all',
+						text: refused,
+						trigger: Button(h, {
+							type: 'quiet',
+							color: 'brand',
+							size: 'lg',
+							interaction: 'filled',
+							disabled: locked,
+						})
+							.on('click', ContentMessage.ClickedUpdateAll({ items: updates }))
+							.children(DownloadIcon(h).attr('aria-hidden', 'true'), t(messages.updateAll)),
+					}),
+				// Around both halves, which are joined only while they are side by side.
+				HoverTip(h, {
 					key: 'add',
-					...add,
-					primary: ButtonLink(h, { ...add, href: browseHref })
-						.attr('title', lock)
-						.children(PlusIcon(h).attr('aria-hidden', 'true'), t(messages.addContent)),
-					menuLabel: t(messages.moreAddOptions),
-					open: addMenuOpen,
-					onOpenChange: (open) => ContentMessage.ToggledAddMenu({ open }),
-					options: [
-						{
-							id: 'upload',
-							label: t(messages.uploadFiles),
-							icon: UploadIcon,
-							onPick: ContentMessage.ClickedUpload(),
-						},
-					],
+					text: refused ?? cannotAdd,
+					labelled: false,
+					trigger: SplitButton(h, {
+						key: 'add',
+						...add,
+						primary: ButtonLink(h, { ...add, href: browseHref }).children(
+							PlusIcon(h).attr('aria-hidden', 'true'),
+							t(messages.addContent),
+						),
+						menuLabel: t(messages.moreAddOptions),
+						open: addMenuOpen,
+						onOpenChange: (open) => ContentMessage.ToggledAddMenu({ open }),
+						options: [
+							{
+								id: 'upload',
+								label: t(messages.uploadFiles),
+								icon: UploadIcon,
+								onPick: ContentMessage.ClickedUpload({ type: list.type }),
+							},
+						],
+					}),
 				}),
 			),
 		),
@@ -141,11 +189,7 @@ export const ContentToolbar = (
 				SortMenu(h, {
 					key: 'sort',
 					intl,
-					fields: list.sortFields.map((field) => ({
-						value: field,
-						label: t(sortLabels[field]),
-						kind: field === 'updated' || field === 'added' ? 'date' : 'alphabetical',
-					})),
+					fields: sortChoices(intl, list.sortFields),
 					value: list.sort,
 					onSort: (sort) => ContentMessage.PickedSort({ sort }),
 				}),
@@ -174,14 +218,13 @@ export const ContentToolbar = (
 					}),
 				Tooltip(h, {
 					key: 'refresh',
-					text: refresh,
+					text: refused ?? refresh,
 					trigger: IconButton(h, {
 						label: refresh,
 						type: 'outlined',
 						size: 'lg',
 						disabled: refreshing || locked,
 					})
-						.attr('title', lock)
 						.on('click', ContentMessage.ClickedRefresh())
 						.children(RefreshCwIcon(h)),
 				}),
@@ -189,21 +232,7 @@ export const ContentToolbar = (
 			filters: {
 				value: list.filters,
 				onChange: (key, values) => ContentMessage.ChangedFilter({ key, values }),
-				categories: list.filterOptions.map(({ key, values }) => {
-					const options = values.map((value) => ({ value, label: optionLabel(intl, key, value) }))
-					return {
-						key,
-						label: t(filterLabels[key]),
-						direct: DIRECT.includes(key),
-						searchable: key === 'category',
-						options:
-							key === 'environment' || key === 'enabled_for'
-								? options
-								: options.sort((a, b) =>
-										a.label.localeCompare(b.label, undefined, { numeric: true }),
-									),
-					}
-				}),
+				categories: filterCategories(intl, list.filterOptions),
 				quickFilters: QUICK_FILTERS.map(({ key, value }) => ({
 					key,
 					value,

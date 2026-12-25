@@ -3,6 +3,7 @@ import { IconConfig } from '@amberite/contracts/engine'
 import { randomIcon } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { renderIcon } from '@amberite/ui/components/base/icon-editor-modal/render-icon'
 import * as Effect from 'effect/Effect'
+import type * as FileSystem from 'effect/FileSystem'
 import * as Option from 'effect/Option'
 import { KeyValueStore } from 'effect/persistence'
 import * as Schema from 'effect/Schema'
@@ -37,16 +38,32 @@ export class RecentIcons extends Query.Service<RecentIcons>()('playing/RecentIco
 	static readonly layer = this.toLayer(Effect.map(recentsStore, (store) => () => recentsIn(store)))
 }
 
+const drawIcon = (config: IconConfig, symbolAsset: string) =>
+	Effect.tryPromise({
+		try: async () => new Uint8Array(await (await renderIcon(config, symbolAsset)).arrayBuffer()),
+		catch: () => new ActionFailed({ reason: 'Could not draw the icon.' }),
+	})
+
+/** Draws an icon made in the icon editor into a file the engine copies as a new instance's icon. */
+export const drawIconFile = Effect.fn('icons.drawIconFile')(function* (
+	fs: FileSystem.FileSystem,
+	config: IconConfig,
+	symbolAsset: string,
+) {
+	const image = yield* drawIcon(config, symbolAsset)
+	return yield* fs.makeTempFile({ suffix: '.png' }).pipe(
+		Effect.tap((path) => fs.writeFile(path, image)),
+		Effect.mapError(({ message }) => new ActionFailed({ reason: message })),
+	)
+})
+
 const saveIcon = Effect.fn('icons.saveIcon')(function* (
 	where: Where,
 	instanceId: string,
 	config: IconConfig,
 	symbolAsset: string,
 ) {
-	const image = yield* Effect.tryPromise({
-		try: async () => new Uint8Array(await (await renderIcon(config, symbolAsset)).arrayBuffer()),
-		catch: () => new ActionFailed({ reason: 'Could not draw the icon.' }),
-	})
+	const image = yield* drawIcon(config, symbolAsset)
 	yield* onEngine(where, (engine) =>
 		engine.SetEditedInstanceIcon({ instanceId, config, image }),
 	).pipe(Effect.mapError((error) => new ActionFailed({ reason: error.message })))

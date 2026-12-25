@@ -63,6 +63,31 @@ export function codeOnly(source: string): string {
 	return replaceSpans(source, ({ from, to }) => source.slice(from, to).replace(/[^\n]/g, ' '))
 }
 
+/**
+ * Whether two versions of a file compile to the same program: they differ only in comments and in
+ * how the code is laid out. When unsure, such as over a trailing comma, they do not.
+ */
+export function sameCode(before: string, after: string): boolean {
+	return normalized(before) === normalized(after)
+}
+
+const DOC_COMMENT = /^(?:\/\/\/(?!\/)|\/\/!|\/\*\*(?![*/])|\/\*!)/
+
+function normalized(source: string): string {
+	const texts: string[] = []
+	const code = replaceSpans(source, ({ kind, from, to }) => {
+		// Rust compiles a doc comment as an attribute, so where one stands is code. Its words are not.
+		if (kind === 'comment') return ` ${DOC_COMMENT.exec(source.slice(from, to))?.[0] ?? ''} `
+		texts.push(source.slice(from, to))
+		return '\0'
+	})
+	const laidOut = code
+		.replace(/\s+/g, ' ')
+		.replace(/(\/\/[/!] )\1+/g, '$1')
+		.replace(/ ?([(){}[\];,.]) ?/g, '$1')
+	return JSON.stringify([laidOut.trim(), texts])
+}
+
 function replaceSpans(source: string, replacement: (span: Span) => string): string {
 	let out = ''
 	let end = 0
