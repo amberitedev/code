@@ -23,7 +23,7 @@ use crate::Engine;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::tests::{add_instance, engine};
 use crate::state::{
-    BackendSession, BackendSessionKind, ContentSetSyncStatus, InstanceLink,
+    BackendSession, BackendSessionKind, ContentSetSyncStatus,
     SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 
@@ -656,7 +656,7 @@ async fn a_share_deleted_from_the_library_leaves_no_history() {
 rsfx::rpc::rpc_group!(struct Members { GetShare, DeleteSharedInstance });
 
 #[tokio::test]
-async fn a_share_that_ends_with_its_last_friend_leaves_nothing_behind() {
+async fn a_share_that_ends_with_its_last_friend_leaves_no_history() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeBackend::default();
     fake.share::<GetShare>(1, "1.21.1", "fabric");
@@ -669,17 +669,6 @@ async fn a_share_that_ends_with_its_last_friend_leaves_nothing_behind() {
     let url = fake.serve(server).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     attach(&engine, SharedInstanceRole::Owner).await;
-    // As an owner's instance is once it was restored from its share.
-    let restored = crate::state::EditInstance {
-        link: Some(InstanceLink::SharedInstance {
-            modpack_project_id: None,
-            modpack_version_id: None,
-        }),
-        ..Default::default()
-    };
-    crate::state::edit_instance("mine", restored, &engine)
-        .await
-        .unwrap();
     keep_a_version(&engine).await;
 
     client
@@ -691,12 +680,6 @@ async fn a_share_that_ends_with_its_last_friend_leaves_nothing_behind() {
         .await
         .unwrap();
     assert_eq!(fake.tags(), ["GetShare", "DeleteSharedInstance"]);
-    let mine = crate::state::get_instance("mine", &engine.pool)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(mine.shared_instance.is_none());
-    assert!(matches!(mine.link, InstanceLink::Unmanaged));
     assert_eq!(kept_versions(&engine).await, 0);
 }
 

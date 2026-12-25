@@ -177,12 +177,9 @@ pub async fn remove_shared_instance_users(
     state
         .instance_locks
         .shared(instance_id, async {
-            let Some(metadata) =
-                crate::state::get_instance(instance_id, &state.pool).await?
+            let Some(attachment) =
+                shared_attachment(instance_id, state).await?
             else {
-                return Ok(SharedInstanceUsers::empty());
-            };
-            let Some(attachment) = metadata.shared_instance else {
                 return Ok(SharedInstanceUsers::empty());
             };
             ensure_owner(&attachment)?;
@@ -198,7 +195,12 @@ pub async fn remove_shared_instance_users(
             )
             .await?
             {
-                end_share(instance_id, &attachment.id, metadata.link, state)
+                delete_remote_instance(&attachment.id, state).await?;
+                crate::state::clear_shared_instance(instance_id, &state.pool)
+                    .await?;
+                crate::changes::instance(state, instance_id);
+                crate::changes::share(state, instance_id);
+                super::history::forget_share_history(&attachment.id, state)
                     .await?;
 
                 return Ok(SharedInstanceUsers::empty());
