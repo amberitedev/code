@@ -1,9 +1,9 @@
 //! Files, without holding up the rest of the program.
 
 use std::{
-    fs::File,
+    fs::{self, File, OpenOptions},
     future::{pending, ready},
-    io,
+    io::{self, Read},
     panic::resume_unwind,
     path::Path,
     time::Duration,
@@ -31,11 +31,65 @@ pub async fn blocking<T: Send + 'static>(
 /// Waits until nobody else, in any program, has the lock at `path`. Dropping the file gives it back.
 /// Asks again and again, because a thread that waits for it would keep our program from ending.
 pub async fn lock(path: &Path) -> io::Result<File> {
-    let file = tokio::fs::File::create(path).await?.into_std().await;
+    let path = path.to_owned();
+    let mut options = File::options();
+    options.write(true).create(true).truncate(false);
+    // Whoever may open it, even only to read, can hold it forever.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = blocking(move || open_with(&mut options, &path)).await?;
     let again = Options::from(Schedule::spaced(Duration::from_millis(100)))
         .r#while(|error| matches!(error, std::fs::TryLockError::WouldBlock));
     rsfx::retry(|| ready(file.try_lock()), again).await?;
     Ok(file)
+}
+
+/// Opens a file that a mod may have put there, to read it.
+pub fn open_plain(path: &Path) -> io::Result<File> {
+    open_with(File::options().read(true), path)
+}
+
+/// Refuses a link, which would lead to another file of ours, and a pipe, which would never end.
+fn open_with(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(
+        options,
+        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+    );
+    let file = options.open(path)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        let error = format!("{} is not a plain file", path.display());
+        Err(io::Error::other(error))
+    }
+}
+
+/// The same, for the few words that a server or we wrote down.
+pub fn read_plain(path: &Path) -> io::Result<String> {
+    let mut text = String::new();
+    let mut file = open_plain(path)?.take(64 * 1024);
+    file.read_to_string(&mut text)?;
+    if file.limit() == 0 {
+        let error = format!("{} is too big", path.display());
+        return Err(io::Error::other(error));
+    }
+    Ok(text)
+}
+
+/// A new file in the place of what is there, for appending. Never writes through a link.
+pub fn create_new(path: &Path) -> io::Result<File> {
+    remove(path)?;
+    File::options().append(true).create_new(true).open(path)
+}
+
+pub fn remove(path: &Path) -> io::Result<()> {
+    found(fs::remove_file(path)).map(drop)
 }
 
 /// `None` for a file that is not there.

@@ -2,7 +2,7 @@ use std::{
     ffi::OsString,
     fmt::Write as _,
     fs::{self, File},
-    io,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
@@ -11,7 +11,7 @@ use std::{
 use crate::{
     End, RemoteError, State, Stats,
     end::{JAVA_CRASH, LEFTOVERS},
-    files::{blocking, found, lock},
+    files::{blocking, create_new, found, lock, read_plain, remove},
     output::OUTPUT,
     process::Process,
     remote::{Remote, most},
@@ -150,11 +150,16 @@ impl Start {
     }
 
     /// Like [`start`](Self::start), but you start Java yourself: in a sandbox or as another user.
-    /// Return the process id of Java, not that of a program around it. Java needs to read and write
-    /// the run folder and what is in it by then, such as `agent.properties`, which only you may read
-    /// at first. On Unix it also needs a process group of its own for [`Server::kill`]. You need to be
-    /// allowed to see and end it, which on Windows takes more than a normal user when it runs as
-    /// another one.
+    /// Return the process id of Java, not that of a program around it.
+    ///
+    /// Java needs to read and write the run folder and what is in it by then, such as
+    /// `agent.properties`, which only you may read at first. `lock` and `process` have to stay yours:
+    /// with them, a mod could keep this server from ever starting again, or choose what
+    /// [`Server::kill`] ends. So Java must not be able to replace them either: on Unix, keep the run
+    /// folder yours, with the sticky bit, in a folder that Java cannot write to.
+    ///
+    /// On Unix it also needs a process group of its own for [`Server::kill`]. You need to be allowed to
+    /// see and end it, which on Windows takes more than a normal user when it runs as another one.
     /// `exit_code` stays `None`, as only you can know.
     pub async fn start_with(
         mut self,
@@ -187,7 +192,7 @@ impl Start {
         for stale in LEFTOVERS {
             remove(&run_folder.join(stale))?;
         }
-        fs::write(run_folder.join("mcrun-agent.jar"), AGENT)?;
+        create_new(&run_folder.join("mcrun-agent.jar"))?.write_all(AGENT)?;
         let mut settings = String::new();
         let _ = write!(
             settings,
@@ -212,9 +217,8 @@ impl Start {
             None => crash_file.into_os_string(),
         });
         let log = run_folder.join(OUTPUT);
-        remove(&log)?;
         // For appending, so the server goes on at the start when the agent empties it.
-        let output = File::options().append(true).create(true).open(log)?;
+        let output = create_new(&log)?;
         let mut args = vec![option, crash];
         args.extend(UTF_8.map(OsString::from));
         args.extend(self.args);
@@ -239,7 +243,8 @@ impl Start {
         })?;
         // Renamed into place, so a reader never sees half of it.
         let written = run_folder.join("process.new");
-        let recorded = fs::write(&written, process.to_text())
+        let recorded = create_new(&written)
+            .and_then(|mut file| file.write_all(process.to_text().as_bytes()))
             .and_then(|()| fs::rename(&written, run_folder.join("process")));
         if let Err(error) = recorded {
             // Nobody could ever find it again.
@@ -291,7 +296,7 @@ impl Server {
     }
 
     fn find_now(run_folder: &Path) -> io::Result<Option<Self>> {
-        let recorded = found(fs::read_to_string(run_folder.join("process")))?;
+        let recorded = found(read_plain(&run_folder.join("process")))?;
         let recorded = recorded.and_then(|text| Process::from_text(&text));
         Ok(recorded.filter(Process::is_running).map(|process| Self {
             run_folder: run_folder.to_owned(),
@@ -310,14 +315,14 @@ impl Server {
     }
 
     fn ended_now(run_folder: &Path) -> io::Result<Option<End>> {
-        let recorded = || fs::read_to_string(run_folder.join("process")).ok();
-        let before = recorded();
+        let recorded = || found(read_plain(&run_folder.join("process")));
+        let before = recorded()?;
         if before.is_none() || Self::find_now(run_folder)?.is_some() {
             return Ok(None);
         }
         let end = End::read(run_folder)?;
         // Another program may have started it again in the middle of this.
-        Ok((before == recorded()).then_some(end))
+        Ok((before == recorded()?).then_some(end))
     }
 
     pub fn pid(&self) -> u32 {
@@ -451,9 +456,12 @@ impl Server {
 
     /// [`RemoteError::Unreachable`] until Java has loaded, which takes about a second.
     async fn connect(&self) -> Result<Remote, RemoteError> {
-        let read = |name| tokio::fs::read_to_string(self.run_folder.join(name));
-        let port = read("port").await.ok().and_then(|port| port.parse().ok());
-        let settings = read("agent.properties").await.unwrap_or_default();
+        let [port, settings] =
+            ["port", "agent.properties"].map(|name| self.run_folder.join(name));
+        let (port, settings) =
+            blocking(move || (read_plain(&port), read_plain(&settings))).await;
+        let port = port.ok().and_then(|port| port.parse().ok());
+        let settings = settings.unwrap_or_default();
         let password = settings
             .lines()
             .find_map(|line| line.strip_prefix("password="));
@@ -533,10 +541,6 @@ fn language_has(_path: &Path) -> bool {
     true
 }
 
-fn remove(path: &Path) -> io::Result<()> {
-    found(fs::remove_file(path)).map(drop)
-}
-
 fn random() -> io::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
@@ -548,7 +552,6 @@ fn random() -> io::Result<String> {
 
 /// The password lets anyone on this computer run commands on the server.
 fn write_private(path: &Path, content: &str) -> io::Result<()> {
-    use std::io::Write as _;
     remove(path)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -724,6 +727,89 @@ mod tests {
             std::env::current_dir().unwrap().join("java/bin/java")
         );
         assert_eq!(asked_to_run("java").await, Path::new("java"));
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Java may run as another user, so what a mod leaves in the run folder must not make us write to
+    /// a file that only we may.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_mod_cannot_make_us_write_to_another_file() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-write-{}", std::process::id()));
+        let run_folder = folder.join("run");
+        fs::create_dir_all(&run_folder).unwrap();
+        let ours = folder.join("ours");
+        fs::write(&ours, "secret").unwrap();
+        for name in ["mcrun-agent.jar", "process.new", OUTPUT] {
+            symlink(&ours, run_folder.join(name)).unwrap();
+        }
+
+        let mut java = Command::new("sleep").arg("60").spawn().unwrap();
+        let pid = java.id();
+        let start = || {
+            Start::new("java", &folder, &run_folder)
+                .start_with(move |_| Ok(pid))
+        };
+        start().await.unwrap();
+        assert_eq!(fs::read_to_string(&ours).unwrap(), "secret");
+
+        let lock = run_folder.join("lock");
+        let mode = fs::metadata(&lock).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "a mod could hold the lock");
+        fs::remove_file(&lock).unwrap();
+        symlink(&ours, &lock).unwrap();
+        let refused = start().await.err().unwrap();
+        assert!(matches!(refused, StartError::Io(_)), "{refused}");
+        assert_eq!(fs::read_to_string(&ours).unwrap(), "secret");
+        java.kill().unwrap();
+        java.wait().unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Nor show one, nor wait forever.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_mod_cannot_make_us_read_another_file() {
+        use std::os::unix::fs::symlink;
+
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-read-{}", std::process::id()));
+        let run_folder = folder.join("run");
+        fs::create_dir_all(&run_folder).unwrap();
+        let ours = folder.join("ours");
+        fs::write(&ours, "secret").unwrap();
+        let output = run_folder.join(OUTPUT);
+        symlink(&ours, &output).unwrap();
+        crate::Output::last(&run_folder, 1).await.err().unwrap();
+        fs::remove_file(&output).unwrap();
+
+        let process = run_folder.join("process");
+        symlink(&ours, &process).unwrap();
+        Server::ended(&run_folder).await.unwrap_err();
+        fs::remove_file(&process).unwrap();
+        fs::write(&process, "of a server that is gone").unwrap();
+
+        let end = run_folder.join("end");
+        let made = Command::new("mkfifo").arg(&end).status().unwrap();
+        assert!(made.success());
+        Server::ended(&run_folder).await.unwrap_err();
+        fs::remove_file(&end).unwrap();
+
+        // The first half of its report's path would be another file.
+        let note = format!("crashed\n{}", "x".repeat(64 * 1024));
+        fs::write(&end, note).unwrap();
+        Server::ended(&run_folder).await.unwrap_err();
+
+        // One line that is bigger than our memory, but takes up no disk.
+        fs::write(&end, "stopped").unwrap();
+        File::create(&output).unwrap().set_len(1 << 40).unwrap();
+        assert_eq!(
+            Server::ended(&run_folder).await.unwrap(),
+            Some(End::Stopped)
+        );
         fs::remove_dir_all(&folder).unwrap();
     }
 

@@ -11,7 +11,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
 };
 
-use crate::files::found;
+use crate::files::{blocking, found, open_plain};
 
 pub const OUTPUT: &str = "output.log";
 /// What `OUTPUT` held before it started over.
@@ -161,7 +161,9 @@ async fn start_of_last(file: &mut File, wanted: &mut usize) -> io::Result<u64> {
 }
 
 async fn open(path: &Path) -> io::Result<Option<File>> {
-    found(File::open(path).await)
+    let path = path.to_owned();
+    let file = found(blocking(move || open_plain(&path)).await)?;
+    Ok(file.map(File::from_std))
 }
 
 /// At most `length` bytes, fewer at the end of the file.

@@ -1,13 +1,13 @@
 //! How a server ended, put together from what it left behind. `End.java` writes the note.
 
 use std::{
-    fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Take},
     path::{Path, PathBuf},
 };
 
 use crate::{
-    files::found,
+    files::{found, open_plain, read_plain},
     output::{EARLIER, OUTPUT},
 };
 
@@ -21,8 +21,11 @@ pub const LEFTOVERS: [&str; 5] =
 
 /// How much of the output counts as its end.
 const LAST_BYTES: u64 = 1024 * 1024;
+/// The watchdog prints what every thread did after it says so.
+const LAST_WATCHDOG_BYTES: u64 = 16 * 1024 * 1024;
 
-/// How a server ended. Its exit code does not tell: Minecraft also ends with 0 after a crash.
+/// How a server ended. Its exit code does not tell: Minecraft also ends with 0 after a crash. The
+/// server says itself where its report is, so a mod can make that any file on this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
     /// Somebody stopped it, or the computer did when it shut down. Windows may not wait for that and
@@ -70,7 +73,7 @@ impl End {
         if java_crash.exists() {
             return Ok(Some(Self::Crashed { report: java_crash }));
         }
-        let note = found(fs::read_to_string(run_folder.join("end")))?;
+        let note = found(read_plain(&run_folder.join("end")))?;
         let Some(note) = note else {
             // The port is written before Minecraft loads. Without it, Java never got that far.
             let loaded = run_folder.join("port").exists();
@@ -96,10 +99,10 @@ impl End {
 
 /// Spigot and Paper stop a frozen server like any other and write no report, but say so.
 fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
-    let Some(output) = found(File::open(output))? else {
+    let Some((output, _)) = end_of(output, LAST_WATCHDOG_BYTES)? else {
         return Ok(false);
     };
-    for line in BufReader::new(output).split(b'\n') {
+    for line in output.split(b'\n') {
         // What a player says comes later in the line, after the name.
         let line = line?;
         let said = String::from_utf8_lossy(&line);
@@ -118,26 +121,49 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
 fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
     let mut last = LAST_BYTES;
     for name in [OUTPUT, EARLIER] {
-        let Some(mut output) = found(File::open(run_folder.join(name)))? else {
+        let Some((mut output, length)) = end_of(&run_folder.join(name), last)?
+        else {
             continue;
         };
-        let length = output.metadata()?.len().min(last);
-        output.seek(SeekFrom::End(-(length as i64)))?;
         let mut end = Vec::new();
-        output.take(length).read_to_end(&mut end)?;
+        output.read_to_end(&mut end)?;
+        last -= length;
         if String::from_utf8_lossy(&end).lines().any(|line| {
             line.contains("java.lang.OutOfMemoryError")
                 && (!line.contains("INFO]") || line.contains("[STDERR"))
         }) {
             return Ok(true);
         }
-        last -= length;
     }
     Ok(false)
 }
 
+/// The last lines of a file, as a mod can make it bigger than our memory. Only whole ones: without its
+/// start, what a player says looks like what the server says. Also how many bytes they and the part
+/// before them take up.
+fn end_of(
+    output: &Path,
+    most: u64,
+) -> io::Result<Option<(BufReader<Take<File>>, u64)>> {
+    let Some(mut output) = found(open_plain(output))? else {
+        return Ok(None);
+    };
+    let length = output.metadata()?.len();
+    let start = length.saturating_sub(most);
+    // The byte before tells whether a line starts here.
+    let before = start.saturating_sub(1);
+    output.seek(SeekFrom::Start(before))?;
+    let mut lines = BufReader::new(output.take(length - before));
+    if start > 0 {
+        lines.skip_until(b'\n')?;
+    }
+    Ok(Some((lines, length - start)))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -152,12 +178,16 @@ mod tests {
         let crashed = || End::Crashed {
             report: "report.txt".into(),
         };
-        fs::write(folder.join(OUTPUT), vec![b' '; LAST_BYTES as usize])
+        fs::write(folder.join(OUTPUT), vec![b' '; LAST_BYTES as usize + 1])
             .unwrap();
         assert_eq!(End::read(&folder).unwrap(), crashed());
         let said = "[12:00:00] [Server thread/INFO]: <Steve> java.lang.OutOfMemoryError";
         fs::write(folder.join(EARLIER), said).unwrap();
         fs::write(folder.join(OUTPUT), "").unwrap();
+        assert_eq!(End::read(&folder).unwrap(), crashed());
+        // Only "<Steve> java.lang.OutOfMemoryError" is still in the last part.
+        let rest = " ".repeat(LAST_BYTES as usize - 35);
+        fs::write(folder.join(OUTPUT), format!("{said}\n{rest}")).unwrap();
         assert_eq!(End::read(&folder).unwrap(), crashed());
         let printed =
             "[12:00:00] [mod/INFO]: [STDERR]: java.lang.OutOfMemoryError";
