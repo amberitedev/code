@@ -69,7 +69,7 @@ pub use util::{archive, pack_hosts, sandbox};
 /// Installs `ring` as the process-wide rustls crypto provider.
 ///
 /// Must be called before any TLS connection is made: reqwest is built with
-/// `rustls-no-provider` and the friends socket relies on the process default.
+/// `rustls-no-provider` and the main socket relies on the process default.
 pub fn install_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }

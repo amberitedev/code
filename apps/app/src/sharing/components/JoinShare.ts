@@ -160,6 +160,38 @@ export const drawShareIcon = (fs: FileSystem.FileSystem, config: IconConfig) => 
 	)
 }
 
+/** Unknown files named in the notification that refuses an install. */
+const MAX_NAMED = 3
+
+/**
+ * The version of the share `shown` is a preview of, refused when it has unknown files `shown`
+ * lacks. An invite's preview is only its owner's word, and they may have pushed since. The share is
+ * the one the accept just answered with, so this asks the backend nothing.
+ */
+const checkedVersion = Effect.fn('sharing/checkedVersion')(function* (
+	engine: Engine['Service'],
+	shown: typeof ShareJoinPreview.success.Type,
+) {
+	const { sharedInstanceId, name } = shown
+	const actual = yield* engine.GetSharedInstanceInstallPreview({ sharedInstanceId, name })
+	const hidden = actual.externalFiles
+		.filter(
+			(file) =>
+				!shown.externalFiles.some(
+					({ fileName, fileType }) => fileName === file.fileName && fileType === file.fileType,
+				),
+		)
+		.map((file) => file.fileName)
+	if (hidden.length) {
+		const more = hidden.length > MAX_NAMED ? ', …' : ''
+		return yield* new ShareFailed({
+			kind: 'unknownFiles',
+			reason: hidden.slice(0, MAX_NAMED).join(', ') + more,
+		})
+	}
+	return actual.version
+})
+
 /**
  * Accepts the invite and starts installing the share's latest version as a new instance. Answers
  * that instance's id. With `sandbox` it turns the sandbox on for it.
@@ -184,6 +216,7 @@ export class InstallShare extends Command.Service<InstallShare>()('sharing/Insta
 						Pending: () => engine.AcceptPendingSharedInstanceInvite({ sharedInstanceId }),
 						Joined: () => Effect.void,
 					})
+					const version = yield* checkedVersion(engine, preview)
 					const { instanceIconConfig } = preview
 					const instanceIconUrl =
 						preview.instanceIconUrl ??
@@ -191,6 +224,7 @@ export class InstallShare extends Command.Service<InstallShare>()('sharing/Insta
 					yield* engine.CreateSharedInstanceDiscard({
 						instanceId,
 						sharedInstanceId,
+						version,
 						name: preview.name,
 						managerId: preview.managerId,
 						serverManagerName: preview.serverManagerName,

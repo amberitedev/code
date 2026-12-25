@@ -73,7 +73,7 @@ export const Friend = Schema.Struct({
 })
 export type Friend = typeof Friend.Type
 
-/** Whether the friends socket is open: presence and changes arrive only while it is. */
+/** Whether the main socket is open: presence and changes arrive only while it is. */
 export const FriendsConnection = Schema.Literals(['connecting', 'online', 'offline'])
 export type FriendsConnection = typeof FriendsConnection.Type
 
@@ -110,7 +110,7 @@ export type AccountState = typeof AccountState.Type
 const social = Schema.Union([NotSignedIn, SharingUnavailable, BackendRefused])
 const User = { userId: Schema.String }
 
-/** What the App's Rust keeps live of the account over the backend's friends socket. */
+/** What the App's Rust keeps live of the account over the backend's main socket. */
 const SocialRpcs = RpcGroup.make(
 	/** The account once the backend answered or did not, then again after each change. */
 	Rpc.make('WatchAccount', { success: AccountState, stream: true }),

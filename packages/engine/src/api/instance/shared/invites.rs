@@ -200,6 +200,8 @@ pub async fn remove_shared_instance_users(
                     .await?;
                 crate::changes::instance(state, instance_id);
                 crate::changes::share(state, instance_id);
+                super::history::forget_share_history(&attachment.id, state)
+                    .await?;
 
                 return Ok(SharedInstanceUsers::empty());
             }

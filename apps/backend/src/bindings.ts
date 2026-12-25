@@ -21,7 +21,8 @@ export const buckets = { FILES: 'shared-files' } as const
 
 /** Durable Object namespaces by binding, with the class `src/index.ts` exports for each. */
 export const durableObjects = {
-	FRIENDS: 'FriendsHub',
+	ACCOUNT_HUB: 'AccountHub',
 	CORE_SIGN_IN: 'CoreSignIn',
 	CORE_LINK: 'CoreLink',
+	PUSH_DESK: 'PushDesk',
 } as const

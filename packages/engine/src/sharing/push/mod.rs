@@ -41,6 +41,7 @@ use crate::sharing::rules::ShareScope;
 use crate::sharing::shares::{Caller, ShareBackend, Unavailable};
 use crate::sharing::versions::{
     InvalidManifest, SharedVersion, check, configs, loader, loader_name,
+    objects_of,
 };
 
 import!({
@@ -313,8 +314,7 @@ async fn push_hashed(
                 .then(|| Hash(*key).into()),
         })
         .collect::<Vec<_>>();
-    let root =
-        Hash::version_root(objects.iter().map(|object| Hash(object.object)));
+    let root = Hash::version_root(objects_of(&external_files));
 
     let manifest = VersionManifest {
         content: content.clone(),
@@ -423,16 +423,7 @@ async fn create_version(
     manifest: &VersionManifest,
 ) -> Result<CreatedVersion, BackendCallError> {
     let content = &manifest.content;
-    let mut objects = manifest
-        .external_files
-        .iter()
-        .filter_map(|file| {
-            let object = Hash::try_from(&file.object).ok()?;
-            Some((object, u32::try_from(file.object_size).ok()?))
-        })
-        .collect::<Vec<_>>();
-    objects.sort_unstable();
-    objects.dedup();
+    let objects = objects_of(&manifest.external_files);
     let preview = serde_json::json!({
         "content": content,
         "files": manifest.external_files.iter().map(|file| serde_json::json!({

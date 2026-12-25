@@ -7,17 +7,7 @@ import * as Stream from 'effect/Stream'
 import { expect } from 'e2e'
 
 import { finished } from '../kit/instance.ts'
-import {
-	engine,
-	friends,
-	instance,
-	onCore,
-	patch,
-	sql,
-	stack,
-	test,
-	until,
-} from './amberite.ts'
+import { engine, friends, instance, sql, stack, test, until } from './amberite.ts'
 
 const FILE = 'config/greeting.txt'
 
@@ -100,10 +90,7 @@ test('a share reaches its members, takes updates, and its replica pulls it', asy
 	const replica = cores.find((core) => core.id === placed?.replica)
 	expect(replica, `the share should have a replica, but it has ${placed?.replica}`).toBeDefined()
 
-	// A Core reports its storage hourly and after uploads; a restart makes the replica report now,
-	// and the backend answers with what it should pull.
-	await patch(replica!, 'core', { id: 1 }, { storage_egress_cap: 1024 ** 4 })
-	await onCore(replica!, (rpc) => rpc.CheckHealth())
+	// The backend orders the copy over the replica's link as the home confirms the version.
 	const pulled = await until('the replica holds a version', async () => {
 		const [row] = await sql(
 			'backend',
@@ -115,4 +102,14 @@ test('a share reaches its members, takes updates, and its replica pulls it', asy
 		return row?.version
 	})
 	expect(pulled).toBe(update!.latestVersion)
+
+	// And orders both to drop the files once the share is gone, long before their next full report.
+	await engine(alice, (rpc) => rpc.UnpublishSharedInstance({ instanceId: pack.id }))
+	const kept = (core: (typeof cores)[number]) =>
+		NodeFS.readdirSync(NodePath.join(core.dir, 'store', 'versions')).filter((name) =>
+			/^[0-9a-f]{64}\.json$/.test(name),
+		)
+	await until('both Cores dropped the share', async () =>
+		cores.every((core) => kept(core).length === 0) ? true : undefined,
+	)
 })

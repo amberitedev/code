@@ -20,7 +20,6 @@
 		"logs": "node scripts/dev-runner.ts logs",
 		"dev": "node scripts/setup-worktree.ts --if-needed && node scripts/dev-runner.ts dev",
 		"dev:web": "node scripts/setup-worktree.ts --if-needed && node scripts/dev-runner.ts dev --hide-windows --open-tabs",
-		"dev:open": "node scripts/dev-runner.ts open",
 		"check:changed": "node scripts/check-changed.ts",
 		"scenarios": "node scripts/scenarios.ts",
 		"scenarios:prove": "node scripts/prove-scenario.ts",

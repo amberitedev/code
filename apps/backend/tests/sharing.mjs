@@ -45,6 +45,29 @@ export const refused = (promise, _tag, message) => NodeAssert.rejects(promise, {
 
 const parsed = (attachment) => attachment && JSON.parse(Buffer.from(attachment).toString())
 
+/** Opens `webSocket`: `next(match)` takes the first message `match` accepts, waiting for one. */
+function inbox(webSocket) {
+	const events = []
+	const waiting = new Set()
+	webSocket.addEventListener('message', (event) => {
+		events.push(JSON.parse(event.data))
+		for (const check of waiting) check()
+	})
+	webSocket.accept()
+	const next = (match = () => true) =>
+		new Promise((resolve) => {
+			const check = () => {
+				const index = events.findIndex(match)
+				if (index < 0) return
+				waiting.delete(check)
+				resolve(events.splice(index, 1)[0])
+			}
+			waiting.add(check)
+			check()
+		})
+	return { close: () => webSocket.close(), next }
+}
+
 /**
  * A backend where `owner` and `friend` are friends of each other, and `stranger` and `other` of
  * nobody. `owner` has the Core `core` and `other` has `core2`; neither has reported its storage
@@ -127,30 +150,13 @@ export async function startSharing(name, bindings = {}) {
 			},
 			`amc_${core}`,
 		)
-	/** `user`'s friends socket, and a wait for a message that `match` accepts. */
+	/** `user`'s main socket, and a wait for a message that `match` accepts. */
 	const listen = async (user) => {
 		const { webSocket: live } = await backend.fetch(
 			`http://local.test/_internal/launcher_socket?code=mra_${user}`,
 			{ headers: { upgrade: 'websocket' } },
 		)
-		const events = []
-		const waiting = new Set()
-		live.addEventListener('message', (event) => {
-			events.push(JSON.parse(event.data))
-			for (const check of waiting) check()
-		})
-		live.accept()
-		const next = (match) =>
-			new Promise((resolve) => {
-				const check = () => {
-					const index = events.findIndex(match)
-					if (index < 0) return
-					waiting.delete(check)
-					resolve(events.splice(index, 1)[0])
-				}
-				waiting.add(check)
-				check()
-			})
+		const { close, next } = inbox(live)
 		// Connecting sends the whole account and who is online.
 		await next((event) => event._tag === 'AccountChanged')
 		await next((event) => event._tag === 'FriendStatuses')
@@ -162,7 +168,14 @@ export async function startSharing(name, bindings = {}) {
 					event.sharedInstanceId === id &&
 					event.list === list,
 			)
-		return { close: () => live.close(), next, told }
+		return { close, next, told }
+	}
+	/** The link of the Core `core`, which its orders come on. */
+	const link = async (core) => {
+		const { webSocket } = await backend.fetch('http://local.test/core/link', {
+			headers: { upgrade: 'websocket', authorization: `Bearer amc_${core}` },
+		})
+		return inbox(webSocket)
 	}
 	return {
 		backend,
@@ -174,6 +187,7 @@ export async function startSharing(name, bindings = {}) {
 		newShare,
 		report,
 		listen,
+		link,
 		/** A link's preview, which anyone may see, with its version's preview beside it. */
 		preview: async (id) => {
 			const { value, attachment } = await backend.exchange('GetInvite', { id })

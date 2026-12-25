@@ -166,7 +166,7 @@ async fn missing_objects(
     }
     Ok(UploadStatus {
         missing,
-        complete: store.is_stored(&root),
+        complete: store.keep(&root),
         confirmed: None,
     })
 }
@@ -190,7 +190,7 @@ async fn upload_version(
     let root = hash(&request.params.root);
     let authorization = request.headers.authorization.as_deref();
     let claims: StoreTicket = store.ticket(authorization, &root).await?;
-    if store.is_stored(&root) {
+    if store.keep(&root) {
         return Ok(UploadStatus {
             complete: true,
             confirmed: None,
@@ -224,7 +224,7 @@ async fn upload_version(
                 "An object is not the size its version lists.",
             ));
         }
-        if tokio::fs::try_exists(store.layout.object(&hash))
+        if objects::holds(&store.layout, &hash, size)
             .await
             .map_err(io_error)?
         {
@@ -350,7 +350,7 @@ async fn pull_version(
     let root = hash(&request.params.root);
     let authorization = request.headers.authorization.as_deref();
     let claims: PullTicket = store.ticket(authorization, &root).await?;
-    if store.is_stored(&root) {
+    if store.keep(&root) {
         return Ok(PulledVersion { complete: true });
     }
     let complete = pull::pull(store, &root, &claims.source).await?;
@@ -787,15 +787,32 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn an_object_already_here_counts_as_large_as_it_is() {
+        let f = fixture("core", 1 << 30, 1 << 30).await;
+        stored(&f, &[b"a large mod"]).await;
+        let mut list = list_of(&[b"a large mod"]);
+        list.objects[0].size = 1;
+        let status = f.upload(&list, &[], 1).await.unwrap();
+        assert!(!status.complete);
+        assert!(f.upload(&list, &[b"a large mod"], 1).await.is_err());
+        assert_eq!(f.store.status().unwrap().versions.len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_dropped_version_serves_through_the_grace_then_goes() {
         let f = fixture("core", 1 << 30, 1 << 30).await;
         let kept = stored(&f, &[b"shared", b"kept"]).await;
         let dropped = stored(&f, &[b"shared", b"gone"]).await;
         let root = dropped.root();
-        f.store
-            .drop_versions(std::slice::from_ref(&root))
-            .await
-            .unwrap();
+        let drop = || f.store.drop_versions(std::slice::from_ref(&root));
+        f.store.index().came.clear();
+        // A push that finds the version here counts on it, whatever was ordered before.
+        let ticket = f.ticket("store", &root, json!({ "bytes": 1 }));
+        assert!(f.have(&dropped, &ticket).await.complete);
+        assert!(drop().unwrap().spared);
+        assert_eq!(f.store.status().unwrap().versions.len(), 2);
+        f.store.index().came.clear();
+        assert!(!drop().unwrap().spared);
         assert_eq!(f.store.status().unwrap().versions.len(), 1);
         let gone = list_of(&[b"gone"]).objects[0].parsed();
         let fetch = f.ticket("fetch", &root, json!({}));

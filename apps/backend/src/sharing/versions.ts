@@ -15,16 +15,15 @@ import {
 import { ALLOWANCE_BYTES, MAX_SHARE_BYTES } from '@amberite/contracts/limits'
 import * as Digest from 'effect/crypto/Digest'
 import * as Effect from 'effect/Effect'
-import { Statement } from 'effect/sql'
 
 import { received } from '../common/attachments'
-import type { OnlineRow } from '../common/notifications'
+import { onlineReaders } from '../common/notifications'
 import { writeR2 } from '../common/r2'
 import { Bindings, first, run } from '../common/services'
 import { iso, nowMillis } from '../common/time'
-import { offerPull } from '../cores/link'
+import { holdingsOf, orderCopy, orderDrops } from '../cores/orders'
 import type { Handlers } from '../served'
-import { type InstanceRow, PLAYERS, now, owned, readable, sharer } from './access'
+import { type InstanceRow, PLAYERS, now, owner, readable, sharer } from './access'
 import { readyInvites, tellInvited } from './invites'
 import {
 	ENTRY_BYTES,
@@ -47,7 +46,7 @@ import {
 	versionUpload,
 } from './pool'
 import { summaryRow } from './read'
-import { tellListed, updateShare } from './shares'
+import { iconType, tellListed, updateShare } from './shares'
 
 // A share's versions: pushing one and dropping old ones. Every version lists all of the share's
 // files, so dropping older ones loses nothing.
@@ -59,19 +58,10 @@ const pushInFlight = () =>
 		message: 'Another push of this instance is still uploading. Try again when it finishes.',
 	})
 
-/** The newest complete version, or the one being uploaded when none is complete yet. */
-const latestVersion = Effect.fn('sharing.versions.latestVersion')(function* (id: string) {
-	const result =
-		yield* first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${id} ORDER BY ready DESC, version DESC LIMIT 1`
-	if (!result) return yield* NotFound.of('shareWithoutVersion')
-	return result
-})
-
 /**
- * A version became ready: its home Core confirmed it holds the files. Invites waiting on
- * something to install go out, everyone who installed the share is told so their App shows the
- * update, the replica is told to copy it, and older versions go: all but the latest
- * `KEPT_VERSIONS`, and uploads abandoned before this one. Answers the hashes of those.
+ * A version became ready: its home Core confirmed it holds the files. Waiting invites and everyone
+ * in the share are told, the replica is ordered to copy it, and versions past the latest
+ * `KEPT_VERSIONS` and uploads abandoned before it go. Answers their hashes, for the home to drop.
  */
 export const versionReady = Effect.fn('sharing.versions.versionReady')(function* (
 	id: string,
@@ -87,7 +77,7 @@ export const versionReady = Effect.fn('sharing.versions.versionReady')(function*
 					Pick<VersionRow, 'version_hash' | 'bytes'>
 				>`UPDATE ${versions} SET ready = 1 WHERE instance_id = ${id} AND version = ${version} AND ready = 0 RETURNING version_hash, bytes`,
 				sql<Placement>`SELECT home, replica FROM shared_instances WHERE id = ${id}`,
-				sql<OnlineRow>`SELECT o.user_id FROM online_accounts o WHERE o.user_id IN (SELECT user_id FROM shared_instance_users WHERE instance_id = ${id} AND joined_at IS NOT NULL UNION SELECT owner_id FROM shared_instances WHERE id = ${id} UNION SELECT p.user_id FROM ${sql.literal(PLAYERS)} WHERE s.instance_id = ${id} AND p.joined_at IS NOT NULL)`,
+				onlineReaders(sql, sql`i.id = ${id}`),
 				sql<
 					Pick<VersionRow, 'version' | 'version_hash'>
 				>`DELETE FROM ${versions} WHERE instance_id = ${id} AND (
@@ -102,10 +92,13 @@ export const versionReady = Effect.fn('sharing.versions.versionReady')(function*
 	yield* tellInvited(invited, members, players)
 	yield* tellListed(id, 'versions', people, row)
 	if (share.home && share.replica && updated.bytes)
-		yield* offerPull(share.replica, share.home, updated.version_hash)
+		yield* orderCopy(share.replica, share.home, updated.version_hash)
+	const hashes = pruned.map((row) => row.version_hash)
 	if (pruned.length)
 		yield* Effect.promise(() => env.FILES.delete(pruned.map((row) => versionKey(id, row.version))))
-	return pruned.map((row) => row.version_hash)
+	const { replica } = share
+	if (replica) yield* orderDrops(hashes.map((hash) => ({ core_id: replica, hash })))
+	return hashes
 })
 
 /** An unconfirmed version created before this is no longer uploading: its store ticket ran out. */
@@ -124,16 +117,22 @@ const pushedObjects = Effect.fn('sharing.versions.pushedObjects')(function* (
 	const attachment = yield* received
 	if (attachment.length <= push.objects * ENTRY_BYTES + push.preview)
 		return yield* invalid('The push is cut short')
-	const hashes = attachment.subarray(0, push.objects * HASH_BYTES)
-	if ((yield* (yield* Digest.Digest).digestHex(Digest.sha256, hashes)) !== push.versionHash)
+	// The hash covers the sizes too, and a store only holds a version whose files are of those sizes,
+	// so one pushed as smaller than it is never becomes ready.
+	const listed = attachment.subarray(0, push.objects * ENTRY_BYTES)
+	if ((yield* (yield* Digest.Digest).digestHex(Digest.sha256, listed)) !== push.versionHash)
 		return yield* invalid('versionHash does not match the files')
 	const sizes = sizesOf(attachment, push.objects)
-	// Encrypting adds to every file, so an empty one is a size made up to take no storage.
-	if (sizes.includes(0)) return yield* invalid('A shared file has no size')
-	return { attachment, hashes, sizes, bytes: sizes.reduce((sum, size) => sum + size, 0) }
+	let bytes = 0
+	for (const size of sizes) {
+		// Encrypting adds to every file, so none is empty.
+		if (!size) return yield* invalid('A shared file has no size')
+		bytes += size
+	}
+	return { attachment, hashes: attachment.subarray(0, push.objects * HASH_BYTES), sizes, bytes }
 })
 
-/** A share nobody pushed to yet, as `createVersion` inserts it. */
+/** A share nobody pushed to yet, as `push` inserts it. */
 const newShare = (id: string, ownerId: string, name: string): InstanceRow => ({
 	id,
 	owner_id: ownerId,
@@ -148,36 +147,45 @@ const newShare = (id: string, ownerId: string, name: string): InstanceRow => ({
 	server_id: null,
 })
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
 /**
- * Stores a pushed version, which is ready once its home Core confirms. The same files as an
- * unconfirmed version resume it; others wait until it is confirmed or an hour old. `existing` is
- * null for a first push, which makes the share, homed on `core` if given (see `placeFrom`).
+ * Stores a version of `userId`'s share, ready once its home Core confirms. The App names a new share
+ * itself, so a push whose answer was lost can be sent again. `mayPush` refuses a caller whose share
+ * it is not. A first push homes the share on `core`, if given.
  */
-const createVersion = Effect.fn('sharing.versions.createVersion')(function* (
-	existing: InstanceRow | null,
+export const push = Effect.fn('sharing.versions.push')(function* (
 	id: string,
 	userId: string,
 	push: NewInstanceVersion,
+	mayPush: (item: InstanceRow | null) => Effect.Effect<void, Forbidden | NotFound>,
 	core: string | null = push.serverCore ?? null,
 ) {
 	const env = yield* Bindings
 	const sql = yield* D1Client
-	const item = existing ?? newShare(id, userId, push.name)
 	const { attachment, hashes, sizes, bytes } = yield* pushedObjects(push)
 	const hash = push.versionHash
 	if (bytes > MAX_SHARE_BYTES) return yield* LimitReached.shareGigabytes(1)
+	// Before anything is stored: a version kept beside a refused push would block the next one.
+	if (push.icon?._tag === 'Image') yield* iconType(push.icon.image)
 	const store = (version: number) =>
 		writeR2(() => env.FILES.put(versionKey(id, version), attachment))
 
 	// Every D1 round trip costs CPU, so what the push depends on is read in one.
-	const [uploading, members, rows, cores, own, offering] = yield* Effect.orDie(
+	const [[found], uploading, members, rows, cores, own, offering] = yield* Effect.orDie(
 		sql.batch([
+			sql<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`,
 			sql<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 0 AND created > ${staleBefore()} ORDER BY version DESC LIMIT 1`,
 			sql`SELECT 1 FROM shared_instance_users WHERE instance_id = ${id} AND join_type != 'owner' UNION ALL SELECT 1 FROM ${sql.literal(PLAYERS)} WHERE s.instance_id = ${id} LIMIT 1`,
 			...shareReads(sql, userId),
-			...placementReads(sql, userId, item),
+			...placementReads(sql, userId, id),
 		]),
 	)
+	const existing = found ?? null
+	yield* mayPush(existing)
+	if (!existing && (push.base || !UUID.test(id))) return yield* NotFound.of('share')
+	if (existing?.quarantine) return yield* Forbidden.of('quarantined')
+	const item = existing ?? newShare(id, userId, push.name)
 	// One push at a time: an unconfirmed version younger than its store ticket is still being
 	// uploaded, unless this push is the same version again, which resumes it.
 	const [pending] = uploading
@@ -241,7 +249,7 @@ const createVersion = Effect.fn('sharing.versions.createVersion')(function* (
 			// unready, so nobody reads it before its manifest is in R2; a failed write takes it back.
 			sql<VersionRow>`INSERT INTO shared_instance_versions (instance_id,version,version_hash,bytes,added,ready,created,game_version,loader,objects,preview) SELECT ${id},COALESCE(m,0)+1,${hash},${bytes},${added},0,${now()},${push.gameVersion},${push.loader},${push.objects},${push.preview} FROM (SELECT MAX(version) AS m FROM shared_instance_versions WHERE instance_id = ${id}) WHERE NOT EXISTS (SELECT 1 FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 0 AND created > ${stale}) AND ${push.base} = (SELECT COALESCE(MAX(version),0) FROM shared_instance_versions WHERE instance_id = ${id} AND ready = 1) RETURNING *`,
 			holderRead(sql, home),
-			sql`SELECT 1 FROM core_holdings WHERE core_id = ${home} AND version_hash = ${hash} AND bytes <= ${bytes}`,
+			sql`SELECT 1 FROM core_holdings WHERE core_id = ${home} AND version_hash = ${hash}`,
 		]),
 	)
 	if (!version) return yield* pushInFlight()
@@ -262,26 +270,11 @@ const createVersion = Effect.fn('sharing.versions.createVersion')(function* (
 	yield* updateShare(item, push)
 	// Ready at once with no files, or when the home already holds these exact objects.
 	if (!bytes || held) {
-		yield* versionReady(id, version.version)
+		const pruned = yield* versionReady(id, version.version)
+		if (home) yield* orderDrops(pruned.map((hash) => ({ core_id: home, hash })))
 		return { version: version.version, ready: true } satisfies CreatedVersion
 	}
 	return uploadingVersion(version.version, homeCore && (yield* uploadTo(homeCore, hash, bytes)))
-})
-
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
-
-/** {@link createVersion} of `ownerId`'s share. The App names a new share itself, so a push whose
- * answer was lost can be sent again without making a second one. */
-export const push = Effect.fn('sharing.versions.push')(function* (
-	item: InstanceRow | null,
-	id: string,
-	ownerId: string,
-	version: NewInstanceVersion,
-	core?: string,
-) {
-	if (!item && (version.base || !UUID.test(id))) return yield* NotFound.of('share')
-	if (item?.quarantine) return yield* Forbidden.of('quarantined')
-	return yield* createVersion(item, id, ownerId, version, core)
 })
 
 /**
@@ -303,32 +296,42 @@ const reportVersion = (
  * against the version before the deleted one, so usage stays right.
  */
 const deleteVersion = Effect.fn('sharing.versions.deleteVersion')(function* (
-	item: InstanceRow,
-	version: VersionRow,
+	id: string,
+	userId: string,
+	number: number,
 ) {
 	const env = yield* Bindings
 	const sql = yield* D1Client
-	const current = yield* latestVersion(item.id)
-	if (!version.ready || current.version === version.version)
-		return yield* Conflict.of(version.ready ? 'versionCurrent' : 'versionUploading')
-	const neighbour = (direction: '<' | '>') =>
-		first<VersionRow>`SELECT * FROM shared_instance_versions WHERE instance_id = ${item.id} AND ready = 1 AND version ${Statement.literal(direction)} ${version.version} ORDER BY version ${Statement.literal(direction === '<' ? 'DESC' : 'ASC')} LIMIT 1`
-	const [previous, next] = yield* Effect.all([neighbour('<'), neighbour('>')], {
-		concurrency: 'unbounded',
-	})
-	const remove = sql`DELETE FROM shared_instance_versions WHERE instance_id = ${item.id} AND version = ${version.version}`
-	if (previous && next) {
+	const versions = sql`SELECT * FROM shared_instance_versions WHERE instance_id = ${id}`
+	const [[item], [version], [previous], [next], holdings] = yield* Effect.orDie(
+		sql.batch([
+			sql<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`,
+			sql<VersionRow>`${versions} AND version = ${number}`,
+			sql<VersionRow>`${versions} AND ready = 1 AND version < ${number} ORDER BY version DESC LIMIT 1`,
+			sql<VersionRow>`${versions} AND ready = 1 AND version > ${number} ORDER BY version LIMIT 1`,
+			holdingsOf(sql, sql`i.id = ${id} AND v.version = ${number}`),
+		]),
+	)
+	if (!item) return yield* NotFound.of('share')
+	yield* owner(item, userId)
+	if (item.quarantine) return yield* Forbidden.of('quarantined')
+	if (!version) return yield* NotFound.of('shareVersion')
+	if (!version.ready) return yield* Conflict.of('versionUploading')
+	if (!next) return yield* Conflict.of('versionCurrent')
+	const remove = sql`DELETE FROM shared_instance_versions WHERE instance_id = ${id} AND version = ${number}`
+	if (previous) {
 		const [after, before] = yield* Effect.all([objectsOf(next), objectsOf(previous)], {
 			concurrency: 'unbounded',
 		})
 		yield* Effect.orDie(
 			sql.batch([
 				remove,
-				sql`UPDATE shared_instance_versions SET added = ${after && addedBytes(after, before?.hashes)} WHERE instance_id = ${item.id} AND version = ${next.version}`,
+				sql`UPDATE shared_instance_versions SET added = ${after && addedBytes(after, before?.hashes)} WHERE instance_id = ${id} AND version = ${next.version}`,
 			]),
 		)
 	} else yield* Effect.orDie(sql.batch([remove]))
-	yield* Effect.promise(() => env.FILES.delete(versionKey(item.id, version.version)))
+	yield* Effect.promise(() => env.FILES.delete(versionKey(id, number)))
+	yield* orderDrops(holdings)
 })
 
 const versionRow = Effect.fn('sharing.versions.versionRow')(function* (
@@ -356,14 +359,11 @@ const namedVersion = Effect.fn('sharing.versions.namedVersion')(function* (
 export const versionHandlers = {
 	CreateVersion: Effect.fn('sharing.versions.CreateVersion')(function* ({ id, ...version }) {
 		const user = yield* sharer
-		const item = yield* first<InstanceRow>`SELECT * FROM shared_instances WHERE id = ${id}`
-		if (item && item.owner_id !== user.id) return yield* Forbidden.of('notOwner')
-		return yield* push(item, id, user.id, version)
+		return yield* push(id, user.id, version, (item) => (item ? owner(item, user.id) : Effect.void))
 	}),
 	DeleteVersion: Effect.fn('sharing.versions.DeleteVersion')(function* ({ id, version }) {
 		const user = yield* sharer
-		const item = yield* owned(id, user.id)
-		yield* deleteVersion(item, yield* namedVersion(item, user.id, version))
+		yield* deleteVersion(id, user.id, version)
 	}),
 	ReportVersion: Effect.fn('sharing.versions.ReportVersion')(function* ({ id, version, ...fault }) {
 		const user = yield* sharer

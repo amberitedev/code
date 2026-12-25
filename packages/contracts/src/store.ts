@@ -28,7 +28,8 @@ export type ListedObject = typeof ListedObject.Type
 
 /**
  * A version as a store holds it: its encrypted objects, sorted by hash without repeats. The
- * version's hash is the SHA-256 of these hashes' bytes, concatenated.
+ * version's hash is the SHA-256 of these hashes' bytes, concatenated, then each one's size as a
+ * little-endian u32, in the same order.
  */
 export const VersionList = Schema.Struct({
 	objects: Schema.Array(ListedObject),

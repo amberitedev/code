@@ -37,5 +37,5 @@ continue through `preview_evaluate`.
 Exercise the affected flow in every account it reaches and capture the state that proves it works.
 
 Stop the stack when you are done by stopping its task, or with `vp run down`: this machine runs
-several agents. Leave nothing running for the developer; tell them the `vp run dev <fixture>` that
-shows the change.
+several agents. Leave no test stack running for the developer; tell them the `vp run dev <fixture>`
+that shows the change.

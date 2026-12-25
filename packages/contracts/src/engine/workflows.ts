@@ -139,6 +139,8 @@ export const CreateSharedInstance = install(
 			/** As `CreateInstance`'s. */
 			instanceId: Schema.String,
 			sharedInstanceId: Schema.String,
+			/** The version the caller was shown. With another one by now, nothing is made. */
+			version: Schema.optionalKey(Num.i32),
 			name: Schema.String,
 			managerId: Schema.NullOr(Schema.String),
 			serverManagerName: Schema.NullOr(Schema.String),

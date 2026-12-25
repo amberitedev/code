@@ -35,6 +35,13 @@ export const Origin = Context.Reference<string>('Origin', {
  */
 export const CallerIp = Context.Reference<string | null>('CallerIp', { defaultValue: () => null })
 
+/** What `request` sets of these. */
+export const requestContext = (request: Request, waitUntil: (promise: Promise<unknown>) => void) =>
+	Context.make(Origin, new URL(request.url).origin).pipe(
+		Context.add(CallerIp, request.headers.get('cf-connecting-ip')),
+		Context.add(WaitUntil, waitUntil),
+	)
+
 /** What a query interpolates: a bound value, or SQL text from `Statement.literal` or `sql`. */
 type Argument = string | number | null | Statement.Fragment | Statement.Segment
 

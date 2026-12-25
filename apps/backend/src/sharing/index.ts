@@ -9,7 +9,7 @@ import { versionHandlers } from './versions'
 // Sharing metadata, as Modrinth's App expects it. The files themselves live on Cores; see pool.ts.
 
 export { forgetServer } from './servers'
-export { deleteKeys, storedKeys } from './shares'
+export { dropStored, leavingShares } from './shares'
 export { versionReady } from './versions'
 
 /** The shared instance calls: public, signed-in, and a Core key's own (`coreKeyHandlers`). */

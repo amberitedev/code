@@ -35,7 +35,7 @@ export const newUser = Effect.fn('accounts.minecraft.newUser')(function* (
 /** Drops the live connections of sessions that ended. */
 export const revalidateSessions = (userId: string) =>
 	Effect.flatMap(Bindings, (env) =>
-		Effect.promise(() => env.FRIENDS.getByName(userId).revalidateSessions()),
+		Effect.promise(() => env.ACCOUNT_HUB.getByName(userId).revalidateSessions()),
 	)
 
 /** Tells the account's Apps which Minecraft accounts it has now, and its name from the main one. */

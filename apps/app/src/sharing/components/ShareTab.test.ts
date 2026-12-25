@@ -163,6 +163,47 @@ it.effect('removing the last member ends sharing only while no invite link works
 	}),
 )
 
+it.effect('the warning that sharing ends shows until a link is known to work', () =>
+	scene((s) =>
+		s
+			.loaded('instance', shared)
+			.loaded('members', [ana])
+			.loadFailed('links', new SharedInstanceUnavailable({ reason: 'deleted', message: 'gone' }))
+			.expectMount(FocusInputOnClick({}))
+			.click(removeAna)
+			.expect(lastUser)
+			.toExist()
+			.loaded('links', [
+				{ id: 'abc', expiration: DateTime.makeUnsafe('2999-01-01'), maxUses: 10, uses: 1 },
+			])
+			.expect(lastUser)
+			.toBeAbsent(),
+	),
+)
+
+it.effect('cancelling the invite that keeps the share asks first', () =>
+	scene((s) =>
+		s
+			.loaded('instance', shared)
+			.loaded('members', [bo])
+			.loaded('links', [])
+			.expectMount(FocusInputOnClick({}))
+			.click(HtmlLocator.role('button', { name: 'Invite friends' }))
+			.resolve(CreateInviteLink, link)
+			.childEmit(InviteFriendsModal, 'invite', { _tag: 'CancelledLast', member: bo })
+			.expect(lastUser)
+			.toExist()
+			.click(HtmlLocator.role('button', { name: 'Revoke access' }))
+			.expectExact(
+				ShareAction.make({
+					instanceId: 'Skyblock',
+					change: { _tag: 'Remove', userId: 'bo', othersPending: false },
+				}),
+			)
+			.resolve(ShareAction, Component.noop),
+	),
+)
+
 it.effect('says why the members did not load', () =>
 	scene((s) =>
 		s

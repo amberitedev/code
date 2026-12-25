@@ -10,7 +10,7 @@ import {
 } from '@amberite/contracts/backend'
 import * as Effect from 'effect/Effect'
 
-import { notifyMembers, type OnlineRow, tellRemoved } from '../common/notifications'
+import { notifyMembers, onlinePlayers, tellRemoved } from '../common/notifications'
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'
 import { instance, now, sharer } from './access'
@@ -34,15 +34,17 @@ export type HostedServerRow = {
 
 /**
  * Delete the servers of `ownerIds`' Cores that follow the share, with their players and links:
- * they lost the share, so their servers cannot pass it on. Statements for the caller's batch.
+ * they lost the share, so their servers cannot pass it on. Statements for the caller's batch,
+ * before the owners' own rows go; the first answers the players to tell (`tellRemoved`).
  */
 export const dropServers = (instanceId: string, ownerIds: string[]) =>
 	Effect.map(D1Client, (sql) => {
 		const cores = sql`core_id IN (SELECT id FROM cores WHERE owner_id IN (SELECT value FROM json_each(${idList(ownerIds)})))`
 		return [
+			onlinePlayers(sql, sql`s.instance_id = ${instanceId} AND s.${cores}`),
 			sql`DELETE FROM shared_instance_invites WHERE instance_id = ${instanceId} AND server_id IS NOT NULL AND ${cores}`,
 			sql`DELETE FROM hosted_servers WHERE instance_id = ${instanceId} AND ${cores}`,
-		]
+		] as const
 	})
 
 /**
@@ -64,7 +66,7 @@ export const forgetServer = Effect.fn('sharing.servers.forgetServer')(function* 
 	// Keyed on the share read above, so a share followed in between keeps its players and links.
 	const [players] = yield* Effect.orDie(
 		sql.batch([
-			sql<OnlineRow>`SELECT p.user_id FROM hosted_server_players p JOIN online_accounts o ON o.user_id = p.user_id WHERE p.core_id = ${coreId} AND p.server_id = ${serverId} AND p.joined_at IS NOT NULL`,
+			onlinePlayers(sql, sql`s.core_id = ${coreId} AND s.server_id = ${serverId}`),
 			...['shared_instance_invites', 'hosted_servers'].map(
 				(table) =>
 					sql`DELETE FROM ${Statement.literal(table)} WHERE core_id = ${coreId} AND server_id = ${serverId} AND instance_id = ${server.instance_id}`,
@@ -72,10 +74,7 @@ export const forgetServer = Effect.fn('sharing.servers.forgetServer')(function* 
 		]),
 	)
 	yield* notifyMembers({ id: server.instance_id, list: 'users' })
-	yield* tellRemoved(
-		players.map((row) => row.user_id),
-		server.instance_id,
-	)
+	yield* tellRemoved(players)
 })
 
 /**
@@ -215,7 +214,7 @@ export const playerHandlers = {
 		if (roles.server) {
 			const share = roles.server.instance_id
 			yield* notifyMembers({ id: share, list: 'users' }, user.id)
-			yield* tellRemoved(ids, share)
+			yield* tellRemoved(ids.map((user_id) => ({ user_id, instance_id: share })))
 		}
 	}),
 	CreatePlayerLink: Effect.fn('sharing.servers.CreatePlayerLink')(function* ({

@@ -5,7 +5,7 @@ import { SecureRandom } from 'effect/crypto'
 import type { CoreRow } from '../common/auth'
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { instance, now } from './access'
+import { type InstanceRow, instance, now } from './access'
 import { joinedShare } from './read'
 import { deleteShare, updateShare } from './shares'
 import { push } from './versions'
@@ -32,9 +32,13 @@ const sharingCore = Effect.fn('sharing.core.sharingCore')(function* (alwaysAllow
  */
 const notItsShare = () => Forbidden.of('coreScope')
 
+const itsShare = Effect.fn('sharing.core.itsShare')(function* (core: CoreRow, item: InstanceRow) {
+	if (item.core_id !== core.id || item.owner_id !== core.owner_id) return yield* notItsShare()
+})
+
 const coreShare = Effect.fn('sharing.core.coreShare')(function* (core: CoreRow, id: string) {
 	const item = yield* instance(id)
-	if (item.core_id !== core.id || item.owner_id !== core.owner_id) return yield* notItsShare()
+	yield* itsShare(core, item)
 	return item
 })
 
@@ -66,7 +70,14 @@ export const coreKeyHandlers = {
 		...version
 	}) {
 		const core = yield* sharingCore()
-		return yield* push(yield* coreShare(core, id), id, core.owner_id, version, core.id)
+		// `CreateServerShare` makes the share, never a push.
+		return yield* push(
+			id,
+			core.owner_id,
+			version,
+			(item) => (item ? itsShare(core, item) : Effect.fail(NotFound.of('share'))),
+			core.id,
+		)
 	}),
 	/**
 	 * Read for its owner, so a Core reads nothing its owner cannot. An owner removed from the share
