@@ -90,7 +90,7 @@ const Removing = Schema.Struct({
 	username: Schema.String,
 	avatarUrl: Schema.NullOr(Schema.String),
 	method: Schema.Literals(['direct', 'link']),
-	/** No one else is invited and no link works, so sharing ends with them. */
+	/** No one else is invited, so sharing ends with them unless a link still works. */
 	last: Schema.Boolean,
 	othersPending: Schema.Boolean,
 })
@@ -111,12 +111,10 @@ const Message = UiSchema.TaggedEnum({
 	Failed: { error: ShareFailed },
 })
 
-/** Whether every invite link is known to be used up or expired. */
-const noLinkWorks = (
-	links: AsyncResult.AsyncResult<typeof ShareInviteLinks.success.Type, unknown>,
-) =>
+/** Whether an invite link is known to still let someone in. */
+const linkWorks = (links: AsyncResult.AsyncResult<typeof ShareInviteLinks.success.Type, unknown>) =>
 	AsyncResult.isSuccess(links) &&
-	!links.value.some(
+	links.value.some(
 		({ expiration, maxUses, uses }) =>
 			DateTime.isGreaterThan(expiration, DateTime.nowUnsafe()) && (maxUses === 0 || uses < maxUses),
 	)
@@ -230,9 +228,25 @@ export const ShareTabNoDeps = Html.component({
 					model.link !== null &&
 					InviteFriendsModal(h, {
 						key: 'invite',
-						props: { instanceId: instance.id, name: instance.name, link: model.link },
+						props: {
+							instanceId: instance.id,
+							name: instance.name,
+							link: model.link,
+							linkWorks: linkWorks(h.queries.links),
+						},
 						onEmit: {
 							ChangedLink: ({ link }) => Message.MadeLink({ link }),
+							CancelledLast: ({ member }) =>
+								Message.ClickedRemove({
+									member: {
+										userId: member.id,
+										username: nameOf(member),
+										avatarUrl: member.avatarUrl,
+										method: member.method,
+										last: true,
+										othersPending: false,
+									},
+								}),
 							Closed: () => Message.ClosedModal(),
 						},
 					}),
@@ -246,7 +260,7 @@ export const ShareTabNoDeps = Html.component({
 					intl: h.reads.intl,
 					open: model.modal === 'remove',
 					member: model.removing,
-					last: model.removing?.last ?? false,
+					last: (model.removing?.last ?? false) && !linkWorks(h.queries.links),
 					onHide: Message.ClosedModal(),
 					onConfirm: Message.ConfirmedRemove(),
 				}),
@@ -341,7 +355,7 @@ export const ShareTabNoDeps = Html.component({
 								username: row.username,
 								avatarUrl: row.avatarUrl,
 								method: row.method,
-								last: reached.length === 1 && noLinkWorks(h.queries.links),
+								last: reached.length === 1,
 								othersPending: reached.some(
 									(other) => other.id !== row.id && other.joinedAt === null,
 								),

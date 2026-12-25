@@ -32,16 +32,24 @@ pub async fn unpublish_shared_instance(
             };
             ensure_owner(&attachment)?;
 
-            delete_remote_instance(&attachment.id, state).await?;
-            super::history::forget_share_history(&attachment.id, state).await?;
-            detach_local_shared_instance(instance_id, metadata.link, state)
-                .await?;
-            crate::changes::instance(state, instance_id);
-            crate::changes::share(state, instance_id);
-
-            Ok(())
+            end_share(instance_id, &attachment.id, metadata.link, state).await
         })
         .await
+}
+
+/// Deletes the share `share_id` of the caller's instance `instance_id`, which keeps its files.
+pub(super) async fn end_share(
+    instance_id: &str,
+    share_id: &str,
+    link: InstanceLink,
+    state: &Engine,
+) -> crate::Result<()> {
+    unpublish_remote_shared_instance(state, share_id).await?;
+    detach_local_shared_instance(instance_id, link, state).await?;
+    crate::changes::instance(state, instance_id);
+    crate::changes::share(state, instance_id);
+
+    Ok(())
 }
 
 #[tracing::instrument(skip(state))]

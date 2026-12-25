@@ -23,7 +23,7 @@ use crate::Engine;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::tests::{add_instance, engine};
 use crate::state::{
-    BackendSession, BackendSessionKind, ContentSetSyncStatus,
+    BackendSession, BackendSessionKind, ContentSetSyncStatus, InstanceLink,
     SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 
@@ -642,6 +642,66 @@ async fn a_share_deleted_from_the_library_leaves_no_history() {
         .unwrap();
     let url = fake.serve(server).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
+    keep_a_version(&engine).await;
+
+    client
+        .call(UnpublishRemoteSharedInstance {
+            shared_instance_id: "share".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(kept_versions(&engine).await, 0);
+}
+
+rsfx::rpc::rpc_group!(struct Members { GetShare, DeleteSharedInstance });
+
+#[tokio::test]
+async fn a_share_that_ends_with_its_last_friend_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.share::<GetShare>(1, "1.21.1", "fabric");
+    let server = fake
+        .server::<Members>()
+        .handle(fake.handler::<GetShare>())
+        .handle(fake.handler::<DeleteSharedInstance>())
+        .build()
+        .unwrap();
+    let url = fake.serve(server).await;
+    let (engine, client) = host(dir.path(), Some(&url), true).await;
+    attach(&engine, SharedInstanceRole::Owner).await;
+    // As an owner's instance is once it was restored from its share.
+    let restored = crate::state::EditInstance {
+        link: Some(InstanceLink::SharedInstance {
+            modpack_project_id: None,
+            modpack_version_id: None,
+        }),
+        ..Default::default()
+    };
+    crate::state::edit_instance("mine", restored, &engine)
+        .await
+        .unwrap();
+    keep_a_version(&engine).await;
+
+    client
+        .call(RemoveSharedInstanceUsers {
+            instance_id: "mine".into(),
+            user_ids: vec!["ana".into()],
+            has_pending_recipients: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(fake.tags(), ["GetShare", "DeleteSharedInstance"]);
+    let mine = crate::state::get_instance("mine", &engine.pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(mine.shared_instance.is_none());
+    assert!(matches!(mine.link, InstanceLink::Unmanaged));
+    assert_eq!(kept_versions(&engine).await, 0);
+}
+
+/// Version 1 of `share` in its history.
+async fn keep_a_version(engine: &Engine) {
     let entry = serde_json::json!({
         "version": 1,
         "created": 0,
@@ -657,18 +717,13 @@ async fn a_share_deleted_from_the_library_leaves_no_history() {
     .execute(&engine.pool)
     .await
     .unwrap();
+}
 
-    client
-        .call(UnpublishRemoteSharedInstance {
-            shared_instance_id: "share".into(),
-        })
-        .await
-        .unwrap();
-    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM share_history")
+async fn kept_versions(engine: &Engine) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM share_history")
         .fetch_one(&engine.pool)
         .await
-        .unwrap();
-    assert_eq!(left, 0);
+        .unwrap()
 }
 
 /// The bug this guards: a push that stopped waiting for its version left the owner behind it once

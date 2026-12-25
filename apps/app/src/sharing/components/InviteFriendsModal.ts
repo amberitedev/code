@@ -1,5 +1,5 @@
 import { SearchUsers, WatchFriends } from '@amberite/client-runtime/queries/friends'
-import { ShareMembers } from '@amberite/client-runtime/queries/sharing'
+import { ShareMember, ShareMembers } from '@amberite/client-runtime/queries/sharing'
 import { SearchUser } from '@amberite/contracts/backend'
 import { SharedInstanceInviteLink } from '@amberite/contracts/engine'
 import {
@@ -46,6 +46,7 @@ const Message = UiSchema.TaggedEnum({
 	Searched: { query: Schema.String },
 	Invited: { user: SearchUser, befriend: Schema.Boolean },
 	Cancelled: { userId: Schema.String, othersPending: Schema.Boolean },
+	CancelledLast: { member: ShareMember },
 	Acted: {},
 	Failed: { error: ShareFailed },
 	FailedInvite: { username: Schema.String, error: ShareFailed },
@@ -57,8 +58,10 @@ const Message = UiSchema.TaggedEnum({
 	Hid: {},
 })
 
-const InviteFriendsModalEvents = UiSchema.TaggedEnum({
+export const InviteFriendsModalEvents = UiSchema.TaggedEnum({
 	ChangedLink: { link: SharedInstanceInviteLink },
+	/** Cancelling this invite would end the sharing, so the parent asks first. */
+	CancelledLast: { member: ShareMember },
 	Closed: {},
 })
 
@@ -72,6 +75,8 @@ export const InviteFriendsModalNoDeps = Html.component({
 		instanceId: Schema.String,
 		name: Schema.String,
 		link: SharedInstanceInviteLink,
+		/** Whether an invite link still works, which keeps the share without anyone invited. */
+		linkWorks: Schema.Boolean,
 	}),
 	model: Schema.Struct({
 		order: Schema.Array(Schema.String),
@@ -142,6 +147,7 @@ export const InviteFriendsModalNoDeps = Html.component({
 					}),
 				),
 			),
+		CancelledLast: ($, { member }) => $.emit(InviteFriendsModalEvents.CancelledLast({ member })),
 		Acted: ($) => $.model,
 		Failed: ($, { error }) =>
 			$.send(Notifications, shareFailedNotification($.reads.intl, error, true)),
@@ -189,7 +195,7 @@ export const InviteFriendsModalNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const { link, name } = h.props
+		const { link, linkWorks, name } = h.props
 		const { people } = h.queries
 		const { userId, friends } = AsyncResult.isSuccess(h.queries.friends)
 			? h.queries.friends.value
@@ -249,11 +255,16 @@ export const InviteFriendsModalNoDeps = Html.component({
 						user,
 						befriend: searched && !friends.some((friend) => friend.userId === user.id),
 					}),
-				Cancelled: ({ userId }) =>
-					Message.Cancelled({
-						userId,
-						othersPending: members.some((each) => each.id !== userId && each.joinedAt === null),
-					}),
+				Cancelled: ({ userId }) => {
+					const others = members.filter((each) => each.id !== userId)
+					const member = members.find((each) => each.id === userId)
+					return member !== undefined && others.length === 0 && !linkWorks
+						? Message.CancelledLast({ member })
+						: Message.Cancelled({
+								userId,
+								othersPending: others.some((each) => each.joinedAt === null),
+							})
+				},
 				ToggledLinkEditor: ({ open }) => Message.ToggledLinkEditor({ open }),
 				SavedLink: ({ maxAgeSeconds, maxUses }) => Message.SavedLink({ maxAgeSeconds, maxUses }),
 				Hide: () => Message.Hid(),
