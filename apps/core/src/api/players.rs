@@ -139,6 +139,8 @@ impl Core {
             .allow(&id, &account)
             .await
             .map_err(|error| busy(&id, error))?;
+        // Their other accounts may join again too.
+        self.access.players.notify_one();
         let action = Action::PlayerAllowed { name: account.name };
         activity::log(&self.db, &caller, Some(&id), action).await;
         Ok(())

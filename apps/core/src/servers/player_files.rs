@@ -110,6 +110,12 @@ fn keeps_names(version: &str) -> bool {
 /// How the ids start that Floodgate gives Bedrock players, on every server.
 const BEDROCK: &str = "00000000-0000-0000-";
 
+impl Account {
+    pub fn is_bedrock(&self) -> bool {
+        self.id.starts_with(BEDROCK)
+    }
+}
+
 /// The lists of the server in `dir`.
 pub struct PlayerFiles {
     dir: PathBuf,
@@ -155,6 +161,15 @@ impl PlayerFiles {
         !self.names && !self.offline
     }
 
+    /// The id the game has `account` under.
+    pub fn id_of(&self, account: &Account) -> String {
+        if self.makes_ids() && !account.is_bedrock() {
+            offline_id(&account.name)
+        } else {
+            account.id.clone()
+        }
+    }
+
     /// Whether `entry` lets in or keeps out `account` here.
     pub fn is(&self, entry: &Entry, account: &Account) -> bool {
         entry.has_id(&account.id)
@@ -183,12 +198,18 @@ impl PlayerFiles {
             .map_or_else(|| name.to_owned(), |known| known.name.clone())
     }
 
-    /// What `account` is called now, if it joined since it was renamed.
-    pub fn name_now(&self, account: &Account) -> String {
+    /// What `account` was called when it last joined, by which the game finds it.
+    pub fn joined_name(&self, account: &Account) -> Option<String> {
         self.joined()
             .into_iter()
             .find(|joined| joined.has_id(&account.id))
-            .map_or_else(|| account.name.clone(), |joined| joined.name)
+            .map(|joined| joined.name)
+    }
+
+    /// What `account` is called now, if it joined since it was renamed.
+    pub fn name_now(&self, account: &Account) -> String {
+        self.joined_name(account)
+            .unwrap_or_else(|| account.name.clone())
     }
 
     fn joined(&self) -> Vec<Entry> {
@@ -222,9 +243,7 @@ impl PlayerFiles {
         let mut all: Vec<Entry> = Vec::with_capacity(entries.len());
         for entry in entries {
             let mut entry = entry.clone();
-            if self.makes_ids() && !entry.uuid.starts_with(BEDROCK) {
-                entry.uuid = offline_id(&entry.name);
-            }
+            entry.uuid = self.id_of(&entry.account());
             if !all.iter().any(|other| other.has_id(&entry.uuid)) {
                 all.push(entry);
             }

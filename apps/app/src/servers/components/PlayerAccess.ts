@@ -37,10 +37,6 @@ const messages = defineMessages({
 	add: { id: 'button.add', defaultMessage: 'Add' },
 	addPlayer: { id: 'servers.players.add', defaultMessage: 'Add player' },
 	username: { id: 'servers.players.username', defaultMessage: 'Minecraft username' },
-	alreadyListed: {
-		id: 'servers.players.already-listed',
-		defaultMessage: 'This player is already in the list',
-	},
 	search: { id: 'servers.players.search', defaultMessage: 'Search players...' },
 	noMatch: {
 		id: 'servers.players.no-match',
@@ -53,10 +49,6 @@ const messages = defineMessages({
 	banned: { id: 'servers.players.banned', defaultMessage: 'Banned' },
 	bannedFor: { id: 'servers.players.banned-for', defaultMessage: 'Banned: {reason}' },
 	removed: { id: 'servers.players.removed', defaultMessage: 'Removed' },
-	removedButOpen: {
-		id: 'servers.players.removed-whitelist-off',
-		defaultMessage: 'Removed, but can still join while the whitelist is off',
-	},
 	remove: { id: 'servers.players.remove', defaultMessage: 'Remove' },
 	removeName: { id: 'servers.players.remove-name', defaultMessage: 'Remove {name}' },
 	undo: { id: 'servers.players.undo', defaultMessage: 'Undo' },
@@ -188,7 +180,10 @@ export const playersOf = (
 			.map((player) => as(isOwner(player) ? 'owner' : 'allowed', player)),
 		...keptOff.map((player) => as('removed', player)),
 		...removed
-			.filter(({ id, name }) => !listed.has(id) && !keptOff.some((each) => each.name === name))
+			.filter(
+				({ id, name }) =>
+					!listed.has(id) && !keptOff.some((each) => each.id === id || each.name === name),
+			)
 			.map((player) => as('removed', player)),
 		...banned.map((player) => as('banned', player, player.reason)),
 	].toSorted((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name))
@@ -313,7 +308,7 @@ export const PlayerAccess = Html.component({
 						? t(messages.banned)
 						: t(messages.bannedFor, { reason })
 					: state === 'removed'
-						? t(lists?.whitelistOn === false ? messages.removedButOpen : messages.removed)
+						? t(messages.removed)
 						: t(isOnline ? messages.online : messages.offline)
 
 			const actions = (player: Player) => {
@@ -446,16 +441,12 @@ export const PlayerAccess = Html.component({
 									wrapperClass: 'min-w-0 flex-1 !border-surface-5',
 									onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
 								}),
-								Tooltip(h, {
-									key: 'add',
-									text: taken ? t(messages.alreadyListed) : undefined,
-									trigger: Button(h, {
-										type: 'colored',
-										color: 'brand',
-										nativeType: 'submit',
-										disabled: cannotAdd,
-									}).children(UserPlusIcon(h), t(messages.addPlayer)),
-								}),
+								Button(h, {
+									type: 'colored',
+									color: 'brand',
+									nativeType: 'submit',
+									disabled: cannotAdd,
+								}).children(UserPlusIcon(h), t(messages.addPlayer)),
 							),
 					},
 				}),
@@ -479,7 +470,8 @@ export const PlayerAccess = Html.component({
 								.class('m-0 mt-3 text-secondary')
 								.children(t(messages.loadFailed))
 					: shown.length === 0
-						? h.p
+						? model.search.trim() !== '' &&
+							h.p
 								.class('m-0 mt-3 text-secondary')
 								.children(t(messages.noMatch, { query: model.search.trim() }))
 						: h.ul.class('m-0 mt-2 flex list-none flex-col p-0').children(shown.map(row)),

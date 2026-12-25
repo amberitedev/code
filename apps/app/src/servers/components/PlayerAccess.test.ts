@@ -16,9 +16,9 @@ const server = { coreId: 'core', serverId: 'survival' }
 const lists: PlayerLists = {
 	whitelistOn: true,
 	allowed: [
-		{ id: 'z', name: 'Zuri', shared: false },
-		{ id: 'aa-11', name: 'Sam', shared: true },
-		{ id: 's', name: 'Steve', shared: false },
+		{ id: 'z', name: 'Zuri' },
+		{ id: 'aa-11', name: 'Sam' },
+		{ id: 's', name: 'Steve' },
 	],
 	banned: [{ id: 's', name: 'Steve', reason: 'griefing' }],
 	removed: [],

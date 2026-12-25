@@ -28,7 +28,7 @@ import { all, Bindings, first, Origin, run } from '../common/services'
 import type { UserRow } from '../common/types'
 import { coresPlayedBy, playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
-import { coresFollowing, dropStored, leavingShares } from '../sharing'
+import { dropStored, leavingShares } from '../sharing'
 import { wholeAccount } from './account'
 import { blockedEitherWay, patchPreferences, preferences, withDefaults } from './preferences'
 import { accountChanged, onlineFriends, send } from './socket'
@@ -207,15 +207,14 @@ const deleteUser = Effect.fn('social.deleteUser')(function* (target: UserRow) {
 		[leavingShares(sql`i.owner_id = ${target.id}`), onlineFriends(target.id)],
 		{ concurrency: 'unbounded' },
 	)
-	const [players, played, following] = yield* Effect.orDie(
+	const [players, played] = yield* Effect.orDie(
 		sql.batch([
 			onlinePlayers(sql, sql`s.core_id IN (SELECT id FROM cores WHERE owner_id = ${target.id})`),
 			coresPlayedBy(sql, target.id),
-			coresFollowing(sql, sql`SELECT id FROM shared_instances WHERE owner_id = ${target.id}`),
 			sql`DELETE FROM users WHERE id = ${target.id}`,
 		]),
 	)
-	yield* playersChanged([...played, ...following].map(({ core_id }) => core_id))
+	yield* playersChanged([...played, ...leaving.cores].map(({ core_id }) => core_id))
 	yield* Effect.promise(() => env.ACCOUNT_HUB.getByName(target.id).revalidateSessions())
 	yield* send([
 		...removedLetters([...leaving.readers, ...players]),

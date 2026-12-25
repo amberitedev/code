@@ -183,18 +183,8 @@ export const Startup = Schema.Struct({
 })
 export type Startup = typeof Startup.Type
 
-/** Someone who may join a server, by their Minecraft account: on its whitelist, or an operator. */
-export const AllowedPlayer = Schema.Struct({
-	id: Schema.String,
-	name: Schema.String,
-	/** Sharing put them on it, and takes them off again. */
-	shared: Schema.Boolean,
-})
-export type AllowedPlayer = typeof AllowedPlayer.Type
-
-/** Someone a server is shared with who was taken off its whitelist. */
-export const RemovedPlayer = Schema.Struct({ id: Schema.String, name: Schema.String })
-export type RemovedPlayer = typeof RemovedPlayer.Type
+export const ListedPlayer = Schema.Struct({ id: Schema.String, name: Schema.String })
+export type ListedPlayer = typeof ListedPlayer.Type
 
 export const BannedPlayer = Schema.Struct({
 	id: Schema.String,
@@ -207,9 +197,11 @@ export type BannedPlayer = typeof BannedPlayer.Type
 export const PlayerLists = Schema.Struct({
 	/** Off, anyone who finds the server may join, except those banned. */
 	whitelistOn: Schema.Boolean,
-	allowed: Schema.Array(AllowedPlayer),
+	/** On the whitelist, or an operator. */
+	allowed: Schema.Array(ListedPlayer),
 	banned: Schema.Array(BannedPlayer),
-	removed: Schema.Array(RemovedPlayer),
+	/** The server is shared with them, and they were taken off. */
+	removed: Schema.Array(ListedPlayer),
 })
 export type PlayerLists = typeof PlayerLists.Type
 

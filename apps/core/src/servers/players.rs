@@ -6,7 +6,8 @@
 //! - It can read the whitelist again, so Core writes that file and has the game read it. By name, as
 //!   `whitelist add` goes, a player renamed since would be missed, or a stranger let in.
 //! - Only its own commands change its bans and operators. It writes their files itself, and Core
-//!   looks there whether it did.
+//!   looks there whether it did. It cannot read them again, so it does not know what someone else
+//!   writes there until its next start.
 //!
 //! What someone asks for in the App happens or fails, and then the files are as they were. What
 //! sharing asks for has to happen, so Core tries until it did ([`Servers::share_players`]). And Core
@@ -35,7 +36,7 @@ use super::{
 };
 
 rsfx::import!({
-    AllowedPlayer, BannedPlayer, PlayerLists, RemovedPlayer
+    BannedPlayer, ListedPlayer, PlayerLists
 } from "@amberite/contracts/core");
 rsfx::import!({ PlayerAccounts } from "@amberite/contracts/backend");
 
@@ -252,11 +253,6 @@ impl Servers {
         let _lists = self.lists.lock().await;
         let files = self.player_files(id).await?;
         let known = self.known_players(id).await?;
-        let shared = |entry: &Entry| {
-            known.iter().any(|known| {
-                known.added && files.is(entry, &known.player.account)
-            })
-        };
         let bans = files.read(List::Bans)?;
         let mut allowed = files.read(List::Whitelist)?;
         for operator in files.read(List::Ops)? {
@@ -276,7 +272,7 @@ impl Servers {
                     .chain(&bans)
                     .any(|entry| files.is(entry, account))
             })
-            .map(|account| RemovedPlayer {
+            .map(|account| ListedPlayer {
                 id: account.id.clone(),
                 name: account.name.clone(),
             })
@@ -286,8 +282,7 @@ impl Servers {
             removed,
             allowed: allowed
                 .into_iter()
-                .map(|entry| AllowedPlayer {
-                    shared: shared(&entry),
+                .map(|entry| ListedPlayer {
                     id: entry.uuid,
                     name: entry.name,
                 })
@@ -328,21 +323,33 @@ impl Servers {
         set_whitelist(&dir, on)?;
         let followed = async {
             let files = self.player_files(id).await?;
-            // While it was off, the server was not told who was put on it.
-            self.follow_whitelist(id, &files).await?;
+            if self.game(id) != Game::On {
+                return Ok(files);
+            }
+            if on {
+                // While it was off, the server was not told who was put on it.
+                self.follow_whitelist(id, &files).await?;
+            }
             let command = if on { "whitelist on" } else { "whitelist off" };
-            self.tell_keeping(id, &dir.join("server.properties"), command)
+            let saved = self
+                .tell_keeping(id, &dir.join("server.properties"), command)
                 .await?;
-            Ok(files)
+            // It saves nothing when it was so already.
+            if saved || on == was_on {
+                Ok(files)
+            } else {
+                Err(ServerError::Unconfirmed)
+            }
         }
         .await;
         let followed = match followed {
-            Ok(files) if on => {
-                self.send_away(id, &self.strangers(id, &files)?);
+            Ok(files) => {
+                if on {
+                    self.send_away(id, &self.strangers(id, &files)?);
+                }
                 self.follow_whitelist_in_time(id, &files).await;
                 Ok(())
             }
-            Ok(_) => Ok(()),
             Err(error) => {
                 set_whitelist(&dir, was_on)?;
                 Err(error)
@@ -363,18 +370,19 @@ impl Servers {
     }
 
     /// Runs a command at which the game writes the whole file at `path` as it knows it, and puts
-    /// back what Core wrote: the settings saved since the game's start, or whom a list is about.
+    /// back what Core wrote: the settings saved since the game's start. Whether the game wrote it, or
+    /// stopped and reads it at its next start.
     async fn tell_keeping(
         &self,
         id: &str,
         path: &Path,
         command: &str,
-    ) -> Result<(), ServerError> {
+    ) -> Result<bool, ServerError> {
         let written = || path.metadata().and_then(|meta| meta.modified());
         let ours = read_server_file(path)?;
         let before = written()?;
         if !self.tell_running(id, command).await? {
-            return Ok(());
+            return Ok(true);
         }
         let deadline = Instant::now() + SAVED_WITHIN;
         while Instant::now() < deadline {
@@ -383,10 +391,11 @@ impl Servers {
             if written()? != before || read_server_file(path)? != ours {
                 // It may still be writing.
                 rsfx::clock::sleep(LOOK_AGAIN).await;
-                return Ok(write_server_file(path, ours.as_bytes())?);
+                write_server_file(path, ours.as_bytes())?;
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Who changes the lists now. The lists are to be locked: a server that starts takes them as
@@ -536,7 +545,7 @@ impl Servers {
         self.send_away(id, removed);
         let followed = self.follow_whitelist(id, files).await;
         if followed.is_err() {
-            self.sent_away(id);
+            self.may_stay(id, removed);
             files.write(List::Whitelist, &before)?;
         }
         self.players_changed(id);
@@ -770,7 +779,7 @@ impl Servers {
         let mut kept = Ok(());
         let mut kept_ids = HashSet::new();
         for Known { player, added } in &gone {
-            if !added || !is_in(&on_it, &player.account) {
+            if !added {
                 continue;
             }
             match self.take_rights(id, &files, &player.account).await {
@@ -856,9 +865,6 @@ impl Servers {
                 files.write(change.list, &change.after).map_err(Into::into)
             }
             Game::Loading => Err(ServerError::Starting),
-            Game::On if files.makes_ids() => {
-                self.change_made_ids(id, files, &change).await
-            }
             Game::On => self.have_game_change(id, files, &change).await,
         };
         self.players_changed(id);
@@ -881,13 +887,20 @@ impl Servers {
         if self.is_frozen(id) {
             return Err(ServerError::Unconfirmed);
         }
-        let is_on = |entries: &[Entry]| {
-            entries.iter().any(|entry| files.is(entry, account))
+        // Someone who never joined a server with `online-mode=false` it takes for the Minecraft
+        // account of that name, and bans that one.
+        let added = after.iter().any(|entry| files.is(entry, account));
+        let its_id = files.id_of(account);
+        let is_done = |entries: &[Entry]| {
+            let mut theirs =
+                entries.iter().filter(|entry| files.is(entry, account));
+            if added {
+                theirs.any(|entry| files.by_name() || entry.has_id(&its_id))
+            } else {
+                theirs.next().is_none()
+            }
         };
-        // The game finds accounts by name, and an old one may be a stranger's by now.
-        let name = now_called(files, account)
-            .await
-            .unwrap_or_else(|| files.name_now(account));
+        let name = name_in_game(files, account).await?;
         let Some(command) = about(change.command, &name, change.rest) else {
             return Err(ServerError::Unconfirmed);
         };
@@ -898,7 +911,7 @@ impl Servers {
         let deadline = Instant::now() + SAVED_WITHIN;
         while Instant::now() < deadline {
             rsfx::clock::sleep(LOOK_AGAIN).await;
-            if is_on(&files.read(*list)?) == is_on(after) {
+            if is_done(&files.read(*list)?) {
                 // It wrote names alone, and Core knows whose they are.
                 if files.by_name() {
                     files.write(*list, after)?;
@@ -906,35 +919,11 @@ impl Servers {
                 return Ok(());
             }
         }
-        Err(ServerError::Unconfirmed)
-    }
-
-    /// [`Servers::have_game_change`] with `online-mode=false`, where the game takes the name of
-    /// someone who never joined for another account, and would write that one.
-    async fn change_made_ids(
-        &self,
-        id: &str,
-        files: &PlayerFiles,
-        Change {
-            list,
-            command,
-            account,
-            rest,
-            after,
-        }: &Change<'_>,
-    ) -> Result<(), ServerError> {
-        let Some(command) = about(command, &files.name_now(account), rest)
-        else {
-            return Err(ServerError::Unconfirmed);
-        };
-        let before = files.read(*list)?;
-        files.write(*list, after)?;
-        let path = files.dir().join(list.json());
-        let told = self.tell_keeping(id, &path, &command).await;
-        if told.is_err() {
-            files.write(*list, &before)?;
+        // Lifts the ban of another account, or one that comes late.
+        if added && let Some(lift) = about("pardon", &name, "") {
+            self.tell_running(id, &lift).await?;
         }
-        told
+        Err(ServerError::Unconfirmed)
     }
 
     async fn kick(&self, id: &str, name: &str) -> Result<(), ServerError> {
@@ -1028,13 +1017,26 @@ pub async fn look_up(name: &str) -> Result<Option<Account>, LookupFailed> {
     profile(&format!("name/{name}")).await
 }
 
-/// What `account` is called now, on a server that knows accounts by their own id.
-async fn now_called(files: &PlayerFiles, account: &Account) -> Option<String> {
-    if !files.by_id() {
-        return None;
+/// The name by which the game finds `account`. On a server that knows accounts by their own id, an
+/// old one may be a stranger's by now, so Mojang says what it is.
+async fn name_in_game(
+    files: &PlayerFiles,
+    account: &Account,
+) -> Result<String, ServerError> {
+    let joined = files.joined_name(account);
+    if files.by_id()
+        && !account.is_bedrock()
+        && let Ok(id) = uuid::Uuid::parse_str(&account.id)
+    {
+        match profile(&id.simple().to_string()).await {
+            Ok(Some(now)) => return Ok(now.name),
+            Err(LookupFailed) if joined.is_none() => {
+                return Err(ServerError::Unconfirmed);
+            }
+            Ok(None) | Err(LookupFailed) => {}
+        }
     }
-    let id = uuid::Uuid::parse_str(&account.id).ok()?;
-    Some(profile(&id.simple().to_string()).await.ok()??.name)
+    Ok(joined.unwrap_or_else(|| account.name.clone()))
 }
 
 /// The Minecraft account Mojang has at `path`.
@@ -1102,14 +1104,24 @@ mod tests {
         (dir, servers, id)
     }
 
+    /// Who may join, and whether sharing put them on the whitelist.
     async fn allowed(servers: &Servers, id: &str) -> Vec<(String, bool)> {
-        servers
-            .player_lists(id)
-            .await
-            .unwrap()
+        let files = servers.player_files(id).await.unwrap();
+        let known = servers.known_players(id).await.unwrap();
+        let lists = servers.player_lists(id).await.unwrap();
+        let shared = |player: &ListedPlayer| {
+            let entry = Entry::new(&Account {
+                id: player.id.clone(),
+                name: player.name.clone(),
+            });
+            known.iter().any(|known| {
+                known.added && files.is(&entry, &known.player.account)
+            })
+        };
+        lists
             .allowed
             .into_iter()
-            .map(|player| (player.name, player.shared))
+            .map(|player| (player.name.clone(), shared(&player)))
             .collect()
     }
 

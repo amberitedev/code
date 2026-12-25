@@ -410,14 +410,14 @@ const players = (others: Partial<PlayerLists> = {}): PlayerLists => ({
 	removed: [],
 	...others,
 	allowed: [
-		{ id: '853c80ef-3c37-49fd-aa49-938b674adae6', name: 'jeb_', shared: true },
+		{ id: '853c80ef-3c37-49fd-aa49-938b674adae6', name: 'jeb_' },
 		...(others.allowed ?? []),
 	],
 })
 const somePlayers = players({
 	allowed: [
-		{ id: '8667ba71-b85a-4004-af54-457a9734eed7', name: 'Steve', shared: true },
-		{ id: '61699b2e-d327-4a01-9f1e-0ea8c3f06bc6', name: 'Dinnerbone', shared: false },
+		{ id: '8667ba71-b85a-4004-af54-457a9734eed7', name: 'Steve' },
+		{ id: '61699b2e-d327-4a01-9f1e-0ea8c3f06bc6', name: 'Dinnerbone' },
 	],
 	banned: [{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', reason: 'griefing' }],
 	removed: [{ id: 'ec561538-f3fd-461d-aff5-086b22154bce', name: 'Alex' }],

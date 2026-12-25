@@ -142,6 +142,15 @@ impl Servers {
         }
     }
 
+    /// `accounts` were not taken off after all.
+    pub(super) fn may_stay(&self, id: &str, accounts: &[Account]) {
+        if let Some(watched) = self.watched().get_mut(id) {
+            watched
+                .leaving
+                .retain(|leaving| !accounts.contains(leaving));
+        }
+    }
+
     pub(super) fn to_send_away(&self, id: &str) -> Vec<Account> {
         self.watched()
             .get(id)
