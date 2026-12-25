@@ -110,6 +110,7 @@ const BINDINGS = {
 		delete: async () => {},
 	} as unknown as R2Bucket,
 	ACCOUNT_HUB: { getByName: () => ({ relay: async () => {} }) } as unknown as Env['ACCOUNT_HUB'],
+	CORE_LINK: { getByName: () => ({ order: async () => true }) } as unknown as Env['CORE_LINK'],
 }
 
 /** How many files the push has. */
