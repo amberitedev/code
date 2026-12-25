@@ -1,7 +1,7 @@
 //! Files, without holding up the rest of the program.
 
 use std::{
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     future::{pending, ready},
     io::{self, Read},
     panic::resume_unwind,
@@ -31,26 +31,31 @@ pub async fn blocking<T: Send + 'static>(
 /// Waits until nobody else, in any program, has the lock at `path`. Dropping the file gives it back.
 /// Asks again and again, because a thread that waits for it would keep our program from ending.
 pub async fn lock(path: &Path) -> io::Result<File> {
-    let file = tokio::fs::File::create(path).await?.into_std().await;
+    let path = path.to_owned();
+    let mut options = File::options();
+    options.write(true).create(true).truncate(false);
+    let file = blocking(move || open_with(&mut options, &path)).await?;
     let again = Options::from(Schedule::spaced(Duration::from_millis(100)))
         .r#while(|error| matches!(error, std::fs::TryLockError::WouldBlock));
     rsfx::retry(|| ready(file.try_lock()), again).await?;
     Ok(file)
 }
 
-/// Opens a file that a mod may have put there. Refuses a link, which would show another file of ours,
-/// and a pipe, which would never end.
+/// Opens a file that a mod may have put there, to read it.
 pub fn open_plain(path: &Path) -> io::Result<File> {
-    let mut options = File::options();
-    options.read(true);
+    open_with(File::options().read(true), path)
+}
+
+/// Refuses a link, which would lead to another file of ours, and a pipe, which would never end.
+fn open_with(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(
-        &mut options,
+        options,
         libc::O_NOFOLLOW | libc::O_NONBLOCK,
     );
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::custom_flags(
-        &mut options,
+        options,
         windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
     );
     let file = options.open(path)?;
@@ -65,9 +70,12 @@ pub fn open_plain(path: &Path) -> io::Result<File> {
 /// The same, for the few words that a server or we wrote down.
 pub fn read_plain(path: &Path) -> io::Result<String> {
     let mut text = String::new();
-    open_plain(path)?
-        .take(64 * 1024)
-        .read_to_string(&mut text)?;
+    let mut file = open_plain(path)?.take(64 * 1024);
+    file.read_to_string(&mut text)?;
+    if file.limit() == 0 {
+        let error = format!("{} is too big", path.display());
+        return Err(io::Error::other(error));
+    }
     Ok(text)
 }
 

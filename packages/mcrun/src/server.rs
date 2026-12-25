@@ -187,7 +187,7 @@ impl Start {
         for stale in LEFTOVERS {
             remove(&run_folder.join(stale))?;
         }
-        fs::write(run_folder.join("mcrun-agent.jar"), AGENT)?;
+        create_new(&run_folder.join("mcrun-agent.jar"))?.write_all(AGENT)?;
         let mut settings = String::new();
         let _ = write!(
             settings,
@@ -310,14 +310,14 @@ impl Server {
     }
 
     fn ended_now(run_folder: &Path) -> io::Result<Option<End>> {
-        let recorded = || read_plain(&run_folder.join("process")).ok();
-        let before = recorded();
+        let recorded = || found(read_plain(&run_folder.join("process")));
+        let before = recorded()?;
         if before.is_none() || Self::find_now(run_folder)?.is_some() {
             return Ok(None);
         }
         let end = End::read(run_folder)?;
         // Another program may have started it again in the middle of this.
-        Ok((before == recorded()).then_some(end))
+        Ok((before == recorded()?).then_some(end))
     }
 
     pub fn pid(&self) -> u32 {
@@ -725,51 +725,74 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// Java may run as another user, so what a mod leaves in the run folder must not make us write or
-    /// show a file that only we may, nor wait forever.
+    /// Java may run as another user, so what a mod leaves in the run folder must not make us write to
+    /// a file that only we may.
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_mod_cannot_lead_us_to_another_file() {
+    async fn a_mod_cannot_make_us_write_to_another_file() {
         use std::os::unix::fs::symlink;
 
         let folder = std::env::temp_dir()
-            .join(format!("mcrun-planted-{}", std::process::id()));
+            .join(format!("mcrun-write-{}", std::process::id()));
         let run_folder = folder.join("run");
         fs::create_dir_all(&run_folder).unwrap();
         let ours = folder.join("ours");
         fs::write(&ours, "secret").unwrap();
+        for name in ["mcrun-agent.jar", "process.new", OUTPUT] {
+            symlink(&ours, run_folder.join(name)).unwrap();
+        }
 
-        symlink(&ours, run_folder.join("process.new")).unwrap();
-        let output = run_folder.join(OUTPUT);
         let mut java = Command::new("sleep").arg("60").spawn().unwrap();
         let pid = java.id();
-        let planted = (ours.clone(), output.clone());
-        Start::new("java", &folder, &run_folder)
-            .start_with(move |_| {
-                fs::remove_file(&planted.1)?;
-                symlink(&planted.0, &planted.1)?;
-                Ok(pid)
-            })
-            .await
-            .unwrap();
+        let start = || {
+            Start::new("java", &folder, &run_folder)
+                .start_with(move |_| Ok(pid))
+        };
+        start().await.unwrap();
         assert_eq!(fs::read_to_string(&ours).unwrap(), "secret");
-        crate::Output::last(&run_folder, 1).await.err().unwrap();
 
+        let lock = run_folder.join("lock");
+        fs::remove_file(&lock).unwrap();
+        symlink(&ours, &lock).unwrap();
+        start().await.err().unwrap();
+        assert_eq!(fs::read_to_string(&ours).unwrap(), "secret");
         java.kill().unwrap();
         java.wait().unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Nor show one, nor wait forever.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_mod_cannot_make_us_read_another_file() {
+        use std::os::unix::fs::symlink;
+
+        let folder = std::env::temp_dir()
+            .join(format!("mcrun-read-{}", std::process::id()));
+        let run_folder = folder.join("run");
+        fs::create_dir_all(&run_folder).unwrap();
+        let ours = folder.join("ours");
+        fs::write(&ours, "secret").unwrap();
+        let output = run_folder.join(OUTPUT);
+        symlink(&ours, &output).unwrap();
+        crate::Output::last(&run_folder, 1).await.err().unwrap();
         fs::remove_file(&output).unwrap();
-        assert_eq!(
-            Server::ended(&run_folder).await.unwrap(),
-            Some(End::NeverReady { report: None })
-        );
-        let pipe = run_folder.join("end");
-        assert!(
-            Command::new("mkfifo")
-                .arg(&pipe)
-                .status()
-                .unwrap()
-                .success()
-        );
+
+        let process = run_folder.join("process");
+        symlink(&ours, &process).unwrap();
+        Server::ended(&run_folder).await.unwrap_err();
+        fs::remove_file(&process).unwrap();
+        fs::write(&process, "of a server that is gone").unwrap();
+
+        let end = run_folder.join("end");
+        let made = Command::new("mkfifo").arg(&end).status().unwrap();
+        assert!(made.success());
+        Server::ended(&run_folder).await.unwrap_err();
+        fs::remove_file(&end).unwrap();
+
+        // The first half of its report's path would be another file.
+        let note = format!("crashed\n{}", "x".repeat(64 * 1024));
+        fs::write(&end, note).unwrap();
         Server::ended(&run_folder).await.unwrap_err();
         fs::remove_dir_all(&folder).unwrap();
     }
