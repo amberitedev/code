@@ -1275,7 +1275,12 @@ fn restore(
     enough_space(size, space::free(root)?)?;
 
     // Before the stage: once that exists, the server is held until the restore is undone.
-    let whitelist = players::whitelist_settings(root)?;
+    let whitelist = manifest
+        .settings
+        .iter()
+        .any(|name| name == "server.properties")
+        .then(|| players::whitelist_settings(root))
+        .transpose()?;
     std::fs::create_dir_all(stage)?;
     let aside = Folder::open(stage)?;
     let roots: Vec<String> = manifest.roots().cloned().collect();
@@ -1307,12 +1312,8 @@ fn restore(
                 folder.write(path, &mut archive.by_index(index)?)?;
             }
         }
-        if manifest
-            .settings
-            .iter()
-            .any(|name| name == "server.properties")
-        {
-            properties::patch(root, &whitelist)?;
+        if let Some(whitelist) = &whitelist {
+            properties::patch(root, whitelist)?;
         }
         journal(Step::Done)?;
         Ok(())

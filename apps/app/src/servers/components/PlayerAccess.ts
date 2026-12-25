@@ -206,13 +206,16 @@ export const playersOf = (
 				owner: isOwner(player),
 				reason: null,
 			})),
-		...banned.map((player) => ({
-			...player,
-			section: 'banned' as const,
-			owner: false,
-			operator: false,
-			shared: false,
-		})),
+		...banned.map((player) => {
+			const was = allowed.find(({ id }) => id === player.id)
+			return {
+				...player,
+				section: 'banned' as const,
+				owner: false,
+				operator: was?.operator === true,
+				shared: was?.shared === true,
+			}
+		}),
 	].toSorted((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name))
 }
 

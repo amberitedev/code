@@ -829,7 +829,7 @@ impl Servers {
         playing: &[Player],
     ) -> Result<(), ServerError> {
         let _lists = self.lists.lock().await;
-        let known = self.known_players(id).await?;
+        let mut known = self.known_players(id).await?;
         let files = self.player_files(id).await?;
         let on_it = files.read(List::Whitelist)?;
         let bans = files.read(List::Bans)?;
@@ -839,6 +839,18 @@ impl Servers {
         let kept_off = |player: &Player| {
             !is_in(&on_it, &player.account) || is_in(&bans, &player.account)
         };
+        // One kept off stays with whoever had it then, or passing it on would let them back in.
+        let mut moved: Vec<&Player> = Vec::new();
+        for Known { player: was, .. } in &mut known {
+            if let Some(now) = playing.iter().find(|player| {
+                player.account.id == was.account.id
+                    && player.user_id != was.user_id
+            }) && !kept_off(was)
+            {
+                was.user_id.clone_from(&now.user_id);
+                moved.push(now);
+            }
+        }
         let users_kept_off: HashSet<&str> = known
             .iter()
             .filter(|known| kept_off(&known.player))
@@ -914,6 +926,16 @@ impl Servers {
             )
             .bind(id)
             .bind(&gone.player.account.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for Player { user_id, account } in moved {
+            sqlx::query(
+                "UPDATE shared_players SET user_id = ? WHERE server_id = ? AND minecraft_id = ?",
+            )
+            .bind(user_id)
+            .bind(id)
+            .bind(&account.id)
             .execute(&mut *tx)
             .await?;
         }
@@ -1302,6 +1324,33 @@ mod tests {
         servers.share_with(&id, &[]).await.unwrap();
         servers.share_with(&id, &both).await.unwrap();
         assert_eq!(allowed(&servers, &id).await, [on("Friend", true)]);
+    }
+
+    #[tokio::test]
+    async fn a_ban_keeps_off_whoever_has_the_account_then() {
+        let (_dir, servers, id) = server().await;
+        let [first, second, alt] = ["First", "Second", "Alt"].map(player);
+        let moved = Player {
+            user_id: second.user_id.clone(),
+            account: first.account.clone(),
+        };
+        let alt = Player {
+            user_id: second.user_id,
+            ..alt
+        };
+        servers
+            .share_with(&id, std::slice::from_ref(&first))
+            .await
+            .unwrap();
+        servers
+            .share_with(&id, std::slice::from_ref(&moved))
+            .await
+            .unwrap();
+        servers.ban(&id, &moved.account, None).await.unwrap();
+
+        // Unlinked, it still keeps their other account off.
+        servers.share_with(&id, &[alt]).await.unwrap();
+        assert_eq!(allowed(&servers, &id).await, [on("First", true)]);
     }
 
     #[tokio::test]

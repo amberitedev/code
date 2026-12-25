@@ -41,9 +41,9 @@ const MAX_INDEX: u64 = 32 * 1024 * 1024;
 const PROPERTIES: &str = "server.properties";
 /// The most of a pack's `server.properties` that is read.
 const MAX_PROPERTIES: u64 = 1024 * 1024;
-/// Whether Minecraft checks who a player is, as it does without the key. Never taken from a pack:
-/// the whitelist and bans know accounts by the ids that check gives.
-const ONLINE_MODE: &str = "online-mode";
+/// What decides who may join, never taken from a pack, also when the server has no such line:
+/// whether Minecraft checks who a player is, and whether it uses the whitelist.
+const WHO_MAY_JOIN: [&str; 2] = ["online-mode", "white-list"];
 
 /// The largest jar of `overrides/` whose metadata is read. A jar is read into memory whole to
 /// inspect it; one past this is not inspected, and is taken unless Modrinth knows it.
@@ -1046,7 +1046,9 @@ async fn fill_properties(
             })
             .filter(|line| {
                 key(line).is_some_and(|key| {
-                    is_plain(&key) && key != ONLINE_MODE && !set.contains(&key)
+                    is_plain(&key)
+                        && !WHO_MAY_JOIN.contains(&&*key)
+                        && !set.contains(&key)
                 })
             })
             .collect();
@@ -1348,7 +1350,7 @@ mod server_pack_tests {
                         // The rest are other ways Java reads "motd=pack".
                         b"motd=pack\r\nlevel-type=flat\r\n\
                           mot\\u0064=pack\nmotd pack\nallow-flight=true\rmotd=pack\n\
-                          online-mode=false\nlevel-seed=a\\\\\npvp=false\\\r\nhardcore=true\n",
+                          online-mode=false\nwhite-list=false\nlevel-seed=a\\\\\npvp=false\\\r\nhardcore=true\n",
                     ),
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
@@ -1363,7 +1365,7 @@ mod server_pack_tests {
             Some(
                 "motd=mine\nlevel-type=flat\nallow-flight=true\nlevel-seed=a\\\\\n"
             ),
-            "the pack adds only what the server has not set, and never who is checked"
+            "the pack adds only what the server has not set, and never who may join"
         );
         assert_eq!(server.read("world/level.dat").as_deref(), Some("mine"));
         assert_eq!(server.read("eula.txt").as_deref(), Some("eula"));
