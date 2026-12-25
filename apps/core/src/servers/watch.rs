@@ -351,6 +351,14 @@ impl Servers {
         lock
     }
 
+    pub(super) fn pretend_frozen(&self, id: &str) {
+        if let Some(watched) = self.watched().get_mut(id) {
+            watched.insight.frozen = true;
+            // Nobody follows this run, so nobody finds it well again.
+            watched.run = u64::MAX;
+        }
+    }
+
     pub(super) fn pretend_online(&self, id: &str, name: &str) {
         if let Some(watched) = self.watched().get_mut(id) {
             watched.insight.players.insert(name.into());

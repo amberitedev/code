@@ -338,6 +338,8 @@ export const ServerInsight = Schema.Struct({
 export type ServerInsight = typeof ServerInsight.Type
 
 const server = { serverId: Schema.String }
+/** A player with the `id` a list has them by, or by name alone, whoever has it now. */
+const player = { name: Schema.String, id: Nullable(Schema.String) }
 
 export const CoreServerRpcs = RpcGroup.make(
 	/** Every server on the Core, the whole list now, then again after each change. */
@@ -453,7 +455,7 @@ export const CoreServerRpcs = RpcGroup.make(
 		error: Schema.Union([...onServer, ServerBusy]),
 	}),
 	Rpc.make('AllowPlayer', {
-		payload: { ...server, name: Schema.String },
+		payload: { ...server, ...player },
 		error: Schema.Union([...onServer, ServerBusy, PlayerNotFound, NameLookupFailed]),
 	}),
 	/**
@@ -466,7 +468,7 @@ export const CoreServerRpcs = RpcGroup.make(
 	}),
 	/** In game only: the server stays shared with them. */
 	Rpc.make('BanPlayer', {
-		payload: { ...server, name: Schema.String, reason: Schema.NullOr(Schema.String) },
+		payload: { ...server, ...player, reason: Schema.NullOr(Schema.String) },
 		error: Schema.Union([...onServer, ServerBusy, PlayerNotFound, NameLookupFailed]),
 	}),
 	Rpc.make('UnbanPlayer', {

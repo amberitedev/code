@@ -22,7 +22,7 @@ const { id: serverId } = await server(machine, {
 })
 await onCore(machine, (rpc) =>
 	Effect.andThen(
-		rpc.AllowPlayer({ serverId, name: 'MHF_Steve' }),
-		rpc.BanPlayer({ serverId, name: 'MHF_Creeper', reason: 'Blew up the spawn' }),
+		rpc.AllowPlayer({ serverId, name: 'MHF_Steve', id: null }),
+		rpc.BanPlayer({ serverId, name: 'MHF_Creeper', id: null, reason: 'Blew up the spawn' }),
 	),
 )

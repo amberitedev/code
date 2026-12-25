@@ -140,6 +140,11 @@ impl PlayerFiles {
         self.offline
     }
 
+    /// Whether its Minecraft knows nobody's id.
+    pub fn by_name(&self) -> bool {
+        self.names
+    }
+
     /// Whether its Minecraft makes ids from names.
     pub fn makes_ids(&self) -> bool {
         self.offline && !self.names

@@ -878,32 +878,35 @@ impl Servers {
             after,
             ..
         } = change;
+        if self.is_frozen(id) {
+            return Err(ServerError::Unconfirmed);
+        }
         let is_on = |entries: &[Entry]| {
             entries.iter().any(|entry| files.is(entry, account))
         };
-        let mut name = files.name_now(account);
-        loop {
-            let Some(command) = about(change.command, &name, change.rest)
-            else {
-                return Err(ServerError::Unconfirmed);
-            };
-            if !self.tell_running(id, &command).await? {
-                // It stopped meanwhile.
-                return Ok(files.write(*list, after)?);
-            }
-            let deadline = Instant::now() + SAVED_WITHIN;
-            while Instant::now() < deadline {
-                rsfx::clock::sleep(LOOK_AGAIN).await;
-                if is_on(&files.read(*list)?) == is_on(after) {
-                    return Ok(());
+        // The game finds accounts by name, and an old one may be a stranger's by now.
+        let name = now_called(files, account)
+            .await
+            .unwrap_or_else(|| files.name_now(account));
+        let Some(command) = about(change.command, &name, change.rest) else {
+            return Err(ServerError::Unconfirmed);
+        };
+        if !self.tell_running(id, &command).await? {
+            // It stopped meanwhile.
+            return Ok(files.write(*list, after)?);
+        }
+        let deadline = Instant::now() + SAVED_WITHIN;
+        while Instant::now() < deadline {
+            rsfx::clock::sleep(LOOK_AGAIN).await;
+            if is_on(&files.read(*list)?) == is_on(after) {
+                // It wrote names alone, and Core knows whose they are.
+                if files.by_name() {
+                    files.write(*list, after)?;
                 }
-            }
-            // The game finds accounts by name, and this one may have another by now.
-            match now_called(files, account).await {
-                Some(now) if now != name => name = now,
-                _ => return Err(ServerError::Unconfirmed),
+                return Ok(());
             }
         }
+        Err(ServerError::Unconfirmed)
     }
 
     /// [`Servers::have_game_change`] with `online-mode=false`, where the game takes the name of
@@ -941,6 +944,11 @@ impl Servers {
         Ok(())
     }
 
+    /// A frozen game does what it is told once it goes on, which may be never.
+    fn is_frozen(&self, id: &str) -> bool {
+        self.insight(id).is_some_and(|insight| insight.frozen)
+    }
+
     /// Runs a console command on a server that already read its files. One that has not started
     /// Java yet reads what was written. Answers whether it ran.
     async fn tell_running(
@@ -948,7 +956,7 @@ impl Servers {
         id: &str,
         command: &str,
     ) -> Result<bool, ServerError> {
-        if self.insight(id).is_some_and(|insight| insight.frozen) {
+        if self.is_frozen(id) {
             return Err(ServerError::Unconfirmed);
         }
         match self.command(id, command).await {
@@ -1020,10 +1028,9 @@ pub async fn look_up(name: &str) -> Result<Option<Account>, LookupFailed> {
     profile(&format!("name/{name}")).await
 }
 
-/// What `account` is called now, where Mojang knows. A server where nobody is checked has ids of
-/// its own.
+/// What `account` is called now, on a server that knows accounts by their own id.
 async fn now_called(files: &PlayerFiles, account: &Account) -> Option<String> {
-    if files.offline() {
+    if !files.by_id() {
         return None;
     }
     let id = uuid::Uuid::parse_str(&account.id).ok()?;
@@ -1330,8 +1337,13 @@ mod tests {
         let stranger = account("Stranger");
         for failed in [
             servers.allow(&id, &stranger).await,
-            servers.ban(&id, &friend.account, None).await,
             servers.disallow(&id, &friend.account.id).await.map(drop),
+        ] {
+            assert!(matches!(failed, Err(ServerError::Unconfirmed)));
+        }
+        servers.pretend_frozen(&id);
+        for failed in [
+            servers.ban(&id, &friend.account, None).await,
             servers.disallow(&id, &operator.account.id).await.map(drop),
         ] {
             assert!(matches!(failed, Err(ServerError::Unconfirmed)));

@@ -38,17 +38,28 @@ pub fn register(
 }
 
 impl Core {
-    /// Whoever joins the server as `name`: the Minecraft account, or on a server that does not
-    /// check who players are, anyone who calls themselves that.
+    /// The player a list has by `player`. Without it, whoever joins the server as `name`: the
+    /// Minecraft account, or on a server that does not check who players are, anyone who calls
+    /// themselves that.
     async fn named<E>(
         &self,
         id: &str,
         name: &str,
+        player: Option<String>,
     ) -> Result<Account, Failure<E>>
     where
         E: From<PlayerNotFound> + From<NameLookupFailed>,
     {
         let name = name.trim();
+        // Not looked up: someone else may have the name by now.
+        if let Some(player) =
+            player.filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        {
+            return Ok(Account {
+                id: player,
+                name: name.to_owned(),
+            });
+        }
         let files = self.servers.player_files(id).await.map_err(die)?;
         let account = if files.offline() {
             players::unchecked(&files, name)
@@ -118,11 +129,12 @@ impl Core {
         AllowPlayer {
             server_id: id,
             name,
+            id: player,
         }: AllowPlayer,
         call: RpcContext,
     ) -> Result<(), Failure<AllowPlayerError>> {
         let caller = self.on_server(&call, &id).await?;
-        let account = self.named(&id, &name).await?;
+        let account = self.named(&id, &name, player).await?;
         self.servers
             .allow(&id, &account)
             .await
@@ -158,12 +170,13 @@ impl Core {
         BanPlayer {
             server_id: id,
             name,
+            id: player,
             reason,
         }: BanPlayer,
         call: RpcContext,
     ) -> Result<(), Failure<BanPlayerError>> {
         let caller = self.on_server(&call, &id).await?;
-        let account = self.named(&id, &name).await?;
+        let account = self.named(&id, &name, player).await?;
         self.servers
             .ban(&id, &account, reason.as_deref())
             .await

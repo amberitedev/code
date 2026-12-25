@@ -68,7 +68,7 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof PlayerAccess>) => void) =>
 
 it.effect('removes at once, and Undo adds them again', () =>
 	scene((s) => {
-		const add = { _tag: 'Add', name: 'Zuri' } as const
+		const add = { _tag: 'Add', name: 'Zuri', id: 'z' } as const
 		const remove = { _tag: 'Remove', player: { id: 'z', name: 'Zuri' } } as const
 		s.click(button('Remove Zuri'))
 			.expectExact(ChangePlayerAccess.make({ ...server, change: remove }))
@@ -94,7 +94,7 @@ it.effect('bans only once confirmed', () =>
 it.effect('keeps the typed name when nobody has it', () =>
 	scene((s) => {
 		const name = HtmlLocator.role('textbox', { name: 'Minecraft username' })
-		const change = { _tag: 'Add', name: 'Nobody' } as const
+		const change = { _tag: 'Add', name: 'Nobody', id: null } as const
 		const reason = 'Nobody in Minecraft is called Nobody.'
 		s.click(button('Add'))
 			.type(name, ' Nobody ')

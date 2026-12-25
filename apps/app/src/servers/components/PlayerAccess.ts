@@ -89,7 +89,8 @@ const Named = Schema.Struct({ id: Schema.String, name: Schema.String })
 type Named = typeof Named.Type
 
 const Change = Schema.TaggedUnion({
-	Add: { name: Schema.String },
+	/** With the `id` of someone taken off, whose name may be another's by now. */
+	Add: { name: Schema.String, id: Schema.NullOr(Schema.String) },
 	Remove: { player: Named },
 	Ban: { player: Named },
 	Unban: { player: Named },
@@ -134,9 +135,9 @@ export class ChangePlayerAccess extends Command.Service<ChangePlayerAccess>()(
 					Effect.scoped(
 						Effect.flatMap(cores.client(coreId), (core) =>
 							Change.match(change, {
-								Add: ({ name }) => core.AllowPlayer({ serverId, name }),
+								Add: ({ name, id }) => core.AllowPlayer({ serverId, name, id }),
 								Remove: ({ player }) => core.DisallowPlayer({ serverId, id: player.id }),
-								Ban: ({ player }) => core.BanPlayer({ serverId, name: player.name, reason: null }),
+								Ban: ({ player }) => core.BanPlayer({ serverId, ...player, reason: null }),
 								Unban: ({ player }) => core.UnbanPlayer({ serverId, id: player.id }),
 							}),
 						),
@@ -321,7 +322,7 @@ export const PlayerAccess = Html.component({
 					return h.span.class('text-sm font-medium text-secondary').children(t(messages.owner))
 				if (player.state === 'removed')
 					return Button(h, { size: 'sm', disabled: busy })
-						.on('click', Message.Asked({ change: { _tag: 'Add', name: player.name } }))
+						.on('click', Message.Asked({ change: { _tag: 'Add', ...target } }))
 						.children(t(messages.undo))
 				if (player.state === 'banned')
 					return Button(h, { size: 'sm', disabled: busy })
@@ -430,7 +431,7 @@ export const PlayerAccess = Html.component({
 								'submit',
 								cannotAdd
 									? Message.TypedName({ name: model.name })
-									: Message.Asked({ change: { _tag: 'Add', name } }),
+									: Message.Asked({ change: { _tag: 'Add', name, id: null } }),
 							)
 							.children(
 								Input(h, {
