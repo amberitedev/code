@@ -139,6 +139,10 @@ impl Core {
             ));
         }
         restarts::set(&self.db, &id, &chosen).await.map_err(die)?;
+        if !chosen.crash {
+            // One may be waiting for an update to end.
+            self.servers.owner_acted(&id);
+        }
         activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
             .await;
         self.performance(&id).await

@@ -74,3 +74,13 @@ it.effect('still says access was revoked once losing it has unlinked the instanc
 			.toExist()
 	}),
 )
+
+it.effect('says nothing is lost to an owner who just stopped sharing', () =>
+	scene({ instance: shared('owner', 'upToDate'), signedInAs: 'me' }, (s) =>
+		s
+			.props({ instance: instance('Skyblock') })
+			.loadFailed('preview', new SharedInstanceUnavailable({ reason: 'deleted', message: 'Gone' }))
+			.expect(Locator.text('Shared instance unavailable'))
+			.toBeAbsent(),
+	),
+)

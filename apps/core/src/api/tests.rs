@@ -1510,11 +1510,57 @@ async fn a_version_change_core_stopped_during_is_undone_once_cancelled() {
 #[tokio::test]
 async fn a_server_that_stops_with_no_version_waiting_is_not_held() {
     let core = core().await;
-    // A hold is an owner action, which would cancel the server's crash restart.
+    // A hold shows as an install.
     let changes = core.state.servers.changes();
     super::follow::apply_pending(Arc::clone(&core.state), core.server.clone())
         .await;
     assert!(!changes.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn a_waiting_version_is_not_an_owner_action() {
+    let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
+    let core = core_with_backend(Some(&share_versions(version).await)).await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let servers = &core.state.servers;
+    let shim = crate::servers::shim::try_lock(servers.paths(), &core.server)
+        .unwrap()
+        .unwrap();
+    owner.call(follow_instance(&core, "share")).await.unwrap();
+    drop(shim);
+    let generation = servers.generation(&core.server);
+
+    super::follow::apply_pending(Arc::clone(&core.state), core.server.clone())
+        .await;
+    assert_eq!(core.count("SELECT pending FROM follows").await, 0);
+    assert_eq!(
+        servers.generation(&core.server),
+        generation,
+        "it would cancel a crash restart"
+    );
+}
+
+#[tokio::test]
+async fn turning_crash_restart_off_cancels_one_that_waits() {
+    rsfx::import!({ Restarts } from "@amberite/contracts/core");
+
+    let core = core().await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let servers = &core.state.servers;
+    let set = |crash| SetRestarts {
+        server_id: core.server.clone(),
+        restarts: Restarts {
+            crash,
+            schedule: None,
+            smart_after_hours: None,
+        },
+    };
+    let generation = servers.generation(&core.server);
+    owner.call(set(true)).await.unwrap();
+    assert_eq!(servers.generation(&core.server), generation);
+    // A restart that waits is dropped once this moves.
+    owner.call(set(false)).await.unwrap();
+    assert_ne!(servers.generation(&core.server), generation);
 }
 
 #[tokio::test]

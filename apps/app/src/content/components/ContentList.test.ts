@@ -110,6 +110,31 @@ it.effect(
 		),
 )
 
+it.effect('deleting selected content leaves out what a search hides', () =>
+	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('instance', instance('installed'))
+			.loaded('runs', [])
+			.loaded('groups', [])
+			.loaded('view', defaultContentView)
+			.loaded('content', [file('mods/a.jar'), file('mods/b.jar')])
+			.loaded('linked', null)
+			.expectMount(StickyObserverMount({ label: 'ContentTable' }))
+			.expectMount(FocusInputOnClick({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Sort: Name, A-Z' }), AnimateWidth({}))
+			.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
+			.click(HtmlLocator.role('checkbox', { name: 'Select a.jar' }))
+			.expectMount(FitActionBar({}))
+			.click(HtmlLocator.role('checkbox', { name: 'Select b.jar' }))
+			.type(HtmlLocator.role('textbox'), 'b.jar')
+			.click(deleteSelected)
+			.click(HtmlLocator.role('button', { name: 'Delete 1 mod' }))
+			.expectExact(ChangeContent.make({ ...at, paths: ['mods/b.jar'], change: 'remove' }))
+			.resolve(ChangeContent, { _tag: 'FinishedChange', paths: ['mods/b.jar'] }),
+	),
+)
+
 it.effect('what a bulk delete could not take stays selected', () =>
 	Effect.map(HtmlScene.make(ContentList, at), (scene) =>
 		scene

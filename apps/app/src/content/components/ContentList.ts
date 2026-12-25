@@ -294,7 +294,8 @@ const shownOf = ({ props, model, queries }: Shown) => {
 		entries,
 		view,
 		list,
-		selected: list.items.filter(({ row }) => model.selected.includes(row.path)),
+		/** The picks the search and filters still show. Bulk actions leave the others alone. */
+		selected: list.shown.filter(({ row }) => model.selected.includes(row.path)),
 	}
 }
 

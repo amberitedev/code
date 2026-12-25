@@ -570,19 +570,24 @@ impl Backups {
         progress: impl Fn(f64) + Send + 'static,
     ) -> Result<u64, Error> {
         let folder = Arc::new(Folder::open(&self.paths.server(server_id))?);
+        // Taken before the phase is read, so an install that lets go of the server right after
+        // never lets a start in under the copy.
+        let copying = self.servers.copying(server_id);
         let (hot, hold) = match self.servers.phase(server_id) {
             Some(Phase::Running) => (true, None),
-            // An install holds it stopped, and changes nothing until this backup is done.
+            // An install holds it stopped. One that waits for this backup changes nothing until
+            // it is done.
             Some(Phase::Installing) => (false, None),
             None => {
-                let hold = self.servers.hold_for_backup(server_id).map_err(
-                    |error| match error {
-                        ServerError::AlreadyRunning => Error::Conflict(
-                            "The server started; back it up again.".into(),
-                        ),
-                        error => error.into(),
-                    },
-                )?;
+                let hold =
+                    self.servers.hold_for_core(server_id).map_err(|error| {
+                        match error {
+                            ServerError::AlreadyRunning => Error::Conflict(
+                                "The server started; back it up again.".into(),
+                            ),
+                            error => error.into(),
+                        }
+                    })?;
                 (false, Some(hold))
             }
             Some(Phase::Unmanaged(_)) => {
@@ -598,9 +603,8 @@ impl Backups {
                 ));
             }
         };
-        // Held from before the save until saving is on again, and for an install that lets go of
-        // the server before the copy is done.
-        let _copying = hold.is_none().then(|| self.servers.copying(server_id));
+        // Kept until saving is on again, unless the backup holds the server stopped itself.
+        let _copying = hold.is_none().then_some(copying);
         let save = async {
             let deadline = if hot {
                 Some(self.hold_and_save(server_id).await?)
