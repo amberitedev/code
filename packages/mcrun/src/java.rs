@@ -219,7 +219,12 @@ impl Java {
                 break;
             }
             if let Ok(java) = Self::check_within(&home, INSTALLED_DEPTH).await {
-                return Ok(java);
+                // Launchers start games with this one, and the check runs the other.
+                let windowless = java.path.with_file_name("javaw.exe");
+                if !cfg!(windows) || blocking(move || windowless.exists()).await
+                {
+                    return Ok(java);
+                }
             }
             home = folder.join(format!("{name}-{next}"));
         }
