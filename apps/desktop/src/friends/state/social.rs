@@ -85,7 +85,7 @@ impl Social {
     }
 
     /// What changed of the account, all of it on connecting. Answers the shares it shows
-    /// differently than before, whose own message was lost.
+    /// differently than before, for their pages: no message of their own may have come.
     pub fn changed(
         &self,
         changed: AccountChange,
@@ -110,10 +110,7 @@ impl Social {
                         told.push((share.id.clone(), change));
                     }
                 }
-                // Alone, a new list comes beside a message of its own for each share that went.
-                if changed.user.is_some()
-                    && let Some(shares) = &changed.shares
-                {
+                if let Some(shares) = &changed.shares {
                     let gone = account.shares.iter().filter(|old| {
                         !shares.iter().any(|share| share.id == old.id)
                     });
