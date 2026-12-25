@@ -160,11 +160,12 @@ const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const STATE_ORDER: Record<Player['state'], number> = { owner: 0, allowed: 1, removed: 1, banned: 2 }
 
 /**
- * Everyone a server's lists name, once, and those just `removed`, who keep their place so that it
- * can be undone. The owner comes first and the banned last.
+ * Everyone a server's lists name, once. Those taken off keep their place, so that it can be undone:
+ * whom the server is shared with, and those `removed` just now. The owner comes first and the banned
+ * last.
  */
 export const playersOf = (
-	{ allowed, banned }: PlayerLists,
+	{ allowed, banned, removed: keptOff }: PlayerLists,
 	owner: ReadonlyArray<LinkedMinecraftAccount>,
 	removed: ReadonlyArray<Named>,
 ): ReadonlyArray<Player> => {
@@ -184,7 +185,10 @@ export const playersOf = (
 		...allowed
 			.filter(({ id }) => !isBanned.has(id))
 			.map((player) => as(isOwner(player) ? 'owner' : 'allowed', player)),
-		...removed.filter(({ id }) => !listed.has(id)).map((player) => as('removed', player)),
+		...keptOff.map((player) => as('removed', player)),
+		...removed
+			.filter(({ id, name }) => !listed.has(id) && !keptOff.some((each) => each.name === name))
+			.map((player) => as('removed', player)),
 		...banned.map((player) => as('banned', player, player.reason)),
 	].toSorted((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name))
 }

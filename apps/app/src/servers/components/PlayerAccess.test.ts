@@ -21,6 +21,7 @@ const lists: PlayerLists = {
 		{ id: 's', name: 'Steve', shared: false },
 	],
 	banned: [{ id: 's', name: 'Steve', reason: 'griefing' }],
+	removed: [],
 }
 
 it('lists everyone once: the owner by any of their accounts, the removed in place, the banned last', () => {
@@ -28,13 +29,18 @@ it('lists everyone once: the owner by any of their accounts, the removed in plac
 		{ id: 'm', name: 'Maya' },
 		// Back on the list since.
 		{ id: 'z', name: 'Zuri' },
+		// Shared with, so the server lists them too.
+		{ id: 'made-from-name', name: 'Kai' },
 	]
 	assert.deepStrictEqual(
-		playersOf(lists, [{ id: 'AA11', name: 'old name', main: true }], removed).map(
-			({ name, state }) => [name, state],
-		),
+		playersOf(
+			{ ...lists, removed: [{ id: 'k', name: 'Kai' }] },
+			[{ id: 'AA11', name: 'old name', main: true }],
+			removed,
+		).map(({ name, state }) => [name, state]),
 		[
 			['Sam', 'owner'],
+			['Kai', 'removed'],
 			['Maya', 'removed'],
 			['Zuri', 'allowed'],
 			['Steve', 'banned'],

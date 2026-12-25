@@ -18,6 +18,8 @@ use tracing::{info, warn};
 use super::{
     Lifecycle, Phase, ServerError, Servers, console,
     insight::{self, Insight, Line},
+    player_files::Entry,
+    players::Account,
     restarts,
     shim::Message,
 };
@@ -39,6 +41,10 @@ static RUNS: AtomicU64 = AtomicU64::new(0);
 pub(super) struct Watched {
     run: u64,
     pub insight: Insight,
+    /// The whitelist as the game last read it, once Core had it do so.
+    whitelist: Option<Vec<Entry>>,
+    /// Whom Core took off it and has yet to send away.
+    leaving: Vec<Account>,
 }
 
 /// Whether a server that crashed `recent` times within [`CRASH_WINDOW`], counting the crash just
@@ -60,6 +66,8 @@ impl Servers {
                     ready: adopted,
                     ..Insight::default()
                 },
+                whitelist: None,
+                leaving: Vec::new(),
             },
         );
         let _ = self.events.send(Lifecycle::Running(id.into()));
@@ -114,6 +122,37 @@ impl Servers {
     /// a run checks this before acting for it.
     pub fn run_of(&self, id: &str) -> Option<u64> {
         self.watched().get(id).map(|watched| watched.run)
+    }
+
+    /// The whitelist as the running game last read it. `None` when Core cannot tell.
+    pub(super) fn game_read(&self, id: &str) -> Option<Vec<Entry>> {
+        self.watched().get(id)?.whitelist.clone()
+    }
+
+    pub(super) fn set_game_read(&self, id: &str, entries: Option<Vec<Entry>>) {
+        if let Some(watched) = self.watched().get_mut(id) {
+            watched.whitelist = entries;
+        }
+    }
+
+    /// Has `accounts` be sent away once the game has read the whitelist they were taken off.
+    pub(super) fn send_away(&self, id: &str, accounts: &[Account]) {
+        if let Some(watched) = self.watched().get_mut(id) {
+            watched.leaving.extend_from_slice(accounts);
+        }
+    }
+
+    pub(super) fn to_send_away(&self, id: &str) -> Vec<Account> {
+        self.watched()
+            .get(id)
+            .map(|watched| watched.leaving.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn sent_away(&self, id: &str) {
+        if let Some(watched) = self.watched().get_mut(id) {
+            watched.leaving.clear();
+        }
     }
 
     /// Whether Core stopped starting a server again because it crashed too often.
@@ -242,7 +281,8 @@ impl Servers {
     }
 
     /// Follow run `run`'s console until it ends: players from its lines, and Core's health
-    /// check once it is ready and every [`insight::CHECK_EVERY`] after.
+    /// check once it is ready and every [`insight::CHECK_EVERY`] after, with a look at whether the
+    /// game has read its whitelist.
     async fn follow(self: Arc<Self>, id: String, run: u64) {
         let path = self.paths.console_log(&id);
         let end = console::tail(&path, 0).map_or(0, |(_, end)| end);
@@ -285,6 +325,10 @@ impl Servers {
             };
             if ask && self.phase(&id) == Some(Phase::Running) {
                 let _ = self.tell(&id, Message::HealthCheck).await;
+                let me = Arc::clone(&self);
+                let id = id.clone();
+                // Beside the console, whose lines are not to wait for it.
+                tokio::spawn(async move { me.check_players(&id).await });
             }
         }
     }

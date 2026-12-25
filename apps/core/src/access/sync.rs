@@ -144,6 +144,13 @@ fn failure(error: BackendCallError) -> Failure {
     }
 }
 
+/// How soon Core tries again to have a server follow who it is shared with. That costs the backend
+/// nothing.
+fn share_again() -> Schedule {
+    Schedule::exponential(Duration::from_secs(10))
+        .min(Schedule::spaced(Duration::from_secs(300)))
+}
+
 /// The waits between tries: 10 seconds, doubling, at most an hour.
 fn backoff() -> Schedule {
     Schedule::exponential(Duration::from_secs(10))
@@ -240,7 +247,7 @@ impl Sync {
     /// backend says this Core was removed.
     async fn follow_players(&self, key: &str) {
         self.access.players.notified().await;
-        loop {
+        'ask: loop {
             let ask = || async {
                 self.call(key, backend_rpcs::ListPlayerAccounts).await
             };
@@ -256,7 +263,19 @@ impl Sync {
                 () = self.access.players.notified() => continue,
             };
             match answer {
-                Ok(accounts) => self.servers.share_players(accounts).await,
+                // Not cut short by a change: that would leave a server half done.
+                Ok(accounts) => {
+                    let mut tries = 0;
+                    while !self.servers.share_players(&accounts).await
+                        && let Some(wait) = share_again().delay(tries)
+                    {
+                        tries += 1;
+                        tokio::select! {
+                            () = rsfx::clock::sleep(wait) => {}
+                            () = self.access.players.notified() => continue 'ask,
+                        }
+                    }
+                }
                 Err(Failure::Lost(Lost::Removed)) => return,
                 Err(failure) => {
                     warn!(?failure, "could not ask who may play");

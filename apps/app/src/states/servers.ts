@@ -407,6 +407,7 @@ const activity = (id: number, action: ActionEntry['action']): ActionEntry => ({
 const players = (others: Partial<PlayerLists> = {}): PlayerLists => ({
 	whitelistOn: true,
 	banned: [],
+	removed: [],
 	...others,
 	allowed: [
 		{ id: '853c80ef-3c37-49fd-aa49-938b674adae6', name: 'jeb_', shared: true },
@@ -419,6 +420,7 @@ const somePlayers = players({
 		{ id: '61699b2e-d327-4a01-9f1e-0ea8c3f06bc6', name: 'Dinnerbone', shared: false },
 	],
 	banned: [{ id: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name: 'Notch', reason: 'griefing' }],
+	removed: [{ id: 'ec561538-f3fd-461d-aff5-086b22154bce', name: 'Alex' }],
 })
 const access = (lists: PlayerLists) =>
 	page({ core: { WatchPlayerLists: () => still(lists) } }, '/access')

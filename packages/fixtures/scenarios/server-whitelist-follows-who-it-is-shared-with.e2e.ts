@@ -94,6 +94,14 @@ test("a running server's whitelist follows who it is shared with, and its owner 
 	await gameSays('Reloaded the whitelist', beforeLink)
 	await app.screenshot('linked-account-added')
 
+	// Someone it is shared with can be let back in later too.
+	await row('BobAlt').getByRole('button', { name: 'Remove BobAlt' }).click()
+	await expect(row('BobAlt')).toContainText('Removed')
+	await amberite.open(alice, `/hosting/manage/${survival.id}`)
+	await amberite.open(alice, `/hosting/manage/${survival.id}/access`)
+	await row('BobAlt').getByRole('button', { name: 'Undo' }).click()
+	await expect(row('BobAlt')).toContainText('Offline')
+
 	await onCore(survival.core, (rpc) =>
 		rpc.SendCommand({ serverId: survival.id, command: 'op MHF_Steve' }),
 	)

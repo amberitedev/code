@@ -183,7 +183,7 @@ export const Startup = Schema.Struct({
 })
 export type Startup = typeof Startup.Type
 
-/** Someone on a server's whitelist, by their Minecraft account. */
+/** Someone who may join a server, by their Minecraft account: on its whitelist, or an operator. */
 export const AllowedPlayer = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
@@ -192,6 +192,10 @@ export const AllowedPlayer = Schema.Struct({
 })
 export type AllowedPlayer = typeof AllowedPlayer.Type
 
+/** Someone a server is shared with who was taken off its whitelist. */
+export const RemovedPlayer = Schema.Struct({ id: Schema.String, name: Schema.String })
+export type RemovedPlayer = typeof RemovedPlayer.Type
+
 export const BannedPlayer = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
@@ -199,12 +203,13 @@ export const BannedPlayer = Schema.Struct({
 })
 export type BannedPlayer = typeof BannedPlayer.Type
 
-/** Who may join a server, as its own files say. */
+/** Who may join a server, as its own files say, and who was kept off. */
 export const PlayerLists = Schema.Struct({
 	/** Off, anyone who finds the server may join, except those banned. */
 	whitelistOn: Schema.Boolean,
 	allowed: Schema.Array(AllowedPlayer),
 	banned: Schema.Array(BannedPlayer),
+	removed: Schema.Array(RemovedPlayer),
 })
 export type PlayerLists = typeof PlayerLists.Type
 
@@ -452,8 +457,8 @@ export const CoreServerRpcs = RpcGroup.make(
 		error: Schema.Union([...onServer, ServerBusy, PlayerNotFound, NameLookupFailed]),
 	}),
 	/**
-	 * Someone the server is shared with stays off it, with any account, until they are allowed or it
-	 * is shared with them again.
+	 * They are no operator any more either. Someone the server is shared with stays off it, with any
+	 * account, until they are allowed or it is shared with them again.
 	 */
 	Rpc.make('DisallowPlayer', {
 		payload: { ...server, id: Schema.String },

@@ -81,6 +81,7 @@ impl From<ServerError> for ApiError {
             | ServerError::Starting
             | ServerError::BackingUp
             | ServerError::NotReady(_)
+            | ServerError::Unconfirmed
             | ServerError::Shim(_) => ErrorCode::Conflict,
             ServerError::StartFailed(_) | ServerError::Other(_) => {
                 ErrorCode::InternalError
@@ -283,6 +284,7 @@ where
         ServerError::Installing => ServerState::Installing,
         ServerError::BackingUp => ServerState::BackingUp,
         ServerError::Unmanaged => ServerState::Unmanaged,
+        ServerError::Unconfirmed => ServerState::Unconfirmed,
         error => return die(error),
     };
     fail(ServerBusy {
