@@ -89,7 +89,7 @@ pub enum ServerError {
         "Core cannot reach this server's shim, so the server keeps running on its own. Stop it from the game, then start it again"
     )]
     Unmanaged,
-    #[error("Minecraft did not do it; try again in a moment")]
+    #[error("Minecraft has not done it; try again in a moment")]
     Unconfirmed,
     #[error("Core is out of server ports")]
     NoPorts,

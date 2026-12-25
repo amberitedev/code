@@ -146,8 +146,13 @@ export const coresPlayedBy = (sql: D1Client, userId: string) =>
 
 /** {@link playersChanged} for a user whose linked Minecraft accounts changed. */
 export const accountsChanged = Effect.fn('cores.link.accountsChanged')(function* (userId: string) {
-	const cores = yield* Effect.orDie(coresPlayedBy(yield* D1Client, userId))
-	yield* playersChanged(cores.map(({ core_id }) => core_id))
+	yield* coresPlayedBy(yield* D1Client, userId).pipe(
+		Effect.flatMap((cores) => playersChanged(cores.map(({ core_id }) => core_id))),
+		// The change itself is stored by now.
+		Effect.catchCause((cause) =>
+			Effect.logWarning('Could not find whose players changed', Cause.squash(cause)),
+		),
+	)
 })
 
 /**

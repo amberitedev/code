@@ -51,7 +51,7 @@ const busy: Record<ServerState, string> = {
 	backingUp: 'A backup is copying the server. Try again once it is done.',
 	unmanaged:
 		'The Core cannot reach this server, so it keeps running on its own. Stop it from the game, then start it again.',
-	unconfirmed: 'Minecraft did not do it, so nothing changed. Try again in a moment.',
+	unconfirmed: 'Minecraft has not done it. Try again in a moment.',
 }
 
 /** The server is in a state that does not allow the call, such as deleting one that runs. */

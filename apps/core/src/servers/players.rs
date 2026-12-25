@@ -535,8 +535,13 @@ impl Servers {
             return Ok(None);
         };
         let removed = [entry.account()];
-        self.take_rights(id, &files, &removed[0]).await?;
-        self.change_whitelist(id, &files, &[], &removed).await?;
+        if self.take_rights(id, &files, &removed[0]).await? {
+            // Half done, it is not undone but finished, by the next check if not now.
+            self.write_whitelist(id, &files, &[], &removed)?;
+            self.whitelist_changed(id, &files, &removed).await;
+        } else {
+            self.change_whitelist(id, &files, &[], &removed).await?;
+        }
         Ok(Some(entry.name))
     }
 
@@ -549,9 +554,7 @@ impl Servers {
         removed: &[Account],
     ) -> Result<(), ServerError> {
         let before = files.read(List::Whitelist)?;
-        write_whitelist(files, added, removed)?;
-        // Its own commands may have changed what it knows since it read the list.
-        self.set_game_read(id, None);
+        self.write_whitelist(id, files, added, removed)?;
         self.send_away(id, removed);
         let followed = self.follow_whitelist(id, files).await;
         if followed.is_err() {
@@ -562,12 +565,48 @@ impl Servers {
         followed
     }
 
+    /// Writes the whitelist with `added` on it and `removed` off it, for a running game to read.
+    fn write_whitelist(
+        &self,
+        id: &str,
+        files: &PlayerFiles,
+        added: &[Account],
+        removed: &[Account],
+    ) -> io::Result<()> {
+        let is_one_of = |entry: &Entry, accounts: &[Account]| {
+            accounts.iter().any(|account| files.is(entry, account))
+        };
+        let mut entries = files.read(List::Whitelist)?;
+        entries.retain(|entry| {
+            !is_one_of(entry, removed) && !is_one_of(entry, added)
+        });
+        entries.extend(added.iter().map(Entry::new));
+        files.write(List::Whitelist, &entries)?;
+        // Its own commands may have changed what it knows since it read the list.
+        self.set_game_read(id, None);
+        Ok(())
+    }
+
+    /// Has a running game follow a whitelist that stays as it was written: when the game cannot be
+    /// told now, [`Servers::check_players`] tries again.
+    async fn whitelist_changed(
+        &self,
+        id: &str,
+        files: &PlayerFiles,
+        removed: &[Account],
+    ) {
+        self.send_away(id, removed);
+        self.players_changed(id);
+        self.follow_whitelist_in_time(id, files).await;
+    }
+
+    /// Whether `account` was an operator, and no longer is.
     async fn take_rights(
         &self,
         id: &str,
         files: &PlayerFiles,
         account: &Account,
-    ) -> Result<(), ServerError> {
+    ) -> Result<bool, ServerError> {
         let operators = files.read(List::Ops)?;
         let rest: Vec<Entry> = operators
             .iter()
@@ -575,7 +614,7 @@ impl Servers {
             .cloned()
             .collect();
         if rest.len() == operators.len() {
-            return Ok(());
+            return Ok(false);
         }
         self.change_list(
             id,
@@ -589,6 +628,7 @@ impl Servers {
             },
         )
         .await
+        .map(|()| true)
     }
 
     pub async fn ban(
@@ -793,7 +833,7 @@ impl Servers {
                 continue;
             }
             match self.take_rights(id, &files, &player.account).await {
-                Ok(()) => removed.push(player.account.clone()),
+                Ok(_) => removed.push(player.account.clone()),
                 Err(error) => {
                     kept_ids.insert(player.account.id.as_str());
                     kept = Err(error);
@@ -853,13 +893,10 @@ impl Servers {
             }
         }
         if !added.is_empty() || !removed.is_empty() {
-            write_whitelist(&files, &added, &removed)?;
-            self.set_game_read(id, None);
+            self.write_whitelist(id, &files, &added, &removed)?;
         }
         tx.commit().await?;
-        self.send_away(id, &removed);
-        self.players_changed(id);
-        self.follow_whitelist_in_time(id, &files).await;
+        self.whitelist_changed(id, &files, &removed).await;
         kept
     }
 
@@ -986,22 +1023,6 @@ impl Servers {
             told => told.map(|()| true),
         }
     }
-}
-
-/// Writes the whitelist with `added` on it and `removed` off it.
-fn write_whitelist(
-    files: &PlayerFiles,
-    added: &[Account],
-    removed: &[Account],
-) -> io::Result<()> {
-    let is_one_of = |entry: &Entry, accounts: &[Account]| {
-        accounts.iter().any(|account| files.is(entry, account))
-    };
-    let mut entries = files.read(List::Whitelist)?;
-    entries
-        .retain(|entry| !is_one_of(entry, removed) && !is_one_of(entry, added));
-    entries.extend(added.iter().map(Entry::new));
-    files.write(List::Whitelist, &entries)
 }
 
 /// The console command about the player called `name`. Mods write the lists too, so there is none

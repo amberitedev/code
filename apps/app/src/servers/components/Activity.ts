@@ -3,6 +3,7 @@ import './Activity.css'
 import type { Action, ActionEntry, ActivityUser } from '@amberite/contracts/core'
 import { ServerActivity, ServerBackups } from '@amberite/client-runtime/servers'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
+import { Button } from '@amberite/ui/components/base/buttons/Button'
 import {
 	DropdownFilterBar,
 	type DropdownFilterCategory,
@@ -58,6 +59,11 @@ const messages = defineMessages({
 		id: 'servers.access-page.notification.load-failed.text',
 		defaultMessage: 'Refresh the page to try again.',
 	},
+	moreFailed: {
+		id: 'servers.access-page.activity-more-failed',
+		defaultMessage: "Couldn't load more. Try again.",
+	},
+	loadMore: { id: 'servers.access-page.activity-load-more', defaultMessage: 'Load more' },
 	user: { id: 'servers.audit-log.column.user', defaultMessage: 'User' },
 	actions: { id: 'servers.audit-log.column.event', defaultMessage: 'Actions' },
 	time: { id: 'servers.audit-log.column.time', defaultMessage: 'Time' },
@@ -264,29 +270,20 @@ const bounds = (value: TimeFrame) =>
 		DateTime.makeZonedUnsafe(DateTime.nowUnsafe(), { timeZone: DateTime.zoneMakeLocal() }),
 	)
 
-/**
- * Ends once the end of the list is within 400px of the page's visible part. With `again`, it has
- * to leave that part first, so a page that failed to load is asked for on the next scroll.
- */
-export const NearEnd = Mount.make(
-	'ActivityNearEnd',
-	{ args: { again: Schema.Boolean } },
-	(element: HTMLElement, { again }) =>
-		Effect.callback<void>((resume) => {
-			let waiting = again
-			const observer = new IntersectionObserver(
-				(entries) => {
-					const near = entries.some(({ isIntersecting }) => isIntersecting)
-					if (!near) waiting = false
-					if (!near || waiting) return
-					observer.disconnect()
-					resume(Effect.void)
-				},
-				{ root: element.closest('[data-overlayscrollbars-viewport]'), rootMargin: '400px 0px' },
-			)
-			observer.observe(element)
-			return Effect.sync(() => observer.disconnect())
-		}),
+/** Ends once the end of the list is within 400px of the page's visible part. */
+export const NearEnd = Mount.make('ActivityNearEnd', {}, (element: HTMLElement) =>
+	Effect.callback<void>((resume) => {
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (!entries.some(({ isIntersecting }) => isIntersecting)) return
+				observer.disconnect()
+				resume(Effect.void)
+			},
+			{ root: element.closest('[data-overlayscrollbars-viewport]'), rootMargin: '400px 0px' },
+		)
+		observer.observe(element)
+		return Effect.sync(() => observer.disconnect())
+	}),
 )
 
 /** Who did it. Only people and the `copal` CLI are in the log. */
@@ -549,9 +546,11 @@ export const Activity = Html.component({
 								'min-h-[88px] border-0 border-solid border-surface-4 bg-surface-2 px-4 py-8 text-center text-secondary @[800px]:border-t',
 							)
 							.children(
-								loaded === undefined && !failed
-									? null
-									: t(narrowed ? messages.noMatch : messages.noActivity),
+								failed
+									? t(messages.loadFailed)
+									: loaded === undefined
+										? null
+										: t(narrowed ? messages.noMatch : messages.noActivity),
 							),
 					)
 
@@ -606,15 +605,24 @@ export const Activity = Html.component({
 							.key('loading-more')
 							.class('h-8 rounded-xl bg-surface-3')
 							.attr('aria-hidden', 'true'),
+					more === 'Failed' &&
+						h.div
+							.key('more-failed')
+							.class('flex flex-col items-center gap-2')
+							.children(
+								h.p
+									.class('m-0 text-sm text-red')
+									.attr('role', 'alert')
+									.children(t(messages.moreFailed)),
+								Button(h).on('click', Message.NearedEnd()).children(t(messages.loadMore)),
+							),
 					// Drawn anew after each page, so it asks again while the end is still in view.
-					(more === 'Available' || more === 'Failed') &&
+					more === 'Available' &&
 						!loadingFilter &&
 						h.div
-							.key(`end-${entries.length}-${more}`)
+							.key(`end-${entries.length}`)
 							.class('h-px')
-							.onMount(
-								NearEnd({ again: more === 'Failed' }).pipe(Mount.map(() => Message.NearedEnd())),
-							),
+							.onMount(NearEnd({}).pipe(Mount.map(() => Message.NearedEnd()))),
 				),
 			)
 		},

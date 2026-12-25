@@ -164,8 +164,12 @@ export const playersOf = (
 ): ReadonlyArray<Player> => {
 	const plain = (id: string) => id.replaceAll('-', '').toLowerCase()
 	const isOwner = (player: Named) =>
-		// A server that does not check accounts has ids of its own for the same names.
-		owner.some(({ id, name }) => plain(id) === plain(player.id) || name === player.name)
+		owner.some(
+			({ id, name }) =>
+				plain(id) === plain(player.id) ||
+				// A server that does not check accounts makes ids of version 3 from the names.
+				(name === player.name && plain(player.id)[12] === '3'),
+		)
 	const listed = new Set([...allowed, ...banned].map(({ id }) => id))
 	const isBanned = new Set(banned.map(({ id }) => id))
 	const as = (state: Player['state'], { id, name }: Named, reason: string | null = null) => ({
