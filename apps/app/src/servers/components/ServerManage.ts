@@ -508,7 +508,7 @@ export const ServerManage = Html.component({
 							tab === 'access' && [
 								PlayerAccess(h, {
 									key: `players-${server.serverId}`,
-									props: { coreId, serverId: server.serverId },
+									props: { coreId, serverId: server.serverId, online: server.players ?? [] },
 								}),
 								Activity(h, {
 									key: `activity-${server.serverId}`,

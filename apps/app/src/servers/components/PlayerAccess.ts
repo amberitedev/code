@@ -3,34 +3,22 @@ import { WatchAccount } from '@amberite/client-runtime/queries/desktop'
 import { ServerActivity, ServerPlayerLists } from '@amberite/client-runtime/servers'
 import type { LinkedMinecraftAccount } from '@amberite/contracts/backend'
 import type { PlayerLists } from '@amberite/contracts/core'
-import { Admonition } from '@amberite/ui/components/base/Admonition'
-import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
+import { Collapsible } from '@amberite/ui/components/base/Collapsible'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
-import { NewModal } from '@amberite/ui/components/modal/NewModal'
-import {
-	type AccessMember,
-	accessRoleClasses,
-	accessRoleDescriptions,
-	accessRoleMessages,
-	AccessTable,
-	assignableAccessRoles,
-	shownAccessMembers,
-} from '@amberite/ui/components/servers/access/AccessTable'
-import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
+import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
+import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
+import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
-import {
-	NotificationChange,
-	Notifications,
-	type NotificationType,
-} from '@amberite/ui/providers/notifications'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import AtSignIcon from '@modrinth/assets/icons/at-sign.svg?view'
 import BanIcon from '@modrinth/assets/icons/ban.svg?view'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
-import UserIcon from '@modrinth/assets/icons/user.svg?view'
 import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
-import UserXIcon from '@modrinth/assets/icons/user-x.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -41,132 +29,90 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { minecraftHead } from '../../account/components/MinecraftHead.ts'
+import { FocusSearch } from '../../sharing/components/AddFriendsRow.ts'
 import { answer } from '../servers.ts'
 
 const messages = defineMessages({
-	searchUsers: {
-		id: 'servers.access-page.search-users-placeholder',
-		defaultMessage: 'Search {count} {count, plural, one {user} other {users}}...',
+	heading: { id: 'servers.players.heading', defaultMessage: 'Players' },
+	add: { id: 'button.add', defaultMessage: 'Add' },
+	addPlayer: { id: 'servers.players.add', defaultMessage: 'Add player' },
+	username: { id: 'servers.players.username', defaultMessage: 'Minecraft username' },
+	alreadyListed: {
+		id: 'servers.players.already-listed',
+		defaultMessage: 'This player is already in the list',
 	},
-	addUser: { id: 'servers.access-page.invite-friends', defaultMessage: 'Add user' },
-	username: {
-		id: 'servers.grant-access-modal.minecraft-username',
-		defaultMessage: 'Minecraft username',
+	search: { id: 'servers.players.search', defaultMessage: 'Search players...' },
+	noMatch: {
+		id: 'servers.players.no-match',
+		defaultMessage: "No players matching ''{query}''",
 	},
-	usernamePlaceholder: {
-		id: 'servers.grant-access-modal.minecraft-username.placeholder',
-		defaultMessage: 'Enter Minecraft username',
+	loadFailed: { id: 'servers.players.load-failed', defaultMessage: 'Players could not be loaded.' },
+	owner: { id: 'servers.players.owner', defaultMessage: 'Owner' },
+	online: { id: 'servers.players.online', defaultMessage: 'Online' },
+	offline: { id: 'servers.players.offline', defaultMessage: 'Offline' },
+	banned: { id: 'servers.players.banned', defaultMessage: 'Banned' },
+	bannedFor: { id: 'servers.players.banned-for', defaultMessage: 'Banned: {reason}' },
+	removed: { id: 'servers.players.removed', defaultMessage: 'Removed' },
+	removedButOpen: {
+		id: 'servers.players.removed-whitelist-off',
+		defaultMessage: 'Removed, but can still join while the whitelist is off',
 	},
-	usernameHelp: {
-		id: 'servers.grant-access-modal.minecraft-username.help',
-		defaultMessage: 'Do not use their Amberite username.',
+	remove: { id: 'servers.players.remove', defaultMessage: 'Remove' },
+	removeName: { id: 'servers.players.remove-name', defaultMessage: 'Remove {name}' },
+	undo: { id: 'servers.players.undo', defaultMessage: 'Undo' },
+	ban: { id: 'servers.players.ban', defaultMessage: 'Ban' },
+	banName: { id: 'servers.players.ban-name', defaultMessage: 'Ban {name}' },
+	banText: {
+		id: 'servers.players.ban-text',
+		defaultMessage: '{name} is kicked if they are online, and cannot join until you unban them.',
 	},
-	selectRole: { id: 'servers.grant-access-modal.role.label', defaultMessage: 'Select role' },
-	alreadyAdded: {
-		id: 'servers.grant-access-modal.already-added-tooltip',
-		defaultMessage: 'This user has already been added',
+	unban: { id: 'servers.players.unban', defaultMessage: 'Unban' },
+	unbanName: { id: 'servers.players.unban-name', defaultMessage: 'Unban {name}' },
+	unbanText: {
+		id: 'servers.players.unban-text',
+		defaultMessage: '{name} will be able to join again.',
 	},
-	revokeAccess: { id: 'servers.remove-access-modal.header', defaultMessage: 'Revoke access' },
-	revokeWarning: {
-		id: 'servers.remove-access-modal.warning-body-whitelist',
-		defaultMessage:
-			"If you revoke a user's access to your server, you'll need to add them again to restore access.",
+	unbanUnlistedText: {
+		id: 'servers.players.unban-unlisted-text',
+		defaultMessage: '{name} is not on the whitelist, so they still cannot join until you add them.',
 	},
-	avatarAlt: {
-		id: 'servers.remove-access-modal.user-avatar-alt',
-		defaultMessage: "{username}'s avatar",
-	},
-	whatHappens: {
-		id: 'servers.remove-access-modal.what-happens-label',
-		defaultMessage: 'What happens?',
-	},
-	effectKicked: {
-		id: 'servers.remove-access-modal.remove-effect-kicked',
-		defaultMessage: 'They will immediately leave the server and will no longer be able to join',
-	},
-	effectStillJoins: {
-		id: 'servers.remove-access-modal.remove-effect-whitelist-off',
-		defaultMessage: 'They will still be able to join and play while the whitelist is off',
-	},
-	effectOperator: {
-		id: 'servers.remove-access-modal.remove-effect-operator',
-		defaultMessage: 'They will no longer be an operator, if they are one',
-	},
-	effectShared: {
-		id: 'servers.remove-access-modal.remove-effect-shared',
-		defaultMessage:
-			"They will still get the server's content updates unless you remove them on the Play page",
-	},
-	addedTitle: {
-		id: 'servers.access-page.notification.user-added.title',
-		defaultMessage: 'User added',
-	},
-	addedText: {
-		id: 'servers.access-page.notification.user-added.text',
-		defaultMessage: 'Added {target} as {role}.',
-	},
-	addFailed: {
-		id: 'servers.access-page.notification.user-add-failed.title',
-		defaultMessage: 'User could not be added',
-	},
-	revokedTitle: {
-		id: 'servers.access-page.notification.member-removed.title',
-		defaultMessage: 'Access revoked',
-	},
-	revokedText: {
-		id: 'servers.access-page.notification.member-removed.text',
-		defaultMessage: 'Revoked access for {target}.',
-	},
-	revokeFailed: {
-		id: 'servers.access-page.notification.remove-failed.title',
-		defaultMessage: 'Access could not be removed',
-	},
-	roleFailed: {
-		id: 'servers.access-page.notification.role-update-failed.title',
-		defaultMessage: 'Role could not be updated',
-	},
-	loadFailed: {
-		id: 'servers.access-page.notification.load-failed.title',
-		defaultMessage: 'Access could not be loaded',
-	},
-	loadFailedText: {
-		id: 'servers.access-page.notification.load-failed.text',
-		defaultMessage: 'Refresh the page to try again.',
+	notAdded: { id: 'servers.players.not-added', defaultMessage: 'Player could not be added' },
+	notRemoved: { id: 'servers.players.not-removed', defaultMessage: 'Player could not be removed' },
+	notBanned: { id: 'servers.players.not-banned', defaultMessage: 'Player could not be banned' },
+	notUnbanned: {
+		id: 'servers.players.not-unbanned',
+		defaultMessage: 'Player could not be unbanned',
 	},
 })
 
-const ROLE_ICONS = { whitelisted: UserIcon, banned: BanIcon }
-
-const Role = Schema.Literals(assignableAccessRoles)
+const Named = Schema.Struct({ id: Schema.String, name: Schema.String })
+type Named = typeof Named.Type
 
 const Change = Schema.TaggedUnion({
-	Add: { name: Schema.String, role: Role },
-	Revoke: { id: Schema.String, name: Schema.String },
-	Ban: { name: Schema.String },
-	Unban: { id: Schema.String },
-	/** Puts someone banned on the whitelist, which they are not on. */
-	Admit: { id: Schema.String, name: Schema.String },
+	Add: { name: Schema.String },
+	Remove: { player: Named },
+	Ban: { player: Named },
+	Unban: { player: Named },
 })
 type Change = typeof Change.Type
 
-const Revoking = Schema.Struct({ id: Schema.String, name: Schema.String, shared: Schema.Boolean })
+const FAILED = {
+	Add: messages.notAdded,
+	Remove: messages.notRemoved,
+	Ban: messages.notBanned,
+	Unban: messages.notUnbanned,
+} satisfies Record<Change['_tag'], unknown>
+
+const Confirming = Schema.Struct({ action: Schema.Literals(['Ban', 'Unban']), player: Named })
 
 const Message = UiSchema.TaggedEnum({
 	Searched: { search: Schema.String },
-	Sorted: {
-		column: Schema.Literals(['user', 'role']),
-		direction: Schema.Literals(['asc', 'desc']),
-	},
-	ToggledMenu: { id: Schema.NullOr(Schema.String) },
-	Asked: { change: Change },
-	ClickedRevoke: { user: Revoking },
-	ClosedRevoke: {},
-	ClickedAdd: {},
-	ClosedAdd: {},
+	ToggledAdding: {},
 	TypedName: { name: Schema.String },
-	PickedRole: { role: Role },
-	Loaded: {},
-	FailedLoad: { reason: Schema.NullOr(Schema.String) },
+	Asked: { change: Change },
+	ClickedConfirm: { confirming: Confirming },
+	Confirmed: {},
+	ClosedConfirm: {},
 	Changed: { change: Change },
 	Failed: { change: Change, reason: Schema.String },
 })
@@ -186,22 +132,14 @@ export class ChangePlayerAccess extends Command.Service<ChangePlayerAccess>()(
 			(cores) =>
 				({ coreId, serverId, change }) =>
 					Effect.scoped(
-						Effect.flatMap(cores.client(coreId), (core) => {
-							const ban = (name: string) => core.BanPlayer({ serverId, name, reason: null })
-							return Change.match(change, {
-								Add: ({ name, role }) =>
-									role === 'banned' ? ban(name) : core.AllowPlayer({ serverId, name }),
-								Revoke: ({ id }) => core.DisallowPlayer({ serverId, id }),
-								Ban: ({ name }) => ban(name),
-								Unban: ({ id }) => core.UnbanPlayer({ serverId, id }),
-								// The ban goes last, so that nothing changed when nobody has the name any more.
-								Admit: ({ id, name }) =>
-									Effect.andThen(
-										core.AllowPlayer({ serverId, name }),
-										core.UnbanPlayer({ serverId, id }),
-									),
-							})
-						}),
+						Effect.flatMap(cores.client(coreId), (core) =>
+							Change.match(change, {
+								Add: ({ name }) => core.AllowPlayer({ serverId, name }),
+								Remove: ({ player }) => core.DisallowPlayer({ serverId, id: player.id }),
+								Ban: ({ player }) => core.BanPlayer({ serverId, name: player.name, reason: null }),
+								Unban: ({ player }) => core.UnbanPlayer({ serverId, id: player.id }),
+							}),
+						),
 					).pipe(
 						answer(
 							() => Message.Changed({ change }),
@@ -212,78 +150,70 @@ export class ChangePlayerAccess extends Command.Service<ChangePlayerAccess>()(
 	)
 }
 
-/** Everyone a server's lists name, once: a ban says more than being on the whitelist too. */
-export const membersOf = (
-	{ allowed, banned }: PlayerLists,
-	owner: ReadonlyArray<LinkedMinecraftAccount>,
-): ReadonlyArray<AccessMember> => {
-	const plain = (id: string) => id.replaceAll('-', '').toLowerCase()
-	const member = (
-		{ id, name }: { readonly id: string; readonly name: string },
-		role: AccessMember['role'],
-	) => ({ id, username: name, avatarUrl: minecraftHead(id), role })
-	return [
-		...allowed
-			.filter(({ id }) => !banned.some((each) => each.id === id))
-			.map((player) =>
-				member(
-					player,
-					// A server that does not check accounts has ids of its own for the same names.
-					owner.some(({ id, name }) => plain(id) === plain(player.id) || name === player.name)
-						? 'owner'
-						: 'whitelisted',
-				),
-			),
-		...banned.map((player) => member(player, 'banned')),
-	]
+type Player = Named & {
+	readonly state: 'owner' | 'allowed' | 'removed' | 'banned'
+	readonly reason: string | null
 }
 
-const toast = (type: NotificationType, title: string, text: string) =>
-	NotificationChange.Added({ notification: { type, title, text } })
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+const STATE_ORDER: Record<Player['state'], number> = { owner: 0, allowed: 1, removed: 1, banned: 2 }
 
 /**
- * Who may join a server, as Modrinth's Access page lists who may manage one: its whitelist, which
- * sharing the server fills in, and its bans.
+ * Everyone a server's lists name, once, and those just `removed`, who keep their place so that it
+ * can be undone. The owner comes first and the banned last.
  */
+export const playersOf = (
+	{ allowed, banned }: PlayerLists,
+	owner: ReadonlyArray<LinkedMinecraftAccount>,
+	removed: ReadonlyArray<Named>,
+): ReadonlyArray<Player> => {
+	const plain = (id: string) => id.replaceAll('-', '').toLowerCase()
+	const isOwner = (player: Named) =>
+		// A server that does not check accounts has ids of its own for the same names.
+		owner.some(({ id, name }) => plain(id) === plain(player.id) || name === player.name)
+	const listed = new Set([...allowed, ...banned].map(({ id }) => id))
+	const isBanned = new Set(banned.map(({ id }) => id))
+	const as = (state: Player['state'], { id, name }: Named, reason: string | null = null) => ({
+		id,
+		name,
+		state,
+		reason,
+	})
+	return [
+		...allowed
+			.filter(({ id }) => !isBanned.has(id))
+			.map((player) => as(isOwner(player) ? 'owner' : 'allowed', player)),
+		...removed.filter(({ id }) => !listed.has(id)).map((player) => as('removed', player)),
+		...banned.map((player) => as('banned', player, player.reason)),
+	].toSorted((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name))
+}
+
+/** Who may join a server and who is banned from it, listed and added as friends are. */
 export const PlayerAccess = Html.component({
 	name: 'PlayerAccess',
-	props: Schema.Struct({ coreId: Schema.String, serverId: Schema.String }),
+	props: Schema.Struct({
+		coreId: Schema.String,
+		serverId: Schema.String,
+		/** The names of who is on the server now. */
+		online: Schema.Array(Schema.String),
+	}),
 	model: Schema.Struct({
 		search: Schema.String,
-		sort: Schema.Struct({
-			column: Schema.Literals(['user', 'role']),
-			direction: Schema.Literals(['asc', 'desc']),
-		}),
-		menu: Schema.NullOr(Schema.String),
-		adding: Schema.Struct({ open: Schema.Boolean, name: Schema.String, role: Role }),
-		/** Whose access the popup is about. They stay while it closes. */
-		revoking: Schema.Struct({ open: Schema.Boolean, user: Schema.NullOr(Revoking) }),
-		/** The load failure was told once. */
-		warned: Schema.Boolean,
+		adding: Schema.Boolean,
+		name: Schema.String,
+		removed: Schema.Array(Named),
+		/** What the popup asks about. It stays while the popup closes. */
+		confirming: Schema.NullOr(Confirming),
+		confirmOpen: Schema.Boolean,
 	}),
-	restore: (model) => ({
-		...model,
-		menu: null,
-		adding: { ...model.adding, open: false },
-		revoking: { ...model.revoking, open: false },
-	}),
+	restore: (model) => ({ ...model, removed: [], confirmOpen: false }),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
 		lists: {
 			query: ServerPlayerLists,
 			args: ({ props }) => ({ coreId: props.coreId, serverId: props.serverId }),
-			onChange: (result) =>
-				AsyncResult.isFailure(result)
-					? Message.FailedLoad({
-							reason: Option.match(AsyncResult.error(result), {
-								onNone: () => null,
-								onSome: (error) => error.message,
-							}),
-						})
-					: AsyncResult.isSuccess(result)
-						? Message.Loaded()
-						: undefined,
 		},
 		account: { query: WatchAccount, args: () => ({}) },
 	},
@@ -291,82 +221,60 @@ export const PlayerAccess = Html.component({
 	.make({
 		init: () => ({
 			search: '',
-			sort: { column: 'role' as const, direction: 'asc' as const },
-			menu: null,
-			adding: { open: false, name: '', role: 'whitelisted' as const },
-			revoking: { open: false, user: null },
-			warned: false,
+			adding: false,
+			name: '',
+			removed: [],
+			confirming: null,
+			confirmOpen: false,
 		}),
 		update: {
 			Searched: ($, { search }) => $.evolve({ search }),
-			Sorted: ($, sort) => $.evolve({ sort: { column: sort.column, direction: sort.direction } }),
-			ToggledMenu: ($, { id }) => $.evolve({ menu: id }),
+			ToggledAdding: ($) => $.evolve({ adding: !$.model.adding, name: '' }),
+			TypedName: ($, { name }) => $.evolve({ name }),
 			Asked: ($, { change }) =>
-				$.evolve({ menu: null, revoking: { ...$.model.revoking, open: false } }).run(
-					ChangePlayerAccess.make({ ...$.props, change }),
+				$.run(
+					ChangePlayerAccess.make({ coreId: $.props.coreId, serverId: $.props.serverId, change }),
 				),
-			ClickedRevoke: ($, { user }) => $.evolve({ menu: null, revoking: { open: true, user } }),
-			ClosedRevoke: ($) => $.evolve({ revoking: { ...$.model.revoking, open: false } }),
-			ClickedAdd: ($) => $.evolve({ adding: { open: true, name: '', role: 'whitelisted' } }),
-			ClosedAdd: ($) => $.evolve({ adding: { ...$.model.adding, open: false } }),
-			TypedName: ($, { name }) => $.evolve({ adding: { ...$.model.adding, name } }),
-			PickedRole: ($, { role }) => $.evolve({ adding: { ...$.model.adding, role } }),
-			Loaded: ($) => ($.model.warned ? $.evolve({ warned: false }) : $.model),
-			FailedLoad: ($, { reason }) =>
-				$.model.warned
+			ClickedConfirm: ($, { confirming }) => $.evolve({ confirming, confirmOpen: true }),
+			Confirmed: ($) =>
+				$.model.confirming === null
 					? $.model
-					: $.evolve({ warned: true }).send(
-							Notifications,
-							toast(
-								'error',
-								$.reads.intl.formatMessage(messages.loadFailed),
-								reason ?? $.reads.intl.formatMessage(messages.loadFailedText),
-							),
-						),
-			Changed: ($, { change }) => {
-				const t = $.reads.intl.formatMessage
-				if (change._tag === 'Add')
-					return $.evolve({ adding: { ...$.model.adding, open: false } }).send(
-						Notifications,
-						toast(
-							'success',
-							t(messages.addedTitle),
-							t(messages.addedText, {
-								target: change.name,
-								role: t(accessRoleMessages[change.role]),
+					: $.run(
+							ChangePlayerAccess.make({
+								coreId: $.props.coreId,
+								serverId: $.props.serverId,
+								change: { _tag: $.model.confirming.action, player: $.model.confirming.player },
 							}),
 						),
-					)
-				return change._tag === 'Revoke'
-					? $.send(
-							Notifications,
-							toast(
-								'success',
-								t(messages.revokedTitle),
-								t(messages.revokedText, { target: change.name }),
-							),
-						)
-					: $.model
-			},
+			ClosedConfirm: ($) => $.evolve({ confirmOpen: false }),
+			Changed: ($, { change }) =>
+				Change.match(change, {
+					Add: ({ name }) =>
+						$.evolve({
+							name: sameName($.model.name.trim(), name) ? '' : $.model.name,
+							removed: $.model.removed.filter((each) => !sameName(each.name, name)),
+						}),
+					Remove: ({ player }) =>
+						$.evolve({
+							removed: [...$.model.removed.filter(({ id }) => id !== player.id), player],
+						}),
+					Ban: () => $.model,
+					Unban: () => $.model,
+				}),
 			Failed: ($, { change, reason }) =>
 				$.send(
 					Notifications,
-					toast(
-						'error',
-						$.reads.intl.formatMessage(
-							change._tag === 'Add'
-								? messages.addFailed
-								: change._tag === 'Revoke'
-									? messages.revokeFailed
-									: messages.roleFailed,
-						),
-						reason,
-					),
+					NotificationChange.Added({
+						notification: {
+							type: 'error',
+							title: $.reads.intl.formatMessage(FAILED[change._tag]),
+							text: reason,
+						},
+					}),
 				),
 		},
 		view: (h, model) => {
-			const { intl } = h.reads
-			const t = intl.formatMessage
+			const t = h.reads.intl.formatMessage
 			const result = h.queries.lists
 			const lists: PlayerLists | undefined = AsyncResult.isSuccess(result)
 				? result.value
@@ -374,72 +282,228 @@ export const PlayerAccess = Html.component({
 					? Option.getOrUndefined(result.previousSuccess)?.value
 					: undefined
 			const account = AsyncResult.getOrElse(h.queries.account, () => null)
-			const members =
+			const players =
 				lists === undefined
 					? []
-					: membersOf(lists, account?._tag === 'Known' ? account.minecraftAccounts : [])
+					: playersOf(
+							lists,
+							account?._tag === 'Known' ? account.minecraftAccounts : [],
+							model.removed,
+						)
+			const query = model.search.trim().toLowerCase()
+			const shown = players.filter(({ name }) => name.toLowerCase().includes(query))
 			const busy = h.isRunning(ChangePlayerAccess)
-			const whitelisted = ({ id }: AccessMember) => lists?.allowed.find((each) => each.id === id)
 
-			return h.div.class('flex flex-col gap-4').children(
-				h.div.class('flex flex-col gap-2 md:flex-row').children(
+			const name = model.name.trim()
+			const taken = players.some((each) => each.state !== 'removed' && sameName(each.name, name))
+			const cannotAdd = name === '' || taken || busy
+			const { confirming } = model
+			const canJoinOnceUnbanned =
+				lists?.whitelistOn === false ||
+				lists?.allowed.some(({ id }) => id === confirming?.player.id) === true
+
+			const status = ({ state, reason }: Player, isOnline: boolean) =>
+				state === 'banned'
+					? reason === null
+						? t(messages.banned)
+						: t(messages.bannedFor, { reason })
+					: state === 'removed'
+						? t(lists?.whitelistOn === false ? messages.removedButOpen : messages.removed)
+						: t(isOnline ? messages.online : messages.offline)
+
+			const actions = (player: Player) => {
+				const target = { id: player.id, name: player.name }
+				if (player.state === 'owner')
+					return h.span.class('text-sm font-medium text-secondary').children(t(messages.owner))
+				if (player.state === 'removed')
+					return Button(h, { size: 'sm', disabled: busy })
+						.on('click', Message.Asked({ change: { _tag: 'Add', name: player.name } }))
+						.children(t(messages.undo))
+				if (player.state === 'banned')
+					return Button(h, { size: 'sm', disabled: busy })
+						.on(
+							'click',
+							Message.ClickedConfirm({ confirming: { action: 'Unban', player: target } }),
+						)
+						.children(t(messages.unban))
+				return [
+					Tooltip(h, {
+						key: `ban-${player.id}`,
+						text: t(messages.ban),
+						trigger: IconButton(h, {
+							label: t(messages.banName, { name: player.name }),
+							type: 'quiet',
+							size: 'sm',
+							disabled: busy,
+						})
+							.class(
+								'text-secondary opacity-0 hover:text-red focus-visible:opacity-100 group-hover/player:opacity-100 [@media(hover:none)]:opacity-100',
+							)
+							.on(
+								'click',
+								Message.ClickedConfirm({ confirming: { action: 'Ban', player: target } }),
+							)
+							.children(BanIcon(h)),
+					}),
+					Tooltip(h, {
+						key: `remove-${player.id}`,
+						text: t(messages.remove),
+						trigger: IconButton(h, {
+							label: t(messages.removeName, { name: player.name }),
+							type: 'quiet',
+							size: 'sm',
+							disabled: busy,
+						})
+							.class('text-secondary hover:text-contrast')
+							.on('click', Message.Asked({ change: { _tag: 'Remove', player: target } }))
+							.children(XIcon(h)),
+					}),
+				]
+			}
+
+			const row = (player: Player) => {
+				const isOut = player.state === 'removed' || player.state === 'banned'
+				const isOnline = !isOut && h.props.online.some((each) => sameName(each, player.name))
+				return h.li
+					.key(player.id)
+					.class(
+						'group/player -mx-3 flex min-h-14 items-center gap-3 rounded-xl px-3 py-1.5 transition-colors duration-100 hover:bg-surface-3',
+					)
+					.children(
+						UserAvatar(h, {
+							key: `head-${player.id}`,
+							src: minecraftHead(player.id),
+							size: '36px',
+							badge: isOnline,
+							grayscale: isOut,
+						}).class(isOut && 'opacity-60'),
+						h.span
+							.class('flex min-w-0 flex-1 flex-col')
+							.children(
+								h.span
+									.class('truncate font-medium', isOut ? 'text-secondary' : 'text-contrast')
+									.children(player.name),
+								h.span
+									.class(
+										'truncate text-sm',
+										player.state === 'banned' ? 'text-red' : 'text-secondary',
+									)
+									.children(status(player, isOnline)),
+							),
+						h.div.class('flex shrink-0 items-center gap-1').children(actions(player)),
+					)
+			}
+
+			return h.div.class('flex flex-col').children(
+				h.div.class('mb-3 flex items-center gap-2').children(
+					h.h2
+						.class('m-0 min-w-0 flex-1 truncate text-2xl font-semibold text-contrast')
+						.children(t(messages.heading)),
+					Button(h, { type: 'quiet' })
+						.attr('aria-expanded', model.adding ? 'true' : 'false')
+						.on('click', Message.ToggledAdding())
+						.children(
+							model.adding ? XIcon(h) : UserPlusIcon(h),
+							t(model.adding ? commonMessages.cancelButton : messages.add),
+						),
+				),
+				Collapsible(h, {
+					key: 'adding',
+					props: {
+						collapsed: !model.adding,
+						durationMs: 200,
+						fade: true,
+						overflowVisible: true,
+						unmountFolded: true,
+						class: 'pb-2',
+					},
+					slots: {
+						body: h.form
+							.attr('aria-label', t(messages.addPlayer))
+							.class('flex items-center gap-2')
+							.onMount(FocusSearch({}))
+							.on(
+								'submit',
+								cannotAdd
+									? Message.TypedName({ name: model.name })
+									: Message.Asked({ change: { _tag: 'Add', name } }),
+							)
+							.children(
+								Input(h, {
+									key: 'name',
+									value: model.name,
+									icon: AtSignIcon,
+									placeholder: t(messages.username),
+									inputAttrs: { 'aria-label': t(messages.username) },
+									autocomplete: 'off',
+									spellcheck: false,
+									appearance: 'transparent',
+									wrapperClass: 'min-w-0 flex-1 !border-surface-5',
+									onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
+								}),
+								Tooltip(h, {
+									key: 'add',
+									text: taken ? t(messages.alreadyListed) : undefined,
+									trigger: Button(h, {
+										type: 'colored',
+										color: 'brand',
+										nativeType: 'submit',
+										disabled: cannotAdd,
+									}).children(UserPlusIcon(h), t(messages.addPlayer)),
+								}),
+							),
+					},
+				}),
+				h.div.attr('role', 'search').children(
 					Input(h, {
 						key: 'search',
 						value: model.search,
 						icon: SearchIcon,
 						clearable: true,
-						size: 'medium',
-						wrapperClass: 'w-full min-w-0 md:flex-1',
-						placeholder: t(messages.searchUsers, { count: members.length }),
+						appearance: 'transparent',
+						wrapperClass: 'w-full !border-surface-5',
+						placeholder: t(messages.search),
 						onInput: (search) => Message.Searched({ search: String(search ?? '') }),
 						onClear: Message.Searched({ search: '' }),
 					}),
-					Button(h, { type: 'colored', color: 'brand', size: 'lg' })
-						.class('w-full shrink-0 md:w-fit')
-						.on('click', Message.ClickedAdd())
-						.children(UserPlusIcon(h).attr('aria-hidden', 'true'), t(messages.addUser)),
 				),
-				AccessTable(h, {
-					intl,
-					members: shownAccessMembers(members, model.search, model.sort, (role) =>
-						t(accessRoleMessages[role]),
-					),
-					sort: model.sort,
-					menu: model.menu,
-					loading: AsyncResult.isInitial(result),
-					disabled: busy,
-					onSort: ({ column, direction }) => Message.Sorted({ column, direction }),
-					onRole: (member, role) =>
-						Message.Asked({
-							change:
-								role === 'banned'
-									? { _tag: 'Ban', name: member.username }
-									: whitelisted(member) === undefined
-										? { _tag: 'Admit', id: member.id, name: member.username }
-										: { _tag: 'Unban', id: member.id },
+				lists === undefined
+					? AsyncResult.isFailure(result) &&
+							h.p
+								.attr('role', 'status')
+								.class('m-0 mt-3 text-secondary')
+								.children(t(messages.loadFailed))
+					: shown.length === 0
+						? h.p
+								.class('m-0 mt-3 text-secondary')
+								.children(t(messages.noMatch, { query: model.search.trim() }))
+						: h.ul.class('m-0 mt-2 flex list-none flex-col p-0').children(shown.map(row)),
+				ConfirmModal(h, {
+					key: 'confirm',
+					props: {
+						open: model.confirmOpen,
+						title: t(confirming?.action === 'Unban' ? messages.unbanName : messages.banName, {
+							name: confirming?.player.name ?? '',
 						}),
-					onRemove: (member) =>
-						member.role === 'banned'
-							? Message.Asked({ change: { _tag: 'Unban', id: member.id } })
-							: Message.ClickedRevoke({
-									user: {
-										id: member.id,
-										name: member.username,
-										shared: whitelisted(member)?.shared === true,
-									},
-								}),
-					onMenu: (id) => Message.ToggledMenu({ id }),
-				}),
-				AddDialog(h, {
-					intl,
-					...model.adding,
-					taken: members.some(({ username }) => username === model.adding.name.trim()),
-					busy,
-				}),
-				RevokeDialog(h, {
-					intl,
-					...model.revoking,
-					whitelistOn: lists?.whitelistOn === true,
+						description: t(
+							confirming?.action !== 'Unban'
+								? messages.banText
+								: canJoinOnceUnbanned
+									? messages.unbanText
+									: messages.unbanUnlistedText,
+							{ name: confirming?.player.name ?? '' },
+						),
+						// A player's name may hold what Markdown reads as marks.
+						markdown: false,
+						proceedIcon: confirming?.action === 'Unban' ? CheckIcon : BanIcon,
+						proceedLabel: t(confirming?.action === 'Unban' ? messages.unban : messages.ban),
+						danger: confirming?.action !== 'Unban',
+					},
+					onEmit: {
+						Proceed: () => Message.Confirmed(),
+						Hide: () => Message.ClosedConfirm(),
+						AfterHide: () => undefined,
+					},
 				}),
 			)
 		},
@@ -449,202 +513,3 @@ export const PlayerAccess = Html.component({
 			Layer.mergeAll(ServerPlayerLists.layer, WatchAccount.layer, ChangePlayerAccess.layer),
 		),
 	)
-
-const cancel = (h: Html.H<Message>, intl: VIntl, message: Message) =>
-	Button(h, { type: 'outlined' })
-		.on('click', message)
-		.children(XIcon(h).attr('aria-hidden', 'true'), intl.formatMessage(commonMessages.cancelButton))
-
-/** Asks for a Minecraft name and what its player becomes. */
-const AddDialog = (
-	h: Html.H<Message>,
-	{
-		intl,
-		open,
-		name,
-		role,
-		taken,
-		busy,
-	}: {
-		readonly intl: VIntl
-		readonly open: boolean
-		readonly name: string
-		readonly role: typeof Role.Type
-		/** Someone in the table has this name. */
-		readonly taken: boolean
-		readonly busy: boolean
-	},
-) => {
-	const t = intl.formatMessage
-	const typed = name.trim()
-	const disabled = typed === '' || taken || busy
-	const submit = Message.Asked({ change: { _tag: 'Add', name: typed, role } })
-	return NewModal(h, {
-		key: 'add-user',
-		props: {
-			open,
-			header: t(messages.addUser),
-			width: '34rem',
-			maxWidth: '34rem',
-			hasActions: true,
-		},
-		onEmit: { Hide: () => Message.ClosedAdd(), AfterHide: () => undefined },
-		slots: {
-			body: h.form
-				.class('flex flex-col gap-6')
-				.on('submit', disabled ? Message.TypedName({ name }) : submit)
-				.children(
-					h.div.class('flex flex-col gap-2').children(
-						h.label
-							.attr('for', 'grant-access-target')
-							.class('font-semibold text-contrast')
-							.children(t(messages.username)),
-						Input(h, {
-							key: 'name',
-							id: 'grant-access-target',
-							icon: SearchIcon,
-							value: name,
-							placeholder: t(messages.usernamePlaceholder),
-							autocomplete: 'off',
-							spellcheck: false,
-							wrapperClass: 'w-full',
-							inputAttrs: { autofocus: '' },
-							onInput: (value) => Message.TypedName({ name: String(value ?? '') }),
-						}),
-						h.span.class('m-0 text-base text-primary').children(t(messages.usernameHelp)),
-					),
-					h.div.class('flex flex-col gap-2').children(
-						h.span.class('font-semibold text-contrast').children(t(messages.selectRole)),
-						h.div.class('flex flex-col gap-3').children(
-							assignableAccessRoles.map((each) => {
-								const selected = each === role
-								return h.button
-									.key(each)
-									.attrs({ type: 'button', 'aria-pressed': selected ? 'true' : 'false' })
-									.class(
-										'flex w-full cursor-pointer items-center gap-3 rounded-[20px] border border-solid p-3 text-left transition-all hover:brightness-110 active:scale-[0.98]',
-										selected
-											? 'border-brand bg-brand-highlight'
-											: 'border-transparent bg-surface-4',
-									)
-									.on('click', Message.PickedRole({ role: each }))
-									.children(
-										h.span
-											.class(
-												'flex size-12 shrink-0 items-center justify-center rounded-2xl border border-solid',
-												selected
-													? 'border-brand bg-brand-highlight text-brand'
-													: 'border-surface-5 text-secondary',
-											)
-											.children(
-												ROLE_ICONS[each](h)
-													.class('size-8')
-													.attrs({ 'stroke-width': '1.5', 'aria-hidden': 'true' }),
-											),
-										h.span
-											.class('flex min-w-0 flex-1 flex-col gap-1')
-											.children(
-												h.span
-													.class('text-base font-semibold text-contrast')
-													.children(t(accessRoleMessages[each])),
-												h.span
-													.class('text-sm font-medium text-primary')
-													.children(t(accessRoleDescriptions[each])),
-											),
-									)
-							}),
-						),
-					),
-				),
-			actions: h.div.class('flex justify-end gap-2').children(
-				cancel(h, intl, Message.ClosedAdd()),
-				Tooltip(h, {
-					key: 'taken',
-					text: taken ? t(messages.alreadyAdded) : undefined,
-					trigger: Button(h, { type: 'colored', color: 'brand', disabled, loading: busy })
-						.on('click', submit)
-						.children(UserPlusIcon(h).attr('aria-hidden', 'true'), t(messages.addUser)),
-				}),
-			),
-		},
-	})
-}
-
-/** Asks before someone comes off the whitelist, and says what that does. */
-const RevokeDialog = (
-	h: Html.H<Message>,
-	{
-		intl,
-		open,
-		user,
-		whitelistOn,
-	}: {
-		readonly intl: VIntl
-		readonly open: boolean
-		readonly user: typeof Revoking.Type | null
-		readonly whitelistOn: boolean
-	},
-) => {
-	const t = intl.formatMessage
-	const effects = [
-		whitelistOn ? messages.effectKicked : messages.effectStillJoins,
-		messages.effectOperator,
-		...(user?.shared === true ? [messages.effectShared] : []),
-	]
-	return NewModal(h, {
-		key: 'revoke-access',
-		props: { open, header: t(messages.revokeAccess), maxWidth: '470px' },
-		onEmit: { Hide: () => Message.ClosedRevoke(), AfterHide: () => undefined },
-		slots: {
-			body:
-				user !== null &&
-				h.div.class('flex flex-col gap-4').children(
-					Admonition(h, { type: 'warning', body: t(messages.revokeWarning) }).class('shadow-none'),
-					h.div.class('flex min-w-0 items-center gap-2 rounded-[20px] bg-surface-2 p-3').children(
-						Avatar(h, {
-							key: 'avatar',
-							props: {
-								src: minecraftHead(user.id),
-								alt: t(messages.avatarAlt, { username: user.name }),
-								tintBy: user.name,
-								size: '40px',
-								circle: true,
-								noShadow: true,
-							},
-						}),
-						h.span.class('min-w-0 truncate font-medium text-contrast').children(user.name),
-						h.span
-							.class(
-								'inline-flex h-6 shrink-0 items-center rounded-full border border-solid px-2 py-1 text-sm font-medium leading-none',
-								accessRoleClasses.whitelisted,
-							)
-							.children(t(accessRoleMessages.whitelisted)),
-					),
-					h.div
-						.class('flex flex-col gap-2')
-						.children(
-							h.span.class('font-semibold text-contrast').children(t(messages.whatHappens)),
-							h.ul
-								.class('m-0 list-disc pl-6 text-primary')
-								.children(
-									effects.map((effect) =>
-										h.li
-											.key(effect.id)
-											.class('leading-6 marker:text-secondary')
-											.children(t(effect)),
-									),
-								),
-						),
-					h.div.class('flex justify-end gap-2 pt-1').children(
-						cancel(h, intl, Message.ClosedRevoke()),
-						Button(h, { type: 'colored', color: 'orange' })
-							.on(
-								'click',
-								Message.Asked({ change: { _tag: 'Revoke', id: user.id, name: user.name } }),
-							)
-							.children(UserXIcon(h).attr('aria-hidden', 'true'), t(messages.revokeAccess)),
-					),
-				),
-		},
-	})
-}
