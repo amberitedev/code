@@ -34,6 +34,9 @@ pub async fn lock(path: &Path) -> io::Result<File> {
     let path = path.to_owned();
     let mut options = File::options();
     options.write(true).create(true).truncate(false);
+    // Whoever may open it, even only to read, can hold it forever.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = blocking(move || open_with(&mut options, &path)).await?;
     let again = Options::from(Schedule::spaced(Duration::from_millis(100)))
         .r#while(|error| matches!(error, std::fs::TryLockError::WouldBlock));

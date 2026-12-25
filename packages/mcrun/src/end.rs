@@ -1,7 +1,8 @@
 //! How a server ended, put together from what it left behind. `End.java` writes the note.
 
 use std::{
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Take},
     path::{Path, PathBuf},
 };
 
@@ -20,6 +21,8 @@ pub const LEFTOVERS: [&str; 5] =
 
 /// How much of the output counts as its end.
 const LAST_BYTES: u64 = 1024 * 1024;
+/// The watchdog prints what every thread did after it says so.
+const LAST_WATCHDOG_BYTES: u64 = 16 * 1024 * 1024;
 
 /// How a server ended. Its exit code does not tell: Minecraft also ends with 0 after a crash. The
 /// server says itself where its report is, so a mod can make that any file on this computer.
@@ -96,7 +99,7 @@ impl End {
 
 /// Spigot and Paper stop a frozen server like any other and write no report, but say so.
 fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
-    let Some(output) = found(open_plain(output))? else {
+    let Some(output) = end_of(output, LAST_WATCHDOG_BYTES)? else {
         return Ok(false);
     };
     for line in BufReader::new(output).split(b'\n') {
@@ -118,23 +121,30 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
 fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
     let mut last = LAST_BYTES;
     for name in [OUTPUT, EARLIER] {
-        let Some(mut output) = found(open_plain(&run_folder.join(name)))?
-        else {
+        let Some(mut output) = end_of(&run_folder.join(name), last)? else {
             continue;
         };
-        let length = output.metadata()?.len().min(last);
-        output.seek(SeekFrom::End(-(length as i64)))?;
+        last -= output.limit();
         let mut end = Vec::new();
-        output.take(length).read_to_end(&mut end)?;
+        output.read_to_end(&mut end)?;
         if String::from_utf8_lossy(&end).lines().any(|line| {
             line.contains("java.lang.OutOfMemoryError")
                 && (!line.contains("INFO]") || line.contains("[STDERR"))
         }) {
             return Ok(true);
         }
-        last -= length;
     }
     Ok(false)
+}
+
+/// The last bytes of a file, as a mod can make it bigger than our memory.
+fn end_of(output: &Path, most: u64) -> io::Result<Option<Take<File>>> {
+    let Some(mut output) = found(open_plain(output))? else {
+        return Ok(None);
+    };
+    let length = output.metadata()?.len().min(most);
+    output.seek(SeekFrom::End(-(length as i64)))?;
+    Ok(Some(output.take(length)))
 }
 
 #[cfg(test)]

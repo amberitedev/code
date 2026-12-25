@@ -150,11 +150,16 @@ impl Start {
     }
 
     /// Like [`start`](Self::start), but you start Java yourself: in a sandbox or as another user.
-    /// Return the process id of Java, not that of a program around it. Java needs to read and write
-    /// the run folder and what is in it by then, such as `agent.properties`, which only you may read
-    /// at first. On Unix it also needs a process group of its own for [`Server::kill`]. You need to be
-    /// allowed to see and end it, which on Windows takes more than a normal user when it runs as
-    /// another one.
+    /// Return the process id of Java, not that of a program around it.
+    ///
+    /// Java needs to read and write the run folder and what is in it by then, such as
+    /// `agent.properties`, which only you may read at first. `lock` and `process` have to stay yours:
+    /// with them, a mod could keep this server from ever starting again, or choose what
+    /// [`Server::kill`] ends. So Java must not be able to replace them either, which on Unix takes the
+    /// sticky bit on the run folder.
+    ///
+    /// On Unix it also needs a process group of its own for [`Server::kill`]. You need to be allowed to
+    /// see and end it, which on Windows takes more than a normal user when it runs as another one.
     /// `exit_code` stays `None`, as only you can know.
     pub async fn start_with(
         mut self,
@@ -730,7 +735,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_mod_cannot_make_us_write_to_another_file() {
-        use std::os::unix::fs::symlink;
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
 
         let folder = std::env::temp_dir()
             .join(format!("mcrun-write-{}", std::process::id()));
@@ -752,9 +757,12 @@ mod tests {
         assert_eq!(fs::read_to_string(&ours).unwrap(), "secret");
 
         let lock = run_folder.join("lock");
+        let mode = fs::metadata(&lock).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "a mod could hold the lock");
         fs::remove_file(&lock).unwrap();
         symlink(&ours, &lock).unwrap();
-        start().await.err().unwrap();
+        let refused = start().await.err().unwrap();
+        assert!(matches!(refused, StartError::Io(_)), "{refused}");
         assert_eq!(fs::read_to_string(&ours).unwrap(), "secret");
         java.kill().unwrap();
         java.wait().unwrap();
@@ -794,6 +802,14 @@ mod tests {
         let note = format!("crashed\n{}", "x".repeat(64 * 1024));
         fs::write(&end, note).unwrap();
         Server::ended(&run_folder).await.unwrap_err();
+
+        // One line that is bigger than our memory, but takes up no disk.
+        fs::write(&end, "stopped").unwrap();
+        File::create(&output).unwrap().set_len(1 << 40).unwrap();
+        assert_eq!(
+            Server::ended(&run_folder).await.unwrap(),
+            Some(End::Stopped)
+        );
         fs::remove_dir_all(&folder).unwrap();
     }
 
