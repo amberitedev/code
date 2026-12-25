@@ -40,9 +40,6 @@ const REFRESH_MS = 60_000
 /** The longest name of a game an App may send. */
 const MAX_PROFILE = 256
 
-/** Closes a socket whose session ended. */
-const SESSION_ENDED = 4001
-
 const encodeMessage = Schema.encodeSync(
 	Schema.fromJsonString(Schema.toCodecJson(MainServerMessage)),
 )
@@ -150,6 +147,7 @@ export class AccountHub extends DurableObject<Env> {
 	private async receive({ to, messages = [], parts, listed }: Letter): Promise<void> {
 		if (!this.online().length) return
 		this.changes++
+		if (!parts && !listed) return this.send(messages)
 		const found = await this.latest(() =>
 			this.run(
 				Effect.all(
@@ -228,10 +226,10 @@ export class AccountHub extends DurableObject<Env> {
 			socket.send(encodeMessage({ _tag: 'AccountChanged', account }))
 	}
 
-	async webSocketClose(socket: WebSocket, code?: number): Promise<void> {
+	async webSocketClose(socket: WebSocket): Promise<void> {
 		socket.close()
-		// Whoever ended the session took the account offline.
-		if (code === SESSION_ENDED || this.online().length) return
+		// Also after a session ended, which took the account offline at once unless that failed.
+		if (this.online().length) return
 		const { userId, hidden } = attachment(socket)
 		await this.ctx.storage.put<Left>(LEFT, { userId, hidden })
 		await this.ctx.storage.setAlarm(nowMillis() + AWAY_MS)
@@ -253,7 +251,7 @@ export class AccountHub extends DurableObject<Env> {
 				(socket) =>
 					socket.readyState === WebSocket.OPEN && Date.parse(attachment(socket).expires) <= now,
 			)
-		for (const socket of expired) socket.close(SESSION_ENDED, 'Session expired')
+		for (const socket of expired) socket.close(4001, 'Session expired')
 		if (!this.online().length) {
 			const left = expired[0] ? attachment(expired[0]) : await this.ctx.storage.get<Left>(LEFT)
 			if (left) await this.wentOffline(left)
@@ -272,7 +270,7 @@ export class AccountHub extends DurableObject<Env> {
 		)
 		const live = new Set(results.map((row) => row.id))
 		const revoked = sockets.filter((socket) => !live.has(attachment(socket).sessionId))
-		for (const socket of revoked) socket.close(SESSION_ENDED, 'Session expired')
+		for (const socket of revoked) socket.close(4001, 'Session expired')
 		if (revoked[0] && !this.online().length) await this.wentOffline(attachment(revoked[0]))
 	}
 
@@ -378,22 +376,23 @@ const deliver = (env: Env, letters: readonly Letter[]) =>
 
 /**
  * `AccountHub.friendPresence` of every one of `userIds`, in a few hops however many there are. Those
- * that fail twice count as offline, so no friend's object keeps this account from connecting.
+ * that fail twice count as offline, so no friend's object keeps this account from connecting or
+ * hides the ones it would have passed the message on to.
  */
 const tellPresence = async (
 	env: Env,
 	userIds: readonly string[],
 	message: MainServerMessage | null,
-) =>
+): Promise<UserStatus[]> =>
 	(
 		await Promise.all(
 			branches(userIds).map((group) => {
 				const ask = () => env.ACCOUNT_HUB.getByName(group[0]!).friendPresence(group, message)
 				return ask()
 					.catch(ask)
-					.catch((error: unknown): UserStatus[] => {
-						Effect.runSync(Effect.logError('Could not reach friends', error))
-						return []
+					.catch((error: unknown) => {
+						Effect.runSync(Effect.logError('Could not reach a friend', error))
+						return tellPresence(env, group.slice(1), message)
 					})
 			}),
 		)

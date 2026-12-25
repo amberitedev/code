@@ -110,6 +110,17 @@ impl Social {
                         told.push((share.id.clone(), change));
                     }
                 }
+                // Alone, a new list comes beside a message of its own for each share that went.
+                if changed.user.is_some()
+                    && let Some(shares) = &changed.shares
+                {
+                    let gone = account.shares.iter().filter(|old| {
+                        !shares.iter().any(|share| share.id == old.id)
+                    });
+                    told.extend(
+                        gone.map(|old| (old.id.clone(), ShareChange::Other)),
+                    );
+                }
                 macro_rules! take {
                     ($($part:ident),+) => {
                         $(if let Some(part) = changed.$part {
@@ -387,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_share_update_that_was_lost_is_found_when_the_account_comes_again() {
-        let account = |version: i32| -> AccountChange {
+        let account = |others: &str, version: i32| -> AccountChange {
             let share = |id: &str, version: i32| {
                 serde_json::json!({
                     "id": id, "name": id, "icon": null, "iconConfig": null,
@@ -403,16 +414,17 @@ mod tests {
                 },
                 "minecraftAccounts": [], "preferences": {}, "friends": [],
                 "blocked": [], "notifications": [], "cores": [],
-                "shares": [share("same", 1), share("pushed", version)],
+                "shares": [share("same", 1), share(others, 1), share("pushed", version)],
             }))
             .unwrap()
         };
         let social = Social::default();
-        assert!(social.changed(account(1)).is_empty());
-        let told = social.changed(account(2));
+        assert!(social.changed(account("deleted", 1)).is_empty());
+        let told = social.changed(account("joined", 2));
         assert!(matches!(
             told.as_slice(),
-            [(share, ShareChange::Version(2))] if share == "pushed"
+            [(pushed, ShareChange::Version(2)), (deleted, ShareChange::Other)]
+                if pushed == "pushed" && deleted == "deleted"
         ));
     }
 }
