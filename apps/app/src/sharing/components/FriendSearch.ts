@@ -28,6 +28,7 @@ const messages = defineMessages({
 	},
 	searching: { id: 'label.searching', defaultMessage: 'Searching...' },
 	noMatches: { id: 'friends.search-no-matches', defaultMessage: 'No one by that name' },
+	searchFailed: { id: 'friends.search-failed', defaultMessage: 'Could not search. Try again.' },
 })
 
 /** The shortest name worth asking the backend for. Friends match from the first letter. */
@@ -90,7 +91,12 @@ export const FriendSearchNoDeps = Html.component({
 			asked && known !== undefined && AsyncResult.isSuccess(h.queries.people)
 				? peopleToAdd(known, h.queries.people.value, query, [])
 				: []
-		const searching = h.queries.people.waiting || AsyncResult.isInitial(h.queries.people)
+		const nobody =
+			h.queries.people.waiting || AsyncResult.isInitial(h.queries.people)
+				? messages.searching
+				: AsyncResult.isFailure(h.queries.people)
+					? messages.searchFailed
+					: messages.noMatches
 
 		return Combobox(h, {
 			key: 'search',
@@ -166,7 +172,7 @@ export const FriendSearchNoDeps = Html.component({
 										.empty(
 											h.div.class('px-3 py-2.5 text-center text-sm text-secondary empty:hidden'),
 										)
-										.children(t(searching ? messages.searching : messages.noMatches)),
+										.children(t(nobody)),
 									combobox.list(h.div.class('flex flex-col p-1.5 empty:hidden')).children(
 										friends.map((friend) =>
 											row(friend.userId).children(
