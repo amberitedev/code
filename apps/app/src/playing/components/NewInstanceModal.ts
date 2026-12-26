@@ -735,7 +735,7 @@ const NewInstanceModalNoDeps = Html.component({
 										return h.div
 											.key(source.basePath)
 											.class(
-												'card-surface flex flex-col overflow-clip rounded-[20px] bg-transparent shadow-none',
+												'card-surface flex flex-col overflow-clip rounded-xl bg-transparent shadow-none',
 											)
 											.children(
 												h.button
@@ -814,7 +814,7 @@ const NewInstanceModalNoDeps = Html.component({
 											.on('click', Message.ClickedAddLauncherPath())
 											.children(intl.formatMessage(messages.add)),
 									)
-								: Button(h, {})
+								: Button(h)
 										.class('w-full')
 										.on('click', Message.ShowedAddPath())
 										.children(intl.formatMessage(messages.addLauncherPath)),
@@ -865,7 +865,7 @@ const NewInstanceModalNoDeps = Html.component({
 				actions:
 					model.tab !== 'setup-type' &&
 					h.div.class('mt-4 flex flex-col justify-end gap-2 sm:flex-row').children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.on('click', Message.WentTo({ tab: 'setup-type' }))
 							.children(LeftArrowIcon(h), intl.formatMessage(commonMessages.backButton)),
 						model.tab === 'custom-setup'

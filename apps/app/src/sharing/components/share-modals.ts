@@ -117,7 +117,7 @@ export const RevokeInviteModal = <M>(
 			actions: h.div
 				.class('flex justify-end gap-2')
 				.children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', onHide)
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'red' })
@@ -196,7 +196,7 @@ export const RemoveMemberModal = <M>(
 				h.div
 					.class('flex justify-end gap-2 pt-1')
 					.children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.class('!border !border-surface-5')
 							.on('click', onHide)
 							.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
@@ -231,7 +231,7 @@ export const UnlinkToShareModal = <M>(h: Html.H<M>, { intl, open, onHide, onConf
 			actions: h.div
 				.class('flex justify-end gap-2')
 				.children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', onHide)
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'orange' })

@@ -20,7 +20,7 @@ const messages = defineMessages({
 	toggleSidebar: { id: 'app.navigation.toggle-sidebar', defaultMessage: 'Toggle sidebar' },
 })
 
-const historyButton = 'h-7! w-7! min-w-7! border! border-surface-4! p-0! opacity-100!'
+const historyButton = 'h-7! w-7! min-w-7! p-0! opacity-100!'
 
 /** The bar across the window's top: the wordmark, back and forward, and the page's breadcrumbs. */
 export const TitleBar = <M>(
@@ -69,7 +69,6 @@ export const TitleBar = <M>(
 						.children(
 							IconButton(h, {
 								label: intl.formatMessage(messages.goBack),
-								type: 'outlined',
 								disabled: !canGoBack,
 							})
 								.class(historyButton)
@@ -79,7 +78,6 @@ export const TitleBar = <M>(
 								),
 							IconButton(h, {
 								label: intl.formatMessage(messages.goForward),
-								type: 'outlined',
 								disabled: !canGoForward,
 							})
 								.class(historyButton)

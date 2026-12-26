@@ -233,7 +233,7 @@ export const ProfileTabNoDeps = Html.component({
 			return account?._tag === 'Unreachable'
 				? h.div.class('flex flex-col items-center gap-3 text-secondary').children(
 						h.span.attr('role', 'alert').children(t(messages.loadError)),
-						Button(h, { type: 'outlined', disabled: h.isRunning(RetryAccount) })
+						Button(h, { disabled: h.isRunning(RetryAccount) })
 							.on('click', Message.ClickedRetry())
 							.children(t(commonMessages.retryButton)),
 					)

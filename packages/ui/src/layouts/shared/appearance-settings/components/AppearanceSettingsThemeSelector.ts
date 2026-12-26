@@ -83,30 +83,28 @@ export const AppearanceSettingsThemeSelector = <M, T extends ThemeName>(
 										h.div.class('h-2 w-3/5 rounded-[var(--radius-sm)] bg-[var(--color-secondary)]'),
 									),
 							),
-						h.div
-							.class('label')
-							.children(
-								(selected ? RadioButtonCheckedIcon : RadioButtonIcon)(h)
-									.class('radio shrink-0')
-									.attr('aria-hidden', 'true'),
-								intl.formatMessage(themeLabels[option]),
-								option === 'light'
-									? HoverTip(h, {
-											key: 'preferred-light',
-											text: intl.formatMessage(themeTooltips.preferredLight),
+						h.div.class('label').children(
+							(selected ? RadioButtonCheckedIcon : RadioButtonIcon)(h)
+								.class('radio shrink-0')
+								.attr('aria-hidden', 'true'),
+							intl.formatMessage(themeLabels[option]),
+							option === 'light'
+								? HoverTip(h, {
+										key: 'preferred-light',
+										text: intl.formatMessage(themeTooltips.preferredLight),
+										labelled: false,
+										class: 'theme-icon shrink-0',
+										trigger: SunIcon(h).attr('aria-hidden', 'true'),
+									})
+								: option === preferredDarkTheme &&
+										HoverTip(h, {
+											key: 'preferred-dark',
+											text: intl.formatMessage(themeTooltips.preferredDark),
 											labelled: false,
 											class: 'theme-icon shrink-0',
-											trigger: SunIcon(h).attr('aria-hidden', 'true'),
-										})
-									: option === preferredDarkTheme &&
-											HoverTip(h, {
-												key: 'preferred-dark',
-												text: intl.formatMessage(themeTooltips.preferredDark),
-												labelled: false,
-												class: 'theme-icon shrink-0',
-												trigger: MoonIcon(h).attr('aria-hidden', 'true'),
-											}),
-							),
+											trigger: MoonIcon(h).attr('aria-hidden', 'true'),
+										}),
+						),
 					)
 			}),
 		)

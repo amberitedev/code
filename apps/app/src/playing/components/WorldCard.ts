@@ -156,11 +156,11 @@ export const card = <M, R>(
 					clickable:
 						href === undefined
 							? undefined
-							: h.a.class('rounded-[20px]').attrs({ href, 'aria-label': options.open }),
+							: h.a.class('rounded-xl').attrs({ href, 'aria-label': options.open }),
 					children: [
 						h.div
 							.class(
-								'smart-clickable:highlight-on-hover grid min-h-20 grid-cols-[auto_minmax(0,3fr)_minmax(0,4fr)_auto] items-center gap-2 rounded-[20px] border border-surface-4 p-3 transition-[filter] ease-out has-[[data-no-card-click]:hover]:[--hover-brightness:1]',
+								'smart-clickable:highlight-on-hover grid min-h-20 grid-cols-[auto_minmax(0,3fr)_minmax(0,4fr)_auto] items-center gap-2 rounded-xl border border-surface-4 p-3 transition-[filter] ease-out has-[[data-no-card-click]:hover]:[--hover-brightness:1]',
 								options.fresh === true ? 'border-dashed bg-surface-2' : 'border-solid bg-surface-3',
 								options.highlighted === true && 'world-card-highlighted',
 							)
@@ -359,7 +359,7 @@ export const worldCard = <M>(
 					alt: '',
 					size: '56px',
 					noShadow: true,
-					class: '!rounded-[14px]',
+					class: '!rounded-lg',
 				},
 			}),
 			h.div.class('flex h-full min-w-0 flex-col justify-center gap-0.5').children(

@@ -175,7 +175,7 @@ export const Pagination = <M>(
 							.key(`page:${item}`)
 							.attr('aria-current', page === item ? 'page' : undefined)
 							.class(
-								'!min-w-9 !rounded-full',
+								'!min-w-9',
 								page === item && '!cursor-default !bg-button-bgSelected !text-button-textSelected',
 							)
 							.on('click', () => (page === item ? undefined : onPage(item)))

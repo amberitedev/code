@@ -179,7 +179,6 @@ export const UnknownFileWarningModal = Html.component({
 					h.div.class('flex items-center gap-2').children(
 						Button(h, {
 							type: 'quiet',
-							color: offerSandbox ? undefined : 'orange',
 							nativeType: 'button',
 						})
 							.on('click', Message.ClickedInstall())

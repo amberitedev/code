@@ -190,7 +190,7 @@ const JavaDetectionModalNoDeps = Html.component({
 				actions: h.div
 					.class('flex justify-end')
 					.children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.on('click', DetectionMessage.RequestedHide())
 							.children(XIcon(h), intl.formatMessage(messages.cancel)),
 					),
@@ -455,7 +455,6 @@ const JavaSelectorView = Html.component({
 											.button(
 												IconButton(h, {
 													label: intl.formatMessage(messages.moreOptions),
-													circular: false,
 													disabled,
 												}),
 											)

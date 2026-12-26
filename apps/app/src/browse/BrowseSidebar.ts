@@ -293,9 +293,7 @@ export const BrowseSidebar = <M>(
 					.key(negative ? 'excluded' : 'included')
 					.class(
 						'!px-1.5 !py-0.5 !text-xs font-semibold tabular-nums',
-						negative
-							? '!border-brand-red !bg-highlight-red !text-brand-red'
-							: '!border-brand !bg-brand-highlight !text-brand',
+						negative && '!bg-highlight-red !text-contrast',
 					)
 					.children(String(count))
 			)

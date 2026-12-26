@@ -6,7 +6,7 @@ import type { Html } from 'effect/ui/html'
 import type { Icon } from '../../icons/Icon.ts'
 
 const frame =
-	'card-surface @container relative isolate min-h-[145px] w-full overflow-hidden rounded-[20px] p-5'
+	'card-surface @container relative isolate min-h-[145px] w-full overflow-hidden rounded-xl p-5'
 
 /**
  * A server stat as a card: a title and icon over a big value. `href` makes it a link. `value`

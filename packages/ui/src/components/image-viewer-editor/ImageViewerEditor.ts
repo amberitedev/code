@@ -116,7 +116,7 @@ const toolGroups = [
 ] as const
 
 const barClass =
-	'absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-[20px] border border-solid border-white/10 bg-surface-3 p-2 shadow-[0_1rem_3rem_rgb(0_0_0_/_32%)]'
+	'absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-solid border-white/10 bg-surface-3 p-2 shadow-[0_1rem_3rem_rgb(0_0_0_/_32%)]'
 const divider = (h: Html.H<Message>, key: string) => h.div.key(key).class('h-6 w-px bg-white/10')
 
 const busyOf = (
@@ -469,7 +469,7 @@ const toolbar = (h: Html.H<Message>, intl: VIntl, stage: StageState) =>
 		.key('toolbar')
 		.attrs({ role: 'toolbar', 'aria-label': intl.formatMessage(messages.annotationTools) })
 		.class(
-			'absolute left-6 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-2 rounded-[20px] border border-solid border-white/10 bg-surface-3 px-3 py-2.5 shadow-[0_1rem_3rem_rgb(0_0_0_/_32%)] max-[900px]:bottom-[5.25rem] max-[900px]:left-1/2 max-[900px]:top-auto max-[900px]:-translate-x-1/2 max-[900px]:translate-y-0 max-[900px]:flex-row',
+			'absolute left-6 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-2 rounded-xl border border-solid border-white/10 bg-surface-3 px-3 py-2.5 shadow-[0_1rem_3rem_rgb(0_0_0_/_32%)] max-[900px]:bottom-[5.25rem] max-[900px]:left-1/2 max-[900px]:top-auto max-[900px]:-translate-x-1/2 max-[900px]:translate-y-0 max-[900px]:flex-row',
 		)
 		.children(
 			toolGroups.flatMap((group, groupIndex) => [
@@ -483,13 +483,9 @@ const toolbar = (h: Html.H<Message>, intl: VIntl, stage: StageState) =>
 					return Tooltip(h, {
 						key: option.id,
 						text: `${label} (${option.shortcut})`,
-						trigger: IconButton(h, {
-							label,
-							type: 'quiet',
-							...(selected ? { color: 'brand' } : {}),
-						})
+						trigger: IconButton(h, { label, type: 'quiet' })
 							.attr('aria-pressed', selected ? 'true' : 'false')
-							.class(selected && '!bg-brand-highlight shadow-[inset_0_0_0_1px_var(--color-brand)]')
+							.class(selected && '!bg-button-bgSelected !text-button-textSelected')
 							.on('click', Message.Requested({ action: { _tag: 'SetTool', tool: option.id } }))
 							.children(option.icon(h)),
 					})
@@ -613,7 +609,7 @@ const controls = (
 											'aria-label': propertyLabel,
 										})
 										.class(
-											'editor-property-value h-9 w-12 shrink-0 rounded-xl border border-solid border-surface-5 bg-surface-4 px-1 text-center text-base font-semibold leading-5 tabular-nums text-white outline-none focus:ring-4 focus:ring-brand-shadow',
+											'editor-property-value h-9 w-12 shrink-0 rounded-lg border border-solid border-surface-5 bg-surface-4 px-1 text-center text-base font-semibold leading-5 tabular-nums text-white outline-none focus:ring-4 focus:ring-brand-shadow',
 										)
 										.on('input', ({ value: next }) => setValue(next))
 										.on('change', commit),

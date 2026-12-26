@@ -376,7 +376,7 @@ export const SocialTabNoDeps = Html.component({
 								],
 								actions: ({ row }) => [
 									h.div.class('flex justify-end').children(
-										Button(h, { type: 'outlined', disabled: model.unblocking !== null })
+										Button(h, { disabled: model.unblocking !== null })
 											.attr('aria-label', t(messages.unblockUser, { username: row.username }))
 											.on('click', Message.ClickedUnblock({ userId: row.userId }))
 											.children(

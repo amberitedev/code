@@ -106,7 +106,7 @@ export const ProjectCombobox = <M>(
 								.popup(
 									h.div
 										.class(
-											'floating-menu flex max-h-[300px] flex-col overflow-y-auto rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
+											'floating-menu flex max-h-[300px] flex-col overflow-y-auto rounded-xl border border-solid border-surface-5 bg-surface-4 shadow-2xl data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 										)
 										.style({ width: 'var(--anchor-width)' }),
 								)

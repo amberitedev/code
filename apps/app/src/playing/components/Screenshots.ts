@@ -828,7 +828,7 @@ export const ScreenshotsNoDeps = Html.component({
 					content:
 						failure !== null
 							? empty(h, ImageOffIcon, t(messages.errorHeading), causeMessage(failure.cause), [
-									Button(h, { type: 'outlined' })
+									Button(h)
 										.on('click', Message.ClickedRetry())
 										.children(t(commonMessages.retryButton)),
 								])
@@ -1040,7 +1040,7 @@ const toolbar = (
 		h.div.class('flex flex-wrap items-center justify-between gap-2').children(
 			everyInstance &&
 				h.h1.class('m-0 text-2xl font-semibold text-contrast').children(t(messages.heading)),
-			Button(h, { type: 'outlined', size: 'lg' })
+			Button(h, { size: 'lg' })
 				.class('ml-auto', everyInstance && '-my-1')
 				.on('click', Message.ClickedNewGroup())
 				.children(SquarePlusIcon(h).attr('aria-hidden', 'true'), t(groupingMessages.newGroup)),

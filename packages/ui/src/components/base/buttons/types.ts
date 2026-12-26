@@ -1,7 +1,7 @@
-// The look types of Modrinth's Vue buttons. The menu and link types live with the components that
-// use them.
+// Our own looks, not Modrinth's: no outlined buttons and no colored text. A color is only ever a
+// fill. The menu and link types live with the components that use them.
 
-export type ButtonType = 'base' | 'colored' | 'colored-text' | 'outlined' | 'quiet'
+export type ButtonType = 'base' | 'colored' | 'quiet'
 
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 

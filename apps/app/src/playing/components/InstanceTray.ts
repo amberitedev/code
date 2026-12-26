@@ -189,7 +189,7 @@ export const InstanceTrayNoDeps = Html.component({
 				)
 			return h.div
 				.key(key.id)
-				.class('flex w-full items-center gap-2 rounded-xl bg-surface-4 p-2 text-sm')
+				.class('flex w-full items-center gap-2 rounded-lg bg-surface-4 p-2 text-sm')
 				.children(
 					Tooltip(h, {
 						key: `pick:${key.id}`,
@@ -251,7 +251,7 @@ export const InstanceTrayNoDeps = Html.component({
 
 		return h.div
 			.class(
-				'flex items-center gap-2 rounded-xl border border-solid border-surface-5 px-3 py-1.5 text-sm font-medium',
+				'flex items-center gap-2 rounded-lg border border-solid border-surface-5 px-3 py-1.5 text-sm font-medium',
 			)
 			.children(
 				primary === undefined

@@ -142,10 +142,7 @@ export const ContentToolbar = (
 							key: 'update-all',
 							text: refused,
 							trigger: Button(h, {
-								type: 'quiet',
-								color: 'brand',
 								size: 'lg',
-								interaction: 'filled',
 								disabled: locked,
 							})
 								.on('click', ContentMessage.ClickedUpdateAll({ items: updates }))
@@ -213,7 +210,6 @@ export const ContentToolbar = (
 						text: newGroup,
 						trigger: IconButton(h, {
 							label: newGroup,
-							type: 'outlined',
 							size: 'lg',
 							disabled: creatingGroup || list.items.length === 0,
 						})
@@ -225,7 +221,6 @@ export const ContentToolbar = (
 					text: refused ?? refresh,
 					trigger: IconButton(h, {
 						label: refresh,
-						type: 'outlined',
 						size: 'lg',
 						disabled: refreshing || locked,
 					})

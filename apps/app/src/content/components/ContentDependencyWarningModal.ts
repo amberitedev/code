@@ -216,8 +216,7 @@ export const ContentDependencyWarningModal = <M, R = never>(
 				),
 			),
 			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
-					.class('!border !border-surface-5')
+				Button(h)
 					.on('click', onClose)
 					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 				Button(h, { type: 'colored', color: 'red', disabled })

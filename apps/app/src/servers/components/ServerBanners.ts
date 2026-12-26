@@ -265,11 +265,6 @@ const TYPE = { failed: 'critical', completed: 'success' } as const
 const ICON = { failed: TriangleAlertIcon, completed: CheckCircleIcon } as const
 const isEnded = (state: OperationState) => state !== 'pending' && state !== 'ongoing'
 
-const outlined = {
-	red: '!border !text-red [&>svg]:!text-red !shadow-[inset_0_0_0_1px_var(--color-red)]',
-	blue: '!border !text-blue [&>svg]:!text-blue !shadow-[inset_0_0_0_1px_var(--color-blue)]',
-}
-
 /**
  * What is going on with a server, above every tab: its installs, its backups and restores, and
  * changes its players do not have yet. The most pressing is in front.
@@ -365,10 +360,8 @@ export const ServerBanners = Html.component({
 									onDismiss: Message.ClickedDismissInstall({ executionId }),
 									topRightActions: [
 										Button(h, {
-											type: 'outlined',
 											disabled: h.isRunning(RetryInstall),
 										})
-											.class(outlined.red)
 											.on('click', Message.ClickedRetryInstall({ executionId, workflow }))
 											.children(
 												RotateCounterClockwiseIcon(h).class('size-5').attr('aria-hidden', 'true'),
@@ -426,8 +419,7 @@ export const ServerBanners = Html.component({
 						topRightActions: [
 							// A Core only drops what is still queued.
 							state === 'pending' &&
-								Button(h, { type: 'outlined', disabled: h.isRunning(StepServerBackup) })
-									.class(outlined.blue)
+								Button(h, { disabled: h.isRunning(StepServerBackup) })
 									.on('click', Message.ClickedStep({ step: { _tag: 'Cancel', operationId } }))
 									.children(t(commonMessages.cancelButton)),
 							state === 'failed' &&
@@ -435,10 +427,8 @@ export const ServerBanners = Html.component({
 									key: `retry-tip:${operationId}`,
 									text: runs ? 'Stop the server first.' : undefined,
 									trigger: Button(h, {
-										type: 'outlined',
 										disabled: h.isRunning(StepServerBackup) || runs,
 									})
-										.class(outlined.red)
 										.on(
 											'click',
 											Message.ClickedStep({

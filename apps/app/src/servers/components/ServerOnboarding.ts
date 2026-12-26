@@ -78,7 +78,7 @@ export const ServerOnboarding = <M>(
 				),
 			h.div.class('flex flex-col gap-4').children(
 				h.span.class('text-base font-medium text-secondary').children(t(messages.steps)),
-				h.div.class('card-surface rounded-[20px] p-5').children(
+				h.div.class('card-surface rounded-xl p-5').children(
 					h.div.class('flex flex-col').children(
 						STEPS.map(({ icon, title, description }, index) => {
 							const last = index === STEPS.length - 1

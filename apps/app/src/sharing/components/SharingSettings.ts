@@ -153,7 +153,7 @@ export const SharingSettings = Html.component({
 				.class('flex flex-col gap-1')
 				.children(h.span.class('text-sm font-semibold text-secondary').children(name), value)
 		const cancel = (message: Message) =>
-			Button(h, { type: 'outlined' })
+			Button(h)
 				.on('click', message)
 				.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton))
 		const linkCode = ({ id }: SharingLink, place: Place) =>
@@ -179,10 +179,11 @@ export const SharingSettings = Html.component({
 				text: t(messages.revoke),
 				trigger: IconButton(h, {
 					type: 'quiet',
+					color: 'red',
+					interaction: 'filled',
 					label: t(messages.revokeWithCode, { code: id }),
 					disabled: busy,
 				})
-					.class('text-secondary hover:!filter-none hover:text-red focus-visible:!filter-none')
 					.on('click', Message.ClickedRevoke({ inviteId: id }))
 					.children(XIcon(h).attr('aria-hidden', 'true')),
 			})
@@ -218,7 +219,7 @@ export const SharingSettings = Html.component({
 										h.div
 											.key(link.id)
 											.class(
-												'card-surface flex flex-col gap-3 rounded-[20px] border-surface-5 p-4 shadow-none',
+												'card-surface flex flex-col gap-3 rounded-xl border-surface-5 p-4 shadow-none',
 											)
 											.children(
 												h.div
@@ -238,7 +239,11 @@ export const SharingSettings = Html.component({
 									columns: [
 										{ key: 'id', label: t(messages.inviteLink), width: 'clamp(11rem, 34%, 19rem)' },
 										{ key: 'uses', label: t(messages.uses), width: 'clamp(7rem, 18%, 10rem)' },
-										{ key: 'expiration', label: t(messages.expires), width: 'clamp(9rem, 28%, 14rem)' },
+										{
+											key: 'expiration',
+											label: t(messages.expires),
+											width: 'clamp(9rem, 28%, 14rem)',
+										},
 										{
 											key: 'actions',
 											label: t(messages.actions),
@@ -252,11 +257,7 @@ export const SharingSettings = Html.component({
 									emptyState: [
 										h.div
 											.class('flex h-40 items-center justify-center text-secondary')
-											.children(
-												state === 'ready'
-													? t(messages.noInvites)
-													: LoadingIndicator(h),
-											),
+											.children(state === 'ready' ? t(messages.noInvites) : LoadingIndicator(h)),
 									],
 									cells: {
 										id: ({ row }: { readonly row: SharingLink }) => [linkCode(row, 'table')],

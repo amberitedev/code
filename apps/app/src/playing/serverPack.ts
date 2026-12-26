@@ -26,10 +26,7 @@ interface PackChange {
 type Dependencies = ReadonlyArray<Dependency>
 
 /** What moving from one version of a pack to another changes, by the two versions' dependencies. */
-const packChanges = (
-	current: Dependencies,
-	latest: Dependencies,
-): ReadonlyArray<PackChange> => {
+const packChanges = (current: Dependencies, latest: Dependencies): ReadonlyArray<PackChange> => {
 	const projects = (all: Dependencies) =>
 		new Map(all.flatMap((each) => (each.projectId ? [[each.projectId, each.versionId]] : [])))
 	const files = (all: Dependencies) =>

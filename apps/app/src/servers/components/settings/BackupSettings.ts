@@ -301,7 +301,7 @@ export const BackupSettings = Html.component({
 								}),
 						),
 						actions: h.div.class('flex justify-end gap-2').children(
-							Button(h, { type: 'outlined' })
+							Button(h)
 								.on('click', Message.ClosedRotation())
 								.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 							Button(h, { type: 'colored', color: 'red' })

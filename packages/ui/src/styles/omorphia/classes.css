@@ -693,7 +693,7 @@ a:not(.no-click-animation):active:not(
 	border: 1px solid var(--surface-5);
 	padding: var(--gap-sm);
 	width: fit-content;
-	border-radius: 12px;
+	border-radius: var(--radius-control);
 	background-color: var(--surface-3);
 	box-shadow: var(--shadow-floating);
 }
@@ -763,7 +763,7 @@ a:not(.no-click-animation):active:not(
 	border: 1px solid var(--color-button-border);
 	color: var(--color-tooltip-text);
 	padding: 0.75rem 1rem;
-	border-radius: 0.75rem;
+	border-radius: var(--radius-control);
 	font-size: 0.9rem;
 	font-weight: bold;
 	line-height: 1;
@@ -972,7 +972,7 @@ html:is(.dark-mode, .oled-mode, .cocoa-mode, .retro-mode)
 	border-spacing: 0;
 	line-height: 1.5;
 	border: 1px solid var(--surface-5);
-	border-radius: 0.75rem;
+	border-radius: var(--radius-panel);
 }
 .markdown-body table th {
 	font-weight: 600;

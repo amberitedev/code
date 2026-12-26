@@ -140,7 +140,7 @@ export const EnabledFor = <M>(
 					'aria-disabled': disabled ? 'true' : 'false',
 				})
 				.class(
-					'flex h-8 items-center rounded-xl border border-solid px-3 text-sm font-medium transition-[background-color,border-color,color,opacity,transform] duration-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow',
+					'flex h-8 items-center rounded-lg border border-solid px-3 text-sm font-medium transition-[background-color,border-color,color,opacity,transform] duration-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow',
 					on
 						? 'border-transparent bg-button-bgSelected text-button-textSelected'
 						: 'border-surface-5 bg-transparent text-primary hover:bg-surface-3',
@@ -207,7 +207,7 @@ export const ConfirmSide = <M>(
 				}),
 			}).class('shadow-none'),
 			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
+				Button(h)
 					.on('click', onClose)
 					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 				Button(h, { type: 'colored', color: 'orange', disabled })

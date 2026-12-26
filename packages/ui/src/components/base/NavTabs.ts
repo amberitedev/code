@@ -199,7 +199,7 @@ export const NavTabs = Html.component({
 						.list(
 							tabs.root(
 								h.nav.class(
-									'relative flex w-fit gap-2 rounded-full bg-bg-raised p-[3px] text-xs font-semibold sm:text-base sm:leading-5',
+									'relative flex w-fit gap-2 rounded-full bg-bg-raised p-[3px] text-xs font-medium sm:text-base sm:leading-5',
 									navigation && 'card-shadow border border-solid border-divider',
 									!pageNav && h.props.class,
 								),

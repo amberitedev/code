@@ -12,7 +12,10 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { FileDrop, RadioGroup } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
-import { MinecraftSignInErrorModal, SignInToMinecraft } from '../account/components/MinecraftAccounts.ts'
+import {
+	MinecraftSignInErrorModal,
+	SignInToMinecraft,
+} from '../account/components/MinecraftAccounts.ts'
 import { OverlayScrollbarsMount } from '../directives/overlayScrollbars.ts'
 import { englishIntl } from '../i18n.ts'
 import { FitCapeList } from './EditSkinModal.ts'

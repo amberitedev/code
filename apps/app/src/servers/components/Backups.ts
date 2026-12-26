@@ -431,7 +431,6 @@ const History = (
 							text: blocked ?? 'Restore',
 							trigger: IconButton(h, {
 								label: 'Restore',
-								circular: false,
 								disabled: blocked !== undefined,
 							})
 								.class('[&>svg]:!text-secondary')
@@ -458,7 +457,7 @@ const History = (
 }
 
 const CancelButton = (h: Html.H<typeof Message.Type>) =>
-	Button(h, { type: 'outlined' })
+	Button(h)
 		.on('click', Message.ClosedDialog())
 		.children(XIcon(h).attr('aria-hidden', 'true'), 'Cancel')
 

@@ -89,9 +89,7 @@ it.effect('a link that could not be changed keeps its editor open', () =>
 					},
 				}),
 			)
-			.check((current) =>
-				expect(current.view()).toMatchObject({ props: { editingLink: true } }),
-			),
+			.check((current) => expect(current.view()).toMatchObject({ props: { editingLink: true } })),
 	),
 )
 

@@ -196,7 +196,7 @@ export const InviteLinkEditor = Html.component({
 		const list = h.div
 			.key('list')
 			.class(
-				'flex flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl',
+				'flex flex-col overflow-hidden rounded-xl border border-solid border-surface-5 bg-surface-4 shadow-2xl',
 			)
 			.children(
 				h.div
@@ -234,9 +234,7 @@ export const InviteLinkEditor = Html.component({
 		const calendar = (at: number) =>
 			h.div
 				.key('calendar')
-				.class(
-					'flex flex-col rounded-2xl border border-solid border-surface-5 bg-surface-3 p-1',
-				)
+				.class('flex flex-col rounded-2xl border border-solid border-surface-5 bg-surface-3 p-1')
 				.children(
 					DateTimePicker(h, {
 						key: 'custom',
@@ -244,7 +242,7 @@ export const InviteLinkEditor = Html.component({
 						onEmit: { Changed: ({ value }) => Message.ChangedCustom({ at: value }) },
 					}),
 					h.div.class('flex justify-end gap-2 p-3 pt-1').children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.on('click', Message.CancelledCustom())
 							.children(t(commonMessages.cancelButton)),
 						Button(h, { type: 'colored', color: 'brand', disabled: at < min || at > max })

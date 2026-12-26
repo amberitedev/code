@@ -224,7 +224,7 @@ export const SignInModalNoDeps = Html.component({
 				),
 				h.div.class('flex flex-col gap-6').children(
 					h.div.class('grid grid-cols-1 gap-2 sm:grid-cols-2').children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.class('w-full')
 							.on('click', Message.Hid())
 							.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),

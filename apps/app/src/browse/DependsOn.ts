@@ -138,7 +138,7 @@ export const DependsOn = <M>(
 								: h.div
 										.key(projectId)
 										.class(
-											'group flex min-w-0 items-center gap-2 rounded-xl px-1 pr-0 py-1 text-primary',
+											'group flex min-w-0 items-center gap-2 rounded-lg px-1 pr-0 py-1 text-primary',
 										)
 										.children(
 											project.iconUrl
@@ -157,10 +157,10 @@ export const DependsOn = <M>(
 													trigger: h.button
 														.attr('type', 'button')
 														.class(
-															'flex shrink-0 cursor-pointer items-center justify-center rounded-xl border-0 px-2 py-2 transition-all [@media(hover:hover)]:py-1',
+															'flex shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 px-2 py-2 transition-all [@media(hover:hover)]:py-1',
 															negative
-																? 'text-red opacity-100 bg-highlight-red'
-																: 'text-secondary [@media(hover:hover)]:opacity-0 group-hover:opacity-100 bg-transparent hover:bg-button-bg hover:text-red active:scale-[0.96]',
+																? 'text-contrast opacity-100 bg-highlight-red'
+																: 'text-secondary [@media(hover:hover)]:opacity-0 group-hover:opacity-100 bg-transparent hover:bg-button-bg hover:text-contrast active:scale-[0.96]',
 														)
 														.on('click', onToggleExcluded(projectId))
 														.children(BanIcon(h).class('size-4').attr('aria-hidden', 'true')),
@@ -175,7 +175,7 @@ export const DependsOn = <M>(
 															intl.formatMessage(messages.remove, { project: project.title }),
 														)
 														.class(
-															'flex shrink-0 cursor-pointer items-center justify-center rounded-xl border-0 bg-transparent px-2 py-2 text-secondary transition-all [@media(hover:hover)]:py-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 hover:bg-button-bg hover:text-contrast active:scale-[0.96]',
+															'flex shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent px-2 py-2 text-secondary transition-all [@media(hover:hover)]:py-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 hover:bg-button-bg hover:text-contrast active:scale-[0.96]',
 														)
 														.on('click', onRemove(projectId))
 														.children(XIcon(h).class('size-4').attr('aria-hidden', 'true')),
@@ -201,7 +201,7 @@ export const DependsOn = <M>(
 						? h.img
 								.attr('src', project.iconUrl)
 								.attr('alt', project.title)
-								.class('size-12 shrink-0 rounded-xl object-cover')
+								.class('size-12 shrink-0 rounded-lg object-cover')
 						: PackageIcon(h).class('size-14 shrink-0 text-secondary'),
 					h.div.class('min-w-0 flex-1').children(
 						h.div.class('truncate text-base font-bold text-contrast').children(project.title),

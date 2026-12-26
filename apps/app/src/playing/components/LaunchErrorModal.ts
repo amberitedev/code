@@ -118,7 +118,7 @@ export const LaunchErrorModalNoDeps = Html.component({
 									),
 						h.div
 							.class('flex items-center gap-2')
-							.children(Button(h, {}).on('click', Message.Hid()).children(XIcon(h), 'Close')),
+							.children(Button(h).on('click', Message.Hid()).children(XIcon(h), 'Close')),
 						noLoader !== null &&
 							DebugInformation(h, {
 								key: 'debug',

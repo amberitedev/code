@@ -1693,7 +1693,7 @@ export const FileList = Html.component({
 										drop
 											.root(
 												h.div.class(
-													'card-surface @container relative flex flex-col overflow-clip rounded-[20px] bg-transparent shadow-sm',
+													'card-surface @container relative flex flex-col overflow-clip rounded-xl bg-transparent shadow-sm',
 													model.stuck && 'border-t-0',
 												),
 											)
@@ -1703,7 +1703,7 @@ export const FileList = Html.component({
 														'sticky top-0 z-10 flex h-12 w-full select-none items-center justify-between gap-4 bg-surface-3 px-3 transition-[border-radius] duration-100',
 														model.stuck
 															? 'rounded-none border-0 border-y border-solid border-surface-4 shadow-md before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-5 before:bg-surface-3'
-															: 'rounded-t-[20px]',
+															: 'rounded-t-xl',
 													)
 													.onMount(
 														StickyObserverMount({ label: 'FileList' }).pipe(
@@ -1870,7 +1870,7 @@ const ListFailed = (h: H, intl: VIntl) => {
 		description: intl.formatMessage(messages.errorMessage),
 		hidePattern: true,
 		actions: [
-			Button(h, { type: 'outlined', size: 'lg' })
+			Button(h, { size: 'lg' })
 				.on('click', Message.Opened({ path: '' }))
 				.children(HomeIcon(h), intl.formatMessage(messages.goToHome)),
 			Button(h, { type: 'colored', color: 'brand', size: 'lg' })
@@ -2049,7 +2049,7 @@ const Row = (
 					: index % 2 === 0
 						? 'bg-surface-2'
 						: 'bg-surface-1.5',
-			last && 'rounded-b-[20px]',
+			last && 'rounded-b-xl',
 			isSource && 'opacity-50',
 			opens && 'cursor-pointer hover:bg-surface-2.5',
 		)
@@ -2221,7 +2221,7 @@ const NameModal = (
 					),
 				),
 			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
+				Button(h)
 					.on('click', Message.ClosedDialog())
 					.children(
 						XIcon(h).class('h-5 w-5').attr('aria-hidden', 'true'),
@@ -2275,7 +2275,7 @@ const DeleteModal = (h: H, intl: VIntl, items: ReadonlyArray<InstanceFileItem>) 
 			actions: h.div
 				.class('flex justify-end gap-2')
 				.children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', Message.ClosedDialog())
 						.children(
 							XIcon(h).class('h-5 w-5').attr('aria-hidden', 'true'),
@@ -2303,7 +2303,7 @@ const UnsavedBar = (h: H, intl: VIntl, readOnly: boolean, refused: string | unde
 		.children(
 			h.div
 				.class(
-					'pointer-events-auto mx-auto flex w-fit min-w-[min(560px,100%)] max-w-full items-center gap-1.5 rounded-[20px] border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)] md:max-w-[75%]',
+					'pointer-events-auto mx-auto flex w-fit min-w-[min(560px,100%)] max-w-full items-center gap-1.5 rounded-xl border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)] md:max-w-[75%]',
 				)
 				.children(
 					h.p
@@ -2339,7 +2339,7 @@ const UnsavedModal = (h: H, intl: VIntl, open: boolean, busy: string | undefined
 		slots: {
 			body: h.p.class('m-0 text-secondary').children(intl.formatMessage(messages.unsavedBody)),
 			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
+				Button(h)
 					.on('click', Message.CanceledLeave())
 					.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
 				Button(h, { type: 'colored', color: 'red' })
@@ -2484,7 +2484,7 @@ const Conflicts = (
 			actions: h.div
 				.class('flex justify-end gap-2 pt-4')
 				.children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', Message.ClosedDialog())
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'brand', disabled: checking })

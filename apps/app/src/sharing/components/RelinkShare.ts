@@ -282,17 +282,15 @@ export const RelinkShare = Html.component({
 
 			return h.div.class('contents').children(
 				canRelink(instance) &&
-					h.div
-						.class('flex flex-col gap-2.5')
-						.children(
-							h.h2.class('m-0 text-lg font-semibold text-contrast').children(t(messages.title)),
-							h.div.children(
-								Button(h, { disabled: !signedIn || h.props.offline })
-									.on('click', Message.Opened())
-									.children(LinkIcon(h).attr('aria-hidden', 'true'), t(messages.open)),
-							),
-							h.span.class('text-primary').children(t(messages.sectionDescription)),
+					h.div.class('flex flex-col gap-2.5').children(
+						h.h2.class('m-0 text-lg font-semibold text-contrast').children(t(messages.title)),
+						h.div.children(
+							Button(h, { disabled: !signedIn || h.props.offline })
+								.on('click', Message.Opened())
+								.children(LinkIcon(h).attr('aria-hidden', 'true'), t(messages.open)),
 						),
+						h.span.class('text-primary').children(t(messages.sectionDescription)),
+					),
 				NewModal(h, {
 					props: {
 						open: model.open,
@@ -308,7 +306,7 @@ export const RelinkShare = Html.component({
 						actions: h.div.class('flex justify-end gap-2').children(
 							preview === null
 								? [
-										Button(h, { type: 'outlined' })
+										Button(h)
 											.on('click', Message.Hid())
 											.children(XIcon(h), t(commonMessages.cancelButton)),
 										Button(h, {
@@ -320,7 +318,7 @@ export const RelinkShare = Html.component({
 											.children(SearchIcon(h), t(messages.findButton)),
 									]
 								: [
-										Button(h, { type: 'outlined', disabled: relinking })
+										Button(h, { disabled: relinking })
 											.on('click', Message.ClickedBack())
 											.children(LeftArrowIcon(h), t(commonMessages.backButton)),
 										Button(h, {

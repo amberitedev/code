@@ -5,7 +5,6 @@ import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
 import type { ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
-import { TagItem } from '@amberite/ui/components/base/TagItem'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { TransitionGroup } from '@amberite/ui/transition'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -16,7 +15,6 @@ import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
-import SparklesIcon from '@modrinth/assets/icons/sparkles.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
@@ -54,7 +52,6 @@ const messages = defineMessages({
 	title: { id: 'app.home.jump-back-in.title', defaultMessage: 'Jump in' },
 	resize: { id: 'app.home.jump-back-in.resize', defaultMessage: 'Drag to resize' },
 	neverPlayed: { id: 'app.home.jump-back-in.never-played', defaultMessage: 'Never played' },
-	newInstance: { id: 'button.new-instance', defaultMessage: 'New instance' },
 	locked: {
 		id: 'app.home.jump-back-in.instance-locked',
 		defaultMessage: 'This instance has been locked',
@@ -322,21 +319,13 @@ const instanceCard = (h: Html.H<LibraryMessage>, state: JumpInState, instance: I
 					iconPath: instance.iconPath,
 					size: '56px',
 					noShadow: true,
-					class: '!rounded-[14px]',
+					class: '!rounded-lg',
 				},
 			}),
 			h.div
 				.class('col-span-2 flex h-full min-w-0 flex-col justify-center gap-1')
 				.children(
-					h.div
-						.class('flex min-w-0 items-center gap-1.5')
-						.children(
-							h.div.class(nameClass).children(name),
-							neverPlayed &&
-								TagItem(h)
-									.class('shrink-0 !border-green !bg-bg-green !px-2 !font-medium !text-green')
-									.children(SparklesIcon(h).attr('aria-hidden', 'true'), t(messages.newInstance)),
-						),
+					h.div.class(nameClass).children(name),
 					h.div
 						.class(aboutClass)
 						.children(

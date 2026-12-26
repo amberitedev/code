@@ -842,7 +842,7 @@ export const InstanceLogsNoDeps = Html.component({
 				h.div
 					.class(
 						model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
-						'card-surface flex w-full flex-1 flex-col overflow-hidden rounded-[20px] bg-surface-2',
+						'card-surface flex w-full flex-1 flex-col overflow-hidden rounded-xl bg-surface-2',
 					)
 					.children(
 						h.div
@@ -933,7 +933,7 @@ export const InstanceLogsNoDeps = Html.component({
 							body: intl.formatMessage(messages.deleteDescription),
 						}).class('shadow-none'),
 						actions: h.div.class('flex justify-end gap-2').children(
-							Button(h, { type: 'outlined' })
+							Button(h)
 								.on('click', Message.CancelledDelete())
 								.children(
 									XIcon(h).attr('aria-hidden', 'true'),

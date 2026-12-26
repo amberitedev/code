@@ -87,7 +87,6 @@ export const LibraryGroupEditor = (
 						),
 				),
 				Button(h, {
-					type: added ? 'outlined' : 'base',
 					// Leaving Ungrouped takes a group to go to.
 					disabled: added && editor?.groupId === UNGROUPED,
 				})
@@ -191,7 +190,7 @@ export const LibraryGroupEditor = (
 		slots: {
 			body: editor === null ? null : h.div.class('contents').children(body(editor)),
 			actions: h.div.class('flex items-center justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
+				Button(h)
 					.on('click', LibraryMessage.ClosedGroupEditor())
 					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 				Button(h, {

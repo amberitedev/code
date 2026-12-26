@@ -3,9 +3,7 @@ import { SearchUsers, WatchFriends } from '@amberite/client-runtime/queries/frie
 import { SearchUser } from '@amberite/contracts/backend'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import AtSignIcon from '@modrinth/assets/icons/at-sign.svg?view'
@@ -34,10 +32,6 @@ const messages = defineMessages({
 		defaultMessage: 'Remove {username}',
 	},
 	sendShort: { id: 'friends.add-friend.inline.send-short', defaultMessage: 'Send' },
-	send: {
-		id: 'friends.add-friend.inline.send',
-		defaultMessage: 'Send friend {count, plural, one {request} other {requests}}',
-	},
 })
 
 /** Sends each account a friend request, one after the other. Answers why some were not sent. */
@@ -90,7 +84,6 @@ export const AddFriendsRowEvents = UiSchema.TaggedEnum({
  */
 export const AddFriendsRowNoDeps = Html.component({
 	name: 'AddFriendsRow',
-	props: Schema.Struct({ large: Schema.Boolean }),
 	model: Schema.Struct({
 		query: Schema.String,
 		open: Schema.Boolean,
@@ -128,7 +121,6 @@ export const AddFriendsRowNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const t = h.reads.intl.formatMessage
-		const { large } = h.props
 		const { picked } = model
 		const people = h.queries.people
 		const found =
@@ -136,13 +128,12 @@ export const AddFriendsRowNoDeps = Html.component({
 				? peopleToAdd(h.queries.friends.value, people.value, model.query, picked)
 				: []
 		const searching = people.waiting || AsyncResult.isInitial(people)
-		const sendLabel = t(messages.send, { count: picked.length })
 
 		return h.div
-			.class('flex flex-col', large ? 'gap-2' : 'gap-1.5')
+			.class('flex flex-col gap-2')
 			.onMount(FocusSearch({}))
 			.children(
-				h.div.class('flex items-center', large ? 'gap-2' : 'gap-1.5').children(
+				h.div.class('flex items-center gap-2').children(
 					Combobox(h, {
 						key: 'search',
 						props: {
@@ -185,12 +176,9 @@ export const AddFriendsRowNoDeps = Html.component({
 										autocomplete: 'off',
 										autocorrect: 'off',
 										autocapitalize: 'none',
-										size: large ? 'standard' : 'small',
-										appearance: large ? 'surface' : 'transparent',
-										wrapperClass: large ? 'w-full' : 'w-full !border-surface-5',
+										wrapperClass: 'w-full',
 										// A dialog around it looks for this once it opens.
-										input: (input) =>
-											combobox.input(input).attr('autofocus', large ? '' : undefined),
+										input: (input) => combobox.input(input).attr('autofocus', ''),
 									}),
 								),
 								combobox
@@ -202,7 +190,7 @@ export const AddFriendsRowNoDeps = Html.component({
 											.popup(
 												h.div
 													.class(
-														'floating-menu flex max-h-[300px] flex-col overflow-y-auto rounded-[14px] bg-surface-3 shadow-lg ring-1 ring-surface-5',
+														'floating-menu flex max-h-[300px] flex-col overflow-y-auto rounded-xl bg-surface-3 shadow-lg ring-1 ring-surface-5',
 													)
 													.style({ width: 'var(--anchor-width)' }),
 											)
@@ -220,7 +208,7 @@ export const AddFriendsRowNoDeps = Html.component({
 														return combobox
 															.item({ element: h.div.key(String(item.value)), value: item.value })
 															.class(
-																'flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-1.5 text-left text-contrast data-[highlighted]:bg-surface-4',
+																'flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-1.5 text-left text-contrast data-[highlighted]:bg-surface-4',
 															)
 															.children(
 																Avatar(h, {
@@ -228,16 +216,13 @@ export const AddFriendsRowNoDeps = Html.component({
 																	props: {
 																		src: user?.avatarUrl ?? null,
 																		tintBy: item.label,
-																		size: large ? '2rem' : '1.5rem',
+																		size: '2rem',
 																		circle: true,
 																		noShadow: true,
 																	},
 																}),
 																h.span
-																	.class(
-																		'min-w-0 truncate font-semibold text-contrast',
-																		large ? 'text-base' : 'text-sm',
-																	)
+																	.class('min-w-0 truncate text-base font-semibold text-contrast')
 																	.children(item.label),
 															)
 													}),
@@ -246,26 +231,12 @@ export const AddFriendsRowNoDeps = Html.component({
 									),
 							),
 					}),
-					large
-						? Button(h, { type: 'colored', color: 'brand', disabled: picked.length === 0 })
-								.on('click', Message.ClickedSend())
-								.children(SendIcon(h), t(messages.sendShort))
-						: Tooltip(h, {
-								key: 'send',
-								text: sendLabel,
-								trigger: IconButton(h, {
-									label: sendLabel,
-									type: 'colored',
-									color: 'brand',
-									size: 'sm',
-									disabled: picked.length === 0,
-								})
-									.on('click', Message.ClickedSend())
-									.children(SendIcon(h)),
-							}),
+					Button(h, { type: 'colored', color: 'brand', disabled: picked.length === 0 })
+						.on('click', Message.ClickedSend())
+						.children(SendIcon(h), t(messages.sendShort)),
 				),
 				picked.length > 0 &&
-					h.ul.class('m-0 flex list-none flex-wrap p-0', large ? 'gap-2' : 'gap-1.5').children(
+					h.ul.class('m-0 flex list-none flex-wrap gap-2 p-0').children(
 						picked.map((user) =>
 							h.li
 								.key(user.id)
@@ -277,10 +248,7 @@ export const AddFriendsRowNoDeps = Html.component({
 											'aria-label': t(messages.removeUser, { username: nameOf(user) }),
 										})
 										.class(
-											'group inline-flex max-w-full cursor-pointer items-center rounded-full border border-solid border-surface-5 bg-surface-4 font-semibold text-contrast transition-colors duration-150 hover:bg-surface-5',
-											large
-												? 'h-9 gap-2 pr-2.5 pl-1.5 text-base'
-												: 'h-7 gap-1.5 pr-1.5 pl-1 text-sm',
+											'group inline-flex max-w-full cursor-pointer items-center rounded-full border border-solid border-surface-5 bg-surface-4 h-9 gap-2 pr-2.5 pl-1.5 text-base font-semibold text-contrast transition-colors duration-150 hover:bg-surface-5',
 										)
 										.on('click', Message.ClickedUser({ userId: user.id }))
 										.children(
@@ -289,7 +257,7 @@ export const AddFriendsRowNoDeps = Html.component({
 												props: {
 													src: user.avatarUrl,
 													tintBy: nameOf(user),
-													size: large ? '1.5rem' : '1.25rem',
+													size: '1.5rem',
 													circle: true,
 													noShadow: true,
 												},
@@ -297,8 +265,7 @@ export const AddFriendsRowNoDeps = Html.component({
 											h.span.class('min-w-0 truncate').children(nameOf(user)),
 											XIcon(h)
 												.class(
-													'shrink-0 text-secondary transition-colors duration-150 group-hover:text-contrast',
-													large ? 'size-5' : 'size-4',
+													'size-5 shrink-0 text-secondary transition-colors duration-150 group-hover:text-contrast',
 												)
 												.attr('aria-hidden', 'true'),
 										),

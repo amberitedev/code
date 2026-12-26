@@ -171,7 +171,7 @@ export const ShareModal = Html.component({
 								trigger: h.button
 									.attr('type', 'button')
 									.class(
-										'flex h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border-none bg-button-bg px-3 pr-1.5 text-primary transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
+										'flex h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-none bg-button-bg px-3 pr-1.5 text-primary transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
 									)
 									.on('click', Message.ClickedCopyLink())
 									.children(

@@ -4,10 +4,7 @@ import { WatchFriends } from '@amberite/client-runtime/queries/friends'
 import { SearchUser } from '@amberite/contracts/backend'
 import type { Friend } from '@amberite/contracts/desktop'
 import { Accordion } from '@amberite/ui/components/base/Accordion'
-import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { Collapsible } from '@amberite/ui/components/base/Collapsible'
-import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
 import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
@@ -20,37 +17,25 @@ import { Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import UserMinusIcon from '@modrinth/assets/icons/user-minus.svg?view'
-import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema, type View } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { PreviewCard } from 'effect/ui/kit'
 
 import { nameOf } from '@amberite/ui/utils/names'
 import { AccountWindows, OpenedSignIn } from '../../account/windows.ts'
 import { cardBatch, sections } from '../friends.ts'
-import { AddFriendsRow, SendFriendRequests } from './AddFriendsRow.ts'
+import { SendFriendRequests } from './AddFriendsRow.ts'
 import { FriendCard, FriendStatus } from './FriendCard.ts'
+import { FriendSearch } from './FriendSearch.ts'
 import { friendMessages, friendsNotChanged } from './friend-messages.ts'
 
 const messages = defineMessages({
-	heading: { id: 'friends.heading', defaultMessage: 'Friends' },
-	add: { id: 'button.add', defaultMessage: 'Add' },
-	addFriend: { id: 'friends.action.add-friend', defaultMessage: 'Add a friend' },
-	searchFriends: {
-		id: 'friends.search-friends-placeholder',
-		defaultMessage: 'Search friends...',
-	},
-	noFriendsMatch: {
-		id: 'friends.no-friends-match',
-		defaultMessage: "No friends matching ''{query}''",
-	},
 	requests: { id: 'friends.heading.requests', defaultMessage: 'Requests' },
 	active: { id: 'friends.heading.active', defaultMessage: 'Playing' },
 	online: { id: 'friends.heading.online', defaultMessage: 'Online' },
@@ -85,9 +70,8 @@ const isKept = (section: Section): section is KeptSection => section in KEPT
 const FriendAction = Schema.Literals(['add', 'remove', 'block', 'unblock'])
 
 const Message = UiSchema.TaggedEnum({
-	UpdatedSearch: { search: Schema.String },
-	ToggledAdding: {},
-	PickedPeople: { users: Schema.Array(SearchUser) },
+	PickedPerson: { user: SearchUser },
+	FoundFriend: { userId: Schema.String },
 	ToggledMenu: { userId: Schema.String, open: Schema.Boolean },
 	ToggledSection: { section: Section, open: Schema.Boolean },
 	OpenedCard: { userId: Schema.String },
@@ -153,21 +137,23 @@ export class ActOnFriend extends Command.Service<ActOnFriend>()('friends/ActOnFr
 const CARD_OPEN_DELAY = 400
 const CARD_CLOSE_DELAY = 200
 const TRIGGER_PREFIX = 'friend-'
+const SEARCH_TRIGGER = 'friend-search-card'
+const SEARCH_INPUT = 'friend-search'
 
 /**
  * The account's friends in the sidebar: requests to answer, who is playing, online and offline,
- * and requests sent. A search narrows them, a row's hover shows the friend's card, and "Add" finds
- * people to send requests to.
+ * and requests sent. A row's hover shows the friend's card, and the search box above them finds
+ * friends and people to add.
  */
 export const FriendsListNoDeps = Html.component({
 	name: 'FriendsList',
 	model: Schema.Struct({
-		search: Schema.String,
-		adding: Schema.Boolean,
 		menu: Schema.NullOr(Schema.String),
 		/** Kept after it closes, so the card fades out with its content. */
 		card: Schema.NullOr(Schema.String),
 		cardOpen: Schema.Boolean,
+		/** The card belongs to the search box, as its friend's own row may be folded away. */
+		cardAtSearch: Schema.Boolean,
 		requestsOpen: Schema.Boolean,
 	}),
 	message: Message,
@@ -178,19 +164,17 @@ export const FriendsListNoDeps = Html.component({
 	},
 }).make({
 	init: () => ({
-		search: '',
-		adding: false,
 		menu: null,
 		card: null,
 		cardOpen: false,
+		cardAtSearch: false,
 		requestsOpen: true,
 	}),
 	update: {
-		UpdatedSearch: ($, { search }) => $.evolve({ search, cardOpen: false }),
-		ToggledAdding: ($) => $.evolve({ adding: !$.model.adding }),
-		PickedPeople: ($, { users }) =>
-			$.evolve({ adding: false }).run(
-				SendFriendRequests.make({ users }).pipe(
+		FoundFriend: ($, { userId }) => $.evolve({ card: userId, cardOpen: true, cardAtSearch: true }),
+		PickedPerson: ($, { user }) =>
+			$.run(
+				SendFriendRequests.make({ users: [user] }).pipe(
 					Command.map((failures) =>
 						failures.length === 0
 							? Message.Acted()
@@ -209,7 +193,9 @@ export const FriendsListNoDeps = Html.component({
 				: $.evolve({ requestsOpen: open }),
 		// The row under an open menu keeps the pointer, so its card would cover the menu.
 		OpenedCard: ($, { userId }) =>
-			$.model.menu === null ? $.evolve({ card: userId, cardOpen: true }) : $.model,
+			$.model.menu === null
+				? $.evolve({ card: userId, cardOpen: true, cardAtSearch: false })
+				: $.model,
 		ClosedCard: ($) => $.evolve({ cardOpen: false }),
 		PickedAction: ($, { action, userId }) =>
 			$.evolve({ menu: null, cardOpen: false }).run(ActOnFriend.make({ action, userId })),
@@ -226,60 +212,51 @@ export const FriendsListNoDeps = Html.component({
 		const intl = h.reads.intl
 		const t = intl.formatMessage
 
-		const header = (action: View.Content<typeof Message.Type> | false) =>
-			h.div
-				.class('mb-2 flex h-6 items-center gap-2')
-				.children(
-					h.h3
-						.class('m-0 min-w-0 flex-1 truncate text-base font-semibold text-contrast')
-						.children(t(messages.heading)),
-					action,
-				)
-
 		const skeleton = () =>
-			h.div.children(
-				header(false),
-				h.div.class('flex flex-col gap-2').children(
-					[1, 2, 3, 4, 5].map((n) =>
-						h.div
-							.key(String(n))
-							.class('flex items-center gap-2.5 py-1')
-							.children(
-								h.div.class('size-7 shrink-0 rounded-full bg-button-bg'),
-								h.div
-									.class('flex w-full flex-col gap-1.5')
-									.children(
-										h.div.class('h-3 w-1/2 rounded-full bg-button-bg'),
-										h.div.class('h-2.5 w-3/4 rounded-full bg-button-bg'),
-									),
-							),
-					),
+			h.div.class('flex flex-col gap-2').children(
+				[1, 2, 3, 4, 5].map((n) =>
+					h.div
+						.key(String(n))
+						.class('flex items-center gap-2.5 py-1')
+						.children(
+							h.div.class('size-7 shrink-0 rounded-full bg-button-bg'),
+							h.div
+								.class('flex w-full flex-col gap-1.5')
+								.children(
+									h.div.class('h-3 w-1/2 rounded-full bg-button-bg'),
+									h.div.class('h-2.5 w-3/4 rounded-full bg-button-bg'),
+								),
+						),
 				),
 			)
 
-		const empty = (signedIn: boolean) => {
-			const pick = signedIn ? Message.ToggledAdding() : Message.ClickedSignIn()
-			return h.div.class('text-sm').children(
+		const linkClass =
+			'cursor-pointer font-semibold text-contrast underline decoration-surface-5 underline-offset-4 hover:decoration-current'
+		const empty = (signedIn: boolean) =>
+			h.div.class('text-sm').children(
 				IntlFormatted(h, {
 					intl,
 					messageId: signedIn ? messages.addFriendsToShare : messages.signInToAddFriends,
 					tags: {
 						link: (chunks) =>
-							h.span
-								.attrs({ role: 'button', tabindex: '0' })
-								.class('cursor-pointer font-semibold text-brand')
-								.on('click', pick)
-								.on('keydown', ({ key }) => (key === 'Enter' || key === ' ' ? pick : undefined), {
-									preventDefault: true,
-								})
-								.children(chunks),
+							signedIn
+								? h.label.attr('for', SEARCH_INPUT).class(linkClass).children(chunks)
+								: h.span
+										.attrs({ role: 'button', tabindex: '0' })
+										.class(linkClass)
+										.on('click', Message.ClickedSignIn())
+										.on(
+											'keydown',
+											({ key }) =>
+												key === 'Enter' || key === ' ' ? Message.ClickedSignIn() : undefined,
+											{ preventDefault: true },
+										)
+										.children(chunks),
 					},
 				}),
 			)
-		}
 
 		const settings = AsyncResult.isSuccess(h.queries.settings) ? h.queries.settings.value : null
-		const isSearching = model.search !== ''
 		// A section's first look comes from the settings, so the list waits for them.
 		if (settings === null) return skeleton()
 		return AsyncResult.match(h.queries.friends, {
@@ -291,14 +268,18 @@ export const FriendsListNoDeps = Html.component({
 				const hasFriends = friends.length > 0
 				// The first read after signing in comes once the socket opens.
 				if (signedIn && value.connection === 'connecting' && !hasFriends) return skeleton()
-				const grouped = sections(friends, model.search)
-				const noMatch = isSearching && SECTIONS.every((id) => grouped[id].length === 0)
+				const grouped = sections(friends)
 				const carded = friends.find((friend) => friend.userId === model.card)
 
 				return PreviewCard(h, {
 					props: {
 						open: model.cardOpen && carded !== undefined,
-						triggerId: model.card === null ? null : `${TRIGGER_PREFIX}${model.card}`,
+						triggerId:
+							model.card === null
+								? null
+								: model.cardAtSearch
+									? SEARCH_TRIGGER
+									: `${TRIGGER_PREFIX}${model.card}`,
 						side: 'left',
 						sideOffset: 8,
 						collisionPadding: 8,
@@ -306,7 +287,7 @@ export const FriendsListNoDeps = Html.component({
 					onEmit: {
 						// Modrinth's opens for the pointer only: Tab cannot reach into it.
 						RequestedOpen: ({ triggerId, reason }) =>
-							triggerId === null || reason !== 'trigger-hover'
+							triggerId === null || triggerId === SEARCH_TRIGGER || reason !== 'trigger-hover'
 								? undefined
 								: Message.OpenedCard({ userId: triggerId.slice(TRIGGER_PREFIX.length) }),
 						RequestedClose: () => Message.ClosedCard(),
@@ -353,16 +334,11 @@ export const FriendsListNoDeps = Html.component({
 													},
 										]),
 							]
-							const action = (
-								label: string,
-								icon: Icon,
-								message: typeof Message.Type,
-								color?: 'brand',
-							) =>
+							const action = (label: string, icon: Icon, message: typeof Message.Type) =>
 								Tooltip(h, {
 									key: `${userId}:${label}`,
 									text: label,
-									trigger: IconButton(h, { label, type: 'quiet', size: 'xs', color })
+									trigger: IconButton(h, { label, type: 'quiet', size: 'xs' })
 										.on('click', message)
 										.children(icon(h)),
 								})
@@ -428,12 +404,7 @@ export const FriendsListNoDeps = Html.component({
 													.children(
 														waiting
 															? [
-																	action(
-																		t(commonMessages.acceptButton),
-																		CheckIcon,
-																		accept,
-																		'brand',
-																	),
+																	action(t(commonMessages.acceptButton), CheckIcon, accept),
 																	action(t(friendMessages.ignore), XIcon, remove),
 																]
 															: action(t(friendMessages.cancelRequest), XIcon, remove),
@@ -449,13 +420,10 @@ export const FriendsListNoDeps = Html.component({
 								key: id,
 								props: {
 									openByDefault: open,
-									forceOpen: isSearching,
 									overflowVisible: true,
 									hasButton: true,
-									buttonClass: [
-										'-mx-1 flex h-7 items-center gap-1 rounded border-0 bg-transparent px-1 text-sm font-semibold text-secondary transition-colors',
-										isSearching ? '' : 'cursor-pointer hover:text-contrast',
-									].join(' '),
+									buttonClass:
+										'-mx-1 flex h-7 cursor-pointer items-center gap-1 rounded border-0 bg-transparent px-1 text-sm font-medium text-secondary transition-colors hover:text-contrast',
 								},
 								onEmit: {
 									OnOpen: () => Message.ToggledSection({ section: id, open: true }),
@@ -466,13 +434,11 @@ export const FriendsListNoDeps = Html.component({
 										ChevronRightIcon(h)
 											.class(
 												'size-4 shrink-0 transition-transform duration-150',
-												(open || isSearching) && 'rotate-90',
+												open && 'rotate-90',
 											)
 											.attr('aria-hidden', 'true'),
 										t(messages[id]),
-										h.span
-											.class('font-medium tabular-nums opacity-70')
-											.children(`– ${friends.length}`),
+										h.span.class('tabular-nums opacity-70').children(String(friends.length)),
 									),
 									body: ScrollFade(h, {
 										key: `${id}-rows`,
@@ -485,68 +451,30 @@ export const FriendsListNoDeps = Html.component({
 						}
 
 						return h.div.children(
-							header(
-								signedIn &&
-									(hasFriends || model.adding) &&
-									Tooltip(h, {
-										key: 'add',
-										text: model.adding ? undefined : t(messages.addFriend),
-										trigger: Button(h, { type: 'quiet', size: 'xs' })
-											.class('-mr-1.5')
-											.attr('aria-expanded', model.adding ? 'true' : 'false')
-											.on('click', Message.ToggledAdding())
-											.children(
-												model.adding ? XIcon(h) : UserPlusIcon(h),
-												model.adding ? t(commonMessages.cancelButton) : t(messages.add),
-											),
-									}),
-							),
 							signedIn &&
-								Collapsible(h, {
-									key: 'adding',
-									props: {
-										collapsed: !model.adding,
-										durationMs: 200,
-										fade: true,
-										overflowVisible: true,
-										unmountFolded: true,
-										class: 'pb-2',
-									},
-									slots: {
-										body: AddFriendsRow(h, {
-											props: { large: false },
-											onEmit: { Send: ({ users }) => Message.PickedPeople({ users }) },
+								h.div
+									.key('search')
+									.class('relative mb-3')
+									.children(
+										card
+											.trigger({ element: h.a.id(SEARCH_TRIGGER) })
+											.class('pointer-events-none absolute inset-0')
+											.attr('aria-hidden', 'true'),
+										FriendSearch(h, {
+											props: { id: SEARCH_INPUT },
+											onEmit: {
+												OpenFriend: ({ userId }) => Message.FoundFriend({ userId }),
+												AddPerson: ({ user }) => Message.PickedPerson({ user }),
+											},
 										}),
-									},
-								}),
-							h.div.class('flex flex-col gap-2').children(
-								...(signedIn && hasFriends
-									? [
-											Input(h, {
-												key: 'search',
-												value: model.search,
-												onInput: (search) =>
-													Message.UpdatedSearch({ search: String(search ?? '') }),
-												placeholder: t(messages.searchFriends),
-												icon: SearchIcon,
-												type: 'text',
-												size: 'small',
-												appearance: 'transparent',
-												clearable: true,
-												wrapperClass: '!border-surface-5',
-												input: (input) =>
-													input.on('keyup', ({ key }) =>
-														key === 'Escape' ? Message.UpdatedSearch({ search: '' }) : undefined,
-													),
-											}),
-											...SECTIONS.map((id) => section(id, grouped[id])),
-											noMatch &&
-												h.p
-													.class('m-0 text-sm text-secondary')
-													.children(t(messages.noFriendsMatch, { query: model.search })),
-										]
-									: [empty(signedIn)]),
-							),
+									),
+							h.div
+								.class('flex flex-col gap-2')
+								.children(
+									...(signedIn && hasFriends
+										? SECTIONS.map((id) => section(id, grouped[id]))
+										: [empty(signedIn)]),
+								),
 							carded !== undefined &&
 								card.portal(h.div)?.children(
 									card.positioner(h.div).children(

@@ -177,10 +177,10 @@ const animateChipIn = animateChip(true)
 const animateChipOut = animateChip(false)
 
 const chipClass = (compact: boolean) =>
-	`max-w-[16rem] !rounded-xl ${compact ? '!h-8 !px-3' : '!h-9'}`
+	`max-w-[16rem] !rounded-lg ${compact ? '!h-8 !px-3' : '!h-9'}`
 
 const popupClass =
-	'floating-expand flex flex-col rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none'
+	'floating-expand flex flex-col rounded-xl border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none'
 const rowClass =
 	'w-full shrink-0 cursor-pointer items-center bg-surface-4 px-4 text-left outline-none transition-all duration-150'
 const smallButtonClass =
@@ -645,7 +645,7 @@ export const DropdownFilterBar = Html.component({
 						onOpenChange: (open) => Message.ToggledPill({ key: category.key, open }),
 						opener: ({ button, opensUp }) =>
 							button(
-								Button(h, { type: some ? 'base' : 'outlined', size: chipSize }).class(
+								Button(h, { size: chipSize }).class(
 									chipClass(compact),
 									'overflow-hidden text-left',
 									!some && '!font-medium !text-primary',
@@ -723,9 +723,9 @@ export const DropdownFilterBar = Html.component({
 					h.span.class('contents').children(
 						menu
 							.trigger({
-								element: Button(h, { type: 'outlined', size: compact ? 'sm' : 'md' }).class(
+								element: Button(h, { size: compact ? 'sm' : 'md' }).class(
 									compact &&
-										'!h-8 !gap-1.5 !rounded-xl !px-3 !font-medium !text-primary [&>svg]:!size-4 [&>svg]:!text-primary',
+										'!h-8 !gap-1.5 !rounded-lg !px-3 !font-medium !text-primary [&>svg]:!size-4 [&>svg]:!text-primary',
 									h.props.addClass,
 								),
 							})
@@ -791,7 +791,7 @@ export const DropdownFilterBar = Html.component({
 							const active = picked(quick.key).includes(quick.value)
 							return chips
 								.el(
-									Button(h, { type: active ? 'base' : 'outlined', size: chipSize })
+									Button(h, { size: chipSize })
 										.key(`quick:${quick.key}:${quick.value}`)
 										.attr('aria-pressed', active ? 'true' : 'false')
 										.class(

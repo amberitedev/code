@@ -360,7 +360,7 @@ export const JoinShareNoDeps = Html.component({
 		const settings = h.queries.settings
 		const skipsWarnings = AsyncResult.isSuccess(settings) && settings.value.skipNonEssentialWarnings
 		const asksForCopy = installed !== null && !model.installAnyway && !skipsWarnings
-		const cancel = Button(h, { type: 'outlined' })
+		const cancel = Button(h)
 			.on('click', Message.Hid())
 			.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton))
 		const body = h.div.class('flex w-full flex-col gap-6').children(
@@ -438,14 +438,13 @@ export const JoinShareNoDeps = Html.component({
 					: h.p.class('m-0 text-primary').children(t(messages.reviewedFiles))),
 			h.div.class('flex justify-end gap-2').children(
 				many
-					? Button(h, { type: 'outlined', disabled: loadingNext })
+					? Button(h, { disabled: loadingNext })
 							.on('click', Message.ClickedSkip())
 							.children(ArrowRightToLineIcon(h).attr('aria-hidden', 'true'), t(messages.skip))
 					: !warns && cancel,
 				warns &&
 					Button(h, {
 						type: 'quiet',
-						color: offerSandbox ? undefined : 'orange',
 						disabled: loadingNext,
 					})
 						.on('click', Message.ClickedInstall({ sandbox: false }))

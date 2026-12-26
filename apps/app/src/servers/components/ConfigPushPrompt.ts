@@ -178,7 +178,7 @@ export const ConfigPushPrompt = Html.component({
 					actions: h.div
 						.class('flex justify-end gap-2')
 						.children(
-							Button(h, { type: 'outlined' })
+							Button(h)
 								.on('click', later)
 								.children(XIcon(h).attr('aria-hidden', 'true'), t(messages.later)),
 							Button(h, { type: 'colored', color: 'blue', disabled: pushing })

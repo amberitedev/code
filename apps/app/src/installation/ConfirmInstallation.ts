@@ -222,7 +222,7 @@ export const ConfirmInstallation = Html.component({
 									}),
 								),
 				actions: h.div.class('flex justify-end gap-2').children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', Message.Hid())
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, {

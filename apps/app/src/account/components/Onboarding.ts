@@ -178,7 +178,7 @@ export const OnboardingSidebarNoDeps = Html.component({
 											.attr('type', 'button')
 											.disabled(step.complete)
 											.class(
-												'flex h-10 w-full items-center gap-2 rounded-xl border border-solid border-button-border bg-button-bg px-4 py-2.5 text-left text-primary shadow-[0_1px_0.5px_rgb(0_0_0_/_12%)] transition-[filter]',
+												'flex h-10 w-full items-center gap-2 rounded-lg border border-solid border-button-border bg-button-bg px-4 py-2.5 text-left text-primary shadow-[0_1px_0.5px_rgb(0_0_0_/_12%)] transition-[filter]',
 												step.complete
 													? '!cursor-default opacity-50'
 													: 'cursor-pointer hover:brightness-110 active:brightness-90',

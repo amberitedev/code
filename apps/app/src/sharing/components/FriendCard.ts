@@ -32,6 +32,19 @@ const messages = defineMessages({
 	label: { id: 'friends.profile-card.label', defaultMessage: "{username}'s profile" },
 })
 
+/** What a friend is up to: what they play, whether they are online, or how their request stands. */
+export const friendStatusText = (intl: VIntl, { accepted, incoming, presence }: Friend) =>
+	(accepted ? presence?.playing : null) ??
+	intl.formatMessage(
+		!accepted
+			? incoming
+				? friendMessages.requestReceived
+				: friendMessages.requestSent
+			: presence === null
+				? friendMessages.offline
+				: friendMessages.online,
+	)
+
 /**
  * What a friend is doing now, or where the request between them stands. Hovering shows what is cut
  * off: the instance's name, or else the whole line.
@@ -44,20 +57,11 @@ export const FriendStatus = <M>(
 		class: className,
 	}: { readonly intl: VIntl; readonly friend: Friend; readonly class: string },
 ) => {
-	const { accepted, incoming, presence } = friend
-	const playing = accepted ? presence?.playing : null
-	const text = intl.formatMessage(
-		!accepted
-			? incoming
-				? friendMessages.requestReceived
-				: friendMessages.requestSent
-			: presence === null
-				? friendMessages.offline
-				: friendMessages.online,
-	)
+	const playing = friend.accepted ? friend.presence?.playing : null
+	const text = friendStatusText(intl, friend)
 	return Tooltip(h, {
 		key: 'status',
-		text: playing ?? text,
+		text,
 		truncated: true,
 		trigger: h.a.class('no-click-animation block truncate no-underline', className).children(
 			playing == null
@@ -110,12 +114,12 @@ const FriendCardNoDeps = Html.component({
 			label: string,
 			icon: Icon,
 			message: typeof Message.Type,
-			look: Pick<ButtonProps, 'color' | 'interaction'> = {},
+			look: Pick<ButtonProps, 'type' | 'color' | 'interaction'> = {},
 		) =>
 			Tooltip(h, {
 				key: label,
 				text: label,
-				trigger: IconButton(h, { label, type: 'outlined', ...look })
+				trigger: IconButton(h, { label, ...look })
 					.on('click', message)
 					.children(icon(h)),
 			})
@@ -160,12 +164,14 @@ const FriendCardNoDeps = Html.component({
 				h.div.class('mt-4 flex items-center justify-end gap-2').children(
 					friend.accepted
 						? action(t(friendMessages.removeFriend), UserMinusIcon, Message.ClickedRemove(), {
+								type: 'quiet',
 								color: 'red',
 								interaction: 'filled',
 							})
 						: friend.incoming
 							? [
 									action(t(commonMessages.acceptButton), CheckIcon, Message.ClickedAccept(), {
+										type: 'colored',
 										color: 'brand',
 									}),
 									action(t(friendMessages.ignore), XIcon, Message.ClickedRemove()),

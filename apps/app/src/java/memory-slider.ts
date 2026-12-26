@@ -94,9 +94,7 @@ export const MemorySlider = Html.component({
 					onChange: (value) => Message.Rested({ value }),
 				})
 			return AsyncResult.isFailure(memory) && !AsyncResult.isWaiting(memory)
-				? Button(h)
-						.on('click', Message.ClickedRefresh())
-						.children(t(commonMessages.refreshButton))
+				? Button(h).on('click', Message.ClickedRefresh()).children(t(commonMessages.refreshButton))
 				: h.div
 						.attrs({ role: 'status', 'aria-label': t(commonMessages.loadingLabel) })
 						.class('h-10 rounded-lg bg-surface-3')

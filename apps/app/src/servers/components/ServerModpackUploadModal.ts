@@ -126,7 +126,7 @@ export const ServerModpackUploadModal = Html.component({
 						),
 						uploading && UploadingPack(h, { intl }),
 						h.div.class('flex flex-wrap items-center justify-end gap-2').children(
-							Button(h, { type: 'outlined', size: 'lg', disabled: uploading })
+							Button(h, { size: 'lg', disabled: uploading })
 								.on('click', Message.RequestedClose())
 								.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 							Button(h, {

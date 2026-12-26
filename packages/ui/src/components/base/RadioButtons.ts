@@ -50,7 +50,7 @@ export const RadioButtons = <M, R = never>(
 								element: h.button
 									.key(entry)
 									.class(
-										'flex w-fit cursor-pointer items-center gap-2 rounded-xl border-0 p-0 px-2 py-2 font-medium transition-all hover:bg-button-bg active:scale-95',
+										'flex w-fit cursor-pointer items-center gap-2 rounded-lg border-0 p-0 px-2 py-2 font-medium transition-all hover:bg-button-bg active:scale-95',
 										selected ? 'bg-button-bg text-contrast' : 'bg-transparent text-primary',
 									),
 								value: entry,

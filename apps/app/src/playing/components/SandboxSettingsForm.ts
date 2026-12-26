@@ -467,7 +467,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 									description: intl.formatMessage(risk.title),
 									color: 'white',
 									class:
-										'w-full !items-start rounded-[18px] border !border-solid border-surface-5 !bg-surface-4 !p-3',
+										'w-full !items-start rounded-xl border !border-solid border-surface-5 !bg-surface-4 !p-3',
 									onInput: (value) => Message.ToggledRisk({ index, value }),
 									children: [
 										h.span
@@ -508,7 +508,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 						),
 					),
 					actions: h.div.class('flex justify-end gap-2').children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.on('click', Message.ClosedDisable())
 							.children(
 								XIcon(h).attr('aria-hidden', 'true'),

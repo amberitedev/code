@@ -44,11 +44,8 @@ export const SplitButton = <M, R = never>(
 					text: look.disabled === true ? undefined : menuLabel,
 					trigger: menu.button(
 						// The group joins only its own children, and the tooltip sits between.
-						IconButton(h, { ...look, label: menuLabel, circular: false })
-							.class(
-								'!rounded-l-none hover:z-10 focus-visible:z-10 active:z-10',
-								look.type === 'outlined' ? 'ms-px' : '-ms-px',
-							)
+						IconButton(h, { ...look, label: menuLabel })
+							.class('!rounded-l-none ms-px hover:z-10 focus-visible:z-10 active:z-10')
 							.children(DropdownIcon(h).attr('aria-hidden', 'true')),
 						look.disabled,
 					),

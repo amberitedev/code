@@ -367,7 +367,7 @@ export const InvitePlayersModal = Html.component({
 								t(messages.added),
 							)
 						: user.status === 'pending'
-							? Button(h, { type: 'outlined', disabled: !canInvite })
+							? Button(h, { disabled: !canInvite })
 									.on('click', Message.ClickedCancel({ userId: user.id }))
 									.children(t(commonMessages.cancelButton))
 							: Button(h, { type: 'quiet', disabled: !canInvite })

@@ -258,11 +258,8 @@ export const UpdateButtonNoDeps = Html.component({
 		}
 		const state = update.value
 		// One button across the states, so its width glides from one label to the next.
-		const pill = Button(h, { type: 'outlined', disabled: state._tag === 'Downloading' })
-			.class(
-				'!h-[34px] text-sm !text-brand !shadow-[inset_0_0_0_1px_var(--color-brand)] !transition-[opacity,transform,background-color,color,filter] !duration-200 ease-out hover:!bg-brand hover:!text-[var(--color-accent-contrast)] focus-visible:!bg-brand focus-visible:!text-[var(--color-accent-contrast)] [&>svg]:!text-inherit',
-				state._tag === 'Downloaded' && 'update-ready',
-			)
+		const pill = Button(h, { disabled: state._tag === 'Downloading' })
+			.class('!h-[34px] text-sm', state._tag === 'Downloaded' && 'update-ready')
 			.onMount(AnimateWidth({}))
 		const button = () => {
 			switch (state._tag) {

@@ -314,7 +314,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 				props: {
 					closeOnClick: true,
 					class:
-						'group/account flex w-full cursor-pointer items-center gap-2 rounded-xl border border-solid border-surface-5 bg-button-bg px-3 py-2 text-left font-semibold',
+						'group/account flex w-full cursor-pointer items-center gap-2 rounded-lg border border-solid border-surface-5 bg-button-bg px-3 py-2 text-left font-semibold',
 					panelClass: 'flex !w-(--anchor-width) flex-col p-2',
 				},
 				slots: {
@@ -385,7 +385,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 												'aria-label': `${intl.formatMessage(messages.removeAccount)} ${account.name}`,
 											})
 											.class(
-												'absolute right-1 flex size-8 cursor-pointer items-center justify-center rounded-full border-none bg-transparent p-0 text-secondary opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-button-bg hover:text-red focus-visible:text-red',
+												'absolute right-1 flex size-8 cursor-pointer items-center justify-center rounded-lg border-none bg-transparent p-0 text-secondary opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-red hover:text-brand-inverted focus-visible:bg-red focus-visible:text-brand-inverted',
 											)
 											.on('click', Message.ClickedRemove({ id: account.id }))
 											.children(XIcon(h).class('size-5')),

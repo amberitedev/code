@@ -312,7 +312,7 @@ export const TimeFramePicker = Html.component({
 							.class(
 								'flex w-full shrink-0 cursor-pointer items-center gap-2.5 border-0 px-4 py-3 text-left text-base font-semibold leading-tight outline-none transition-all duration-150',
 								selected
-									? 'bg-button-bgSelected text-brand'
+									? 'bg-button-bgSelected text-button-textSelected'
 									: 'bg-surface-4 text-primary hover:brightness-115 focus-visible:brightness-115',
 							)
 							.on('click', Message.PickedPreset({ preset }))
@@ -328,7 +328,7 @@ export const TimeFramePicker = Html.component({
 						.class('flex items-center gap-2.5 px-3 py-2.5', last && 'bg-button-bgSelected')
 						.children(
 							h.span
-								.class('shrink-0', last ? 'text-brand' : 'text-primary')
+								.class('shrink-0', last ? 'text-button-textSelected' : 'text-primary')
 								.children(t(messages.lastTimeframePrefix)),
 							h.div
 								.class(
@@ -427,9 +427,7 @@ export const TimeFramePicker = Html.component({
 												.children(t(messages.clearRange)),
 									),
 						h.div.class('flex items-center gap-2').children(
-							Button(h, { type: 'outlined' })
-								.on('click', Message.CancelledRange())
-								.children(t(messages.cancel)),
+							Button(h).on('click', Message.CancelledRange()).children(t(messages.cancel)),
 							Button(h, { type: 'colored', color: 'brand', disabled: end === null })
 								.on('click', Message.AppliedRange())
 								.children(t(messages.apply)),
@@ -455,7 +453,7 @@ export const TimeFramePicker = Html.component({
 				h.span.class('contents').children(
 					ButtonFrame(popover.trigger({ element: h.button }), { size: 'lg' })
 						.class(
-							'!justify-between overflow-hidden !rounded-[14px] !bg-surface-4 !pl-4 !pr-3 text-left',
+							'!justify-between overflow-hidden !rounded-lg !bg-surface-4 !pl-4 !pr-3 text-left',
 							h.props.class,
 						)
 						.children(
@@ -481,7 +479,7 @@ export const TimeFramePicker = Html.component({
 											'floating-expand data-[side=top]:[--floating-expand-origin:bottom] flex max-h-[calc(100vh-1rem)] w-(--anchor-width) flex-col outline-none',
 											model.picking
 												? '-mt-1 min-w-[41.25rem] overflow-y-auto border-0 bg-transparent pb-2'
-												: 'min-w-80 overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
+												: 'min-w-80 overflow-hidden rounded-xl border border-solid border-surface-5 bg-surface-4 shadow-2xl data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 										),
 									)
 									.attr('aria-label', t(messages.selectTimeframe))

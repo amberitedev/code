@@ -90,7 +90,7 @@ export const MultiSelect = <M, V extends string, R = never>(
 							.popup(
 								h.div
 									.class(
-										'floating-expand flex max-h-[var(--available-height)] w-[var(--anchor-width)] flex-col overflow-hidden rounded-[14px] border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
+										'floating-expand flex max-h-[var(--available-height)] w-[var(--anchor-width)] flex-col overflow-hidden rounded-xl border border-solid border-surface-5 bg-surface-4 shadow-2xl outline-none data-[side=top]:shadow-[0_-25px_50px_-12px_rgb(0,0,0,0.25)]',
 									)
 									.style({ minWidth: `${minWidth}px` }),
 							)

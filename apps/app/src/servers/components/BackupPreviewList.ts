@@ -37,11 +37,11 @@ export const BackupPreviewList = <M>(
 				backups.map((backup) =>
 					h.li
 						.key(backup.id)
-						.class('flex min-w-0 items-center gap-4 rounded-[20px] bg-surface-2 p-4')
+						.class('flex min-w-0 items-center gap-4 rounded-xl bg-surface-2 p-4')
 						.children(
 							h.div
 								.class(
-									'flex size-10 shrink-0 items-center justify-center rounded-2xl border border-solid border-surface-5 bg-surface-4',
+									'flex size-10 shrink-0 items-center justify-center rounded-lg border border-solid border-surface-5 bg-surface-4',
 								)
 								.children(
 									(backup.automated ? CalendarClockIcon : SaveIcon)(h)

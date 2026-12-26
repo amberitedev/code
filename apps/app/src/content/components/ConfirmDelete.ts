@@ -7,7 +7,7 @@ import XIcon from '@modrinth/assets/icons/x.svg?view'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-/** Asks before something on the Content tab is deleted. `warning` colors it for lasting damage. */
+/** Asks before something on the Content tab is deleted. `warning` tints the page behind it for lasting damage. */
 export const ConfirmDelete = <M, R = never>(
 	h: Html.H<M>,
 	{
@@ -46,16 +46,18 @@ export const ConfirmDelete = <M, R = never>(
 		onEmit: { Hide: () => onClose, AfterHide: () => undefined },
 		slots: {
 			body,
-			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
-					.on('click', onClose)
-					.children(
-						XIcon(h).attr('aria-hidden', 'true'),
-						intl.formatMessage(commonMessages.cancelButton),
-					),
-				Button(h, { type: 'colored', color: warning ? 'orange' : 'red', disabled })
-					.on('click', onConfirm)
-					.children(TrashIcon(h).attr('aria-hidden', 'true'), confirmLabel),
-			),
+			actions: h.div
+				.class('flex justify-end gap-2')
+				.children(
+					Button(h)
+						.on('click', onClose)
+						.children(
+							XIcon(h).attr('aria-hidden', 'true'),
+							intl.formatMessage(commonMessages.cancelButton),
+						),
+					Button(h, { type: 'colored', color: 'red', disabled })
+						.on('click', onConfirm)
+						.children(TrashIcon(h).attr('aria-hidden', 'true'), confirmLabel),
+				),
 		},
 	})

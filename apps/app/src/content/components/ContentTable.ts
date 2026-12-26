@@ -194,7 +194,7 @@ export const ContentTable = (
 			.key(`table:${list.type}`)
 			.attr('role', 'table')
 			.class(
-				'@container relative overflow-clip rounded-[20px] border border-solid border-surface-4 shadow-sm',
+				'@container relative overflow-clip rounded-xl border border-solid border-surface-4 shadow-sm',
 				stuck && 'border-t-0',
 			)
 			.children(
@@ -206,7 +206,7 @@ export const ContentTable = (
 						'sticky top-0 z-10 bg-surface-3',
 						stuck
 							? 'rounded-none border-0 border-y border-solid border-surface-4 shadow-md before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-5 before:bg-surface-3'
-							: 'rounded-t-[20px]',
+							: 'rounded-t-xl',
 					)
 					.onMount(
 						StickyObserverMount({ label: 'ContentTable' }).pipe(

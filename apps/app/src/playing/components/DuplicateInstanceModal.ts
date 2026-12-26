@@ -197,7 +197,7 @@ export const DuplicateInstanceModalNoDeps = Html.component({
 					actions: h.div
 						.class('flex justify-end gap-2')
 						.children(
-							Button(h, { type: 'outlined', disabled: starting })
+							Button(h, { disabled: starting })
 								.on('click', Message.RequestedHide())
 								.children(XIcon(h), t(commonMessages.cancelButton)),
 							Button(h, { type: 'colored', color: 'brand', disabled: starting })

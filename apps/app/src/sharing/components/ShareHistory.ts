@@ -526,7 +526,7 @@ export const ShareHistoryNoDeps = Html.component({
 								viewing !== undefined &&
 								!viewing.current &&
 								h.div.class('flex justify-between gap-2').children(
-									Button(h, { type: 'quiet', color: 'red', disabled: busy })
+									Button(h, { type: 'quiet', color: 'red', interaction: 'filled', disabled: busy })
 										.on(
 											'click',
 											Message.Asked({

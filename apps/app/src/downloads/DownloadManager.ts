@@ -773,7 +773,7 @@ const barClass = (
 	'relative isolate flex shrink-0 items-center overflow-hidden border border-solid bg-transparent p-0 text-sm font-medium leading-5 text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand',
 	done === undefined && active.length + attention.length === 0
 		? 'size-[34px] justify-center rounded-full'
-		: 'h-8 max-w-[min(24rem,40vw)] rounded-xl',
+		: 'h-8 max-w-[min(24rem,40vw)] rounded-lg',
 	done !== undefined
 		? 'border-brand'
 		: needsAttention(active, attention)
@@ -956,7 +956,7 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 			? h.div
 					.key('icon')
 					.class(
-						'flex size-9 shrink-0 items-center justify-center rounded-xl border border-solid border-surface-5 bg-purple/10',
+						'flex size-9 shrink-0 items-center justify-center rounded-lg border border-solid border-surface-5 bg-purple/10',
 					)
 					.children(task.placeholder(h).class('size-6 text-primary').attr('aria-hidden', 'true'))
 			: InstanceIcon(h, {
@@ -967,7 +967,7 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 						iconPath: icon.path,
 						size: '36px',
 						noShadow: true,
-						class: '!rounded-xl border border-solid border-surface-5',
+						class: '!rounded-lg border border-solid border-surface-5',
 					},
 				}),
 		h.div.class('flex min-w-0 flex-1 flex-col gap-1').children(
@@ -1065,7 +1065,7 @@ const Row = (h: H, intl: VIntl, task: Task) => {
 			(retry !== null || details !== null) &&
 				h.div.class('flex flex-wrap items-center gap-1').children(
 					details !== null &&
-						Button(h, { type: 'outlined', size: 'xs', disabled: busy })
+						Button(h, { size: 'xs', disabled: busy })
 							.on('click', Message.ClickedDetails({ id, details }))
 							.children(
 								task.copied ? CheckIcon(h) : TextSearchIcon(h),

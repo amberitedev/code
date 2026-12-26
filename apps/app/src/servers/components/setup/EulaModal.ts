@@ -61,7 +61,7 @@ export const EulaModal = Html.component({
 				actions: h.div
 					.class('flex justify-end gap-2')
 					.children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.on('click', Message.RequestedClose())
 							.children(XIcon(h), t(commonMessages.cancelButton)),
 						Button(h, { type: 'colored', color: 'brand' })

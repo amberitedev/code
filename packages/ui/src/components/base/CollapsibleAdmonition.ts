@@ -11,28 +11,24 @@ const types = {
 		border: 'border-[color-mix(in_srgb,var(--color-blue)_60%,transparent)]',
 		header: 'bg-bg-blue',
 		icon: 'text-brand-blue',
-		button: 'blue',
 		buttonHover: 'hover:bg-highlight-blue focus-visible:bg-highlight-blue',
 	},
 	warning: {
 		border: 'border-[color-mix(in_srgb,var(--color-orange)_60%,transparent)]',
 		header: 'bg-bg-orange',
 		icon: 'text-brand-orange',
-		button: 'orange',
 		buttonHover: 'hover:bg-highlight-orange focus-visible:bg-highlight-orange',
 	},
 	critical: {
 		border: 'border-[color-mix(in_srgb,var(--color-red)_60%,transparent)]',
 		header: 'bg-bg-red',
 		icon: 'text-brand-red',
-		button: 'red',
 		buttonHover: 'hover:bg-highlight-red focus-visible:bg-highlight-red',
 	},
 	success: {
 		border: 'border-[color-mix(in_srgb,var(--color-brand)_60%,transparent)]',
 		header: 'bg-brand-highlight',
 		icon: 'text-brand',
-		button: 'brand',
 		buttonHover: 'hover:bg-brand-highlight focus-visible:bg-brand-highlight',
 	},
 } as const
@@ -76,7 +72,6 @@ export const CollapsibleAdmonition = <M, R = never>(
 						IconButton(h, {
 							label: 'Toggle',
 							type: 'quiet',
-							color: look.button,
 							interaction: 'none',
 						})
 							.class(look.buttonHover)

@@ -82,7 +82,7 @@ export const CalendarNumber = Html.component({
 				.ref(NumberField)
 				.attrs({ type: 'text', inputmode: 'numeric', 'aria-label': h.props.label })
 				.class(
-					'!min-h-0 size-full min-w-0 rounded-xl border-0 px-2 text-center font-semibold outline-none',
+					'!min-h-0 size-full min-w-0 rounded-lg border-0 px-2 text-center font-semibold outline-none',
 					h.props.inputClass,
 				)
 				.disabled(disabled)
@@ -102,9 +102,9 @@ export const CalendarNumber = Html.component({
 					{ preventDefault: true },
 				),
 			!disabled &&
-				step(1, 'top-0 rounded-tr-xl after:top-[26%] after:border-b-4 after:border-b-current'),
+				step(1, 'top-0 rounded-tr-lg after:top-[26%] after:border-b-4 after:border-b-current'),
 			!disabled &&
-				step(-1, 'top-1/2 rounded-br-xl after:top-[40%] after:border-t-4 after:border-t-current'),
+				step(-1, 'top-1/2 rounded-br-lg after:top-[40%] after:border-t-4 after:border-t-current'),
 		)
 	},
 })
@@ -153,7 +153,7 @@ export const calendarHeader = <M>(
 			h.div.class('relative').children(
 				h.select
 					.class(
-						'h-10 min-w-28 cursor-pointer appearance-none rounded-xl border-0 bg-surface-4 bg-none py-1 pl-3 pr-8 text-base font-semibold text-contrast outline-none hover:bg-surface-5 focus:ring-4 focus:ring-brand-shadow',
+						'h-10 min-w-28 cursor-pointer appearance-none rounded-lg border-0 bg-surface-4 bg-none py-1 pl-3 pr-8 text-base font-semibold text-contrast outline-none hover:bg-surface-5 focus:ring-4 focus:ring-brand-shadow',
 					)
 					.attr('aria-label', intl.formatMessage(messages.month))
 					.value(String(index % 12))
@@ -200,7 +200,7 @@ export const calendarHeader = <M>(
 export const calendarArrow = <M>(h: Html.H<M>, intl: VIntl, side: 'previous' | 'next') =>
 	h.button
 		.class(
-			'absolute z-[3] flex size-10 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-secondary hover:bg-surface-4 hover:text-contrast disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-secondary [&>svg]:size-5 [&>svg]:stroke-[3]',
+			'absolute z-[3] flex size-10 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 text-secondary hover:bg-surface-4 hover:text-contrast disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-secondary [&>svg]:size-5 [&>svg]:stroke-[3]',
 		)
 		.attr(
 			'aria-label',
@@ -382,7 +382,7 @@ export const DatePicker = Html.component({
 																	.key(String(DateTime.toEpochMillis(date)))
 																	.class('relative p-0')
 																const button = h.button.class(
-																	'relative z-[1] flex aspect-square w-full cursor-pointer items-center justify-center rounded-full border-0 p-0 text-sm font-semibold outline-none disabled:opacity-40',
+																	'relative z-[1] flex aspect-square w-full cursor-pointer items-center justify-center rounded-lg border-0 p-0 text-sm font-semibold outline-none disabled:opacity-40',
 																	dragging === null && 'disabled:cursor-not-allowed',
 																)
 																// Two months never show the days between them twice.
@@ -409,10 +409,10 @@ export const DatePicker = Html.component({
 																				'absolute inset-y-px bg-button-bgSelected',
 																				isStart ? 'left-1/2' : 'left-0',
 																				isEnd ? 'right-1/2' : 'right-0',
-																				same(date, shown[0] ?? null) && !isStart && 'rounded-l-xl',
+																				same(date, shown[0] ?? null) && !isStart && 'rounded-l-lg',
 																				same(date, shown.at(-1) ?? null) &&
 																					!isEnd &&
-																					'rounded-r-xl',
+																					'rounded-r-lg',
 																			),
 																	month
 																		.day({ element: button, date })

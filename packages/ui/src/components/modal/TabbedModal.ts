@@ -123,7 +123,7 @@ const FADES = {
 const BADGE_CLASS =
 	'shrink-0 rounded-full bg-brand-highlight px-1.5 py-0.5 text-xs font-bold text-brand'
 const RAIL_ITEM_CLASS =
-	'relative flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-[14px] border-none px-4 text-left text-base leading-5 font-semibold no-underline transition-all active:scale-[0.97]'
+	'relative flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg border-none px-4 text-left text-base leading-5 font-semibold no-underline transition-all active:scale-[0.97]'
 const RAIL_TRANSITION = 'duration-200 ease-out motion-reduce:transition-none'
 
 /**
@@ -344,7 +344,7 @@ export const TabbedModal = Html.component({
 					trigger: tabElement(tab)
 						.attrs({ 'aria-current': isSelected ? 'page' : undefined })
 						.class(
-							'flex min-w-0 shrink-0 scroll-my-8 cursor-pointer items-center gap-2 rounded-[14px] border-none px-4 py-2.5 text-left text-base leading-5 font-semibold no-underline transition-all active:scale-[0.97]',
+							'flex min-w-0 shrink-0 scroll-my-8 cursor-pointer items-center gap-2 rounded-lg border-none px-4 py-2.5 text-left text-base leading-5 font-semibold no-underline transition-all active:scale-[0.97]',
 							tabColors(isSelected),
 						)
 						.children(
@@ -430,7 +430,7 @@ export const TabbedModal = Html.component({
 				disableClose,
 				bodyClass: [
 					'!bg-surface-3 [&>[data-modal-content]]:flex [&>[data-modal-content]]:flex-1',
-					!mobile && '!rounded-[20px]',
+					!mobile && '!rounded-xl',
 					!mobile &&
 						(short ? 'h-[min(800px,calc(100dvh-6rem))]' : 'h-[min(1024px,calc(100dvh-6rem))]'),
 				]
@@ -471,7 +471,7 @@ export const TabbedModal = Html.component({
 											'aria-label': intl.formatMessage(commonMessages.backButton),
 										})
 										.class(
-											'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-none bg-transparent text-contrast transition-all hover:bg-surface-4 active:scale-95',
+											'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-none bg-transparent text-contrast transition-all hover:bg-surface-4 active:scale-95',
 										)
 										.on('click', Message.ClickedBack())
 										.children(ChevronLeftIcon(h).class('size-6').attr('aria-hidden', 'true')),
@@ -495,7 +495,7 @@ export const TabbedModal = Html.component({
 										'aria-label': intl.formatMessage(commonMessages.closeButton),
 									})
 									.class(
-										'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-none bg-surface-4 text-primary transition-all hover:text-contrast active:scale-95 disabled:cursor-not-allowed disabled:opacity-50',
+										'flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-none bg-surface-4 text-primary transition-all hover:text-contrast active:scale-95 disabled:cursor-not-allowed disabled:opacity-50',
 									)
 									.disabled(disableClose)
 									.on('click', Message.Hid())

@@ -1,0 +1,58 @@
+.toggle {
+	--toggle-height: 24px;
+	--toggle-knob: 18px;
+	--toggle-travel: 20px;
+	--toggle-gap: 3px;
+	width: calc(var(--toggle-knob) + var(--toggle-travel) + 2 * var(--toggle-gap));
+	height: var(--toggle-height);
+	padding: var(--toggle-gap);
+	border-radius: calc(var(--radius-control) * var(--toggle-height) / 24px);
+	background-color: var(--surface-4);
+	box-shadow: inset 0 0 0 1px var(--surface-5);
+	transition:
+		background-color 150ms ease-out,
+		box-shadow 150ms ease-out,
+		filter 150ms ease-out;
+}
+
+.toggle--small {
+	--toggle-height: 20px;
+	--toggle-knob: 14px;
+	--toggle-travel: 16px;
+}
+
+.toggle-knob {
+	width: var(--toggle-knob);
+	height: var(--toggle-knob);
+	border-radius: calc(5.5px * var(--toggle-height) / 24px);
+	background-color: var(--color-toggle-handle);
+	transition:
+		translate 150ms cubic-bezier(0.4, 0, 0.2, 1),
+		scale 150ms ease-out,
+		background-color 150ms ease-out;
+}
+
+.toggle[data-checked] {
+	background-color: var(--color-brand);
+	box-shadow: none;
+}
+
+.toggle[data-checked] .toggle-knob {
+	translate: var(--toggle-travel);
+	background-color: var(--color-accent-contrast);
+}
+
+.toggle:not(:disabled):hover {
+	filter: brightness(var(--hover-brightness));
+}
+
+.toggle:not(:disabled):active .toggle-knob {
+	scale: 0.88;
+}
+
+@media (prefers-reduced-motion) {
+	.toggle,
+	.toggle-knob {
+		transition: none;
+	}
+}

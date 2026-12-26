@@ -226,7 +226,7 @@ export const BrowseHeader = Html.component({
 			})
 			return h.div
 				.class(
-					'sticky top-0 z-20 -mx-6 -mt-6 rounded-tl-[--radius-xl] border-0 border-solid border-surface-5 bg-surface-1 px-6 pt-6',
+					'sticky top-0 z-20 -mx-6 -mt-6 rounded-tl-xl border-0 border-solid border-surface-5 bg-surface-1 px-6 pt-6',
 					stuck && 'border-t',
 					h.props.class,
 				)

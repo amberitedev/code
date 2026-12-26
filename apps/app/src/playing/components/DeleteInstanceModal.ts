@@ -84,7 +84,7 @@ export const DeleteInstanceModal = Html.component({
 				h.div
 					.key(instance.id)
 					.class(
-						'card-surface flex min-w-0 items-center gap-2.5 rounded-[20px] border-transparent bg-surface-2 p-3 shadow-none',
+						'card-surface flex min-w-0 items-center gap-2.5 rounded-xl border-transparent bg-surface-2 p-3 shadow-none',
 					)
 					.children(
 						InstanceIcon(h, {
@@ -94,7 +94,7 @@ export const DeleteInstanceModal = Html.component({
 								name: '',
 								iconPath: instance.iconPath,
 								size: '40px',
-								class: '!rounded-xl',
+								class: '!rounded-lg',
 								noShadow: true,
 							},
 						}),
@@ -143,7 +143,7 @@ export const DeleteInstanceModal = Html.component({
 							),
 				),
 				actions: h.div.class('flex justify-end gap-2').children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', Message.RequestedHide())
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'red' })

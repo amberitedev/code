@@ -109,7 +109,7 @@ export const LibraryCard = <M, R = never>(
 				: (press !== undefined || select?.selecting === true) && 'hover:brightness-110',
 			card.compact
 				? 'flex-row items-center gap-2.5 rounded-xl p-2.5'
-				: 'flex-col items-start justify-end gap-3 rounded-[20px] p-3',
+				: 'flex-col items-start justify-end gap-3 rounded-xl p-3',
 		)
 		.children(
 			overlay(),

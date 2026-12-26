@@ -190,7 +190,7 @@ export const WorldDialogs = <M>(
 				actions: h.div
 					.class('flex flex-wrap justify-end gap-2')
 					.children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.on('click', actions.close)
 							.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 						options.buttons,
@@ -268,7 +268,7 @@ export const WorldDialogs = <M>(
 						.class('flex flex-col gap-4 px-6 pt-6')
 						.children(h.p.class('m-0 text-primary').children(t(messages.syncedServerBody))),
 					buttons: [
-						Button(h, { type: 'outlined', color: 'orange' })
+						Button(h)
 							.on('click', actions.remove(false))
 							.children(ShredderIcon(h).attr('aria-hidden', 'true'), t(messages.removeEverywhere)),
 						Button(h, { type: 'colored', color: 'orange' })
@@ -303,7 +303,7 @@ export const WorldDialogs = <M>(
 				width: 540,
 				body: h.p.class('m-0 text-secondary').children(t(messages.desyncBody)),
 				buttons: [
-					Button(h, {})
+					Button(h)
 						.on('click', actions.desync('keepInOtherInstances'))
 						.children(LinkIcon(h).attr('aria-hidden', 'true'), t(messages.keepElsewhere)),
 					Button(h, { type: 'colored', color: 'red' })

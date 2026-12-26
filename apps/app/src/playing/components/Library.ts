@@ -1260,7 +1260,7 @@ export const giveUpModal = <M>(
 				body: t(texts.body, values),
 			}).class('shadow-none'),
 			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
+				Button(h)
 					.on('click', on.cancel)
 					.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 				Button(h, { type: 'colored', color: 'orange' })
@@ -1296,7 +1296,7 @@ const deleteGroupModal = (
 			actions: h.div
 				.class('flex justify-end gap-2')
 				.children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', Message.CancelledDeleteGroup())
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'red', loading: deleting })

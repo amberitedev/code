@@ -313,7 +313,7 @@ export const ChooseVersionModal = Html.component({
 						'aria-selected': version.id === selected?.id ? 'true' : 'false',
 					})
 					.class(
-						'flex h-10 shrink-0 cursor-pointer items-center rounded-xl border-none px-4 py-2.5 transition-colors',
+						'flex h-10 shrink-0 cursor-pointer items-center rounded-lg border-none px-4 py-2.5 transition-colors',
 						version.id === selected?.id ? 'bg-surface-5' : 'bg-transparent hover:bg-button-bg',
 					)
 					.on('click', Message.Picked({ versionId: version.id }))
@@ -514,7 +514,7 @@ export const ChooseVersionModal = Html.component({
 											),
 										),
 								h.div.class('ml-auto flex shrink-0 gap-2').children(
-									Button(h, { type: 'outlined' })
+									Button(h)
 										.on('click', Message.Hid())
 										.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
 									Button(h, {

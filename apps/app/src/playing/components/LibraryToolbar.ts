@@ -157,7 +157,7 @@ export const LibraryToolbar = (
 			h.div.class('ml-auto flex gap-2').children(
 				view.tab === 'installed' &&
 					entries.length > 0 &&
-					Button(h, { type: 'outlined', size: 'lg' })
+					Button(h, { size: 'lg' })
 						.on('click', LibraryMessage.ClickedNewGroup({ instanceIds: picked }))
 						.children(SquarePlusIcon(h).attr('aria-hidden', 'true'), t(groupingMessages.newGroup)),
 				!emptyInstalled && newInstanceButton(h, intl),
