@@ -478,6 +478,7 @@ const Model = Schema.Struct({
 })
 
 const FILTER = 'level'
+const UNFILTERED: Pick<typeof Model.Type, 'search' | 'filters'> = { search: '', filters: ['all'] }
 const filterLevels = ['error', 'warn', 'info', 'debug', 'trace'] as const
 
 interface ServerConsole {
@@ -703,6 +704,8 @@ export const InstanceLogsNoDeps = Html.component({
 			(server !== undefined
 				? isOff(server.power) && (server.power !== 'crashed' || !model.hasLines)
 				: AsyncResult.isSuccess(processes) && !running && !model.hasLines)
+		// The search and filters cannot be cleared while greyed, so they hide nothing then.
+		const { search, filters } = idle ? UNFILTERED : model
 		const greyed = idle && 'opacity-50'
 		const inert = idle ? '' : undefined
 		const disconnected = server?.connected === false
@@ -745,7 +748,7 @@ export const InstanceLogsNoDeps = Html.component({
 							.children(
 								Input(h, {
 									key: 'search',
-									value: model.search,
+									value: search,
 									icon: SearchIcon,
 									size: 'medium',
 									placeholder: intl.formatMessage(messages.search),
@@ -775,7 +778,7 @@ export const InstanceLogsNoDeps = Html.component({
 									props: {
 										label: intl.formatMessage(messages.levels),
 										categories: [],
-										value: { [FILTER]: model.filters.filter((level) => level !== 'all') },
+										value: { [FILTER]: filters.filter((level) => level !== 'all') },
 										quickFilters: filterLevels
 											.filter(
 												(level) =>
@@ -866,8 +869,8 @@ export const InstanceLogsNoDeps = Html.component({
 										where: whereOf(server),
 										instanceId,
 										source: model.source,
-										search: model.search,
-										filters: model.filters,
+										search,
+										filters,
 										clears: model.clears,
 										scrolls: model.scrolls,
 										shares: model.shares,

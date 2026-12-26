@@ -9,6 +9,7 @@ import { Input } from './inputs/Input.ts'
 const FieldMessage = UiSchema.TaggedEnum({
 	Typed: { text: Schema.String },
 	Committed: { text: Schema.String },
+	Left: {},
 })
 
 /** The number typed, once the user is done with it. */
@@ -36,6 +37,8 @@ export const SliderField = Html.component({
 			const done = $.evolve({ typed: () => null })
 			return text === '' ? done : done.emit(SliderFieldEvents.Entered({ value: Number(text) }))
 		},
+		// Typing the value it already had sends no change event.
+		Left: ($) => $.evolve({ typed: () => null }),
 	},
 	view: (h, model) => {
 		const { value, min, max, step, label, disabled } = h.props
@@ -53,7 +56,10 @@ export const SliderField = Html.component({
 			inputClass: 'text-center',
 			inputAttrs: { 'aria-label': label, style: `--value-chars: ${chars}` },
 			onInput: (typed) => FieldMessage.Typed({ text: String(typed ?? '') }),
-			input: (field) => field.on('change', ({ value: text }) => FieldMessage.Committed({ text })),
+			input: (field) =>
+				field
+					.on('change', ({ value: text }) => FieldMessage.Committed({ text }))
+					.on('blur', FieldMessage.Left()),
 		})
 	},
 })
