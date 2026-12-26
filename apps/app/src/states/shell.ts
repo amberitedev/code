@@ -94,7 +94,7 @@ const update = (state: AppUpdate): Fields => ({
 			Effect.succeed({
 				version: '1.1.0',
 				platform: 'windows' as const,
-				osVersion: '',
+				osVersion: '10.0.26300',
 				dev: true,
 				updatesEnabled: true,
 			}),

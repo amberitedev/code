@@ -14,7 +14,6 @@ import { answer } from '../servers.ts'
 
 const messages = defineMessages({
 	send: { id: 'servers.console.send-command', defaultMessage: 'Send a command' },
-	notRunning: { id: 'servers.console.not-running', defaultMessage: 'Server is not running' },
 })
 
 const Message = UiSchema.TaggedEnum({
@@ -92,9 +91,7 @@ export const CommandInput = Html.component({
 						key: 'command',
 						value: model.command,
 						icon: TerminalSquareIcon,
-						placeholder: h.reads.intl.formatMessage(
-							h.props.running ? messages.send : messages.notRunning,
-						),
+						placeholder: h.reads.intl.formatMessage(messages.send),
 						disabled: !h.props.running,
 						wrapperClass: 'w-full',
 						size: 'medium',

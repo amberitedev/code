@@ -15,7 +15,7 @@ import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
 
 import { instance } from '../playing/testInstance.ts'
-import { diff, file, friend, invited, known, pack, packFile, type State } from './servers.ts'
+import { diff, file, friend, home, invited, known, pack, packFile, type State } from './servers.ts'
 import { still, type World } from './world.ts'
 
 export const at = (iso: string) => DateTime.makeUnsafe(iso)
@@ -383,6 +383,10 @@ export const INSTANCE_STATES: Readonly<Record<string, State>> = {
 
 	'instance-worlds': page({}, '/worlds'),
 	'instance-worlds-empty': page({ engine: { WatchInstanceWorlds: () => still([]) } }, '/worlds'),
+	'instance-worlds-core': page(
+		{ account: known([home]), engine: { WatchInstanceWorlds: () => still([]) } },
+		'/worlds',
+	),
 	'instance-worlds-many': page(
 		{
 			engine: {

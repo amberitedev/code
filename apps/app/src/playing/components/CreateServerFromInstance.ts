@@ -2,7 +2,6 @@ import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import { notifyHomeAddressOnce } from '@amberite/ui/utils/home-address-notice'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -46,8 +45,6 @@ export const CreateServerFromInstanceView = Html.component({
 		open: Schema.Boolean,
 		instanceId: Schema.String,
 		instanceName: Schema.String,
-		/** Shared instances tell the user once that players see their home address. */
-		shared: Schema.Boolean,
 	}),
 	/** A Core was just added from here, so the setup goes on to its steps. */
 	model: Schema.Struct({ addedCore: Schema.Boolean }),
@@ -85,17 +82,7 @@ export const CreateServerFromInstanceView = Html.component({
 			AddedCore: ($) => $.set({ addedCore: true }),
 			HidAddCore: ($) =>
 				$.model.addedCore ? $.model : $.emit(CreateServerFromInstanceEvents.Hide()),
-			Created: ($) => {
-				const closed = $.emit(CreateServerFromInstanceEvents.Hide())
-				if (!$.props.shared) return closed
-				let notification: Parameters<Parameters<typeof notifyHomeAddressOnce>[0]>[0] | undefined
-				notifyHomeAddressOnce((added) => {
-					notification = added
-				}, $.reads.intl.formatMessage)
-				return notification === undefined
-					? closed
-					: closed.send(Notifications, NotificationChange.Added({ notification }))
-			},
+			Created: ($) => $.emit(CreateServerFromInstanceEvents.Hide()),
 			Hid: ($) => $.emit(CreateServerFromInstanceEvents.Hide()),
 		},
 		view: (h, model) => {
