@@ -206,7 +206,7 @@ NodeTest.test('a Core shares its own server, and follows what its owner may read
 		}
 		// A server's share is not an install in its owner's list.
 		const heard = await owner.told(id, 'versions')
-		NodeAssert.equal('summary' in heard, false)
+		NodeAssert.equal(heard.summary, null)
 		owner.close()
 		const latest = await read(id)
 		NodeAssert.deepEqual(latest.version, { version: 1, ready: true })

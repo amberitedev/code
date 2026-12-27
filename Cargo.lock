@@ -1546,6 +1546,7 @@ dependencies = [
  "modrinth-content-management",
  "netdev",
  "nix 0.30.1",
+ "rand 0.10.3",
  "rcgen",
  "reqwest 0.13.5",
  "ring",
