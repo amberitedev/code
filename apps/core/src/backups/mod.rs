@@ -52,20 +52,15 @@ use engine::{
 use crate::{
     access::{activity, now},
     daemon::paths::Paths,
-    servers::{Phase, ServerError, Servers, console},
+    servers::{Phase, ServerError, Servers, console, players, properties},
     util::if_present,
 };
 use records::{Kind, OpKind, OpState, Operation};
 pub use space::enough_space;
 
-/// Settings files a backup keeps beside the worlds.
-const SETTINGS: [&str; 5] = [
-    "server.properties",
-    "ops.json",
-    "whitelist.json",
-    "banned-players.json",
-    "banned-ips.json",
-];
+/// Settings files a backup keeps beside the worlds. Not its players' lists: an older world does
+/// not bring back someone banned, no longer allowed or no longer an operator since.
+const SETTINGS: [&str; 1] = ["server.properties"];
 /// How long autosave may stay off for one hot backup.
 const SAVE_HOLD_S: u64 = crate::servers::shim::MAX_SAVE_HOLD_S;
 /// How long Core waits for `save-all flush` to finish before copying anyway.
@@ -1279,6 +1274,13 @@ fn restore(
     }
     enough_space(size, space::free(root)?)?;
 
+    // Before the stage: once that exists, the server is held until the restore is undone.
+    let whitelist = manifest
+        .settings
+        .iter()
+        .any(|name| name == "server.properties")
+        .then(|| players::whitelist_settings(root))
+        .transpose()?;
     std::fs::create_dir_all(stage)?;
     let aside = Folder::open(stage)?;
     let roots: Vec<String> = manifest.roots().cloned().collect();
@@ -1309,6 +1311,9 @@ fn restore(
             } else {
                 folder.write(path, &mut archive.by_index(index)?)?;
             }
+        }
+        if let Some(whitelist) = &whitelist {
+            properties::patch(root, whitelist)?;
         }
         journal(Step::Done)?;
         Ok(())

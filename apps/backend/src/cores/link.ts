@@ -5,7 +5,9 @@ import {
 	type ReachedCore,
 	type StorageAnswer,
 } from '@amberite/contracts/backend'
+import { D1Client } from '@effect/sql-d1/D1Client'
 import { DurableObject } from 'cloudflare:workers'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -70,6 +72,11 @@ export class CoreLink extends DurableObject<Env> {
 		return Effect.runPromise(answered)
 	}
 
+	/** Tells the Core to ask who may play again. One that is off asks when it next connects. */
+	playersChanged(): void {
+		this.send({ _tag: 'PlayersChanged' })
+	}
+
 	/** Tells the Core what to drop and copy. False when it is off. */
 	order(orders: StorageAnswer): boolean {
 		return this.send({ _tag: 'Store', ...orders })
@@ -106,6 +113,47 @@ export class CoreLink extends DurableObject<Env> {
 		for (const answer of this.waiting.values()) answer(null)
 	}
 }
+
+/** A call to a Durable Object whose failure is logged and nothing more. */
+export const loggedOnly = (what: string, call: () => Promise<unknown>) =>
+	Effect.promise(call).pipe(
+		Effect.catchCause((cause) => Effect.logWarning(what, Cause.squash(cause))),
+	)
+
+/**
+ * Tells Cores that who may play on their servers changed. A failure is only logged: the
+ * Core asks again when it next connects.
+ */
+export const playersChanged = Effect.fn('cores.link.playersChanged')(function* (
+	coreIds: readonly string[],
+) {
+	const env = yield* Bindings
+	yield* Effect.forEach(
+		new Set(coreIds),
+		(id) =>
+			loggedOnly('Could not tell a Core that its players changed', () =>
+				env.CORE_LINK.getByName(id).playersChanged(),
+			),
+		{ concurrency: 'unbounded', discard: true },
+	)
+})
+
+/** The Cores `userId` owns or plays on. */
+export const coresPlayedBy = (sql: D1Client, userId: string) =>
+	sql<{
+		core_id: string
+	}>`SELECT id AS core_id FROM cores WHERE owner_id = ${userId} UNION SELECT core_id FROM hosted_server_players WHERE user_id = ${userId}`
+
+/** {@link playersChanged} for a user whose linked Minecraft accounts changed. */
+export const accountsChanged = Effect.fn('cores.link.accountsChanged')(function* (userId: string) {
+	yield* coresPlayedBy(yield* D1Client, userId).pipe(
+		Effect.flatMap((cores) => playersChanged(cores.map(({ core_id }) => core_id))),
+		// The change itself is stored by now.
+		Effect.catchCause((cause) =>
+			Effect.logWarning('Could not find whose players changed', Cause.squash(cause)),
+		),
+	)
+})
 
 /**
  * Core, signed in: the WebSocket it is introduced to dialers on and told what to store. Its owner's

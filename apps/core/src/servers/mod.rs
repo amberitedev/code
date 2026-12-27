@@ -13,6 +13,8 @@ pub mod insight;
 pub mod launch;
 pub mod memory;
 pub mod platform;
+mod player_files;
+pub mod players;
 pub mod process;
 pub mod properties;
 pub mod restarts;
@@ -87,6 +89,8 @@ pub enum ServerError {
         "Core cannot reach this server's shim, so the server keeps running on its own. Stop it from the game, then start it again"
     )]
     Unmanaged,
+    #[error("Minecraft has not done it; try again in a moment")]
+    Unconfirmed,
     #[error("Core is out of server ports")]
     NoPorts,
     #[error(
@@ -186,6 +190,8 @@ pub struct Servers {
     usage: Mutex<usage::Usage>,
     /// What servers do by themselves, for the activity log.
     recorder: Recorder,
+    /// Held while a whitelist or ban list changes. See `players`.
+    lists: tokio::sync::Mutex<()>,
 }
 
 /// A change in which servers run.
@@ -252,6 +258,7 @@ impl Servers {
             changed: notify::channel(()).0,
             usage: Mutex::default(),
             recorder,
+            lists: tokio::sync::Mutex::default(),
         });
         servers.remove_orphans().await?;
         servers.scan().await?;
@@ -744,6 +751,10 @@ impl Servers {
                 .map_err(|error| {
                     ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
                 })?;
+        // The game starts with a list it cannot read too, and lets nobody in by it.
+        if let Err(error) = self.settle_players(id).await {
+            tracing::warn!(server = %id, %error, "could not bring the lists of players up to date");
+        }
         let launch = launch::prepare(
             &self.paths,
             &self.engine,
@@ -1057,6 +1068,8 @@ impl Servers {
             crate::daemon::folders::create_server_folder(
                 &self.paths.server(&id),
             )?;
+            // Bots find an open server within hours, so only the invited get in by default.
+            players::invite_only(&self.paths.server(&id))?;
             server_rows::create(&self.db, &id, |port| {
                 server_rows::port_free(port, self.local_only)
             })

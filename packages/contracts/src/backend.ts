@@ -726,10 +726,12 @@ export const CoreMessage = Schema.Union([
 	}),
 	/** What changed of what it should store. */
 	Schema.TaggedStruct('Store', StorageAnswer.fields),
+	/** `ListPlayerAccounts` answers something else than before. */
+	Schema.TaggedStruct('PlayersChanged', {}),
 ])
 export type CoreMessage = typeof CoreMessage.Type
 
-/** What a Core answers on its link socket: where it listens for the device. */
+/** What a Core answers to an introduction: where it listens for the device. */
 export const Introduced = Schema.Struct({
 	request: Schema.String.check(Schema.isBetweenLength(1, 64)),
 	candidates: Candidates,

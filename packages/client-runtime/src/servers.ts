@@ -2,6 +2,7 @@ import {
 	ActivityPage,
 	BackupsQueue,
 	Health,
+	PlayerLists,
 	Server,
 	SortOrder,
 	StorageStatus,
@@ -193,6 +194,28 @@ export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 						}),
 					),
 				).pipe(Effect.mapError(lost)),
+		),
+	)
+}
+
+/** A server's whitelist and bans, after each change. */
+export class ServerPlayerLists extends Query.StreamService<ServerPlayerLists>()(
+	'servers/ServerPlayerLists',
+	{
+		args: { coreId: Schema.String, serverId: Schema.String },
+		reactivityKeys: ({ coreId }) => coreKeys(coreId),
+		success: PlayerLists,
+		error: ServerFeedLost,
+	},
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Cores,
+			(cores) =>
+				({ coreId, serverId }: { readonly coreId: string; readonly serverId: string }) =>
+					Stream.unwrap(
+						Effect.map(cores.client(coreId), (core) => core.WatchPlayerLists({ serverId })),
+					).pipe(Stream.mapError(lost)),
 		),
 	)
 }

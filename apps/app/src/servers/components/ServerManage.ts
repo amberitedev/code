@@ -23,6 +23,7 @@ import LayoutTemplateIcon from '@modrinth/assets/icons/layout-template.svg?view'
 import LoaderCircleIcon from '@modrinth/assets/icons/loader-circle.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -41,6 +42,7 @@ import { DeleteServer } from '../deleteServer.ts'
 import { isUp } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
+import { PlayerAccess } from './PlayerAccess.ts'
 import { ConfigPushPrompt } from './ConfigPushPrompt.ts'
 import { ServerBanners } from './ServerBanners.ts'
 import { ServerHeader } from './ServerHeader.ts'
@@ -96,7 +98,7 @@ const messages = defineMessages({
 	content: { id: 'servers.manage.tab.content', defaultMessage: 'Content' },
 	files: { id: 'servers.manage.tab.files', defaultMessage: 'Files' },
 	backups: { id: 'servers.manage.tab.backups', defaultMessage: 'Backups' },
-	activity: { id: 'servers.manage.tab.activity', defaultMessage: 'Activity' },
+	access: { id: 'servers.manage.tab.access', defaultMessage: 'Access' },
 	history: { id: 'servers.manage.tab.history', defaultMessage: 'History' },
 	installing: { id: 'servers.busy.installing', defaultMessage: 'Server is installing' },
 	backupCreating: {
@@ -159,9 +161,9 @@ const tabs = (t: VIntl['formatMessage'], id: string, history: boolean) => {
 			icon: DatabaseBackupIcon,
 		},
 		{
-			label: t(messages.activity),
+			label: t(messages.access),
 			href: AppRoute.ServerManageAccess.href(params),
-			icon: HistoryIcon,
+			icon: UsersIcon,
 		},
 		{
 			label: t(messages.history),
@@ -503,11 +505,16 @@ export const ServerManage = Html.component({
 										installing: server.installing,
 									},
 								}),
-							tab === 'access' &&
+							tab === 'access' && [
+								PlayerAccess(h, {
+									key: `players-${server.serverId}`,
+									props: { coreId, serverId: server.serverId, online: server.players ?? [] },
+								}),
 								Activity(h, {
 									key: `activity-${server.serverId}`,
 									props: { coreId, serverId: server.serverId },
 								}),
+							],
 							tab === 'history' &&
 								history !== null &&
 								ShareHistory(h, {

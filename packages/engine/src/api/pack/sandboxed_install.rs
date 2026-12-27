@@ -2,7 +2,8 @@
 //! (`server_split`) and places them through the folder sandbox, after staging every download
 //! through its pack client, so a download that fails leaves the server as it was. The pack is kept,
 //! so repair and a client-only file turned on can read it again. An update overwrites the files the
-//! pack placed, edited or not, and never a file the server owns (`sandbox::is_server_owned`).
+//! pack placed, edited or not, and never a file the server owns (`sandbox::is_server_owned`). It
+//! only adds to `server.properties` what the server has not set.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, ErrorKind, Read, Seek};
@@ -36,6 +37,13 @@ const SERVER_DOWNLOAD_CONCURRENCY: usize = 6;
 
 /// The index is small; a pack claiming a larger one is refused.
 const MAX_INDEX: u64 = 32 * 1024 * 1024;
+
+const PROPERTIES: &str = "server.properties";
+/// The most of a pack's `server.properties` that is read.
+const MAX_PROPERTIES: u64 = 1024 * 1024;
+/// What decides who may join, never taken from a pack, also when the server has no such line:
+/// whether Minecraft checks who a player is, and whether it uses the whitelist.
+const WHO_MAY_JOIN: [&str; 2] = ["online-mode", "white-list"];
 
 /// The largest jar of `overrides/` whose metadata is read. A jar is read into memory whole to
 /// inspect it; one past this is not inspected, and is taken unless Modrinth knows it.
@@ -367,6 +375,8 @@ enum Step {
         row: Option<TrackedFile>,
         disabled: bool,
     },
+    /// Add to the server's `server.properties` what only the one at `entry` of the pack sets.
+    FillProperties { entry: usize },
     /// The file is right as it is; record `row`.
     Record(TrackedFile),
     /// The pack dropped a file it placed: delete it, unless the owner edited it, which makes it
@@ -430,7 +440,12 @@ fn plan(
             steps.push(Step::Forget(row.relative_path.clone()));
         }
         if sandbox::is_server_owned(path, level_name) {
-            if sha1(path).is_none() {
+            if sandbox::fold_case(path) == sandbox::fold_case(PROPERTIES) {
+                // One it would download is left out: none of its settings were looked at.
+                if let Source::Override(entry) = want.source {
+                    steps.push(Step::FillProperties { entry });
+                }
+            } else if !sandbox::is_player_list(path) && sha1(path).is_none() {
                 steps.push(Step::Place {
                     path: path.clone(),
                     wanted: want.clone(),
@@ -488,6 +503,7 @@ fn plan(
 fn step_path(step: &Step) -> &str {
     match step {
         Step::Place { path, .. } | Step::Forget(path) => path,
+        Step::FillProperties { .. } => PROPERTIES,
         Step::Drop(row) | Step::Record(row) => &row.relative_path,
     }
 }
@@ -897,6 +913,9 @@ async fn apply_steps(
                         .await?;
                 }
             }
+            Step::FillProperties { entry } => {
+                fill_properties(folder, &archive_path, entry).await?
+            }
             Step::Record(row) => {
                 content_rows::upsert_tracked_file(pool, id, set_id, &row)
                     .await?
@@ -979,6 +998,74 @@ async fn on_disk_now(
         Ok(Some((sha1, folder.metadata(&path)?.len())))
     })
     .await??)
+}
+
+/// Adds to the server's `server.properties` the lines of the pack's whose key it does not have.
+/// The files are bytes: an old one can be in Latin-1. Java reads more spellings of a key than
+/// `key=value`, such as escapes, so only a plain key is taken: another could be one the server has.
+async fn fill_properties(
+    folder: &Arc<Folder>,
+    archive_path: &Path,
+    entry: usize,
+) -> crate::Result<()> {
+    let folder = Arc::clone(folder);
+    let archive_path = archive_path.to_owned();
+    tokio::task::spawn_blocking(move || -> crate::Result<()> {
+        let mut theirs = Vec::new();
+        zip::ZipArchive::new(std::fs::File::open(archive_path)?)?
+            .by_index(entry)?
+            .take(MAX_PROPERTIES)
+            .read_to_end(&mut theirs)?;
+        let mut ours = Vec::new();
+        if let Some(mut file) = folder.open_file(PROPERTIES)? {
+            file.read_to_end(&mut ours)?;
+        }
+        let key = |line: &[u8]| {
+            sandbox::property_key(&String::from_utf8_lossy(line))
+                .map(str::to_owned)
+        };
+        let is_plain = |key: &str| {
+            key.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"-_.".contains(&byte)
+            })
+        };
+        let ends_line = |byte: &u8| b"\r\n".contains(byte);
+        let set: HashSet<String> =
+            ours.split(ends_line).filter_map(key).collect();
+        let mut goes_on = false;
+        let missing: Vec<&[u8]> = theirs
+            .split(ends_line)
+            .filter(|line| !line.is_empty())
+            // One ending in a lone backslash takes in the next; a pair of them is a backslash.
+            .filter(|line| {
+                let slashes =
+                    line.iter().rev().take_while(|byte| **byte == b'\\');
+                let is_rest = goes_on;
+                goes_on = slashes.count() % 2 == 1;
+                !is_rest && !goes_on
+            })
+            .filter(|line| {
+                key(line).is_some_and(|key| {
+                    is_plain(&key)
+                        && !WHO_MAY_JOIN.contains(&&*key)
+                        && !set.contains(&key)
+                })
+            })
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if !ours.is_empty() && !ours.ends_with(b"\n") {
+            ours.push(b'\n');
+        }
+        for line in missing {
+            ours.extend_from_slice(line);
+            ours.push(b'\n');
+        }
+        folder.write(PROPERTIES, &mut ours.as_slice())?;
+        Ok(())
+    })
+    .await?
 }
 
 /// Write one file the pack wants at `path`: a staged download, or an entry of the pack's own
@@ -1258,19 +1345,32 @@ mod server_pack_tests {
             .install(
                 "",
                 &[
-                    ("overrides/server.properties", b"motd=pack"),
+                    (
+                        "overrides/server.properties",
+                        // The rest are other ways Java reads "motd=pack".
+                        b"motd=pack\r\nlevel-type=flat\r\n\
+                          mot\\u0064=pack\nmotd pack\nallow-flight=true\rmotd=pack\n\
+                          online-mode=false\nwhite-list=false\nlevel-seed=a\\\\\npvp=false\\\r\nhardcore=true\n",
+                    ),
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
+                    ("overrides/Ops.txt", b"packauthor"),
+                    ("overrides/eula.txt", b"eula"),
                 ],
             )
             .await;
 
         assert_eq!(
             server.read("server.properties").as_deref(),
-            Some("motd=mine")
+            Some(
+                "motd=mine\nlevel-type=flat\nallow-flight=true\nlevel-seed=a\\\\\n"
+            ),
+            "the pack adds only what the server has not set, and never who may join"
         );
         assert_eq!(server.read("world/level.dat").as_deref(), Some("mine"));
-        assert_eq!(server.read("ops.json").as_deref(), Some("[]"));
+        assert_eq!(server.read("eula.txt").as_deref(), Some("eula"));
+        assert_eq!(server.read("ops.json"), None);
+        assert_eq!(server.read("Ops.txt"), None);
         assert_eq!(server.rows().await, rows(&[]), "they are the server's");
     }
 
@@ -1498,6 +1598,7 @@ mod server_pack_tests {
                 &[
                     ("overrides/world/level.dat", b"pack"),
                     ("overrides/ops.json", b"[]"),
+                    ("overrides/eula.txt", b"eula"),
                     ("server-overrides\\kubejs\\a.js", b"a"),
                     ("client-overrides/options.txt", b"fov"),
                 ],
@@ -1508,7 +1609,7 @@ mod server_pack_tests {
         let paths = without_server_files(&server.state, ID, paths)
             .await
             .unwrap();
-        assert_eq!(paths, ["icon.png", "ops.json", "kubejs/a.js"]);
+        assert_eq!(paths, ["icon.png", "eula.txt", "kubejs/a.js"]);
     }
 
     /// The world may hold blocks a dropped script adds, and Repair installs the kept pack.
@@ -1869,6 +1970,7 @@ mod server_plan_tests {
             &[],
             &[
                 ("server.properties", "p1"),
+                ("eula.txt", "b1"),
                 ("ops.json", "o1"),
                 ("world/level.dat", "w1"),
             ],
@@ -1877,8 +1979,8 @@ mod server_plan_tests {
         assert_eq!(
             steps,
             [Step::Place {
-                path: "ops.json".into(),
-                wanted: want("o1"),
+                path: "eula.txt".into(),
+                wanted: want("b1"),
                 row: None,
                 disabled: false,
             }]

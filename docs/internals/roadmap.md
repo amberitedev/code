@@ -34,7 +34,10 @@ milestones: the **alpha** is the first build other people install, and it goes t
   host. A server shared with you lives inside its pack, and a pack is installed once however many
   of its servers you were given.
 - **Whitelist.** New servers have it on. Sharing a server adds the friend's Minecraft accounts,
-  and unsharing removes them.
+  and unsharing removes them. The owner adds others by name. Someone the owner takes off or bans
+  does not get back in by linking another account. Bans are in the game only: neither takes the
+  server's mods away. Minecraft lets operators in whatever the list says, so someone taken off is
+  no operator either. Restoring a backup changes none of these lists.
 - **Cores.** A Core runs on a machine you own, a home server first. One command installs it
   there. On your own PC the App hosts by itself, with no Core to install. A Core signs in with a
   code approved in the App.
@@ -58,7 +61,6 @@ Each group is about one chat.
 
 - A friend given two servers on one pack reaches both, and the second invite does not ask to
   install the pack again (#132).
-- Whitelist on share (#119).
 - Leaving a server in one step. An invite names the server, not the pack.
 - No dead controls: every control works or says why it cannot.
 - An instance and a server each say whether they are private or shared, and with how many.
@@ -111,8 +113,7 @@ Each group is about one chat.
 
 ## Order
 
-- **Now, side by side:** the whitelist, the two-servers fix, the Core's first release, the App's release
-  pipeline.
+- **Now, side by side:** the two-servers fix, the Core's first release, the App's release pipeline.
 - **After the Core's first release:** hosting built into the App.
 - **After the domain and the card:** deploying the backend, the website.
 - **Last before the alpha:** the freeze, the full pass, friends.

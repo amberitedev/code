@@ -25,6 +25,7 @@ import {
 	tellRemoved,
 } from '../common/notifications'
 import { first, run } from '../common/services'
+import { playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { invitableUsers } from '../social/preferences'
 import { accountChanged } from '../social/socket'
@@ -273,7 +274,7 @@ export const memberHandlers = {
 		if (ids.includes(item.owner_id)) return yield* Forbidden.of('ownerCannotLeave')
 		const answer = () => (item.owner_id === user.id ? shareUsers(item.id) : Effect.succeed(null))
 		if (!ids.length) return yield* answer()
-		const [players] = yield* Effect.orDie(
+		const [players, , dropped, , left = []] = yield* Effect.orDie(
 			sql.batch([
 				// A member who leaves or is kicked can no longer pass the share on through their servers.
 				...(yield* dropServers(item.id, ids)),
@@ -281,11 +282,14 @@ export const memberHandlers = {
 				// Leaving a share a player reads also leaves the servers it came through.
 				...(ids.includes(user.id)
 					? [
-							sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id})`,
+							sql<{
+								core_id: string
+							}>`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING core_id`,
 						]
 					: []),
 			]),
 		)
+		yield* playersChanged([...dropped, ...left].map(({ core_id }) => core_id))
 		yield* notifyMembers({ id: item.id, list: 'users' }, user.id)
 		const removed = ids.filter((other) => other !== user.id)
 		yield* tellRemoved([
@@ -320,10 +324,13 @@ export const memberHandlers = {
 		const [members, players] = yield* Effect.orDie(
 			sql.batch([
 				sql`DELETE FROM shared_instance_users WHERE instance_id = ${item.id} AND user_id = ${user.id} AND joined_at IS NULL RETURNING 1`,
-				sql`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND joined_at IS NULL AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING 1`,
+				sql<{
+					core_id: string
+				}>`DELETE FROM hosted_server_players WHERE user_id = ${user.id} AND joined_at IS NULL AND (core_id, server_id) IN (SELECT core_id, server_id FROM hosted_servers WHERE instance_id = ${item.id}) RETURNING core_id`,
 				readInvites(sql, item.id, user.id),
 			]),
 		)
+		yield* playersChanged(players.map(({ core_id }) => core_id))
 		if (members.length || players.length)
 			yield* notifyMembers({ id: item.id, list: 'users' }, user.id)
 	}),
@@ -350,7 +357,10 @@ export const memberHandlers = {
 					? sql`INSERT INTO hosted_server_players (core_id,server_id,user_id,joined_at,join_type) SELECT l.core_id,l.server_id,${user.id},${now()},'link' FROM shared_instance_invites l JOIN hosted_servers s ON s.core_id = l.core_id AND s.server_id = l.server_id AND s.instance_id = l.instance_id WHERE ${Statement.literal(LIVE_SERVER)} AND l.id = ${inviteId} AND l.expiration > ${now()} AND (l.max_uses = 0 OR l.uses < l.max_uses) ON CONFLICT(core_id,server_id,user_id) DO UPDATE SET joined_at = excluded.joined_at,join_type = excluded.join_type`
 					: sql`INSERT INTO shared_instance_users (instance_id,user_id,joined_at,join_type) SELECT instance_id,${user.id},${now()},'link' FROM shared_instance_invites WHERE id = ${inviteId} AND expiration > ${now()} AND (max_uses = 0 OR uses < max_uses) ON CONFLICT(instance_id,user_id) DO UPDATE SET joined_at = excluded.joined_at,join_type = excluded.join_type`,
 				sql`UPDATE shared_instance_invites SET uses = uses + 1 WHERE id = ${inviteId} AND changes() > 0`,
-			])
+			]).pipe(
+				// Reading the share can still fail once they have joined, and trying again joins nobody.
+				Effect.ensuring(usable.core_id ? playersChanged([usable.core_id]) : Effect.void),
+			)
 			// The link ran out in between.
 			if (!share.joined) return yield* Forbidden.of('accessRevoked')
 			return share

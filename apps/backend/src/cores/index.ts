@@ -11,7 +11,6 @@ import {
 	RateLimited,
 	WrongCode,
 } from '@amberite/contracts/backend'
-import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 
@@ -23,6 +22,7 @@ import { Bindings, CallerIp, first, run } from '../common/services'
 import type { Handlers } from '../served'
 import { dropStored, forgetServer, leavingShares } from '../sharing'
 import { accountChanged } from '../social/socket'
+import { loggedOnly, playersChanged } from './link'
 import { reportStorage } from './storage'
 import { sessionTicket } from './tickets'
 import { nowIso, iso } from '../common/time'
@@ -93,12 +93,6 @@ const httpsAddress = (value: string) =>
 				() => invalidAddress('A Core address must use HTTPS'),
 			),
 		),
-	)
-
-/** A call to a Durable Object whose failure is logged and nothing more. */
-const loggedOnly = (what: string, call: () => Promise<unknown>) =>
-	Effect.promise(call).pipe(
-		Effect.catchCause((cause) => Effect.logWarning(what, Cause.squash(cause))),
 	)
 
 /** A Core as its account's Apps see it. Nobody else is told where a Core is. */
@@ -181,6 +175,7 @@ const deleteCore = Effect.fn('cores.deleteCore')(function* (
 	if (!deleted.length) return false
 	yield* tellRemoved([...leaving.readers, ...players]).pipe(
 		Effect.andThen(accountChanged(ownerId, ['cores', 'shares'])),
+		Effect.andThen(playersChanged(leaving.cores.map(({ core_id }) => core_id))),
 		Effect.andThen(dropStored(leaving)),
 		// Without it the Core learns on its next call to the backend.
 		Effect.ensuring(

@@ -59,6 +59,8 @@ pub struct CoreAccess {
     pub changed: broadcast::Sender<Changed>,
     /// Wakes backend sync when a call is owed.
     pub owed: Arc<Notify>,
+    /// Has sync ask who may play on this Core's servers, for their whitelists.
+    pub players: Notify,
     /// Asks the pairing loop for a fresh code (`copal login`).
     pub new_code: Notify,
     /// The link to the backend, which sync holds while paired.
@@ -80,6 +82,7 @@ impl CoreAccess {
             keys,
             changed: broadcast::channel(64).0,
             owed: Arc::new(Notify::new()),
+            players: Notify::new(),
             new_code: Notify::new(),
             link: Mutex::default(),
             sign_ins: Mutex::default(),

@@ -17,25 +17,27 @@ import { iconConfigJson } from '../common/json'
 import { onlineReaders, type OnlineRow, onlineMembers, tellMembers } from '../common/notifications'
 import { writeR2 } from '../common/r2'
 import { Bindings, Origin, run } from '../common/services'
+import { playersChanged } from '../cores/link'
 import { holdingsOf, orderDrops } from '../cores/orders'
 import type { Handlers } from '../served'
 import { type InstanceRow, owned, sharer } from './access'
 import { shareReads, sharesFrom, versionKey } from './pool'
 import { readShare, type SummaryRow, summary, summaryRow } from './read'
+import { coresFollowing } from './servers'
 
 // A share itself: naming and deleting it, its icon, and what it stores. Its first push makes it.
 
 /**
- * What is stored of the shares `which` picks from `shared_instances i`, in R2 and on Cores, and who
- * reads them: read before they go, for `dropStored` and for telling those readers. `remove` runs
- * with the reads, so nobody joins in between unseen.
+ * What is stored of the shares `which` picks from `shared_instances i`, in R2 and on Cores, who
+ * reads them, and the Cores that follow them: read before they go, for `dropStored` and for telling
+ * those readers and Cores. `remove` runs with the reads, so nobody joins in between unseen.
  */
 export const leavingShares = Effect.fn('sharing.shares.leavingShares')(function* (
 	which: Statement.Fragment,
 	...remove: readonly Statement.Statement<unknown>[]
 ) {
 	const sql = yield* D1Client
-	const [rows, holdings, readers] = yield* Effect.orDie(
+	const [rows, holdings, readers, cores] = yield* Effect.orDie(
 		sql.batch([
 			sql<{
 				id: string
@@ -44,6 +46,7 @@ export const leavingShares = Effect.fn('sharing.shares.leavingShares')(function*
 			}>`SELECT i.id, i.icon, v.version FROM shared_instances i LEFT JOIN shared_instance_versions v ON v.instance_id = i.id WHERE ${which}`,
 			holdingsOf(sql, which),
 			onlineReaders(sql, which),
+			coresFollowing(sql, sql`SELECT i.id FROM shared_instances i WHERE ${which}`),
 			...remove,
 		]),
 	)
@@ -51,7 +54,7 @@ export const leavingShares = Effect.fn('sharing.shares.leavingShares')(function*
 		...(version === null ? [] : [versionKey(id, version)]),
 		...(icon === null ? [] : [iconKey(id, uploadOf(icon))]),
 	])
-	return { keys: Arr.dedupe(keys), holdings, readers }
+	return { keys: Arr.dedupe(keys), holdings, readers, cores }
 })
 type Leaving = Effect.Success<ReturnType<typeof leavingShares>>
 
@@ -82,6 +85,7 @@ export const deleteShare = Effect.fn('sharing.shares.deleteShare')(function* (id
 		sql`i.id = ${id}`,
 		sql`DELETE FROM shared_instances WHERE id = ${id}`,
 	)
+	yield* playersChanged(leaving.cores.map(({ core_id }) => core_id))
 	yield* tellMembers(leaving.readers, { id, list: 'users', summary: null })
 	yield* dropStored(leaving)
 })

@@ -85,12 +85,35 @@ impl Insight {
 }
 
 /// The message of a log line: what follows `[HH:MM:SS] [thread/LEVEL]: `, or
-/// `[HH:MM:SS] [thread/LEVEL] [logger]: ` on Forge. `None` for anything else.
+/// `[HH:MM:SS] [thread/LEVEL] [logger]: ` on Forge, or `[HH:MM:SS LEVEL]: ` on Paper. Before
+/// Minecraft 1.7 it is `YYYY-MM-DD HH:MM:SS [LEVEL] `, and Forge adds `[Minecraft-Server] `. `None`
+/// for anything else.
 pub fn message(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix('[')?;
-    let (time, rest) = rest.split_once("] ")?;
-    if time.len() != 8 || !time.bytes().all(|b| b.is_ascii_digit() || b == b':')
+    let digits = |text: &str, separator| {
+        text.bytes().all(|b| b.is_ascii_digit() || b == separator)
+    };
+    if let Some((date, rest)) = line.split_once(' ')
+        && date.len() == 10
+        && digits(date, b'-')
     {
+        let (time, rest) = rest.split_once(" [")?;
+        let (_level, message) = rest.split_once("] ")?;
+        let message = message
+            .strip_prefix("[Minecraft-Server] ")
+            .unwrap_or(message);
+        return (time.len() == 8 && digits(time, b':')).then_some(message);
+    }
+    let rest = line.strip_prefix('[')?;
+    if let Some((head, message)) = rest.split_once("]: ")
+        && let Some((time, level)) = head.split_once(' ')
+        && time.len() == 8
+        && digits(time, b':')
+        && level.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return Some(message);
+    }
+    let (time, rest) = rest.split_once("] ")?;
+    if time.len() != 8 || !digits(time, b':') {
         return None;
     }
     let rest = rest.strip_prefix('[')?;
@@ -146,8 +169,10 @@ pub fn classify(line: &str) -> Line {
     Line::Other
 }
 
-/// A Minecraft player name: 1 to 16 letters, digits, and underscores.
-fn is_name(name: &str) -> bool {
+/// A Minecraft player name: 1 to 16 letters, digits, and underscores. Geyser puts a dot before
+/// those of Bedrock players.
+pub fn is_name(name: &str) -> bool {
+    let name = name.strip_prefix('.').unwrap_or(name);
     (1..=16).contains(&name.len())
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
@@ -188,6 +213,12 @@ mod tests {
         insight
             .read(&checked("There are 0 of a max of 20 players online: "), 6);
         assert!(insight.players.is_empty());
+        assert_eq!(
+            classify(&line(
+                "There are 2 of a max of 20 players online: Alex, .Bed"
+            )),
+            Line::List(vec!["Alex".into(), ".Bed".into()])
+        );
         // Forge puts the logger name after the thread.
         assert_eq!(
             classify(
@@ -196,9 +227,21 @@ mod tests {
             Line::Joined("Steve".into())
         );
         assert_eq!(
-            classify(&line("Done (5.723s)! For help, type \"help\"")),
-            Line::Ready
+            classify("2013-07-01 12:00:00 [INFO] Steve joined the game"),
+            Line::Joined("Steve".into())
         );
+        for head in [
+            HEAD,
+            "[12:00:00 INFO]: ",
+            "2013-07-01 12:00:00 [INFO] [Minecraft-Server] ",
+        ] {
+            assert_eq!(
+                classify(&format!(
+                    "{head}Done (5.723s)! For help, type \"help\""
+                )),
+                Line::Ready
+            );
+        }
     }
 
     #[test]
@@ -207,6 +250,7 @@ mod tests {
             // Chat, the server's say, and a mod's own logger name in the message.
             line("<Mallory> Steve joined the game"),
             line("[Server] Steve joined the game"),
+            "[12:00:00 INFO]: [Server] Steve joined the game".into(),
             line("<Mallory> x]: Notch joined the game"),
             line("Not A Name joined the game"),
             line("ThisNameIsFarTooLongForMinecraft joined the game"),
