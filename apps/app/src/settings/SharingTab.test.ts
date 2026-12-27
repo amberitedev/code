@@ -1,10 +1,8 @@
-import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../i18n.ts'
 import { SetHistoryKept, SharingTabNoDeps } from './SharingTab.ts'
@@ -29,9 +27,7 @@ const scene = Effect.map(HtmlScene.make(SharingTabNoDeps, {}), (scene) =>
 		})
 		// Every version is kept now; share `a` has 12 and `b` has 3.
 		.loaded('history', { kept: null, entries: { a: 12, b: 3 } })
-		.loaded('instances', {})
-		// The slider's number field.
-		.mounted(Locator.className('self-stretch'), FocusInputOnClick),
+		.loaded('instances', {}),
 )
 
 const slider = HtmlLocator.role('slider', { name: 'Versions kept' })

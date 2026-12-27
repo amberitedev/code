@@ -475,7 +475,7 @@ export const ServerManage = Html.component({
 												instanceId: server.serverId,
 												server: {
 													coreId,
-													running: live && server.power === 'running',
+													power: server.power,
 													connected: live,
 												},
 											},

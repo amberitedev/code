@@ -217,9 +217,18 @@ class NotCreated extends Schema.TaggedError<NotCreated>()('NotCreated', {
 	problem: FollowProblem,
 }) {}
 
+/** `name`, or "New server 2", "New server 3" and so on while a server in `taken` has it. */
+export const freeServerName = (name: string, taken: ReadonlyArray<string>) => {
+	const used = new Set(taken.map((each) => each.trim().toLowerCase()))
+	let free = name
+	for (let number = 2; used.has(free.toLowerCase()); number += 1) free = `${name} ${number}`
+	return free
+}
+
 /**
- * Makes a server on a Core and sets it up, or leaves it empty without a `plan`. `acceptEula`
- * accepts Minecraft's EULA first.
+ * Makes a server on a Core and sets it up, or leaves it empty without a `plan`. It is called
+ * `name`, numbered when the Core has a server of that name. `acceptEula` accepts Minecraft's EULA
+ * first.
  */
 export class CreateServer extends Command.Service<CreateServer>()('servers/CreateServer', {
 	args: {
@@ -240,7 +249,9 @@ export class CreateServer extends Command.Service<CreateServer>()('servers/Creat
 					const made = yield* onCore(cores, setup.coreId, (core) =>
 						Effect.gen(function* () {
 							if (acceptEula) yield* core.AcceptEula()
-							return yield* core.CreateServer({ name }).pipe(
+							const servers = yield* Stream.runHead(core.WatchServers())
+							const taken = Option.getOrElse(servers, () => []).map((server) => server.name)
+							return yield* core.CreateServer({ name: freeServerName(name, taken) }).pipe(
 								Effect.catchTags({
 									EulaNotAccepted: () =>
 										Effect.map(core.GetEula(), ({ url }) => Creation.cases.NeedsEula.make({ url })),

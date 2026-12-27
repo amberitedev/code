@@ -1,7 +1,7 @@
 import type { ListedCore } from '@amberite/contracts/backend'
 import { PROTOCOL_VERSION, type StorageStatus } from '@amberite/contracts/core'
 import { OwnedSelect } from '@amberite/ui/components/base/Combobox'
-import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
+import { SliderField } from '@amberite/ui/components/base/Slider'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
@@ -38,12 +38,6 @@ const storage: StorageStatus = {
 	versions: 3,
 }
 
-// Each slider's number field focuses its input on a click anywhere in it.
-const field = (section: string) =>
-	Locator.className('self-stretch').pipe(
-		Locator.inside(HtmlLocator.role('region', { name: section })),
-	)
-
 const health = (protocol: number) => ({ protocol, version: '0.1.0', coreId: 'home' })
 const home = { id: 'home', name: 'Home' }
 
@@ -55,8 +49,6 @@ it.effect('picks a Core, says whether it is reached, and removes it once confirm
 			.loaded('health', health(PROTOCOL_VERSION))
 			.loaded('storage', storage)
 			.loaded('shared', { used: 0, allowance: 0, shares: [] })
-			.expectMount(field('Storage'), FocusInputOnClick({}))
-			.expectMount(field('Daily transfer'), FocusInputOnClick({}))
 			.expect(Locator.text('Online'))
 			.toExist()
 			.childEmit(OwnedSelect, 'picker', { _tag: 'Selected', value: 'attic' })
@@ -93,8 +85,6 @@ it.effect("changes the storage it lends the pool, on that Core's settings", () =
 			.loaded('health', health(PROTOCOL_VERSION))
 			.loaded('storage', storage)
 			.loaded('shared', { used: 0, allowance: 0, shares: [] })
-			.expectMount(field('Storage'), FocusInputOnClick({}))
-			.expectMount(field('Daily transfer'), FocusInputOnClick({}))
 			.change(HtmlLocator.role('slider', { name: 'Storage limit in GiB' }), '30')
 			.expectExact(SaveCoreStorage.make({ core: home, change: { storageCap: 30 * GiB } }))
 			.resolve(SaveCoreStorage, { _tag: 'SaveFailed', core: home })
@@ -121,8 +111,6 @@ it.effect('offers to update a Core that speaks an older protocol', () =>
 			.loaded('health', health(PROTOCOL_VERSION - 1))
 			.loaded('storage', storage)
 			.loaded('shared', { used: 0, allowance: 0, shares: [] })
-			.expectMount(field('Storage'), FocusInputOnClick({}))
-			.expectMount(field('Daily transfer'), FocusInputOnClick({}))
 			.click(HtmlLocator.role('button', { name: 'Update this Core' }))
 			.expectExact(UpdateCore.make({ core: home }))
 			.resolve(UpdateCore, { _tag: 'Updating', core: home, version: '0.2.0' })
@@ -138,5 +126,26 @@ it.effect('offers to update a Core that speaks an older protocol', () =>
 			)
 			.expect(HtmlLocator.role('button', { name: 'Update this Core' }))
 			.toBeDisabled()
+	}),
+)
+
+it.effect('keeps a storage limit between two stops, and lends any limit typed in', () =>
+	Effect.map(HtmlScene.make(CoresSettings, {}), (s) => {
+		const limit = HtmlLocator.role('slider', { name: 'Storage limit in GiB' })
+		s.shared(I18n, englishIntl)
+			.loaded('cores', [core('home', 'Home')])
+			.loaded('reachable', 'online')
+			.loaded('health', health(PROTOCOL_VERSION))
+			.loaded('storage', { ...storage, cap: 23 * GiB })
+			.loaded('shared', { used: 0, allowance: 0, shares: [] })
+			.expectNone()
+			.expect(limit)
+			.toHaveValue('23')
+			.childEmit(SliderField, 'Storage limit in GiB', { _tag: 'Entered', value: 27 })
+			.expectExact(SaveCoreStorage.make({ core: home, change: { storageCap: 27 * GiB } }))
+			.resolve(SaveCoreStorage, { _tag: 'Saved' })
+			.change(limit, '24')
+			.expectExact(SaveCoreStorage.make({ core: home, change: { storageCap: 20 * GiB } }))
+			.resolve(SaveCoreStorage, { _tag: 'Saved' })
 	}),
 )

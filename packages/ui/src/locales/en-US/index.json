@@ -5819,9 +5819,6 @@
   "servers.files.zip-created": {
     "defaultMessage": "ZIP created"
   },
-  "servers.home-address-notice": {
-    "defaultMessage": "People who join this server can see your home address."
-  },
   "servers.installing-banner.description.applying": {
     "defaultMessage": "Applying your installation changes..."
   },

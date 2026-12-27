@@ -1,12 +1,73 @@
 import './Slider.css'
 
-import type { Html } from 'effect/ui/html'
+import * as Schema from 'effect/Schema'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { Input } from './inputs/Input.ts'
 
+const FieldMessage = UiSchema.TaggedEnum({
+	Typed: { text: Schema.String },
+	Committed: { text: Schema.String },
+	Left: {},
+})
+
+/** The number typed, once the user is done with it. */
+const SliderFieldEvents = UiSchema.TaggedEnum({ Entered: { value: Schema.Number } })
+
+/** A slider's number field. It keeps what is typed until the user leaves it or presses Enter. */
+export const SliderField = Html.component({
+	name: 'SliderField',
+	props: Schema.Struct({
+		value: Schema.Number,
+		min: Schema.Number,
+		max: Schema.Number,
+		step: Schema.Number,
+		label: Schema.String,
+		disabled: Schema.Boolean,
+	}),
+	model: Schema.Struct({ typed: Schema.NullOr(Schema.String) }),
+	message: FieldMessage,
+	events: SliderFieldEvents,
+}).make({
+	init: () => ({ typed: null }),
+	update: {
+		Typed: ($, { text }) => $.evolve({ typed: () => text }),
+		Committed: ($, { text }) => {
+			const done = $.evolve({ typed: () => null })
+			return text === '' ? done : done.emit(SliderFieldEvents.Entered({ value: Number(text) }))
+		},
+		// Typing the value it already had sends no change event.
+		Left: ($) => $.evolve({ typed: () => null }),
+	},
+	view: (h, model) => {
+		const { value, min, max, step, label, disabled } = h.props
+		const decimals = (String(step).split('.')[1] ?? '').length
+		const chars = Math.max(min.toFixed(decimals).length, max.toFixed(decimals).length, 2)
+		return Input(h, {
+			value: model.typed ?? value,
+			type: 'number',
+			size: 'medium',
+			min,
+			max,
+			step,
+			disabled,
+			wrapperClass: 'slider-value shrink-0',
+			inputClass: 'text-center',
+			inputAttrs: { 'aria-label': label, style: `--value-chars: ${chars}` },
+			onInput: (typed) => FieldMessage.Typed({ text: String(typed ?? '') }),
+			input: (field) =>
+				field
+					.on('change', ({ value: text }) => FieldMessage.Committed({ text }))
+					.on('blur', FieldMessage.Left()),
+		})
+	},
+})
+
 /**
  * Modrinth's Slider: a range with its ends labelled and a number field beside it. `onInput`
- * follows the drag; `onChange` sends the value once it rests, from the range or the field.
+ * follows the drag; `onChange` sends the value once it rests, from the range or the field. With
+ * `stops` the range moves between round values, while the field takes any `step`.
  */
 export const Slider = <M>(
 	h: Html.H<M>,
@@ -15,6 +76,7 @@ export const Slider = <M>(
 		min,
 		max,
 		step = 1,
+		stops,
 		unit,
 		minLabel,
 		maxLabel,
@@ -29,6 +91,8 @@ export const Slider = <M>(
 		readonly min: number
 		readonly max: number
 		readonly step?: number
+		/** The range stops at the multiples of this and at its two ends. */
+		readonly stops?: number | undefined
 		/** Written after the top label, such as `GiB`. */
 		readonly unit?: string | undefined
 		/** The ends' labels, in place of the numbers. */
@@ -51,13 +115,28 @@ export const Slider = <M>(
 					Math.min(max, Number((min + Math.round((raw - min) / step) * step).toFixed(8))),
 				)
 			: min
+	const within = (raw: number) => Math.max(min, Math.min(max, raw))
 	const snap = (raw: number) => {
+		if (stops !== undefined) {
+			const below = Math.floor(raw / stops) * stops
+			const [low, high] = [within(below), within(below + stops)]
+			return raw - low <= high - raw ? low : high
+		}
 		const near = snapPoints
 			.map((point) => ({ point, distance: Math.abs(point - raw) }))
 			.filter(({ point, distance }) => distance < snapRange && distance < Math.abs(point - value))
 			.toSorted((a, b) => a.distance - b.distance)[0]
 		return near === undefined ? fit(raw) : near.point
 	}
+	// The range's own steps are finer than the stops, so that it can show a value between two.
+	const stopFrom = (key: string) =>
+		stops === undefined
+			? value
+			: key === 'ArrowRight' || key === 'ArrowUp'
+				? within((Math.floor(value / stops) + 1) * stops)
+				: key === 'ArrowLeft' || key === 'ArrowDown'
+					? within((Math.ceil(value / stops) - 1) * stops)
+					: value
 	const at = (point: number) => (max > min ? ((point - min) / (max - min)) * 100 : 0)
 	const percent = at(value)
 	const marks = snapPoints.filter((point) => point > min && point < max)
@@ -71,8 +150,6 @@ export const Slider = <M>(
 				)
 				.style({ left: `${at(point)}%` }),
 		)
-	const decimals = (String(step).split('.')[1] ?? '').length
-	const chars = Math.max(min.toFixed(decimals).length, max.toFixed(decimals).length, 2)
 	const end = (text: string) =>
 		h.span
 			.class('shrink-0 whitespace-nowrap py-2 text-base leading-5 text-secondary')
@@ -108,7 +185,15 @@ export const Slider = <M>(
 									: 'cursor-ew-resize',
 					)
 					.on('input', ({ value: raw }) => onInput(snap(Number(raw))))
-					.on('change', ({ value: raw }) => onChange(snap(Number(raw)))),
+					.on('change', ({ value: raw }) => onChange(snap(Number(raw))))
+					.on(
+						'keydown',
+						({ key }) => {
+							const next = stopFrom(key)
+							return next === value ? undefined : onChange(next)
+						},
+						{ preventDefault: true },
+					),
 				marks.length > 0 &&
 					h.div
 						.class(
@@ -137,18 +222,10 @@ export const Slider = <M>(
 					),
 			),
 		end(maxLabel ?? (unit ? `${max} ${unit}` : String(max))),
-		Input(h, {
-			value,
-			type: 'number',
-			size: 'medium',
-			min,
-			max,
-			step,
-			disabled,
-			wrapperClass: 'slider-value shrink-0',
-			inputClass: 'text-center',
-			inputAttrs: { 'aria-label': label, style: `--value-chars: ${chars}` },
-			input: (field) => field.on('change', ({ value: raw }) => onChange(fit(Number(raw)))),
+		SliderField(h, {
+			key: label,
+			props: { value, min, max, step, label, disabled },
+			onEmit: { Entered: ({ value: entered }) => onChange(fit(entered)) },
 		}),
 	)
 }

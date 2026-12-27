@@ -55,19 +55,6 @@ export const NewServerEvents = UiSchema.TaggedEnum({
 	Hide: {},
 })
 
-const serverName = (plan: SetupPlan, fallback: string) =>
-	SetupPlan.match(plan, {
-		Loader: () => fallback,
-		Project: () => fallback,
-		Modpack: ({ title }) => title,
-		ModpackFile: ({ path }) =>
-			path
-				.split(/[\\/]/)
-				.at(-1)
-				?.replace(/\.mrpack$/i, '') ?? fallback,
-		Instance: ({ name }) => name,
-	})
-
 /**
  * Makes a server on one of the account's Cores: which Core when there are several, the server's
  * setup, then Minecraft's EULA when the Core asks for it. The server is only made once the setup is
@@ -113,7 +100,7 @@ export const NewServer = Html.component({
 							CreateServer.make({
 								coreId: core.id,
 								coreName: core.name,
-								name: plan === null ? t(messages.name) : serverName(plan, t(messages.name)),
+								name: t(messages.name),
 								acceptEula,
 								plan,
 								world,

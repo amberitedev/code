@@ -14,7 +14,7 @@ import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 
 import { ActionFailed } from '../playing/commands.ts'
-import { makeSetUp, SetupPlan } from './setUpServer.ts'
+import { freeServerName, makeSetUp, SetupPlan } from './setUpServer.ts'
 import { initialWorld, type WorldChanges } from './world.ts'
 
 /** A Core whose server has one mod on both sides, and the calls it got, in order. */
@@ -154,3 +154,9 @@ it.effect('a reset goes on when the instance never reached the server', () =>
 		expect(got.at(-1)).toBe('InstallLoader')
 	}),
 )
+
+it('numbers a new server past the ones that have its name', () => {
+	expect(freeServerName('New server', ['Survival'])).toBe('New server')
+	expect(freeServerName('New server', ['new server', 'New server 3'])).toBe('New server 2')
+	expect(freeServerName('New server', ['New server', 'New server 2'])).toBe('New server 3')
+})

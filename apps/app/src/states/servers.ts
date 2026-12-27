@@ -30,7 +30,7 @@ export type State = { readonly at: string; readonly world: World }
 
 const at = (iso: string) => DateTime.makeUnsafe(iso)
 
-const home: ListedCore = {
+export const home: ListedCore = {
 	id: 'home',
 	name: 'Home',
 	version: '0.1.0',
@@ -586,6 +586,10 @@ export const SERVER_STATES: Readonly<Record<string, State>> = {
 
 	overview: page(),
 	'overview-stopped': only({ power: 'stopped', ...off }),
+	'overview-stopped-no-output': page({
+		servers: [running({ power: 'stopped', ...off })],
+		core: { WatchConsole: () => Stream.never },
+	}),
 	'overview-starting': only({ power: 'starting', ...off }),
 	'overview-stopping': only({ power: 'stopping', runningSince: null }),
 	'overview-crashed': only({ power: 'crashed', ...off }),
