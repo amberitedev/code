@@ -111,7 +111,7 @@ const social = Schema.Union([NotSignedIn, SharingUnavailable, BackendRefused])
 const User = { userId: Schema.String }
 
 /** What the App's Rust keeps live of the account over the backend's main socket. */
-const SocialRpcs = RpcGroup.make(
+const LiveRpcs = RpcGroup.make(
 	/** The account once the backend answered or did not, then again after each change. */
 	Rpc.make('WatchAccount', { success: AccountState, stream: true }),
 	/**
@@ -217,7 +217,7 @@ export const DesktopRpcs = RpcGroup.make(
 	Rpc.make('RetryStartup', {}),
 ).merge(
 	AppSettingsRpcs,
-	SocialRpcs,
+	LiveRpcs,
 	AccountRpcs,
 	HostRpcs,
 	SkinRpcs,

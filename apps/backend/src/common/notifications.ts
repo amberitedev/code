@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect'
 import type { Statement } from 'effect/sql'
 
 import { LIVE_SERVER } from '../sharing/access'
-import { type Letter, send } from '../social/socket'
+import { type Letter, send } from '../live/socket'
 
 export interface NotificationRow {
 	id: string

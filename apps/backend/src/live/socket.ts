@@ -15,7 +15,7 @@ import { Headers as HttpHeaders } from 'effect/http'
 import { accountFor, tokenOf } from '../common/auth'
 import { listedShare } from '../sharing/read'
 import { type AccountPart, accountParts, wholeAccount } from './account'
-import { activityHidden } from './preferences'
+import { activityHidden } from '../social/preferences'
 import { all, Bindings, requestServices, run, type Services } from '../common/services'
 import type { Env } from '../common/types'
 
@@ -416,7 +416,7 @@ export const accountChanged = (
 ) => send([{ to: userId, messages, parts }])
 
 /** Hands the App's socket to its account's `AccountHub`. */
-export const mainSocket = Effect.fn('social.socket.mainSocket')(function* (request: Request) {
+export const mainSocket = Effect.fn('live.socket.mainSocket')(function* (request: Request) {
 	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
 		return new Response('WebSocket required', { status: 426 })
 	const account = yield* accountFor(tokenOf(HttpHeaders.fromInput(request.headers)))

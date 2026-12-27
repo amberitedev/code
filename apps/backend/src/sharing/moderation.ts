@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect'
 import { onlineReaders, tellListed } from '../common/notifications'
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { send } from '../social/socket'
+import { send } from '../live/socket'
 
 // Staff tools: accounts barred from sharing (`sharing_blacklist`, checked with each caller's
 // session in `sharer`) and quarantined shares, whose files nobody can read.

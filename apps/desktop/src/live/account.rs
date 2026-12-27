@@ -1,6 +1,6 @@
 //! The signed-in account as the windows watch it: its profile, preferences, Cores, shares, friends
 //! and unread notifications, with each friend's presence. The main socket sends all of it on
-//! connecting and then each change, so nothing here asks the backend, but [`Social::refresh`]
+//! connecting and then each change, so nothing here asks the backend, but [`LiveAccount::refresh`]
 //! when the socket does not open.
 
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ use backend_rpcs::GetAccount;
 
 /// The main socket's view of the account, which `MainSocket` keeps.
 #[derive(Clone)]
-pub struct Social {
+pub struct LiveAccount {
     known: Arc<Mutex<Known>>,
     /// `None` until the backend was asked once, so a window waits instead of showing nobody.
     account: SubscriptionRef<Option<AccountState>>,
@@ -41,7 +41,7 @@ struct Known {
     connection: FriendsConnection,
 }
 
-impl Default for Social {
+impl Default for LiveAccount {
     fn default() -> Self {
         Self {
             known: Arc::new(Mutex::new(Known {
@@ -57,7 +57,7 @@ impl Default for Social {
     }
 }
 
-impl Social {
+impl LiveAccount {
     pub fn account(&self) -> &SubscriptionRef<Option<AccountState>> {
         &self.account
     }
@@ -415,9 +415,9 @@ mod tests {
             }))
             .unwrap()
         };
-        let social = Social::default();
-        assert!(social.changed(account("deleted", 1)).is_empty());
-        let told = social.changed(account("joined", 2));
+        let live = LiveAccount::default();
+        assert!(live.changed(account("deleted", 1)).is_empty());
+        let told = live.changed(account("joined", 2));
         assert!(matches!(
             told.as_slice(),
             [(pushed, ShareChange::Version(2)), (deleted, ShareChange::Other)]
