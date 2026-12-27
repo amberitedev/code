@@ -146,7 +146,7 @@ mod tests {
         .unwrap();
         set_sessions(&engine.sessions, Some(&credentials()));
 
-        let live = crate::live::LiveAccount::default();
+        let live = crate::live::account::LiveAccount::default();
         live.connecting("imported-user");
         assert!(live.account().get().is_none(), "nothing is known yet");
         live.refresh(&engine.sessions).await.unwrap();
