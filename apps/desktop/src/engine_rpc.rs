@@ -104,7 +104,7 @@ pub fn plugin<R: Runtime>(
             |builder| crate::library::rpc::handlers(builder, startup)
         })
         .include(|builder| {
-            crate::friends::rpc::handlers(builder, startup.clone(), presence)
+            crate::live::rpc::handlers(builder, startup.clone(), presence)
         })
         .include(|builder| settings_handlers(builder, startup))
         .include(|builder| crate::accounts::rpc::handlers(builder, accounts))

@@ -188,7 +188,7 @@ fn changed(db: &SqliteClient) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::friends::state::MainSocket;
+    use crate::live::MainSocket;
     use backend_rpcs::RefreshSession;
     use engine::sharing::backend::fake::FakeBackend;
 

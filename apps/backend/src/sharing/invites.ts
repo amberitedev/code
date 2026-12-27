@@ -28,7 +28,7 @@ import { first, run } from '../common/services'
 import { playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { invitableUsers } from '../social/preferences'
-import { accountChanged } from '../social/socket'
+import { accountChanged } from '../live/socket'
 import {
 	type InstanceRow,
 	LIVE_SERVER,

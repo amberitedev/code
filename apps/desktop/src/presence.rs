@@ -3,7 +3,7 @@ use engine::state::ProcessMetadata;
 use std::sync::Arc;
 
 use crate::discord::DiscordGuard;
-use crate::friends::state::MainSocket;
+use crate::live::MainSocket;
 
 /// Long-running social integrations.
 pub struct Presence {

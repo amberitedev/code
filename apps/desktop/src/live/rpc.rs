@@ -12,7 +12,7 @@ use crate::engine_handle::EngineHandle;
 use crate::presence::Presence;
 use crate::state::Desktop;
 
-use super::state::account;
+use super::account::account;
 
 rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
 rsfx::import!({ BackendRefused, NotSignedIn, SharingUnavailable } from "@amberite/contracts/engine");
@@ -29,15 +29,15 @@ pub fn handlers(
     presence: Arc<Presence>,
 ) -> RpcServerBuilder<DesktopRpcs> {
     let startup = move || startup.clone();
-    let social = {
+    let live = {
         let presence = Arc::clone(&presence);
-        move || presence.main_socket.social().clone()
+        move || presence.main_socket.live().clone()
     };
     builder
         .handle_stream({
-            let social = social.clone();
+            let live = live.clone();
             move |_: WatchAccount, _| {
-                social()
+                live()
                     .account()
                     .changes()
                     .filter_map(|account| std::future::ready(account.map(Ok)))
@@ -54,18 +54,18 @@ pub fn handlers(
             }
         })
         .handle_stream({
-            let social = social.clone();
+            let live = live.clone();
             move |_: WatchFriends, _| {
-                social()
+                live()
                     .friends()
                     .changes()
                     .filter_map(|friends| std::future::ready(friends.map(Ok)))
             }
         })
         .handle_stream({
-            let social = social.clone();
+            let live = live.clone();
             move |_: WatchNotifications, _| {
-                social().notifications().changes().map(Ok)
+                live().notifications().changes().map(Ok)
             }
         })
         .handle({
@@ -129,9 +129,9 @@ pub fn handlers(
             }
         })
         .handle({
-            let (startup, social) = (startup.clone(), social.clone());
+            let (startup, live) = (startup.clone(), live.clone());
             move |DeclineShareInvite { shared_instance_id }, _| {
-                let (startup, social) = (startup(), social());
+                let (startup, live) = (startup(), live());
                 async move {
                     let desktop = ready(startup).await?;
                     let answered = shared_instance_id.clone();
@@ -142,13 +142,13 @@ pub fn handlers(
                         },
                     )
                     .await?;
-                    social.answered(&answered);
+                    live.answered(&answered);
                     Ok(())
                 }
             }
         })
         .handle(move |ReadNotification { id }, _| {
-            let (startup, social) = (startup(), social());
+            let (startup, live) = (startup(), live());
             async move {
                 let desktop = ready(startup).await?;
                 call(
@@ -156,7 +156,7 @@ pub fn handlers(
                     backend_rpcs::ReadNotification { id: id.clone() },
                 )
                 .await?;
-                social.read(&id);
+                live.read(&id);
                 Ok(())
             }
         })
@@ -171,18 +171,18 @@ async fn ready<E>(startup: EngineHandle) -> Result<Desktop, Failure<E>> {
 }
 
 /// What every call here fails with.
-trait SocialError:
+trait CallError:
     From<NotSignedIn> + From<SharingUnavailable> + From<BackendRefused>
 {
 }
 
-impl<E> SocialError for E where
+impl<E> CallError for E where
     E: From<NotSignedIn> + From<SharingUnavailable> + From<BackendRefused>
 {
 }
 
 /// One call to the backend as the signed-in account.
-async fn call<R, E: SocialError>(
+async fn call<R, E: CallError>(
     sessions: &Sessions,
     payload: R,
 ) -> Result<R::Success, Failure<E>>
@@ -209,7 +209,7 @@ where
 
 /// After a change this App made to its account: the backend sends it on the socket, so only a
 /// closed socket has anything to do, which is to open.
-async fn changed<E: SocialError>(
+async fn changed<E: CallError>(
     presence: &Presence,
     desktop: &Desktop,
 ) -> Result<(), Failure<E>> {
@@ -217,7 +217,7 @@ async fn changed<E: SocialError>(
     socket.connect(desktop).await.map_err(unavailable)
 }
 
-fn unavailable<E: SocialError>(error: impl std::fmt::Display) -> Failure<E> {
+fn unavailable<E: CallError>(error: impl std::fmt::Display) -> Failure<E> {
     Failure::Fail(
         SharingUnavailable {
             cause: Json(format!("{error:#}").into()),

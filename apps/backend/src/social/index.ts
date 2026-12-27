@@ -29,9 +29,9 @@ import type { UserRow } from '../common/types'
 import { coresPlayedBy, playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { dropStored, leavingShares } from '../sharing'
-import { wholeAccount } from './account'
+import { wholeAccount } from '../live/account'
 import { blockedEitherWay, patchPreferences, preferences, withDefaults } from './preferences'
-import { accountChanged, onlineFriends, send } from './socket'
+import { accountChanged, onlineFriends, send } from '../live/socket'
 import { nowIso } from '../common/time'
 
 type FriendRow = { user_id: string; friend_id: string; accepted: number; created: string }

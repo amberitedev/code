@@ -17,7 +17,7 @@ import { all, Bindings, first } from '../common/services'
 import { nowIso } from '../common/time'
 import { accountsChanged } from '../cores/link'
 import type { Handlers } from '../served'
-import { accountChanged } from '../social/socket'
+import { accountChanged } from '../live/socket'
 import { checkProof, type ProvenAccount } from './proof'
 
 /** A new account whose main Minecraft account is `proven`, as statements for the caller's batch. */

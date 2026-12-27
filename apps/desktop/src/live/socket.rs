@@ -1,4 +1,4 @@
-use super::social::Social;
+use super::account::{LiveAccount, account};
 use crate::accounts::state::ModrinthCredentials;
 use crate::presence::Presence;
 use crate::state::Desktop;
@@ -62,7 +62,7 @@ pub struct MainSocket {
     connection_generation: Arc<AtomicU64>,
     /// When the backend last sent the whole account, or was asked to.
     read: SyncMutex<Option<Instant>>,
-    social: Social,
+    live: LiveAccount,
 }
 
 impl Default for MainSocket {
@@ -78,7 +78,7 @@ impl MainSocket {
             connection_lock: Mutex::new(()),
             connection_generation: Arc::new(AtomicU64::new(0)),
             read: SyncMutex::new(None),
-            social: Social::default(),
+            live: LiveAccount::default(),
         }
     }
 
@@ -100,9 +100,9 @@ impl MainSocket {
         if let Some(credentials) = credentials
             && let Some(socket_base) =
                 engine::self_hosted::accounts::socket_base(sessions)
-            && let Some(account) = super::account(sessions).ok().flatten()
+            && let Some(account) = account(sessions).ok().flatten()
         {
-            self.social.connecting(&account.user_id);
+            self.live.connecting(&account.user_id);
             let playing = playing(state);
             // Sent as it opens, so friends hear once of an App that comes back to a running game.
             let query = playing.as_ref().map_or_else(String::new, |name| {
@@ -144,7 +144,7 @@ impl MainSocket {
 
                     let opened = Instant::now();
                     *self.read.lock().expect("not poisoned") = Some(opened);
-                    self.social.connected(true);
+                    self.live.connected(true);
                     // Changes to shares made while the socket was closed were never told.
                     engine::changes::shares(state.engine());
                     // A game that started or ended while it opened.
@@ -156,7 +156,7 @@ impl MainSocket {
                     let write_handle = self.write.clone();
                     let connection_generation_handle =
                         self.connection_generation.clone();
-                    let social = self.social.clone();
+                    let live = self.live.clone();
                     let engine = std::sync::Arc::clone(state.engine());
 
                     tokio::spawn(async move {
@@ -210,16 +210,16 @@ impl MainSocket {
 
                                     match server_message {
                                         MainServerMessage::StatusUpdate { status } => {
-                                            social.set_status(status);
+                                            live.set_status(status);
                                         },
                                         MainServerMessage::UserOffline { id } => {
-                                            social.set_offline(&id);
+                                            live.set_offline(&id);
                                         }
                                         MainServerMessage::FriendStatuses { statuses } => {
-                                            social.set_online(statuses);
+                                            live.set_online(statuses);
                                         }
                                         MainServerMessage::AccountChanged { account } => {
-                                            for (share, change) in social.changed(account) {
+                                            for (share, change) in live.changed(account) {
                                                 tell(&engine, &share, change).await;
                                             }
                                         }
@@ -227,12 +227,12 @@ impl MainSocket {
                                         MainServerMessage::FriendRequest { .. }
                                         | MainServerMessage::FriendRequestRejected { .. } => {}
                                         MainServerMessage::Notified { notification } => {
-                                            social.notified(notification);
+                                            live.notified(notification);
                                         }
 
                                         MainServerMessage::SharedInstanceChanged { shared_instance_id, list, summary } => {
                                             if let Some(summary) = &summary {
-                                                social.share_changed(&shared_instance_id, summary.clone());
+                                                live.share_changed(&shared_instance_id, summary.clone());
                                             }
                                             let change = ShareChange::of(&list, summary.flatten());
                                             tell(&engine, &shared_instance_id, change).await;
@@ -258,9 +258,9 @@ impl MainSocket {
                             {
                                 *write = None;
                                 if opened.elapsed() > HELD {
-                                    social.lost();
+                                    live.lost();
                                 } else {
-                                    social.connected(false);
+                                    live.connected(false);
                                 }
                                 engine::changes::shares_untold(&engine);
                             }
@@ -281,17 +281,17 @@ impl MainSocket {
                             .await?
                             .is_none()
                     {
-                        self.social.forget();
+                        self.live.forget();
                         return Ok(());
                     }
                     tracing::error!("Error connecting to main socket: {e:?}");
-                    let read = self.social.refresh(sessions).await;
-                    self.social.connected(false);
+                    let read = self.live.refresh(sessions).await;
+                    self.live.connected(false);
                     return read;
                 }
             }
         } else {
-            self.social.forget();
+            self.live.forget();
         }
 
         Ok(())
@@ -352,7 +352,7 @@ impl MainSocket {
     #[tracing::instrument(skip(self))]
     pub async fn disconnect(&self) -> engine::Result<()> {
         self.close().await?;
-        self.social.forget();
+        self.live.forget();
         Ok(())
     }
 
@@ -371,7 +371,7 @@ impl MainSocket {
         let write_half = write_lock.take();
         drop(write_lock);
 
-        self.social.connected(false);
+        self.live.connected(false);
 
         if let Some(mut write_half) = write_half {
             SinkExt::close(&mut write_half).await?;
@@ -409,8 +409,8 @@ impl MainSocket {
     }
 
     /// The friends list and unread notifications, live.
-    pub fn social(&self) -> &Social {
-        &self.social
+    pub fn live(&self) -> &LiveAccount {
+        &self.live
     }
 
     pub async fn is_connected(&self) -> bool {

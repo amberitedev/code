@@ -17,7 +17,7 @@ import { Headers } from 'effect/http'
 import { listedCoreFor, tokenOf } from '../common/auth'
 import { Bindings, run } from '../common/services'
 import { nowIso } from '../common/time'
-import { accountChanged } from '../social/socket'
+import { accountChanged } from '../live/socket'
 import { orderMissed } from './orders'
 import type { Env } from '../common/types'
 
