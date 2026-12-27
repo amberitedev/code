@@ -76,10 +76,6 @@ const messages = defineMessages({
 		id: 'creation-flow.modal.uploading.mrpack-file-label',
 		defaultMessage: '.mrpack file',
 	},
-	homeAddress: {
-		id: 'servers.home-address-notice',
-		defaultMessage: 'People who join this server can see your home address.',
-	},
 	beforeReset: {
 		id: 'creation-flow.modal.final-config.backup.before-reset-server.name',
 		defaultMessage: 'Before reset server',
@@ -440,8 +436,6 @@ export const ServerSetup = Html.component({
 									fresh: reset === null,
 									onChange: (changes) => Message.ChangedWorld({ changes }),
 								}),
-						reset === null &&
-							h.p.class('m-0 text-sm leading-5 text-secondary').children(t(messages.homeAddress)),
 						reset !== null &&
 							InlineBackup(h, {
 								key: 'backup',
