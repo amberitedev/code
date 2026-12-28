@@ -12,7 +12,7 @@ const user = (id: string) => ({ id, username: id, displayName: null, avatarUrl: 
 const pick = (value: string) => ({ _tag: 'Picked', value, reason: 'item-press' }) as const
 
 it.effect('sends requests to everyone picked, and not to one taken back', () =>
-	Effect.map(HtmlScene.make(AddFriendsRowNoDeps, { large: true }), (scene) =>
+	Effect.map(HtmlScene.make(AddFriendsRowNoDeps, {}), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('friends', { userId: 'me', friends: [], blocked: [], connection: 'online' })

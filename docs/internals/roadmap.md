@@ -45,8 +45,9 @@ milestones: the **alpha** is the first build other people install, and it goes t
   and the backend only introduces them. Two strict routers cannot connect, and the App says so.
 - **Website.** Static: landing page, downloads, links that open the App, terms and privacy.
   Nothing on it needs an account.
-- **Look.** Modrinth's layout and orange stay. None of Modrinth's branding does. The word
-  "Modrinth" stays only where it names where content comes from.
+- **Look.** Page layout and the orange follow Modrinth. Buttons, switches, tabs, inputs and corners
+  are ours, and work that matches Modrinth must not replace them. None of Modrinth's branding
+  stays: the word appears only where it names where content comes from.
 - **Platforms.** Windows and Linux for the alpha, and macOS by the release. Unsigned, so Windows
   shows a warning on install.
 - **Cost.** The backend stays at $0. Shared files and game traffic never pass through it.

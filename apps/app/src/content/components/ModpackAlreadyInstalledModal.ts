@@ -82,7 +82,7 @@ export const ModpackAlreadyInstalledModal = Html.component({
 					}),
 				),
 				actions: h.div.class('flex justify-end gap-2').children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', Message.Closed())
 						.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
 					found !== null &&

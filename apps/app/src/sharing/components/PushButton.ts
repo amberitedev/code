@@ -81,7 +81,7 @@ const PushButtonNoDeps = Html.component({
 		return h.div.class('contents').children(
 			shown &&
 				Button(h, {
-					type: primary ? 'colored' : 'outlined',
+					type: primary ? 'colored' : 'base',
 					color: primary ? 'blue' : undefined,
 					size: 'lg',
 					disabled: disabled || offline || push !== undefined,

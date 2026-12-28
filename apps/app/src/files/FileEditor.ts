@@ -165,7 +165,7 @@ export const FileEditor = <M>(
 ) =>
 	h.div
 		.class(
-			'relative flex h-[300px] flex-col overflow-hidden rounded-[20px] border border-solid border-surface-4 shadow-sm',
+			'relative flex h-[300px] flex-col overflow-hidden rounded-xl border border-solid border-surface-4 shadow-sm',
 		)
 		.onMount(FillPage())
 		.children(
@@ -308,7 +308,7 @@ const SearchBar = <M>(
 								}),
 							),
 						...(['replace', 'replaceAll'] as const).map((kind) =>
-							Button(h, { type: 'outlined', disabled: readOnly || total === 0 })
+							Button(h, { disabled: readOnly || total === 0 })
 								.class('!h-8 whitespace-nowrap px-2 text-sm disabled:opacity-50')
 								.on('click', step(kind))
 								.children(t(messages[kind])),

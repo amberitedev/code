@@ -115,7 +115,7 @@ export const PickedProjectCard = <M>(
 		version = false,
 	}: { readonly intl: VIntl; readonly project: PickedProject; readonly version?: boolean },
 ) =>
-	h.div.class('flex items-center gap-2.5 rounded-[20px] bg-surface-2 p-3').children(
+	h.div.class('flex items-center gap-2.5 rounded-xl bg-surface-2 p-3').children(
 		h.div
 			.class('size-14 shrink-0 overflow-hidden rounded-2xl border border-solid border-surface-5')
 			.children(

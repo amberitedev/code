@@ -39,7 +39,7 @@ const sizeClasses = {
 	'64px': 'size-16 rounded-2xl shadow-sm',
 	/** As large as `64px`, with the corners a page's header gives it. */
 	header: 'size-16 rounded-xl',
-	'112px': 'size-28 rounded-[20px]',
+	'112px': 'size-28 rounded-xl',
 	fill: 'size-full',
 }
 

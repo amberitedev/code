@@ -23,7 +23,6 @@ export const Tabs = <M>(
 		value,
 		tabs,
 		wrap = false,
-		color = 'brand',
 		size = 'default',
 		disabled = false,
 		onChange,
@@ -33,7 +32,6 @@ export const Tabs = <M>(
 		readonly value: string
 		readonly tabs: ReadonlyArray<TabsTab>
 		readonly wrap?: boolean
-		readonly color?: 'brand' | 'gray'
 		readonly size?: 'default' | 'large'
 		readonly disabled?: boolean
 		readonly onChange?: ((tab: TabsTab) => M) | undefined
@@ -55,9 +53,9 @@ export const Tabs = <M>(
 				.list(
 					kitTabs.root(
 						h.div.class(
-							'inline-flex w-fit items-center gap-1 border border-solid border-surface-5 shadow-xs',
+							'inline-flex w-fit items-center gap-1 rounded-xl border border-solid border-surface-5',
 							wrap ? 'h-auto max-w-full flex-wrap' : 'overflow-x-auto',
-							size === 'large' ? 'rounded-[14px] p-[3px]' : 'rounded-xl p-0.5',
+							size === 'large' ? 'p-[3px]' : 'p-0.5',
 							!wrap && (size === 'large' ? 'h-[42px]' : 'h-[38px]'),
 						),
 					),
@@ -71,17 +69,12 @@ export const Tabs = <M>(
 									.key(tab.value)
 									.disabled(disabled)
 									.class(
-										'flex min-h-6 shrink-0 cursor-pointer items-center justify-center gap-2 border border-solid outline-hidden transition-all active:scale-[0.97] focus-visible:ring-4 focus-visible:ring-brand-shadow disabled:cursor-not-allowed disabled:opacity-50',
+										'flex min-h-6 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 outline-hidden transition-all active:scale-[0.97] focus-visible:ring-4 focus-visible:ring-brand-shadow disabled:cursor-not-allowed disabled:opacity-50',
 										wrap ? 'h-8' : 'h-full',
-										size === 'large'
-											? 'rounded-xl px-3 text-base font-semibold'
-											: 'rounded-[10px] px-2.5 text-sm font-medium',
+										size === 'large' ? 'px-3 text-base font-medium' : 'px-2.5 text-sm font-medium',
 										selected
-											? color === 'gray'
-												? 'border-surface-5 bg-surface-4 text-contrast'
-												: 'border-button-textSelected bg-button-bgSelected text-button-textSelected'
-											: 'border-transparent bg-transparent hover:bg-surface-4',
-										!selected && (size === 'large' ? 'text-contrast' : 'text-primary'),
+											? 'bg-button-bgSelected text-button-textSelected'
+											: 'bg-transparent text-primary hover:bg-surface-4',
 									),
 								value: tab.value,
 							})
@@ -90,11 +83,7 @@ export const Tabs = <M>(
 									.icon?.(h)
 									.class(
 										'size-5 shrink-0',
-										selected
-											? color === 'gray'
-												? 'text-contrast'
-												: 'text-button-textSelected'
-											: 'text-secondary',
+										selected ? 'text-button-textSelected' : 'text-secondary',
 									),
 								tab.label && h.span.class('text-nowrap').children(tab.label),
 								afterLabel?.(tab),

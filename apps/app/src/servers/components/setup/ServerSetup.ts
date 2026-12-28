@@ -505,7 +505,7 @@ export const ServerSetup = Html.component({
 					actions:
 						stage !== 'type' &&
 						h.div.class('mt-4 flex flex-col justify-end gap-2 sm:flex-row').children(
-							Button(h, { type: 'outlined', disabled: running })
+							Button(h, { disabled: running })
 								.on('click', Message.ClickedBack())
 								.children(LeftArrowIcon(h), t(commonMessages.backButton)),
 							stage === 'custom' &&

@@ -96,6 +96,7 @@ html {
 	--color-super-raised-bg: var(--surface-4);
 	--color-button-bg: rgba(90, 60, 30, 0.08);
 	--color-checkbox-bg: var(--surface-4);
+	--color-toggle-handle: #a3968a;
 	--color-avatar-outline: rgb(0 0 0 / 10%);
 	--color-button-bg-hover: rgba(90, 60, 30, 0.13);
 	--color-clear-button-bg-hover: var(--color-button-bg);
@@ -145,7 +146,6 @@ html {
 	--shadow-floating: 0 2px 6px rgba(40, 30, 20, 0.1), 0 16px 40px rgba(40, 30, 20, 0.18);
 	--modal-scrim: rgba(40, 30, 20, 0.35);
 	--shadow-key: 0 1px 0 rgba(40, 30, 20, 0.1);
-	--shadow-key-pressed: none;
 	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-2) 0%, var(--surface-2) 100%);
 	--brand-gradient-button: rgba(90, 60, 30, 0.08);
@@ -192,11 +192,13 @@ html {
 	--gap-md: 0.75rem;
 	--gap-lg: 1rem;
 	--gap-xl: 1.5rem;
-	--radius-xs: 0.25rem;
-	--radius-sm: 0.5rem;
-	--radius-md: 0.75rem;
-	--radius-lg: 1rem;
-	--radius-xl: 1.25rem;
+	--radius-control: 8px;
+	--radius-panel: 12px;
+	--radius-xs: 4px;
+	--radius-sm: var(--radius-control);
+	--radius-md: var(--radius-control);
+	--radius-lg: var(--radius-panel);
+	--radius-xl: var(--radius-panel);
 	--radius-max: 999999999px;
 	--color-tooltip-text: var(--color-contrast);
 	--color-tooltip-bg: var(--surface-3);
@@ -310,6 +312,7 @@ html {
 	--color-super-raised-bg: var(--surface-4);
 	--color-button-bg: var(--surface-4);
 	--color-checkbox-bg: var(--surface-2);
+	--color-toggle-handle: #8b857d;
 	--color-avatar-outline: rgb(255 255 255 / 15%);
 	--color-button-bg-hover: var(--surface-5);
 	--color-clear-button-bg-hover: var(--color-button-bg);
@@ -355,7 +358,6 @@ html {
 	--shadow-floating: 0 2px 6px rgba(0, 0, 0, 0.4), 0 16px 48px rgba(0, 0, 0, 0.6);
 	--modal-scrim: linear-gradient(to bottom, rgba(32, 32, 32, 0.52) 0%, rgba(12, 12, 12, 0.95) 100%);
 	--shadow-key: 0 1px 0 rgba(0, 0, 0, 0.28);
-	--shadow-key-pressed: none;
 	--brand-gradient-bg: linear-gradient(0deg, var(--color-chrome) 0%, var(--color-chrome) 100%);
 	--brand-gradient-strong-bg: linear-gradient(270deg, var(--surface-1) 0%, var(--surface-1) 100%);
 	--brand-gradient-button: var(--surface-4);
@@ -403,6 +405,7 @@ html {
 	--surface-4: #222120;
 	--surface-5: #2e2c29;
 	--color-checkbox-bg: var(--surface-4);
+	--color-toggle-handle: #7d7871;
 	--color-avatar-outline: rgb(255 255 255 / 5%);
 	--color-chrome: #000000;
 	--color-input-bg: var(--surface-3);
@@ -416,7 +419,6 @@ html {
 	--shadow-key: 0 1px 0 rgba(255, 244, 228, 0.06);
 	--shadow-card: inset 0 1px 0 rgba(255, 244, 228, 0.07);
 	--shadow-floating: 0 0 0 1px rgba(255, 244, 228, 0.08), 0 16px 48px rgba(0, 0, 0, 0.9);
-	--shadow-key-pressed: none;
 	--color-clear-button-bg-hover: var(--color-button-bg);
 	--color-orange-accent-button-bg-hover: var(--surface-5);
 	--color-left-nav-button-bg-hover: var(--surface-4);
@@ -434,6 +436,7 @@ html {
 	--surface-3: #322922;
 	--surface-4: #40352c;
 	--surface-5: #4b3f35;
+	--color-toggle-handle: #8d8178;
 	--color-chrome: #16120f;
 	--color-input-bg: var(--surface-3);
 	--color-button-bg-selected: #5e4f42;
@@ -455,6 +458,7 @@ html {
 	--surface-3: #232421;
 	--surface-4: #3a3b38;
 	--surface-5: #5a5c58;
+	--color-toggle-handle: #9a9c97;
 	--color-button-bg: #3a3b38;
 	--color-base: #c3c4b3;
 	--color-secondary: #9b9e98;

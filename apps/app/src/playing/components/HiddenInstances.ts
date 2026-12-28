@@ -661,13 +661,13 @@ const hiddenRow = <R>(
 	h.div
 		.key(row.id)
 		.class(
-			'card-surface relative flex items-center gap-3 rounded-[20px] border-0 p-3 shadow-none transition-[filter] hover:brightness-110',
+			'card-surface relative flex items-center gap-3 rounded-xl border-0 p-3 shadow-none transition-[filter] hover:brightness-110',
 		)
 		.children(
 			h.button
 				.attrs({ type: 'button', 'aria-label': row.label })
 				.class(
-					'absolute inset-0 z-[1] cursor-pointer rounded-[20px] border-none bg-transparent -outline-offset-2',
+					'absolute inset-0 z-[1] cursor-pointer rounded-xl border-none bg-transparent -outline-offset-2',
 				)
 				.on('click', () => row.onClick),
 			h.div

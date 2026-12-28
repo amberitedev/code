@@ -31,7 +31,7 @@ const messages = defineMessages({
 
 const Frame = <M>(h: Html.H<M>) =>
 	h.div.class(
-		'relative min-w-full overflow-hidden rounded-[20px] border border-solid border-surface-5 bg-surface-3 p-4 shadow-[0px_4px_8px_0px_rgba(0,0,0,0.1),0px_1px_3px_0px_rgba(0,0,0,0.2)]',
+		'relative min-w-full overflow-hidden rounded-xl border border-solid border-surface-5 bg-surface-3 p-4 shadow-[0px_4px_8px_0px_rgba(0,0,0,0.1),0px_1px_3px_0px_rgba(0,0,0,0.2)]',
 	)
 
 const Dismiss = <M>(h: Html.H<M>, intl: VIntl, onDismiss: M) =>
@@ -112,9 +112,7 @@ export const InstanceInviteToast = <M, R = never>(
 						Button(h, { type: 'colored', color: 'brand' })
 							.on('click', onReview)
 							.children(EyeIcon(h), t(messages.review)),
-						Button(h, { type: 'outlined' })
-							.on('click', onDecline)
-							.children(XIcon(h), t(messages.decline)),
+						Button(h).on('click', onDecline).children(XIcon(h), t(messages.decline)),
 					),
 			),
 		),
@@ -179,9 +177,7 @@ export const InstanceReadyToast = <M, R = never>(
 								Button(h, { type: 'colored', color: 'brand' })
 									.on('click', onLaunch)
 									.children(t(messages.launchGame)),
-								Button(h, { type: 'outlined' })
-									.on('click', onOpenInstance)
-									.children(t(messages.instance)),
+								Button(h).on('click', onOpenInstance).children(t(messages.instance)),
 							),
 					),
 			),

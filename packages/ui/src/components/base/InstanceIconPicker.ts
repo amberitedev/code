@@ -59,17 +59,15 @@ export const InstanceIconPicker = <M, R = never>(
 						),
 			),
 		h.div.class('flex flex-col gap-1.5').children(
-			Button(h, { type: 'outlined' })
-				.on('click', onUpload)
-				.children(UploadIcon(h), intl.formatMessage(messages.upload)),
-			Button(h, { type: 'outlined', disabled: randomizing })
+			Button(h).on('click', onUpload).children(UploadIcon(h), intl.formatMessage(messages.upload)),
+			Button(h, { disabled: randomizing })
 				.class('disabled:!cursor-default')
 				.on('click', onRandomize)
 				.children(
 					randomizing ? SpinnerIcon(h).key('spinner') : RefreshCwIcon(h).key('refresh'),
 					intl.formatMessage(messages.randomize),
 				),
-			Button(h, { type: 'outlined' })
+			Button(h)
 				.on('click', onCustomize)
 				.children(PaletteIcon(h), intl.formatMessage(messages.customize)),
 		),

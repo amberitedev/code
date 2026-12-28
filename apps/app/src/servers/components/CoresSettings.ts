@@ -285,7 +285,7 @@ export const CoresSettings = Html.component({
 			if (core === undefined)
 				return h.div.class('flex items-center justify-between gap-4').children(
 					h.span.class('text-secondary').children('No Cores'),
-					Button(h, {})
+					Button(h)
 						.on('click', Message.ToggledAdd({ open: true }))
 						.children(PlusIcon(h), 'Add Core'),
 					addCore,
@@ -409,11 +409,7 @@ export const CoresSettings = Html.component({
 						),
 				],
 				h.div.children(
-					Button(h, {
-						type: 'colored',
-						color: 'red',
-						disabled: h.isRunning(RemoveCore),
-					})
+					Button(h, { type: 'colored', color: 'red', disabled: h.isRunning(RemoveCore) })
 						.on('click', Message.ClickedRemove({ core: picked }))
 						.children(UnlinkIcon(h), 'Remove Core'),
 				),

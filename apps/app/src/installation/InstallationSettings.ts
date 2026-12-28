@@ -350,9 +350,7 @@ export const InstallationSettings = Html.component({
 						: []),
 				]
 				return h.div
-					.class(
-						'card-surface flex flex-col gap-2.5 rounded-[20px] border-surface-5 p-4 shadow-none',
-					)
+					.class('card-surface flex flex-col gap-2.5 rounded-xl border-surface-5 p-4 shadow-none')
 					.children(
 						rows.map(([label, value]) =>
 							h.div
@@ -403,7 +401,7 @@ export const InstallationSettings = Html.component({
 					),
 					h.div
 						.class(
-							'card-surface flex items-center gap-2.5 rounded-[20px] border-surface-5 p-3 shadow-none',
+							'card-surface flex items-center gap-2.5 rounded-xl border-surface-5 p-3 shadow-none',
 						)
 						.children(
 							AutoLink(h, { to: link })
@@ -643,7 +641,7 @@ export const InstallationSettings = Html.component({
 					heading(t(messages.edit)),
 					h.div
 						.class(
-							'card-surface flex flex-col gap-3 rounded-[20px] border-surface-5 bg-transparent p-4 shadow-none',
+							'card-surface flex flex-col gap-3 rounded-xl border-surface-5 bg-transparent p-4 shadow-none',
 						)
 						.children(
 							field(
@@ -742,7 +740,7 @@ export const InstallationSettings = Html.component({
 											t(running === 'save' ? messages.saving : commonMessages.saveButton),
 										),
 								),
-								Button(h, { type: 'outlined' })
+								Button(h)
 									.on('click', Message.Edited({ draft: null }))
 									.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 							),

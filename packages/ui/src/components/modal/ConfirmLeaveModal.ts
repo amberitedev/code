@@ -73,7 +73,7 @@ export const ConfirmLeaveModal = Html.component({
 					}).class('shadow-none'),
 				),
 				actions: h.div.class('flex justify-end gap-2').children(
-					Button(h, { type: 'outlined' })
+					Button(h)
 						.on('click', Message.ClickedStay())
 						.children(XIcon(h), ` ${h.props.stayLabel ?? formatMessage(messages.stay)} `),
 					Button(h, { type: 'colored', color: 'red' })

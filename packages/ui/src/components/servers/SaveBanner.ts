@@ -39,7 +39,7 @@ export const SaveBanner = <M>(
 			h.div
 				.attrs({ role: 'toolbar', 'aria-label': 'Unsaved changes' })
 				.class(
-					'relative flex w-full items-center gap-1.5 overflow-clip rounded-[20px] border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)]',
+					'relative flex w-full items-center gap-1.5 overflow-clip rounded-xl border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)]',
 				)
 				.children(
 					h.p.class('m-0 text-sm font-semibold md:text-base').children('You have unsaved changes.'),

@@ -137,7 +137,7 @@ export const FloatingActionBar = <M, R = never>(
 			h.div
 				.attrs({ role: 'toolbar', 'aria-label': label })
 				.class(
-					'pointer-events-auto relative mx-auto flex w-fit min-w-[min(560px,100%)] max-w-full items-center gap-1.5 overflow-clip rounded-[20px] border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)] md:max-w-[75%]',
+					'pointer-events-auto relative mx-auto flex w-fit min-w-[min(560px,100%)] max-w-full items-center gap-1.5 overflow-clip rounded-xl border border-solid border-surface-5 bg-surface-3 px-3 py-2.5 shadow-[0px_1px_3px_0px_rgba(0,0,0,0.3),0px_6px_10px_0px_rgba(0,0,0,0.15)] md:max-w-[75%]',
 				)
 				.onMount(FitActionBar({}))
 				.children(

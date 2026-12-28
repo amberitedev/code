@@ -13,7 +13,6 @@ import { I18n } from '../../providers/i18n.ts'
 import { getSeverityIcon } from '../../utils/auto-icons.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
 import { IconButton } from './buttons/IconButton.ts'
-import type { ButtonColor } from './buttons/types.ts'
 
 export type AdmonitionType =
 	| 'info'
@@ -43,16 +42,6 @@ const iconClasses: Record<AdmonitionType, string> = {
 	success: 'text-green',
 	moderation: 'text-orange',
 	neutral: 'text-secondary',
-}
-
-const buttonColors: Record<AdmonitionType, ButtonColor | undefined> = {
-	info: 'blue',
-	warning: 'orange',
-	'circle-warning': 'orange',
-	critical: 'red',
-	success: 'brand',
-	moderation: 'orange',
-	neutral: undefined,
 }
 
 const dismissHoverClasses: Partial<Record<AdmonitionType, string>> = {
@@ -189,7 +178,6 @@ export const Admonition = <M, R = never>(
 	const dismiss = IconButton(h, {
 		label: 'Dismiss',
 		type: 'quiet',
-		color: buttonColors[type],
 		interaction: dismissHover ? 'none' : undefined,
 		nativeType: 'button',
 	})

@@ -429,7 +429,7 @@ export const AppDirectoryNoDeps = Html.component({
 								h.div
 									.class('flex flex-wrap gap-2')
 									.children(
-										Button(h, { type: 'outlined', disabled: busy })
+										Button(h, { disabled: busy })
 											.on('click', Message.ClickedCancelMove())
 											.children(XIcon(h).attr('aria-hidden', 'true'), t(messages.cancelMove)),
 										Button(h, { type: 'colored', color: 'red', disabled: busy })
@@ -519,7 +519,7 @@ export const AppDirectoryNoDeps = Html.component({
 							),
 						),
 						actions: h.div.class('flex justify-end gap-2').children(
-							Button(h, { type: 'outlined' })
+							Button(h)
 								.on('click', Message.Hid())
 								.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 							SplitButton(h, {

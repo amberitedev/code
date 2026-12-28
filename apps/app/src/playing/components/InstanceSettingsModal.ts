@@ -562,7 +562,7 @@ export const InstanceSettingsModalNoDeps = Html.component({
 								.children(t(custom ? messages.usingCustom : messages.usingDefaults)),
 						),
 					custom
-						? Button(h, {})
+						? Button(h)
 								.class('shrink-0')
 								.on('click', Message.Reset({ section }))
 								.children(
@@ -572,7 +572,7 @@ export const InstanceSettingsModalNoDeps = Html.component({
 						: h.div
 								.class('flex shrink-0 items-center gap-2')
 								.children(
-									Button(h, {})
+									Button(h)
 										.on('click', Message.ClickedAppSettings({ section }))
 										.children(SettingsIcon(h).attr('aria-hidden', 'true'), t(messages.appSettings)),
 									Button(h, { type: 'colored', color: 'brand' })

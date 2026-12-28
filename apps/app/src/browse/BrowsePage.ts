@@ -20,6 +20,7 @@ import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { ButtonGroup } from '@amberite/ui/components/base/buttons/ButtonGroup'
+import type { ButtonProps } from '@amberite/ui/components/base/buttons/types'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { PhotosensitivityWarningModal } from '@amberite/ui/components/modal/PhotosensitivityWarningModal'
 import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
@@ -1832,7 +1833,7 @@ const ServerCard = (
 		},
 		actions: h.div.class('flex gap-2').children(
 			toInstance
-				? ActionButton(h, { color: 'brand', disabled: !addable })
+				? ActionButton(h, { disabled: !addable })
 						.key('add-to-instance')
 						.on('click', add)
 						.children(addIcon, intl.formatMessage(installed ? messages.added : messages.addServer))
@@ -1853,7 +1854,6 @@ const ServerCard = (
 			!toInstance &&
 				(runningIn === undefined
 					? ActionButton(h, {
-							color: 'brand',
 							disabled: busy || address == null || content == null,
 						})
 							.key('play')
@@ -1875,7 +1875,7 @@ const ServerCard = (
 									installing ? commonMessages.installingLabel : commonMessages.playButton,
 								),
 							)
-					: ActionButton(h, { color: 'red' })
+					: ActionButton(h, { type: 'colored', color: 'red' })
 							.key('stop')
 							.on('click', Message.ClickedStop({ instanceId: runningIn }))
 							.children(
@@ -1978,11 +1978,8 @@ const splitClass =
 	'transition-[background-color,color,box-shadow,filter,opacity,transform,border-radius,width,margin] duration-200 ease-[cubic-bezier(0.4,0,0.2,1)]'
 
 /** A card's button, which glides to its width when its label changes. */
-const ActionButton = (
-	h: H,
-	options: { readonly color: 'brand' | 'green' | 'red'; readonly disabled?: boolean },
-) =>
-	Button(h, { type: 'outlined', ...options })
+const ActionButton = (h: H, options: Pick<ButtonProps, 'type' | 'color' | 'disabled'> = {}) =>
+	Button(h, options)
 		.class(splitClass, 'overflow-hidden [justify-content:safe_center]')
 		.onMount(AnimateWidth({}))
 
@@ -2024,9 +2021,12 @@ const InstallButtons = (
 	const choosable = inInstance && !picked && (!setup || projectType === 'modpack')
 	return h.div.class('flex gap-2').children(
 		ButtonGroup(h).children(
-			ActionButton(h, { color: picked ? 'green' : 'brand', disabled })
+			ActionButton(h, { type: installed ? 'quiet' : 'base', disabled })
 				.key('install')
-				.class(choosable && installed && '!rounded-r-xl')
+				.class(
+					installed && '!rounded-r-lg !text-secondary !opacity-100',
+					picked && '!bg-button-bgSelected !text-button-textSelected [&>svg]:!text-inherit',
+				)
 				.on(
 					'click',
 					picked
@@ -2062,10 +2062,7 @@ const InstallButtons = (
 					key: `choose:${hit.projectId}`,
 					text: disabled ? undefined : chooseVersion,
 					trigger: IconButton(h, {
-						type: 'outlined',
-						color: 'brand',
 						label: chooseVersion,
-						circular: false,
 						disabled,
 					})
 						.class(

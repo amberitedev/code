@@ -13,23 +13,23 @@ export type FilterChipState = 'off' | 'included' | 'excluded'
 
 /** A filter's size and shape, for a chip that isn't a `FilterChip`. */
 export const filterChipClass =
-	'inline-flex h-7 max-w-full items-center gap-1.5 whitespace-nowrap rounded-lg border border-solid px-2 text-sm font-semibold'
+	'inline-flex h-7 max-w-full items-center gap-1.5 whitespace-nowrap rounded-lg border border-solid px-2 text-sm font-medium'
 
 export const filterChipTone = {
 	off: 'border-surface-5 bg-transparent text-primary',
-	included: 'border-brand bg-brand-highlight text-brand',
-	excluded: 'border-brand-red bg-highlight-red text-brand-red',
+	included: 'border-transparent bg-button-bgSelected text-button-textSelected',
+	excluded: 'border-transparent bg-highlight-red text-contrast',
 }
 
 export const filterChipHover = {
 	off: 'hover:bg-surface-4 hover:text-contrast',
-	included: 'hover:bg-brand-highlight',
-	excluded: 'hover:bg-highlight-red',
+	included: 'hover:brightness-(--hover-brightness)',
+	excluded: 'hover:brightness-(--hover-brightness)',
 }
 
 /** A quiet text button beside chips, such as "More" and "Unlock". */
 export const filterTextButtonClass =
-	'inline-flex h-7 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-lg border-none bg-transparent px-2 text-sm font-semibold text-secondary transition-colors hover:bg-surface-4 hover:text-contrast'
+	'inline-flex h-7 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-lg border-none bg-transparent px-2 text-sm font-medium text-secondary transition-colors hover:bg-surface-4 hover:text-contrast'
 
 /**
  * A filter to switch on: `FilterChip(h, { key, intl, label: 'Fabric', state, onToggle })`. With
@@ -91,7 +91,7 @@ export const FilterChip = <M>(
 	return h.span
 		.key(key)
 		.class(
-			'inline-flex h-7 max-w-full items-stretch overflow-hidden rounded-lg border border-solid text-sm font-semibold transition-colors duration-150',
+			'inline-flex h-7 max-w-full items-stretch overflow-hidden rounded-lg border border-solid text-sm font-medium transition-colors duration-150',
 			filterChipTone[state],
 		)
 		.children(
@@ -112,7 +112,7 @@ export const FilterChip = <M>(
 				.class(
 					'grid w-7 shrink-0 cursor-pointer place-items-center border-0 border-l border-solid border-inherit bg-transparent p-0 transition-[background-color,color] duration-150',
 					state === 'off'
-						? 'text-secondary hover:bg-surface-4 hover:text-brand-red'
+						? 'text-secondary hover:bg-surface-4 hover:text-contrast'
 						: `text-inherit ${filterChipHover[state]}`,
 				)
 				.on('click', onExclude)

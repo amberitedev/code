@@ -487,7 +487,7 @@ export const GeneralSettings = Html.component({
 							label('Info'),
 							h.div
 								.class(
-									'card-surface flex flex-col gap-2.5 rounded-[20px] border-surface-5 p-4 shadow-none',
+									'card-surface flex flex-col gap-2.5 rounded-xl border-surface-5 p-4 shadow-none',
 								)
 								.children(
 									h.div

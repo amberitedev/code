@@ -53,7 +53,7 @@ export const ProblemsAdmonition = <M>(
 							h.span.class('text-base font-semibold text-contrast').children(header),
 						),
 					h.div.class('-my-2 flex items-center gap-2').children(
-						IconButton(h, { label: 'Toggle', type: 'quiet', color: 'red', interaction: 'none' })
+						IconButton(h, { label: 'Toggle', type: 'quiet', interaction: 'none' })
 							.class(hover)
 							.attr('aria-expanded', expanded ? 'true' : 'false')
 							.children(
@@ -62,7 +62,7 @@ export const ProblemsAdmonition = <M>(
 									expanded && 'rotate-180',
 								),
 							),
-						IconButton(h, { label: 'Dismiss', type: 'quiet', color: 'red', interaction: 'none' })
+						IconButton(h, { label: 'Dismiss', type: 'quiet', interaction: 'none' })
 							.class(hover)
 							.on('click', onDismiss)
 							.children(XIcon(h).class('h-4 w-4')),

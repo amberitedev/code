@@ -76,7 +76,7 @@ export const summarize = (
 	}
 }
 
-const ICON = { size: '3rem', noShadow: true, class: '!rounded-[14px] !outline-white/10' } as const
+const ICON = { size: '3rem', noShadow: true, class: '!rounded-lg !outline-white/10' } as const
 
 /** A file's icon from its file on this computer. */
 const FileIcon = Html.component({
@@ -170,9 +170,7 @@ export const ContentSummary = <M, R = never>(
 						icon,
 						installing &&
 							h.div
-								.class(
-									'absolute inset-0 flex items-center justify-center rounded-[14px] bg-black/20',
-								)
+								.class('absolute inset-0 flex items-center justify-center rounded-lg bg-black/20')
 								.children(SpinnerIcon(h).class('size-5 text-white').attr('aria-hidden', 'true')),
 					),
 			}),

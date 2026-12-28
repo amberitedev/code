@@ -312,7 +312,6 @@ export const FileToolbar = <M>(
 								text: refreshLabel,
 								trigger: IconButton(h, {
 									label: refreshLabel,
-									type: 'outlined',
 									size: 'lg',
 									disabled: refresh.running,
 								})

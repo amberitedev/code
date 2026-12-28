@@ -349,7 +349,7 @@ export const ServerPlay = Html.component({
 				h.h2.class('m-0 text-xl font-semibold text-contrast').children(title),
 				h.p.class('m-0 text-base leading-6 text-primary').children(description),
 			]
-			const card = h.section.class('card-surface flex flex-col gap-4 rounded-[20px] p-5').children(
+			const card = h.section.class('card-surface flex flex-col gap-4 rounded-xl p-5').children(
 				h.div.class('flex flex-col gap-8 md:flex-row md:items-center').children(
 					h.div
 						.class('flex min-w-0 flex-1 flex-col gap-0.5')
@@ -416,7 +416,7 @@ export const ServerPlay = Html.component({
 				inviteDisabled: busy || playersLeft(invited.length) === 0,
 				...(ownShare
 					? {
-							pushUpdate: Button(h, { type: 'outlined', size: 'lg', disabled: busy })
+							pushUpdate: Button(h, { size: 'lg', disabled: busy })
 								.class('min-w-0 flex-1 sm:flex-none')
 								.on('click', Message.Opened({ dialog: 'push' }))
 								.children(UploadIcon(h).attr('aria-hidden', 'true'), t(messages.pushUpdate)),
@@ -440,7 +440,7 @@ export const ServerPlay = Html.component({
 								type: 'critical',
 								header: t(messages.playersError),
 								children: [
-									Button(h, {})
+									Button(h)
 										.on('click', Message.ClickedRetry())
 										.children(t(commonMessages.retryButton)),
 								],

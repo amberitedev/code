@@ -56,8 +56,7 @@ export const InstancePage = <M, F>(
 								route._tag === 'InstanceContentFilter'
 									? AppRoute.InstanceContent.href({ params: { id } })
 									: AppRoute.print(route),
-							openSettings:
-								route._tag === 'InstanceContent' && route.search.settings === 'true',
+							openSettings: route._tag === 'InstanceContent' && route.search.settings === 'true',
 						},
 						onEmit: { OpenAppSettings: ({ tab }) => onOpenSettings(tab) },
 						slots: { default: body },

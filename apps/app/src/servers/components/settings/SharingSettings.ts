@@ -78,10 +78,7 @@ class UnpublishServer extends Command.Service<UnpublishServer>()('servers/Unpubl
 				({ coreId, coreName, serverId }) =>
 					onEngine({ _tag: 'Core', coreId, name: coreName }, (engine) =>
 						engine.UnpublishSharedInstance({ instanceId: serverId }),
-					).pipe(
-						Effect.provide(context),
-						done,
-					),
+					).pipe(Effect.provide(context), done),
 		),
 	)
 }

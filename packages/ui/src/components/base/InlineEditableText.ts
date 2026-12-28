@@ -236,7 +236,7 @@ export const InlineEditableText = Html.component({
 											h.button
 												.attr('type', 'button')
 												.class(
-													'ml-1 flex size-5 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-secondary transition-colors hover:text-brand focus-visible:text-contrast',
+													'ml-1 flex size-5 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-secondary transition-colors hover:text-contrast focus-visible:text-contrast',
 												)
 												.attr('aria-label', `${editLabel}: ${displayValue}`)
 												.on('click', Message.StartedEditing())
@@ -247,7 +247,7 @@ export const InlineEditableText = Html.component({
 							? h.button
 									.attr('type', 'button')
 									.class(
-										'flex w-full max-w-full items-center gap-2 truncate border-0 bg-transparent p-0 text-left text-inherit transition-colors hover:text-brand focus-visible:text-contrast [font:inherit]',
+										'flex w-full max-w-full items-center gap-2 truncate border-0 bg-transparent p-0 text-left text-inherit transition-colors hover:text-contrast focus-visible:text-contrast [font:inherit]',
 										h.props.buttonClass,
 									)
 									.attr('aria-label', `${editLabel}: ${displayValue}`)

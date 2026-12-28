@@ -447,7 +447,7 @@ export const UpdateAllModal = Html.component({
 					? Combobox(h, {
 							key,
 							size: 'sm',
-							class: 'w-full text-sm [&>button]:!gap-1.5 [&>button]:!rounded-xl [&>button]:!px-3',
+							class: 'w-full text-sm [&>button]:!gap-1.5 [&>button]:!px-3',
 							menuClass: 'min-w-[240px]',
 							label: t(messages.selectVersion, { project: target.title }),
 							options: choices.map(({ id, versionNumber, versionType }) => ({
@@ -791,7 +791,7 @@ export const UpdateAllModal = Html.component({
 					noPadding: true,
 					focusHeader: true,
 					disableClose: running,
-					bodyClass: '@container !rounded-[20px] !bg-surface-3',
+					bodyClass: '@container !rounded-xl !bg-surface-3',
 				},
 				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
 				slots: {
@@ -824,7 +824,7 @@ export const UpdateAllModal = Html.component({
 										'flex w-full min-w-0 flex-col gap-2 @[480px]:w-auto @[480px]:flex-row @[480px]:flex-wrap @[480px]:self-end @[720px]:ml-auto @[720px]:shrink-0',
 									)
 									.children(
-										Button(h, { type: 'outlined', disabled: running })
+										Button(h, { disabled: running })
 											.class('w-full justify-center @[480px]:w-auto')
 											.on('click', Message.Hid())
 											.children(

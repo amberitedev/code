@@ -595,7 +595,7 @@ export const InstanceWorldsNoDeps = Html.component({
 								h.div
 									.class('ml-auto flex gap-2')
 									.children(
-										browseServers(h, intl, instanceId, 'outlined'),
+										browseServers(h, intl, instanceId, 'base'),
 										addServer(h, intl, model.menu, canCreateServer, 'colored'),
 									),
 						),
@@ -665,7 +665,7 @@ export const InstanceWorldsNoDeps = Html.component({
 								heading: intl.formatMessage(messages.noServers),
 								description: intl.formatMessage(messages.noServersAbout),
 								actions: [
-									addServer(h, intl, model.menu, canCreateServer, 'outlined'),
+									addServer(h, intl, model.menu, canCreateServer, 'base'),
 									browseServers(h, intl, instanceId, 'colored'),
 								],
 							})
@@ -810,7 +810,7 @@ const browseServers = (
 	h: Html.H<Message>,
 	intl: VIntl,
 	instanceId: string,
-	type: 'outlined' | 'colored',
+	type: 'base' | 'colored',
 ) =>
 	ButtonLink(h, {
 		href: AppRoute.Browse.href({ params: { projectType: 'server' }, search: { i: instanceId } }),
@@ -827,7 +827,7 @@ const addServer = (
 	intl: VIntl,
 	menu: string | null,
 	canCreateServer: boolean,
-	type: 'outlined' | 'colored',
+	type: 'base' | 'colored',
 ) => {
 	const label = intl.formatMessage(messages.addServer)
 	const byAddress = Message.OpenedDialog({
@@ -907,7 +907,6 @@ const toolbar = (
 				key: 'refresh',
 				text: refresh,
 				trigger: IconButton(h, {
-					type: 'outlined',
 					size: 'lg',
 					label: refresh,
 					disabled: state.refreshing,

@@ -424,8 +424,8 @@ export const SwitchVersionModal = Html.component({
 					.attrs({ type: 'button', role: 'option', 'aria-selected': active ? 'true' : 'false' })
 					.disabled(running)
 					.class(
-						'flex h-10 shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl border-none px-4 py-2.5 transition-colors',
-						active ? 'bg-brand-highlight' : 'bg-transparent hover:bg-button-bg',
+						'flex h-10 shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg border-none px-4 py-2.5 transition-colors',
+						active ? 'bg-button-bgSelected' : 'bg-transparent hover:bg-button-bg',
 					)
 					.on('click', Message.Picked({ versionId: version.id }))
 					.children(
@@ -590,7 +590,7 @@ export const SwitchVersionModal = Html.component({
 											),
 										),
 								h.div.class('ml-auto flex shrink-0 gap-2').children(
-									Button(h, { type: 'outlined', disabled: running })
+									Button(h, { disabled: running })
 										.on('click', Message.Hid())
 										.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton)),
 									HoverTip(h, {

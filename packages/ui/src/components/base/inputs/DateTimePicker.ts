@@ -95,7 +95,7 @@ export const DateTimePicker = Html.component({
 					label,
 					digits: 2,
 					selects: true,
-					class: 'h-full min-w-0 flex-1 rounded-xl bg-surface-4',
+					class: 'h-full min-w-0 flex-1 rounded-lg bg-surface-4',
 					inputClass: 'bg-transparent text-sm text-primary hover:bg-surface-5 focus:bg-surface-5',
 				},
 				onEmit: { Typed: ({ text }) => onTyped(text), Stepped: ({ by }) => onStepped(by) },
@@ -157,7 +157,7 @@ export const DateTimePicker = Html.component({
 														month
 															.day({ element: h.button, date })
 															.class(
-																'flex aspect-square w-full cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-sm font-semibold text-primary outline-none enabled:hover:bg-surface-4 enabled:hover:text-contrast focus-visible:bg-surface-4 focus-visible:text-contrast disabled:cursor-not-allowed disabled:text-secondary disabled:opacity-40 data-[outside-month]:text-secondary data-[outside-month]:opacity-40 data-[selected]:!bg-brand data-[selected]:!text-brand-inverted',
+																'flex aspect-square w-full cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 text-sm font-semibold text-primary outline-none enabled:hover:bg-surface-4 enabled:hover:text-contrast focus-visible:bg-surface-4 focus-visible:text-contrast disabled:cursor-not-allowed disabled:text-secondary disabled:opacity-40 data-[outside-month]:text-secondary data-[outside-month]:opacity-40 data-[selected]:!bg-brand data-[selected]:!text-brand-inverted',
 															)
 															.children(calendar.dayNumber(date)),
 													)
@@ -205,7 +205,7 @@ export const DateTimePicker = Html.component({
 					h.button
 						.attrs({ type: 'button', 'aria-label': t(messages.halfOfDay) })
 						.class(
-							'flex h-full w-14 cursor-pointer items-center justify-center rounded-xl border-0 bg-surface-4 px-3 text-sm font-semibold text-primary hover:bg-surface-5 focus-visible:bg-surface-5',
+							'flex h-full w-14 cursor-pointer items-center justify-center rounded-lg border-0 bg-surface-4 px-3 text-sm font-semibold text-primary hover:bg-surface-5 focus-visible:bg-surface-5',
 						)
 						.on('click', Message.ChangedTime({ hour: (hour + 12) % 24, minute }))
 						.children(hour < 12 ? 'AM' : 'PM'),

@@ -141,7 +141,7 @@ export const EditSkinModal = <M>(
 							canEditTexture &&
 							h.section.children(
 								heading(t(editorMessages.texture)),
-								Button(h, {})
+								Button(h)
 									.on('click', on.replaceTexture)
 									.children(UploadIcon(h), t(editorMessages.replaceTexture)),
 							),
@@ -160,39 +160,42 @@ export const EditSkinModal = <M>(
 							),
 						h.section.children(
 							heading(t(editorMessages.cape)),
-							h.div.class('group relative max-h-[334px] w-fit max-w-full').onMount(FitCapeList({})).children(
-								h.div.class(
-									FADE,
-									'top-0 bg-linear-to-b from-bg-raised to-transparent group-data-[fade-top]:opacity-100',
-								),
-								h.div
-									.class(
-										'grid max-h-[inherit] auto-rows-max grid-cols-[repeat(4,max-content)] gap-2 overflow-y-auto pr-1',
-									)
-									.onMount(ScrollFadesMount({}))
-									.children(
-										CapeLikeTextButton(h, {
-											tooltip: t(editorMessages.noCape),
-											highlighted: cape === undefined,
-											onClick: on.pickCape(null),
-											icon: XIcon(h),
-											label: t(editorMessages.none),
-										}),
-										...sortedCapes.map((entry) =>
-											CapeButton(h, {
-												id: entry.id,
-												name: entry.name || t(editorMessages.unnamedCape),
-												texture: entry.texture,
-												selected: entry.id === cape?.id,
-												onSelect: on.pickCape(entry.id),
-											}),
-										),
+							h.div
+								.class('group relative max-h-[334px] w-fit max-w-full')
+								.onMount(FitCapeList({}))
+								.children(
+									h.div.class(
+										FADE,
+										'top-0 bg-linear-to-b from-bg-raised to-transparent group-data-[fade-top]:opacity-100',
 									),
-								h.div.class(
-									FADE,
-									'bottom-0 bg-linear-to-t from-bg-raised to-transparent group-data-[fade-bottom]:opacity-100',
+									h.div
+										.class(
+											'grid max-h-[inherit] auto-rows-max grid-cols-[repeat(4,max-content)] gap-2 overflow-y-auto pr-1',
+										)
+										.onMount(ScrollFadesMount({}))
+										.children(
+											CapeLikeTextButton(h, {
+												tooltip: t(editorMessages.noCape),
+												highlighted: cape === undefined,
+												onClick: on.pickCape(null),
+												icon: XIcon(h),
+												label: t(editorMessages.none),
+											}),
+											...sortedCapes.map((entry) =>
+												CapeButton(h, {
+													id: entry.id,
+													name: entry.name || t(editorMessages.unnamedCape),
+													texture: entry.texture,
+													selected: entry.id === cape?.id,
+													onSelect: on.pickCape(entry.id),
+												}),
+											),
+										),
+									h.div.class(
+										FADE,
+										'bottom-0 bg-linear-to-t from-bg-raised to-transparent group-data-[fade-bottom]:opacity-100',
+									),
 								),
-							),
 						),
 					),
 				)
@@ -207,7 +210,7 @@ export const EditSkinModal = <M>(
 				.children(t(adding ? editorMessages.addTitle : editorMessages.editTitle)),
 			body,
 			actions: h.div.class('flex justify-end gap-2').children(
-				Button(h, { type: 'outlined' })
+				Button(h)
 					.disabled(editor?.saving === true)
 					.on('click', on.hide)
 					.children(XIcon(h), t(commonMessages.cancelButton)),

@@ -365,7 +365,7 @@ export const InstanceBannersNoDeps = Html.component({
 											h.div
 												.class('mt-2')
 												.children(
-													Button(h, { type: 'colored', color: 'orange', size: 'lg' })
+													Button(h, { type: 'colored', color: 'red', size: 'lg' })
 														.on('click', Message.ClickedDelete())
 														.children(
 															TrashIcon(h).attr('aria-hidden', 'true'),

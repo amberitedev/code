@@ -1167,7 +1167,7 @@ export const ContentListNoDeps = Html.component({
 			Tooltip(h, {
 				key: 'upload',
 				text: refused ?? cannotAdd,
-				trigger: Button(h, { type: 'outlined', size: 'lg', disabled: addDisabled })
+				trigger: Button(h, { size: 'lg', disabled: addDisabled })
 					.on('click', ContentMessage.ClickedUpload({ type: list.type }))
 					.children(FolderOpenIcon(h).attr('aria-hidden', 'true'), t(messages.uploadFiles)),
 			}),

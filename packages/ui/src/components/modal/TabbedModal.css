@@ -4,7 +4,7 @@
 	height: 4px;
 }
 .tabbed-modal-scrollbar::-webkit-scrollbar-thumb {
-	border-radius: 8px;
+	border-radius: var(--radius-control);
 	background: var(--surface-5);
 }
 @supports not selector(::-webkit-scrollbar) {

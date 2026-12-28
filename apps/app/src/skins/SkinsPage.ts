@@ -425,7 +425,7 @@ const titleOf = (intl: VIntl) => (key: string) => {
 
 const GRID =
 	'grid w-full grid-cols-3 gap-3 min-[1300px]:grid-cols-4 min-[1750px]:grid-cols-5 min-[2050px]:grid-cols-6'
-const CARD = 'relative aspect-[31/40] w-full min-w-0 box-border rounded-[20px]'
+const CARD = 'relative aspect-[31/40] w-full min-w-0 box-border rounded-xl'
 
 const activeAccount = (
 	accounts: AsyncResult.AsyncResult<ReadonlyArray<MinecraftAccount>, unknown>,
@@ -677,7 +677,7 @@ export const SkinsPageNoDeps = Html.component({
 										type: 'colored',
 										color: 'red',
 									})
-										.class('pointer-events-auto !rounded-[100%]')
+										.class('pointer-events-auto')
 										.on('click', Message.ClickedRemove({ skin }))
 										.children(TrashIcon(h)),
 								}),
@@ -853,7 +853,7 @@ export const SkinsPageNoDeps = Html.component({
 										drop.dragOver &&
 											h.div
 												.class(
-													'pointer-events-none absolute -inset-3 z-10 flex items-center justify-center rounded-[20px] border-2 border-dashed border-brand bg-surface-1/80',
+													'pointer-events-none absolute -inset-3 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand bg-surface-1/80',
 												)
 												.children(
 													h.div
@@ -871,7 +871,7 @@ export const SkinsPageNoDeps = Html.component({
 								h.div.class('sticky bottom-6 z-20 col-span-full').children(
 									h.div
 										.class(
-											'card-shadow mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-[20px] border border-solid border-surface-5 bg-surface-3 p-4',
+											'card-shadow mx-auto flex w-full max-w-5xl items-center justify-between gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-4',
 										)
 										.children(
 											h.div

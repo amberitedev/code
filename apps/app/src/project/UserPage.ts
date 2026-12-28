@@ -258,7 +258,7 @@ const projectCard = (
 			isModpack || types.includes('mod')
 				? environmentOf(project.clientSide, project.serverSide)
 				: undefined,
-		actions: Button(h, { type: 'outlined', color: 'brand', disabled: installing })
+		actions: Button(h, { disabled: installing })
 			.on('click', Message.ClickedInstall({ projectId: project.id }))
 			.children(
 				(installing ? SpinnerIcon : isModpack ? DownloadIcon : PlusIcon)(h).attr(

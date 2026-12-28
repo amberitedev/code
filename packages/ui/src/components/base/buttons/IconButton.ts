@@ -6,7 +6,6 @@ import type { ButtonProps } from './types.ts'
 export interface IconButtonProps extends ButtonProps {
 	/** The button's accessible name, as it shows no text. */
 	readonly label: string
-	readonly circular?: boolean
 }
 
 /** A square icon-only `<button>`: `IconButton(h, { label: 'Dismiss' }).on('click', ...).children(XIcon(h))`. */
@@ -19,12 +18,11 @@ export const IconButton = <M>(
 		size = 'md',
 		interaction,
 		nativeType = 'button',
-		circular = true,
 		disabled = false,
 		loading = false,
 	}: IconButtonProps,
 ) =>
-	ButtonFrame(h.button, { type, color, size, interaction, iconOnly: true, circular, nativeType })
+	ButtonFrame(h.button, { type, color, size, interaction, iconOnly: true, nativeType })
 		.disabled(disabled || loading)
 		.attr('aria-label', label)
 		.attr('aria-busy', loading ? 'true' : undefined)

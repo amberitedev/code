@@ -606,7 +606,7 @@ export const Activity = Html.component({
 								.key('loading')
 								.attr('aria-hidden', 'true')
 								.class(
-									'pointer-events-none absolute inset-px z-20 rounded-[15px] bg-surface-3 transition-opacity duration-[250ms] ease-in-out @[800px]:top-[57px] @[800px]:rounded-t-none',
+									'pointer-events-none absolute inset-px z-20 rounded-[calc(var(--radius-panel)-1px)] bg-surface-3 transition-opacity duration-[250ms] ease-in-out @[800px]:top-[57px] @[800px]:rounded-t-none',
 									loadingFilter ? 'opacity-100' : 'opacity-0',
 								),
 						),

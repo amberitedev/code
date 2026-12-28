@@ -568,7 +568,6 @@ export const ProjectVersions = <M>(
 					text: refreshLabel,
 					trigger: IconButton(h, {
 						label: refreshLabel,
-						type: 'outlined',
 						size: 'lg',
 						disabled: refreshing,
 					})
@@ -791,7 +790,6 @@ export const ProjectVersions = <M>(
 										trigger: IconButton(h, {
 											label,
 											type: 'quiet',
-											...(current ? {} : { color: 'brand' as const }),
 											disabled: installing || current || (pickedVersion !== null && !picked),
 										})
 											.on('click', on.install(row.version))
@@ -811,7 +809,7 @@ export const ProjectVersions = <M>(
 											href: `https://modrinth.com/${project.projectType}/${project.slug ?? project.id}/version/${row.version.id}`,
 											target: '_blank',
 										})
-											.class('!w-9 !rounded-full !px-0')
+											.class('!w-9 !px-0')
 											.children(ExternalIcon(h)),
 									}),
 								),

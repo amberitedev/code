@@ -668,21 +668,13 @@ export const InstallToInstanceModalNoDeps = Html.component({
 							),
 					}),
 					installed
-						? Button(h, { disabled: true }).children(
-								CheckIcon(h),
-								intl.formatMessage(messages.installedBadge),
-							)
+						? Button(h, { type: 'quiet', disabled: true })
+								.class('!opacity-100 !text-secondary')
+								.children(CheckIcon(h), intl.formatMessage(messages.installedBadge))
 						: Tooltip(h, {
 								key: `install:${candidate.id}`,
 								text: candidate.compatible ? undefined : incompatibleTip,
-								trigger: Button(h, {
-									type: candidate.compatible ? 'base' : 'outlined',
-									disabled: installingHere(candidate.id),
-								})
-									.class(
-										!candidate.compatible &&
-											'!text-orange [&>svg]:!text-orange !shadow-[inset_0_0_0_1px_var(--color-orange)]',
-									)
+								trigger: Button(h, { disabled: installingHere(candidate.id) })
 									.on(
 										'click',
 										candidate.compatible
@@ -724,7 +716,7 @@ export const InstallToInstanceModalNoDeps = Html.component({
 		const projectInfo = ({ projectId, title, iconUrl }: Picking) => {
 			const href = AppRoute.Description.href({ params: { id: projectId } })
 			return h.div
-				.class('mx-6 mt-6 flex items-center gap-2.5 rounded-[20px] bg-surface-2 p-3')
+				.class('mx-6 mt-6 flex items-center gap-2.5 rounded-xl bg-surface-2 p-3')
 				.children(
 					h.a
 						.attr('href', href)
@@ -778,7 +770,7 @@ export const InstallToInstanceModalNoDeps = Html.component({
 		const label = (text: string) => h.span.class('font-semibold text-contrast').children(text)
 		const name = model.name ?? defaultName(intl, loaded.length)
 
-		const cancel = Button(h, { type: 'outlined' })
+		const cancel = Button(h)
 			.on('click', Message.Hid())
 			.children(XIcon(h), intl.formatMessage(commonMessages.cancelButton))
 
@@ -799,7 +791,7 @@ export const InstallToInstanceModalNoDeps = Html.component({
 						Tooltip(h, {
 							key: 'unavailable',
 							text: unavailableLabel,
-							trigger: IconButton(h, { label: unavailableLabel, type: 'outlined' })
+							trigger: IconButton(h, { label: unavailableLabel })
 								.on('click', Message.ToggledUnavailable())
 								.children(model.hideUnavailable ? EyeOffIcon(h) : EyeIcon(h)),
 						}),

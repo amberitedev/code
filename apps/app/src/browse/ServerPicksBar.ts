@@ -182,7 +182,7 @@ export const ServerPicksBar = Html.component({
 						actions: h.div
 							.class('flex flex-wrap justify-end gap-2')
 							.children(
-								Button(h, { type: 'outlined' })
+								Button(h)
 									.on('click', Message.RequestedStay())
 									.children(XIcon(h), t(commonMessages.cancelButton)),
 								Button(h, { type: 'colored', color: 'red' })

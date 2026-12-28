@@ -153,11 +153,10 @@ export const InviteLinksNoDeps = Html.component({
 											trigger: IconButton(h, {
 												label: t(messages.revokeWithCode, { code: row.id }),
 												type: 'quiet',
+												color: 'red',
+												interaction: 'filled',
 												disabled: h.isRunning(ShareAction),
 											})
-												.class(
-													'text-secondary hover:!filter-none hover:text-red focus-visible:!filter-none',
-												)
 												.on('click', Message.ClickedRevoke({ inviteId: row.id }))
 												.children(XIcon(h).attr('aria-hidden', 'true')),
 										}),

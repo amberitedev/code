@@ -143,7 +143,6 @@ export const SharedContentCard = Html.component({
 								action: {
 									label: t(disabled ? messages.updating : messages.updateAvailable),
 									icon: DownloadIcon,
-									color: 'brand',
 									onClick: Message.ClickedUpdate(),
 									running: disabled,
 								},

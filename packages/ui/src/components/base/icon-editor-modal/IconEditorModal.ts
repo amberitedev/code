@@ -313,7 +313,7 @@ export const IconEditorModal = Html.component({
 						.children(
 							h.div
 								.class(
-									'flex w-full flex-col items-center gap-3.5 rounded-[20px] border border-solid border-surface-4 bg-surface-2 p-5',
+									'flex w-full flex-col items-center gap-3.5 rounded-xl border border-solid border-surface-4 bg-surface-2 p-5',
 								)
 								.children(
 									preview('132px'),
@@ -345,7 +345,7 @@ export const IconEditorModal = Html.component({
 														'aria-label': `${formatMessage(messages.recents)} ${index + 1}`,
 													})
 													.class(
-														'icon-outline relative size-10 cursor-pointer overflow-hidden rounded-xl border-0 p-0 transition-transform hover:scale-105',
+														'icon-outline relative size-10 cursor-pointer overflow-hidden rounded-lg border-0 p-0 transition-transform hover:scale-105',
 													)
 													.on('click', Message.Picked(selectionOf(recent)))
 													.children(
@@ -393,7 +393,7 @@ export const IconEditorModal = Html.component({
 													'aria-pressed': isSelected ? 'true' : 'false',
 												})
 												.class(
-													'icon-option icon-outline relative aspect-square w-[calc((100%_-_3.125rem)/6)] shrink-0 cursor-pointer rounded-[20px] border-0 p-0',
+													'icon-option icon-outline relative aspect-square w-[calc((100%_-_3.125rem)/6)] shrink-0 cursor-pointer rounded-xl border-0 p-0',
 													isSelected && 'icon-outline-selected',
 												)
 												.style(iconBackgroundStyle(option.background))
@@ -426,7 +426,7 @@ export const IconEditorModal = Html.component({
 												'aria-pressed': isSelected ? 'true' : 'false',
 											})
 											.class(
-												'icon-option icon-outline relative aspect-square w-full cursor-pointer overflow-hidden rounded-[20px] border-0 bg-transparent p-0',
+												'icon-option icon-outline relative aspect-square w-full cursor-pointer overflow-hidden rounded-xl border-0 bg-transparent p-0',
 												isSelected && 'icon-outline-selected',
 											)
 											.on(
@@ -453,29 +453,25 @@ export const IconEditorModal = Html.component({
 						),
 					),
 				),
-				actions: h.div
-					.class('flex items-center justify-between gap-4 px-2')
-					.children(
-						h.div
-							.class('flex min-w-0 items-center gap-2 text-primary')
+				actions: h.div.class('flex items-center justify-between gap-4 px-2').children(
+					h.div
+						.class('flex min-w-0 items-center gap-2 text-primary')
+						.children(
+							InfoIcon(h).class('size-6 shrink-0 text-blue'),
+							h.span.children(formatMessage(messages.description)),
+						),
+					h.div.class('flex shrink-0 items-center gap-2').children(
+						Button(h, { disabled: saving })
+							.on('click', Message.ClickedCancel())
+							.children(XIcon(h), formatMessage(commonMessages.cancelButton)),
+						Button(h, { type: 'colored', color: 'brand', disabled: saving })
+							.on('click', Message.ClickedSave())
 							.children(
-								InfoIcon(h).class('size-6 shrink-0 text-blue'),
-								h.span.children(formatMessage(messages.description)),
-							),
-						h.div
-							.class('flex shrink-0 items-center gap-2')
-							.children(
-								Button(h, { type: 'outlined', disabled: saving })
-									.on('click', Message.ClickedCancel())
-									.children(XIcon(h), formatMessage(commonMessages.cancelButton)),
-								Button(h, { type: 'colored', color: 'brand', disabled: saving })
-									.on('click', Message.ClickedSave())
-									.children(
-										saving ? SpinnerIcon(h).key('spinner') : SaveIcon(h).key('save'),
-										formatMessage(messages.saveIcon),
-									),
+								saving ? SpinnerIcon(h).key('spinner') : SaveIcon(h).key('save'),
+								formatMessage(messages.saveIcon),
 							),
 					),
+				),
 			},
 		})
 	},

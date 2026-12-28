@@ -1022,7 +1022,7 @@ export const ProjectSidebarServerInfo = <M>(
 					.attr('type', 'button')
 					.on('click', onCopy)
 					.class(
-						'm-0 flex h-12 w-full cursor-pointer items-center justify-between gap-2 rounded-2xl border-0 bg-button-bg py-0 pl-3 pr-1.5 text-left font-[inherit] text-[length:inherit] text-primary transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
+						'm-0 flex h-12 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 bg-button-bg py-0 pl-3 pr-1.5 text-left font-[inherit] text-[length:inherit] text-primary transition-all hover:bg-button-bg-hover hover:brightness-125 active:scale-95',
 					)
 					.children(
 						h.span.class('min-w-0 truncate font-semibold').children(address),
@@ -1050,7 +1050,7 @@ export const ProjectSidebarServerInfo = <M>(
 										alt: '',
 										size: '34px',
 										raised: true,
-										class: '!rounded-xl !shadow-none',
+										class: '!rounded-lg !shadow-none',
 									},
 								}),
 								h.div
@@ -1079,7 +1079,7 @@ export const ProjectSidebarServerInfo = <M>(
 								Tooltip(h, {
 									key: 'required-download',
 									text: intl.formatMessage(messages.downloadModpack),
-									trigger: ButtonFrame(h.a, { type: 'quiet', iconOnly: true, circular: true })
+									trigger: ButtonFrame(h.a, { type: 'quiet', iconOnly: true })
 										.attrs({
 											href: requiredContent.downloadUrl,
 											target: '_blank',

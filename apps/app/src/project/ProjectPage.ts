@@ -1095,7 +1095,6 @@ export const ProjectPage = Html.component({
 											trigger: trigger(
 												IconButton(h, {
 													label: intl.formatMessage(commonMessages.moreOptionsButton),
-													type: 'outlined',
 												}).children(MoreVerticalIcon(h).attr('aria-hidden', 'true')),
 											),
 										}),
@@ -1459,7 +1458,7 @@ export const ProjectPage = Html.component({
 												target: '_blank',
 											})
 												.attr('aria-label', 'Open image in new tab')
-												.class('!w-9 !rounded-full !p-0')
+												.class('!w-9 !p-0')
 												.children(ExternalIcon(h).attr('aria-hidden', 'true')),
 										},
 									}),

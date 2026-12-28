@@ -90,8 +90,8 @@ const ActiveDownloadsNoDeps = Html.component({
 					trigger: IconButton(h, {
 						label,
 						type: 'quiet',
-						color: bars.some(({ id }) => hidden.includes(id)) ? 'brand' : undefined,
 					})
+						.class(bars.some(({ id }) => hidden.includes(id)) && '!bg-button-bg')
 						.on('click', Message.ClickedToggle({ ids: bars.map(({ id }) => id) }))
 						.children(DownloadIcon(h)),
 				}),
@@ -109,7 +109,7 @@ const ActiveDownloadsNoDeps = Html.component({
 								: t(messages.downloads)
 					const progress = total > 0 ? Math.max(0, Math.min(1, current / total)) : null
 					const key = `icon:${id}`
-					const iconClass = '!rounded-xl border border-solid border-surface-5'
+					const iconClass = '!rounded-lg border border-solid border-surface-5'
 					return PopupNotification(h)
 						.key(id)
 						.children(

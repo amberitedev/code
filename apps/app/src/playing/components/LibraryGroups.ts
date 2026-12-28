@@ -166,7 +166,7 @@ export const LibraryGroups = (
 						DragPreviewStack(h, {
 							held: rows.held,
 							count: instanceCount(dragged),
-							rounded: 'rounded-[20px]',
+							rounded: 'rounded-xl',
 							draw: (key) => {
 								const card = cards.get(key)
 								return card && draggedCard(h, state, card.instance)

@@ -86,12 +86,12 @@ export const FileImage = Html.component({
 			Button(h, { type: 'quiet' }).attr('aria-label', label).on('click', message)
 		return h.div
 			.class(
-				'relative flex flex-col overflow-hidden rounded-[20px] border border-solid border-surface-4 shadow-sm',
+				'relative flex flex-col overflow-hidden rounded-xl border border-solid border-surface-4 shadow-sm',
 			)
 			.children(
 				h.div
 					.class(
-						'relative flex h-[750px] items-center justify-center overflow-hidden rounded-[20px] bg-black',
+						'relative flex h-[750px] items-center justify-center overflow-hidden rounded-xl bg-black',
 					)
 					.children(
 						(loaded === 'failed' || loaded === 'tooLarge') &&

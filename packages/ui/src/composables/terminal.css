@@ -18,5 +18,5 @@
 
 .xterm-scrollable-element > .scrollbar.vertical > div {
 	width: 6px !important;
-	border-radius: 8px !important;
+	border-radius: var(--radius-control) !important;
 }

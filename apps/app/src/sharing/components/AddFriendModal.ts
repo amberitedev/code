@@ -78,7 +78,6 @@ const AddFriendModalNoDeps = Html.component({
 						),
 					h.div.class('flex flex-col gap-2').children(
 						AddFriendsRow(h, {
-							props: { large: true },
 							onEmit: { Send: ({ users }) => Message.Sent({ users }) },
 						}),
 						h.p.class('m-0 text-sm text-secondary').children(t(messages.helper)),

@@ -39,7 +39,10 @@ export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAc
 				ShareMembers.patch({ instanceId }, (members) =>
 					members.some(({ id }) => id === user.id)
 						? members
-						: [...members, { ...user, joinedAt: null, lastPlayed: null, method: 'direct' as const }],
+						: [
+								...members,
+								{ ...user, joinedAt: null, lastPlayed: null, method: 'direct' as const },
+							],
 				),
 			]
 		}

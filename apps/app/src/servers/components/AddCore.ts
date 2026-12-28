@@ -233,7 +233,7 @@ export const AddCore = Html.component({
 											.children(
 												"Don't have a Core yet? ",
 												h.a
-													.class('font-medium text-brand hover:underline')
+													.class('font-medium text-link hover:underline')
 													.attr('href', 'https://github.com/amberitedev/code#readme')
 													.attr('target', '_blank')
 													.attr('rel', 'noopener noreferrer')

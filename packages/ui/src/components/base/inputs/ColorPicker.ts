@@ -208,12 +208,12 @@ export const ColorPicker = Html.component({
 							.trigger({ element: h.button.attr('type', 'button'), disabled })
 							.attr('aria-label', label)
 							.class(
-								'relative flex shrink-0 cursor-pointer items-center justify-center rounded-xl border-0 bg-transparent p-0 transition-[filter,box-shadow] hover:brightness-125 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100',
+								'relative flex shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 transition-[filter,box-shadow] hover:brightness-125 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-shadow disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100',
 								h.props.size === 'sm' ? 'size-8' : 'size-9',
 							)
 							.children(
 								h.span
-									.class('size-full rounded-xl border border-solid border-surface-5')
+									.class('size-full rounded-lg border border-solid border-surface-5')
 									.style({ backgroundColor: value }),
 							),
 					}),
@@ -222,7 +222,7 @@ export const ColorPicker = Html.component({
 							popover
 								.popup(
 									h.div.class(
-										'floating-expand data-[side=top]:[--floating-expand-origin:bottom] isolate m-0 w-56 rounded-[14px] border-0 bg-surface-3 p-3 text-primary shadow-lg outline-none ring-1 ring-surface-5',
+										'floating-expand data-[side=top]:[--floating-expand-origin:bottom] isolate m-0 w-56 rounded-xl border-0 bg-surface-3 p-3 text-primary shadow-lg outline-none ring-1 ring-surface-5',
 									),
 								)
 								.attrs({ role: 'dialog', 'aria-label': label })

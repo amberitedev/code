@@ -204,7 +204,7 @@ export const AccountMenu = Html.component({
 					.attrs({ type: 'button', 'aria-label': intl.formatMessage(messages.signIn) })
 					.class(RAIL_BUTTON)
 					.on('click', Message.ClickedSignIn())
-					.children(LogInIcon(h).class('text-brand')),
+					.children(LogInIcon(h)),
 			})
 
 		const account = AsyncResult.getOrElse(h.queries.account, () => null)
@@ -290,7 +290,7 @@ export const AccountMenu = Html.component({
 					side: 'right',
 					trigger: t.button(railButton(label)).children(
 						signedIn === null
-							? LogInIcon(h).class('text-brand')
+							? LogInIcon(h)
 							: Avatar(h, {
 									key: 'me',
 									props: {

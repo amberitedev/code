@@ -144,31 +144,34 @@ export const ContentDiffModal = <M, R = never>(
 	)
 
 	const actions = unknownFiles
-		? h.div.class('flex flex-col gap-6 p-2').children(
-				offerSandbox
-					? UnknownFileSandboxNotice(h, { intl })
-					: h.p.class('m-0 text-primary').children(t(messages.reviewedFiles)),
-				h.div.class('flex justify-end gap-2').children(
-					Button(h, { type: 'quiet', color: offerSandbox ? undefined : 'orange' })
-						.on('click', onConfirm)
-						.children(t(messages.installAnyway)),
+		? h.div
+				.class('flex flex-col gap-6 p-2')
+				.children(
 					offerSandbox
-						? Button(h, { type: 'colored', color: 'brand' })
-								.on('click', onSandbox)
-								.children(
-									ShieldCheckIcon(h).attr('aria-hidden', 'true'),
-									t(messages.sandboxAndInstall),
-								)
-						: Button(h, { type: 'colored', color: 'brand' })
-								.on('click', onCancel)
-								.children(BanIcon(h).attr('aria-hidden', 'true'), t(messages.dontInstall)),
-				),
-			)
+						? UnknownFileSandboxNotice(h, { intl })
+						: h.p.class('m-0 text-primary').children(t(messages.reviewedFiles)),
+					h.div
+						.class('flex justify-end gap-2')
+						.children(
+							Button(h, { type: 'quiet' })
+								.on('click', onConfirm)
+								.children(t(messages.installAnyway)),
+							offerSandbox
+								? Button(h, { type: 'colored', color: 'brand' })
+										.on('click', onSandbox)
+										.children(
+											ShieldCheckIcon(h).attr('aria-hidden', 'true'),
+											t(messages.sandboxAndInstall),
+										)
+								: Button(h, { type: 'colored', color: 'brand' })
+										.on('click', onCancel)
+										.children(BanIcon(h).attr('aria-hidden', 'true'), t(messages.dontInstall)),
+						),
+				)
 		: h.div
 				.class('flex justify-end gap-2 pt-4')
 				.children(
-					Button(h, { type: 'outlined' })
-						.class('!border')
+					Button(h)
 						.on('click', onCancel)
 						.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
 					Button(h, { type: 'colored', color: 'brand' })

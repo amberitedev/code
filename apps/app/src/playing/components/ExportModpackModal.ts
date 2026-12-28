@@ -220,7 +220,7 @@ export const ExportModpackModalNoDeps = Html.component({
 							),
 							selected: model.selected ?? defaultsOf(h.queries.candidates),
 							showModified: true,
-							class: 'min-w-0 overflow-clip rounded-[20px] border border-solid border-surface-4',
+							class: 'min-w-0 overflow-clip rounded-xl border border-solid border-surface-4',
 						},
 						onEmit: {
 							Changed: ({ selected }) => Message.ChangedFiles({ selected }),
@@ -231,7 +231,7 @@ export const ExportModpackModalNoDeps = Html.component({
 				actions: h.div
 					.class('flex justify-end gap-2')
 					.children(
-						Button(h, { type: 'outlined' })
+						Button(h)
 							.on('click', Message.RequestedHide())
 							.children(
 								XIcon(h).attr('aria-hidden', 'true'),

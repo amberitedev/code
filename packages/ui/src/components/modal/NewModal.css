@@ -106,7 +106,7 @@
 		max-height: none;
 		padding-bottom: env(safe-area-inset-bottom);
 		border-bottom-width: 0;
-		border-radius: 20px 20px 0 0;
+		border-radius: var(--radius-panel) var(--radius-panel) 0 0;
 		inset: 2.5rem 0 0;
 		scale: 1;
 		transition:

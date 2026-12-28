@@ -168,7 +168,6 @@ export const ManagedCard = <M>(
 					readonly onClick: M
 					readonly running: boolean
 					/** Stands out, for an update that waits. */
-					readonly color?: 'brand' | undefined
 			  }
 			| undefined
 	},
@@ -191,7 +190,7 @@ export const ManagedCard = <M>(
 	const updated = time && DateTime.toEpochMillis(time)
 	return h.section
 		.class(
-			'card-surface @container overflow-hidden rounded-[20px] !bg-transparent shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
+			'card-surface @container overflow-hidden rounded-xl !bg-transparent shadow-[0_1px_1px_rgba(0,0,0,0.12)]',
 		)
 		.attr('aria-busy', disabled ? 'true' : undefined)
 		.children(
@@ -224,7 +223,6 @@ export const ManagedCard = <M>(
 							text: t(messages.settings),
 							trigger: IconButton(h, {
 								label: t(messages.settings),
-								type: 'outlined',
 								size: 'lg',
 								disabled,
 							})
@@ -240,7 +238,6 @@ export const ManagedCard = <M>(
 									button(
 										IconButton(h, {
 											label: t(messages.moreActions),
-											type: 'outlined',
 											size: 'lg',
 											disabled,
 										}),
@@ -272,7 +269,7 @@ export const ManagedCard = <M>(
 												props: {
 													...icon('provider', '1.5rem').props,
 													circle: manager.person === true,
-													class: manager.person === true ? undefined : '!rounded-[6px]',
+													class: manager.person === true ? undefined : '!rounded-sm',
 												},
 											}),
 											h.span.class('truncate').attr('title', manager.name).children(manager.name),
@@ -316,14 +313,8 @@ export const ManagedCard = <M>(
 								),
 						),
 					action !== undefined &&
-						Button(h, {
-							type: 'quiet',
-							...(action.color === undefined ? {} : { color: action.color }),
-							disabled: disabled || action.running,
-						})
-							.class(
-								'w-full shadow-[0_0_0_1px_var(--surface-5)] @[480px]:w-auto @[480px]:shadow-none',
-							)
+						Button(h, { disabled: disabled || action.running })
+							.class('w-full @[480px]:w-auto')
 							.on('click', action.onClick)
 							.children(
 								(action.running ? SpinnerIcon : action.icon)(h).attr('aria-hidden', 'true'),

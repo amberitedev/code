@@ -87,7 +87,6 @@ const DebugInformationNoDeps = Html.component({
 									.class('m-0 overflow-auto p-0 font-mono text-sm break-words')
 									.children(h.props.text),
 								Button(h, {
-									type: 'outlined',
 									size: 'xs',
 									disabled: copied || h.isRunning(InspectDetails),
 								})
@@ -104,6 +103,4 @@ const DebugInformationNoDeps = Html.component({
 		),
 })
 
-export const DebugInformation = DebugInformationNoDeps.pipe(
-	Component.provide(InspectDetails.layer),
-)
+export const DebugInformation = DebugInformationNoDeps.pipe(Component.provide(InspectDetails.layer))

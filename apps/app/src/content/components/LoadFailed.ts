@@ -1,5 +1,6 @@
 import type { Where } from '@amberite/client-runtime/instances'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -41,12 +42,12 @@ export const LoadFailed = <M>(
 			heading: intl.formatMessage(messages.missing),
 			description: intl.formatMessage(messages.missingHint),
 			actions: [
-				h.a
-					.attr('href', AppRoute.Servers.href())
-					.class(
-						'inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 font-semibold text-[var(--color-accent-contrast)] no-underline hover:brightness-(--hover-brightness)',
-					)
-					.children(intl.formatMessage(messages.backServers)),
+				ButtonLink(h, {
+					type: 'colored',
+					color: 'brand',
+					size: 'lg',
+					href: AppRoute.Servers.href(),
+				}).children(intl.formatMessage(messages.backServers)),
 			],
 		})
 	if (retry !== undefined)
@@ -54,7 +55,7 @@ export const LoadFailed = <M>(
 			.class('flex w-full flex-col items-center justify-center gap-4 p-4')
 			.children(
 				h.div
-					.class('card-surface flex flex-col items-center gap-4 rounded-[20px] p-6')
+					.class('card-surface flex flex-col items-center gap-4 rounded-xl p-6')
 					.children(
 						h.h2.class('m-0 text-xl font-bold').children(title),
 						h.p.class('m-0 text-secondary').children(causeMessage(cause)),

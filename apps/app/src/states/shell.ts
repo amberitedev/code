@@ -53,6 +53,12 @@ const friends = (over: Partial<Friends>): Fields => ({
 	},
 })
 const people: NonNullable<World['backend']> = {
+	SearchUsers: ({ query }) =>
+		Effect.succeed(
+			['alexandra', 'notchling', 'stella', 'steve', 'stevo']
+				.filter((name) => name.startsWith(query.toLowerCase()))
+				.map((name) => ({ id: name, username: name, displayName: null, avatarUrl: null })),
+		),
 	GetUsers: ({ ids }) =>
 		Effect.succeed(
 			ids.map((id) => ({

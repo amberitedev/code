@@ -182,7 +182,6 @@ export const ContentSelectionBar = (
 				type: 'quiet',
 				color,
 				interaction: 'filled',
-				circular: false,
 				disabled: locked,
 			})
 				.on('click', ({ shift }) => onClick(shift))

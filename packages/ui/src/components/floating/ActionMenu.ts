@@ -14,12 +14,12 @@ import { Tooltip } from './Tooltip.ts'
 // The look every menu shares, for one drawn on the kit's `Menu` elsewhere, such as `SelectMenu`.
 export const menuPositionerClass = 'z-[9999] m-0 overflow-visible border-0 bg-transparent p-0'
 export const menuPopupClass =
-	'floating-expand relative rounded-[14px] bg-surface-3 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]'
+	'floating-expand relative rounded-xl bg-surface-3 shadow-lg ring-1 ring-surface-5 select-none outline-none [--floating-expand-origin:var(--transform-origin)]'
 /** The rows' box inside the popup, beside its arrow. It scrolls when they do not fit the window. */
 export const menuScrollClass =
 	'flex max-h-(--available-height) flex-col overflow-x-hidden overflow-y-auto p-2'
 export const menuItemClass =
-	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-[10px] px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50'
+	'z-10 flex min-h-10 w-full cursor-pointer items-center no-underline gap-2 rounded-lg px-3 py-2 text-base font-semibold leading-5 whitespace-nowrap outline-none hover:bg-surface-4 data-[highlighted]:bg-surface-4 [&>svg]:size-5 [&>svg]:shrink-0 [&[aria-disabled=true]]:cursor-not-allowed [&[aria-disabled=true]]:opacity-50'
 
 /**
  * Mounted on a list: Shift+Enter in an element with `data-shift-enter-menu` opens the menu that

@@ -125,7 +125,6 @@ export const InstallToPlayModalNoDeps = Html.component({
 		const report = ButtonLink(h, {
 			href: `https://modrinth.com/report?item=project&itemID=${install.projectId}`,
 			type: 'quiet',
-			color: 'red',
 			target: '_blank',
 		}).children(ReportIcon(h).attr('aria-hidden', 'true'), t(commonMessages.reportButton))
 		return h.div.class('contents').children(
