@@ -1703,9 +1703,6 @@
   "app.screenshots.edit": {
     "message": "Edit screenshot"
   },
-  "app.screenshots.empty-description": {
-    "message": "Screenshots you take in-game will appear here."
-  },
   "app.screenshots.empty-heading": {
     "message": "No screenshots yet"
   },
@@ -1834,9 +1831,6 @@
   },
   "app.screenshots.sort.oldest": {
     "message": "Oldest"
-  },
-  "app.settings.app-version": {
-    "message": "Amberite {version}"
   },
   "app.settings.default-instance-options.environment-variables.description": {
     "message": "Environment variables set when launching an instance."

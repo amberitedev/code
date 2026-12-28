@@ -146,15 +146,15 @@ mod tests {
         .unwrap();
         set_sessions(&engine.sessions, Some(&credentials()));
 
-        let social = crate::friends::state::Social::default();
-        social.connecting("imported-user");
-        assert!(social.account().get().is_none(), "nothing is known yet");
-        social.refresh(&engine.sessions).await.unwrap();
+        let live = crate::live::account::LiveAccount::default();
+        live.connecting("imported-user");
+        assert!(live.account().get().is_none(), "nothing is known yet");
+        live.refresh(&engine.sessions).await.unwrap();
 
-        let friends = social.friends().get().unwrap();
+        let friends = live.friends().get().unwrap();
         assert!(friends.user_id.is_some() && friends.friends.is_empty());
         assert!(matches!(
-            social.account().get(),
+            live.account().get(),
             Some(AccountState::Known { user, .. })
                 if user.username == "steve"
         ));

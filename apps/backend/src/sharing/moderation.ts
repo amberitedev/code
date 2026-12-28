@@ -3,10 +3,10 @@ import { CurrentAccount, Forbidden } from '@amberite/contracts/backend'
 import { idList } from '../common/json'
 import * as Effect from 'effect/Effect'
 
-import { onlineReaders, tellMembers } from '../common/notifications'
+import { onlineReaders, tellListed } from '../common/notifications'
 import { first, run } from '../common/services'
 import type { Handlers } from '../served'
-import { send } from '../social/socket'
+import { send } from '../live/socket'
 
 // Staff tools: accounts barred from sharing (`sharing_blacklist`, checked with each caller's
 // session in `sharer`) and quarantined shares, whose files nobody can read.
@@ -18,7 +18,7 @@ const requireModerator = Effect.gen(function* () {
 
 /** Sharing was closed or opened to `users`, which empties or fills their lists of shares. */
 const tellBarred = (users: readonly string[]) =>
-	send(users.map((to) => ({ to, messages: [], parts: ['shares'] })))
+	send(users.map((to) => ({ to, parts: ['shares'] })))
 
 export const moderationHandlers = {
 	GetBlacklistStatus: Effect.fn('sharing.moderation.GetBlacklistStatus')(function* ({ userId }) {
@@ -47,6 +47,6 @@ export const moderationHandlers = {
 				onlineReaders(sql, sql`i.id = ${id}`),
 			]),
 		)
-		yield* tellMembers(people, { id, list: 'users', summary: null })
+		yield* tellListed(people, { id, list: 'users' })
 	}),
 } satisfies Handlers

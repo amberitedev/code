@@ -2,6 +2,7 @@ import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
 import { engineAt, feedKeys, Where } from '@amberite/client-runtime/instances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
+import { ServerPower } from '@amberite/contracts/core'
 import { Log, LogType } from '@amberite/contracts/engine'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
 import { ProblemsAdmonition } from '@amberite/ui/components/base/ProblemsAdmonition'
@@ -29,7 +30,6 @@ import { commonMessages } from '@amberite/ui/utils/common-messages'
 import ChevronDownIcon from '@modrinth/assets/icons/chevron-down.svg?view'
 import ContractIcon from '@modrinth/assets/icons/contract.svg?view'
 import ExpandIcon from '@modrinth/assets/icons/expand.svg?view'
-import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
 import ShareIcon from '@modrinth/assets/icons/share.svg?view'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
@@ -48,6 +48,7 @@ import { Command, Component, Mount, Query, Subscription, UiSchema } from 'effect
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { CommandInput } from '../../servers/components/CommandInput.ts'
+import { isOff } from '../../servers/servers.ts'
 import { engines, onEngine } from '../../content/engineCall.ts'
 import { offlineChanges } from '../../shell/offline.ts'
 import { createPaste } from '../../troubleshooting/paste.ts'
@@ -82,32 +83,12 @@ const messages = defineMessages({
 		id: 'app.instance.logs.delete.description',
 		defaultMessage: 'Deleting this log file cannot be undone. Are you sure you want to continue?',
 	},
-	emptyServer: {
-		id: 'servers.console.empty',
-		defaultMessage: 'Start the server to see its console',
-	},
 	scrollToBottom: { id: 'ui.terminal.scroll-to-bottom', defaultMessage: 'Scroll to bottom' },
 	problems: {
 		id: 'app.instance.logs.problems-detected',
 		defaultMessage: '{count, plural, one {# problem} other {# problems}} detected',
 	},
 })
-
-/** Modrinth's empty live log: a frog asking to start the game. Written into the terminal. */
-const FROG = [
-	'   _____________________________________________________________',
-	' /  Start your instance in the top right to start               \\',
-	'|   receiving live logs!                                        |',
-	' \\_____________________________________________________________/',
-	'\x1B[32m     _    _ \x1B[37m',
-	'\x1B[32m    (o)--(o)      \x1B[37m',
-	'\x1B[32m   /.______.\\\x1B[37m',
-	'\x1B[32m   \\________/     \x1B[37m',
-	'\x1B[32m  ./        \\.    \x1B[37m',
-	'\x1B[32m ( .        , )\x1B[37m',
-	'\x1B[32m  \\ \\_\\\\ //_/ /\x1B[37m',
-	'\x1B[32m   ~~  ~~  ~~\x1B[37m',
-]
 
 /** What the console shows: the running game's output, or a saved log. */
 const LogSource = Schema.TaggedUnion({
@@ -325,18 +306,9 @@ export const ShowLog = Mount.makeStream(
 						trace: lines.some((line) => line.level === 'trace'),
 					})
 				let written = false
-				let showingFrog = false
 				const shownOf = (some: ReadonlyArray<LogLine>) =>
 					some.filter(isShownLine(args.filters, args.search))
 				const redraw = () => {
-					showingFrog =
-						args.where._tag === 'Local' && args.source._tag === 'Live' && lines.length === 0
-					if (showingFrog) {
-						written = false
-						terminal.terminal.reset()
-						for (const line of FROG) terminal.terminal.writeln(line)
-						return
-					}
 					const shown = shownOf(lines)
 					written = shown.length > 0
 					rewriteTerminal(terminal.terminal, shown, null, args.search)
@@ -357,7 +329,6 @@ export const ShowLog = Mount.makeStream(
 						after.trace !== before.trace
 					)
 						report(after)
-					if (showingFrog) return redraw()
 					const shown = shownOf(more)
 					if (shown.length === 0) return
 					const { terminal: xterm } = terminal
@@ -507,7 +478,16 @@ const Model = Schema.Struct({
 })
 
 const FILTER = 'level'
+const UNFILTERED: Pick<typeof Model.Type, 'search' | 'filters'> = { search: '', filters: ['all'] }
 const filterLevels = ['error', 'warn', 'info', 'debug', 'trace'] as const
+
+interface ServerConsole {
+	readonly coreId: string
+	readonly power: ServerPower
+	readonly connected: boolean
+}
+
+const isRunning = ({ power, connected }: ServerConsole) => connected && power === 'running'
 
 const whereOf = (server: { readonly coreId: string } | undefined): Where =>
 	server === undefined ? { _tag: 'Local' } : { _tag: 'Core', coreId: server.coreId, name: '' }
@@ -523,7 +503,7 @@ export const InstanceLogsNoDeps = Html.component({
 		server: Schema.optional(
 			Schema.Struct({
 				coreId: Schema.String,
-				running: Schema.Boolean,
+				power: ServerPower,
 				/** Its Core can be reached. */
 				connected: Schema.Boolean,
 			}),
@@ -541,7 +521,7 @@ export const InstanceLogsNoDeps = Html.component({
 			query: InstanceLogFiles,
 			args: ({ props: { instanceId, server }, queries }) =>
 				server !== undefined
-					? { where: whereOf(server), instanceId, running: server.running }
+					? { where: whereOf(server), instanceId, running: isRunning(server) }
 					: AsyncResult.isSuccess(queries.processes)
 						? {
 								where: whereOf(server),
@@ -574,10 +554,11 @@ export const InstanceLogsNoDeps = Html.component({
 	subscriptions: ({ props, model, queries }) => [
 		Subscription.make(
 			'running',
-			props.server?.running ??
-				(AsyncResult.isSuccess(queries.processes)
+			props.server !== undefined
+				? isRunning(props.server)
+				: AsyncResult.isSuccess(queries.processes)
 					? isPlaying(queries.processes.value, props.instanceId)
-					: null),
+					: null,
 			(running) =>
 				running === null
 					? Stream.empty
@@ -704,10 +685,11 @@ export const InstanceLogsNoDeps = Html.component({
 	view: (h, model) => {
 		const intl = h.reads.intl
 		const { server, instanceId } = h.props
+		const { processes } = h.queries
 		const running =
-			server?.running ??
-			(AsyncResult.isSuccess(h.queries.processes) &&
-				isPlaying(h.queries.processes.value, instanceId))
+			server !== undefined
+				? isRunning(server)
+				: AsyncResult.isSuccess(processes) && isPlaying(processes.value, instanceId)
 		const logs = AsyncResult.isSuccess(h.queries.logs) ? h.queries.logs.value : []
 		// While the game runs, its latest log is the live one.
 		const listed = running ? logs.filter((log) => log.filename !== 'latest.log') : logs
@@ -716,6 +698,16 @@ export const InstanceLogsNoDeps = Html.component({
 			{ value: 'live', label: intl.formatMessage(messages.liveLog) },
 			...listed.map((log) => ({ value: sourceKey(fileSource(log)), label: log.filename })),
 		]
+		// A server that crashed, or a game that ended, leaves output to read.
+		const idle =
+			live &&
+			(server !== undefined
+				? isOff(server.power) && (server.power !== 'crashed' || !model.hasLines)
+				: AsyncResult.isSuccess(processes) && !running && !model.hasLines)
+		// The search and filters cannot be cleared while greyed, so they hide nothing then.
+		const { search, filters } = idle ? UNFILTERED : model
+		const greyed = idle && 'opacity-50'
+		const inert = idle ? '' : undefined
 		const disconnected = server?.connected === false
 		const sharing = h.isRunning(ShareLog)
 		return h.div
@@ -750,17 +742,22 @@ export const InstanceLogsNoDeps = Html.component({
 						),
 				h.div.class('flex shrink-0 flex-col gap-2').children(
 					h.div.class('flex items-center gap-2').children(
-						Input(h, {
-							key: 'search',
-							value: model.search,
-							icon: SearchIcon,
-							size: 'medium',
-							placeholder: intl.formatMessage(messages.search),
-							wrapperClass: 'flex-1',
-							clearable: true,
-							onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
-							onClear: Message.ChangedSearch({ search: '' }),
-						}),
+						h.div
+							.class('flex flex-1', greyed)
+							.attr('inert', inert)
+							.children(
+								Input(h, {
+									key: 'search',
+									value: search,
+									icon: SearchIcon,
+									size: 'medium',
+									placeholder: intl.formatMessage(messages.search),
+									wrapperClass: 'flex-1',
+									clearable: true,
+									onInput: (value) => Message.ChangedSearch({ search: String(value ?? '') }),
+									onClear: Message.ChangedSearch({ search: '' }),
+								}),
+							),
 						Combobox(h, {
 							key: 'source',
 							label: intl.formatMessage(messages.source),
@@ -772,65 +769,76 @@ export const InstanceLogsNoDeps = Html.component({
 						}),
 					),
 					h.div.class('flex items-center justify-between').children(
-						DropdownFilterBar(h, {
-							key: 'levels',
-							props: {
-								label: intl.formatMessage(messages.levels),
-								categories: [],
-								value: { [FILTER]: model.filters.filter((level) => level !== 'all') },
-								quickFilters: filterLevels
-									.filter(
-										(level) =>
-											(level !== 'debug' || model.hasDebug) &&
-											(level !== 'trace' || model.hasTrace),
-									)
-									.map((level) => ({
-										key: FILTER,
-										value: level,
-										label: intl.formatMessage(messages[level]),
-									})),
-								compact: true,
-								showIcon: false,
-								showClear: false,
-							},
-							onEmit: {
-								Changed: ({ values }) => Message.PickedFilters({ filters: values }),
-								ClearedAll: () => undefined,
-								Toggled: () => undefined,
-								Hovered: () => undefined,
-							},
-						}),
+						h.div
+							.class('flex min-w-0', greyed)
+							.attr('inert', inert)
+							.children(
+								DropdownFilterBar(h, {
+									key: 'levels',
+									props: {
+										label: intl.formatMessage(messages.levels),
+										categories: [],
+										value: { [FILTER]: filters.filter((level) => level !== 'all') },
+										quickFilters: filterLevels
+											.filter(
+												(level) =>
+													(level !== 'debug' || model.hasDebug) &&
+													(level !== 'trace' || model.hasTrace),
+											)
+											.map((level) => ({
+												key: FILTER,
+												value: level,
+												label: intl.formatMessage(messages[level]),
+											})),
+										compact: true,
+										showIcon: false,
+										showClear: false,
+									},
+									onEmit: {
+										Changed: ({ values }) => Message.PickedFilters({ filters: values }),
+										ClearedAll: () => undefined,
+										Toggled: () => undefined,
+										Hovered: () => undefined,
+									},
+								}),
+							),
 						h.div.class('flex items-center gap-2').children(
-							live &&
-								model.hasLines &&
-								Button(h, { type: 'quiet', size: 'lg' })
-									.on('click', Message.ClickedClear())
-									.children(
-										XIcon(h).attr('aria-hidden', 'true'),
-										intl.formatMessage(commonMessages.clearButton),
-									),
-							!live &&
-								Button(h, { type: 'quiet', size: 'lg', color: 'red', interaction: 'filled' })
-									.on('click', Message.ClickedDelete())
-									.children(
-										TrashIcon(h).attr('aria-hidden', 'true'),
-										intl.formatMessage(commonMessages.deleteLabel),
-									),
-							model.hasLines &&
-								Button(h, {
-									type: 'quiet',
-									size: 'lg',
-									disabled: disconnected || (server === undefined && model.offline) || sharing,
-								})
-									.on('click', Message.ClickedShare())
-									.children(
-										(server === undefined && sharing ? SpinnerIcon : ShareIcon)(h).attr(
-											'aria-hidden',
-											'true',
-										),
-										intl.formatMessage(messages.share),
-									),
-							Button(h, { type: 'quiet', size: 'lg' })
+							h.div
+								.class('flex items-center gap-2', greyed)
+								.attr('inert', inert)
+								.children(
+									live &&
+										model.hasLines &&
+										Button(h, { type: 'quiet', size: 'lg' })
+											.on('click', Message.ClickedClear())
+											.children(
+												XIcon(h).attr('aria-hidden', 'true'),
+												intl.formatMessage(commonMessages.clearButton),
+											),
+									!live &&
+										Button(h, { type: 'quiet', size: 'lg', color: 'red', interaction: 'filled' })
+											.on('click', Message.ClickedDelete())
+											.children(
+												TrashIcon(h).attr('aria-hidden', 'true'),
+												intl.formatMessage(commonMessages.deleteLabel),
+											),
+									model.hasLines &&
+										Button(h, {
+											type: 'quiet',
+											size: 'lg',
+											disabled: disconnected || (server === undefined && model.offline) || sharing,
+										})
+											.on('click', Message.ClickedShare())
+											.children(
+												(server === undefined && sharing ? SpinnerIcon : ShareIcon)(h).attr(
+													'aria-hidden',
+													'true',
+												),
+												intl.formatMessage(messages.share),
+											),
+								),
+							// Once expanded there is always a way back.
+							Button(h, { type: 'quiet', size: 'lg', disabled: idle && !model.fullscreen })
 								.on('click', Message.ToggledFullscreen())
 								.children(
 									(model.fullscreen ? ContractIcon : ExpandIcon)(h).attr('aria-hidden', 'true'),
@@ -843,6 +851,7 @@ export const InstanceLogsNoDeps = Html.component({
 					.class(
 						model.fullscreen ? 'h-full min-h-0' : 'min-h-min',
 						'card-surface flex w-full flex-1 flex-col overflow-hidden rounded-xl bg-surface-2',
+						greyed,
 					)
 					.children(
 						h.div
@@ -860,26 +869,13 @@ export const InstanceLogsNoDeps = Html.component({
 										where: whereOf(server),
 										instanceId,
 										source: model.source,
-										search: model.search,
-										filters: model.filters,
+										search,
+										filters,
 										clears: model.clears,
 										scrolls: model.scrolls,
 										shares: model.shares,
 									}).pipe(Mount.map((report) => Message.Reported({ report }))),
 								),
-								server !== undefined &&
-									live &&
-									!model.hasLines &&
-									h.div
-										.class(
-											'pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-secondary',
-										)
-										.children(
-											TerminalSquareIcon(h).class('size-12').attr('aria-hidden', 'true'),
-											h.span
-												.class('font-medium')
-												.children(intl.formatMessage(messages.emptyServer)),
-										),
 								disconnected &&
 									h.div
 										.key('disconnected')

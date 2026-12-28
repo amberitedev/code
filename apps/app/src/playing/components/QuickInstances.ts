@@ -758,8 +758,8 @@ export const QuickInstancesNoDeps = Html.component({
 	},
 })
 
-/** Every instance the rail could show, most recently played first. */
-const recentInstances = ({
+/** Every instance but the hidden ones, most recently played first. */
+export const recentInstances = ({
 	instances,
 	hidden,
 }: {

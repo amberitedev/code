@@ -102,11 +102,9 @@ it.effect('a setting that fails to save says so', () =>
 it.effect('the checklist switch shows only while there is a checklist', () =>
 	Effect.gen(function* () {
 		const checklist = HtmlLocator.role('switch', { name: 'Show Getting started checklist' })
-		yield* Effect.map(scene('features'), (scene) =>
-			scene.expectMount(FocusInputOnClick({})).expect(checklist).toExist(),
-		)
+		yield* Effect.map(scene('features'), (scene) => scene.expect(checklist).toExist())
 		yield* Effect.map(scene('features', { showChecklist: false }), (scene) =>
-			scene.expectMount(FocusInputOnClick({})).expect(checklist).toBeAbsent(),
+			scene.expect(checklist).toBeAbsent(),
 		)
 	}),
 )

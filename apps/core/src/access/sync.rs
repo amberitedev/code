@@ -1,6 +1,7 @@
 //! Backend sync. The backend is a phone book and a notifier: Core tells it where this Core is, on
-//! start and on change, never on a timer. Storage reports (see `storage`) are the exception: they
-//! also go twice a day, so the backend knows which Cores still store files.
+//! start and on change, never on a timer. Two things also go twice a day: storage reports (see
+//! `storage`), so the backend knows which Cores still store files, and the question who may play,
+//! as word of a change can be lost.
 //!
 //! A call that must reach the backend is owed: [`owe`] stores it in `backend_owed` in the same
 //! transaction as the change, and [`run`] sends it, retrying with backoff until the backend
@@ -15,7 +16,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
@@ -34,6 +35,7 @@ use super::{
 };
 use crate::{
     network::{connect::Connect, forward::Network, public_ip},
+    servers::Servers,
     storage::Storage,
 };
 
@@ -43,6 +45,8 @@ rsfx::import!({ Sha256 } from "@amberite/contracts/store");
 /// How often Core looks for a new address.
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often Core asks who may play when nobody said that it changed.
+const ASK_EVERY: Duration = Duration::from_secs(12 * 3600);
 
 /// Everything sync needs to know about this Core.
 pub struct Sync {
@@ -56,6 +60,8 @@ pub struct Sync {
     pub bind: IpAddr,
     pub access: Arc<CoreAccess>,
     pub storage: Arc<Storage>,
+    /// Their whitelists follow who the backend says may play.
+    pub servers: Arc<Servers>,
     /// Told the join IP whenever the addresses are looked up.
     pub network: Arc<Network>,
     /// Where introduced devices connect.
@@ -141,6 +147,13 @@ fn failure(error: BackendCallError) -> Failure {
     }
 }
 
+/// How soon Core tries again to have a server follow who it is shared with. That costs the backend
+/// nothing.
+fn share_again() -> Schedule {
+    Schedule::exponential(Duration::from_secs(10))
+        .min(Schedule::spaced(Duration::from_secs(300)))
+}
+
 /// The waits between tries: 10 seconds, doubling, at most an hour.
 fn backoff() -> Schedule {
     Schedule::exponential(Duration::from_secs(10))
@@ -172,11 +185,12 @@ pub async fn run(sync: Arc<Sync>) {
         // A Core just paired is new to the backend.
         sync.storage.owe_whole_report().await;
         // The link runs beside owed calls and retries on its own, so a call the backend keeps
-        // failing does not keep the owner's devices from being introduced. Either one ending
+        // failing does not keep the owner's devices from being introduced. Any one ending
         // means the backend removed this Core.
         tokio::select! {
             () = sync.serve(&key, &addresses) => {}
             () = link::hold(&sync, &key) => {}
+            () = sync.follow_players(&key) => {}
         }
         sync.unpair().await;
     }
@@ -230,6 +244,55 @@ impl Sync {
         };
         // Ends only once the backend says this Core was removed.
         let _ = rsfx::repeat(session, Schedule::forever()).await;
+    }
+
+    /// Ask who may play whenever that may have changed, and have the whitelists follow, until the
+    /// backend says this Core was removed.
+    async fn follow_players(&self, key: &str) {
+        self.access.players.notified().await;
+        'ask: loop {
+            let ask = || async {
+                self.call(key, backend_rpcs::ListPlayerAccounts).await
+            };
+            let answer = rsfx::retry(
+                ask,
+                Options::new().schedule(backoff()).r#while(|failure| {
+                    matches!(failure, Failure::Lost(Lost::Unreachable(_)))
+                }),
+            );
+            // A change meanwhile, or the link coming back, asks at once: a retry can be an hour off.
+            let answer = tokio::select! {
+                answer = answer => answer,
+                () = self.access.players.notified() => continue,
+            };
+            match answer {
+                // Not cut short by a change: that would leave a server half done.
+                Ok(accounts) => {
+                    let asked = Instant::now();
+                    let mut tries = 0;
+                    while !self.servers.share_players(&accounts).await
+                        && let Some(wait) = share_again().delay(tries)
+                    {
+                        tries += 1;
+                        tokio::select! {
+                            () = rsfx::clock::sleep(wait) => {}
+                            () = self.access.players.notified() => continue 'ask,
+                        }
+                        if asked.elapsed() > ASK_EVERY {
+                            continue 'ask;
+                        }
+                    }
+                }
+                Err(Failure::Lost(Lost::Removed)) => return,
+                Err(failure) => {
+                    warn!(?failure, "could not ask who may play");
+                }
+            }
+            tokio::select! {
+                () = rsfx::clock::sleep(ASK_EVERY) => {}
+                () = self.access.players.notified() => {}
+            }
+        }
     }
 
     /// The backend key, which the engine is given too.
@@ -584,6 +647,11 @@ mod tests {
         .unwrap();
         let keys = crate::access::keys::load(db.clone(), None).await.unwrap();
         let dir = tempfile::tempdir().unwrap();
+        let servers = Servers::open_for_test(
+            crate::daemon::paths::Paths::new(dir.path()),
+            db.clone(),
+        )
+        .await;
         let access = Arc::new(CoreAccess::new(db.clone(), keys));
         let network = Arc::new(Network::off(db.clone()));
         Sync {
@@ -596,6 +664,7 @@ mod tests {
                 .unwrap(),
             ),
             network,
+            servers,
             storage: Arc::new(Storage::new(
                 db.clone(),
                 crate::daemon::paths::Paths::new(dir.path()),

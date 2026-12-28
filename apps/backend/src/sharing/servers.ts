@@ -12,6 +12,7 @@ import * as Effect from 'effect/Effect'
 
 import { notifyMembers, onlinePlayers, tellRemoved } from '../common/notifications'
 import { first, run } from '../common/services'
+import { playersChanged } from '../cores/link'
 import type { Handlers } from '../served'
 import { instance, now, sharer } from './access'
 import { createLink, inviteesOf, notifyReadyInvites } from './invites'
@@ -35,7 +36,8 @@ export type HostedServerRow = {
 /**
  * Delete the servers of `ownerIds`' Cores that follow the share, with their players and links:
  * they lost the share, so their servers cannot pass it on. Statements for the caller's batch,
- * before the owners' own rows go; the first answers the players to tell (`tellRemoved`).
+ * before the owners' own rows go; the first answers the players to tell (`tellRemoved`) and the
+ * third the Cores that had one.
  */
 export const dropServers = (instanceId: string, ownerIds: string[]) =>
 	Effect.map(D1Client, (sql) => {
@@ -43,7 +45,9 @@ export const dropServers = (instanceId: string, ownerIds: string[]) =>
 		return [
 			onlinePlayers(sql, sql`s.instance_id = ${instanceId} AND s.${cores}`),
 			sql`DELETE FROM shared_instance_invites WHERE instance_id = ${instanceId} AND server_id IS NOT NULL AND ${cores}`,
-			sql`DELETE FROM hosted_servers WHERE instance_id = ${instanceId} AND ${cores}`,
+			sql<{
+				core_id: string
+			}>`DELETE FROM hosted_servers WHERE instance_id = ${instanceId} AND ${cores} RETURNING core_id`,
 		] as const
 	})
 
@@ -73,9 +77,19 @@ export const forgetServer = Effect.fn('sharing.servers.forgetServer')(function* 
 			),
 		]),
 	)
+	yield* playersChanged([coreId])
 	yield* notifyMembers({ id: server.instance_id, list: 'users' })
 	yield* tellRemoved(players)
 })
+
+/**
+ * The Cores with a server that follows one of `shares`, a list of ids in SQL: read before the server
+ * goes, for `playersChanged` after.
+ */
+export const coresFollowing = (sql: D1Client, shares: Statement.Fragment) =>
+	sql<{
+		core_id: string
+	}>`SELECT DISTINCT core_id FROM hosted_servers WHERE instance_id IN (${shares})`
 
 /**
  * Record which share a Core server follows and what it is called. The share is the server's own
@@ -194,6 +208,7 @@ export const playerHandlers = {
 		const { allowed, failed } = yield* inviteesOf(user.id, userIds)
 		if (allowed.length)
 			yield* run`INSERT OR IGNORE INTO hosted_server_players (core_id,server_id,user_id,join_type) SELECT ${coreId}, ${serverId}, value, 'invite' FROM json_each(${idList(allowed)})`
+		yield* playersChanged([coreId])
 		yield* notifyReadyInvites(followed.instance_id)
 		yield* notifyMembers({ id: followed.instance_id, list: 'users' }, user.id)
 		return { failed }
@@ -209,8 +224,11 @@ export const playerHandlers = {
 		// A player may leave; the Core's owner and the share's owner remove anyone.
 		if (!roles.coreOwner && !roles.shareOwner && ids.some((id) => id !== user.id))
 			return yield* Forbidden.of('serverOwnerOnly')
-		if (ids.length)
-			yield* run`DELETE FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} AND user_id IN (SELECT value FROM json_each(${idList(ids)}))`
+		const removed =
+			yield* first`DELETE FROM hosted_server_players WHERE core_id = ${coreId} AND server_id = ${serverId} AND user_id IN (SELECT value FROM json_each(${idList(ids)})) RETURNING 1`
+		// Anyone may ask to leave any server, so nobody is told unless a player left.
+		if (!removed) return
+		yield* playersChanged([coreId])
 		if (roles.server) {
 			const share = roles.server.instance_id
 			yield* notifyMembers({ id: share, list: 'users' }, user.id)

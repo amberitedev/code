@@ -701,7 +701,6 @@ export const InstanceWorldsNoDeps = Html.component({
 						open: model.creatingServer,
 						instanceId,
 						instanceName: instance.name,
-						shared: instance.sharedInstance !== null,
 					},
 					onEmit: { Hide: () => Message.ClosedCreateServer() },
 				}),

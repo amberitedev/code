@@ -95,7 +95,6 @@ export const ServerSettingsModal = Html.component({
 				tabs: tabs.map(({ id, label, icon }) => ({ value: id, label, icon })),
 				selected: tab,
 				hasBreadcrumb: true,
-				width: '980px',
 				fillsHeight: true,
 				opensOnPage: h.props.tab !== undefined,
 			},

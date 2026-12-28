@@ -59,6 +59,7 @@ export const TabbedModalEvents = UiSchema.TaggedEnum({
 	Selected: { value: Schema.String },
 })
 
+const MAX_WIDTH = '1200px'
 const MOBILE_MAX_WIDTH = 640
 const RAIL_MAX_WIDTH = 900
 
@@ -121,7 +122,7 @@ const FADES = {
 }
 
 const BADGE_CLASS =
-	'shrink-0 rounded-full bg-brand-highlight px-1.5 py-0.5 text-xs font-bold text-brand'
+	'shrink-0 rounded-full bg-surface-5 px-2 text-xs leading-5 font-medium text-secondary'
 const RAIL_ITEM_CLASS =
 	'relative flex h-11 w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg border-none px-4 text-left text-base leading-5 font-semibold no-underline transition-all active:scale-[0.97]'
 const RAIL_TRANSITION = 'duration-200 ease-out motion-reduce:transition-none'
@@ -143,10 +144,6 @@ export const TabbedModal = Html.component({
 		hasBreadcrumb: Schema.optional(Schema.Boolean),
 		/** On a phone, opens onto the selected tab's page instead of the list of tabs. */
 		opensOnPage: Schema.optional(Schema.Boolean),
-		/** On a computer, in place of 1200px. */
-		width: Schema.optional(Schema.String),
-		/** On a computer, at most 800px high in place of 1024px. */
-		short: Schema.optional(Schema.Boolean),
 		/** The page fills the height at least, so it can end in a `SaveBanner` that stays in view. */
 		fillsHeight: Schema.optional(Schema.Boolean),
 		/** Keeps it open while something in it must finish. */
@@ -189,8 +186,6 @@ export const TabbedModal = Html.component({
 			selected,
 			hasFooter = false,
 			hasBreadcrumb = false,
-			width: maxWidth = '1200px',
-			short = false,
 			fillsHeight = false,
 			disableClose = false,
 		} = h.props
@@ -316,7 +311,7 @@ export const TabbedModal = Html.component({
 								h.span
 									.attr('aria-hidden', 'true')
 									.class(
-										'absolute top-2 left-[30px] size-2 rounded-full bg-brand',
+										'absolute top-2 left-[30px] size-2 rounded-full bg-secondary',
 										...fadeClass(!railExpanded),
 									),
 							],
@@ -422,8 +417,8 @@ export const TabbedModal = Html.component({
 			props: {
 				open,
 				...(hasBreadcrumb ? {} : { header }),
-				maxWidth,
-				width: maxWidth,
+				maxWidth: MAX_WIDTH,
+				width: MAX_WIDTH,
 				noPadding: true,
 				hideHeader: mobile,
 				mobileSheet: true,
@@ -431,8 +426,7 @@ export const TabbedModal = Html.component({
 				bodyClass: [
 					'!bg-surface-3 [&>[data-modal-content]]:flex [&>[data-modal-content]]:flex-1',
 					!mobile && '!rounded-xl',
-					!mobile &&
-						(short ? 'h-[min(800px,calc(100dvh-6rem))]' : 'h-[min(1024px,calc(100dvh-6rem))]'),
+					!mobile && 'h-[min(1024px,calc(100dvh-6rem))]',
 				]
 					.filter(Boolean)
 					.join(' '),

@@ -8,6 +8,9 @@ import { causeMessage } from '../causeMessage.ts'
 /** Whether the server runs or is on its way up, so it can be stopped. */
 export const isUp = (power: ServerPower): boolean => power === 'running' || power === 'starting'
 
+/** Nothing of the server runs: it was stopped, or it crashed. */
+export const isOff = (power: ServerPower): boolean => !isUp(power) && power !== 'stopping'
+
 /** Where Minecraft joins when an address names no port. */
 const DEFAULT_PORT = 25565
 

@@ -8,7 +8,7 @@ import { type NotificationRow, notificationResponse } from '../common/notificati
 import type { UserRow } from '../common/types'
 import { type ListedRow, publicCore } from '../cores'
 import { type SummaryRow, summary, summaryRead } from '../sharing/read'
-import { chosenPreferences } from './preferences'
+import { chosenPreferences } from '../social/preferences'
 
 // Everything an App shows of its account, read in one batch. The main socket sends it on
 // connecting and then only the parts that change, so an App never asks for any of it again.
@@ -83,7 +83,7 @@ const PARTS: {
 export type AccountPart = keyof Account
 
 /** Parts of the account `userId`. */
-export const accountParts = Effect.fn('social.account.accountParts')(function* <
+export const accountParts = Effect.fn('live.account.accountParts')(function* <
 	Part extends AccountPart,
 >(userId: string, parts: readonly Part[]) {
 	const sql = yield* D1Client

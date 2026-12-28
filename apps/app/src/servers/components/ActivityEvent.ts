@@ -1,5 +1,6 @@
 import type { Action } from '@amberite/contracts/core'
 import { IntlFormatted } from '@amberite/ui/components/base/IntlFormatted'
+import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages, type MessageDescriptor, type VIntl } from '@amberite/ui/composables/i18n'
 import type { Html } from 'effect/ui/html'
 
@@ -70,6 +71,38 @@ const messages = defineMessages({
 		id: 'servers.audit-log.event.backup-downloaded-fallback',
 		defaultMessage: 'Downloaded backup',
 	},
+	whitelistTurnedOn: {
+		id: 'servers.audit-log.event.whitelist-turned-on',
+		defaultMessage: 'Turned on the whitelist',
+	},
+	whitelistTurnedOff: {
+		id: 'servers.audit-log.event.whitelist-turned-off',
+		defaultMessage: 'Turned off the whitelist',
+	},
+	playerAllowed: {
+		id: 'servers.audit-log.event.player-allowed',
+		defaultMessage: 'Added <player></player> to the whitelist',
+	},
+	playerDisallowed: {
+		id: 'servers.audit-log.event.player-disallowed',
+		defaultMessage: 'Revoked access for <player></player>',
+	},
+	playerBanned: {
+		id: 'servers.audit-log.event.player-banned',
+		defaultMessage: 'Banned <player></player>',
+	},
+	playerUnbanned: {
+		id: 'servers.audit-log.event.player-unbanned',
+		defaultMessage: 'Unbanned <player></player>',
+	},
+	operatorAdded: {
+		id: 'servers.audit-log.event.operator-added',
+		defaultMessage: 'Made <player></player> an operator',
+	},
+	operatorRemoved: {
+		id: 'servers.audit-log.event.operator-removed',
+		defaultMessage: 'Removed <player></player> as an operator',
+	},
 	unknown: { id: 'servers.audit-log.event.unknown', defaultMessage: 'Unknown event' },
 })
 
@@ -83,11 +116,13 @@ const cut = 'max-w-full min-w-0 break-words @[800px]:truncate'
 export const activityEvent = <M>(
 	h: Html.H<M>,
 	{
+		key,
 		action,
 		serverId,
 		backups,
 		intl,
 	}: {
+		readonly key: string
 		readonly action: Action
 		readonly serverId: string
 		readonly backups: ReadonlyMap<string, string>
@@ -95,6 +130,8 @@ export const activityEvent = <M>(
 	},
 ) => {
 	const words = (message: MessageDescriptor) => intl.formatMessage(message)
+	/** A tooltip saying all of `text` while the table cuts it off. */
+	const whole = (text: string) => ({ key: `${key}-text`, text, truncated: true })
 	const backup = (id: string, named: MessageDescriptor, unnamed: MessageDescriptor) => {
 		const name = backups.get(id)
 		return name === undefined
@@ -104,16 +141,28 @@ export const activityEvent = <M>(
 					messageId: named,
 					tags: {
 						backup: () =>
-							h.a
-								.attrs({
-									href: AppRoute.ServerManageBackups.href({ params: { id: serverId } }),
-									title: name,
-								})
-								.class(cut, 'font-medium text-contrast hover:underline')
-								.children(name),
+							Tooltip(h, {
+								...whole(name),
+								trigger: h.a
+									.attr('href', AppRoute.ServerManageBackups.href({ params: { id: serverId } }))
+									.class(cut, 'font-medium text-contrast hover:underline')
+									.children(name),
+							}),
 					},
 				})
 	}
+	const player = (name: string, message: MessageDescriptor) =>
+		IntlFormatted(h, {
+			intl,
+			messageId: message,
+			tags: {
+				player: () =>
+					Tooltip(h, {
+						...whole(name),
+						trigger: h.a.class(cut, 'cursor-default font-medium text-contrast').children(name),
+					}),
+			},
+		})
 	const content = () => {
 		switch (action._tag) {
 			case 'ServerCreated':
@@ -140,10 +189,12 @@ export const activityEvent = <M>(
 					messageId: messages.commandExecuted,
 					tags: {
 						command: () =>
-							h.span
-								.attr('title', action.command)
-								.class(cut, 'font-mono font-medium text-contrast')
-								.children(action.command),
+							Tooltip(h, {
+								...whole(action.command),
+								trigger: h.a
+									.class(cut, 'cursor-default font-mono font-medium text-contrast')
+									.children(action.command),
+							}),
 					},
 				})
 			case 'BackupCreated':
@@ -156,6 +207,22 @@ export const activityEvent = <M>(
 				return backup(action.id, messages.backupDownloaded, messages.unnamedBackupDownloaded)
 			case 'BackupRenamed':
 				return words(messages.unnamedBackupRenamed)
+			case 'WhitelistTurnedOn':
+				return words(messages.whitelistTurnedOn)
+			case 'WhitelistTurnedOff':
+				return words(messages.whitelistTurnedOff)
+			case 'PlayerAllowed':
+				return player(action.name, messages.playerAllowed)
+			case 'PlayerDisallowed':
+				return player(action.name, messages.playerDisallowed)
+			case 'PlayerBanned':
+				return player(action.name, messages.playerBanned)
+			case 'PlayerUnbanned':
+				return player(action.name, messages.playerUnbanned)
+			case 'OperatorAdded':
+				return player(action.name, messages.operatorAdded)
+			case 'OperatorRemoved':
+				return player(action.name, messages.operatorRemoved)
 			// `ListActivity` lists what people did, so the rest never reach a server's log.
 			default:
 				return [

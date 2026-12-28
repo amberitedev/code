@@ -14,7 +14,6 @@ it.effect('it says so and closes when the Cores fail to load', () =>
 			open: true,
 			instanceId: 'local:sky',
 			instanceName: 'Sky',
-			shared: false,
 		}),
 		(scene) =>
 			scene

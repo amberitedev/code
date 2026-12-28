@@ -37,7 +37,6 @@ import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, groupingMessages } from '@amberite/ui/utils/common-messages'
-import CameraIcon from '@modrinth/assets/icons/camera.svg?view'
 import CheckIcon from '@modrinth/assets/icons/check.svg?view'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
@@ -77,14 +76,10 @@ import {
 	type SectionTitle,
 } from '../screenshots.ts'
 import { DropOutline } from './DropOutline.ts'
+import { NoScreenshots } from './NoScreenshots.ts'
 
 const messages = defineMessages({
 	heading: { id: 'app.screenshots.heading', defaultMessage: 'Screenshots' },
-	emptyHeading: { id: 'app.screenshots.empty-heading', defaultMessage: 'No screenshots yet' },
-	emptyDescription: {
-		id: 'app.screenshots.empty-description',
-		defaultMessage: 'Screenshots you take in-game will appear here.',
-	},
 	noResultsHeading: {
 		id: 'app.screenshots.no-results-heading',
 		defaultMessage: 'No matching screenshots',
@@ -833,7 +828,7 @@ export const ScreenshotsNoDeps = Html.component({
 										.children(t(commonMessages.retryButton)),
 								])
 							: all.length === 0
-								? empty(h, CameraIcon, t(messages.emptyHeading), t(messages.emptyDescription))
+								? NoScreenshots(h, { key: 'none', props: { everyInstance } })
 								: shown.length === 0 && !sections.some(isRenamed(model.renaming))
 									? empty(
 											h,

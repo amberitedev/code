@@ -46,7 +46,10 @@ impl Core {
     ) -> Result<Properties, Failure<SetPropertiesError>> {
         let caller = self.on_server(&call, &id).await?;
         let dir = self.servers.paths().server(&id);
-        properties::patch(&dir, &changes(&known, custom)).map_err(die)?;
+        self.servers
+            .set_properties(&id, &changes(&known, custom))
+            .await
+            .map_err(die)?;
         activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
             .await;
         Ok(fields(properties::read(&dir).map_err(die)?))

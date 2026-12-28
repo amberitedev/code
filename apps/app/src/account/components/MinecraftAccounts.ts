@@ -297,7 +297,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 		if (accounts.length === 0)
 			return h.div
 				.class(
-					'flex flex-col gap-3 rounded-xl border border-solid border-surface-5 bg-button-bg p-3',
+					'flex flex-col gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-3',
 				)
 				.children(
 					h.span.children(intl.formatMessage(messages.notSignedIn)),
@@ -314,7 +314,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 				props: {
 					closeOnClick: true,
 					class:
-						'group/account flex w-full cursor-pointer items-center gap-2 rounded-lg border border-solid border-surface-5 bg-button-bg px-3 py-2 text-left font-semibold',
+						'group/account flex w-full cursor-pointer items-center gap-2 rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-2 text-left font-semibold transition-colors hover:bg-surface-4 focus-visible:bg-surface-4 aria-expanded:bg-surface-4',
 					panelClass: 'flex !w-(--anchor-width) flex-col p-2',
 				},
 				slots: {

@@ -21,11 +21,11 @@ mod dev;
 mod discord;
 mod engine_handle;
 mod engine_rpc;
-mod friends;
 mod hooks;
 mod key_value_store;
 mod launch;
 mod library;
+mod live;
 mod logger;
 mod onboarding;
 mod presence;
@@ -243,6 +243,7 @@ fn main() {
     let updater = Arc::new(desktop::updater::Updater::new(desktop.clone()));
     let open_requests = desktop::opening::OpenRequests::default();
 
+    let on_focus = Arc::clone(&presence);
     let mut builder = tauri::Builder::default().plugin(engine_rpc::plugin(
         engine_rpc::EngineRpc::new(engine.clone()),
         cores,
@@ -437,7 +438,17 @@ fn main() {
 
     match app {
         Ok(app) => {
-            app.run(|app, event| {
+            app.run(move |app, event| {
+                if let tauri::RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Focused(true),
+                    ..
+                } = &event
+                {
+                    let presence = Arc::clone(&on_focus);
+                    tauri::async_runtime::spawn(async move {
+                        presence.main_socket.refresh().await;
+                    });
+                }
                 #[cfg(not(any(feature = "updater", target_os = "macos")))]
                 let _ = app;
 

@@ -132,10 +132,9 @@ NodeTest.test('the first sign-in makes the account, and any linked account signs
 		await steve.call('UnlinkMinecraftAccount', { id: minecraftId('Steve') })
 		await refused(elsewhere.call('GetCurrentUser'), 'InvalidCredentials')
 		// The App signs the account out on this answer.
-		const socket = await backend.fetch(
-			`http://localhost/_internal/launcher_socket?code=${elsewhere.as.token}`,
-			{ headers: { upgrade: 'websocket' } },
-		)
+		const socket = await backend.fetch('http://localhost/_internal/launcher_socket', {
+			headers: { upgrade: 'websocket', authorization: `Bearer ${elsewhere.as.token}` },
+		})
 		NodeAssert.equal(socket.status, 401)
 		NodeAssert.equal((await alex.call('GetCurrentUser')).id, steve.id)
 		NodeAssert.deepEqual(await linked(), ['*Alex'])

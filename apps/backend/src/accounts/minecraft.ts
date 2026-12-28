@@ -15,8 +15,9 @@ import { accountLocked, newSessionFor } from '../common/auth'
 import { randomId } from '../common/crypto'
 import { all, Bindings, first } from '../common/services'
 import { nowIso } from '../common/time'
+import { accountsChanged } from '../cores/link'
 import type { Handlers } from '../served'
-import { accountChanged } from '../social/socket'
+import { accountChanged } from '../live/socket'
 import { checkProof, type ProvenAccount } from './proof'
 
 /** A new account whose main Minecraft account is `proven`, as statements for the caller's batch. */
@@ -108,6 +109,7 @@ export const minecraftHandlers = {
 				yield* copyUsername(user.id),
 			]),
 		)
+		yield* accountsChanged(user.id)
 		yield* minecraftChanged(user.id)
 		return { taken: proven.filter((_, index) => !answers[index]?.length).map(({ id }) => id) }
 	}),
@@ -122,6 +124,7 @@ export const minecraftHandlers = {
 			]),
 		)
 		if (unlinked.length) {
+			yield* accountsChanged(user.id)
 			yield* revalidateSessions(user.id)
 			return yield* minecraftChanged(user.id)
 		}

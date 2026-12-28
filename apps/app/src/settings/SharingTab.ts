@@ -350,6 +350,7 @@ export const SharingTabNoDeps = Html.component({
 						value: kept,
 						min: 1,
 						max: MAX_KEPT,
+						stops: 5,
 						maxLabel: t(messages.all),
 						label: t(messages.versionsKept),
 						disabled: model.saving || !AsyncResult.isSuccess(history),

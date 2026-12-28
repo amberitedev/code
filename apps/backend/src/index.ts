@@ -12,12 +12,12 @@ import { callPushDesk } from './push-desk'
 import { answerRpc, isPush, services } from './rpc'
 import { getIcon } from './sharing/shares'
 import { getAvatar } from './social'
-import { mainSocket } from './social/socket'
+import { mainSocket } from './live/socket'
 import { warmUp } from './warm'
 export { CoreLink } from './cores/link'
 export { CoreSignIn } from './cores/sign-in'
 export { PushDesk } from './push-desk'
-export { AccountHub } from './social/socket'
+export { AccountHub } from './live/socket'
 
 // Only slower without it. A start that throws takes every call down, and one bad secret is enough.
 await warmUp().catch((error: unknown) => Effect.runSync(Effect.logError('Warm-up failed', error)))

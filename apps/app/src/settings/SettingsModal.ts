@@ -126,7 +126,6 @@ const messages = defineMessages({
 		defaultMessage: 'Sign in to share instances',
 	},
 	downloading: { id: 'app.settings.downloading', defaultMessage: 'Downloading v{version}' },
-	appVersion: { id: 'app.settings.app-version', defaultMessage: 'Amberite {version}' },
 	macos: { id: 'app.settings.operating-system.macos', defaultMessage: 'macOS' },
 	developerModeButton: {
 		id: 'app.settings.developer-mode-button.label',
@@ -588,15 +587,11 @@ export const SettingsModalNoDeps = Html.component({
 							),
 						AsyncResult.isSuccess(info) &&
 							h.div
-								.class('max-w-[200px]')
+								.class('min-w-0 text-xs')
 								.children(
+									h.p.class('m-0 truncate').children(info.value.version),
 									h.p
-										.class('m-0')
-										.children(
-											intl.formatMessage(messages.appVersion, { version: info.value.version }),
-										),
-									h.p
-										.class('m-0')
+										.class('m-0 truncate')
 										.children(`${platformName(intl, info.value)} ${info.value.osVersion}`),
 								),
 					),

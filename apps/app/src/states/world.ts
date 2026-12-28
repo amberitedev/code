@@ -122,9 +122,9 @@ export const pretend = (world: World) => {
 		WatchStartup: () => still({ _tag: 'Ready' } as const),
 		GetAppInfo: () =>
 			Effect.succeed({
-				version: '0.0.0',
+				version: '1.0.0-local',
 				platform: 'windows' as const,
-				osVersion: '',
+				osVersion: '10.0.26300',
 				dev: true,
 				updatesEnabled: false,
 			}),

@@ -37,6 +37,8 @@ const ADD = 'add'
 const GiB = 1024 ** 3
 /** The daily transfer slider's top, unless the saved cap is higher. */
 const TRANSFER_TOP_GIB = 250
+/** The sliders stop at every 10 GiB. Their fields take any whole number. */
+const STOPS_GIB = 10
 
 /** The storage settings one change sets, leaving the Core's other settings as they are. */
 const StorageChange = Schema.Struct({
@@ -507,6 +509,7 @@ const storageSection = (
 				value: capGiB,
 				min: 1,
 				max: Math.max(diskGiB, capGiB),
+				stops: STOPS_GIB,
 				unit: 'GiB',
 				label: 'Storage limit in GiB',
 				disabled: saving,
@@ -528,6 +531,7 @@ const transferSlider = (
 		value: gib,
 		min: 1,
 		max: Math.max(TRANSFER_TOP_GIB, gib),
+		stops: STOPS_GIB,
 		unit: 'GiB',
 		label: 'Daily transfer in GiB',
 		disabled: saving,
