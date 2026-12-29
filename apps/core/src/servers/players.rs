@@ -353,6 +353,20 @@ impl Servers {
             }
             Err(error) => {
                 set_whitelist(&dir, was_on)?;
+                // For one that comes late, as from a game that hung.
+                if on != was_on && self.game(id) == Game::On {
+                    let command = if was_on {
+                        "whitelist on"
+                    } else {
+                        "whitelist off"
+                    };
+                    let properties = dir.join("server.properties");
+                    if let Err(error) =
+                        self.tell_keeping(id, &properties, command).await
+                    {
+                        tracing::warn!(server = %id, %error, "could not take the whitelist's switch back");
+                    }
+                }
                 Err(error)
             }
         };
@@ -1093,6 +1107,10 @@ impl Servers {
             return Ok(None);
         }
         match self.command(id, command, Some(ANSWERS_WITHIN)).await {
+            // It has read its files, and Core has lost it for a moment.
+            Err(ServerError::Starting) if self.game(id) == Game::On => {
+                Err(ServerError::Unconfirmed)
+            }
             Err(
                 ServerError::NotRunning
                 | ServerError::Starting
