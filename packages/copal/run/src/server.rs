@@ -747,6 +747,8 @@ mod tests {
         for name in ["copal-run-agent.jar", "process.new", OUTPUT] {
             symlink(&ours, run_folder.join(name)).unwrap();
         }
+        fs::create_dir(run_folder.join("end")).unwrap();
+        symlink(&folder, run_folder.join("end").join("up")).unwrap();
 
         let mut java = Command::new("sleep").arg("60").spawn().unwrap();
         let pid = java.id();

@@ -88,8 +88,15 @@ pub fn create_new(path: &Path) -> io::Result<File> {
     File::options().append(true).create_new(true).open(path)
 }
 
+/// A mod can make a folder where our file goes, so that goes too. What a link leads to stays.
 pub fn remove(path: &Path) -> io::Result<()> {
-    found(fs::remove_file(path)).map(drop)
+    let is_folder = fs::symlink_metadata(path).is_ok_and(|it| it.is_dir());
+    let removed = if is_folder {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    found(removed).map(drop)
 }
 
 /// `None` for a file that is not there.
