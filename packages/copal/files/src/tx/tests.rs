@@ -5,12 +5,26 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use cap_std::fs::Dir;
 use proptest::prelude::*;
-use serde::{Deserialize, Serialize};
 
 use super::*;
 
 type Hook = Box<dyn FnMut(&str, &str) + Send>;
+type DirId = (u64, u64);
+
+#[cfg_attr(windows, allow(unused_variables))]
+fn dir_id(dir: &Dir) -> DirId {
+    #[cfg(unix)]
+    {
+        use cap_fs_ext::MetadataExt;
+        let found = dir.dir_metadata().unwrap();
+        (found.dev(), found.ino())
+    }
+    // Every rename waits for the disk itself there.
+    #[cfg(windows)]
+    (0, 0)
+}
 
 /// The disk's power. Once it is out, no change reaches the disk any more, as in a crash.
 #[derive(Clone, Default)]
@@ -20,10 +34,12 @@ pub(super) struct Power(Arc<Mutex<Meter>>);
 struct Meter {
     /// How many more changes there is power for. `None` for any number.
     left: Option<usize>,
+    /// Only one change fails when `left` is used up, and the power stays.
+    once: bool,
     out: bool,
     log: Vec<String>,
-    /// The renames since the last sync, from and to.
-    unsynced: Vec<(String, String)>,
+    /// The renames no sync has covered yet: from, to, and the folders of both.
+    unsynced: Vec<(String, String, [DirId; 2])>,
     /// Called before each change with what it is and its path.
     hook: Option<Hook>,
 }
@@ -35,6 +51,12 @@ impl Power {
         power
     }
 
+    fn failing_once_after(count: usize) -> Self {
+        let power = Self::for_changes(count);
+        power.0.lock().unwrap().once = true;
+        power
+    }
+
     fn with_hook(hook: impl FnMut(&str, &str) + Send + 'static) -> Self {
         let power = Self::default();
         power.0.lock().unwrap().hook = Some(Box::new(hook));
@@ -43,10 +65,15 @@ impl Power {
 
     pub fn spend(&self, what: &str, path: &str) -> io::Result<()> {
         let mut meter = self.0.lock().unwrap();
+        let meter = &mut *meter;
         if let Some(hook) = &mut meter.hook {
             hook(what, path);
         }
         match &mut meter.left {
+            Some(0) if meter.once => {
+                meter.left = None;
+                return Err(io::Error::other("one bad moment"));
+            }
             Some(0) => {
                 meter.out = true;
                 return Err(io::Error::other("the power is out"));
@@ -58,13 +85,26 @@ impl Power {
         Ok(())
     }
 
-    pub fn renamed(&self, from: &str, to: &str) {
-        let renamed = (from.to_owned(), to.to_owned());
+    pub fn renamed(&self, from: &str, to: &str, dirs: [&Dir; 2]) {
+        let renamed = (from.to_owned(), to.to_owned(), dirs.map(dir_id));
         self.0.lock().unwrap().unsynced.push(renamed);
     }
 
-    pub fn synced(&self) {
-        self.0.lock().unwrap().unsynced.clear();
+    #[cfg_attr(windows, allow(unused_variables))]
+    pub fn synced(&self, touched: &disk::Touched) {
+        let mut meter = self.0.lock().unwrap();
+        #[cfg(unix)]
+        meter.unsynced.retain(|(_, _, dirs)| {
+            !dirs.iter().all(|dir| touched.dirs.contains_key(dir))
+        });
+        #[cfg(windows)]
+        meter.unsynced.clear();
+    }
+
+    /// The process that used `before` died, but what it did not sync may still be lost.
+    fn inherit(&self, before: &Self) {
+        let unsynced = before.0.lock().unwrap().unsynced.clone();
+        self.0.lock().unwrap().unsynced = unsynced;
     }
 
     /// What moved out of a removed folder has to be on disk before: losing only that move would
@@ -74,7 +114,7 @@ impl Power {
         let moved = meter
             .unsynced
             .iter()
-            .find(|(from, _)| moved_with(from, path, "").is_some());
+            .find(|(from, ..)| moved_with(from, path, "").is_some());
         assert_eq!(moved, None, "{path} is removed too early");
     }
 
@@ -82,16 +122,20 @@ impl Power {
     /// A name in a folder goes where the folder goes.
     fn lose_unsynced(&self, root: &Path, lost: u32) {
         let unsynced = std::mem::take(&mut self.0.lock().unwrap().unsynced);
-        let mut kept: Vec<&(String, String)> = Vec::new();
+        let mut kept: Vec<&(String, String, [DirId; 2])> = Vec::new();
         for (number, renamed) in unsynced.iter().enumerate().rev() {
             if lost >> (number % 32) & 1 == 0 {
                 kept.push(renamed);
                 continue;
             }
+            // It moved on, and that is on disk.
+            if kept.iter().any(|(from, ..)| *from == renamed.1) {
+                continue;
+            }
             let now = |path: &str| {
                 let path = kept.iter().rev().fold(
                     path.to_owned(),
-                    |path, (from, to)| {
+                    |path, (from, to, _)| {
                         moved_with(&path, from, to).unwrap_or(path)
                     },
                 );
@@ -119,7 +163,16 @@ fn moved_with(path: &str, from: &str, to: &str) -> Option<String> {
 type Tree = BTreeMap<String, Option<String>>;
 
 fn tree(root: &Path) -> Tree {
-    fn walk(root: &Path, dir: &Path, tree: &mut Tree) {
+    tree_without(root, None)
+}
+
+/// What is there but the transactions' own files. Windows lets no one read a lock that is held.
+fn theirs(root: &Path) -> Tree {
+    tree_without(root, Some(HOME))
+}
+
+fn tree_without(root: &Path, skipped: Option<&str>) -> Tree {
+    fn walk(root: &Path, dir: &Path, skipped: Option<&str>, tree: &mut Tree) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path
@@ -128,16 +181,19 @@ fn tree(root: &Path) -> Tree {
                 .to_str()
                 .unwrap()
                 .replace('\\', "/");
+            if Some(name.as_str()) == skipped {
+                continue;
+            }
             if path.is_dir() {
                 tree.insert(name, None);
-                walk(root, &path, tree);
+                walk(root, &path, skipped, tree);
             } else {
                 tree.insert(name, Some(std::fs::read_to_string(path).unwrap()));
             }
         }
     }
     let mut found = Tree::new();
-    walk(root, root, &mut found);
+    walk(root, root, skipped, &mut found);
     found
 }
 
@@ -166,12 +222,25 @@ fn with_power<Id>(mut builder: Builder<Id>, power: &Power) -> Builder<Id> {
     builder
 }
 
+/// With a log that says that nothing was stored.
 fn builder(root: &Path, power: &Power) -> Builder<NoAcquire> {
-    with_power(TxFileSystem::builder(Folder::open(root).unwrap()), power)
+    let builder = TxFileSystem::builder(Folder::open(root).unwrap());
+    with_power(builder, power).verify_commit(async |_| Ok(false))
 }
 
 async fn fs(root: &Path) -> TxFileSystem {
     builder(root, &Power::default()).make().await.unwrap()
+}
+
+/// What the host stored, for tests where a transaction has to know.
+type Stored = Arc<Mutex<Vec<TxId>>>;
+
+fn verify(stored: &Stored) -> impl TransactionLog + use<> {
+    let stored = Arc::clone(stored);
+    move |id: TxId| {
+        let known = stored.lock().unwrap().contains(&id);
+        async move { Ok(known) }
+    }
 }
 
 fn old() -> Tree {
@@ -229,7 +298,7 @@ fn new() -> Tree {
 
 fn platform_tag<Id>(error: &TxError<Id>) -> Option<SystemErrorTag> {
     match error {
-        TxError::Platform(error) => error.tag(),
+        TxError::Platform(error) | TxError::Unfinished(error) => error.tag(),
         _ => None,
     }
 }
@@ -259,6 +328,10 @@ async fn changes_all_happen_or_none_do() {
     assert_eq!(tree(dir.path()), new());
 }
 
+/// The step between the points where the clean-up is stopped. Larger on Windows, where every rename
+/// waits for the disk.
+const SECOND_CRASHES: usize = if cfg!(windows) { 5 } else { 1 };
+
 /// Stop the disk after every change a transaction makes, and again after every change the next
 /// start makes to clean up.
 #[tokio::test]
@@ -266,7 +339,7 @@ async fn a_crash_anywhere_leaves_the_folder_wholly_old_or_new() {
     let mut ends = [0, 0];
     for first in 0.. {
         let mut finished = false;
-        for second in 0.. {
+        for second in (0..).step_by(SECOND_CRASHES) {
             let dir = tempfile::tempdir().unwrap();
             lay(dir.path(), &old());
             let power = Power::for_changes(first);
@@ -310,7 +383,9 @@ async fn a_crash_anywhere_leaves_the_folder_wholly_old_or_new() {
     assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");
 }
 
-/// As the test above, but renames that were not synced yet are lost in several patterns.
+/// As the test above, but renames that were not synced yet are lost in several patterns. On Windows
+/// each rename waits for the disk itself.
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_power_cut_that_loses_renames_leaves_the_folder_wholly_old_or_new() {
     for (lost, fails) in [u32::MAX, 0x5555_5555, 0xaaaa_aaaa, 0x3333_3333]
@@ -394,7 +469,113 @@ async fn everything_is_on_disk_before_what_relies_on_it() {
     );
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// As the test above, but the first process only dies: what it did not sync is lost by a power cut
+/// while the next one cleans up.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn a_power_cut_after_a_crash_leaves_the_folder_wholly_old_or_new() {
+    for lost in [u32::MAX, 0x5555_5555] {
+        for first in 0.. {
+            let mut finished = false;
+            for second in 0.. {
+                let dir = tempfile::tempdir().unwrap();
+                lay(dir.path(), &old());
+                let power = Power::for_changes(first);
+                if let Ok(fs) = builder(dir.path(), &power).make().await {
+                    let _ = fs
+                        .with_transaction(async |tx| {
+                            change(tx).await?;
+                            tx.apply().await?;
+                            Err::<(), _>(TxError::Conflict { path: "x".into() })
+                        })
+                        .await;
+                }
+                finished = !power.went_out();
+                let again = Power::for_changes(second);
+                again.inherit(&power);
+                let _ = builder(dir.path(), &again).make().await;
+                again.lose_unsynced(dir.path(), lost);
+                fs(dir.path()).await;
+                assert_eq!(
+                    tree(dir.path()),
+                    old(),
+                    "{lost:x}, {first}, {second}"
+                );
+                if !again.went_out() {
+                    break;
+                }
+            }
+            if finished {
+                break;
+            }
+        }
+    }
+}
+
+/// One change fails and the disk works again, so the folder settles while the program runs.
+#[tokio::test]
+async fn one_failure_anywhere_ends_as_the_caller_is_told() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Body {
+        Stores,
+        DoesNotStore,
+        Fails,
+    }
+    for body in [Body::Stores, Body::DoesNotStore, Body::Fails] {
+        for count in 0.. {
+            let dir = tempfile::tempdir().unwrap();
+            lay(dir.path(), &old());
+            let power = Power::failing_once_after(count);
+            let stored = Stored::default();
+            let made = builder(dir.path(), &power)
+                .verify_commit(verify(&stored))
+                .make()
+                .await;
+            let result = match made {
+                Ok(fs) => {
+                    fs.with_transaction(async |tx| {
+                        change(tx).await?;
+                        let id = tx.apply().await?;
+                        match body {
+                            Body::Stores => stored.lock().unwrap().push(id),
+                            Body::DoesNotStore => {}
+                            Body::Fails => {
+                                return Err(TxError::Conflict {
+                                    path: "x".into(),
+                                });
+                            }
+                        }
+                        Ok(())
+                    })
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            let context = format!("{body:?}, {count}: {result:?}");
+            let end = if result.is_ok() { new() } else { old() };
+            if stored.lock().unwrap().is_empty() {
+                assert!(result.is_err() || body != Body::Stores, "{context}");
+            } else {
+                assert!(result.is_ok(), "{context}");
+            }
+            if !matches!(result, Err(TxError::Unfinished(_))) {
+                assert_eq!(theirs(dir.path()), end, "{context}");
+            }
+            builder(dir.path(), &Power::default())
+                .verify_commit(verify(&stored))
+                .make()
+                .await
+                .unwrap();
+            assert_eq!(tree(dir.path()), end, "{context}");
+            // It never came to the failure.
+            if power.0.lock().unwrap().left.is_some() {
+                break;
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Version(String);
 
 type Store = Arc<Mutex<BTreeMap<String, String>>>;
@@ -423,58 +604,11 @@ async fn update_sodium(
         .await
 }
 
-fn updated() -> Tree {
-    let mut tree = old();
-    tree.remove("mods/sodium.jar");
-    tree.insert("mods/sodium-2.jar".into(), Some("sodium 2".into()));
-    tree
-}
-
 fn stored() -> Store {
     Arc::new(Mutex::new(BTreeMap::from([(
         "sodium-1".to_owned(),
         "sodium 1".to_owned(),
     )])))
-}
-
-#[tokio::test]
-async fn a_file_that_is_got_again_survives_a_crash_anywhere() {
-    for first in 0.. {
-        let mut finished = false;
-        for second in 0.. {
-            let dir = tempfile::tempdir().unwrap();
-            lay(dir.path(), &old());
-            let store = stored();
-            let power = Power::for_changes(first);
-            let started =
-                with_store(builder(dir.path(), &power), &store).make().await;
-            if let Ok(fs) = started {
-                // Applied, then the body fails, so going back also has to stop everywhere.
-                let _ = fs
-                    .with_transaction(async |tx| {
-                        update_sodium(tx).await?;
-                        tx.apply().await?;
-                        Err::<(), _>(TxError::Conflict { path: "x".into() })
-                    })
-                    .await;
-            }
-            finished = !power.went_out();
-            let again = Power::for_changes(second);
-            let _ =
-                with_store(builder(dir.path(), &again), &store).make().await;
-            with_store(builder(dir.path(), &Power::default()), &store)
-                .make()
-                .await
-                .unwrap();
-            assert_eq!(tree(dir.path()), old(), "{first}, {second}");
-            if !again.went_out() {
-                break;
-            }
-        }
-        if finished {
-            break;
-        }
-    }
 }
 
 #[tokio::test]
@@ -507,53 +641,12 @@ async fn a_file_that_cannot_be_got_again_is_not_touched() {
 }
 
 #[tokio::test]
-async fn going_back_waits_until_the_file_can_be_got_again() {
-    let dir = tempfile::tempdir().unwrap();
-    lay(dir.path(), &old());
-    let store = stored();
-    let fs = with_store(builder(dir.path(), &Power::default()), &store)
-        .make()
-        .await
-        .unwrap();
-    let offline = Arc::clone(&store);
-    let stuck = fs
-        .with_transaction(async move |tx| {
-            update_sodium(tx).await?;
-            tx.apply().await?;
-            offline.lock().unwrap().clear();
-            Err::<(), _>(TxError::Conflict { path: "x".into() })
-        })
-        .await;
-    assert!(matches!(stuck, Err(TxError::AcquireFailed { .. })));
-    // Wholly new until then, not half of each.
-    let mut now = tree(dir.path());
-    now.retain(|path, _| !path.starts_with(HOME));
-    assert_eq!(now, updated());
-
-    store
-        .lock()
-        .unwrap()
-        .insert("sodium-1".into(), "sodium 1".into());
-    fs.with_transaction(async |_| Ok::<_, TxError<Version>>(()))
-        .await
-        .unwrap();
-    assert_eq!(tree(dir.path()), old());
-}
-
-#[tokio::test]
 async fn after_a_crash_the_log_says_whether_the_changes_stay() {
     for stored in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         lay(dir.path(), &old());
         let power = Power::default();
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let verify = |log: &Arc<Mutex<Vec<TxId>>>| {
-            let log = Arc::clone(log);
-            move |id: TxId| {
-                let known = log.lock().unwrap().contains(&id);
-                async move { Ok(known) }
-            }
-        };
+        let log = Stored::default();
         let fs = builder(dir.path(), &power)
             .verify_commit(verify(&log))
             .make()
@@ -570,18 +663,21 @@ async fn after_a_crash_the_log_says_whether_the_changes_stay() {
                 Ok::<_, TxError<NoAcquire>>(())
             })
             .await;
-        assert!(crashed.is_err());
+        assert!(matches!(crashed, Err(TxError::Unfinished(_))));
         drop(fs);
         let expected = if stored { new() } else { old() };
 
-        // A log that cannot answer leaves everything for later.
+        // One that cannot tell leaves everything for later: a log that fails, and none at all.
         let unsure = builder(dir.path(), &Power::default())
             .verify_commit(|_| async {
                 Err(Arc::new(io::Error::other("locked")) as Cause)
             })
             .make()
             .await;
-        assert!(unsure.is_err());
+        assert!(matches!(unsure, Err(TxError::Unfinished(_))));
+        let without = TxFileSystem::builder(Folder::open(dir.path()).unwrap());
+        assert!(matches!(without.make().await, Err(TxError::Unfinished(_))));
+        assert_eq!(theirs(dir.path()), new());
 
         builder(dir.path(), &Power::default())
             .verify_commit(verify(&log))
@@ -616,9 +712,7 @@ async fn a_dropped_transaction_goes_back_before_the_next_one() {
 
     let seen = fs
         .with_transaction(async |_| {
-            let mut seen = tree(dir.path());
-            seen.retain(|path, _| !path.starts_with(HOME));
-            Ok::<_, TxError<NoAcquire>>(seen)
+            Ok::<_, TxError<NoAcquire>>(theirs(dir.path()))
         })
         .await
         .unwrap();
@@ -690,6 +784,116 @@ async fn a_hand_edit_is_kept_and_so_is_the_old_file() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_after_a_change_was_planned_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let fs = fs(dir.path()).await;
+    let config = dir.path().join("config/a.toml");
+    for replaces in [true, false] {
+        for by_folder in [false, true] {
+            let conflict = fs
+                .with_transaction(async |tx| {
+                    if replaces {
+                        tx.write_file(
+                            "config/a.toml",
+                            text("ours"),
+                            Compensation::Restore,
+                        )
+                        .await?;
+                    } else {
+                        tx.remove("config/a.toml", Compensation::Restore)
+                            .await?;
+                    }
+                    if by_folder {
+                        std::fs::remove_file(&config).unwrap();
+                        std::fs::create_dir(&config).unwrap();
+                    } else {
+                        std::fs::write(&config, "edited meanwhile").unwrap();
+                    }
+                    Ok(())
+                })
+                .await;
+            assert!(
+                matches!(conflict, Err(TxError::Conflict { path }) if path == "config/a.toml")
+            );
+            let mut expected = old();
+            let edited = (!by_folder).then(|| "edited meanwhile".to_owned());
+            expected.insert("config/a.toml".into(), edited);
+            assert_eq!(tree(dir.path()), expected);
+            if by_folder {
+                std::fs::remove_dir(&config).unwrap();
+            }
+            std::fs::write(&config, "a = 1").unwrap();
+        }
+    }
+}
+
+/// Going back checks that a file is still ours, then moves it: an edit in between is kept too, also
+/// when the power goes out right after.
+#[tokio::test]
+async fn an_edit_while_going_back_is_kept() {
+    let mut kept = 0;
+    for count in 0.. {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, "old").unwrap();
+        let edited = Arc::new(Mutex::new(false));
+        let power = Power::with_hook({
+            let (file, edited) = (file.clone(), Arc::clone(&edited));
+            move |what, path| {
+                // Its new file has the first slot, and only moves there when going back.
+                if what == "rename" && path.ends_with("/1") {
+                    std::fs::write(&file, "mine").unwrap();
+                    *edited.lock().unwrap() = true;
+                }
+            }
+        });
+        power.0.lock().unwrap().left = Some(count);
+        if let Ok(fs) = builder(dir.path(), &power).make().await {
+            let _ = fs
+                .with_transaction(async |tx| {
+                    tx.write_file("a", text("ours"), Compensation::Restore)
+                        .await?;
+                    tx.apply().await?;
+                    Err::<(), _>(TxError::Conflict { path: "x".into() })
+                })
+                .await;
+        }
+        let _ = builder(dir.path(), &Power::default()).make().await;
+        fs(dir.path()).await;
+        let expected = if *edited.lock().unwrap() {
+            kept += 1;
+            tree_of(&[("a", Some("mine")), ("a.old", Some("old"))])
+        } else {
+            tree_of(&[("a", Some("old"))])
+        };
+        assert_eq!(tree(dir.path()), expected, "{count}");
+        if !power.went_out() {
+            break;
+        }
+    }
+    assert!(kept > 1);
+}
+
+/// Windows does not let anyone delete it: the folder is open.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_that_is_gone_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("server");
+    std::fs::create_dir(&root).unwrap();
+    let fs = fs(&root).await;
+    std::fs::remove_dir(&root).unwrap();
+    let gone = fs
+        .with_transaction(async |_| Ok::<_, TxError<NoAcquire>>(()))
+        .await;
+    assert_eq!(
+        platform_tag(&gone.unwrap_err()),
+        Some(SystemErrorTag::NotFound)
+    );
 }
 
 #[tokio::test]
@@ -863,11 +1067,13 @@ mod windows {
         let dir = tempfile::tempdir().unwrap();
         lay(dir.path(), &old());
         let root = dir.path().to_owned();
-        let mut held = None;
+        let held = Arc::new(Mutex::new(None));
+        let holding = Arc::clone(&held);
         // The last check is done once the journal is written.
         let power = Power::with_hook(move |what, path| {
             if what == "rename" && path.ends_with("/taking") {
-                held = Some(hold(&root.join("mods/lithium.jar")));
+                let file = hold(&root.join("mods/lithium.jar"));
+                *holding.lock().unwrap() = Some(file);
             }
         });
         let fs = builder(dir.path(), &power).make().await.unwrap();
@@ -877,6 +1083,7 @@ mod windows {
             Some(SystemErrorTag::Busy)
         );
         assert_eq!(tree(dir.path()), old());
+        assert!(held.lock().unwrap().take().is_some());
     }
 
     #[tokio::test]
@@ -1078,8 +1285,13 @@ proptest! {
                         .is_ok();
                 }
                 if let End::Crash(_, second, lost) = end {
-                    power.lose_unsynced(dir.path(), lost);
                     let again = Power::for_changes(second);
+                    if lost & 1 == 0 {
+                        power.lose_unsynced(dir.path(), lost);
+                    } else {
+                        // Only the process died, and the power goes out later.
+                        again.inherit(&power);
+                    }
                     let _ = builder(dir.path(), &again).make().await;
                     again.lose_unsynced(dir.path(), lost);
                     fs(dir.path()).await;

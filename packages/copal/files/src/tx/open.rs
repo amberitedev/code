@@ -6,7 +6,7 @@
 //! | none        | as it was; new files may be in their slots        | drop the slots      |
 //! | `taking`    | what was there moves into its slot                | go back             |
 //! | `placing`   | what is new moves out of its slot                 | go back             |
-//! | `placed`    | all new; files to be got again are dropped        | ask, or go back     |
+//! | `placed`    | all new                                           | ask, or go back     |
 //! | `committed` | all new                                           | drop the slots      |
 //!
 //! Within a phase a slot that is empty or full says whether its item moved, so going back can stop
@@ -19,12 +19,10 @@ use std::{
     sync::Arc,
 };
 
-use serde::{Serialize, de::DeserializeOwned};
-
 use super::{
     HOME, TxError, TxId,
-    disk::{Disk, Lock, There, Touched},
-    plan::{Again, Item, Origin, Plan, Spot, depth},
+    disk::{Disk, Lock, There, Touched, patient},
+    plan::{Item, Origin, Plan, Spot, depth},
 };
 use crate::{PlatformError, SystemErrorTag, clean};
 
@@ -56,19 +54,19 @@ impl Phase {
     }
 }
 
-pub(super) struct Open<Id> {
+pub(super) struct Open {
     pub disk: Arc<Disk>,
     pub id: TxId,
     pub phase: Phase,
-    pub plan: Plan<Id>,
+    pub plan: Plan,
     /// Held until this is dropped.
     _lock: Arc<Lock>,
 }
 
-fn io_error<Id>(
+fn io_error(
     method: &'static str,
     path: &str,
-) -> impl FnOnce(io::Error) -> TxError<Id> {
+) -> impl FnOnce(io::Error) -> TxError {
     move |error| {
         TxError::Platform(
             PlatformError::from_io("TxFileSystem", method, error)
@@ -77,10 +75,10 @@ fn io_error<Id>(
     }
 }
 
-pub(super) fn bad_argument<Id>(
+pub(super) fn bad_argument(
     method: &'static str,
     description: impl Into<String>,
-) -> TxError<Id> {
+) -> TxError {
     TxError::Platform(PlatformError::bad_argument(
         "TxFileSystem",
         method,
@@ -88,12 +86,12 @@ pub(super) fn bad_argument<Id>(
     ))
 }
 
-fn failed<Id>(
+fn failed(
     tag: SystemErrorTag,
     method: &'static str,
     path: &str,
     description: &str,
-) -> TxError<Id> {
+) -> TxError {
     TxError::Platform(
         PlatformError::system_error(tag, "TxFileSystem", method, description)
             .with_path(path),
@@ -104,7 +102,7 @@ fn parent(path: &str) -> Option<&str> {
     path.rsplit_once('/').map(|(parent, _)| parent)
 }
 
-impl<Id> Open<Id> {
+impl Open {
     /// Nothing is on disk yet: see [`Self::start`].
     pub fn new(disk: Arc<Disk>, lock: Arc<Lock>, id: TxId) -> Self {
         Self {
@@ -116,7 +114,7 @@ impl<Id> Open<Id> {
         }
     }
 
-    pub fn start(&self) -> Result<(), TxError<Id>> {
+    pub fn start(&self) -> Result<(), TxError> {
         self.disk
             .create_dir_all(&self.home())
             .map_err(io_error("withTransaction", &self.home()))
@@ -139,7 +137,7 @@ impl<Id> Open<Id> {
         &self,
         method: &'static str,
         path: &str,
-    ) -> Result<String, TxError<Id>> {
+    ) -> Result<String, TxError> {
         if self.phase != Phase::Planning {
             return Err(bad_argument(
                 method,
@@ -160,13 +158,19 @@ impl<Id> Open<Id> {
         &self,
         method: &'static str,
         path: &str,
-    ) -> Result<(There, Spot), TxError<Id>> {
+    ) -> Result<(There, Spot), TxError> {
         let spot = self.plan.find(path);
         let on_disk = match &spot {
             Spot::Nothing => return Ok((There::Nothing, spot)),
             Spot::Disk(on_disk) => on_disk,
             Spot::Item(index) => match &self.plan.items[*index].origin {
-                Origin::Staged { .. } => return Ok((There::File, spot)),
+                Origin::Staged { .. } => {
+                    let written = There::File {
+                        size: 0,
+                        modified: None,
+                    };
+                    return Ok((written, spot));
+                }
                 Origin::Directory => return Ok((There::Directory, spot)),
                 Origin::Disk { path, .. } => path,
             },
@@ -186,8 +190,8 @@ impl<Id> Open<Id> {
     /// Plan one change, or none of it when it fails: the caller may go on without it.
     fn change(
         &mut self,
-        change: impl FnOnce(&mut Self) -> Result<(), TxError<Id>>,
-    ) -> Result<(), TxError<Id>> {
+        change: impl FnOnce(&mut Self) -> Result<(), TxError>,
+    ) -> Result<(), TxError> {
         let planned = self.plan.items.len();
         let result = change(self);
         if result.is_err() {
@@ -201,7 +205,7 @@ impl<Id> Open<Id> {
         &mut self,
         method: &'static str,
         path: &str,
-    ) -> Result<(), TxError<Id>> {
+    ) -> Result<(), TxError> {
         if let Some(parent) = parent(path) {
             self.make_dirs(method, parent)?;
         }
@@ -219,7 +223,7 @@ impl<Id> Open<Id> {
                 });
                 Ok(())
             }
-            There::File | There::Other | There::Blocked => Err(failed(
+            There::File { .. } | There::Other | There::Blocked => Err(failed(
                 SystemErrorTag::BadResource,
                 method,
                 path,
@@ -228,25 +232,25 @@ impl<Id> Open<Id> {
         }
     }
 
-    pub fn make_directory(&mut self, path: &str) -> Result<(), TxError<Id>> {
+    pub fn make_directory(&mut self, path: &str) -> Result<(), TxError> {
         const METHOD: &str = "makeDirectory";
         let path = self.path(METHOD, path)?;
         self.change(|open| open.make_dirs(METHOD, &path))
     }
 
-    /// The SHA-256 of the file a change at `path` takes away. `None` when nothing is there, or only
-    /// what the transaction wrote itself.
+    /// The file a change at `path` takes away, and its SHA-256. `None` when nothing is there, or
+    /// only what the transaction wrote itself.
     pub fn original(
         &self,
         method: &'static str,
         path: &str,
-    ) -> Result<Option<String>, TxError<Id>> {
+    ) -> Result<Option<(There, String)>, TxError> {
         let path = self.path(method, path)?;
         let (there, spot) = self.found(method, &path)?;
-        let on_disk = match (there, spot) {
+        let on_disk = match (&there, spot) {
             (There::Nothing, _) => return Ok(None),
-            (There::File, Spot::Disk(on_disk)) => on_disk,
-            (There::File, Spot::Item(index)) => {
+            (There::File { .. }, Spot::Disk(on_disk)) => on_disk,
+            (There::File { .. }, Spot::Item(index)) => {
                 match &self.plan.items[index].origin {
                     Origin::Disk { path, .. } => path.clone(),
                     Origin::Staged { .. } | Origin::Directory => {
@@ -263,16 +267,30 @@ impl<Id> Open<Id> {
         };
         self.disk
             .sha256(&on_disk)
-            .map(Some)
+            .map(|sha256| Some((there, sha256)))
             .map_err(io_error(method, &path))
+    }
+
+    /// Fail when what is at `path` is no longer what `original` found.
+    fn still(
+        path: &str,
+        there: &There,
+        original: Option<&There>,
+    ) -> Result<(), TxError> {
+        if original.is_some_and(|original| original != there) {
+            return Err(TxError::Conflict {
+                path: path.to_owned(),
+            });
+        }
+        Ok(())
     }
 
     pub fn write_file(
         &mut self,
         path: &str,
         reader: &mut impl Read,
-        again: Option<Again<Id>>,
-    ) -> Result<(), TxError<Id>> {
+        original: Option<There>,
+    ) -> Result<(), TxError> {
         const METHOD: &str = "writeFile";
         let path = self.path(METHOD, path)?;
         self.change(|open| {
@@ -288,13 +306,14 @@ impl<Id> Open<Id> {
                     "it is a folder",
                 ));
             }
+            Self::still(&path, &there, original.as_ref())?;
             let slot = open.plan.new_slot();
             let sha256 = open
                 .disk
                 .write(&open.slot(slot), reader)
                 .map_err(io_error(METHOD, &path))?;
             if there != There::Nothing {
-                open.plan.remove(&path, spot, again);
+                open.plan.remove(&path, spot, there);
             }
             open.plan.items.push(Item {
                 slot,
@@ -308,19 +327,20 @@ impl<Id> Open<Id> {
     pub fn remove(
         &mut self,
         path: &str,
-        again: Option<Again<Id>>,
-    ) -> Result<(), TxError<Id>> {
+        original: Option<There>,
+    ) -> Result<(), TxError> {
         const METHOD: &str = "remove";
         let path = self.path(METHOD, path)?;
         let (there, spot) = self.found(METHOD, &path)?;
         if there == There::Nothing {
             return Err(missing(METHOD, &path));
         }
-        self.plan.remove(&path, spot, again);
+        Self::still(&path, &there, original.as_ref())?;
+        self.plan.remove(&path, spot, there);
         Ok(())
     }
 
-    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), TxError<Id>> {
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), TxError> {
         const METHOD: &str = "rename";
         let from = self.path(METHOD, from)?;
         let to = self.path(METHOD, to)?;
@@ -351,20 +371,20 @@ impl<Id> Open<Id> {
                     ));
                 }
             }
-            open.plan.rename(&from, spot, &to);
+            open.plan.rename(&from, spot, there, &to);
             Ok(())
         })
     }
 }
 
-fn missing<Id>(method: &'static str, path: &str) -> TxError<Id> {
+fn missing(method: &'static str, path: &str) -> TxError {
     failed(SystemErrorTag::NotFound, method, path, "nothing is there")
 }
 
 /// Changing the folder. Every step can be cut short and done again from what is on disk.
-impl<Id: Serialize> Open<Id> {
+impl Open {
     /// Put every change in place, or none.
-    pub fn apply(&mut self) -> Result<(), TxError<Id>> {
+    pub fn apply(&mut self) -> Result<(), TxError> {
         const METHOD: &str = "apply";
         // Nothing moves while another program would stop a later file from moving.
         for (_, path, _) in self.plan.takes() {
@@ -390,20 +410,31 @@ impl<Id: Serialize> Open<Id> {
         self.phase = Phase::Taking;
         self.move_all().or_else(|error| {
             // A conflict or a second failure says more about how the folder is left.
-            self.go_back()?;
+            self.go_back().map_err(TxError::unfinished)?;
             Err(error)
         })
     }
 
-    fn move_all(&mut self) -> Result<(), TxError<Id>> {
+    fn move_all(&mut self) -> Result<(), TxError> {
         const METHOD: &str = "apply";
         let mut touched = Touched::default();
-        for (slot, path, _) in self.plan.takes() {
+        for (slot, path, was) in self.plan.takes() {
+            let slot = self.slot(slot);
             self.disk
-                .rename(path, &self.slot(slot), &mut touched)
+                .rename(path, &slot, &mut touched)
                 .map_err(io_error(METHOD, path))?;
+            // Someone changed it since it was planned, and it is about to go for good.
+            if let Some(was) = was
+                && self.disk.look(&slot).map_err(io_error(METHOD, path))?
+                    != *was
+            {
+                return Err(TxError::Conflict {
+                    path: path.to_owned(),
+                });
+            }
         }
-        self.enter(Phase::Placing, touched)?;
+        self.enter(Phase::Placing, touched)
+            .map_err(io_error(METHOD, &self.home()))?;
 
         let mut touched = Touched::default();
         let mut level = None;
@@ -420,31 +451,8 @@ impl<Id: Serialize> Open<Id> {
                     _ => io_error(METHOD, path)(error),
                 })?;
         }
-        // What is not kept has to be what is got again. It may have been edited since.
-        let dropped: Vec<_> = self
-            .plan
-            .takes()
-            .into_iter()
-            .filter_map(|(slot, path, again)| Some((slot, path, again?)))
-            .map(|(slot, path, again)| {
-                let slot = self.slot(slot);
-                let now =
-                    self.disk.sha256(&slot).map_err(io_error(METHOD, path))?;
-                if now == again.sha256 {
-                    Ok(slot)
-                } else {
-                    Err(TxError::Conflict {
-                        path: path.to_owned(),
-                    })
-                }
-            })
-            .collect::<Result<_, _>>()?;
-        self.enter(Phase::Placed, touched)?;
-        for slot in dropped {
-            // It goes with the rest at the end if it cannot go now.
-            let _ = self.disk.remove(&slot);
-        }
-        Ok(())
+        self.enter(Phase::Placed, touched)
+            .map_err(io_error(METHOD, &self.home()))
     }
 
     /// Before a move at another depth than the last one's, wait for those so far.
@@ -462,80 +470,45 @@ impl<Id: Serialize> Open<Id> {
     }
 
     /// Start `phase`, with every rename of the last one on disk first.
-    fn enter(
-        &mut self,
-        phase: Phase,
-        touched: Touched,
-    ) -> Result<(), TxError<Id>> {
-        let result = self.disk.sync(touched).and_then(|()| {
-            let mut touched = Touched::default();
-            self.disk.rename(
-                &self.journal(self.phase),
-                &self.journal(phase),
-                &mut touched,
-            )?;
-            self.phase = phase;
-            self.disk.sync(touched)
-        });
-        result.map_err(io_error("withTransaction", &self.home()))
-    }
-
-    /// From here the changes stay, also after a crash.
-    pub fn commit(&mut self) -> Result<(), TxError<Id>> {
-        self.enter(Phase::Committed, Touched::default())
-            .or_else(|error| {
-                // It may or may not survive a crash, so it is undone and the caller goes back.
-                if self.phase == Phase::Committed {
-                    self.enter(Phase::Placed, Touched::default())?;
-                }
-                Err(error)
-            })
-    }
-
-    /// The files that are not in their slots and have to be got again before anything goes back.
-    pub fn dropped(&self) -> io::Result<Vec<(String, String, Again<Id>)>>
-    where
-        Id: Clone,
-    {
-        if self.phase != Phase::Placed {
-            return Ok(Vec::new());
-        }
-        let mut dropped = Vec::new();
-        for (slot, path, again) in self.plan.takes() {
-            let Some(again) = again else { continue };
-            let slot_path = self.slot(slot);
-            if self.disk.look(&slot_path)? == There::Nothing {
-                dropped.push((slot_path, path.to_owned(), again.clone()));
-            }
-        }
-        Ok(dropped)
-    }
-
-    /// Put a dropped file that was got again back into its slot. Whether it is the same file.
-    pub fn refill(
-        &self,
-        slot: &str,
-        reader: &mut impl Read,
-        again: &Again<Id>,
-    ) -> io::Result<bool> {
-        let part = format!("{slot}.part");
-        self.disk.remove(&part)?;
-        if self.disk.write(&part, reader)? != again.sha256 {
-            self.disk.remove(&part)?;
-            return Ok(false);
-        }
-        let mut touched = Touched::default();
-        self.disk.rename(&part, slot, &mut touched)?;
+    fn enter(&mut self, phase: Phase, touched: Touched) -> io::Result<()> {
         self.disk.sync(touched)?;
-        Ok(true)
+        let mut touched = Touched::default();
+        self.disk.rename(
+            &self.journal(self.phase),
+            &self.journal(phase),
+            &mut touched,
+        )?;
+        self.phase = phase;
+        self.disk.sync(touched)
     }
 
-    /// Put the folder back as it was. Every [`Self::dropped`] file has to be refilled
-    /// first. A file someone changed after us stays, and the old one is kept beside it.
-    pub fn go_back(&mut self) -> Result<(), TxError<Id>> {
+    /// Keep the changes, also after a crash, and drop the old files. Only once all is placed.
+    pub fn commit(&mut self) -> Result<(), TxError> {
+        let committed = if self.phase == Phase::Committed {
+            // The journal says so, but a crash may have come before it was on disk.
+            self.disk.sync_dir(&self.home())
+        } else {
+            self.enter(Phase::Committed, Touched::default())
+                .or_else(|error| {
+                    // It may or may not survive a crash, so it is undone and the caller goes back.
+                    if self.phase == Phase::Committed {
+                        self.enter(Phase::Placed, Touched::default())?;
+                    }
+                    Err(error)
+                })
+        };
+        committed.map_err(io_error("commit", &self.home()))?;
+        self.discard();
+        Ok(())
+    }
+
+    /// Put the folder back as it was. A file someone changed after us stays, and the old one is kept
+    /// beside it.
+    pub fn go_back(&mut self) -> Result<(), TxError> {
         let mut conflict = None;
         if self.phase == Phase::Placed {
-            self.enter(Phase::Placing, Touched::default())?;
+            self.enter(Phase::Placing, Touched::default())
+                .map_err(io_error("goBack", &self.home()))?;
         }
         if self.phase == Phase::Placing {
             let mut touched = Touched::default();
@@ -553,10 +526,12 @@ impl<Id: Serialize> Open<Id> {
                     })
                     .map_err(io_error("goBack", path))?
                 {
+                    tracing::warn!("{path} was changed by someone else");
                     conflict.get_or_insert_with(|| path.to_owned());
                 }
             }
-            self.enter(Phase::Taking, touched)?;
+            self.enter(Phase::Taking, touched)
+                .map_err(io_error("goBack", &self.home()))?;
         }
         if self.phase == Phase::Taking {
             let mut touched = Touched::default();
@@ -585,40 +560,62 @@ impl<Id: Serialize> Open<Id> {
         &self,
         slot: &str,
         path: &str,
-        origin: &Origin<Id>,
+        origin: &Origin,
         touched: &mut Touched,
     ) -> io::Result<bool> {
-        if self.disk.look(slot)? != There::Nothing {
-            return Ok(true);
-        }
-        match (self.disk.look(path)?, origin) {
-            // Someone took our file or folder away, and there is nothing of theirs to keep.
-            (There::Nothing, Origin::Staged { .. } | Origin::Directory) => {
-                Ok(true)
-            }
-            (There::File, Origin::Staged { sha256 })
-                if self.disk.sha256(path)? != *sha256 =>
-            {
-                Ok(false)
-            }
-            (There::Directory, Origin::Directory) => {
-                // What someone put in it since stays, and so does the folder.
-                match self.disk.remove_empty_dir(path, touched) {
-                    Err(error)
-                        if error.kind() == io::ErrorKind::DirectoryNotEmpty =>
-                    {
-                        Ok(true)
-                    }
-                    result => result.map(|()| true),
+        if self.disk.look(slot)? == There::Nothing {
+            let ours = match (self.disk.look(path)?, origin) {
+                // Someone took our file or folder away, and there is nothing of theirs to keep.
+                (There::Nothing, Origin::Staged { .. } | Origin::Directory) => {
+                    self.disk.touch(path, touched)?;
+                    return Ok(true);
                 }
+                (There::Directory, Origin::Directory) => {
+                    // What someone put in it since stays, and so does the folder.
+                    return match self.disk.remove_empty_dir(path, touched) {
+                        Err(error)
+                            if error.kind()
+                                == io::ErrorKind::DirectoryNotEmpty =>
+                        {
+                            Ok(true)
+                        }
+                        result => result.map(|()| true),
+                    };
+                }
+                (There::Nothing | There::Blocked, Origin::Disk { .. })
+                | (_, Origin::Directory) => false,
+                (_, Origin::Disk { .. }) => true,
+                (_, Origin::Staged { sha256 }) => {
+                    self.disk.is_file(path, sha256)?
+                }
+            };
+            if !ours {
+                return Ok(false);
             }
-            (There::File, Origin::Staged { .. })
-            | (
-                There::File | There::Directory | There::Other,
-                Origin::Disk { .. },
-            ) => self.disk.rename(path, slot, touched).map(|()| true),
-            _ => Ok(false),
+            self.disk.rename(path, slot, touched)?;
+        } else {
+            self.moved_before(slot, path, touched)?;
         }
+        // An edit may have come just before the move, and what is in the slot goes for good.
+        if let Origin::Staged { sha256 } = origin
+            && !self.disk.is_file(slot, sha256)?
+        {
+            self.put_back(slot, path, touched)?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// Going back found that this move was made already, maybe by a process that died before it was
+    /// on disk.
+    fn moved_before(
+        &self,
+        slot: &str,
+        path: &str,
+        touched: &mut Touched,
+    ) -> io::Result<()> {
+        self.disk.touch(path, touched)?;
+        self.disk.touch(slot, touched)
     }
 
     /// Move what was at `path` from its slot back there. `false` when something else is there now:
@@ -630,6 +627,7 @@ impl<Id: Serialize> Open<Id> {
         touched: &mut Touched,
     ) -> io::Result<bool> {
         if self.disk.look(slot)? == There::Nothing {
+            self.moved_before(slot, path, touched)?;
             return Ok(true);
         }
         let back = parent(path)
@@ -664,7 +662,10 @@ impl<Id: Serialize> Open<Id> {
                     format!("{beside}.old{number}")
                 };
                 match self.disk.rename(slot, &kept, touched) {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => {
+                        tracing::warn!("the old {path} is kept as {kept}");
+                        return Ok(());
+                    }
                     Err(error)
                         if error.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(error) if beside == path => {
@@ -698,22 +699,21 @@ fn is_taken(error: &io::Error) -> bool {
     )
 }
 
-impl<Id: DeserializeOwned> Open<Id> {
+impl Open {
     /// The transactions that did not end. Only while the lock is held, so none of them runs.
     pub fn left(
         disk: &Arc<Disk>,
         lock: &Arc<Lock>,
-    ) -> Result<Vec<Self>, TxError<Id>> {
+    ) -> Result<Vec<Self>, TxError> {
         const METHOD: &str = "make";
-        let names = disk
-            .folder
-            .open_dir(Some(HOME))
-            .and_then(|home| {
-                home.entries()?
-                    .map(|entry| Ok(entry?.file_name()))
-                    .collect::<io::Result<Vec<_>>>()
-            })
-            .map_err(io_error(METHOD, HOME))?;
+        let names = patient(HOME, || {
+            disk.folder
+                .open_dir(Some(HOME))?
+                .entries()?
+                .map(|entry| Ok(entry?.file_name()))
+                .collect::<io::Result<Vec<_>>>()
+        })
+        .map_err(io_error(METHOD, HOME))?;
         names
             .iter()
             .filter_map(|name| name.to_str()?.parse().ok())
@@ -725,15 +725,14 @@ impl<Id: DeserializeOwned> Open<Id> {
         disk: &Arc<Disk>,
         lock: &Arc<Lock>,
         id: TxId,
-    ) -> Result<Self, TxError<Id>> {
+    ) -> Result<Self, TxError> {
         const METHOD: &str = "make";
         let mut open = Self::new(Arc::clone(disk), Arc::clone(lock), id);
         for phase in Phase::ON_DISK {
             let path = open.journal(phase);
-            let Some(mut file) = disk
-                .folder
-                .open_file(&path)
-                .map_err(io_error(METHOD, &path))?
+            let Some(mut file) =
+                patient(&path, || disk.folder.open_file(&path))
+                    .map_err(io_error(METHOD, &path))?
             else {
                 continue;
             };
@@ -741,7 +740,7 @@ impl<Id: DeserializeOwned> Open<Id> {
             file.read_to_end(&mut text)
                 .map_err(io_error(METHOD, &path))?;
             // Programs that write in the folder can write this too, so its paths are checked again.
-            let plan = serde_json::from_slice::<Plan<Id>>(&text)
+            let plan = serde_json::from_slice::<Plan>(&text)
                 .map_err(io::Error::other)
                 .and_then(|plan| {
                     let ours = |path: &str| {

@@ -9,13 +9,11 @@ mod tests;
 
 use std::{fmt, future::Future, io::Read, pin::Pin, str::FromStr, sync::Arc};
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use self::{
-    disk::{Disk, Lock},
+    disk::{Disk, Lock, There},
     open::{Open, Phase, bad_argument},
-    plan::Again,
 };
 use crate::{Cause, Folder, PlatformError, SystemErrorTag};
 
@@ -51,28 +49,52 @@ impl FromStr for TxId {
 pub enum Compensation<Id> {
     /// It is moved aside, then moved back.
     Restore,
-    /// It is not kept but got again. The change is refused when that gives nothing, or another file
-    /// than the one there.
+    /// As [`Self::Restore`], but the change is refused when the file cannot be got again, or
+    /// when that gives another file than the one there.
     Acquire(Id),
 }
 
 /// The id of a [`TxFileSystem`] made without [`Builder::acquire`]. It has no value, so such a file
 /// system takes no [`Compensation::Acquire`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoAcquire {}
 
 #[derive(Debug, thiserror::Error)]
-pub enum TxError<Id> {
+pub enum TxError<Id = NoAcquire> {
+    /// Nothing changed.
     #[error(transparent)]
     Platform(PlatformError),
     /// Someone changed `path` meanwhile. Their file stays. Where ours cannot go back to its place,
     /// it is beside it as `<path>.old`.
     #[error("{path} was changed by someone else meanwhile")]
     Conflict { path: String },
-    /// The file `id` names could not be got again. When going back, the folder keeps the changes
-    /// and the next transaction tries again.
+    /// The file `id` names could not be got again, so nothing changed.
     #[error("{id:?} could not be got again: {cause}")]
     AcquireFailed { id: Id, cause: Cause },
+    /// A transaction could not be ended, such as when another program holds one of its files. The
+    /// folder may be half old and half new, so do not use it. [`Builder::make`] and the next
+    /// transaction try again first, and fail with this until it works.
+    #[error("the changes to the folder are half done: {0}")]
+    Unfinished(PlatformError),
+}
+
+impl TxError {
+    fn widen<Id>(self) -> TxError<Id> {
+        match self {
+            Self::Platform(error) => TxError::Platform(error),
+            Self::Conflict { path } => TxError::Conflict { path },
+            Self::AcquireFailed { id, .. } => match id {},
+            Self::Unfinished(error) => TxError::Unfinished(error),
+        }
+    }
+
+    /// The same error, where it stopped a transaction from ending.
+    fn unfinished(self) -> Self {
+        match self {
+            Self::Platform(error) => Self::Unfinished(error),
+            other => other,
+        }
+    }
 }
 
 /// Where the host stores the ids of the transactions it committed.
@@ -99,10 +121,11 @@ where
 
 type Reader = Box<dyn Read + Send>;
 type Task<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+type Log = Arc<dyn Fn(TxId) -> Task<Result<bool, Cause>> + Send + Sync>;
 
 struct Host<Id> {
     acquire: Box<dyn Fn(Id) -> Task<Result<Reader, Cause>> + Send + Sync>,
-    log: Option<Box<dyn Fn(TxId) -> Task<Result<bool, Cause>> + Send + Sync>>,
+    log: Option<Log>,
 }
 
 pub struct Builder<Id> {
@@ -141,22 +164,10 @@ impl TxFileSystem {
     }
 }
 
-/// What a [`TxFileSystem`] can name a file by that it gets again. The journal stores it.
-pub trait AcquireId:
-    fmt::Debug + Clone + Serialize + DeserializeOwned + Send + Sync + 'static
-{
-}
+/// What a [`TxFileSystem`] can name a file by that it gets again.
+pub trait AcquireId: fmt::Debug + Clone + Send + Sync + 'static {}
 
-impl<Id> AcquireId for Id where
-    Id: fmt::Debug
-        + Clone
-        + Serialize
-        + DeserializeOwned
-        + Send
-        + Sync
-        + 'static
-{
-}
+impl<Id: fmt::Debug + Clone + Send + Sync + 'static> AcquireId for Id {}
 
 impl<Id: AcquireId> Builder<Id> {
     /// How the file an id names is got again.
@@ -186,7 +197,7 @@ impl<Id: AcquireId> Builder<Id> {
     /// Ask `log` whether a transaction that was cut short was committed. Without one it goes back.
     pub fn verify_commit(mut self, log: impl TransactionLog) -> Self {
         let log = Arc::new(log);
-        self.host.log = Some(Box::new(move |id| {
+        self.host.log = Some(Arc::new(move |id| {
             let log = Arc::clone(&log);
             Box::pin(async move { log.is_committed(id).await })
         }));
@@ -200,7 +211,7 @@ impl<Id: AcquireId> Builder<Id> {
             disk: Arc::new(self.disk),
             host: Arc::new(self.host),
         };
-        fs.settled().await?;
+        fs.settled().await.map_err(TxError::widen)?;
         Ok(fs)
     }
 }
@@ -237,41 +248,52 @@ impl<Id: AcquireId> TxFileSystem<Id> {
     where
         E: From<TxError<Id>>,
     {
-        let lock = self.settled().await?;
+        let lock = self.settled().await.map_err(TxError::widen)?;
         let open = Open::new(Arc::clone(&self.disk), lock, TxId::new());
         let mut transaction = Transaction {
             open: Some(Arc::new(Mutex::new(open))),
             host: Arc::clone(&self.host),
         };
-        on(transaction.open().await, |open| open.start()).await.1?;
+        on(transaction.open().await, |open| open.start())
+            .await
+            .1
+            .map_err(TxError::widen)?;
         let result = body(&mut transaction).await;
         let open = transaction.open.take().expect("only its end takes it");
-        let host = Arc::clone(&self.host);
+        let log = self.host.log.clone();
         let keep = result.is_ok();
-        to_the_end(
-            async move { end(open.lock_owned().await, &host, keep).await },
-        )
-        .await?;
+        to_the_end(async move {
+            end(open.lock_owned().await, log.as_ref(), keep).await
+        })
+        .await
+        .map_err(TxError::widen)?;
         result
     }
 
     /// The folder's lock, with every transaction before it ended.
-    async fn settled(&self) -> Result<Arc<Lock>, TxError<Id>> {
+    async fn settled(&self) -> Result<Arc<Lock>, TxError> {
         let disk = Arc::clone(&self.disk);
-        let host = Arc::clone(&self.host);
+        let log = self.host.log.clone();
         to_the_end(async move {
             let (left, lock) = blocking(move || {
-                let lock = Arc::clone(&disk)
-                    .lock()
-                    .map(Arc::new)
-                    .map_err(|error| platform("lock", error))?;
-                Ok::<_, TxError<Id>>((Open::left(&disk, &lock)?, lock))
+                let lock = Arc::clone(&disk).lock().map(Arc::new).map_err(
+                    |error| {
+                        TxError::Platform(PlatformError::from_io(
+                            "TxFileSystem",
+                            "lock",
+                            error,
+                        ))
+                    },
+                )?;
+                let left =
+                    Open::left(&disk, &lock).map_err(TxError::unfinished)?;
+                Ok::<_, TxError>((left, lock))
             })
             .await?;
             let mut conflict = None;
             for open in left {
                 let open = Arc::new(Mutex::new(open)).lock_owned().await;
-                match end(open, &host, false).await {
+                match end(open, log.as_ref(), false).await {
                     // The rest can still end.
                     Err(error @ TxError::Conflict { .. }) => {
                         conflict.get_or_insert(error);
@@ -286,10 +308,10 @@ impl<Id: AcquireId> TxFileSystem<Id> {
 }
 
 /// Do blocking `work` on the open transaction.
-async fn on<Id: AcquireId, T: Send + 'static>(
-    mut open: OwnedMutexGuard<Open<Id>>,
-    work: impl FnOnce(&mut Open<Id>) -> T + Send + 'static,
-) -> (OwnedMutexGuard<Open<Id>>, T) {
+async fn on<T: Send + 'static>(
+    mut open: OwnedMutexGuard<Open>,
+    work: impl FnOnce(&mut Open) -> T + Send + 'static,
+) -> (OwnedMutexGuard<Open>, T) {
     blocking(move || {
         let done = work(&mut open);
         (open, done)
@@ -297,8 +319,8 @@ async fn on<Id: AcquireId, T: Send + 'static>(
     .await
 }
 
-fn asked_in_vain<Id>(cause: Cause) -> TxError<Id> {
-    TxError::Platform(
+fn asked_in_vain(cause: Cause) -> TxError {
+    TxError::Unfinished(
         PlatformError::system_error(
             SystemErrorTag::Unknown,
             "TxFileSystem",
@@ -310,13 +332,13 @@ fn asked_in_vain<Id>(cause: Cause) -> TxError<Id> {
 }
 
 /// End a transaction: with its changes when `keep`, and otherwise, or when that fails, without.
-async fn end<Id: AcquireId>(
-    open: OwnedMutexGuard<Open<Id>>,
-    host: &Host<Id>,
+async fn end(
+    open: OwnedMutexGuard<Open>,
+    log: Option<&Log>,
     keep: bool,
-) -> Result<(), TxError<Id>> {
+) -> Result<(), TxError> {
     if !keep {
-        return go_back(open, host).await;
+        return go_back(open, log).await.map(drop);
     }
     let (open, kept) = on(open, |open| {
         match open.phase {
@@ -332,73 +354,50 @@ async fn end<Id: AcquireId>(
                 ));
             }
         }
-        open.commit()?;
-        open.discard();
-        Ok(())
+        open.commit()
     })
     .await;
-    if let Err(error) = kept {
-        go_back(open, host).await?;
-        return Err(error);
+    let Err(error) = kept else {
+        return Ok(());
+    };
+    // The host may have stored the id, and then they stay after all.
+    if go_back(open, log).await? {
+        Ok(())
+    } else {
+        Err(error)
     }
-    Ok(())
 }
 
-/// Undo a transaction, unless it turns out to be committed.
-async fn go_back<Id: AcquireId>(
-    open: OwnedMutexGuard<Open<Id>>,
-    host: &Host<Id>,
-) -> Result<(), TxError<Id>> {
-    let stays = match (&host.log, open.phase) {
-        (_, Phase::Ended) => return Ok(()),
-        (_, Phase::Planning | Phase::Committed) => true,
-        // Only a host that has the id can have stored it, and it gets it once all is placed.
-        (Some(log), Phase::Placed) => {
+/// Undo a transaction, unless it turns out to be committed. Whether its changes stay.
+async fn go_back(
+    open: OwnedMutexGuard<Open>,
+    log: Option<&Log>,
+) -> Result<bool, TxError> {
+    let stays = match (open.phase, log) {
+        (Phase::Committed, _) => true,
+        // Only a host that was given the id can have stored it, and it gets it once all is placed.
+        (Phase::Placed, Some(log)) if open.plan.id_given => {
             log(open.id).await.map_err(asked_in_vain)?
+        }
+        (Phase::Placed, None) if open.plan.id_given => {
+            return Err(bad_argument(
+                "goBack",
+                "only a log can say whether this transaction was committed",
+            )
+            .unfinished());
         }
         _ => false,
     };
-    if stays {
-        return on(open, |open| {
-            if open.phase == Phase::Placed {
-                open.commit()?;
-            }
-            open.discard();
-            Ok(())
-        })
-        .await
-        .1;
-    }
-    let (mut open, dropped) = on(open, |open| open.dropped()).await;
-    for (slot, path, again) in
-        dropped.map_err(|error| platform("goBack", error))?
-    {
-        let failed = |cause| TxError::AcquireFailed {
-            id: again.id.clone(),
-            cause,
-        };
-        let mut reader =
-            (host.acquire)(again.id.clone()).await.map_err(failed)?;
-        let expected = again.clone();
-        let refilled;
-        (open, refilled) =
-            on(open, move |open| open.refill(&slot, &mut reader, &expected))
-                .await;
-        if !refilled.map_err(|error| platform("goBack", error))? {
-            return Err(failed(another_file(&path)));
-        }
-    }
-    on(open, |open| open.go_back()).await.1
-}
-
-fn platform<Id>(method: &'static str, error: std::io::Error) -> TxError<Id> {
-    TxError::Platform(PlatformError::from_io("TxFileSystem", method, error))
-}
-
-fn another_file(path: &str) -> Cause {
-    Arc::new(std::io::Error::other(format!(
-        "it is not the file that is at {path}"
-    )))
+    on(
+        open,
+        move |open| {
+            if stays { open.commit() } else { open.go_back() }
+        },
+    )
+    .await
+    .1
+    .map_err(TxError::unfinished)?;
+    Ok(stays)
 }
 
 /// The changes of one transaction. They are planned as they are called, and each sees the ones
@@ -407,12 +406,12 @@ fn another_file(path: &str) -> Cause {
 /// Paths are relative to the folder, with `/` between their parts.
 pub struct Transaction<Id: AcquireId = NoAcquire> {
     /// `None` once it has ended.
-    open: Option<Arc<Mutex<Open<Id>>>>,
+    open: Option<Arc<Mutex<Open>>>,
     host: Arc<Host<Id>>,
 }
 
 impl<Id: AcquireId> Transaction<Id> {
-    async fn open(&self) -> OwnedMutexGuard<Open<Id>> {
+    async fn open(&self) -> OwnedMutexGuard<Open> {
         let open = self.open.as_ref().expect("the body runs before its end");
         Arc::clone(open).lock_owned().await
     }
@@ -425,22 +424,31 @@ impl<Id: AcquireId> Transaction<Id> {
         mut data: impl Read + Send + 'static,
         compensation: Compensation<Id>,
     ) -> Result<(), TxError<Id>> {
-        let (open, again) = self.again("writeFile", path, compensation).await?;
+        let (open, original) =
+            self.original("writeFile", path, compensation).await?;
         let path = path.to_owned();
-        on(open, move |open| open.write_file(&path, &mut data, again))
-            .await
-            .1
+        on(open, move |open| {
+            open.write_file(&path, &mut data, original)
+        })
+        .await
+        .1
+        .map_err(TxError::widen)
     }
 
-    /// Remove a file, a link, or a folder with everything in it. Nothing there is an error.
+    /// Remove a file, a link, or a folder with everything in it once the changes are applied. Nothing
+    /// there is an error.
     pub async fn remove(
         &mut self,
         path: &str,
         compensation: Compensation<Id>,
     ) -> Result<(), TxError<Id>> {
-        let (open, again) = self.again("remove", path, compensation).await?;
+        let (open, original) =
+            self.original("remove", path, compensation).await?;
         let path = path.to_owned();
-        on(open, move |open| open.remove(&path, again)).await.1
+        on(open, move |open| open.remove(&path, original))
+            .await
+            .1
+            .map_err(TxError::widen)
     }
 
     /// Move a file or folder, and make the folders above `to` that are missing. Something at `to`
@@ -454,6 +462,7 @@ impl<Id: AcquireId> Transaction<Id> {
         on(self.open().await, move |open| open.rename(&from, &to))
             .await
             .1
+            .map_err(TxError::widen)
     }
 
     /// Make a folder and those above it that are missing. One that is there already is fine.
@@ -465,14 +474,24 @@ impl<Id: AcquireId> Transaction<Id> {
         on(self.open().await, move |open| open.make_directory(&path))
             .await
             .1
+            .map_err(TxError::widen)
     }
 
     /// Put every change in place now, and return the id to store in the same database transaction
     /// as the rows that go with them. Store it last: from then on, after a crash,
     /// [`Builder::verify_commit`] keeps the changes. No change can be added after this.
     ///
-    /// Only for a host with a log. The end of the body does this by itself.
+    /// Do not drop the body while the database commits: going back then asks the log before it knows.
+    ///
+    /// An error without [`Builder::verify_commit`]. The end of the body does this by itself.
     pub async fn apply(&mut self) -> Result<TxId, TxError<Id>> {
+        if self.host.log.is_none() {
+            return Err(bad_argument(
+                "apply",
+                "no log can say after a crash that the id was stored",
+            )
+            .widen());
+        }
         on(self.open().await, |open| {
             if open.phase != Phase::Planning {
                 return Err(bad_argument(
@@ -480,21 +499,22 @@ impl<Id: AcquireId> Transaction<Id> {
                     "the changes are applied already",
                 ));
             }
+            open.plan.id_given = true;
             open.apply()?;
             Ok(open.id)
         })
         .await
         .1
+        .map_err(TxError::widen)
     }
 
-    /// Make sure now that the file at `path` can be got again, and is then the same one.
-    async fn again(
+    /// The file at `path` when it has to be got again, and make sure now that it can be.
+    async fn original(
         &self,
         method: &'static str,
         path: &str,
         compensation: Compensation<Id>,
-    ) -> Result<(OwnedMutexGuard<Open<Id>>, Option<Again<Id>>), TxError<Id>>
-    {
+    ) -> Result<(OwnedMutexGuard<Open>, Option<There>), TxError<Id>> {
         let open = self.open().await;
         let Compensation::Acquire(id) = compensation else {
             return Ok((open, None));
@@ -502,7 +522,7 @@ impl<Id: AcquireId> Transaction<Id> {
         let named = path.to_owned();
         let (open, original) =
             on(open, move |open| open.original(method, &named)).await;
-        let Some(sha256) = original? else {
+        let Some((there, sha256)) = original.map_err(TxError::widen)? else {
             return Ok((open, None));
         };
         let failed = |cause| TxError::AcquireFailed {
@@ -517,9 +537,11 @@ impl<Id: AcquireId> Transaction<Id> {
         .await
         .map_err(|error| failed(Arc::new(error)))?;
         if acquired != sha256 {
-            return Err(failed(another_file(path)));
+            return Err(failed(Arc::new(std::io::Error::other(format!(
+                "it is not the file that is at {path}"
+            )))));
         }
-        Ok((open, Some(Again { id, sha256 })))
+        Ok((open, Some(there)))
     }
 }
 
@@ -532,11 +554,11 @@ impl<Id: AcquireId> Drop for Transaction<Id> {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let host = Arc::clone(&self.host);
+        let log = self.host.log.clone();
         runtime.spawn(async move {
             // A change that still runs has the lock, and ends first.
-            if let Err(error) = end(open.lock_owned().await, &host, false).await
-            {
+            let open = open.lock_owned().await;
+            if let Err(error) = end(open, log.as_ref(), false).await {
                 tracing::warn!("a dropped transaction: {error}");
             }
         });

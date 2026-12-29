@@ -6,36 +6,32 @@ use std::cmp::Reverse;
 
 use serde::{Deserialize, Serialize};
 
+use super::disk::There;
 use crate::fold_case;
 
 /// One file or folder of the transaction.
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) struct Item<Id> {
+pub(super) struct Item {
     /// Where it waits while it is in neither place.
     pub slot: usize,
-    pub origin: Origin<Id>,
+    pub origin: Origin,
     /// Where it ends, or `None` when it goes away.
     pub place: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) enum Origin<Id> {
+pub(super) enum Origin {
     /// It was in the folder before.
     Disk {
         path: String,
-        again: Option<Again<Id>>,
+        /// What was there when the change was planned. Going back does not need it.
+        #[serde(skip)]
+        was: There,
     },
     /// The transaction wrote it.
     Staged { sha256: String },
     /// The transaction made this folder.
     Directory,
-}
-
-/// How a file that is not kept is got again, and what it must then be.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct Again<Id> {
-    pub id: Id,
-    pub sha256: String,
 }
 
 /// What the changes planned so far leave at a path.
@@ -49,11 +45,13 @@ pub(super) enum Spot {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) struct Plan<Id> {
-    pub items: Vec<Item<Id>>,
+pub(super) struct Plan {
+    pub items: Vec<Item>,
     pub slots: usize,
     /// Whether `a` and `A` are one file here.
     pub case_insensitive: bool,
+    /// Whether the host was given the id, so only its log knows how this ends.
+    pub id_given: bool,
 }
 
 pub(super) fn depth(path: &str) -> usize {
@@ -65,12 +63,13 @@ fn tail(path: &str, skip: usize) -> String {
     path.split('/').skip(skip).collect::<Vec<_>>().join("/")
 }
 
-impl<Id> Plan<Id> {
+impl Plan {
     pub fn new(case_insensitive: bool) -> Self {
         Self {
             items: Vec::new(),
             slots: 0,
             case_insensitive,
+            id_given: false,
         }
     }
 
@@ -129,8 +128,8 @@ impl<Id> Plan<Id> {
         }
     }
 
-    /// Take away what is at `path`, which `find` found at `spot`, and everything inside it.
-    pub fn remove(&mut self, path: &str, spot: Spot, again: Option<Again<Id>>) {
+    /// Take away `was`, which `find` found at `spot` for `path`, and everything inside it.
+    pub fn remove(&mut self, path: &str, spot: Spot, was: There) {
         for index in 0..self.items.len() {
             let gone = self.items[index]
                 .place
@@ -140,28 +139,18 @@ impl<Id> Plan<Id> {
                 self.items[index].place = None;
             }
         }
-        match spot {
-            Spot::Item(index) => {
-                if let Origin::Disk { again: kept, .. } =
-                    &mut self.items[index].origin
-                {
-                    *kept = again;
-                }
-            }
-            Spot::Disk(path) => {
-                let slot = self.new_slot();
-                self.items.push(Item {
-                    slot,
-                    origin: Origin::Disk { path, again },
-                    place: None,
-                });
-            }
-            Spot::Nothing => {}
+        if let Spot::Disk(path) = spot {
+            let slot = self.new_slot();
+            self.items.push(Item {
+                slot,
+                origin: Origin::Disk { path, was },
+                place: None,
+            });
         }
     }
 
-    /// Move what is at `from`, which `find` found at `spot`, to `to`, where nothing is.
-    pub fn rename(&mut self, from: &str, spot: Spot, to: &str) {
+    /// Move `was`, which `find` found at `spot` for `from`, to `to`, where nothing is.
+    pub fn rename(&mut self, from: &str, spot: Spot, was: There, to: &str) {
         for index in 0..self.items.len() {
             let Some(place) = &self.items[index].place else {
                 continue;
@@ -179,21 +168,24 @@ impl<Id> Plan<Id> {
             let slot = self.new_slot();
             self.items.push(Item {
                 slot,
-                origin: Origin::Disk { path, again: None },
+                origin: Origin::Disk { path, was },
                 place: Some(to.to_owned()),
             });
         }
     }
 
-    /// What was in the folder, with its slot: what is inside a folder before the folder.
-    pub fn takes(&self) -> Vec<(usize, &str, Option<&Again<Id>>)> {
+    /// What was in the folder, with its slot: what is inside a folder before the folder. With what
+    /// it was when it goes away for good.
+    pub fn takes(&self) -> Vec<(usize, &str, Option<&There>)> {
         let mut takes: Vec<_> = self
             .items
             .iter()
             .filter_map(|item| match &item.origin {
-                Origin::Disk { path, again } => {
-                    Some((item.slot, path.as_str(), again.as_ref()))
-                }
+                Origin::Disk { path, was } => Some((
+                    item.slot,
+                    path.as_str(),
+                    item.place.is_none().then_some(was),
+                )),
                 Origin::Staged { .. } | Origin::Directory => None,
             })
             .collect();
@@ -202,7 +194,7 @@ impl<Id> Plan<Id> {
     }
 
     /// What ends in the folder, with its slot: a folder before what goes inside it.
-    pub fn places(&self) -> Vec<(usize, &str, &Origin<Id>)> {
+    pub fn places(&self) -> Vec<(usize, &str, &Origin)> {
         let mut places: Vec<_> = self
             .items
             .iter()

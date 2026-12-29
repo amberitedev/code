@@ -117,11 +117,13 @@ pub fn open_child(dir: &Dir, name: &str, path: &str) -> io::Result<Dir> {
     if dir.symlink_metadata(name)?.file_type().is_symlink() {
         return Err(link(path));
     }
-    dir.open_dir_nofollow(name)
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => error,
-            _ => link(path),
-        })
+    dir.open_dir_nofollow(name).map_err(|error| {
+        // Swapped for a link or a file since. A folder that is still one is only busy or closed to us.
+        match dir.symlink_metadata(name) {
+            Ok(found) if !found.is_dir() => link(path),
+            _ => error,
+        }
+    })
 }
 
 /// Whether `error` says another program holds the file. Rust reports Windows' sharing and lock
@@ -196,8 +198,11 @@ pub fn open_plain(
                 format!("this account may not read {path}"),
             ));
         }
-        Err(error) if dir.symlink_metadata(name).is_ok() => {
-            let _ = error;
+        Err(_)
+            if dir
+                .symlink_metadata(name)
+                .is_ok_and(|found| !found.is_file()) =>
+        {
             return Err(not_plain());
         }
         Err(error) => return Err(error),

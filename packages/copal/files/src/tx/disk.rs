@@ -3,7 +3,7 @@
 
 use std::{
     io::{self, Read},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use cap_fs_ext::OpenOptionsFollowExt;
@@ -11,9 +11,9 @@ use cap_std::fs::{Dir, OpenOptions};
 use sha2::{Digest, Sha256};
 
 use super::HOME;
-use crate::{
-    Folder, folder::shared, folder::sync_dir, is_held_elsewhere, open_plain,
-};
+#[cfg(unix)]
+use crate::folder::sync_dir;
+use crate::{Folder, folder::shared, is_held_elsewhere, open_plain};
 
 pub(super) struct Disk {
     pub folder: Folder,
@@ -21,11 +21,15 @@ pub(super) struct Disk {
     pub power: super::tests::Power,
 }
 
-/// What is at a path, no link followed.
-#[derive(Debug, PartialEq, Eq)]
+/// What is at a path, no link followed. Two that are equal are the same file, not edited between.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) enum There {
+    #[default]
     Nothing,
-    File,
+    File {
+        size: u64,
+        modified: Option<SystemTime>,
+    },
     Directory,
     /// A link, or something no one can read whole.
     Other,
@@ -33,38 +37,49 @@ pub(super) enum There {
     Blocked,
 }
 
+/// Do `work`, again for a moment while another program holds what is at `path`.
+pub(super) fn patient<T>(
+    path: &str,
+    mut work: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let mut wait = Duration::from_millis(10);
+    loop {
+        match work() {
+            Err(error)
+                if is_briefly_held(&error)
+                    && wait < Duration::from_millis(400) =>
+            {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            result => {
+                return result
+                    .map_err(|error| crate::held_elsewhere(error, path));
+            }
+        }
+    }
+}
+
 impl Disk {
-    /// Make one change, again for a moment while another program holds the file.
+    /// Make one change.
     fn change<T>(
         &self,
         #[cfg_attr(not(test), allow(unused_variables))] what: &'static str,
         path: &str,
-        mut change: impl FnMut() -> io::Result<T>,
+        change: impl FnMut() -> io::Result<T>,
     ) -> io::Result<T> {
         #[cfg(test)]
         self.power.spend(what, path)?;
-        let mut wait = Duration::from_millis(10);
-        loop {
-            match change() {
-                Err(error)
-                    if is_briefly_held(&error)
-                        && wait < Duration::from_millis(400) =>
-                {
-                    std::thread::sleep(wait);
-                    wait *= 2;
-                }
-                result => {
-                    return result
-                        .map_err(|error| crate::held_elsewhere(error, path));
-                }
-            }
-        }
+        patient(path, change)
     }
 
     pub fn look(&self, path: &str) -> io::Result<There> {
-        match self.folder.metadata(path) {
+        match patient(path, || self.folder.metadata(path)) {
             Ok(found) if found.is_symlink() => Ok(There::Other),
-            Ok(found) if found.is_file() => Ok(There::File),
+            Ok(found) if found.is_file() => Ok(There::File {
+                size: found.len(),
+                modified: found.modified().ok().map(|time| time.into_std()),
+            }),
             Ok(found) if found.is_dir() => Ok(There::Directory),
             Ok(_) => Ok(There::Other),
             Err(error) => match error.kind() {
@@ -79,9 +94,16 @@ impl Disk {
 
     /// The SHA-256 of the plain file at `path`.
     pub fn sha256(&self, path: &str) -> io::Result<String> {
-        let (dir, name) = self.folder.parent(path)?;
-        copy_hashed(&mut open_plain(&dir, name, path)?, &mut io::sink())
-            .map_err(|error| crate::held_elsewhere(error, path))
+        patient(path, || {
+            let (dir, name) = self.folder.parent(path)?;
+            copy_hashed(&mut open_plain(&dir, name, path)?, &mut io::sink())
+        })
+    }
+
+    /// Whether the plain file with this SHA-256 is at `path`.
+    pub fn is_file(&self, path: &str, sha256: &str) -> io::Result<bool> {
+        Ok(matches!(self.look(path)?, There::File { .. })
+            && self.sha256(path)? == sha256)
     }
 
     /// Write a new file, wait until it is on disk, and return its SHA-256.
@@ -90,16 +112,17 @@ impl Disk {
         path: &str,
         reader: &mut impl Read,
     ) -> io::Result<String> {
-        self.change("write", path, || {
+        let mut file = self.change("write", path, || {
             let (dir, name) = self.folder.parent(path)?;
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
-            let mut file = dir.open_with(name, &options)?;
-            let sha256 = copy_hashed(reader, &mut file)?;
+            let file = dir.open_with(name, &options)?;
             shared(&dir, name.as_ref(), false)?;
-            file.sync_all()?;
-            Ok(sha256)
-        })
+            Ok(file)
+        })?;
+        let sha256 = copy_hashed(reader, &mut file)?;
+        file.sync_all()?;
+        Ok(sha256)
     }
 
     /// Create one folder.
@@ -130,7 +153,7 @@ impl Disk {
             let (to_dir, to_name) = self.folder.parent(to)?;
             rename_new(&from_dir, from_name, &to_dir, to_name)?;
             #[cfg(test)]
-            self.power.renamed(from, to);
+            self.power.renamed(from, to, [&from_dir, &to_dir]);
             touched.add(&from_dir)?;
             touched.add(&to_dir)
         })
@@ -140,7 +163,25 @@ impl Disk {
     pub fn sync(&self, touched: Touched) -> io::Result<()> {
         self.change("sync", "", || touched.sync())?;
         #[cfg(test)]
-        self.power.synced();
+        self.power.synced(&touched);
+        Ok(())
+    }
+
+    /// Have the next sync also cover `path`, which moved before this process ran.
+    #[cfg_attr(windows, allow(clippy::unused_self, unused_variables))]
+    pub fn touch(&self, path: &str, touched: &mut Touched) -> io::Result<()> {
+        #[cfg(unix)]
+        match self.folder.parent(path) {
+            Ok((dir, _)) => touched.add(&dir)?,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::InvalidInput
+                        | io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return Err(error),
+        }
         Ok(())
     }
 
@@ -183,6 +224,10 @@ impl Disk {
             };
             self.change("check_movable", path, || {
                 let (dir, name) = self.folder.parent(path)?;
+                // A link cannot be opened itself here, and moves all the same.
+                if dir.symlink_metadata(name)?.is_symlink() {
+                    return Ok(());
+                }
                 let mut options = OpenOptions::new();
                 options.follow(cap_fs_ext::FollowSymlinks::No);
                 options.access_mode(DELETE.0);
@@ -196,8 +241,9 @@ impl Disk {
 
     /// Take the folder's lock, which ends with this process however it ends.
     pub fn lock(self: std::sync::Arc<Self>) -> io::Result<Lock> {
+        let mut tries = 0;
         loop {
-            match self.try_lock() {
+            match patient(HOME, || self.try_lock()) {
                 Ok(Some(file)) => {
                     return Ok(Lock {
                         disk: self,
@@ -205,8 +251,14 @@ impl Disk {
                     });
                 }
                 Ok(None) => {}
-                // The last holder removed the folder between two steps.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                // The last holder removed `HOME` between two steps. When it stays like this, the
+                // folder itself is gone.
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        && tries < 1000 =>
+                {
+                    tries += 1;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -220,6 +272,8 @@ impl Disk {
         options.read(true).write(true).create(true);
         options.follow(cap_fs_ext::FollowSymlinks::No);
         let file = home.open_with(LOCK, &options)?;
+        // Only its owner can do this, and did.
+        let _ = shared(&home, LOCK.as_ref(), false);
         let ours = file.metadata()?;
         let file = file.into_std();
         file.lock()?;
@@ -258,7 +312,7 @@ impl Drop for Lock {
 #[derive(Default)]
 pub(super) struct Touched {
     #[cfg(unix)]
-    dirs: std::collections::HashMap<(u64, u64), Dir>,
+    pub dirs: std::collections::HashMap<(u64, u64), Dir>,
 }
 
 impl Touched {
