@@ -329,6 +329,8 @@ pub async fn read_no_follow(
     .map_err(|e| IOError::with_path(e, full_path))
 }
 
+/// Writes a file whole: into a temporary file beside it, renamed over it once its bytes are on
+/// disk, so a power cut leaves the old file or the new one.
 pub async fn write(
     path: impl AsRef<std::path::Path>,
     data: impl AsRef<[u8]>,
@@ -352,17 +354,20 @@ fn sync_write(
     data: impl AsRef<[u8]>,
     path: impl AsRef<Path>,
 ) -> Result<(), std::io::Error> {
-    let mut tempfile =
-        NamedTempFile::new_in(path.as_ref().parent().ok_or_else(|| {
-            std::io::Error::other(
-                "could not get parent directory for temporary file",
-            )
-        })?)?;
-    tempfile.write_all(data.as_ref())?;
-    let tmp_path = tempfile.into_temp_path();
     let path = path.as_ref();
-    tmp_path.persist(path)?;
-    std::io::Result::Ok(())
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::other(
+            "could not get parent directory for temporary file",
+        )
+    })?;
+    let mut tempfile = NamedTempFile::new_in(parent)?;
+    tempfile.write_all(data.as_ref())?;
+    tempfile.as_file().sync_all()?;
+    tempfile.into_temp_path().persist(path)?;
+    // Windows cannot sync a folder; NTFS journals the rename itself.
+    #[cfg(unix)]
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
 }
 
 pub fn is_same_disk(old_dir: &Path, new_dir: &Path) -> Result<bool> {
