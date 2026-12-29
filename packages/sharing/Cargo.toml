@@ -23,18 +23,18 @@ sha2 = { workspace = true }
 shared = { workspace = true }
 sharing-storage = { workspace = true }
 sqlx = { workspace = true, features = ["json", "runtime-tokio", "sqlite"] }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true, features = ["io"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
-tokio = { workspace = true, features = ["rt", "test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [features]
 # `backend::fake`, for the tests of the engine, the App and the Core.
-testing = ["tokio/rt"]
+testing = []
 
 [lints]
 workspace = true
