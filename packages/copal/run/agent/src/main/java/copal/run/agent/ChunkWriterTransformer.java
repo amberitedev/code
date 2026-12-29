@@ -54,8 +54,11 @@ final class ChunkWriterTransformer implements ClassFileTransformer {
             if (!method.desc.equals("()Z") || !logs(method)) {
                 continue;
             }
-            if (isSynchronized(method) || Calls.of(node, method).startsWith(SINCE_1_13)) {
+            if (Calls.of(node, method).startsWith(SINCE_1_13)) {
                 return null;
+            }
+            if (writesOne != null) {
+                throw new IllegalStateException("two methods write a chunk");
             }
             writesOne = method;
         }
