@@ -208,13 +208,24 @@ pub fn read_server_file(path: &Path) -> io::Result<String> {
 
 /// Create or replace a file in a server folder, once the open handle is known to be a plain file,
 /// never through a link. It is cut to its new length last, so a failed write leaves no empty file
-/// behind that reads as an empty list. Same limits as [`read_server_file`].
+/// behind that reads as an empty list. Minecraft can write it too, which Core's umask would keep it
+/// from. Same limits as [`read_server_file`].
 pub fn write_server_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut options = std::fs::File::options();
     options.write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o660);
     let mut file = no_follow(&mut options).open(path).and_then(regular)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // One that Minecraft made is its own, and open to Core already. One with another name may be
+        // a file of Core that a mod linked here.
+        let metadata = file.metadata()?;
+        if metadata.uid() == nix::unistd::geteuid().as_raw()
+            && metadata.nlink() == 1
+        {
+            file.set_permissions(std::fs::Permissions::from_mode(0o660))?;
+        }
+    }
     file.write_all(contents)?;
     file.set_len(contents.len() as u64)?;
     file.sync_all()
@@ -304,6 +315,27 @@ mod tests {
         );
         write_server_file(&path, b"short").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"short");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_core_writes_minecraft_can_change() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ops.json");
+        // As Core's umask leaves it.
+        std::fs::write(&path, "[]").unwrap();
+        let set = |mode| {
+            std::fs::set_permissions(
+                &path,
+                std::fs::Permissions::from_mode(mode),
+            )
+        };
+        set(0o640).unwrap();
+        write_server_file(&path, b"[]\n").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o660);
     }
 
     #[cfg(unix)]
