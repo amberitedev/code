@@ -11,10 +11,10 @@ const programs = ['amberite_app', 'core_cli'].map((name) =>
 	process.platform === 'win32' ? `${name}.exe` : `${name}-0123456789abcdef`,
 )
 
-/** A `stopped` that calls `act` after one wait: it is asked for the lock, then around each wait. */
-function afterOneWait(act: () => boolean): () => boolean {
+/** A `stopped` that calls `act` after some waits: it is asked for the lock, then around each wait. */
+function afterWaits(waits: number, act: () => boolean): () => boolean {
 	let checks = 0
-	return () => ++checks >= 3 && act()
+	return () => ++checks >= waits + 2 && act()
 }
 
 describe('seeding a build output', () => {
@@ -126,7 +126,7 @@ describe('seeding a build output', () => {
 				output(worktree),
 				'test',
 				undefined,
-				afterOneWait(() => true),
+				afterWaits(1, () => true),
 			)
 			expect(NodeFS.existsSync(NodePath.join(output(worktree), 'debug'))).toBe(false)
 			const finish = () => {
@@ -134,7 +134,7 @@ describe('seeding a build output', () => {
 				NodeFS.rmSync(running, { force: true })
 				return false
 			}
-			await seedBuildOutput(worktree, output(worktree), 'test', undefined, afterOneWait(finish))
+			await seedBuildOutput(worktree, output(worktree), 'test', undefined, afterWaits(1, finish))
 			const seeded = NodePath.join(output(worktree), 'debug')
 			expect(NodeFS.readFileSync(NodePath.join(seeded, 'deps', 'libtokio-1.rlib'), 'utf8')).toBe(
 				'tokio',
@@ -252,6 +252,7 @@ describe('seeding a build output', () => {
 			).toBe('near')
 
 			// Still the closest while it compiles: what `tested` lacks costs more than the wait.
+			// A runner that gives up at once still waits once, and is asked once more after it.
 			NodeFS.rmSync(NodePath.join(output(worktree), 'debug'), { recursive: true })
 			NodeFS.rmSync(output(far), { recursive: true })
 			const running = NodePath.join(output(near), `cargo-running.${process.pid}.a`)
@@ -260,7 +261,7 @@ describe('seeding a build output', () => {
 				NodeFS.rmSync(running, { force: true })
 				return false
 			}
-			await seedBuildOutput(worktree, output(worktree), 'test', undefined, afterOneWait(finish))
+			await seedBuildOutput(worktree, output(worktree), 'test', undefined, afterWaits(3, finish))
 			expect(
 				NodeFS.readFileSync(NodePath.join(output(worktree), 'debug', 'deps', 'from'), 'utf8'),
 			).toBe('near')
@@ -327,7 +328,7 @@ describe('seeding a build output', () => {
 				NodeFS.rmSync(running, { force: true })
 				return false
 			}
-			await seedBuildOutput(worktree, output(worktree), 'test', 'new Rust', afterOneWait(finish))
+			await seedBuildOutput(worktree, output(worktree), 'test', 'new Rust', afterWaits(1, finish))
 			const from = NodePath.join(output(worktree), 'debug', 'deps', 'from')
 			expect(NodeFS.readFileSync(from, 'utf8')).toBe('primary')
 			// Compiled by this Rust, so it stays.
