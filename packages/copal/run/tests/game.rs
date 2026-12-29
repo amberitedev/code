@@ -23,7 +23,7 @@ async fn runs_a_game() {
         let mut lines = launch.lines();
         let game = Start::game(lines.next().unwrap(), &folder, &run_folder)
             .args(lines);
-        let mut game = game.start().await.unwrap();
+        let game = game.start().await.unwrap();
         let mut output = Output::last(&run_folder, 0).await.unwrap();
         let mut printed = String::new();
         wait("in the menu", async || {
@@ -37,7 +37,7 @@ async fn runs_a_game() {
 
     start().await;
     // As the launcher would after an update.
-    let mut game = Server::find(&run_folder)
+    let game = Server::find(&run_folder)
         .await
         .unwrap()
         .expect("still running");
@@ -54,7 +54,7 @@ async fn runs_a_game() {
     );
 
     start().await;
-    let mut game = Server::find(&run_folder)
+    let game = Server::find(&run_folder)
         .await
         .unwrap()
         .expect("still running");
