@@ -28,6 +28,7 @@ public final class Agent {
                 instrumentation.addTransformer(new ServerTransformer());
                 instrumentation.addTransformer(new SavingTransformer());
                 instrumentation.addTransformer(new ChunkWriterTransformer());
+                instrumentation.addTransformer(new SafeWriteTransformer());
                 Remote.thread("copal-run restart script", Minecraft::forgetRestartScript);
             }
             Output.keepSmall(folder, Long.parseLong(settings.getProperty("output-limit")));
