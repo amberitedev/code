@@ -190,10 +190,7 @@ impl SandboxHandleOp for NoopSandboxHandle {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{
-        collections::{BTreeMap, BTreeSet},
-        io::{Read, Write},
-    };
+    use std::io::{Read, Write};
 
     use super::*;
 
