@@ -1031,13 +1031,14 @@ impl Servers {
         let Some(command) = about(change.command, &name, change.rest) else {
             return Err(ServerError::Unconfirmed);
         };
-        if !self.tell_running(id, &command).await? {
+        let told = self.tell_running(id, &command).await;
+        if let Ok(false) = told {
             // It stopped meanwhile.
             return Ok(files.write(*list, after)?);
         }
         // Minecraft answers once it has saved. A plugin may do that later.
         let deadline = Instant::now() + SAVED_WITHIN;
-        while Instant::now() < deadline {
+        while told.is_ok() && Instant::now() < deadline {
             if is_done(&files.read(*list)?) {
                 // It wrote names alone, and Core knows whose they are.
                 if files.by_name() {
@@ -1047,7 +1048,7 @@ impl Servers {
             }
             rsfx::clock::sleep(LOOK_AGAIN).await;
         }
-        // Takes another account off again, or one that comes late.
+        // Takes another account off again, or one that comes late, as from a game that hung.
         let lift = match list {
             List::Ops => "deop",
             List::Bans | List::Whitelist => "pardon",
