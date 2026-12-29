@@ -30,12 +30,12 @@ const PUNCH: [u8; 1] = [0];
 /// cannot hold the runtime.
 const DROPS_PER_POLL: usize = 32;
 
-/// Who may send to a listener: the addresses the backend introduced, for a while, and those with
+/// Who may send to a listener: the addresses introduced to it, for a while, and those with
 /// a connection open.
 #[derive(Default)]
 struct Admitted {
     peers: HashMap<IpAddr, Admission>,
-    /// The dialers the backend introduced, until when they may connect.
+    /// The dialers introduced to it, until when they may connect.
     ids: HashMap<PeerId, Instant>,
     /// Private addresses get in with no introduction.
     local: bool,
@@ -89,7 +89,7 @@ impl Drop for Hold {
 pub enum Gate {
     /// Only introduced addresses get in.
     Introduced,
-    /// Private addresses (this computer and networks like it) get in too, so a Core is reached
+    /// Private addresses (this computer and networks like it) get in too, so a program is reached
     /// at home with the internet down.
     IntroducedOrLocal,
 }
@@ -365,7 +365,8 @@ mod tests {
         let introduced = Socket::bind(bind, Some(Gate::Introduced)).unwrap();
         assert!(!introduced.for_quic(&quic, stranger));
         assert!(!introduced.for_quic(&quic, home));
-        introduced.admit(Identity::generate().unwrap().id(), [stranger.ip()]);
+        introduced
+            .admit(Identity::generate("peer").unwrap().id(), [stranger.ip()]);
         assert!(introduced.for_quic(&quic, stranger));
 
         let local = Socket::bind(bind, Some(Gate::IntroducedOrLocal)).unwrap();

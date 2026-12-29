@@ -21,6 +21,7 @@ use std::{
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 use engine::{BackendSession, BackendSessionKind, Sessions};
+use futures::channel::mpsc::UnboundedSender;
 use rsfx::Never;
 use rsfx::rpc::{Member, Rpc, Unary};
 use rsfx::schedule::{Options, Schedule};
@@ -34,7 +35,7 @@ use super::{
     Changed, CoreAccess, activity, link, now, owed::OwedCall, pairing,
 };
 use crate::{
-    network::{connect::Connect, forward::Network, public_ip},
+    network::{forward::Network, public_ip},
     servers::Servers,
     storage::Storage,
 };
@@ -64,8 +65,8 @@ pub struct Sync {
     pub servers: Arc<Servers>,
     /// Told the join IP whenever the addresses are looked up.
     pub network: Arc<Network>,
-    /// Where introduced devices connect.
-    pub connect: Arc<Connect>,
+    /// Takes each device the backend introduces, and answers it.
+    pub introductions: UnboundedSender<connect::Introduction>,
     /// The engine's, which calls the backend with this Core's key.
     pub sessions: Sessions,
 }
@@ -655,14 +656,7 @@ mod tests {
         let access = Arc::new(CoreAccess::new(db.clone(), keys));
         let network = Arc::new(Network::off(db.clone()));
         Sync {
-            connect: Arc::new(
-                Connect::open(
-                    (Ipv4Addr::LOCALHOST, 0).into(),
-                    connect::Identity::generate().unwrap(),
-                    Arc::clone(&network),
-                )
-                .unwrap(),
-            ),
+            introductions: futures::channel::mpsc::unbounded().0,
             network,
             servers,
             storage: Arc::new(Storage::new(

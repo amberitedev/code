@@ -13,7 +13,8 @@ use std::{net::SocketAddr, sync::Arc};
 
 use axum::{Extension, Router};
 use color_eyre::eyre::{Result, WrapErr};
-use connect::{Endpoint, Gate, Identity, PeerId};
+use connect::{Endpoint, Gate, Identity, Introduction};
+use futures::channel::mpsc::UnboundedReceiver;
 use tokio::sync::Semaphore;
 use tracing::debug;
 
@@ -38,24 +39,18 @@ impl Connect {
         let endpoint = Endpoint::listener(
             address,
             identity,
-            &[connect::API],
+            engine::CORE_PROTOCOL,
             Gate::IntroducedOrLocal,
         )
         .wrap_err_with(|| format!("could not listen on UDP {address}"))?;
         Ok(Self { endpoint, network })
     }
 
-    /// The device `id` at `dialer` was introduced: let it in and send toward it, then say where
-    /// this Core might be reached, the port the router forwards first.
-    pub async fn introduce(
-        &self,
-        id: PeerId,
-        dialer: &[SocketAddr],
-    ) -> Vec<SocketAddr> {
-        self.endpoint.expect(id, dialer);
-        let forwarded: Vec<u16> =
-            self.network.connect_port().into_iter().collect();
-        self.endpoint.candidates(&forwarded).await
+    /// Let in the devices the backend introduces, and answer each with where this Core might be
+    /// reached, the port the router forwards first.
+    pub async fn follow(&self, introductions: UnboundedReceiver<Introduction>) {
+        let forwarded = || self.network.connect_port().into_iter().collect();
+        self.endpoint.follow(introductions, forwarded).await;
     }
 
     /// Core is stopping: tell the connected Apps, so they need not wait to notice.

@@ -57,7 +57,7 @@ impl Identity {
             (Some(cert), Some(key)) => (cert, key),
             (None, None) => {
                 let made = rcgen::generate_simple_self_signed(vec![
-                    "amberite-core".to_string(),
+                    engine::CORE_PROTOCOL.server_name.to_string(),
                 ])
                 .wrap_err("could not make the Core certificate")?;
                 let cert = made.cert.der().to_vec();

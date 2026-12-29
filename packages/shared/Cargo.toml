@@ -3,10 +3,10 @@ name = "shared"
 edition.workspace = true
 
 # What the engine and the leaf crates both need: the Rust half of the rules both languages run,
-# the hashes that name shared files, safe relative paths, free disk space, content kinds with the
-# version picker and the content comparer, icon colours, and the Rust programs' error codes. Each
-# rule's cases are in `cases/`, which this crate's tests and the TypeScript tests in `src/` both
-# read.
+# the hashes that name shared files, safe relative paths, a Core's address, free disk space, content
+# kinds with the version picker and the content comparer, icon colours, and the Rust programs'
+# error codes. Each rule's cases are in `cases/`, which this crate's tests and the TypeScript tests
+# in `src/` both read.
 #
 # Everything waits for this crate to build, so it takes no dependency rsfx does not already bring.
 [dependencies]

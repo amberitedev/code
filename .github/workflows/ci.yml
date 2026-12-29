@@ -299,7 +299,7 @@ jobs:
       # Built with the App, the Core gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p amberite-core --locked
       # A cargo error fails the step, and amberite-app proves the pattern matches tauri.
-      - name: The Core does not depend on Tauri, the engine on no desktop crate, the store on neither the engine nor the Core, and the copal crates on none of our crates but rsfx
+      - name: The Core does not depend on Tauri, the engine on no desktop crate, the store on neither the engine nor the Core, and connect and the copal crates on none of our crates but rsfx
         run: |
           gui=$(cargo tree --locked -e normal -p amberite-app --prefix none -f '{p}')
           core=$(cargo tree --locked -e normal -p amberite-core --prefix none -f '{p}')
@@ -310,7 +310,10 @@ jobs:
           if grep '^tauri v' <<< "$core"; then echo '::error::the Core depends on tauri'; exit 1; fi
           if grep -E '^(tauri|discord-rich-presence|async-tungstenite|p256|zbus|cidre) v' <<< "$engine"; then echo '::error::engine depends on a desktop crate'; exit 1; fi
           if grep -E '^(engine|amberite-core) v' <<< "$store"; then echo '::error::sharing-storage depends on the engine or the Core'; exit 1; fi
-          # A crate from this repository shows its folder. A copal crate's tests and build count too.
+          # A crate from this repository shows its folder. The tests and build of connect and the copal crates count too.
+          connect=$(cargo tree --locked -e normal,build,dev -p connect --all-features --target all --prefix none -f '{p}')
+          grep -q '^connect v.* (/' <<< "$connect"
+          if grep -v '^connect v' <<< "$connect" | grep ' (/' | grep -v '/packages/effect-rs/'; then echo '::error::connect depends on one of our crates other than rsfx; it has to stand alone'; exit 1; fi
           for manifest in packages/copal/*/Cargo.toml; do
             crate=copal-$(basename "$(dirname "$manifest")")
             tree=$(cargo tree --locked -e normal,build,dev -p "$crate" --all-features --target all --prefix none -f '{p}')

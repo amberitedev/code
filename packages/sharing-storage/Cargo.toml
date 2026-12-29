@@ -9,8 +9,8 @@ repository.workspace = true
 [lib]
 name = "sharing_storage"
 
-# A leaf: its routes and tickets come from `@amberite/contracts/store` through rsfx, the hashes
-# and disk space from `shared`, and a Core's address and pinned TLS from `connect`.
+# A leaf: its routes and tickets come from `@amberite/contracts/store` through rsfx, the hashes,
+# disk space and a Core's address from `shared`, and pinned TLS from `connect`.
 [dependencies]
 base64 = { workspace = true }
 bytes = { workspace = true }

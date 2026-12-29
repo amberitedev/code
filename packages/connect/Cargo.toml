@@ -2,11 +2,11 @@
 name = "connect"
 edition.workspace = true
 
-# Direct connections between Apps and Cores with no port forwarded: both sides learn each other's
-# addresses from the backend, send toward each other so their routers let the other in, and open
-# QUIC pinned to each other's certificate. Also a Core's `https://ip:port` address, which IPs are
-# public, and TLS pinned to a Core.
-# It imports none of our crates.
+# Direct connections between two programs with no port forwarded: both sides learn each other's
+# addresses from whoever introduces them, send toward each other so their routers let the other in,
+# and open QUIC pinned to each other's certificate. Also which IPs are public, and TLS pinned to a
+# certificate. It stands alone: of our crates it imports only rsfx, and nothing in it is about
+# Amberite. CI checks the first.
 [dependencies]
 futures = { workspace = true }
 hex = { workspace = true }
@@ -15,6 +15,7 @@ quinn = { version = "0.11.12", default-features = false, features = ["runtime-to
 rand = { workspace = true }
 rcgen = "0.14.7"
 ring = "0.17.14"
+rsfx = { workspace = true }
 # The ring backend avoids aws-lc-sys's CMake build on Windows.
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 sha2 = { workspace = true }

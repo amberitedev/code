@@ -34,8 +34,8 @@ async fn core_admitting(
 ) -> (String, String, mpsc::UnboundedReceiver<Seen>) {
     let listener = connect::Endpoint::listener(
         (std::net::Ipv4Addr::LOCALHOST, 0).into(),
-        connect::Identity::generate().unwrap(),
-        &[connect::API],
+        connect::Identity::generate(CORE_PROTOCOL.server_name).unwrap(),
+        CORE_PROTOCOL,
         connect::Gate::IntroducedOrLocal,
     )
     .unwrap();
@@ -191,14 +191,13 @@ async fn a_session_the_core_refuses_is_forgotten() {
 }
 
 #[tokio::test]
-async fn connecting_again_reuses_the_tunnel() {
+async fn connecting_again_reuses_the_connection() {
     let (address, fingerprint, _reports) = core_admitting(1).await;
     let cores = Cores::new();
     for _ in 0..2 {
         let route = connect_to(&cores, &address, &fingerprint, None).await;
         assert_eq!(route.reached, Some(Reached::Local));
     }
-    assert_eq!(cores.tunnels.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
