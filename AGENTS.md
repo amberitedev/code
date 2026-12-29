@@ -88,12 +88,13 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## How it works
 
-The App and a Core do the same things to an instance with one engine and one protocol. Rust imports go one way: `shared`, `connect` <- `sharing-storage` <- `engine` <- `apps/desktop`, `apps/core`. [Effect port](docs/internals/effect-port.md) has the TypeScript side. Merging upstream: `node scripts/upstream-sync.ts`.
+The App and a Core do the same things to an instance with one engine and one protocol. Rust imports go one way: `shared`, `connect` <- `sharing-storage` <- `sharing` <- `engine` <- `apps/desktop`, `apps/core`. [Effect port](docs/internals/effect-port.md) has the TypeScript side. Merging upstream: `node scripts/upstream-sync.ts`.
 
 `.repos/modrinth` is a plain checkout of Modrinth's latest `main`, gitignored, for reading and grepping upstream. `SYNCED.json` names its commit. Never edit or import from `.repos/`. If it is missing or stale, run `vp run sync:repos`. Merges and ports use the `modrinth/main` ref, not this copy. Its `AGENTS.md` files are Modrinth's rules, not ours.
 
 ## Where code lives
 
+- `packages/sharing` - Rust. What a share is, and moving one to and from friends. Never touches an instance.
 - `packages/engine` - Rust. What the App and a Core both do to an instance. Never imports a host.
 - `apps/desktop` - Rust and Tauri. Desktop-only features, in `apps/desktop/src/<domain>`.
 - `apps/core` - Rust. The Core, shipped as Copal.

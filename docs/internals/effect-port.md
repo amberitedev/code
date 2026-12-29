@@ -14,6 +14,7 @@ packages/shared           TypeScript and Rust. Anything shared, inside one langu
 packages/engine           Rust. What the App and a Core both do to an instance
 packages/connect          Rust leaf. Direct connections to a Core
 packages/sharing-storage  Rust leaf. A Core's storage for shares
+packages/sharing          Rust leaf. What a share is, and moving one to and from friends
 packages/(Modrinth's)     Rust leaves such as modrinth-content-management
 packages/client-runtime   TypeScript. The Effect services the App and the website call
 packages/ui               Effect UI components. Looks only
