@@ -30,6 +30,7 @@ use std::{
     time::Duration,
 };
 
+use engine::util::io::sync_dir;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -206,11 +207,16 @@ pub fn read_versioned<T: DeserializeOwned>(
     serde_json::from_str(&text).map_err(invalid)
 }
 
-/// Write a JSON file whole: readers see the old file or the new one, never half of one.
+/// Write a JSON file whole and wait until it is on disk: readers, and a Core started after a power
+/// cut, see the old file or the new one, never half of one.
 pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let staged = path.with_extension("json.new");
-    std::fs::write(&staged, serde_json::to_vec_pretty(value)?)?;
-    std::fs::rename(&staged, path)
+    let mut file = File::create(&staged)?;
+    io::Write::write_all(&mut file, &serde_json::to_vec_pretty(value)?)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&staged, path)?;
+    sync_dir(path.parent().expect("a file is in a folder"))
 }
 
 /// Take a server's run lock, or `None` when a shim holds it. The lock is released when the

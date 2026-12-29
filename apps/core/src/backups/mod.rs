@@ -1232,12 +1232,19 @@ enum Step {
     Done,
 }
 
-/// A restore's journal: the roots it replaces and how far it got. Written before each step.
+/// A restore's journal: the roots it replaces and how far it got. On disk before each step, and
+/// each step before the next one's journal.
 #[derive(Debug, Serialize, Deserialize)]
 struct Journal {
     v: u32,
     roots: Vec<String>,
     step: Step,
+}
+
+impl Journal {
+    fn write(&self, stage: &Path) -> io::Result<()> {
+        crate::servers::shim::write_json(&stage.join(JOURNAL), self)
+    }
 }
 
 /// Replace the worlds and settings in `folder` (at `root`) with those in the backup at `zip`,
@@ -1295,21 +1302,20 @@ fn restore(
     std::fs::create_dir_all(stage)?;
     let aside = Folder::open(stage)?;
     let roots: Vec<String> = manifest.roots().cloned().collect();
-    let journal = |step| -> io::Result<()> {
-        crate::servers::shim::write_json(
-            &stage.join(JOURNAL),
-            &Journal {
-                v: 1,
-                roots: roots.clone(),
-                step,
-            },
-        )
+    let journal = |step| {
+        Journal {
+            v: 1,
+            roots: roots.clone(),
+            step,
+        }
+        .write(stage)
     };
     let result = (|| -> Result<(), Error> {
+        sync_dir(stage.parent().expect("a stage is in a folder"))?;
         journal(Step::Aside)?;
         for path in &roots {
-            if folder.exists(path) {
-                folder.move_to(path, &aside, &format!("old/{path}"))?;
+            if is_there(folder, path)? {
+                move_synced(folder, path, &aside, &format!("old/{path}"))?;
             }
         }
         journal(Step::Unpack)?;
@@ -1333,7 +1339,7 @@ fn restore(
     drop(aside);
     match result {
         Ok(()) => {
-            if let Err(error) = std::fs::remove_dir_all(stage) {
+            if let Err(error) = discard(stage) {
                 warn!(stage = %stage.display(), %error, "could not remove a finished restore's folder");
             }
             Ok(())
@@ -1349,36 +1355,103 @@ fn restore(
 
 /// Put back what the restore in `stage` moved aside, by its journal, and remove `stage`. Run on
 /// a restore that failed, and on start for one a stopped Core left midway. `stage` is kept when
-/// this fails.
+/// this fails, and running it again goes on from there.
 fn undo(folder: &Folder, stage: &Path) -> Result<(), Error> {
-    let journal: Journal = match std::fs::read(stage.join(JOURNAL)) {
+    let mut journal: Journal = match std::fs::read(stage.join(JOURNAL)) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
             Error::Conflict(format!(
                 "The restore's journal is unreadable: {error}"
             ))
         })?,
-        // Stopped before the journal: nothing was moved.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            std::fs::remove_dir_all(stage)?;
-            return Ok(());
+            lost_journal(folder, stage)?
         }
         Err(error) => return Err(error.into()),
     };
-    if journal.step != Step::Done {
+    if journal.step == Step::Unpack {
+        // What is at a root is the backup's, or a part of it.
+        for path in &journal.roots {
+            folder.remove(path)?;
+            folder.sync_beside(path)?;
+        }
+        // From here a root can be an old one put back, which another try must not remove.
+        journal.step = Step::Aside;
+        journal.write(stage)?;
+    }
+    if journal.step == Step::Aside {
         let aside = Folder::open(stage)?;
         for path in &journal.roots {
             let kept = format!("old/{path}");
-            // While unpacking, what is at a root is the backup's, or a part of it.
-            if journal.step == Step::Unpack {
-                folder.remove(path)?;
-            }
-            if aside.exists(&kept) {
-                aside.move_to(&kept, folder, path)?;
+            if is_there(&aside, &kept)? {
+                move_synced(&aside, &kept, folder, path)?;
             }
         }
     }
-    std::fs::remove_dir_all(stage)?;
+    discard(stage)?;
     Ok(())
+}
+
+/// The journal of a restore that has none. One that stopped before its journal moved nothing. If
+/// `old/` holds something all the same, that may be the only copy of a world: it goes back when
+/// nothing is in its place, and otherwise stays where it is, for a person to look at.
+fn lost_journal(folder: &Folder, stage: &Path) -> Result<Journal, Error> {
+    let old = stage.join("old");
+    let kept = || {
+        Error::Conflict(format!(
+            "The restore's journal is gone, so the old files it moved aside were left in {}",
+            old.display()
+        ))
+    };
+    let mut roots = Vec::new();
+    match std::fs::read_dir(&old) {
+        Ok(entries) => {
+            for entry in entries {
+                let name =
+                    entry?.file_name().into_string().map_err(|_| kept())?;
+                if is_there(folder, &name)? {
+                    return Err(kept());
+                }
+                roots.push(name);
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(Journal {
+        v: 1,
+        roots,
+        step: Step::Aside,
+    })
+}
+
+/// Whether something is at `path`. Unlike [`Folder::exists`], failing to look is no answer: a world
+/// taken for missing is not moved aside, or deleted with the stage.
+fn is_there(folder: &Folder, path: &str) -> io::Result<bool> {
+    match folder.metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Move `from` to `to` in `other`, and wait until both folders have it on disk.
+fn move_synced(
+    folder: &Folder,
+    from: &str,
+    other: &Folder,
+    to: &str,
+) -> io::Result<()> {
+    folder.move_to(from, other, to)?;
+    other.sync_beside(to)?;
+    folder.sync_beside(from)
+}
+
+/// Remove the folder of a restore that is done or undone. Its journal goes last: `old/` without
+/// one is kept (see [`lost_journal`]).
+fn discard(stage: &Path) -> io::Result<()> {
+    if_present(std::fs::remove_dir_all(stage.join("old")))?;
+    sync_dir(stage)?;
+    std::fs::remove_dir_all(stage)
 }
 
 #[cfg(test)]

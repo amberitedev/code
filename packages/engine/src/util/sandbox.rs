@@ -486,6 +486,16 @@ impl Folder {
         dir.remove_dir(name)
     }
 
+    /// Wait until `path` having been made, moved or removed is on disk, by syncing the folder it is
+    /// in. One that is gone has nothing to wait for.
+    pub fn sync_beside(&self, path: &str) -> io::Result<()> {
+        match self.parent(path) {
+            Ok((dir, _)) => sync_dir(&dir),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Move `from` to `to`, creating the folders above `to`.
     pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
         self.move_to(from, self, to)
