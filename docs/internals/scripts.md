@@ -182,9 +182,9 @@ cache (`rsfx`), the generated Rust the `rsfx` crate compiles in. Of all checkout
 that leaves the fewest crates to compile, however long ago it ran Cargo, so a worktree of a long
 branch starts from that branch's build and not from a newer one near `main`. One that built both
 programs wins over one that only ran tests, which never compiled what only the programs use, such as
-tauri's build-time crates. When the closest one is running Cargo, the copy waits up to three minutes
-for it before taking the next, and longer when there is no other. So only what differs from it
-compiles.
+tauri's build-time crates. When the closest one is running Cargo, the copy waits for it about as
+long as compiling the crates the next one lacks would take, and longer when there is no other. So
+only what differs from it compiles.
 
 The copy brings the newest incremental data of each crate too, so the first edit of a crate compiles
 only what it changed. rustc ignores that data in another folder unless its options and output paths
