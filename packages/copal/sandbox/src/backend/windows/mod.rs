@@ -11,7 +11,6 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
-use parking_lot::Mutex;
 use windows::Win32::{
     Foundation::{
         DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED,
@@ -29,11 +28,9 @@ use windows::Win32::{
         },
         JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JobObjectBasicAccountingInformation,
-            JobObjectExtendedLimitInformation, QueryInformationJobObject,
-            SetInformationJobObject, TerminateJobObject,
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
+            TerminateJobObject,
         },
         Threading::{
             CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP,
@@ -652,10 +649,6 @@ pub(crate) struct Job {
     dies_with_us: bool,
 }
 
-/// The jobs that end with this program. Windows kills what is in one when its last handle closes, so
-/// they are held here and not by the child, whose handle can be dropped while the program runs on.
-static HELD_JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
-
 impl Job {
     pub fn create(dies_with_us: bool) -> Result<Self> {
         let handle = to_owned_handle(unsafe {
@@ -683,29 +676,14 @@ impl Job {
         Ok(job)
     }
 
-    /// Keeps the job open until this program ends, or until a later call finds it empty.
+    /// Keeps the job open until this program ends. Windows kills what is in it when its last handle
+    /// closes, and the child's own can be dropped while the program runs on.
     fn hold(&self) {
-        let mut held = HELD_JOBS.lock();
-        held.retain(|job| job.is_running().unwrap_or(true));
-        held.push(self.clone());
+        std::mem::forget(self.handle.clone());
     }
 
     fn handle(&self) -> HANDLE {
         HANDLE(self.handle.as_raw_handle())
-    }
-
-    fn is_running(&self) -> Result<bool> {
-        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-        unsafe {
-            QueryInformationJobObject(
-                Some(self.handle()),
-                JobObjectBasicAccountingInformation,
-                &raw mut info as *mut c_void,
-                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
-                None,
-            )?;
-        }
-        Ok(info.ActiveProcesses > 0)
     }
 }
 

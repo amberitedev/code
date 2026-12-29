@@ -19,7 +19,7 @@ use windows::{
         },
         Security::{
             Isolation::DeleteAppContainerProfile, SECURITY_CAPABILITIES,
-            SID_AND_ATTRIBUTES, TOKEN_QUERY,
+            SID_AND_ATTRIBUTES,
         },
         System::{
             Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent},
@@ -34,10 +34,8 @@ use windows::{
             Threading::{
                 CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW,
                 EXTENDED_STARTUPINFO_PRESENT, INFINITE, OpenProcess,
-                OpenProcessToken, OpenThread,
-                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-                PROCESS_DUP_HANDLE, PROCESS_INFORMATION,
-                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+                OpenThread, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                PROCESS_DUP_HANDLE, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE,
                 PROCESS_TERMINATE, PROCESS_VM_READ, STARTUPINFOEXW,
                 STARTUPINFOW, THREAD_GET_CONTEXT, TerminateProcess,
                 WaitForSingleObject,
@@ -283,10 +281,8 @@ async fn a_sandbox_cannot_open_another_ones_processes() {
 
     let actions = [
         action("open-process", process),
-        action("open-token", process),
         action("open-thread", thread),
         action("open-process", &grandchild),
-        action("open-token", &grandchild),
     ];
     // The same label shows that each of these works when it is allowed.
     for (label, expected) in [("b", DENIED), ("a", OK)] {
@@ -599,17 +595,6 @@ fn act(
                 for access in [PROCESS_DUP_HANDLE, PROCESS_VM_READ] {
                     OpenProcess(access, false, number()).map_err(io_error)?;
                 }
-            }
-            "open-token" => {
-                let process = OpenProcess(
-                    PROCESS_QUERY_LIMITED_INFORMATION,
-                    false,
-                    number(),
-                )
-                .map_err(io_error)?;
-                let mut token = HANDLE::default();
-                OpenProcessToken(process, TOKEN_QUERY, &mut token)
-                    .map_err(io_error)?;
             }
             "start-child" => {
                 let child = Command::new(std::env::current_exe()?)

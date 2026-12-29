@@ -109,6 +109,7 @@ pub async fn ensure_valid_command(
         .ensure_dirs_exist
         .iter()
         .chain(&command.read_only_paths)
+        .chain(&command.shared_read_only_paths)
         .chain(&command.read_write_paths)
         .chain(std::iter::once(&command.executable))
         .chain(command.working_directory.iter())
