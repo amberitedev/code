@@ -5,6 +5,9 @@ import * as NodePath from 'node:path'
 
 import { log, programFile } from './util.ts'
 
+/** How the compiled `rustc-wrapper.rs` files in a build output start, before their hash. */
+export const WRAPPER = 'rustc-wrapper-'
+
 /** What `rustc -vV` prints in this checkout, or `undefined` when it cannot run, as Cargo then says. */
 export function rustcVersion(cwd: string, env: NodeJS.ProcessEnv): string | undefined {
 	try {
@@ -32,7 +35,7 @@ export function rustcWrapper(
 			.update(NodeFS.readFileSync(source))
 			.update(version)
 			.digest('hex')
-		const wrapper = NodePath.join(targetDir, programFile(`rustc-wrapper-${hash.slice(0, 12)}`))
+		const wrapper = NodePath.join(targetDir, programFile(`${WRAPPER}${hash.slice(0, 12)}`))
 		if (NodeFS.existsSync(wrapper)) return wrapper
 		// In the build output, so a compiler from `rust-toolchain.toml` is the checkout's.
 		scratch = NodeFS.mkdtempSync(NodePath.join(targetDir, 'rustc-wrapper.'))

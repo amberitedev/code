@@ -84,7 +84,8 @@ const localCratesResults = new Map<string, ReadonlyMap<string, LocalCrate>>()
 /**
  * The workspace's crates by folder, as Cargo reports them. Empty when the manifests do not read.
  * With `outside`, every crate built from a path rather than a registry or Git, such as rsfx's in
- * its submodule, which takes resolving the whole dependency graph.
+ * its submodule. It follows the paths, since resolving the whole dependency graph takes Cargo
+ * several times as long.
  */
 export function localCrates(
 	worktree: string,
@@ -93,48 +94,78 @@ export function localCrates(
 	const cacheKey = `${worktree}\0${options?.outside === true}`
 	const known = localCratesResults.get(cacheKey)
 	if (known) return known
-	const metadata = NodeChildProcess.spawnSync(
-		'cargo',
-		['metadata', ...(options?.outside ? [] : ['--no-deps']), '--offline', '--format-version', '1'],
-		{ cwd: worktree, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true },
-	)
-	const crates = new Map<string, LocalCrate>()
-	if (metadata.status === 0) {
-		const { packages } = JSON.parse(metadata.stdout) as {
-			packages: ReadonlyArray<{
-				dependencies: ReadonlyArray<{ kind: string | null; path?: string }>
-				features: Readonly<Record<string, unknown>>
-				manifest_path: string
-				name: string
-				source: string | null
-				targets: ReadonlyArray<{ kind: ReadonlyArray<string>; name: string; test: boolean }>
-			}>
-		}
-		for (const crate of packages) {
-			if (crate.source !== null) continue
-			const folder = NodePath.dirname(crate.manifest_path)
-			const local = (dev: boolean) =>
-				crate.dependencies.flatMap((dependency) =>
-					dependency.path && (dependency.kind === 'dev') === dev ? [dependency.path] : [],
-				)
-			crates.set(folder, {
-				dependencies: local(false),
-				devDependencies: local(true),
-				features: Object.keys(crate.features),
-				folder,
-				name: crate.name,
-				testTargets: crate.targets.flatMap((target) =>
-					target.kind.includes('lib')
-						? ['--lib']
-						: target.kind.includes('bin')
-							? ['--bin', target.name]
-							: target.kind.includes('test') && target.test
-								? ['--test', target.name]
-								: [],
-				),
-			})
+	const crates = workspaceCrates(worktree)
+	if (options?.outside) {
+		const waiting = [...crates.values()].flatMap((crate) => [
+			...crate.dependencies,
+			...crate.devDependencies,
+		])
+		const read = new Map<string, LocalCrate>()
+		for (let folder = waiting.pop(); folder !== undefined; folder = waiting.pop()) {
+			if (crates.has(folder)) continue
+			if (!read.has(folder)) {
+				const manifest = NodePath.join(folder, 'Cargo.toml')
+				for (const [path, crate] of workspaceCrates(worktree, manifest)) read.set(path, crate)
+			}
+			const crate = read.get(folder)
+			// Nothing could say what is unchanged without it.
+			if (!crate) return new Map()
+			crates.set(folder, crate)
+			// Cargo builds no tests of a crate outside the workspace.
+			waiting.push(...crate.dependencies)
 		}
 	}
 	localCratesResults.set(cacheKey, crates)
+	return crates
+}
+
+/** The crates of the workspace at `worktree`, or of the one `manifest` belongs to, by folder. */
+function workspaceCrates(worktree: string, manifest?: string): Map<string, LocalCrate> {
+	const metadata = NodeChildProcess.spawnSync(
+		'cargo',
+		[
+			'metadata',
+			'--no-deps',
+			'--offline',
+			'--format-version',
+			'1',
+			...(manifest === undefined ? [] : ['--manifest-path', manifest]),
+		],
+		{ cwd: worktree, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true },
+	)
+	const crates = new Map<string, LocalCrate>()
+	if (metadata.status !== 0) return crates
+	const { packages } = JSON.parse(metadata.stdout) as {
+		packages: ReadonlyArray<{
+			dependencies: ReadonlyArray<{ kind: string | null; path?: string }>
+			features: Readonly<Record<string, unknown>>
+			manifest_path: string
+			name: string
+			targets: ReadonlyArray<{ kind: ReadonlyArray<string>; name: string; test: boolean }>
+		}>
+	}
+	for (const crate of packages) {
+		const folder = NodePath.dirname(crate.manifest_path)
+		const local = (dev: boolean) =>
+			crate.dependencies.flatMap((dependency) =>
+				dependency.path && (dependency.kind === 'dev') === dev ? [dependency.path] : [],
+			)
+		crates.set(folder, {
+			dependencies: local(false),
+			devDependencies: local(true),
+			features: Object.keys(crate.features),
+			folder,
+			name: crate.name,
+			testTargets: crate.targets.flatMap((target) =>
+				target.kind.includes('lib')
+					? ['--lib']
+					: target.kind.includes('bin')
+						? ['--bin', target.name]
+						: target.kind.includes('test') && target.test
+							? ['--test', target.name]
+							: [],
+			),
+		})
+	}
 	return crates
 }

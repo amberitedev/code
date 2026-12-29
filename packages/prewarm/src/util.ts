@@ -4,6 +4,8 @@ import * as NodePath from 'node:path'
 import * as NodeReadline from 'node:readline'
 import * as NodeUtil from 'node:util'
 
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile)
+
 export class PrewarmError extends Error {
 	constructor(message: string) {
 		super(message)
@@ -70,6 +72,13 @@ export function git(args: ReadonlyArray<string>, cwd: string, input?: string): s
 		throw new PrewarmError(result.stderr.trim() || `git ${args.join(' ')} failed.`)
 	}
 	return result.stdout.trim()
+}
+
+/** `git`, beside others: listing several checkouts one after another takes seconds. */
+export async function gitBeside(args: ReadonlyArray<string>, cwd: string): Promise<string> {
+	const options = { cwd, maxBuffer: 256 * 1024 * 1024, windowsHide: true }
+	const { stdout } = await execFile('git', args, options)
+	return stdout.trim()
 }
 
 export function currentBranch(worktree: string): string {

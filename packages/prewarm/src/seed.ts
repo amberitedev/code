@@ -2,8 +2,10 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
+import { copyFiles } from './copy-files.ts'
 import { localCrates, submodules } from './crates.ts'
-import { git, isRecord, log, processIsRunning, programFile, samePath } from './util.ts'
+import { WRAPPER } from './rustc-wrapper.ts'
+import { git, gitBeside, isRecord, log, processIsRunning, programFile, samePath } from './util.ts'
 
 // In a checkout's build output: rewritten as each Cargo run starts, and one `<name>.<pid>.<id>`
 // file per Cargo run in progress. Another checkout copies the output only while neither changes.
@@ -18,10 +20,9 @@ const INCREMENTAL = 'debug/incremental'
 // Each crate has data per way it was compiled: built, checked, or under Clippy, each with or without
 // its tests. Other features and lockfiles leave more behind, which nothing removes.
 const INCREMENTAL_KINDS = 6
-const SEED_COPIES = 64
-// How long a new build output waits for a closer checkout to finish compiling: about what copying
-// the next one would cost, or with no other to copy, what compiling every crate would.
-const CLOSER_WAIT_MS = 3 * 60_000
+// How long a new build output waits for a closer checkout to finish compiling: about what each
+// crate the next one leaves to compile would cost, or with no other to copy, what every crate would.
+const CLOSER_WAIT_MS_PER_CRATE = 10_000
 const ONLY_WAIT_MS = 45 * 60_000
 // A checkout that built the App and Core compiled every crate they use, build-time ones such as
 // tauri-codegen included. One that only ran a crate's tests leaves those to compile.
@@ -68,10 +69,11 @@ export async function seedBuildOutput(
 			...crates.map((crate) => crate.folder),
 		]
 		const started = Date.now()
-		const ours = checkoutState(worktree, inputs)
+		const ours = await checkoutState(worktree, inputs)
 		// How many crates a source leaves to compile: those with files that differ or that it wrote
 		// after its last Cargo run, and every crate using them. A difference outside every crate,
-		// such as in the lockfile, may make all of them compile. Then fewer differing files win.
+		// such as in the lockfile, may make all of them compile. Then fewer changed crates win, then
+		// fewer differing files.
 		const ranking = (from: string, at: number, theirs: ReadonlyMap<string, string | undefined>) => {
 			const changed = new Set<string>()
 			let differing = 0
@@ -97,20 +99,25 @@ export async function seedBuildOutput(
 			for (const folder of changed) {
 				for (const crate of crates) if (crate.uses.includes(folder)) changed.add(crate.folder)
 			}
-			return { compiles: everything ? crates.length : changed.size, differing }
+			return {
+				changed: changed.size,
+				compiles: everything ? crates.length : changed.size,
+				differing,
+			}
 		}
-		const sources = git(['worktree', 'list', '--porcelain'], worktree)
+		const candidates = git(['worktree', 'list', '--porcelain'], worktree)
 			.split(/\r?\n/)
 			.filter((line) => line.startsWith('worktree '))
 			.map((line) => NodePath.join(line.slice('worktree '.length), 'target', 'dev'))
 			.filter((source) => !samePath(source, targetDir))
 			.filter((source) => NodeFS.existsSync(NodePath.join(source, 'debug')))
 			.filter((source) => !builtByOtherRust(source, rust))
-			.flatMap((source) => {
+		const ranked = await Promise.all(
+			candidates.map(async (source) => {
 				try {
 					const at = NodeFS.statSync(NodePath.join(source, CARGO_STARTED)).mtimeMs
 					const from = NodePath.resolve(source, '..', '..')
-					const ranked = ranking(from, at, checkoutState(from, inputs))
+					const rank = ranking(from, at, await checkoutState(from, inputs))
 					return [
 						{
 							source,
@@ -118,26 +125,33 @@ export async function seedBuildOutput(
 							built: builtPrograms(source),
 							busy: cargoRunning(source),
 							from,
-							...ranked,
+							...rank,
 						},
 					]
 				} catch {
 					// Never ran Cargo, or removed meanwhile.
 					return []
 				}
-			})
+			}),
+		)
+		const sources = ranked
+			.flat()
 			.sort(
 				(left, right) =>
 					Number(right.built) - Number(left.built) ||
 					left.compiles - right.compiles ||
+					left.changed - right.changed ||
 					left.differing - right.differing ||
 					Number(left.busy) - Number(right.busy) ||
 					right.at - left.at,
 			)
 		const waiting = Date.now()
-		for (const [index, { from, source }] of sources.entries()) {
-			const other = sources.slice(index + 1).some(({ busy }) => !busy)
-			const until = waiting + (other ? CLOSER_WAIT_MS : ONLY_WAIT_MS)
+		for (const [index, { built, changed, compiles, from, source }] of sources.entries()) {
+			const next = sources.slice(index + 1).find(({ busy }) => !busy)
+			// Without the programs, the next one lacks third-party crates too.
+			const more =
+				next?.built === built ? next.compiles - compiles || next.changed - changed : crates.length
+			const until = waiting + (next ? more * CLOSER_WAIT_MS_PER_CRATE : ONLY_WAIT_MS)
 			await cargoFinished(source, label, () => stopped() || Date.now() > until)
 			if (stopped()) return
 			// Placed by a runner that took over a killed one's lock.
@@ -151,8 +165,9 @@ export async function seedBuildOutput(
 			}
 			const copied = performance.now()
 			try {
-				const theirs = checkoutState(from, inputs)
-				await copyBuildOutput(source, seeding)
+				// The copy ends before the folder is removed below, whatever happens to the listing.
+				const copying = copyBuildOutput(source, seeding)
+				const theirs = await checkoutState(from, inputs).finally(() => copying)
 				if (idleRun(source) !== before) {
 					log('info', `${label} dropped a copy of ${source}, which ran Cargo meanwhile`)
 					continue
@@ -162,10 +177,13 @@ export async function seedBuildOutput(
 				// Files crates read outside every crate, such as the App's models, need times too.
 				const outside = [...read].filter((path) => !ours.has(path) || !theirs.has(path))
 				if (outside.length > 0) {
-					const [here, there] = [worktree, from].map((checkout) => checkoutState(checkout, outside))
+					const [here, there] = await Promise.all([
+						checkoutState(worktree, outside),
+						checkoutState(from, outside),
+					])
 					for (const path of outside) {
-						ours.set(path, here!.get(path))
-						theirs.set(path, there!.get(path))
+						ours.set(path, here.get(path))
+						theirs.set(path, there.get(path))
 					}
 				}
 				// Before the output is in place, so no Cargo run here sees it with the times unset.
@@ -181,6 +199,13 @@ export async function seedBuildOutput(
 				NodeFS.rmSync(cache, { force: true, recursive: true })
 				if (NodeFS.existsSync(NodePath.join(seeding, 'rsfx'))) {
 					NodeFS.renameSync(NodePath.join(seeding, 'rsfx'), cache)
+				}
+				for (const entry of NodeFS.readdirSync(seeding)) {
+					const wrapper = NodePath.join(targetDir, entry)
+					// One already here may be running, which Windows does not replace.
+					if (entry.startsWith(WRAPPER) && !NodeFS.existsSync(wrapper)) {
+						NodeFS.renameSync(NodePath.join(seeding, entry), wrapper)
+					}
 				}
 				NodeFS.renameSync(NodePath.join(seeding, 'debug'), debug)
 				log(
@@ -381,54 +406,31 @@ export function cargoRunning(targetDir: string): boolean {
 }
 
 /**
- * Copies the seeded folders of `from` (a checkout's `target/dev`), several files at a time,
- * leaving out files Cargo is writing or removing.
+ * Copies the seeded folders of `from` (a checkout's `target/dev`) and the compiled
+ * `rustc-wrapper.rs`, leaving out files Cargo is writing or removing.
  */
 async function copyBuildOutput(from: string, to: string): Promise<void> {
-	const files: Array<readonly [string, string]> = []
-	const walk = (source: string, target: string) => {
-		NodeFS.mkdirSync(target, { recursive: true })
-		for (const entry of NodeFS.readdirSync(source, { withFileTypes: true })) {
-			// The compiler's own scratch files and folders.
-			if (entry.name.startsWith('.tmp') || entry.name.startsWith('rmeta')) continue
-			const pair = [NodePath.join(source, entry.name), NodePath.join(target, entry.name)] as const
-			if (entry.isDirectory()) walk(...pair)
-			else if (entry.isFile()) files.push(pair)
-		}
-	}
+	NodeFS.mkdirSync(to, { recursive: true })
+	const copies = NodeFS.readdirSync(from)
+		.filter((entry) => entry.startsWith(WRAPPER))
+		.map((entry) => [NodePath.join(from, entry), NodePath.join(to, entry)] as const)
 	for (const folder of SEEDED_FOLDERS) {
-		if (!NodeFS.existsSync(NodePath.join(from, folder))) continue
-		walk(NodePath.join(from, folder), NodePath.join(to, folder))
+		const source = NodePath.join(from, folder)
+		if (!NodeFS.existsSync(source)) continue
+		const target = NodePath.join(to, folder)
+		NodeFS.mkdirSync(target, { recursive: true })
+		for (const entry of NodeFS.readdirSync(source)) {
+			copies.push([NodePath.join(source, entry), NodePath.join(target, entry)])
+		}
 	}
 	for (const { folder, session } of newestSessions(NodePath.join(from, INCREMENTAL))) {
 		const target = NodePath.join(to, INCREMENTAL, folder)
-		walk(NodePath.join(from, INCREMENTAL, folder, session), NodePath.join(target, session))
+		NodeFS.mkdirSync(target, { recursive: true })
+		copies.push([NodePath.join(from, INCREMENTAL, folder, session), NodePath.join(target, session)])
 		// rustc removes a session that has no lock file, named by all but its last part.
 		NodeFS.writeFileSync(NodePath.join(target, `${session.replace(/-[^-]+$/, '')}.lock`), '')
 	}
-	let next = 0
-	let failed = false
-	const copy = async () => {
-		while (!failed && next < files.length) {
-			const [source, target] = files[next++]!
-			try {
-				// Windows keeps the file's times, which Cargo compares; elsewhere they are copied over.
-				await NodeFS.promises.copyFile(source, target, NodeFS.constants.COPYFILE_FICLONE)
-				if (process.platform !== 'win32') {
-					const { atime, mtime } = await NodeFS.promises.stat(source)
-					await NodeFS.promises.utimes(target, atime, mtime)
-				}
-			} catch (error) {
-				if (isRecord(error) && error.code === 'ENOENT') continue
-				failed = true
-				throw error
-			}
-		}
-	}
-	// Every copy stops before the caller removes the folder.
-	const copies = await Promise.allSettled(Array.from({ length: SEED_COPIES }, copy))
-	const rejected = copies.find((copy) => copy.status === 'rejected')
-	if (rejected) throw rejected.reason
+	await copyFiles(copies)
 }
 
 /**
@@ -706,10 +708,10 @@ function setSourceTimes(
  * see change: a file's blob, a folder's entries. Files edited, new or removed are there with no
  * content, so they never count as unchanged.
  */
-function checkoutState(
+async function checkoutState(
 	checkout: string,
 	paths: ReadonlyArray<string>,
-): Map<string, string | undefined> {
+): Promise<Map<string, string | undefined>> {
 	const state = new Map<string, string | undefined>()
 	const folders = new Map<string, Set<string>>()
 	const list = (path: string) => {
@@ -719,16 +721,16 @@ function checkoutState(
 		}
 	}
 	/** The files under `within` in the repository at `root`, a folder of the checkout or `.`. */
-	const read = (root: string, within: ReadonlyArray<string>) => {
+	const read = async (root: string, within: ReadonlyArray<string>) => {
 		if (within.length === 0) return
 		const cwd = NodePath.join(checkout, root)
 		const named = (path: string) => NodePath.posix.join(root, path)
-		const edited = new Set(
-			git(['ls-files', '-m', '-o', '-d', '--exclude-standard', '-z', '--', ...within], cwd)
-				.split('\0')
-				.filter(Boolean),
-		)
-		for (const entry of git(['ls-files', '-s', '-z', '--', ...within], cwd).split('\0')) {
+		const [changed, tracked] = await Promise.all([
+			gitBeside(['ls-files', '-m', '-o', '-d', '--exclude-standard', '-z', '--', ...within], cwd),
+			gitBeside(['ls-files', '-s', '-z', '--', ...within], cwd),
+		])
+		const edited = new Set(changed.split('\0').filter(Boolean))
+		for (const entry of tracked.split('\0')) {
 			const fields = /^(?<mode>\d+) (?<blob>\w+) \d+\t(?<path>.+)$/s.exec(entry)?.groups
 			// Symlinks and submodules have no time of their own.
 			if (!fields?.blob || !fields.path || fields.mode === '120000' || fields.mode === '160000') {
@@ -751,18 +753,20 @@ function checkoutState(
 	)
 	const inside = (submodule: string, path: string) =>
 		path === submodule || path.startsWith(`${submodule}/`)
-	read(
-		'.',
-		paths.filter((path) => !nested.some((submodule) => inside(submodule, path))),
-	)
-	for (const submodule of nested) {
+	await Promise.all([
 		read(
-			submodule,
-			paths
-				.filter((path) => inside(submodule, path))
-				.map((path) => NodePath.posix.relative(submodule, path) || '.'),
-		)
-	}
+			'.',
+			paths.filter((path) => !nested.some((submodule) => inside(submodule, path))),
+		),
+		...nested.map((submodule) =>
+			read(
+				submodule,
+				paths
+					.filter((path) => inside(submodule, path))
+					.map((path) => NodePath.posix.relative(submodule, path) || '.'),
+			),
+		),
+	])
 	for (const [folder, names] of folders) state.set(folder, [...names].sort().join('\0'))
 	return state
 }

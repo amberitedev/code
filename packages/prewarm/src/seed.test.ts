@@ -106,6 +106,7 @@ describe('seeding a build output', () => {
 				permissions,
 				JSON.stringify([NodePath.join(gone, 'target', 'dev', 'debug', 'build', 'a.toml')]),
 			)
+			write(NodePath.join(output(primary), 'rustc-wrapper-0123456789ab.exe'), 'wrapper')
 			const started = NodePath.join(output(primary), 'cargo-started')
 			write(started, 'run')
 			const later = new Date(NodeFS.statSync(started).mtimeMs + 60_000)
@@ -141,6 +142,9 @@ describe('seeding a build output', () => {
 			expect(NodeFS.readdirSync(NodePath.join(seeded, '.fingerprint'))).toEqual([
 				'engine-0123456789abcdef',
 			])
+			expect(
+				NodeFS.existsSync(NodePath.join(output(worktree), 'rustc-wrapper-0123456789ab.exe')),
+			).toBe(true)
 			// The newest finished compile of the crate's six newest folders, with the lock file rustc
 			// needs to keep it.
 			const incremental = NodePath.join(seeded, 'incremental')
@@ -243,6 +247,20 @@ describe('seeding a build output', () => {
 			}
 
 			await seedBuildOutput(worktree, output(worktree), 'test')
+			expect(
+				NodeFS.readFileSync(NodePath.join(output(worktree), 'debug', 'deps', 'from'), 'utf8'),
+			).toBe('near')
+
+			// Still the closest while it compiles: what `tested` lacks costs more than the wait.
+			NodeFS.rmSync(NodePath.join(output(worktree), 'debug'), { recursive: true })
+			NodeFS.rmSync(output(far), { recursive: true })
+			const running = NodePath.join(output(near), `cargo-running.${process.pid}.a`)
+			write(running)
+			const finish = () => {
+				NodeFS.rmSync(running, { force: true })
+				return false
+			}
+			await seedBuildOutput(worktree, output(worktree), 'test', undefined, afterOneWait(finish))
 			expect(
 				NodeFS.readFileSync(NodePath.join(output(worktree), 'debug', 'deps', 'from'), 'utf8'),
 			).toBe('near')
