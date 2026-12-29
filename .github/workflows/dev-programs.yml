@@ -20,17 +20,21 @@ on:
       - apps/app/package.json
       - packages/async-minecraft-ping/**
       - packages/connect/**
+      - packages/copal/**
       - packages/mcrun/**
       - packages/contracts/**
       # rsfx, a submodule: a push that moves it changes this one path.
       - packages/effect-rs
       - packages/engine/**
+      - packages/instances/**
       - packages/minecraft-meta-manifest/**
       - packages/modrinth-content-management/**
       - packages/modrinth-sandbox/**
       - packages/modrinth-skin-rendering/**
       - packages/shared/**
+      - packages/sharing/**
       - packages/sharing-storage/**
+      - packages/sync/**
       - scripts/dev-runner.ts
       - packages/prewarm/**
       - .github/workflows/dev-programs.yml

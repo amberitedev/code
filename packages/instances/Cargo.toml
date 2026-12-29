@@ -1,0 +1,9 @@
+[package]
+name = "instances"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Instances and servers: their records, content, worlds and files."
+
+[lints]
+workspace = true

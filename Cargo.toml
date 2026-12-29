@@ -5,14 +5,18 @@ members = [
   "apps/desktop",
   "apps/server-meta",
   "packages/connect",
+  "packages/copal/*",
   "packages/engine",
+  "packages/instances",
   "packages/mcrun",
   "packages/minecraft-meta-manifest",
   "packages/modrinth-content-management",
   "packages/modrinth-sandbox",
   "packages/modrinth-skin-rendering",
   "packages/shared",
+  "packages/sharing",
   "packages/sharing-storage",
+  "packages/sync",
 ]
 # rsfx is its own workspace. Without this, Cargo makes its crates inherit our workspace settings.
 exclude = ["packages/effect-rs"]

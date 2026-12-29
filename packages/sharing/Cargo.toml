@@ -1,0 +1,9 @@
+[package]
+name = "sharing"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "What a share is, and moving one to and from friends."
+
+[lints]
+workspace = true

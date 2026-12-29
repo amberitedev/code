@@ -1,0 +1,12 @@
+[package]
+name = "copal-sandbox"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Run a program that reaches only what it is given."
+
+# Stands alone: of our crates it imports only rsfx and the rest of copal. CI checks it.
+[dependencies]
+
+[lints]
+workspace = true

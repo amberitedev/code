@@ -1,0 +1,9 @@
+[package]
+name = "sync"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Keep a player's game settings the same in every instance."
+
+[lints]
+workspace = true
