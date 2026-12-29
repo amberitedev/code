@@ -1384,6 +1384,9 @@ fn undo(folder: &Folder, stage: &Path) -> Result<(), Error> {
             let kept = format!("old/{path}");
             if is_there(&aside, &kept)? {
                 move_synced(&aside, &kept, folder, path)?;
+            } else {
+                // An earlier try may have moved it and stopped before the sync.
+                folder.sync_beside(path)?;
             }
         }
     }

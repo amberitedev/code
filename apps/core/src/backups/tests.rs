@@ -891,30 +891,38 @@ async fn an_old_world_whose_journal_is_gone_is_kept_beside_the_one_in_its_place(
 
 #[tokio::test]
 async fn undoing_a_restore_again_after_it_stopped_midway_keeps_the_old_world() {
-    let setup = setup().await;
-    let stage = interrupted(&setup, Step::Unpack);
-    let dir = setup.paths.server(&setup.server);
-    let folder = Folder::open(&dir).unwrap();
-    // A file where a root's folder goes, so the undo fails after it got to the world.
-    let blocked = dir.join("blocked");
-    std::fs::write(&blocked, "").unwrap();
-    crate::servers::shim::write_json(
-        &stage.join(JOURNAL),
-        &Journal {
-            v: 1,
-            roots: vec!["world".into(), "blocked/world".into()],
-            step: Step::Unpack,
-        },
-    )
-    .unwrap();
-    assert!(undo(&folder, &stage).is_err());
-    std::fs::remove_file(blocked).unwrap();
-    undo(&folder, &stage).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(dir.join("world/level.dat")).unwrap(),
-        "level"
-    );
-    assert!(!stage.exists());
+    // A file where the second root's folder goes stops the undo: in the server's folder while it
+    // removes the backup's files, in `old/` once it has put the world back.
+    for (in_old, after_first) in [(false, None), (true, Some("level"))] {
+        let setup = setup().await;
+        let stage = interrupted(&setup, Step::Unpack);
+        let dir = setup.paths.server(&setup.server);
+        let folder = Folder::open(&dir).unwrap();
+        let blocked = if in_old {
+            stage.join("old")
+        } else {
+            dir.clone()
+        }
+        .join("blocked");
+        std::fs::write(&blocked, "").unwrap();
+        crate::servers::shim::write_json(
+            &stage.join(JOURNAL),
+            &Journal {
+                v: 1,
+                roots: vec!["world".into(), "blocked/world".into()],
+                step: Step::Unpack,
+            },
+        )
+        .unwrap();
+        let level =
+            || std::fs::read_to_string(dir.join("world/level.dat")).ok();
+        assert!(undo(&folder, &stage).is_err());
+        assert_eq!(level().as_deref(), after_first);
+        std::fs::remove_file(blocked).unwrap();
+        undo(&folder, &stage).unwrap();
+        assert_eq!(level().as_deref(), Some("level"));
+        assert!(!stage.exists());
+    }
 }
 
 #[cfg(unix)]
