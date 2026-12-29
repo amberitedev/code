@@ -424,6 +424,10 @@ fn chunks(world: &Path) -> usize {
 async fn a_cut_write_leaves_the_old_data(name: &'static str) {
     let test = Test::new(name);
     let server = test.start(Duration::ZERO).await;
+    test.wait(&server, "take a connection", async |server| {
+        server.state().await.is_ok()
+    })
+    .await;
     test.wait_until_ready(&server).await;
     // Names that do not compress well.
     let add = async |from: u32, to: u32| {
