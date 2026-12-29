@@ -57,7 +57,7 @@ pub struct Insight {
 /// What Core knows about a running server, for the run `run`.
 pub(super) struct Watched {
     run: u64,
-    /// `None` only in tests.
+    /// `None` when Core cannot tell whether it runs, and in tests.
     pub(super) java: Option<Arc<Server>>,
     pub(super) insight: Insight,
     /// The whitelist as the game last read it, once Core had it do so.
@@ -75,11 +75,21 @@ enum Change {
 }
 
 impl Insight {
-    /// Take in what the server answered, and say what changed.
-    fn update(&mut self, stats: Result<Stats, RemoteError>) -> Vec<Change> {
+    /// Take in what the server answered, and say what changed. `silent` is how long it has not
+    /// answered, for one that did before.
+    fn update(
+        &mut self,
+        stats: Result<Stats, RemoteError>,
+        silent: Duration,
+    ) -> Vec<Change> {
         let Ok(stats) = stats else {
             self.players_checked = false;
-            return Vec::new();
+            // A Java that hangs as a whole cannot say that it does.
+            if self.frozen || silent < FROZEN_AFTER {
+                return Vec::new();
+            }
+            self.frozen = true;
+            return vec![Change::Froze];
         };
         let players: BTreeSet<String> =
             stats.players.into_iter().take(MAX_PLAYERS).collect();
@@ -124,7 +134,7 @@ impl Servers {
         }
     }
 
-    fn watch(&self, id: &str, java: Option<Arc<Server>>) -> u64 {
+    pub(super) fn watch(&self, id: &str, java: Option<Arc<Server>>) -> u64 {
         let run = RUNS.fetch_add(1, Ordering::Relaxed);
         self.watched().insert(
             id.into(),
@@ -420,11 +430,21 @@ impl Servers {
         let mut known = !earlier;
         let mut ready = false;
         let mut players_checked: Option<Instant> = None;
+        let mut answered_at: Option<Instant> = None;
         let mut tick = tokio::time::interval(EVERY);
-        loop {
+        let end = loop {
             tick.tick().await;
             if !java.is_running() {
-                break;
+                match Server::ended(&self.paths.minecraft(&id)).await {
+                    Ok(Some(end)) => break end,
+                    // The system could not tell a moment ago.
+                    Ok(None) if java.is_running() => continue,
+                    Ok(None) => break End::Killed,
+                    Err(error) => {
+                        warn!(server = %id, %error, "could not tell how the server ended");
+                        break End::Killed;
+                    }
+                }
             }
             // A version that takes no commands says so when it gets one.
             ready = ready
@@ -433,7 +453,10 @@ impl Servers {
                     Ok(State::Ready | State::Misfit(_))
                 );
             let stats = java.stats().await;
-            let answered = stats.is_ok();
+            if stats.is_ok() {
+                answered_at = Some(Instant::now());
+            }
+            let silent = answered_at.map_or(Duration::ZERO, |at| at.elapsed());
             let changes = {
                 let mut watched = self.watched();
                 let Some(this) =
@@ -443,7 +466,7 @@ impl Servers {
                 };
                 let was = this.insight.clone();
                 this.insight.ready = ready;
-                let changes = this.insight.update(stats);
+                let changes = this.insight.update(stats, silent);
                 if this.insight != was {
                     self.list_changed();
                 }
@@ -461,7 +484,7 @@ impl Servers {
                 };
                 self.recorder.note(ActionUser::Core {}, Some(&id), action);
             }
-            known |= answered;
+            known |= answered_at.is_some();
             if ready
                 && players_checked
                     .is_none_or(|at| at.elapsed() >= CHECK_PLAYERS_EVERY)
@@ -472,14 +495,6 @@ impl Servers {
                 let id = id.clone();
                 // Beside this, which is not to wait for it.
                 tokio::spawn(async move { me.check_players(&id).await });
-            }
-        }
-        let end = match Server::ended(&self.paths.minecraft(&id)).await {
-            Ok(Some(end)) => end,
-            Ok(None) => End::Killed,
-            Err(error) => {
-                warn!(server = %id, %error, "could not tell how the server ended");
-                End::Killed
             }
         };
         // Recorded before the server counts as stopped, so a restart that waits for that cannot
@@ -539,6 +554,29 @@ mod tests {
         assert!(may_restart_after_crash(2));
         assert!(!may_restart_after_crash(3));
         assert!(!may_restart_after_crash(4));
+    }
+
+    #[test]
+    fn a_java_that_hangs_as_a_whole_is_frozen() {
+        let none = || Err(RemoteError::TimedOut);
+        let mut insight = Insight::default();
+        let soon = FROZEN_AFTER - Duration::from_secs(1);
+        assert_eq!(insight.update(none(), soon), []);
+        assert_eq!(insight.update(none(), FROZEN_AFTER), [Change::Froze]);
+        assert!(insight.frozen);
+        assert_eq!(insight.update(none(), FROZEN_AFTER * 2), [], "told once");
+        let well = Stats {
+            players: vec!["Steve".into()],
+            ticks_per_second: 20.0,
+            tick_time: Duration::ZERO,
+            longest_tick: Duration::ZERO,
+            memory_used: 0,
+            memory_limit: 0,
+            frozen_for: Duration::ZERO,
+        };
+        let joined = Change::Joined("Steve".into());
+        assert_eq!(insight.update(Ok(well), Duration::ZERO), [joined]);
+        assert!(!insight.frozen);
     }
 
     async fn crashed(

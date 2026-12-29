@@ -263,9 +263,16 @@ impl Servers {
     async fn finish_removals(&self) -> Result<()> {
         let removing = server_rows::to_remove(&self.db).await?;
         for id in &removing {
-            if Server::find(&self.paths.minecraft(id)).await?.is_some() {
-                warn!(server = %id, "a deleted server still runs: its files go at a later start");
-                continue;
+            match Server::find(&self.paths.minecraft(id)).await {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    warn!(server = %id, "a deleted server still runs: its files go at a later start");
+                    continue;
+                }
+                Err(error) => {
+                    warn!(server = %id, %error, "could not tell whether a deleted server runs");
+                    continue;
+                }
             }
             match self.delete_folders(id).await {
                 Ok(()) => {
@@ -357,9 +364,12 @@ impl Servers {
             let open = server_rows::open_runs(&self.db, &id).await?;
             let found = match Server::find(&run_folder).await {
                 Ok(found) => found,
-                // One server must not keep Core from starting, and copal-run never starts it twice.
+                // One server must not keep Core from starting. It counts as running, or a restore
+                // could replace a world in use.
                 Err(error) => {
                     warn!(server = %id, %error, "could not tell whether the server runs");
+                    self.live().insert(id.clone(), Phase::Running);
+                    self.watch(&id, None);
                     continue;
                 }
             };
@@ -593,6 +603,10 @@ impl Servers {
         self.open_meta().await?;
         let run_as = RunAs::load(&self.paths)?;
         let run_folder = self.paths.minecraft(id);
+        // Its console is still being written.
+        if Server::find(&run_folder).await?.is_some() {
+            return Err(ServerError::AlreadyRunning);
+        }
         // What an earlier run printed must not be mistaken for why this one fails.
         if_present(std::fs::remove_file(run_folder.join(OUTPUT)))?;
         server_rows::start_run(&self.db, id, run_id, now()).await?;
@@ -624,15 +638,33 @@ impl Servers {
     async fn ask_to_stop(&self, id: &str) -> Result<(), ServerError> {
         let java = self.minecraft(id)?;
         let deadline = Instant::now() + REACHABLE_WITHIN;
+        let mut maybe_heard = false;
         loop {
-            match java.stop().await {
-                // Java has only just started, and cannot be asked yet.
-                Err(RemoteError::Unreachable)
-                    if java.is_running() && Instant::now() < deadline =>
-                {
+            // Asked twice, a Minecraft before 1.8 could be cut off in its last save.
+            let asked = match java.state().await {
+                Ok(State::Stopping) => return Ok(()),
+                Ok(_) => {
+                    let asked = java.stop().await;
+                    maybe_heard |= matches!(
+                        asked,
+                        Err(RemoteError::TimedOut | RemoteError::Disconnected)
+                    );
+                    asked
+                }
+                Err(error) => Err(error),
+            };
+            match asked {
+                Err(_) if !java.is_running() => return Ok(()),
+                // It has only just started, or stands still for a moment.
+                Err(
+                    RemoteError::Unreachable
+                    | RemoteError::TimedOut
+                    | RemoteError::Disconnected,
+                ) if Instant::now() < deadline => {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
-                Err(_) if !java.is_running() => return Ok(()),
+                // It stops once it goes on.
+                Err(_) if maybe_heard => return Ok(()),
                 asked => return Ok(asked?),
             }
         }
