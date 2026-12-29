@@ -632,9 +632,12 @@ pub async fn reset_world_icon(instance: &Path, world: &str) -> Result<()> {
     Ok(())
 }
 
+/// Zips a world into the instance's `backups` folder and returns the zip's size. Once this returns
+/// the zip is on disk, and a backup that failed leaves none.
 pub async fn backup_world(instance: &Path, world: &str) -> Result<u64> {
     let world_dir = existing_world_dir(instance, world)?;
     let lock = get_world_session_lock(&world_dir).await?;
+    let instance = instance.to_owned();
     let backups_dir = instance.join("backups");
     let world = world.to_owned();
     let cancel = CancellationToken::new();
@@ -707,6 +710,7 @@ pub async fn backup_world(instance: &Path, world: &str) -> Result<u64> {
         }
 
         writer.finish()?;
+        temporary.as_file().sync_all()?;
         let size = temporary.as_file().metadata()?.len();
         if cancel.is_cancelled() {
             return Err(std::io::Error::new(
@@ -716,8 +720,15 @@ pub async fn backup_world(instance: &Path, world: &str) -> Result<u64> {
             .into());
         }
         temporary
-            .persist_noclobber(output_path)
+            .persist_noclobber(&output_path)
             .map_err(|error| error.error)?;
+        // The instance's folder too: `backups` may be new.
+        if let Err(error) =
+            io::sync_dir(&backups_dir).and_then(|()| io::sync_dir(&instance))
+        {
+            let _ = stdfs::remove_file(&output_path);
+            return Err(error.into());
+        }
         Ok(size)
     })
     .await?
@@ -1226,5 +1237,31 @@ mod tests {
             entry.read_to_end(&mut actual).unwrap();
             assert_eq!(actual, expected);
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_backup_that_may_not_be_on_disk_fails_and_leaves_no_zip() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let instance = tempfile::tempdir().unwrap();
+        let world = instance.path().join("saves/World");
+        fs::create_dir_all(&world).unwrap();
+        fs::write(world.join("level.dat"), b"level").unwrap();
+        let backups = instance.path().join("backups");
+        fs::create_dir(&backups).unwrap();
+        // Files can be made in it, but it cannot be opened to sync it.
+        fs::set_permissions(&backups, fs::Permissions::from_mode(0o300))
+            .unwrap();
+
+        let result = backup_world(instance.path(), "World").await;
+
+        fs::set_permissions(&backups, fs::Permissions::from_mode(0o700))
+            .unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(&backups).unwrap().count(), 0);
     }
 }
