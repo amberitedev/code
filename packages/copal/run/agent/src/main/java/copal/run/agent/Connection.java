@@ -77,8 +77,8 @@ final class Connection {
         } finally {
             Events.forget(this);
             remote.count(-1);
-            commands.add(END);
             end();
+            commands.add(END);
         }
     }
 

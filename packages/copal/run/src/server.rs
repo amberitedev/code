@@ -465,11 +465,14 @@ impl Server {
         let run_folder = self.run_folder.clone();
         let process = self.process.clone();
         let token = blocking(move || {
-            let loaded = run_folder.join(LOADED).exists();
-            if !loaded || !process.is_running() {
+            if !run_folder.join(LOADED).exists() {
                 return None;
             }
             let settings = read_plain(&run_folder.join(SETTINGS)).ok()?;
+            // After reading, or the token could be that of the next server in this folder.
+            if !process.is_running() {
+                return None;
+            }
             let token =
                 |line: &str| line.strip_prefix("token=").map(str::to_owned);
             settings.lines().find_map(token)

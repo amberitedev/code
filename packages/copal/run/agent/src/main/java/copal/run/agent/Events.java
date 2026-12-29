@@ -52,7 +52,8 @@ final class Events {
         set(SAVING, paused ? "paused" : "on");
     }
 
-    static void state() {
+    /** Locked while it looks too, or an older state could come after a newer one. */
+    static synchronized void state() {
         set(STATE, Minecraft.state());
     }
 
@@ -79,8 +80,8 @@ final class Events {
                 if (looks % STATS_LOOKS == 0 && Minecraft.hasStats()) {
                     set(PLAYERS, Minecraft.players());
                     set(STATS, Minecraft.stats());
+                    failed = false;
                 }
-                failed = false;
             } catch (Throwable error) {
                 failed = Remote.failed(failed, "Could not see how the server is doing", error);
             }
