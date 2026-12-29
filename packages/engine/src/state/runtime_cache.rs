@@ -1,5 +1,4 @@
 use super::content_store::normalize;
-use crate::launcher::profile::ResolvedVersion as VersionInfo;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     DirectoryInfo, InstanceLaunchContext, JavaVersion, ModLoader,
@@ -7,6 +6,7 @@ use crate::state::{
 use crate::{Engine, ErrorKind};
 use anyhow::bail;
 use copal_install::meta::minecraft::{AssetsIndex, LoggingConfiguration};
+use copal_install::version::ResolvedVersion as VersionInfo;
 use serde::de::DeserializeOwned;
 use std::collections::{HashMap, HashSet};
 use std::fs;

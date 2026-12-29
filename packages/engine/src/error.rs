@@ -436,6 +436,8 @@ pub fn error_code(error: &Error) -> &'static str {
             copal_run::JavaError::Io(_) => "filesystem_error",
             _ => "java_error",
         }
+    } else if error.is::<copal_install::InstallError>() {
+        "launcher_error"
     } else if error.is::<ZipError>() {
         "archive_error"
     } else if error.is::<serde::de::value::Error>()

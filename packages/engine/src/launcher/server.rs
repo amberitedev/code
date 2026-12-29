@@ -8,18 +8,18 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use anyhow::bail;
-use itertools::Itertools;
 use copal_install::meta::profile::{
     Processor, SERVER_CLASSPATH_SEPARATOR, SERVER_JAR, SERVER_LIBRARY_DIRECTORY,
 };
+use itertools::Itertools;
 use shared::Side;
 
-use super::args::get_class_paths;
-use super::profile::ResolvedVersion;
 use crate::data::ModLoader;
 use crate::state::{DirectoryInfo, InstanceInstallStage};
-use crate::util::platform::classpath_separator;
 use crate::{Engine, ErrorKind};
+use copal_install::library::class_paths;
+use copal_install::platform::classpath_separator;
+use copal_install::version::ResolvedVersion;
 
 const FABRIC_SERVER_MAIN: &str =
     "net.fabricmc.loader.impl.launch.knot.KnotServer";
@@ -237,7 +237,7 @@ fn launch_args(
         }
     };
     let classpath = std::iter::once(crate::util::io::canonicalize(server_jar)?)
-        .chain(get_class_paths(
+        .chain(class_paths(
             libraries_dir,
             &info.libraries,
             java_arch,

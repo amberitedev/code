@@ -9,7 +9,6 @@ use crate::install::{
 use crate::instance::{LaunchCredentials, QuickPlayType};
 use crate::launcher::download::download_log_config;
 use crate::launcher::io::IOError;
-use crate::launcher::profile::ResolvedVersion as VersionInfo;
 use crate::launcher::quick_play_version::{
     QuickPlayServerVersion, QuickPlayVersion,
 };
@@ -23,9 +22,9 @@ use crate::util::rpc::RpcServerBuilder;
 use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
 use chrono::Utc;
-use copal_install::meta as d;
 use copal_install::meta::fabriclike::{LoaderVersion, Manifest};
-use copal_install::meta::minecraft::RuleAction;
+use copal_install::version::ResolvedVersion as VersionInfo;
+use copal_install::{library, meta as d, processor};
 use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use shared::Side;
@@ -36,93 +35,17 @@ use tokio::process::Command;
 
 mod args;
 pub(crate) mod hooks;
-mod library;
 
 mod sandbox;
 
 pub mod download;
-pub(crate) mod profile;
 pub mod quick_play_version;
 pub mod server;
 
-// All nones -> disallowed
-// 1+ true -> allowed
-// 1+ false -> disallowed
-#[tracing::instrument]
-pub fn parse_rules(
-    rules: &[d::minecraft::Rule],
-    java_version: &str,
-    quick_play_type: &QuickPlayType,
-    minecraft_updated: bool,
-) -> bool {
-    let mut x = rules
-        .iter()
-        .map(|x| {
-            parse_rule(x, java_version, quick_play_type, minecraft_updated)
-        })
-        .collect::<Vec<Option<bool>>>();
-
-    if rules
-        .iter()
-        .all(|x| matches!(x.action, RuleAction::Disallow))
-    {
-        x.push(Some(true))
-    }
-
-    !(x.iter().any(|x| x == &Some(false)) || x.iter().all(|x| x.is_none()))
-}
-
-// if anything is disallowed, it should NOT be included
-// if anything is not disallowed, it shouldn't factor in final result
-// if anything is not allowed, it should NOT be included
-// if anything is allowed, it should be included
-#[tracing::instrument]
-pub fn parse_rule(
-    rule: &d::minecraft::Rule,
-    java_version: &str,
-    quick_play_type: &QuickPlayType,
-    minecraft_updated: bool,
-) -> Option<bool> {
-    use d::minecraft::{Rule, RuleAction};
-
-    let res = match rule {
-        Rule { os: Some(os), .. } => {
-            crate::util::platform::os_rule(os, java_version, minecraft_updated)
-        }
-        Rule {
-            features: Some(features),
-            ..
-        } => {
-            !features.is_demo_user.unwrap_or(true)
-                || features.has_custom_resolution.unwrap_or(false)
-                || !features.has_quick_plays_support.unwrap_or(true)
-                || (features.is_quick_play_singleplayer.unwrap_or(false)
-                    && matches!(
-                        quick_play_type,
-                        QuickPlayType::Singleplayer(_)
-                    ))
-                || (features.is_quick_play_multiplayer.unwrap_or(false)
-                    && matches!(quick_play_type, QuickPlayType::Server(..)))
-                || !features.is_quick_play_realms.unwrap_or(true)
-        }
-        _ => return Some(true),
-    };
-
-    match rule.action {
-        RuleAction::Allow => {
-            if res {
-                Some(true)
-            } else {
-                Some(false)
-            }
-        }
-        RuleAction::Disallow => {
-            if res {
-                Some(false)
-            } else {
-                None
-            }
-        }
+fn install_side(side: Side) -> copal_install::Side {
+    match side {
+        Side::Client => copal_install::Side::Client,
+        Side::Server => copal_install::Side::Server,
     }
 }
 
@@ -723,28 +646,29 @@ async fn install_minecraft_inner(
 
                 let child = Command::new(&java_version.path)
                     .arg("-cp")
-                    .arg(args::get_class_paths_jar(
+                    .arg(library::class_path_of(
                         &libraries_dir,
                         &cp,
                         &java_version.architecture,
                     )?)
                     .arg(
-                        args::get_processor_main_class(args::get_lib_path(
+                        processor::main_class(library::path_of(
                             &libraries_dir,
                             &processor.jar,
                             false,
-                        )?)
+                        )?
+                        .into())
                         .await?
                         .ok_or(ErrorKind::LauncherError(format!(
                             "could not find processor main class for {}",
                             processor.jar
                         )))?,
                     )
-                    .args(args::get_processor_arguments(
+                    .args(processor::arguments(
                         &libraries_dir,
                         &processor.args,
                         data,
-                        instance.kind.side(),
+                        install_side(instance.kind.side()),
                     )?)
                     .output()
                     .await
@@ -1236,7 +1160,7 @@ pub async fn launch_minecraft(
 
     let libraries_dir = directories.libraries_dir();
     let mut classpath = vec![client_path];
-    classpath.extend(args::get_class_paths(
+    classpath.extend(library::class_paths(
         &libraries_dir,
         version_info.libraries.as_slice(),
         &java_version.architecture,

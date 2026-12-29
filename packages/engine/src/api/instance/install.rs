@@ -1,6 +1,6 @@
-use crate::launcher::profile::ResolvedVersion;
 use crate::state::{Engine, InstanceLaunchContext, JavaVersion};
 use anyhow::Context;
+use copal_install::version::ResolvedVersion;
 
 async fn resolve_launch_version_info(
     state: &Engine,

@@ -1,9 +1,6 @@
-pub use crate::launcher::profile::{
-    LoaderManifestMetadata, ResolvedVersion, loader_manifest_metadata,
-    loader_manifest_metadata_from_cache_key, merge_partial_version,
-};
 use crate::state::CachedEntry;
 use crate::{Engine, ErrorKind};
+use copal_install::loaders::loader_manifest_metadata;
 pub use copal_install::meta::fabriclike::Manifest;
 pub use copal_install::meta::minecraft::Catalog as VersionManifest;
 

@@ -1,5 +1,5 @@
 //! Downloader for Minecraft data
-use crate::launcher::profile::{
+use copal_install::version::{
     ResolvedVersion as GameVersionInfo, merge_partial_version,
     merge_server_profile,
 };
@@ -8,9 +8,6 @@ use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
-use crate::instance::QuickPlayType;
-use crate::launcher::library::LibraryExt;
-use crate::launcher::parse_rules;
 use crate::{
     ErrorKind,
     feeds::{LoadingBarId, emit_loading, loading_try_for_each_concurrent},
@@ -18,13 +15,13 @@ use crate::{
     util::{fetch::*, io},
 };
 use anyhow::{Context, bail};
-use futures::prelude::*;
 use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
 use copal_install::meta::{
     self as d,
     fabriclike::LoaderVersion,
     minecraft::{Asset, AssetsIndex, Library, Version as GameVersion},
 };
+use futures::prelude::*;
 use reqwest::Method;
 use shared::Side;
 use std::{
@@ -213,14 +210,7 @@ pub(super) fn missing_runtime_file(
     }
 
     for library in &version.libraries {
-        if let Some(rules) = &library.rules
-            && !parse_rules(
-                rules,
-                java_arch,
-                &QuickPlayType::None,
-                minecraft_updated,
-            )
-        {
+        if !library.applies(java_arch, minecraft_updated) {
             continue;
         }
         if !library.include_in_classpath
@@ -341,14 +331,7 @@ fn missing_library_bytes(
     let mut total = 0;
 
     for library in libraries {
-        if let Some(rules) = &library.rules
-            && !parse_rules(
-                rules,
-                java_arch,
-                &QuickPlayType::None,
-                minecraft_updated,
-            )
-        {
+        if !library.applies(java_arch, minecraft_updated) {
             continue;
         }
 
@@ -356,8 +339,8 @@ fn missing_library_bytes(
             continue;
         }
 
-        if let Some((_, _, size)) = library.native_download(java_arch)? {
-            total += size.unwrap_or_default() as u64;
+        if let Some(native) = library.native_download(java_arch)? {
+            total += native.size.unwrap_or_default() as u64;
         } else {
             let artifact_path = d::util::get_path_from_artifact(&library.name)?;
             let path = st.directories.libraries_dir().join(&artifact_path);
@@ -945,14 +928,7 @@ pub async fn download_libraries(
         |library| {
             let progress = progress.clone();
             async move {
-            if let Some(rules) = &library.rules
-                && !parse_rules(
-                    rules,
-                    java_arch,
-                    &QuickPlayType::None,
-                    minecraft_updated,
-                )
-            {
+            if !library.applies(java_arch, minecraft_updated) {
                 tracing::trace!("Skipped library {}", &library.name);
                 return Ok(());
             }
@@ -975,14 +951,13 @@ pub async fn download_libraries(
 				return Ok(());
 			}
 
-				if let Some((url, sha1, size)) =
-					library.native_download(java_arch)?
+				if let Some(native) = library.native_download(java_arch)?
             {
                     let data = fetch_minecraft_file(
                         st,
-						url.as_str(),
-						sha1.as_ref().map(ToString::to_string).as_deref(),
-						size.map(u64::from),
+						native.url.as_str(),
+						native.sha1.as_ref().map(ToString::to_string).as_deref(),
+						native.size.map(u64::from),
                         progress.clone(),
                     )
                     .await?;

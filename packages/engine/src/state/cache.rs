@@ -787,7 +787,7 @@ impl CachedEntry {
                     .iter()
                     .map(|x| {
                         let metadata =
-                            crate::launcher::profile::loader_manifest_metadata_from_cache_key(
+                            copal_install::loaders::loader_manifest_metadata_from_cache_key(
                                 &x.key().to_string(),
                             );
 

@@ -1603,14 +1603,18 @@ name = "copal-install"
 version = "0.0.0"
 dependencies = [
  "derive_more 2.1.1",
+ "dunce",
  "hex",
  "indexmap 2.14.2",
+ "itertools 0.15.0",
  "jiff",
  "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "url",
+ "zip",
 ]
 
 [[package]]

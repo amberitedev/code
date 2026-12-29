@@ -7,7 +7,6 @@ pub mod fetch;
 pub mod io;
 pub mod network;
 pub mod pack_hosts;
-pub mod platform;
 pub mod protocol_version;
 pub mod redactions;
 pub mod rpc;
