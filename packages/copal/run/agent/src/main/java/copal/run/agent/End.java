@@ -28,6 +28,8 @@ final class End {
             } catch (Throwable error) {
                 System.err.println("[copal-run] Could not note how the server ended: " + error);
             }
+            Minecraft.stops();
+            Events.state();
         }, "copal-run end"));
     }
 

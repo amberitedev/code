@@ -12,7 +12,7 @@ use copal_run::{Java, Output, Server, Start};
 let java = Java::install(21, "java".as_ref(), |done, total| println!("{done} of {total}")).await?;
 let run_folder = "servers/survival/run".as_ref();
 
-let mut server = Start::new(java.path, "servers/survival", run_folder)
+let server = Start::new(java.path, "servers/survival", run_folder)
     .args(["-Xmx4G", "-jar", "server.jar", "nogui"])
     .start()
     .await?;
@@ -21,6 +21,7 @@ server.state().await?; // Starting, then Ready
 server.run("list").await?; // "There are 0 of a max of 20 players online:"
 server.stats().await?; // who is online, ticks per second, memory, whether it is frozen
 Output::last(run_folder, 100).await?.read().await?; // the last 100 lines, then whatever is new
+server.events().await?.next().await; // somebody joined, it printed something, it stops, ...
 
 server.pause_saving(Duration::from_mins(10)).await?;
 // Copy the world.
@@ -38,7 +39,7 @@ It is async, on [tokio](https://tokio.rs), and built with [rsfx](https://github.
 ## Why use it
 
 - **It holds nothing.** Your program can exit, crash or update. The server keeps running, and `find` picks it up again. A systemd service needs `KillMode=process` for that, or systemd ends the servers along with it.
-- **Commands get their own answers**, over [a real RCON](#a-real-rcon) that needs no setting up.
+- **Commands get their own answers**, over a [connection](#how-your-program-reaches-a-server) that needs no setting up and also works in a sandbox.
 - **Live players and lag**, read straight from Minecraft. It costs the server next to nothing, prints nothing, and still answers while the server is frozen. `stack_trace` then says what it is stuck on.
 - **How it ended**, even when nobody was watching: stopped, crashed and where the report is, never got ready, out of memory, or killed.
 - **All output, in a file that stays small.** `Output` reads the last lines and every new one.
@@ -49,16 +50,15 @@ It is async, on [tokio](https://tokio.rs), and built with [rsfx](https://github.
 - **Your sandbox.** With `start_with` you start Java yourself, such as in a sandbox or as another user, and the rest works the same.
 - **Any version.** If Minecraft changes so much that commands no longer work, the server still runs and `state` says why. If only the stats no longer work, everything else does.
 
-## A real RCON
+## How your program reaches a server
 
-RCON is how other programs send a Minecraft server commands. Minecraft's own is off until somebody sets a port and a password, comes on only once the server is ready, and can be open to the whole network. copal-run brings its own:
+The server connects to your program, not the other way around. A program in a Windows sandbox can connect out, but nobody can connect to it, not even with the setting that opens the way out.
 
-- **Always there.** It is on before Minecraft loads, so you can follow a server that is still starting, and stop one safely.
-- **Nothing to set up.** It picks a free port and a new random password at every start. `server.properties` stays as it is.
-- **Only for this computer.** It listens on 127.0.0.1.
-- **Whole answers.** A long answer arrives complete, and never mixed with the next one.
-- **More than commands.** Online players, ticks per second, memory, stack traces and safe backups go over the same connection.
-- **Still RCON.** Other RCON clients work too. The port is in `port` and the password in `agent.properties`, both in the run folder.
+- **A note asks for it.** Your program listens on 127.0.0.1 and leaves an empty file in the run folder, with its port in the name. The agent looks for notes five times a second, connects, and the note goes away.
+- **Nothing to remember.** Every connection has a note of its own. A program that was restarted leaves a new one, and a note that a crashed program left leads nowhere. Any number of programs can be connected at once.
+- **Both sides prove who they are.** Every start makes a new random token, which is in `agent.properties` in the run folder. Any program can take a port, so each side proves that it knows the token, without sending it. The token is never in Java's arguments, in the output or in a crash report.
+- **Questions and events.** You can ask several things at once, and a slow command holds up none of the others. The server also tells by itself when it is ready or stops, who is online, how it keeps up, and that it printed something.
+- **Always there.** It is on before Minecraft loads, so you can follow a server that is still starting, and stop one safely. `server.properties` stays as it is.
 
 ## How it works
 

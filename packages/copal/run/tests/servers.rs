@@ -13,7 +13,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use copal_run::{End, Output, RemoteError, Server, Start, StartError, State};
+use copal_run::{
+    End, Event, Events, Output, RemoteError, Server, Start, StartError, State,
+};
+use rsfx::clock;
 use tokio::{sync::Mutex, task::LocalSet};
 use waiting::until;
 
@@ -115,6 +118,8 @@ async fn takes_commands_and_stops(name: &'static str) {
         "{name} was ready at once"
     );
     assert!(matches!(server.stats().await, Err(RemoteError::Refused(_))));
+    let mut events = server.events().await.unwrap();
+    test.hear(&mut events, Event::State(State::Ready)).await;
     test.wait_until_ready(&mut server).await;
 
     // `help` takes several packets, so `list` would get its leftovers if we split answers wrong.
@@ -140,11 +145,14 @@ async fn takes_commands_and_stops(name: &'static str) {
         server.stats().await.unwrap().players == ["Steve"]
     })
     .await;
+    test.hear(&mut events, Event::Players(vec!["Steve".into()]))
+        .await;
     drop(player);
     test.wait(&mut server, "show who left", async |server| {
         server.stats().await.unwrap().players.is_empty()
     })
     .await;
+    test.hear(&mut events, Event::Players(Vec::new())).await;
 
     assert!(
         stats.frozen_for < Duration::from_secs(1),
@@ -163,9 +171,13 @@ async fn takes_commands_and_stops(name: &'static str) {
         server.pause_saving(Duration::from_mins(1)).await,
         Err(RemoteError::Refused(_))
     ));
+    test.hear(&mut events, Event::SavingPaused).await;
     assert!(!already_on(&mut server).await, "{name}");
     server.run("save-off").await.unwrap();
     server.resume_saving().await.unwrap();
+    test.hear(&mut events, Event::SavingResumed).await;
+    server.run("say hello").await.unwrap();
+    test.hear(&mut events, Event::Printed).await;
     assert!(already_on(&mut server).await, "{name}");
 
     // A chunk and its animals are written when everybody leaves it, and a workstation at once,
@@ -269,9 +281,11 @@ async fn takes_commands_and_stops(name: &'static str) {
         .await
         .unwrap();
     found.stop().await.unwrap();
+    test.hear(&mut events, Event::State(State::Stopping)).await;
     test.wait(&mut server, "stop", async |server| !server.is_running())
         .await;
     drop(player);
+    test.keeps_the_token(&fs::read_to_string(server.output()).unwrap());
     assert_eq!(server.exit_code(), Some(0));
     assert_eq!(test.ended().await, End::Stopped);
     assert!(Server::find(&test.run_folder()).await.unwrap().is_none());
@@ -360,6 +374,7 @@ async fn tells_how_it_ended(name: &'static str) {
             } => {
                 let report = fs::read_to_string(report).unwrap();
                 assert!(report.contains("Minecraft Crash Report"), "{report}");
+                test.keeps_the_token(&report);
             }
             end => panic!("{name}: {end:?}"),
         }
@@ -443,6 +458,31 @@ impl Test {
 
     fn run_folder(&self) -> PathBuf {
         self.folder.join("run")
+    }
+
+    /// Waits until the server tells about it.
+    async fn hear(&self, events: &mut Events, wanted: Event) {
+        let mut heard = Vec::new();
+        let hears = async {
+            while let Some(event) = events.next().await {
+                if event == wanted {
+                    return true;
+                }
+                heard.push(event);
+            }
+            false
+        };
+        let told = clock::timeout(LIMIT, hears).await == Ok(true);
+        assert!(told, "{} never told {wanted:?}, but {heard:?}", self.name);
+    }
+
+    /// People share these texts when they ask for help.
+    fn keeps_the_token(&self, text: &str) {
+        let settings = self.run_folder().join("agent.properties");
+        let settings = fs::read_to_string(settings).unwrap();
+        let token = settings.lines().next().unwrap();
+        let token = token.strip_prefix("token=").unwrap();
+        assert!(!text.contains(token), "{} shows its token", self.name);
     }
 
     async fn ended(&self) -> End {

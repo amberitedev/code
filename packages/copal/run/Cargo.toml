@@ -27,6 +27,7 @@ test = false
 [dependencies]
 futures = { workspace = true }
 getrandom = "0.4.3"
+hmac = "0.13.0"
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rsfx = { workspace = true }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }

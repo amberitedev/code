@@ -1,10 +1,12 @@
-//! Runs Minecraft without holding on to it. The server's output goes to a file and it takes commands
-//! over RCON, so a program can start one, exit, and find it again with [`Server::find`].
+//! Runs Minecraft without holding on to it. The server's output goes to a file and the
+//! server connects to every program that asks for it, so a program can start one, exit, and find it
+//! again with [`Server::find`].
 //!
 //! Needs a tokio runtime with its I/O and time on, as `#[tokio::main]` makes. Any call may be dropped
 //! halfway, such as by a timeout of your own: a server that was starting by then keeps running, and
 //! `find` finds it as soon as Java runs.
 
+mod dial;
 mod end;
 mod files;
 mod java;
@@ -16,5 +18,5 @@ mod server;
 pub use end::End;
 pub use java::{Java, JavaError};
 pub use output::Output;
-pub use remote::{RemoteError, State, Stats};
+pub use remote::{Event, Events, RemoteError, State, Stats};
 pub use server::{Launch, Server, Start, StartError};

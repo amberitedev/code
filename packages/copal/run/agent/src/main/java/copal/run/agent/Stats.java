@@ -106,8 +106,8 @@ final class Stats {
     }
 
     /**
-     * Ticks per second, average and longest tick in nanoseconds, used and most memory in bytes, for how long it is frozen in
-     * nanoseconds, then a name a line.
+     * Ticks per second, average and longest tick in nanoseconds, used and most memory in bytes, for how
+     * long it is frozen in nanoseconds, then a name a line.
      */
     String read() throws ReflectiveOperationException {
         long sum = 0;
@@ -126,13 +126,19 @@ final class Stats {
                 .append(java.totalMemory() - java.freeMemory()).append(' ')
                 .append(java.maxMemory()).append(' ')
                 .append(main.frozenNanos());
+        String players = players();
+        return players.isEmpty() ? text.toString() : text.append('\n').append(players).toString();
+    }
+
+    String players() throws ReflectiveOperationException {
+        List<String> names = new ArrayList<>();
         for (String name : playerNames()) {
             if (name != null) {
                 // Old servers that do not check accounts let any name in.
-                text.append('\n').append(name.replace('\n', ' '));
+                names.add(name.replace('\n', ' '));
             }
         }
-        return text.toString();
+        return String.join("\n", names);
     }
 
     /** Minecraft does not expect other threads here, so somebody who joins or leaves can trip it. */

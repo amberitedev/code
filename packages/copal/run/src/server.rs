@@ -5,17 +5,25 @@ use std::{
     io::{self, Write as _},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
+use rsfx::clock;
+
 use crate::{
-    End, RemoteError, State, Stats,
-    end::{JAVA_CRASH, LEFTOVERS},
+    End, Events, RemoteError, State, Stats,
+    dial::{Invitation, NOTE, random},
+    end::{JAVA_CRASH, LEFTOVERS, LOADED},
     files::{blocking, create_new, found, lock, read_plain, remove},
     output::OUTPUT,
     process::Process,
     remote::{Remote, most},
 };
+
+/// What the agent has to know. With the token in it, and not in Java's arguments, which every program
+/// can see and which crash reports have in them.
+const SETTINGS: &str = "agent.properties";
 
 static AGENT: &[u8] = include_bytes!("../agent/copal-run-agent.jar");
 
@@ -28,6 +36,9 @@ const UTF_8: [&str; 5] = [
     "-Dsun.stdout.encoding=UTF-8",
     "-Dsun.stderr.encoding=UTF-8",
 ];
+
+/// The server looks for our note five times a second, but may be busy loading.
+const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -136,7 +147,7 @@ impl Start {
                 Ok(started.insert(spawn_detached(&mut command)?).id())
             });
             match &mut server {
-                Ok(server) => server.child = started,
+                Ok(server) => server.child = started.map(Mutex::new),
                 // It has ended, and on Unix stays listed until somebody asks.
                 Err(_) => {
                     if let Some(mut child) = started {
@@ -153,9 +164,9 @@ impl Start {
     /// Return the process id of Java, not that of a program around it.
     ///
     /// Java needs to read and write the run folder and what is in it by then, such as
-    /// `agent.properties`, which only you may read at first. `lock` and `process` have to stay yours:
-    /// with them, a mod could keep this server from ever starting again, or choose what
-    /// [`Server::kill`] ends. So Java must not be able to replace them either: on Unix, keep the run
+    /// `agent.properties`, which only you may read at first. `lock`, `process` and `agent.properties`
+    /// have to stay yours: with them, a mod could keep this server from ever starting again, choose
+    /// what [`Server::kill`] ends, or keep every program from connecting. So Java must not be able to replace them either: on Unix, keep the run
     /// folder yours, with the sticky bit, in a folder that Java cannot write to.
     ///
     /// On Unix it also needs a process group of its own for [`Server::kill`]. You need to be allowed to
@@ -192,19 +203,20 @@ impl Start {
         for stale in LEFTOVERS {
             remove(&run_folder.join(stale))?;
         }
+        remove_notes(&run_folder)?;
         create_new(&run_folder.join("copal-run-agent.jar"))?
             .write_all(AGENT)?;
         let mut settings = String::new();
         let _ = write!(
             settings,
-            "password={}\nidle-stop-millis={}\nforce-stop-millis={}\noutput-limit={}\ngame={}\n",
-            random()?,
+            "token={}\nidle-stop-millis={}\nforce-stop-millis={}\noutput-limit={}\ngame={}\n",
+            secret()?,
             most(self.idle_stop.as_millis()),
             most(self.force_stop.as_millis()),
             most(self.output_limit.into()),
             self.game,
         );
-        write_private(&run_folder.join("agent.properties"), &settings)?;
+        write_private(&run_folder.join(SETTINGS), &settings)?;
 
         let mut option = OsString::from("-javaagent:");
         option.push(run_folder.join("copal-run-agent.jar"));
@@ -252,13 +264,7 @@ impl Start {
             process.kill()?;
             return Err(error.into());
         }
-        Ok(Server {
-            run_folder,
-            process,
-            remote: None,
-            pauses_as: String::new(),
-            child: None,
-        })
+        Ok(Server::new(run_folder, process))
     }
 }
 
@@ -277,19 +283,29 @@ pub struct Launch {
 }
 
 /// A running server, started by this program or an earlier one. Dropping it leaves the server
-/// running. The first call that asks the server something, such as `state` or `stats`, opens the
-/// connection that holds off the idle stop. It stays open until you drop this, or a call fails or is
-/// dropped before its answer, so ask now and then while you need the server.
+/// running. The first call that asks the server something, such as `state` or `stats`, has the server
+/// connect to us, which holds off the idle stop. It stays connected until you drop this. If the
+/// connection breaks, the next call makes a new one.
 pub struct Server {
     run_folder: PathBuf,
     process: Process,
-    remote: Option<Remote>,
+    remote: tokio::sync::Mutex<Option<Arc<Remote>>>,
     /// Our name for pauses, once we have asked for one. Nobody else has it.
-    pauses_as: String,
-    child: Option<Child>,
+    pauses_as: Mutex<String>,
+    child: Option<Mutex<Child>>,
 }
 
 impl Server {
+    fn new(run_folder: PathBuf, process: Process) -> Self {
+        Self {
+            run_folder,
+            process,
+            remote: tokio::sync::Mutex::default(),
+            pauses_as: Mutex::default(),
+            child: None,
+        }
+    }
+
     /// The server running in `run_folder`, if there is one.
     pub async fn find(run_folder: &Path) -> io::Result<Option<Self>> {
         let run_folder = run_folder.to_owned();
@@ -299,13 +315,9 @@ impl Server {
     fn find_now(run_folder: &Path) -> io::Result<Option<Self>> {
         let recorded = found(read_plain(&run_folder.join("process")))?;
         let recorded = recorded.and_then(|text| Process::from_text(&text));
-        Ok(recorded.filter(Process::is_running).map(|process| Self {
-            run_folder: run_folder.to_owned(),
-            process,
-            remote: None,
-            pauses_as: String::new(),
-            child: None,
-        }))
+        Ok(recorded
+            .filter(Process::is_running)
+            .map(|process| Self::new(run_folder.to_owned(), process)))
     }
 
     /// How the last server in `run_folder` ended, no matter which program started it. `None` while
@@ -335,9 +347,9 @@ impl Server {
         self.run_folder.join(OUTPUT)
     }
 
-    pub fn is_running(&mut self) -> bool {
+    pub fn is_running(&self) -> bool {
         // Only its parent knows the exact moment. While it ends, a Mac no longer lists it.
-        match self.child.as_mut().map(Child::try_wait) {
+        match self.child().map(|mut child| child.try_wait()) {
             Some(Ok(status)) => status.is_none(),
             _ => self.process.is_running(),
         }
@@ -345,48 +357,48 @@ impl Server {
 
     /// `None` while the server runs, when it was killed on Unix, and when an earlier program started
     /// it: then nobody can know.
-    pub fn exit_code(&mut self) -> Option<i32> {
-        self.child.as_mut()?.try_wait().ok()??.code()
+    pub fn exit_code(&self) -> Option<i32> {
+        self.child()?.try_wait().ok()??.code()
+    }
+
+    fn child(&self) -> Option<MutexGuard<'_, Child>> {
+        self.child.as_ref().map(held)
+    }
+
+    /// What the server tells by itself: who joins and leaves, how it keeps up, when it prints
+    /// something, and when it is ready or stops.
+    pub async fn events(&self) -> Result<Events, RemoteError> {
+        Ok(self.remote().await?.events())
     }
 
     /// Runs a console command, without the `/`, and returns Minecraft's answer.
-    pub async fn run(&mut self, command: &str) -> Result<String, RemoteError> {
-        let mut remote = self.remote().await?;
-        let answer = remote.run(command, None).await;
-        self.answered(remote, answer)
+    pub async fn run(&self, command: &str) -> Result<String, RemoteError> {
+        self.remote().await?.run(command, None).await
     }
 
     /// Like [`run`](Self::run), giving up after `timeout`. A frozen server never answers.
     pub async fn run_within(
-        &mut self,
+        &self,
         command: &str,
         timeout: Duration,
     ) -> Result<String, RemoteError> {
-        let mut remote = self.remote().await?;
-        let answer = remote.run(command, Some(timeout)).await;
-        self.answered(remote, answer)
+        self.remote().await?.run(command, Some(timeout)).await
     }
 
-    pub async fn state(&mut self) -> Result<State, RemoteError> {
-        let mut remote = self.remote().await?;
-        let answer = remote.state().await;
-        self.answered(remote, answer)
+    pub async fn state(&self) -> Result<State, RemoteError> {
+        self.remote().await?.state().await
     }
 
     /// Who is online and how well the server keeps up. Also answers while the server is frozen, and
     /// asking costs it next to nothing, so ask as often as you like.
-    pub async fn stats(&mut self) -> Result<Stats, RemoteError> {
-        let mut remote = self.remote().await?;
-        let answer = remote.stats().await;
-        self.answered(remote, answer)
+    pub async fn stats(&self) -> Result<Stats, RemoteError> {
+        self.remote().await?.stats().await
     }
 
     /// What the server's main thread is doing right now, as a Java stack trace. When the server is
     /// frozen, this names what it is stuck on. Also works while it starts.
-    pub async fn stack_trace(&mut self) -> Result<String, RemoteError> {
-        let mut remote = self.remote().await?;
-        let answer = remote.stack_trace().await;
-        self.answered(remote, answer)
+    pub async fn stack_trace(&self) -> Result<String, RemoteError> {
+        self.remote().await?.stack_trace().await
     }
 
     /// Writes everything to disk and leaves everything in the world's chunks alone from then on, so
@@ -395,37 +407,38 @@ impl Server {
     /// things that they picked up during the pause. Call [`resume_saving`](Self::resume_saving) when
     /// done. Should your program never get to that, the server saves again by itself after `at_most`.
     pub async fn pause_saving(
-        &mut self,
+        &self,
         at_most: Duration,
     ) -> Result<(), RemoteError> {
-        let mut remote = self.remote().await?;
-        let earlier = self.pauses_as.clone();
+        let remote = self.remote().await?;
+        let earlier = held(&self.pauses_as).clone();
         // Known before asking, so we can also end a pause whose answer never came.
-        if earlier.is_empty() {
-            self.pauses_as = random()?;
-        }
-        let answer = remote.pause_saving(at_most, &self.pauses_as).await;
+        let name = if earlier.is_empty() {
+            secret()?
+        } else {
+            earlier.clone()
+        };
+        held(&self.pauses_as).clone_from(&name);
+        let answer = remote.pause_saving(at_most, &name).await;
         if matches!(answer, Err(RemoteError::Refused(_))) {
-            self.pauses_as = earlier;
+            *held(&self.pauses_as) = earlier;
         }
-        self.answered(remote, answer)
+        answer
     }
 
     /// Lets the server save again. [`RemoteError::Refused`] when it already did: then the world may
     /// have changed while you copied it, and the copy may not load. Also when somebody else has
     /// paused it since. A [`Server`] that you found again and did not pause yourself ends any pause.
-    pub async fn resume_saving(&mut self) -> Result<(), RemoteError> {
-        let mut remote = self.remote().await?;
-        let answer = remote.resume_saving(&self.pauses_as).await;
-        self.answered(remote, answer)
+    pub async fn resume_saving(&self) -> Result<(), RemoteError> {
+        let remote = self.remote().await?;
+        let name = held(&self.pauses_as).clone();
+        remote.resume_saving(&name).await
     }
 
     /// Asks the server to save and stop, and returns before it has. A server that is loading its
     /// world finishes that first.
-    pub async fn stop(&mut self) -> Result<(), RemoteError> {
-        let mut remote = self.remote().await?;
-        let answer = remote.stop().await;
-        self.answered(remote, answer)
+    pub async fn stop(&self) -> Result<(), RemoteError> {
+        self.remote().await?.stop().await
     }
 
     /// Ends the server and everything it started at once, without saving.
@@ -434,50 +447,51 @@ impl Server {
         blocking(move || process.kill()).await
     }
 
-    /// The connection, for one question. [`answered`](Self::answered) puts it back.
-    async fn remote(&mut self) -> Result<Remote, RemoteError> {
-        match self.remote.take() {
-            Some(remote) => Ok(remote),
-            None => self.connect().await,
+    async fn remote(&self) -> Result<Arc<Remote>, RemoteError> {
+        let mut remote = self.remote.lock().await;
+        if let Some(open) = remote.as_ref().filter(|remote| remote.is_open()) {
+            return Ok(Arc::clone(open));
         }
-    }
-
-    /// Only a connection with nothing left to come is used again: an answer that is late, or that
-    /// nobody waits for any more, would be taken for the next command's.
-    fn answered<T>(
-        &mut self,
-        remote: Remote,
-        answer: Result<T, RemoteError>,
-    ) -> Result<T, RemoteError> {
-        if matches!(answer, Ok(_) | Err(RemoteError::Refused(_))) {
-            self.remote = Some(remote);
-        }
-        answer
+        let connected = Arc::new(self.connect().await?);
+        *remote = Some(Arc::clone(&connected));
+        Ok(connected)
     }
 
     /// [`RemoteError::Unreachable`] until Java has loaded, which takes about a second.
     async fn connect(&self) -> Result<Remote, RemoteError> {
-        let [port, settings] =
-            ["port", "agent.properties"].map(|name| self.run_folder.join(name));
-        let (port, settings) =
-            blocking(move || (read_plain(&port), read_plain(&settings))).await;
-        let port = port.ok().and_then(|port| port.parse().ok());
-        let settings = settings.unwrap_or_default();
-        let password = settings
-            .lines()
-            .find_map(|line| line.strip_prefix("password="));
-        let (Some(port), Some(password)) = (port, password) else {
-            return Err(RemoteError::Unreachable);
-        };
-        Remote::connect(port, password).await
+        let run_folder = self.run_folder.clone();
+        let process = self.process.clone();
+        let token = blocking(move || {
+            let loaded = run_folder.join(LOADED).exists();
+            if !loaded || !process.is_running() {
+                return None;
+            }
+            let settings = read_plain(&run_folder.join(SETTINGS)).ok()?;
+            let token =
+                |line: &str| line.strip_prefix("token=").map(str::to_owned);
+            settings.lines().find_map(token)
+        });
+        let token = token.await.ok_or(RemoteError::Unreachable)?;
+        let invitation = Invitation::leave(&self.run_folder).await?;
+        let answered = invitation.answered(&token);
+        let stream = clock::timeout(CONNECTS_WITHIN, answered)
+            .await
+            .map_err(|_| RemoteError::Unreachable)??;
+        Ok(Remote::over(stream))
     }
+}
+
+/// Nothing that could panic halfway happens while one of these is locked.
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 impl Drop for Server {
     /// On Unix, an ended child stays listed until its parent asks about it.
     fn drop(&mut self) {
         if cfg!(unix)
-            && let Some(mut child) = self.child.take()
+            && let Some(child) = self.child.take()
+            && let Ok(mut child) = child.into_inner()
             && matches!(child.try_wait(), Ok(None))
         {
             std::thread::spawn(move || child.wait());
@@ -542,16 +556,26 @@ fn language_has(_path: &Path) -> bool {
     true
 }
 
-fn random() -> io::Result<String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+/// Notes of programs that crashed while they waited for an earlier run.
+fn remove_notes(run_folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(run_folder)? {
+        let name = entry?.file_name();
+        if name.as_encoded_bytes().starts_with(NOTE.as_bytes()) {
+            remove(&run_folder.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+fn secret() -> io::Result<String> {
+    let bytes: [u8; 32] = random()?;
     Ok(bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
         text
     }))
 }
 
-/// The password lets anyone on this computer run commands on the server.
+/// The token lets anyone on this computer run commands on the server.
 fn write_private(path: &Path, content: &str) -> io::Result<()> {
     remove(path)?;
     let mut options = fs::OpenOptions::new();
@@ -618,90 +642,33 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
 
 #[cfg(test)]
 mod tests {
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-        sync::mpsc,
-    };
+    use tokio::sync::mpsc;
 
     use super::*;
-
-    /// A server, whose other end gives each request it gets to the receiver, and answers it with its
-    /// own text. It never answers `1`, nor a pause that long.
-    async fn echo(folder: &Path) -> (Server, mpsc::UnboundedReceiver<String>) {
-        fs::create_dir_all(folder).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        fs::write(folder.join("port"), port.to_string()).unwrap();
-        fs::write(folder.join("agent.properties"), "password=x").unwrap();
-        let (sender, asked) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            loop {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let sender = sender.clone();
-                tokio::spawn(async move {
-                    while let Ok(length) = stream.read_i32_le().await {
-                        let mut packet = vec![0; length.try_into().unwrap()];
-                        stream.read_exact(&mut packet).await.unwrap();
-                        let text = &packet[8..packet.len() - 2];
-                        // Not the login, nor what marks the end of an answer.
-                        if packet[0] == 2 {
-                            let text = String::from_utf8_lossy(text);
-                            sender.send(text.into_owned()).unwrap();
-                        }
-                        if text == b"1" || text.starts_with(b"1 ") {
-                            return std::future::pending().await;
-                        }
-                        stream.write_i32_le(length).await.unwrap();
-                        stream.write_all(&packet).await.unwrap();
-                    }
-                });
-            }
-        });
-        let server = Server {
-            run_folder: folder.to_owned(),
-            process: Process::running(std::process::id()).unwrap(),
-            remote: None,
-            pauses_as: String::new(),
-            child: None,
-        };
-        (server, asked)
-    }
-
-    #[tokio::test]
-    async fn a_dropped_call_does_not_mix_up_the_next_answer() {
-        let folder = std::env::temp_dir()
-            .join(format!("copal-run-dropped-{}", std::process::id()));
-        let (mut server, mut asked) = echo(&folder).await;
-        assert_eq!(server.run("first").await.unwrap(), "first");
-        assert_eq!(asked.recv().await.unwrap(), "first");
-        tokio::select! {
-            answer = server.run("1") => panic!("{answer:?}"),
-            command = asked.recv() => assert_eq!(command.unwrap(), "1"),
-        }
-        // On another task, which every call has to allow.
-        let next = tokio::spawn(async move { server.run("next").await });
-        assert_eq!(next.await.unwrap().unwrap(), "next");
-        fs::remove_dir_all(&folder).unwrap();
-    }
+    use crate::remote::tests::{answer, asked, connected};
 
     #[tokio::test]
     async fn a_dropped_pause_can_be_ended() {
-        let folder = std::env::temp_dir()
-            .join(format!("copal-run-pause-{}", std::process::id()));
-        let (mut server, mut asked) = echo(&folder).await;
+        let (remote, mut theirs) = connected();
+        let us = Process::running(std::process::id()).unwrap();
+        let mut server = Server::new(PathBuf::new(), us);
+        server.remote = tokio::sync::Mutex::new(Some(Arc::new(remote)));
         let pause = tokio::select! {
             answer = server.pause_saving(Duration::from_millis(1)) => {
                 panic!("{answer:?}")
             }
-            pause = asked.recv() => pause.unwrap(),
+            (_, pause) = asked(&mut theirs) => pause,
         };
+        let answers = async {
+            let (number, resumed) = asked(&mut theirs).await;
+            answer(&mut theirs, number, "").await;
+            resumed
+        };
+        let (resume, resumed) = tokio::join!(server.resume_saving(), answers);
+        resume.unwrap();
         // Only ours: with no name it would end the pause of somebody else too.
-        server.resume_saving().await.unwrap();
-        let resumed = asked.recv().await.unwrap();
         assert!(!resumed.is_empty());
         assert_eq!(pause, format!("1 {resumed}"));
-        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[tokio::test]
@@ -719,6 +686,13 @@ mod tests {
                 })
                 .await;
             let launch = asked.recv().await.unwrap();
+            // Every program can see these.
+            let settings = fs::read_to_string(run_folder.join(SETTINGS));
+            let settings = settings.unwrap();
+            let token = settings.lines().next().unwrap();
+            let token = token.strip_prefix("token=").unwrap();
+            assert_eq!(token.len(), 64);
+            assert!(!format!("{:?}", launch.args).contains(token));
             let crash_file = launch.args[1].to_str().unwrap();
             assert!(crash_file.contains("100%%pure"), "{crash_file}");
             launch.java

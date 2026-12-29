@@ -46,6 +46,7 @@ final class Saving {
             }
         });
         owner = name;
+        Events.savingIs(true);
         return "";
     }
 
@@ -70,6 +71,10 @@ final class Saving {
 
     private static String turnOn() throws Throwable {
         System.clearProperty(SavingTransformer.PAUSED);
-        return Minecraft.run("save-on");
+        try {
+            return Minecraft.run("save-on");
+        } finally {
+            Events.savingIs(false);
+        }
     }
 }
