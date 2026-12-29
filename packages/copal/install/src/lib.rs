@@ -3,8 +3,12 @@
 use std::io;
 use std::path::PathBuf;
 
+use download::DownloadError;
 use meta::util::BadArtifact;
 
+pub mod download;
+pub mod folders;
+pub mod game;
 pub mod library;
 pub mod loaders;
 pub mod meta;
@@ -32,6 +36,15 @@ pub enum InstallError {
     Processor {
         path: PathBuf,
         source: zip::result::ZipError,
+    },
+    #[error(transparent)]
+    Download(#[from] DownloadError),
+    #[error("Minecraft {version} has no {what} to download")]
+    NotPublished { version: String, what: &'static str },
+    #[error("could not read {}", path.display())]
+    Json {
+        path: PathBuf,
+        source: serde_json::Error,
     },
     #[error("an install step was stopped")]
     Stopped(#[from] tokio::task::JoinError),

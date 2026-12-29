@@ -39,7 +39,7 @@ describe('the build of the App and Core', () => {
 				'Cargo.lock',
 				'packages/engine',
 				// Core compiles this crate from outside its own folder.
-				'packages/minecraft-meta-manifest',
+				'packages/copal/install',
 			]),
 		)
 		expect(env).toMatchObject({ MODRINTH_API_URL: 'https://api.example/v2/' })

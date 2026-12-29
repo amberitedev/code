@@ -1,0 +1,162 @@
+//! Getting one file from the internet and putting it in its place.
+
+use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use tempfile::TempPath;
+
+use crate::meta::util::Sha1;
+
+/// How the program downloads a file. It decides how many run at once and how often one is tried
+/// again.
+pub trait Downloads: Sync {
+    /// Downloads `source` to a new file in `folder`, which exists. The file has the hash and the
+    /// size `source` asks for, is written to the disk in full, and goes away when it is dropped.
+    /// `progress` gets the bytes that are there so far. Dropping the future stops the download.
+    fn fetch(
+        &self,
+        source: &Source,
+        folder: &Path,
+        progress: &(dyn Fn(u64) + Send + Sync),
+    ) -> impl Future<Output = Result<TempPath, DownloadError>> + Send;
+}
+
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub url: String,
+    pub hash: Hash,
+    /// A download that gets larger than this is stopped.
+    pub max_bytes: Option<u64>,
+}
+
+/// What a download is checked against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hash {
+    Sha1(Sha1),
+    Sha256([u8; 32]),
+    /// Whoever serves the file publishes no hash of it, so what arrives is taken as it is.
+    NotPublished,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DownloadError {
+    /// Nothing answered, the connection broke, or the answer was an error.
+    #[error("could not download {url}")]
+    NoAnswer {
+        url: String,
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error(
+        "{url} is not the file it should be: its hash is {found}, not {expected}"
+    )]
+    WrongHash {
+        url: String,
+        expected: String,
+        found: String,
+    },
+    #[error("{url} is larger than {} MiB", max_bytes / 1024 / 1024)]
+    TooLarge { url: String, max_bytes: u64 },
+    #[error("the disk is full")]
+    DiskFull(#[source] io::Error),
+    #[error("could not write {}", path.display())]
+    Disk { path: PathBuf, source: io::Error },
+    /// The program is closing.
+    #[error("the download was stopped")]
+    Stopped,
+}
+
+impl DownloadError {
+    /// `source` happened while writing `path`.
+    pub fn disk(path: &Path, source: io::Error) -> Self {
+        match source.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+                Self::DiskFull(source)
+            }
+            _ => Self::Disk {
+                path: path.to_owned(),
+                source,
+            },
+        }
+    }
+}
+
+/// What happens to a file that is already where a download goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Existing {
+    /// It stays as it is, even when it is not the file that was downloaded.
+    Keep,
+    /// The download takes its place, such as in a repair.
+    Replace,
+}
+
+/// Downloads `source` to `path`. The file there is always whole: the old one, the new one, or none.
+pub async fn download(
+    downloads: &impl Downloads,
+    source: &Source,
+    path: &Path,
+    existing: Existing,
+    progress: &(dyn Fn(u64) + Send + Sync),
+) -> Result<(), DownloadError> {
+    let folder = folder_of(path).await?;
+    let file = downloads.fetch(source, folder, progress).await?;
+    place(file, path, existing).await
+}
+
+/// Copies `from` to `to`, as whole as [`download`] does.
+pub(crate) async fn copy(
+    from: &Path,
+    to: &Path,
+    existing: Existing,
+) -> Result<(), DownloadError> {
+    let folder = folder_of(to).await?.to_owned();
+    let from = from.to_owned();
+    let file = blocking(to, move || {
+        let mut file = tempfile::NamedTempFile::new_in(folder)?;
+        io::copy(&mut std::fs::File::open(from)?, &mut file)?;
+        file.as_file().sync_all()?;
+        Ok(file.into_temp_path())
+    })
+    .await?;
+    place(file, to, existing).await
+}
+
+async fn folder_of(path: &Path) -> Result<&Path, DownloadError> {
+    let folder = path.parent().unwrap_or(path);
+    tokio::fs::create_dir_all(folder)
+        .await
+        .map_err(|error| DownloadError::disk(folder, error))?;
+    Ok(folder)
+}
+
+/// A rename, so `file` has to be in the folder of `path`.
+async fn place(
+    file: TempPath,
+    path: &Path,
+    existing: Existing,
+) -> Result<(), DownloadError> {
+    let to = path.to_owned();
+    blocking(path, move || match existing {
+        Existing::Replace => file.persist(to).map_err(|error| error.error),
+        Existing::Keep => match file.persist_noclobber(to) {
+            Err(error)
+                if error.error.kind() == io::ErrorKind::AlreadyExists =>
+            {
+                Ok(())
+            }
+            placed => placed.map_err(|error| error.error),
+        },
+    })
+    .await
+}
+
+/// Runs `work`, which writes `path`, away from the async threads.
+async fn blocking<T: Send + 'static>(
+    path: &Path,
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, DownloadError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| DownloadError::Stopped)?
+        .map_err(|error| DownloadError::disk(path, error))
+}

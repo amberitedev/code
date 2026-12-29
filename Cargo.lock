@@ -1604,6 +1604,7 @@ version = "0.0.0"
 dependencies = [
  "derive_more 2.1.1",
  "dunce",
+ "futures",
  "hex",
  "indexmap 2.14.2",
  "itertools 0.15.0",
@@ -1611,8 +1612,10 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "url",
  "zip",
 ]
