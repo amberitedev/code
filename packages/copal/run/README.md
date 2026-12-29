@@ -57,7 +57,7 @@ The server connects to your program, not the other way around. A program in a Wi
 - **A note asks for it.** Your program listens on 127.0.0.1 and leaves an empty file in the run folder, with its port in the name. The agent looks for notes five times a second, connects, and the note goes away.
 - **Nothing to remember.** Every connection has a note of its own. A program that was restarted leaves a new one, and a note that a crashed program left leads nowhere. Any number of programs can be connected at once.
 - **Both sides prove who they are.** Every start makes a new random token, which is in `agent.properties` in the run folder. Any program can take a port, so each side proves that it knows the token, without sending it. The token is never in Java's arguments, in the output or in a crash report.
-- **Questions and events.** You can ask several things at once, and a slow command holds up none of the others. The server also tells by itself when it is ready or stops, who is online, how it keeps up, and that it printed something.
+- **Questions and events.** You can ask several things at once. Commands run one after the other, but a slow one never holds up `state`, `stats` or `stack_trace`. The server also tells by itself when it is ready or stops, who is online, how it keeps up, and that it printed something.
 - **Always there.** It is on before Minecraft loads, so you can follow a server that is still starting, and stop one safely. `server.properties` stays as it is.
 
 ## How it works

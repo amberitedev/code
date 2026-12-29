@@ -78,10 +78,14 @@ final class Connection {
             Events.forget(this);
             remote.count(-1);
             commands.add(END);
-            synchronized (sending) {
-                ended = true;
-                sending.notifyAll();
-            }
+            end();
+        }
+    }
+
+    private void end() {
+        synchronized (sending) {
+            ended = true;
+            sending.notifyAll();
         }
     }
 
@@ -113,6 +117,9 @@ final class Connection {
                 answer(number, MainThread::stackTrace);
                 break;
             case STOP:
+                // First, so that whoever has the answer also sees that it stops.
+                End.asked = true;
+                Events.state();
                 answer(number, () -> "");
                 // On its own thread, because it waits while the server loads.
                 Remote.thread("copal-run stop", () -> {
@@ -146,6 +153,9 @@ final class Connection {
             }
         } catch (InterruptedException stop) {
             Thread.currentThread().interrupt();
+        } finally {
+            // Also when it ran out of memory, or programs would wait for commands that never run.
+            end();
         }
     }
 
@@ -231,12 +241,12 @@ final class Connection {
         }
     }
 
-    /** Waits until every answer so far is sent, as Java may be about to exit. */
+    /** Waits until everything so far is sent, as Java may be about to exit. */
     private void flush() {
         long end = System.nanoTime() + FLUSH_MILLIS * 1_000_000;
         try {
             synchronized (sending) {
-                while (!ended && (busy || !answers.isEmpty())) {
+                while (!ended && (busy || !answers.isEmpty() || !events.isEmpty())) {
                     long left = (end - System.nanoTime()) / 1_000_000;
                     if (left <= 0) {
                         return;

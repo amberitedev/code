@@ -136,7 +136,7 @@ final class Minecraft {
 
     /** For {@link #state}, as somebody may stop it from inside the game. */
     static void seeWhetherItStops() {
-        if (hasStats() && stopping()) {
+        if (!stops && hasStats() && stopping()) {
             stops = true;
         }
     }

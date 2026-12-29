@@ -67,13 +67,17 @@ final class Stats {
         return ((long[]) tickTimes.get(server)).clone();
     }
 
-    /** Every tick changes one time, and no two ticks take the same time to the nanosecond. */
+    /**
+     * Every tick changes one time, and no two ticks take the same time to the nanosecond. Before 1.14
+     * asking the main thread waits while the server is frozen, so nothing else may do it here.
+     */
     private void countTicks() {
         boolean failed = false;
         while (true) {
             try {
                 Thread.sleep(1000);
                 main.ask();
+                Minecraft.seeWhetherItStops();
                 long[] now = tickTimes();
                 long changed = 0;
                 for (int tick = 0; tick < TICKS; tick++) {
@@ -88,10 +92,7 @@ final class Stats {
                     }
                 }
             } catch (Throwable error) {
-                if (!failed) {
-                    System.err.println("[copal-run] The stats are off for now: " + error);
-                }
-                failed = true;
+                failed = Remote.failed(failed, "The stats are off for now", error);
             }
         }
     }

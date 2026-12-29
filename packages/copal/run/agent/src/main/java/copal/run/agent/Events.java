@@ -75,9 +75,6 @@ final class Events {
                     printed = false;
                     set(PRINTED, "");
                 }
-                if (looks % STATS_LOOKS == 0) {
-                    Minecraft.seeWhetherItStops();
-                }
                 state();
                 if (looks % STATS_LOOKS == 0 && Minecraft.hasStats()) {
                     set(PLAYERS, Minecraft.players());
@@ -85,10 +82,7 @@ final class Events {
                 }
                 failed = false;
             } catch (Throwable error) {
-                if (!failed) {
-                    System.err.println("[copal-run] Could not see how the server is doing: " + error);
-                }
-                failed = true;
+                failed = Remote.failed(failed, "Could not see how the server is doing", error);
             }
         }
     }

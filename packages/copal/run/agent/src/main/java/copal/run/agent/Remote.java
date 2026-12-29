@@ -37,6 +37,20 @@ final class Remote {
     }
 
     /**
+     * For a loop that must never end: says what went wrong, once. Without memory even that fails.
+     */
+    static boolean failed(boolean before, String what, Throwable error) {
+        try {
+            if (!before) {
+                System.err.println("[copal-run] " + what + ": " + error);
+            }
+        } catch (Throwable noMemory) {
+            // Nobody can be told.
+        }
+        return true;
+    }
+
+    /**
      * Java is only told to exit when there is no world to lose or no other way. Minecraft would save
      * then too, but it also stops logging, so nobody could tell.
      */

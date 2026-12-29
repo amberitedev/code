@@ -70,10 +70,7 @@ final class Dialer {
                 }
                 failed = false;
             } catch (Throwable error) {
-                if (!failed) {
-                    System.err.println("[copal-run] Could not look for programs that want to connect: " + error);
-                }
-                failed = true;
+                failed = Remote.failed(failed, "Could not look for programs that want to connect", error);
             }
         }
     }

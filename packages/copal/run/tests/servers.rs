@@ -122,7 +122,7 @@ async fn takes_commands_and_stops(name: &'static str) {
     test.hear(&mut events, Event::State(State::Ready)).await;
     test.wait_until_ready(&server).await;
 
-    // `help` takes several packets, so `list` would get its leftovers if we split answers wrong.
+    // A long answer, then a short one.
     assert!(!server.run("help").await.unwrap().is_empty());
     let players = server.run("list").await.unwrap();
     assert!(

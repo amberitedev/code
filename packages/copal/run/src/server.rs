@@ -166,8 +166,9 @@ impl Start {
     /// Java needs to read and write the run folder and what is in it by then, such as
     /// `agent.properties`, which only you may read at first. `lock`, `process` and `agent.properties`
     /// have to stay yours: with them, a mod could keep this server from ever starting again, choose
-    /// what [`Server::kill`] ends, or keep every program from connecting. So Java must not be able to replace them either: on Unix, keep the run
-    /// folder yours, with the sticky bit, in a folder that Java cannot write to.
+    /// what [`Server::kill`] ends, or keep every program from connecting. So Java must not be able to
+    /// replace them either: on Unix, keep the run folder yours, with the sticky bit, in a folder that
+    /// Java cannot write to.
     ///
     /// On Unix it also needs a process group of its own for [`Server::kill`]. You need to be allowed to
     /// see and end it, which on Windows takes more than a normal user when it runs as another one.
@@ -290,8 +291,9 @@ pub struct Server {
     run_folder: PathBuf,
     process: Process,
     remote: tokio::sync::Mutex<Option<Arc<Remote>>>,
-    /// Our name for pauses, once we have asked for one. Nobody else has it.
-    pauses_as: Mutex<String>,
+    /// Our name for pauses, once we have asked for one. Nobody else has it. Locked until the answer,
+    /// as only that says whether the name counts.
+    pauses_as: tokio::sync::Mutex<String>,
     child: Option<Mutex<Child>>,
 }
 
@@ -301,7 +303,7 @@ impl Server {
             run_folder,
             process,
             remote: tokio::sync::Mutex::default(),
-            pauses_as: Mutex::default(),
+            pauses_as: tokio::sync::Mutex::default(),
             child: None,
         }
     }
@@ -411,17 +413,18 @@ impl Server {
         at_most: Duration,
     ) -> Result<(), RemoteError> {
         let remote = self.remote().await?;
-        let earlier = held(&self.pauses_as).clone();
+        let mut pauses_as = self.pauses_as.lock().await;
+        let earlier = pauses_as.clone();
         // Known before asking, so we can also end a pause whose answer never came.
         let name = if earlier.is_empty() {
             secret()?
         } else {
             earlier.clone()
         };
-        held(&self.pauses_as).clone_from(&name);
+        pauses_as.clone_from(&name);
         let answer = remote.pause_saving(at_most, &name).await;
         if matches!(answer, Err(RemoteError::Refused(_))) {
-            *held(&self.pauses_as) = earlier;
+            *pauses_as = earlier;
         }
         answer
     }
@@ -431,7 +434,7 @@ impl Server {
     /// paused it since. A [`Server`] that you found again and did not pause yourself ends any pause.
     pub async fn resume_saving(&self) -> Result<(), RemoteError> {
         let remote = self.remote().await?;
-        let name = held(&self.pauses_as).clone();
+        let name = self.pauses_as.lock().await;
         remote.resume_saving(&name).await
     }
 
@@ -556,12 +559,13 @@ fn language_has(_path: &Path) -> bool {
     true
 }
 
-/// Notes of programs that crashed while they waited for an earlier run.
+/// Notes of programs that crashed while they waited for an earlier run. One that stays does no harm,
+/// and a mod can make one that cannot be removed.
 fn remove_notes(run_folder: &Path) -> io::Result<()> {
     for entry in fs::read_dir(run_folder)? {
         let name = entry?.file_name();
         if name.as_encoded_bytes().starts_with(NOTE.as_bytes()) {
-            remove(&run_folder.join(name))?;
+            let _ = fs::remove_file(run_folder.join(name));
         }
     }
     Ok(())
@@ -645,14 +649,43 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::remote::tests::{answer, asked, connected};
+    use crate::remote::tests::{answer, asked, connected, refuse};
+
+    fn reached(remote: Remote) -> Server {
+        let us = Process::running(std::process::id()).unwrap();
+        let mut server = Server::new(PathBuf::new(), us);
+        server.remote = tokio::sync::Mutex::new(Some(Arc::new(remote)));
+        server
+    }
+
+    #[tokio::test]
+    async fn a_refused_pause_does_not_forget_the_name_of_another() {
+        let (remote, mut theirs) = connected();
+        let server = reached(remote);
+        let pause = || server.pause_saving(Duration::from_millis(1));
+        let answers = async {
+            let (first, _) = asked(&mut theirs).await;
+            refuse(&mut theirs, first).await;
+            let (second, paused) = asked(&mut theirs).await;
+            answer(&mut theirs, second, "").await;
+            let (third, resumed) = asked(&mut theirs).await;
+            answer(&mut theirs, third, "").await;
+            (paused, resumed)
+        };
+        let calls = async {
+            let (first, second) = tokio::join!(pause(), pause());
+            assert!(matches!(first, Err(RemoteError::Refused(_))));
+            second.unwrap();
+            server.resume_saving().await.unwrap();
+        };
+        let ((), (paused, resumed)) = tokio::join!(calls, answers);
+        assert_eq!(paused, format!("1 {resumed}"));
+    }
 
     #[tokio::test]
     async fn a_dropped_pause_can_be_ended() {
         let (remote, mut theirs) = connected();
-        let us = Process::running(std::process::id()).unwrap();
-        let mut server = Server::new(PathBuf::new(), us);
-        server.remote = tokio::sync::Mutex::new(Some(Arc::new(remote)));
+        let server = reached(remote);
         let pause = tokio::select! {
             answer = server.pause_saving(Duration::from_millis(1)) => {
                 panic!("{answer:?}")

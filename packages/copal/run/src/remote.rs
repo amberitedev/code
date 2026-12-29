@@ -37,6 +37,8 @@ const PRINTED: u8 = 14;
 /// The number and the kind before the content of a message.
 const HEAD_BYTES: usize = 5;
 const MOST_BYTES: usize = 16 * 1024 * 1024;
+/// The server hangs up on a question that is longer.
+const MOST_ASKED_BYTES: usize = 1024 * 1024;
 
 /// For what is answered at once, no matter how busy Minecraft is.
 const SOON: Option<Duration> = Some(Duration::from_secs(5));
@@ -282,6 +284,9 @@ impl Remote {
         content: &str,
         limit: Option<Duration>,
     ) -> Result<String> {
+        if content.len() > MOST_ASKED_BYTES {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+        }
         let (answer, answered) = oneshot::channel();
         let question = Question {
             kind,
@@ -417,6 +422,10 @@ pub mod tests {
         tell(server, number, ANSWER, text).await;
     }
 
+    pub async fn refuse(server: &mut DuplexStream, number: u32) {
+        tell(server, number, REFUSED, "not now").await;
+    }
+
     async fn tell(
         server: &mut DuplexStream,
         number: u32,
@@ -465,7 +474,7 @@ pub mod tests {
         let answers = async {
             let (next, _) = asked(&mut server).await;
             answer(&mut server, dropped, "late").await;
-            tell(&mut server, next, REFUSED, "not now").await;
+            refuse(&mut server, next).await;
         };
         let (next, ()) = tokio::join!(remote.run("next", None), answers);
         let refused = next.unwrap_err();

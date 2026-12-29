@@ -6,7 +6,7 @@
 //! a new note, and one that a crashed program left leads nowhere.
 
 use std::{
-    io,
+    io::{self, ErrorKind},
     net::Ipv4Addr,
     path::{Path, PathBuf},
 };
@@ -63,7 +63,16 @@ impl Invitation {
         loop {
             tokio::select! {
                 connected = self.listener.accept() => {
-                    let (mut stream, _) = connected?;
+                    let mut stream = match connected {
+                        Ok((stream, _)) => stream,
+                        // Somebody left again before we got to them.
+                        Err(error) if matches!(
+                            error.kind(),
+                            ErrorKind::ConnectionReset
+                                | ErrorKind::ConnectionAborted
+                        ) => continue,
+                        Err(error) => return Err(error),
+                    };
                     proving.push(async move {
                         stream.set_nodelay(true)?;
                         prove(&mut stream, self.port, token).await?;
