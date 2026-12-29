@@ -125,7 +125,13 @@ describe('dev runner programs', () => {
 			{ primary: process.cwd(), worktree: process.cwd() },
 			{},
 		).inputs.filter(
-			(input) => ![input, `${input}/**`, `**/${input}`].some((path) => watched.includes(path)),
+			(input) =>
+				!watched.some(
+					(path) =>
+						path === input ||
+						path === `**/${input}` ||
+						(path?.endsWith('/**') && `${input}/`.startsWith(path.slice(0, -2))),
+				),
 		)
 		expect(missing).toEqual([])
 	})
