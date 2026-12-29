@@ -13,6 +13,7 @@
 		"./desktop-cores": "./src/desktop-cores.ts",
 		"./engine": "./src/engine/index.ts",
 		"./host": "./src/host.ts",
+		"./icons": "./src/icons.ts",
 		"./limits": "./src/limits.ts",
 		"./modrinth": "./src/modrinth.ts",
 		"./playing": "./src/playing.ts",

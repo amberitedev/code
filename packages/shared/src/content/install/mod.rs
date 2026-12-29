@@ -3,22 +3,40 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use crate::shared::{ContentType, Error};
+rsfx::import!({
+    ContentType, ResolutionPreferences, ResolveContentPlan, ResolvedContent, SkippedContent,
+    SkippedReason
+} from "@amberite/contracts/engine");
 
 pub use model::{
-    Dependency, DependencyType, ResolutionPreferences, ResolveContentPlan,
-    ResolveContentRequest, ResolvedContent, SkippedContent, SkippedReason,
-    Version, VersionType,
+    Dependency, DependencyType, ResolveContentRequest, Version, VersionType,
 };
 pub use provider::ContentMetadataProvider;
 
 const QUILT_FABRIC_API_EXCEPTION_PROJECT_ID: &str = "P7dR8mSH";
 const UNIVERSAL_LOADERS: [&str; 2] = ["minecraft", "datapack"];
 
+#[derive(thiserror::Error, Debug)]
+pub enum ResolveError {
+    #[error("metadata provider error: {0}")]
+    Provider(String),
+    #[error("project `{0}` was not found")]
+    ProjectNotFound(String),
+    #[error("version `{0}` was not found")]
+    VersionNotFound(String),
+    #[error("version `{version_id}` does not belong to project `{project_id}`")]
+    VersionProjectMismatch {
+        version_id: String,
+        project_id: String,
+    },
+    #[error("no compatible version was found for project `{0}`")]
+    NoCompatibleVersion(String),
+}
+
 pub async fn resolve_content<P: ContentMetadataProvider>(
     mut provider: P,
     request: ResolveContentRequest,
-) -> Result<ResolveContentPlan, Error> {
+) -> Result<ResolveContentPlan, ResolveError> {
     let primary_version =
         resolve_primary_version(&mut provider, &request).await?;
     let primary = ResolvedContent {
@@ -41,15 +59,15 @@ pub async fn resolve_content<P: ContentMetadataProvider>(
 async fn resolve_primary_version<P: ContentMetadataProvider>(
     provider: &mut P,
     request: &ResolveContentRequest,
-) -> Result<Version, Error> {
+) -> Result<Version, ResolveError> {
     if let Some(version_id) = &request.version_id {
         let version = provider
             .get_version(version_id)
             .await?
-            .ok_or_else(|| Error::VersionNotFound(version_id.clone()))?;
+            .ok_or_else(|| ResolveError::VersionNotFound(version_id.clone()))?;
 
         if version.project_id != request.project_id {
-            return Err(Error::VersionProjectMismatch {
+            return Err(ResolveError::VersionProjectMismatch {
                 version_id: version.id,
                 project_id: request.project_id.clone(),
             });
@@ -60,22 +78,24 @@ async fn resolve_primary_version<P: ContentMetadataProvider>(
 
     let versions = provider.get_project_versions(&request.project_id).await?;
     if versions.is_empty() {
-        return Err(Error::ProjectNotFound(request.project_id.clone()));
+        return Err(ResolveError::ProjectNotFound(request.project_id.clone()));
     }
 
     select_newest_matching_version(
         &versions,
-        request.content_type,
+        &request.content_type,
         &request.selected,
         &request.target,
         request.update_channel,
     )
-    .ok_or_else(|| Error::NoCompatibleVersion(request.project_id.clone()))
+    .ok_or_else(|| {
+        ResolveError::NoCompatibleVersion(request.project_id.clone())
+    })
 }
 
 struct InstallResolver<'a, P> {
     provider: P,
-    content_type: ContentType,
+    content_type: &'a ContentType,
     selected: &'a ResolutionPreferences,
     target: &'a ResolutionPreferences,
     update_channel: Option<VersionType>,
@@ -96,7 +116,7 @@ impl<'a, P: ContentMetadataProvider> InstallResolver<'a, P> {
 
         Self {
             provider,
-            content_type: request.content_type,
+            content_type: &request.content_type,
             selected: &request.selected,
             target: &request.target,
             update_channel: request.update_channel,
@@ -115,7 +135,7 @@ impl<'a, P: ContentMetadataProvider> InstallResolver<'a, P> {
     async fn resolve_dependencies_for_version(
         &mut self,
         version: Version,
-    ) -> Result<(), Error> {
+    ) -> Result<(), ResolveError> {
         let mut stack = vec![version];
 
         while let Some(version) = stack.pop() {
@@ -202,7 +222,7 @@ impl<'a, P: ContentMetadataProvider> InstallResolver<'a, P> {
         &mut self,
         dependency: &Dependency,
         parent_version_id: &str,
-    ) -> Result<Option<Version>, Error> {
+    ) -> Result<Option<Version>, ResolveError> {
         if let Some(version_id) = &dependency.version_id {
             let version = self.provider.get_version(version_id).await?;
             if version.is_none() {
@@ -256,7 +276,7 @@ impl<'a, P: ContentMetadataProvider> InstallResolver<'a, P> {
 
 fn select_newest_matching_version(
     versions: &[Version],
-    content_type: ContentType,
+    content_type: &ContentType,
     selected: &ResolutionPreferences,
     target: &ResolutionPreferences,
     update_channel: Option<VersionType>,
@@ -303,7 +323,7 @@ fn select_newest_version(
 ) -> Option<Version> {
     let mut versions = versions.iter().collect::<Vec<_>>();
     versions.sort_by_key(|version| Reverse(version.date_published));
-    let merged = selected.merge(target);
+    let merged = merge_preferences(selected, target);
 
     newest_in_channel(&versions, update_channel, |version| {
         matches(version, &merged)
@@ -343,30 +363,28 @@ fn has_only_universal_loaders(version: &Version) -> bool {
             .all(|loader| UNIVERSAL_LOADERS.contains(&loader.as_str()))
 }
 
-trait MergePreferences {
-    fn merge(&self, target: &Self) -> Self;
-}
-
-impl MergePreferences for ResolutionPreferences {
-    fn merge(&self, target: &Self) -> Self {
-        Self {
-            game_versions: if self.game_versions.is_empty() {
-                target.game_versions.clone()
-            } else {
-                self.game_versions.clone()
-            },
-            loaders: if self.loaders.is_empty() {
-                target.loaders.clone()
-            } else {
-                self.loaders.clone()
-            },
+/// `selected`, with `target`'s where it names none.
+fn merge_preferences(
+    selected: &ResolutionPreferences,
+    target: &ResolutionPreferences,
+) -> ResolutionPreferences {
+    let merged = |selected: &Vec<String>, target: &Vec<String>| {
+        if selected.is_empty() {
+            target
+        } else {
+            selected
         }
+        .clone()
+    };
+    ResolutionPreferences {
+        game_versions: merged(&selected.game_versions, &target.game_versions),
+        loaders: merged(&selected.loaders, &target.loaders),
     }
 }
 
 fn version_matches(
     version: &Version,
-    content_type: ContentType,
+    content_type: &ContentType,
     preferences: &ResolutionPreferences,
 ) -> bool {
     matches_game_versions(version, preferences)
@@ -388,7 +406,7 @@ fn matches_game_versions(
 
 fn matches_loaders(
     version: &Version,
-    content_type: ContentType,
+    content_type: &ContentType,
     preferences: &ResolutionPreferences,
 ) -> bool {
     if preferences.loaders.is_empty() {
@@ -406,7 +424,7 @@ fn matches_loaders(
         return true;
     }
 
-    content_type == ContentType::Mod
+    *content_type == ContentType::Mod
         && version.loaders.iter().any(|loader| loader == "datapack")
 }
 

@@ -26,7 +26,7 @@ use super::engine_rpcs::{
     WriteInstanceFile, WriteInstanceFileError, ZipInstanceFiles,
     ZipInstanceFilesError,
 };
-use super::shared::{die, fail, modrinth};
+use super::shared::{die, fail};
 use super::{EngineRpcs, Handlers, defect, input_reason, streams, unary};
 use crate::instance;
 
@@ -305,7 +305,7 @@ impl Handlers {
             &self.engine,
             &instance_id,
             image.0,
-            Some(modrinth(&config)),
+            Some(config),
         )
         .await
         .map_err(invalid_icon)

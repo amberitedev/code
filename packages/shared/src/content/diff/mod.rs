@@ -8,9 +8,9 @@ pub use configuration::{
     diff_configuration,
 };
 pub use model::{
-    Change, CommonExternalFilePolicy, ContentSetDiff, ContentSetDiffEntry,
-    ContentSetDiffKind, ContentSetDiffOptions, ContentSetSnapshot,
-    ExternalFileKey,
+    Change, CommonExternalFilePolicy, ConflictingProjectVersions,
+    ContentSetDiff, ContentSetDiffEntry, ContentSetDiffKind,
+    ContentSetDiffOptions, ContentSetSnapshot, ExternalFileKey,
 };
 
 /// Lists what would change when replacing `before` with `after`.

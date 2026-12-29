@@ -1,16 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
-use serde::{Deserialize, Serialize};
+use crate::content::ContentType;
 
-use crate::shared::{ContentType, Error};
+/// A project is in a content set twice, at two versions.
+#[derive(thiserror::Error, Debug)]
+#[error(
+    "project `{project_id}` has conflicting versions `{before}` and `{after}`"
+)]
+pub struct ConflictingProjectVersions {
+    pub project_id: String,
+    pub before: String,
+    pub after: String,
+}
 
 /// The projects and files to compare.
 ///
 /// Include only content relevant to the operation. For example, when receiving
 /// a shared-instance update, leave out mods the player added themselves.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ContentSetSnapshot {
     /// Each project has one version. Keys are project IDs; values are version IDs.
     pub projects: BTreeMap<String, String>,
@@ -24,10 +32,10 @@ impl ContentSetSnapshot {
         &mut self,
         project_id: String,
         version_id: String,
-    ) -> Result<(), Error> {
+    ) -> Result<(), ConflictingProjectVersions> {
         if let Some(existing) = self.projects.get(&project_id) {
             if existing != &version_id {
-                return Err(Error::ConflictingProjectVersions {
+                return Err(ConflictingProjectVersions {
                     project_id,
                     before: existing.clone(),
                     after: version_id,
@@ -43,27 +51,20 @@ impl ContentSetSnapshot {
 /// A file's type and path, so a mod and a plugin with the same filename are
 /// treated as separate files. For example, `mods/example.jar` uses type `Mod`
 /// and path `example.jar`.
-#[derive(
-    Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
-)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ExternalFileKey {
     pub content_type: ContentType,
     pub path: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentSetDiffKind {
     Added,
     Removed,
     Updated,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Change<T> {
     Added { after: T },
     Removed { before: T },
@@ -134,9 +135,7 @@ impl<T: Clone + PartialEq> Change<T> {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContentSetDiffEntry {
     Project {
         project_id: String,
@@ -150,27 +149,21 @@ pub enum ContentSetDiffEntry {
 
 /// Decides whether to show an update when a file has the same type and path
 /// in both sets. The comparison does not read the files or compare their contents.
-#[derive(
-    Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize,
-)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CommonExternalFilePolicy {
     #[default]
     AssumeUnchanged,
     AssumeUpdated,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ContentSetDiffOptions {
     pub common_external_files: CommonExternalFilePolicy,
 }
 
 /// Changes to projects and files, plus any extra changes the app or server adds,
 /// such as a linked modpack or selected config files.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentSetDiff<E = Infallible> {
     pub content: Vec<ContentSetDiffEntry>,
     pub additional: Vec<E>,

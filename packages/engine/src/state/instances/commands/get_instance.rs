@@ -1,9 +1,11 @@
 use crate::state::instances::{
-    ContentSet, IconConfig, Instance, InstanceLaunchOverrides, InstanceLink,
+    ContentSet, Instance, InstanceLaunchOverrides, InstanceLink,
     SharedInstanceAttachment, adapters::sqlite::instance_rows,
 };
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
+
+rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InstanceMetadata {

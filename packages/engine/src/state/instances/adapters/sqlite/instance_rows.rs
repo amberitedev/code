@@ -3,9 +3,9 @@
 use crate::ErrorKind;
 use crate::state::instances::{
     ContentSet, ContentSetStatus, ContentSetSyncStatus, ContentSourceKind,
-    IconBackground, IconConfig, Instance, InstanceLaunchContext,
-    InstanceLaunchOverrides, InstanceLaunchOverridesData, InstanceLink,
-    SharedInstanceAttachment, SharedInstanceRole, playtime_to_storage,
+    Instance, InstanceLaunchContext, InstanceLaunchOverrides,
+    InstanceLaunchOverridesData, InstanceLink, SharedInstanceAttachment,
+    SharedInstanceRole, playtime_to_storage,
 };
 use crate::state::{
     InstanceInstallStage, LauncherFeatureVersion, ModLoader, ReleaseChannel,
@@ -17,6 +17,8 @@ use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
 use sqlx::{Executor, Sqlite};
 use uuid::Uuid;
+
+rsfx::import!({ IconBackground, IconConfig } from "@amberite/contracts/icons");
 
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct InstanceRow {

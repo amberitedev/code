@@ -16,18 +16,14 @@ pub mod data {
     pub use crate::state::{
         AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentFile,
         ContentItem, ContentItemOwner, ContentItemProject, ContentItemVersion,
-        CreateInstance, DirectoryInfo, EditInstance, Hooks, IconBackground,
-        IconConfig, InstanceInstallCandidate, InstanceInstallTarget,
+        CreateInstance, DirectoryInfo, EditInstance, Hooks,
+        InstanceInstallCandidate, InstanceInstallTarget,
         InstanceLaunchOverridesPatch, InstanceLink, InstanceMetadata,
         InstanceSyncedOption, InstanceSyncedOptions, InstanceTabVisibility,
         JavaVersion, LinkedModpackInfo, MemorySettings, ModLoader, OwnerType,
         ProcessMetadata, ProjectType, SandboxMode, SandboxOverrides,
         SandboxSettings, SharedInstanceAttachment, SharedInstanceRole,
         WindowSize,
-    };
-    pub use modrinth_content_management::{
-        ContentType, ResolutionPreferences, ResolveContentPlan,
-        ResolveContentRequest,
     };
 }
 

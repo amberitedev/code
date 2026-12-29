@@ -5,18 +5,20 @@ use crate::install::{
 use crate::state::instances::{InstanceLink, SharedInstanceAttachment};
 use crate::state::{
     AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentSetSyncStatus,
-    ContentSourceKind, EditInstance, Engine, IconConfig, ModLoader,
-    ProjectType, SharedInstanceRole,
+    ContentSourceKind, EditInstance, Engine, ModLoader, ProjectType,
+    SharedInstanceRole,
 };
 use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
-use modrinth_content_management::{
+use serde::{Deserialize, Serialize};
+use shared::content::diff::{
     CommonExternalFilePolicy, ContentSetConfiguration, ExternalFileKey,
     LoaderReference,
 };
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::collections::{HashMap, HashSet};
+
+rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 rsfx::import!({
     BackendRpcs, ExternalFile, InstanceUser, Invite, InviteManager, JoinType, RemovedFile,

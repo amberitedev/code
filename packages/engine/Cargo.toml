@@ -8,7 +8,6 @@ edition.workspace = true
 anyhow = { workspace = true }
 async-minecraft-ping = { workspace = true, features = ["srv"] }
 async-recursion = { workspace = true }
-async-trait = { workspace = true }
 async-walkdir = { workspace = true }
 
 bytes = { workspace = true, features = ["serde"] }
@@ -39,7 +38,6 @@ indexmap = { workspace = true }
 itertools = { workspace = true }
 json5 = { workspace = true }
 minecraft-meta-manifest = { workspace = true }
-modrinth-content-management = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 parking_lot = { workspace = true }

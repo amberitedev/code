@@ -11,21 +11,22 @@ use crate::state::{
 use crate::util::fetch::{self, DownloadMeta, DownloadReason};
 use crate::util::io;
 use anyhow::bail;
-use async_trait::async_trait;
 use bytes::Bytes;
-use modrinth_content_management::{
-    ContentMetadataProvider, ContentType, Error as ResolveError,
-    ResolutionPreferences, ResolveContentPlan, ResolveContentRequest,
-    ResolvedContent,
-};
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
+use shared::content::install::{
+    self as resolver, ContentMetadataProvider, ResolveContentRequest,
+    ResolveError, resolve_content,
+};
 use std::path::{Path, PathBuf};
 
 use super::content_mutation::{
     ContentOrigin, InstallContent, install_stored_file,
 };
 
+rsfx::import!({
+    ContentType, ResolutionPreferences, ResolveContentPlan, ResolvedContent
+} from "@amberite/contracts/engine");
 rsfx::import!({ Dependency, DependencyType, Version } from "@amberite/contracts/modrinth");
 
 pub(crate) struct ContentScope {
@@ -59,13 +60,11 @@ struct CachedEntryContentProvider<'a> {
     cache_behaviour: Option<CacheBehaviour>,
 }
 
-#[async_trait]
 impl ContentMetadataProvider for CachedEntryContentProvider<'_> {
     async fn get_version(
         &mut self,
         version_id: &str,
-    ) -> Result<Option<modrinth_content_management::Version>, ResolveError>
-    {
+    ) -> Result<Option<resolver::Version>, ResolveError> {
         let version = self
             .state
             .modrinth
@@ -80,7 +79,7 @@ impl ContentMetadataProvider for CachedEntryContentProvider<'_> {
     async fn get_project_versions(
         &mut self,
         project_id: &str,
-    ) -> Result<Vec<modrinth_content_management::Version>, ResolveError> {
+    ) -> Result<Vec<resolver::Version>, ResolveError> {
         let versions = self
             .state
             .modrinth
@@ -104,10 +103,8 @@ fn resolver_error(error: ResolveError) -> crate::Error {
         .context(error)
 }
 
-fn version_to_resolver(
-    version: Version,
-) -> modrinth_content_management::Version {
-    modrinth_content_management::Version {
+fn version_to_resolver(version: Version) -> resolver::Version {
+    resolver::Version {
         date_published: published(&version),
         id: version.id,
         project_id: version.project_id,
@@ -126,50 +123,46 @@ fn version_to_resolver(
 
 fn release_channel_to_resolver(
     channel: ReleaseChannel,
-) -> modrinth_content_management::VersionType {
+) -> resolver::VersionType {
     match channel {
-        ReleaseChannel::Release => {
-            modrinth_content_management::VersionType::Release
-        }
-        ReleaseChannel::Beta => modrinth_content_management::VersionType::Beta,
-        ReleaseChannel::Alpha => {
-            modrinth_content_management::VersionType::Alpha
-        }
+        ReleaseChannel::Release => resolver::VersionType::Release,
+        ReleaseChannel::Beta => resolver::VersionType::Beta,
+        ReleaseChannel::Alpha => resolver::VersionType::Alpha,
     }
 }
 
-fn dependency_to_resolver(
-    dependency: Dependency,
-) -> modrinth_content_management::Dependency {
-    modrinth_content_management::Dependency {
+fn dependency_to_resolver(dependency: Dependency) -> resolver::Dependency {
+    resolver::Dependency {
         version_id: dependency.version_id.flatten(),
         project_id: dependency.project_id.flatten(),
         file_name: dependency.file_name.flatten(),
         dependency_type: match dependency.dependency_type {
-            DependencyType::Required => {
-                modrinth_content_management::DependencyType::Required
-            }
-            DependencyType::Optional => {
-                modrinth_content_management::DependencyType::Optional
-            }
+            DependencyType::Required => resolver::DependencyType::Required,
+            DependencyType::Optional => resolver::DependencyType::Optional,
             DependencyType::Incompatible => {
-                modrinth_content_management::DependencyType::Incompatible
+                resolver::DependencyType::Incompatible
             }
-            DependencyType::Embedded => {
-                modrinth_content_management::DependencyType::Embedded
-            }
+            DependencyType::Embedded => resolver::DependencyType::Embedded,
         },
+    }
+}
+
+/// Leaves the versions to the instance's own.
+pub fn no_preferences() -> ResolutionPreferences {
+    ResolutionPreferences {
+        game_versions: Vec::new(),
+        loaders: Vec::new(),
     }
 }
 
 fn target_preferences(
     game_version: String,
     loader: ModLoader,
-    content_type: ContentType,
+    content_type: &ContentType,
 ) -> ResolutionPreferences {
     let loader = match content_type {
-        ContentType::DataPack => "datapack".to_string(),
-        ContentType::ResourcePack => "minecraft".to_string(),
+        ContentType::Datapack => "datapack".to_string(),
+        ContentType::Resourcepack => "minecraft".to_string(),
         ContentType::Shader => "iris".to_string(),
         _ => loader.as_str().to_string(),
     };
@@ -205,24 +198,23 @@ pub async fn resolve_install_plan(
         state,
         cache_behaviour: Some(CacheBehaviour::MustRevalidate),
     };
-    let content_type = request.content_type;
     let request = ResolveContentRequest {
         project_id: request.project_id,
         version_id: request.version_id,
-        content_type,
-        selected: request.selected,
         target: target_preferences(
             content_set.game_version,
             content_set.loader,
-            content_type,
+            &request.content_type,
         ),
+        content_type: request.content_type,
+        selected: request.selected,
         existing_project_ids,
         update_channel: Some(release_channel_to_resolver(
             instance.update_channel,
         )),
     };
 
-    modrinth_content_management::resolve_content(provider, request)
+    resolve_content(provider, request)
         .await
         .map_err(resolver_error)
 }
@@ -286,7 +278,7 @@ pub(crate) async fn switch_project_version_with_dependencies(
             project_id: version.project_id,
             version_id: Some(version_id.to_string()),
             content_type,
-            selected: ResolutionPreferences::default(),
+            selected: no_preferences(),
         },
         state,
     )

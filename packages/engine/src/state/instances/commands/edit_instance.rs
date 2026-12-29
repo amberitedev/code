@@ -1,7 +1,7 @@
 use crate::ErrorKind;
 use crate::state::instances::{
-    ContentSourceKind, IconConfig, Instance, InstanceLaunchOverrides,
-    InstanceLink, InstanceTabVisibility,
+    ContentSourceKind, Instance, InstanceLaunchOverrides, InstanceLink,
+    InstanceTabVisibility,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{
@@ -11,6 +11,8 @@ use crate::state::{
 use anyhow::bail;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct EditInstance {

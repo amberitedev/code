@@ -13,7 +13,6 @@ futures = { workspace = true }
 hex = { workspace = true }
 hkdf = { workspace = true }
 infer = { workspace = true }
-modrinth-content-management = { workspace = true }
 rand = { workspace = true }
 rsfx = { workspace = true, features = ["http", "import", "tls"] }
 serde = { workspace = true, features = ["derive"] }

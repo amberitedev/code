@@ -1,7 +1,8 @@
-use modrinth_content_management::{
+rsfx::import!({ ContentType } from "@amberite/contracts/engine");
+use shared::content::diff::{
     Change, CommonExternalFilePolicy, ConfigurationDiff,
-    ContentSetConfiguration, ContentSetDiffEntry, ContentSetDiffKind,
-    ContentSetDiffOptions, ContentSetSnapshot, ContentType, Error,
+    ConflictingProjectVersions, ContentSetConfiguration, ContentSetDiffEntry,
+    ContentSetDiffKind, ContentSetDiffOptions, ContentSetSnapshot,
     ExternalFileKey, LoaderReference, diff_configuration, diff_content_sets,
 };
 
@@ -18,7 +19,7 @@ fn snapshot(
             .collect(),
         external_files: files
             .iter()
-            .map(|(content_type, path)| file(*content_type, path))
+            .map(|(content_type, path)| file(content_type.clone(), path))
             .collect(),
     }
 }
@@ -203,7 +204,7 @@ fn common_file_policy_only_affects_files_present_on_both_sides() {
 
 #[test]
 fn assumed_common_file_update_counts_as_a_change() {
-    let content = snapshot(&[], &[(ContentType::ResourcePack, "textures.zip")]);
+    let content = snapshot(&[], &[(ContentType::Resourcepack, "textures.zip")]);
     let diff = diff_content_sets(
         &content,
         &content,
@@ -216,7 +217,7 @@ fn assumed_common_file_update_counts_as_a_change() {
     assert_eq!(
         diff.content,
         vec![ContentSetDiffEntry::ExternalFile {
-            file: file(ContentType::ResourcePack, "textures.zip"),
+            file: file(ContentType::Resourcepack, "textures.zip"),
             kind: ContentSetDiffKind::Updated,
         }]
     );
@@ -228,14 +229,14 @@ fn file_identity_includes_content_type_and_relative_path() {
         &[],
         &[
             (ContentType::Mod, "shared.jar"),
-            (ContentType::DataPack, "first/data.zip"),
+            (ContentType::Datapack, "first/data.zip"),
         ],
     );
     let after = snapshot(
         &[],
         &[
             (ContentType::Plugin, "shared.jar"),
-            (ContentType::DataPack, "second/data.zip"),
+            (ContentType::Datapack, "second/data.zip"),
         ],
     );
 
@@ -254,11 +255,11 @@ fn file_identity_includes_content_type_and_relative_path() {
                 kind: ContentSetDiffKind::Added,
             },
             ContentSetDiffEntry::ExternalFile {
-                file: file(ContentType::DataPack, "first/data.zip"),
+                file: file(ContentType::Datapack, "first/data.zip"),
                 kind: ContentSetDiffKind::Removed,
             },
             ContentSetDiffEntry::ExternalFile {
-                file: file(ContentType::DataPack, "second/data.zip"),
+                file: file(ContentType::Datapack, "second/data.zip"),
                 kind: ContentSetDiffKind::Added,
             },
         ]
@@ -309,7 +310,7 @@ fn conflicting_project_version_is_rejected_without_changing_the_snapshot() {
         .unwrap_err();
 
     assert!(
-        matches!(error, Error::ConflictingProjectVersions { project_id, before, after }
+        matches!(error, ConflictingProjectVersions { project_id, before, after }
 		if project_id == "sodium" && before == "v1" && after == "v2")
     );
     assert_eq!(content, original);

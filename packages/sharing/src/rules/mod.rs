@@ -15,8 +15,9 @@ pub use listing::{
     list_shareable,
 };
 
+rsfx::import!({ ContentType } from "@amberite/contracts/engine");
 rsfx::import!({ SERVER_SHARE_FOLDER } from "@amberite/contracts/rules");
-use modrinth_content_management::ContentType;
+use shared::content::content_type_name;
 use shared::share_paths::{
     extension, is_safe_relative, server_share_carries, server_share_reaches,
 };
@@ -29,8 +30,8 @@ pub const SCAN_HEAD_SIZE: usize = 8192;
 /// none.
 const CONTENT_FOLDERS: [(ContentType, &str); 4] = [
     (ContentType::Mod, "mods"),
-    (ContentType::DataPack, "datapacks"),
-    (ContentType::ResourcePack, "resourcepacks"),
+    (ContentType::Datapack, "datapacks"),
+    (ContentType::Resourcepack, "resourcepacks"),
     (ContentType::Shader, "shaderpacks"),
 ];
 
@@ -128,7 +129,7 @@ pub(crate) fn content_type(name: &str) -> Option<ContentType> {
     CONTENT_FOLDERS
         .into_iter()
         .find(|(content_type, folder)| {
-            content_type.as_str() == name || *folder == name
+            content_type_name(content_type) == name || *folder == name
         })
         .map(|(content_type, _)| content_type)
 }
@@ -194,9 +195,9 @@ mod tests {
     fn content_types_are_named_by_type_or_folder() {
         assert_eq!(content_type("shader"), Some(ContentType::Shader));
         assert_eq!(content_type("shaderpacks"), Some(ContentType::Shader));
-        assert_eq!(content_folder(ContentType::DataPack), Some("datapacks"));
+        assert_eq!(content_folder(ContentType::Datapack), Some("datapacks"));
         assert_eq!(content_type("plugin"), None);
-        assert_eq!(content_folder(ContentType::ModPack), None);
+        assert_eq!(content_folder(ContentType::Modpack), None);
         assert!(!shares_content(ContentType::Plugin));
         assert!(shares_content(ContentType::Mod));
     }

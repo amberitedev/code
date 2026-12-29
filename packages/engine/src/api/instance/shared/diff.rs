@@ -6,6 +6,7 @@ use super::content::remote_shared_content;
 use super::publish::*;
 use super::types::*;
 use super::*;
+use shared::content::parse_content_type;
 use sharing::diff::{
     DiffError, DiffOptions, Disabled, Names, ShareContent, VersionName,
     share_diff,
@@ -322,11 +323,8 @@ pub(super) fn shared_external_file_key(
     path: &str,
 ) -> crate::Result<ExternalFileKey> {
     Ok(ExternalFileKey {
-        content_type: file_type.parse().map_err(
-            |error: modrinth_content_management::Error| {
-                crate::ErrorKind::InputError(error.to_string())
-            },
-        )?,
+        content_type: parse_content_type(file_type)
+            .map_err(|error| crate::ErrorKind::InputError(error.to_string()))?,
         path: path.to_string(),
     })
 }

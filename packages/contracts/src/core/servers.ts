@@ -6,7 +6,6 @@
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { IconConfig } from '@modrinth/content-management'
 import {
 	EngineFailure,
 	InvalidInput,
@@ -16,6 +15,7 @@ import {
 	Remote,
 	ReleaseChannel,
 } from '../engine/shared'
+import { IconConfig } from '../icons'
 import { ReachabilityReport } from './machine'
 import {
 	dangerous,

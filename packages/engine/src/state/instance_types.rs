@@ -3,6 +3,8 @@ use std::path::Path;
 
 use super::instances::ContentSourceKind;
 
+rsfx::import!({ ContentType } from "@amberite/contracts/engine");
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum InstanceInstallStage {
@@ -283,12 +285,12 @@ impl ProjectType {
     }
 }
 
-impl From<ProjectType> for modrinth_content_management::ContentType {
+impl From<ProjectType> for ContentType {
     fn from(project_type: ProjectType) -> Self {
         match project_type {
             ProjectType::Mod => Self::Mod,
-            ProjectType::DataPack => Self::DataPack,
-            ProjectType::ResourcePack => Self::ResourcePack,
+            ProjectType::DataPack => Self::Datapack,
+            ProjectType::ResourcePack => Self::Resourcepack,
             ProjectType::ShaderPack => Self::Shader,
             ProjectType::Plugin => Self::Plugin,
         }
