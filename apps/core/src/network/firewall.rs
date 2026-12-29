@@ -1,7 +1,7 @@
-//! This computer's own firewall. `copal setup` opens it once, as admin, for Core's port (TCP
-//! for the store and UDP for Connect) and the server port range, and `copal uninstall` closes it
-//! again. Core never runs a firewall tool after that, so it needs no permission to. `copal doctor`
-//! checks the rules are still there, and `copal doctor fix` opens it again.
+//! This computer's own firewall. `core-cli setup` opens it once, as admin, for Core's port (TCP
+//! for the store and UDP for Connect) and the server port range, and `core-cli uninstall` closes it
+//! again. Core never runs a firewall tool after that, so it needs no permission to. `core-cli
+//! doctor` checks the rules are still there, and `core-cli doctor fix` opens it again.
 //!
 //! Windows: one inbound rule named "Amberite Core", for private networks only, so public Wi-Fi
 //! stays closed. Linux: ufw and firewalld rules. macOS: the application firewall decides per
@@ -407,13 +407,23 @@ mod platform {
             for ports in [core_port.to_string(), range.clone()] {
                 run(
                     "ufw",
-                    &["allow", &format!("{ports}/tcp"), "comment", "Copal"],
+                    &[
+                        "allow",
+                        &format!("{ports}/tcp"),
+                        "comment",
+                        "Amberite Core",
+                    ],
                 )?;
                 done.push(format!("ufw: allowed TCP {ports}"));
             }
             run(
                 "ufw",
-                &["allow", &format!("{core_port}/udp"), "comment", "Copal"],
+                &[
+                    "allow",
+                    &format!("{core_port}/udp"),
+                    "comment",
+                    "Amberite Core",
+                ],
             )?;
             done.push(format!("ufw: allowed UDP {core_port}"));
         }
@@ -547,7 +557,7 @@ mod tests {
 
     #[test]
     fn ufw_and_firewalld_lists_are_read() {
-        let status = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n16662/tcp                  ALLOW       Anywhere                   # Copal\n25565:25664/tcp            ALLOW       Anywhere\n16662/tcp (v6)             ALLOW       Anywhere (v6)\n";
+        let status = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n16662/tcp                  ALLOW       Anywhere                   # Amberite Core\n25565:25664/tcp            ALLOW       Anywhere\n16662/tcp (v6)             ALLOW       Anywhere (v6)\n";
         assert_eq!(
             ufw_allowed(status).unwrap().missing(16662),
             vec!["UDP 16662".to_string()]

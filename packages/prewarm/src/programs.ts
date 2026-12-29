@@ -49,7 +49,7 @@ export type TestBuild = Omit<ProgramBuild, 'programs'>
 // One cached program per distinct set of Rust inputs. Older ones are deleted, except `main`'s.
 const CACHED_PROGRAMS = 6
 
-const PROGRAM_PACKAGES = ['--package', 'amberite-app', '--package', 'copal']
+const PROGRAM_PACKAGES = ['--package', 'amberite-app', '--package', 'amberite-core']
 /** The programs and their tests build with the same features, so nothing compiles twice. */
 const DEV_FEATURES = ['--no-default-features']
 
@@ -72,8 +72,8 @@ export function programsBuild(paths: Checkout, env: NodeJS.ProcessEnv): ProgramB
 				JSON.parse(NodeFS.readFileSync(NodePath.join(appDir, 'tauri-local.conf.json'), 'utf8')),
 			),
 		},
-		inputs: programInputs(paths, ['amberite-app', 'copal']),
-		programs: [programFile('amberite-app'), programFile('copal')],
+		inputs: programInputs(paths, ['amberite-app', 'amberite-core']),
+		programs: [programFile('amberite-app'), programFile('core-cli')],
 		...workspaceBuildDirs(paths),
 	}
 }

@@ -1,4 +1,4 @@
-// `vp run approve`: what a person does in the App when `copal login` shows a code, for a stack
+// `vp run approve`: what a person does in the App when `core-cli login` shows a code, for a stack
 // whose App is not open.
 
 import { rpc } from './backend.ts'
@@ -22,7 +22,7 @@ export async function approve(
 		input.code ?? (core && coreValue(core.dataDir, 'SELECT code FROM pairing WHERE id = 1'))
 	if (!code) {
 		throw new FixtureError({
-			message: core ? 'Core 1 shows no code. Run copal login first.' : 'This stack has no Core.',
+			message: core ? 'Core 1 shows no code. Run core-cli login first.' : 'This stack has no Core.',
 		})
 	}
 	await rpc({ kind: 'account', name: account, id: '' }, 'ApproveSignInCode', { code })

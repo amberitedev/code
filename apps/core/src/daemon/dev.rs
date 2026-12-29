@@ -1,5 +1,5 @@
 //! A Core that the dev runner (`scripts/dev-runner.ts`) runs. The dev shell sets
-//! `COPAL_DEV_STACK` to the checkout's `.data`, and the runner then stands in for the service
+//! `CORE_DEV_STACK` to the checkout's `.data`, and the runner then stands in for the service
 //! manager: whether this Core is set up and running is what the runner's `runtime.json` says.
 
 use std::{collections::HashMap, fs, path::PathBuf};
@@ -55,17 +55,16 @@ struct RuntimeCore {
     index: u32,
 }
 
-/// Whether the dev shell started this copal.
+/// Whether the dev shell started this `core-cli`.
 pub fn active() -> bool {
-    std::env::var_os("COPAL_DEV_STACK").is_some_and(|value| !value.is_empty())
+    std::env::var_os("CORE_DEV_STACK").is_some_and(|value| !value.is_empty())
 }
 
 /// This Core's state in the dev stack, or `None` outside one. A file the runner is rewriting,
 /// or one a killed runner left, reads as a stack that is down.
 pub fn program() -> Option<Program> {
     let data = PathBuf::from(
-        std::env::var_os("COPAL_DEV_STACK")
-            .filter(|value| !value.is_empty())?,
+        std::env::var_os("CORE_DEV_STACK").filter(|value| !value.is_empty())?,
     );
     let runtime = fs::read(data.join("runtime.json"))
         .ok()
@@ -78,7 +77,7 @@ pub fn program() -> Option<Program> {
     let Some(runtime) = runtime else {
         return Some(Program::StackDown);
     };
-    // The Core whose data folder this copal uses, as `CORE_DATA_DIR` names it.
+    // The Core whose data folder this `core-cli` uses, as `CORE_DATA_DIR` names it.
     let folder = config::data_dir();
     let index = runtime
         .cores

@@ -61,7 +61,7 @@ pub struct CoreAccess {
     pub owed: Arc<Notify>,
     /// Has sync ask who may play on this Core's servers, for their whitelists.
     pub players: Notify,
-    /// Asks the pairing loop for a fresh code (`copal login`).
+    /// Asks the pairing loop for a fresh code (`core-cli login`).
     pub new_code: Notify,
     /// The link to the backend, which sync holds while paired.
     pub link: Mutex<link::Link>,

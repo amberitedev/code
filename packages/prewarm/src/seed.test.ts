@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import { cargoRunning, dropOtherRust, seedBuildOutput } from './seed.ts'
 
 /** What Cargo leaves in `deps` for the App and the Core. */
-const programs = ['amberite_app', 'copal'].map((name) =>
+const programs = ['amberite_app', 'core_cli'].map((name) =>
 	process.platform === 'win32' ? `${name}.exe` : `${name}-0123456789abcdef`,
 )
 

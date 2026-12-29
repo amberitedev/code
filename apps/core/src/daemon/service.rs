@@ -1,7 +1,7 @@
-//! Core as an OS service running as `copal`: a Windows Service, a systemd unit, or a launchd
-//! daemon. The service runs the launcher (`copal run`, see `update::launcher`), which runs Core
-//! and restarts it after an update. The OS starts the launcher at boot and again whenever it
-//! exits. Stopping the service stops Core only; shims and their servers keep running.
+//! Core as an OS service running as `amberite-core`: a Windows Service, a systemd unit, or a
+//! launchd daemon. The service runs the launcher (`core-cli run`, see `update::launcher`), which
+//! runs Core and restarts it after an update. The OS starts the launcher at boot and again whenever
+//! it exits. Stopping the service stops Core only; shims and their servers keep running.
 
 use std::path::Path;
 
@@ -11,9 +11,9 @@ use color_eyre::eyre::Result;
 pub use platform::dispatch;
 
 /// The service's name on every OS.
-pub const NAME: &str = "copal";
+pub const NAME: &str = "amberite-core";
 
-/// Register Core to run `exe` as `copal`, and start it. Replaces an earlier registration.
+/// Register Core to run `exe` as `amberite-core`, and start it. Replaces an earlier registration.
 /// Returns a line to print, or why the service could not be registered.
 pub fn register(exe: &Path, core_password: Option<&str>) -> Result<String> {
     platform::register(exe, core_password)
@@ -90,8 +90,8 @@ mod platform {
     };
 
     /// The default service permissions, set explicitly so a registration from an older Core,
-    /// which let `copal` stop and start the service, loses that. The launcher restarts Core
-    /// itself, so `copal` needs no control over the service.
+    /// which let `amberite-core` stop and start the service, loses that. The launcher restarts Core
+    /// itself, so `amberite-core` needs no control over the service.
     const PERMISSIONS: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)         (A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
 
     pub fn register(exe: &Path, core_password: Option<&str>) -> Result<String> {
@@ -102,7 +102,7 @@ mod platform {
         )?;
         let info = ServiceInfo {
             name: NAME.into(),
-            display_name: "Copal".into(),
+            display_name: "Amberite Core".into(),
             service_type: ServiceType::OWN_PROCESS,
             start_type: ServiceStartType::AutoStart,
             error_control: ServiceErrorControl::Normal,
@@ -224,10 +224,10 @@ mod platform {
 
     define_windows_service!(ffi_service_main, service_main);
 
-    /// Run Core under the service manager. `copal run --service` lands here.
+    /// Run Core under the service manager. `core-cli run --service` lands here.
     pub fn dispatch() -> Result<()> {
         service_dispatcher::start(NAME, ffi_service_main)
-            .wrap_err("copal run --service is only for the service manager")
+            .wrap_err("core-cli run --service is only for the service manager")
     }
 
     fn service_main(_arguments: Vec<OsString>) {
@@ -303,7 +303,7 @@ mod platform {
     use super::{NAME, State};
     use crate::daemon::accounts::CORE;
 
-    const UNIT: &str = "/etc/systemd/system/copal.service";
+    const UNIT: &str = "/etc/systemd/system/amberite-core.service";
 
     pub fn state() -> State {
         if !systemd() || !Path::new(UNIT).exists() {
@@ -352,7 +352,7 @@ mod platform {
         // stdin to stop it, and never touches the shims Core started.
         let unit = format!(
             "[Unit]\n\
-             Description=Copal, Amberite's Minecraft server manager\n\
+             Description=Amberite Core, the Minecraft server manager\n\
              Wants=network-online.target\n\
              After=network-online.target\n\
              \n\
@@ -415,8 +415,8 @@ mod platform {
     use super::State;
     use crate::daemon::accounts::CORE;
 
-    const LABEL: &str = "dev.amberite.copal";
-    const PLIST: &str = "/Library/LaunchDaemons/dev.amberite.copal.plist";
+    const LABEL: &str = "dev.amberite.core";
+    const PLIST: &str = "/Library/LaunchDaemons/dev.amberite.core.plist";
 
     /// `launchctl print` fails for a daemon that is not loaded.
     pub fn state() -> State {

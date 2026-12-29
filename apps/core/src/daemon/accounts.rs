@@ -1,11 +1,11 @@
-//! The two OS accounts `copal setup` creates. Core and its shims run as `copal`; Java and
-//! anything else that runs a server's code runs as `copal-servers`, which reaches only the
+//! The two OS accounts `core-cli setup` creates. Core and its shims run as `amberite-core`; Java
+//! and anything else that runs a server's code runs as `amberite-servers`, which reaches only the
 //! folders `paths::FOLDERS` grants it. Neither can log on interactively.
 
 use color_eyre::eyre::{Result, WrapErr};
 
-pub const CORE: &str = "copal";
-pub const SERVERS: &str = "copal-servers";
+pub const CORE: &str = "amberite-core";
+pub const SERVERS: &str = "amberite-servers";
 
 /// Both accounts, by their OS ids.
 #[derive(Debug, Clone)]
@@ -29,8 +29,8 @@ pub struct Id {
     pub sid: String,
 }
 
-/// What `create` made. Windows also returns the passwords: `copal`'s goes to the service
-/// manager only, `copal-servers`' to the install record so the shim can log on as it.
+/// What `create` made. Windows also returns the passwords: `amberite-core`'s goes to the service
+/// manager only, `amberite-servers`' to the install record so the shim can log on as it.
 pub struct Created {
     pub accounts: Accounts,
     #[cfg(windows)]
@@ -40,12 +40,12 @@ pub struct Created {
 }
 
 impl Accounts {
-    /// Both accounts, or `None` when Copal is not installed on this machine.
+    /// Both accounts, or `None` when the Core is not installed on this machine.
     pub fn find() -> Result<Option<Self>> {
         platform::find()
     }
 
-    /// Whether this process runs as `copal`.
+    /// Whether this process runs as `amberite-core`.
     pub fn is_current(&self) -> Result<bool> {
         platform::is_current(&self.core)
     }
@@ -53,12 +53,12 @@ impl Accounts {
 
 /// Create both accounts, or bring existing ones up to date. Needs admin.
 pub fn create() -> Result<Created> {
-    platform::create().wrap_err("could not create the copal accounts")
+    platform::create().wrap_err("could not create the Core's accounts")
 }
 
 /// Delete both accounts. Accounts that are already gone are skipped. Needs admin.
 pub fn remove() -> Result<()> {
-    platform::remove().wrap_err("could not remove the copal accounts")
+    platform::remove().wrap_err("could not remove the Core's accounts")
 }
 
 /// The OS id of the account running this process, as the install record stores it.
@@ -165,7 +165,7 @@ mod platform {
                 )?;
             }
         }
-        // `copal` reads and cleans up the files servers write through this group.
+        // `amberite-core` reads and cleans up the files servers write through this group.
         run("usermod", &["--append", "--groups", SERVERS, CORE])?;
         let accounts =
             find()?.ok_or_else(|| eyre!("the accounts were not created"))?;
@@ -301,14 +301,14 @@ mod platform {
         "SeDenyInteractiveLogonRight",
         "SeDenyRemoteInteractiveLogonRight",
     ];
-    /// `copal` runs the service and starts Java as `copal-servers` with
+    /// `amberite-core` runs the service and starts Java as `amberite-servers` with
     /// `CreateProcessAsUser`, which needs the two privileges.
     const CORE_RIGHTS: [&str; 3] = [
         "SeServiceLogonRight",
         "SeAssignPrimaryTokenPrivilege",
         "SeIncreaseQuotaPrivilege",
     ];
-    /// The shim logs on as `copal-servers` with a batch logon.
+    /// The shim logs on as `amberite-servers` with a batch logon.
     const SERVERS_RIGHTS: [&str; 1] = ["SeBatchLogonRight"];
 
     pub fn find() -> Result<Option<Accounts>> {

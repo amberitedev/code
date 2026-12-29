@@ -228,7 +228,7 @@ describe('dev runner stack', () => {
 		}
 		const cores = specs.filter((spec) => spec.label.startsWith('core:'))
 		expect(apps[0]!.program).toMatch(/^amberite-app/)
-		expect(cores[0]!.program).toMatch(/^copal/)
+		expect(cores[0]!.program).toMatch(/^core-cli/)
 		const cwd = process.cwd().replaceAll('\\', '/')
 		// A folder is numbered by place in the stack, whatever the fixture calls its account.
 		expect(apps.map((spec) => spec.env.AMBERITE_CONFIG_DIR?.replaceAll('\\', '/'))).toEqual([

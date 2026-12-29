@@ -4,10 +4,10 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"dev": "cargo run -p copal -- run",
-		"build": "cargo build -p copal --release",
-		"check": "cargo check -p copal",
-		"test": "cargo test -p copal",
-		"lint": "cargo fmt -p copal --check && cargo clippy -p copal --all-targets"
+		"dev": "cargo run -p amberite-core -- run",
+		"build": "cargo build -p amberite-core --release",
+		"check": "cargo check -p amberite-core",
+		"test": "cargo test -p amberite-core",
+		"lint": "cargo fmt -p amberite-core --check && cargo clippy -p amberite-core --all-targets"
 	}
 }

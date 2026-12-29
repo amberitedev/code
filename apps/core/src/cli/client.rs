@@ -1,5 +1,5 @@
-//! Typed calls over Core's local socket, which only `copal` and the owner may open. A call that
-//! arrives this way is the owner's, with no token or ticket.
+//! Typed calls over Core's local socket, which only `amberite-core` and the owner may open. A call
+//! that arrives this way is the owner's, with no token or ticket.
 
 use axum::http::{Request, StatusCode, header};
 use color_eyre::eyre::{Result, bail};
@@ -67,14 +67,15 @@ pub fn why_unreachable() -> Stuck {
     let (what, next) = match service::state() {
         service::State::NotRegistered => (
             NOT_SET_UP,
-            install::admin_step("Set it up with", "copal setup"),
+            install::admin_step("Set it up with", "core-cli setup"),
         ),
         service::State::Stopped => {
-            (NOT_RUNNING, "Find out why with: copal doctor".to_owned())
+            (NOT_RUNNING, "Find out why with: core-cli doctor".to_owned())
         }
-        service::State::Running => {
-            (NOT_ANSWERING, "Find out why with: copal doctor".to_owned())
-        }
+        service::State::Running => (
+            NOT_ANSWERING,
+            "Find out why with: core-cli doctor".to_owned(),
+        ),
     };
     Stuck {
         what: what.into(),
@@ -106,7 +107,7 @@ pub(super) fn refused_message() -> String {
             "{closed}, root included: run it again without sudo, as that account (was it {user}?)"
         ),
         _ => format!(
-            "{closed}; if that is not this account, use that one. Otherwise see copal logs"
+            "{closed}; if that is not this account, use that one. Otherwise see core-cli logs"
         ),
     }
 }
@@ -148,19 +149,19 @@ impl Client {
             hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
         tokio::spawn(connection.with_upgrades());
         let request = Request::get("/rpc")
-            .header(header::HOST, "copal")
+            .header(header::HOST, "core")
             .header(header::UPGRADE, shared::RPC_PROTOCOL)
             .header(header::CONNECTION, "upgrade")
             .body(http_body_util::Empty::<bytes::Bytes>::new())?;
-        // Core drops a connection from an account other than `copal` and the owner without a
-        // word, which reads here as a broken pipe or a closed connection.
+        // Core drops a connection from an account other than `amberite-core` and the owner without
+        // a word, which reads here as a broken pipe or a closed connection.
         let mut response = sender
             .send_request(request)
             .await
             .map_err(|_| Closed(refused_message()))?;
         if response.status() != StatusCode::SWITCHING_PROTOCOLS {
             bail!(
-                "Amberite Core answered {} to its RPC socket; it may be older than this copal CLI",
+                "Amberite Core answered {} to its RPC socket; it may be older than this core-cli",
                 response.status()
             );
         }

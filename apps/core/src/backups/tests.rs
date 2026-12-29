@@ -111,7 +111,7 @@ async fn a_backup_holds_the_world_and_settings_and_restores_them() {
     assert_eq!(
         entries(&zip),
         [
-            "copal-backup.json",
+            "core-backup.json",
             "server.properties",
             "world/",
             "world/level.dat",
@@ -539,7 +539,7 @@ fn restore_left_behind(setup: &Setup) -> bool {
         })
     };
     named(setup.paths.backups().join(&setup.server), "restore-")
-        || named(setup.paths.server(&setup.server), ".copal-restore-")
+        || named(setup.paths.server(&setup.server), ".core-restore-")
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! The `copal` command line: managing Core on this machine. Servers are created and managed in
+//! The `core-cli` command line: managing Core on this machine. Servers are created and managed in
 //! the App; here they are only listed, started and stopped.
 //!
 //! `setup`, `uninstall`, `run`, and the hidden `core`, `shim` and `store` work on this machine
@@ -33,11 +33,11 @@ use serde_json::Value;
 pub use client::Client;
 use ui::Ui;
 
-// No about line: `copal` alone prints the commands and nothing else.
+// No about line: `core-cli` alone prints the commands and nothing else.
 #[derive(Debug, Parser)]
 #[command(
-    name = "copal",
-    bin_name = "copal",
+    name = "core-cli",
+    bin_name = "core-cli",
     version,
     disable_version_flag = true,
     styles = ui::help_styles(),
@@ -53,7 +53,7 @@ pub struct Cli {
     /// Print the version.
     #[arg(short = 'V', short_alias = 'v', long, action = clap::ArgAction::Version)]
     version: Option<bool>,
-    /// Write everything to this file instead of the terminal. `copal` passes it to itself when
+    /// Write everything to this file instead of the terminal. `core-cli` passes it to itself when
     /// it reruns a command as admin.
     #[arg(long, hide = true)]
     pub elevated_output: Option<PathBuf>,
@@ -68,13 +68,13 @@ pub enum Command {
         alias = "info",
         after_help = "\
 Examples:
-  copal status          Everything at a glance
-  copal status --json   The same, for scripts and agents
+  core-cli status          Everything at a glance
+  core-cli status --json   The same, for scripts and agents
 
 Tips:
   Allocated is set aside for servers but not used yet: each server's memory limit, and the disk
   space you promised to sharing.
-  Every server, on or off: copal list. Why one stopped: copal logs <server>."
+  Every server, on or off: core-cli list. Why one stopped: core-cli logs <server>."
     )]
     Status,
     /// Every server: online, with problems, and offline.
@@ -84,9 +84,9 @@ Tips:
         alias = "ps",
         after_help = "\
 Examples:
-  copal list            Every server
-  copal list --online   Only the ones that are on
-  copal list --json     For scripts and agents
+  core-cli list            Every server
+  core-cli list --online   Only the ones that are on
+  core-cli list --json     For scripts and agents
 
 Tips:
   A server is named by its name or the start of its id; ids are in --json.
@@ -101,10 +101,10 @@ Tips:
     /// Start servers. No name: pick from a list.
     #[command(after_help = "\
 Examples:
-  copal start Survival          Start one and wait until players can join
-  copal start Survival Lobby    Start several, one after the other
-  copal start --all             Start every server that is off
-  copal start Survival --no-wait
+  core-cli start Survival          Start one and wait until players can join
+  core-cli start Survival Lobby    Start several, one after the other
+  core-cli start --all             Start every server that is off
+  core-cli start Survival --no-wait
 
 Tips:
   The first start asks you to accept the Minecraft EULA; --accept-eula accepts it for scripts.")]
@@ -125,9 +125,9 @@ Tips:
     /// Save and stop servers. No name: pick from a list.
     #[command(after_help = "\
 Examples:
-  copal stop Survival           Save the world and stop
-  copal stop --all              Stop every server
-  copal stop Survival --kill    End one that no longer answers, without saving
+  core-cli stop Survival           Save the world and stop
+  core-cli stop --all              Stop every server
+  core-cli stop Survival --kill    End one that no longer answers, without saving
 
 Tips:
   With players online it asks first; --yes stops it anyway.")]
@@ -148,8 +148,8 @@ Tips:
     /// Stop servers and start them again. No name: pick from a list.
     #[command(after_help = "\
 Examples:
-  copal restart Survival    Save, stop and start again
-  copal restart --all
+  core-cli restart Survival    Save, stop and start again
+  core-cli restart --all
 
 Tips:
   With players online it asks first; --yes restarts it anyway.")]
@@ -171,12 +171,12 @@ Tips:
         alias = "join",
         after_help = "\
 Examples:
-  copal address Survival    Print it and copy it
-  copal address             Pick a server
+  core-cli address Survival    Print it and copy it
+  core-cli address             Pick a server
 
 Tips:
   The address on your network works for players on the same Wi-Fi or cable. The one from the
-  internet works for everyone, once your router lets them in: copal network."
+  internet works for everyone, once your router lets them in: core-cli network."
     )]
     Address {
         /// The server's name, or the start of its id.
@@ -189,8 +189,8 @@ Tips:
         alias = "link",
         after_help = "\
 Examples:
-  copal login             Show a one-time code and open Amberite to approve it
-  copal login --no-wait   Show the code and leave
+  core-cli login             Show a one-time code and open Amberite to approve it
+  core-cli login --no-wait   Show the code and leave
 
 Tips:
   Only enter the code if you started this. It expires after 15 minutes."
@@ -220,12 +220,12 @@ Tips:
         alias = "netcheck",
         after_help = "\
 Examples:
-  copal network        Who can reach it, and through what
-  copal network fix    Open this computer's firewall and try the router again
+  core-cli network        Who can reach it, and through what
+  core-cli network fix    Open this computer's firewall and try the router again
 
 Tips:
   Amberite Core asks your router to forward its ports by itself, every few minutes. When the
-  router won't, copal network says why and what to change in the router."
+  router won't, core-cli network says why and what to change in the router."
     )]
     Network {
         #[command(subcommand)]
@@ -237,9 +237,9 @@ Tips:
         alias = "diagnose",
         after_help = "\
 Examples:
-  copal doctor        Every check, in short
-  copal doctor -v     The full report, to paste when asking for help
-  copal doctor fix    Fix what can be fixed, asking first
+  core-cli doctor        Every check, in short
+  core-cli doctor -v     The full report, to paste when asking for help
+  core-cli doctor fix    Fix what can be fixed, asking first
 
 Tips:
   Exits with 1 when a check fails, and with 0 when there are only warnings."
@@ -250,15 +250,15 @@ Tips:
         /// Print the full report, to paste when asking for help.
         #[arg(short, long, alias = "report")]
         verbose: bool,
-        /// The same as copal doctor fix.
+        /// The same as core-cli doctor fix.
         #[arg(long, hide = true)]
         fix: bool,
-        /// Apply only the fixes for these checks. `copal doctor` passes it when it reruns as
+        /// Apply only the fixes for these checks. `core-cli doctor` passes it when it reruns as
         /// admin.
         #[arg(long, hide = true)]
         only: Vec<String>,
     },
-    /// The same as copal doctor fix.
+    /// The same as core-cli doctor fix.
     #[command(hide = true, alias = "repair")]
     Fix {
         /// Fix everything that can be fixed, without asking.
@@ -271,11 +271,11 @@ Tips:
         alias = "df",
         after_help = "\
 Examples:
-  copal storage            Everything, by kind, and what you can free
-  copal storage servers    Each server's world and backups
-  copal storage content    Mods, packs and Java, kept once and shared by every server
-  copal storage clean      Choose what to remove
-  copal storage limit 5    Keep up to 5 GB of unused downloads
+  core-cli storage            Everything, by kind, and what you can free
+  core-cli storage servers    Each server's world and backups
+  core-cli storage content    Mods, packs and Java, kept once and shared by every server
+  core-cli storage clean      Choose what to remove
+  core-cli storage limit 5    Keep up to 5 GB of unused downloads
 
 Tips:
   Sizes take GB by default: 5, 500MB and 1TB all work."
@@ -289,10 +289,10 @@ Tips:
         alias = "share",
         after_help = "\
 Examples:
-  copal sharing                Use, limits, and what it holds
-  copal sharing off            Stop lending space to other people's shares
-  copal sharing limit 20       Lend at most 20 GB
-  copal sharing limit --daily 5    Send at most 5 GB a day
+  core-cli sharing                Use, limits, and what it holds
+  core-cli sharing off            Stop lending space to other people's shares
+  core-cli sharing limit 20       Lend at most 20 GB
+  core-cli sharing limit --daily 5    Send at most 5 GB a day
 
 Tips:
   Your own shares are kept whether this is on or off."
@@ -308,12 +308,12 @@ Tips:
         alias = "activity",
         after_help = "\
 Examples:
-  copal logs                What happened today, newest at the bottom
-  copal logs Survival       Only Survival
-  copal logs --problems     Only crashes, freezes and failures, each with what to do
-  copal logs -f             Keep showing new events
-  copal logs --debug        Everything Amberite Core wrote, for bug reports
-  copal logs --last 2h --json    For scripts and agents
+  core-cli logs                What happened today, newest at the bottom
+  core-cli logs Survival       Only Survival
+  core-cli logs --problems     Only crashes, freezes and failures, each with what to do
+  core-cli logs -f             Keep showing new events
+  core-cli logs --debug        Everything Amberite Core wrote, for bug reports
+  core-cli logs --last 2h --json    For scripts and agents
 
 Tips:
   In a terminal, ←→ moves between days. Piped, it prints and leaves."
@@ -344,11 +344,11 @@ Tips:
         args_conflicts_with_subcommands = true,
         after_help = "\
 Examples:
-  copal update                  Install the newest version
-  copal update check            Only look; exits 100 when there is one
-  copal update rollback         Go back to the version before
-  copal update channel beta     Get beta versions
-  copal update auto off         Stop updating by itself"
+  core-cli update                  Install the newest version
+  core-cli update check            Only look; exits 100 when there is one
+  core-cli update rollback         Go back to the version before
+  core-cli update channel beta     Get beta versions
+  core-cli update auto off         Stop updating by itself"
     )]
     Update {
         #[command(subcommand)]
@@ -385,13 +385,13 @@ Tips:
     /// Set Amberite Core up as a service on this machine. The installer runs this once, as admin.
     #[command(hide = true)]
     Setup {
-        /// The account that may use the copal CLI. Defaults to the one running setup.
+        /// The account that may use core-cli. Defaults to the one running setup.
         #[arg(long)]
         owner: Option<String>,
-        /// Set up this copal even when Amberite Core has updated itself to a newer version.
+        /// Set up this core-cli even when Amberite Core has updated itself to a newer version.
         #[arg(long)]
         allow_downgrade: bool,
-        /// Do not add copal to PATH.
+        /// Do not add core-cli to PATH.
         #[arg(long)]
         no_modify_path: bool,
     },
@@ -402,7 +402,7 @@ Tips:
         #[arg(long, hide = true)]
         service: bool,
     },
-    /// Amberite Core itself, as `copal run` starts it. Not for people.
+    /// Amberite Core itself, as `core-cli run` starts it. Not for people.
     #[command(hide = true)]
     Core,
     /// Supervise one run of a server. Amberite Core starts this; it is not for people.
@@ -616,7 +616,7 @@ pub fn finish(ui: &Ui, json: bool, result: Result<Done>) -> u8 {
 }
 
 /// An error as a person reads it: what is wrong, and the next step when there is one. A Core
-/// that does not answer is said the way `copal` alone says it.
+/// that does not answer is said the way `core-cli` alone says it.
 fn describe(error: &color_eyre::Report) -> (String, Option<String>) {
     let unreachable = error
         .is::<client::Unreachable>()
@@ -742,7 +742,7 @@ pub async fn run(command: Option<Command>, json: bool) -> u8 {
         }
         Some(Command::Version) => {
             if !json {
-                println!("copal {}", env!("CARGO_PKG_VERSION"));
+                println!("core-cli {}", env!("CARGO_PKG_VERSION"));
             }
             Ok(Done::ok(
                 &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),

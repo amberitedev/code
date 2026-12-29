@@ -1,19 +1,19 @@
 //! The shared file pool's store: encrypted objects named by hash, kept
 //! for versions a backend-signed ticket names, served to whoever holds a fetch ticket.
 //!
-//! It runs as `copal store`, a child process Copal starts and supervises, and is reached only
-//! through Copal: Copal forwards `/store/...` from its own address and port to the store's HTTP
-//! listener on `127.0.0.1`, unread. The store has no identity of its own: no backend record, key,
-//! or sign-in, no database, and neither Copal's backend key nor its TLS key, so a compromise of
-//! it yields none. What it holds reaches the backend in Copal's reports.
+//! It runs as `core-cli store`, a child process the Core starts and supervises, and is reached only
+//! through the Core: the Core forwards `/store/...` from its own address and port to the store's
+//! HTTP listener on `127.0.0.1`, unread. The store has no identity of its own: no backend record,
+//! key, or sign-in, no database, and neither the Core's backend key nor its TLS key, so a
+//! compromise of it yields none. What it holds reaches the backend in the Core's reports.
 //!
-//! Copal manages it over its stdin and stdout ([`local`]): the store says where it listens, then
-//! answers status, drop, and config calls. Only Copal holds the pipes, so the calls need no
-//! token. Closing stdin stops the store. stderr is its log, which Copal copies into its own.
+//! The Core manages it over its stdin and stdout ([`local`]): the store says where it listens, then
+//! answers status, drop, and config calls. Only the Core holds the pipes, so the calls need no
+//! token. Closing stdin stops the store. stderr is its log, which the Core copies into its own.
 //!
 //! Its routes are `StoreApi` in `@amberite/contracts/store` ([`server`]), and [`client`] is how
 //! everyone else calls them. [`keys`] and [`tickets`] check the backend's tickets, for the store
-//! and for Copal's own sign-in.
+//! and for the Core's own sign-in.
 
 pub mod client;
 pub mod keys;
@@ -55,7 +55,7 @@ use objects::{Index, Layout, ListExt, ListState, ObjectExt};
 
 const GC_EVERY: Duration = Duration::from_secs(10 * 60);
 
-/// `copal store`, as Copal starts it.
+/// `core-cli store`, as the Core starts it.
 #[derive(Debug, clap::Args)]
 pub struct Args {
     /// The store's own folder.
@@ -153,7 +153,7 @@ impl Store {
             keys,
             allow_private_sources,
             client: client::StoreClient::new(concat!(
-                "copal-store/",
+                "amberite-core-store/",
                 env!("CARGO_PKG_VERSION")
             )),
             caps: Mutex::new(caps),
@@ -353,14 +353,14 @@ impl Store {
     }
 }
 
-/// `copal store`: serve until stdin closes, which is how Copal stops it.
+/// `core-cli store`: serve until stdin closes, which is how the Core stops it.
 pub async fn main(args: Args) -> Result<()> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "sharing_storage=info".into()),
         )
-        // Copal writes each line into its own log, which adds the time.
+        // The Core writes each line into its own log, which adds the time.
         .without_time()
         .with_ansi(false)
         .with_writer(std::io::stderr)
@@ -370,7 +370,7 @@ pub async fn main(args: Args) -> Result<()> {
     let layout = Layout::new(&args.data_dir);
     let keys = keys::load_file(
         layout.keys(),
-        keys::http(concat!("copal-store/", env!("CARGO_PKG_VERSION"))),
+        keys::http(concat!("amberite-core-store/", env!("CARGO_PKG_VERSION"))),
         backend_url.as_deref(),
     );
     let store = Arc::new(
@@ -420,7 +420,7 @@ pub async fn main(args: Args) -> Result<()> {
         served = server.serve(server::app(Arc::clone(&store))) => served?,
         local = local => {
             if let Err(error) = local {
-                warn!(%error, "lost the pipes to Copal");
+                warn!(%error, "lost the pipes to the Core");
             }
         }
     }

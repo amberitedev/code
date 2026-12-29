@@ -1,14 +1,18 @@
 [package]
-name = "copal"
+name = "amberite-core"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
-description = "Copal, Amberite's self-hosted Minecraft server manager"
+description = "The Amberite Core, a self-hosted Minecraft server manager"
 repository.workspace = true
 
 [package.metadata.cargo-shear]
 # Only the code rsfx generates for `CoreRpcs` names their types, and cargo-shear can't see it.
 ignored = ["minecraft-meta-manifest", "modrinth-content-management"]
+
+[[bin]]
+name = "core-cli"
+path = "src/main.rs"
 
 [dependencies]
 axum = { version = "0.8.4", features = ["multipart", "ws"] }
@@ -29,7 +33,7 @@ crab_nat = "0.8.1"
 dunce = { workspace = true }
 # The engine runs this Core's instances, as it runs the App's.
 engine = { workspace = true }
-# Total and free space of the data folder's disk, for `copal doctor` and `copal storage`.
+# Total and free space of the data folder's disk, for `core-cli doctor` and `core-cli storage`.
 fs4 = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
@@ -40,7 +44,7 @@ igd-next = { version = "0.17.1", features = ["aio_tokio"] }
 # The ids Minecraft gives players on a server with `online-mode=false`.
 md-5 = "0.11.0"
 minecraft-meta-manifest = { workspace = true }
-# Checks the signature on Copal release manifests.
+# Checks the signature on the Core's release manifests.
 minisign-verify = "0.2.4"
 modrinth-content-management = { workspace = true }
 netdev = "0.46.3"
@@ -59,12 +63,12 @@ sha2 = { workspace = true }
 # Free disk space, checked before backups and the store write.
 shared = { workspace = true }
 sharing = { workspace = true }
-# The shared file pool's store, run as `copal store`, and the ticket keys it shares with Core.
+# The shared file pool's store, run as `core-cli store`, and the ticket keys it shares with Core.
 sharing-storage = { workspace = true }
 # Listening on IPv6 next to IPv4.
 socket2 = "0.6.5"
 sqlx = { workspace = true, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
-# This computer's OS and version, for `copal doctor --verbose`. The engine builds it already.
+# This computer's OS and version, for `core-cli doctor --verbose`. The engine builds it already.
 sysinfo = { workspace = true, features = ["system"] }
 tempfile = { workspace = true }
 thiserror = { workspace = true }

@@ -90,7 +90,7 @@ export type SortOrder = typeof SortOrder.Type
 /** Who or what caused an entry of the activity log. */
 export const ActionUser = Schema.TaggedUnion({
 	User: { userId: Schema.String },
-	/** The `copal` CLI on the Core's own machine. */
+	/** `core-cli` on the Core's own machine. */
 	Cli: {},
 	Schedule: {},
 	CrashRestart: {},

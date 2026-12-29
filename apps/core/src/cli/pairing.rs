@@ -1,4 +1,5 @@
-//! `copal login` and `copal logout`: joining this Core to an Amberite account, and leaving it.
+//! `core-cli login` and `core-cli logout`: joining this Core to an Amberite account, and leaving
+//! it.
 
 use std::time::Duration;
 
@@ -13,15 +14,15 @@ use super::{
 };
 use crate::access::pairing::time_left;
 
-/// `copal login`: show the code, then wait until it is approved in the App, opening the App on
-/// Enter. Outside a terminal, and with `no_wait`, it shows the code and leaves: `copal status`
+/// `core-cli login`: show the code, then wait until it is approved in the App, opening the App on
+/// Enter. Outside a terminal, and with `no_wait`, it shows the code and leaves: `core-cli status`
 /// says when it is approved.
 pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
     ui.begin();
     let mut status = client.call(GetPairing {}).await?;
     if status.paired {
         ui.say(Mark::Done, paired(&status));
-        ui.outro("To use another account, first: copal logout");
+        ui.outro("To use another account, first: core-cli logout");
         return Ok(Done::ok(&status));
     }
     if status.code.is_none() {
@@ -45,7 +46,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
     }
     if no_wait || !ui.terminal() {
         show(ui, &status, false);
-        ui.outro("Check whether it is approved with: copal status");
+        ui.outro("Check whether it is approved with: core-cli status");
         return Ok(Done::ok(&status));
     }
     #[cfg(unix)]
@@ -97,7 +98,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
             None => {
                 spinner.clear();
                 ui.outro(
-                    "Stopped waiting. Check whether it is approved with: copal status",
+                    "Stopped waiting. Check whether it is approved with: core-cli status",
                 );
                 return Ok(Done::ok(&status));
             }
@@ -109,7 +110,7 @@ pub async fn pair(ui: &Ui, client: &Client, no_wait: bool) -> Result<Done> {
         }
         if status.code.is_none() {
             spinner.failed("Code expired, and Amberite sent no new one");
-            ui.outro("Try again with: copal login");
+            ui.outro("Try again with: core-cli login");
             return Ok(Done::failed(&status));
         }
         spinner.done("Code expired. Here is a new one");
@@ -269,12 +270,12 @@ async fn approved_or_replaced(
     }
 }
 
-/// `copal logout`.
+/// `core-cli logout`.
 pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     ui.begin();
     let status = client.call(GetPairing {}).await?;
     if !status.paired {
-        ui.outro("Not logged in. Log in with: copal login");
+        ui.outro("Not logged in. Log in with: core-cli login");
         return Ok(Done::ok(&status));
     }
     if !yes {
@@ -303,7 +304,7 @@ pub async fn unpair(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
             error.wrap_err("Still logged in")
         } else {
             error.wrap_err(
-                "Logging out was not confirmed. Check with: copal status",
+                "Logging out was not confirmed. Check with: core-cli status",
             )
         });
     }

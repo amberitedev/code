@@ -1,7 +1,7 @@
 //! The one queued backup engine. A backup is a zip of the server's worlds and a short list of
-//! settings files, in `backups/<server>/<backup>.zip`, which only `copal` can reach. Creates and
-//! restores queue in `backup_operations` and run one at a time, so a schedule, an update, and a
-//! person never copy at once.
+//! settings files, in `backups/<server>/<backup>.zip`, which only `amberite-core` can reach.
+//! Creates and restores queue in `backup_operations` and run one at a time, so a schedule, an
+//! update, and a person never copy at once.
 //!
 //! A running server is backed up hot: Core asks its shim to hold autosave off (the shim turns it
 //! back on itself after ten minutes, should Core never come back), runs `save-all flush`, waits
@@ -10,7 +10,7 @@
 //! cycle can still make a hot backup slightly inconsistent; that is accepted, but a file that
 //! grows past the size listed fails the backup rather than filling the disk.
 //!
-//! Every backup holds `copal-backup.json`, naming the world folders and settings files it speaks
+//! Every backup holds `core-backup.json`, naming the world folders and settings files it speaks
 //! for. A restore reads and checks the whole backup first, moves exactly those roots aside into
 //! a folder of its own in `backups/<server>/`, which servers cannot reach, unpacks the backup in
 //! their place, and puts the old ones back if that fails. Its journal lets a Core that stopped
@@ -69,7 +69,7 @@ const SAVE_WAIT: Duration = Duration::from_secs(120);
 /// is on again.
 const HOLD_MARGIN: Duration = Duration::from_secs(30);
 /// What a backup holds, inside it.
-const MANIFEST: &str = "copal-backup.json";
+const MANIFEST: &str = "core-backup.json";
 /// A restore's journal, in its folder.
 const JOURNAL: &str = "swap.json";
 /// Backup slots per server, scheduled and manual together: what the App's backups page shows.

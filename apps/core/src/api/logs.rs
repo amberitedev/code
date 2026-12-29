@@ -1,4 +1,4 @@
-//! `GetLogs`: Core's own log, which only `copal` can read on disk. Owner only.
+//! `GetLogs`: Core's own log, which only `amberite-core` can read on disk. Owner only.
 
 use std::{
     collections::VecDeque,
@@ -125,7 +125,7 @@ fn logs(dir: &Path) -> Vec<(PathBuf, Option<NaiveDate>)> {
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let day = name
-                .strip_prefix("copal.")?
+                .strip_prefix("core.")?
                 .strip_suffix(".log")
                 .and_then(|day| day.parse().ok());
             Some((entry.path(), day))
@@ -148,29 +148,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let write = |day: &str, lines: &[&str]| {
             std::fs::write(
-                dir.path().join(format!("copal.{day}.log")),
+                dir.path().join(format!("core.{day}.log")),
                 lines.join("\n"),
             )
             .unwrap();
         };
         write(
             "2026-12-01",
-            &["2026-12-01T10:00:00.000000Z  INFO copal: too early"],
+            &["2026-12-01T10:00:00.000000Z  INFO core_cli: too early"],
         );
         write(
             "2026-12-02",
             &[
-                "2026-12-02T09:59:59.999999Z  INFO copal: just before",
-                "2026-12-02T10:00:00.000000Z  WARN copal: first",
+                "2026-12-02T09:59:59.999999Z  INFO core_cli: just before",
+                "2026-12-02T10:00:00.000000Z  WARN core_cli: first",
                 "  a second line of the first",
-                "2026-12-02T23:00:00.000000Z  INFO copal: second",
+                "2026-12-02T23:00:00.000000Z  INFO core_cli: second",
             ],
         );
         write(
             "2026-12-03",
             &[
-                "2026-12-03T01:00:00.000000Z  INFO copal: third",
-                "2026-12-03T02:00:00.000000Z  INFO copal: at the end",
+                "2026-12-03T01:00:00.000000Z  INFO core_cli: third",
+                "2026-12-03T02:00:00.000000Z  INFO core_cli: at the end",
             ],
         );
         std::fs::write(dir.path().join("launcher.2026-12-02.log"), "not Core")
@@ -182,10 +182,10 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "2026-12-02T10:00:00.000000Z  WARN copal: first",
+                "2026-12-02T10:00:00.000000Z  WARN core_cli: first",
                 "  a second line of the first",
-                "2026-12-02T23:00:00.000000Z  INFO copal: second",
-                "2026-12-03T01:00:00.000000Z  INFO copal: third",
+                "2026-12-02T23:00:00.000000Z  INFO core_cli: second",
+                "2026-12-03T01:00:00.000000Z  INFO core_cli: third",
             ]
         );
         assert!(!more);

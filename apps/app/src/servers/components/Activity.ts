@@ -296,7 +296,7 @@ export const NearEnd = Mount.make('ActivityNearEnd', {}, (element: HTMLElement) 
 	}),
 )
 
-/** Who did it. Only people and the `copal` CLI are in the log. */
+/** Who did it. Only people and `core-cli` are in the log. */
 const actorOf = (entry: ActionEntry, users: Readonly<Record<string, ActivityUser>>) => {
 	if (entry.actor._tag !== 'User') return { name: 'Core CLI', avatarUrl: null }
 	const user = users[entry.actor.userId]

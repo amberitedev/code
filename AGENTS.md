@@ -97,7 +97,7 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `packages/sharing` - Rust. What a share is, and moving one to and from friends. Never touches an instance.
 - `packages/engine` - Rust. What the App and a Core both do to an instance. Never imports a host.
 - `apps/desktop` - Rust and Tauri. Desktop-only features, in `apps/desktop/src/<domain>`.
-- `apps/core` - Rust. The Core, shipped as Copal.
+- `apps/core` - Rust. The Core, package `amberite-core`, with its CLI `core-cli`.
 - `apps/backend` - TypeScript on Cloudflare Workers. Accounts, friends and share details.
 - `packages/contracts` - TypeScript. Effect schemas and RPC groups for every program. No logic.
 - `packages/shared` - Rust and TypeScript. Rules and constants more than one program needs, and small helpers. Each TypeScript file is its own import path, such as `@amberite/shared/markdown`, so one helper never loads another's dependencies.

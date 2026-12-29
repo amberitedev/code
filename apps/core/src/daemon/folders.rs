@@ -1,10 +1,10 @@
 //! Creating the data folder with the owner and permissions `paths::FOLDERS` lists.
 //!
-//! Linux and macOS: `copal` owns everything. Folders `copal-servers` may use belong to its group
-//! and carry the setgid bit, so what Core creates inside them belongs to that group too; `copal`
-//! is a member of the group, so it can read what servers write. Windows: each folder gets its own
-//! permissions instead of inheriting them from `ProgramData`, and inheritable entries carry them
-//! to everything inside.
+//! Linux and macOS: `amberite-core` owns everything. Folders `amberite-servers` may use belong to
+//! its group and carry the setgid bit, so what Core creates inside them belongs to that group too;
+//! `amberite-core` is a member of the group, so it can read what servers write. Windows: each
+//! folder gets its own permissions instead of inheriting them from `ProgramData`, and inheritable
+//! entries carry them to everything inside.
 
 use color_eyre::eyre::{Result, WrapErr};
 
@@ -13,7 +13,7 @@ use super::{
     paths::{FOLDERS, Paths},
 };
 
-/// Create every folder that is missing. With `accounts` (`copal setup`), also set each
+/// Create every folder that is missing. With `accounts` (`core-cli setup`), also set each
 /// folder's owner and permissions; without (development), leave them as the OS makes them.
 pub fn create(paths: &Paths, accounts: Option<&Accounts>) -> Result<()> {
     let create = |path: &std::path::Path| {
@@ -45,7 +45,7 @@ pub fn create(paths: &Paths, accounts: Option<&Accounts>) -> Result<()> {
     Ok(())
 }
 
-/// Create a folder inside `servers/`, where `copal-servers` may write: a server's folder, or one
+/// Create a folder inside `servers/`, where `amberite-servers` may write: a server's folder, or one
 /// inside it such as `tmp`. Its parent must exist. A mod can plant a link where the folder should
 /// be, so a link is refused rather than followed: Core never chmods or writes through one.
 pub fn create_server_folder(path: &std::path::Path) -> std::io::Result<()> {
@@ -86,7 +86,7 @@ pub fn create_server_folder(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Let `copal-servers` read everything in `path`, a folder it may read such as `meta/`, and run
+/// Let `amberite-servers` read everything in `path`, a folder it may read such as `meta/`, and run
 /// what its owner may run. The engine writes files only their owner can read. Links are left
 /// alone. Nothing to do on Windows, where a new file inherits its folder's permissions.
 pub fn open_to_servers(path: &std::path::Path) -> std::io::Result<()> {
@@ -147,7 +147,7 @@ mod platform {
 
     pub fn set_root(root: &Path, accounts: &Accounts) -> Result<()> {
         chown(root, Some(accounts.core.uid), Some(accounts.core.gid))?;
-        // Listable by everyone, so the owner can reach `copal.sock`.
+        // Listable by everyone, so the owner can reach `core.sock`.
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755))?;
         // `config.toml` and the socket; the folders are handled by `set`.
         for entry in std::fs::read_dir(root)? {
@@ -164,13 +164,13 @@ mod platform {
         Ok(())
     }
 
-    /// Give everything inside `path` to `copal` and `group`. Data kept from an earlier install
-    /// belongs to accounts that no longer exist. Links are skipped, never followed; install
+    /// Give everything inside `path` to `amberite-core` and `group`. Data kept from an earlier
+    /// install belongs to accounts that no longer exist. Links are skipped, never followed; install
     /// refuses to run while a server runs, so nothing swaps entries during the walk.
     ///
     /// With `group_writes` (`servers/`), the group also gets read and write on every entry.
-    /// Minecraft writes files such as `level.dat` as 0600, so once `copal` owns them the group
-    /// is the only way `copal-servers` can still open its own world.
+    /// Minecraft writes files such as `level.dat` as 0600, so once `amberite-core` owns them the
+    /// group is the only way `amberite-servers` can still open its own world.
     ///
     /// A file with more than one hard link is skipped too, and named in install's output. A
     /// mod can hard-link a file it may read, such as one in `meta/`, into its server
@@ -310,7 +310,7 @@ mod platform {
     /// Read, write, and delete, without changing permissions.
     const MODIFY: &str = "0x1301bf";
 
-    /// SYSTEM, Administrators, and `copal` have full control everywhere.
+    /// SYSTEM, Administrators, and `amberite-core` have full control everywhere.
     fn base(accounts: &Accounts) -> String {
         format!(
             "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{})",

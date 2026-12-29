@@ -1,6 +1,6 @@
-//! Core's side of the store ([`sharing_storage`]): keep `copal store` running, restarting it when
-//! it dies, forward `/store/...` to it, keep it to the owner's settings over its local API, and
-//! report what it holds to the backend (`ReportStorage`, sent by `access::sync`).
+//! Core's side of the store ([`sharing_storage`]): keep `core-cli store` running, restarting it
+//! when it dies, forward `/store/...` to it, keep it to the owner's settings over its local API,
+//! and report what it holds to the backend (`ReportStorage`, sent by `access::sync`).
 //!
 //! The store always runs. The owner's setting only says whether this Core offers storage to
 //! other people's shares; off, the Core runs privately and the backend places only its owner's
@@ -90,7 +90,7 @@ const HOP_HEADERS: [&str; 8] = [
     "transfer-encoding",
 ];
 
-/// The store's local API, over the pipes of the running `copal store`.
+/// The store's local API, over the pipes of the running `core-cli store`.
 type Local = Client<ChildStdin, ChildStdout>;
 
 /// The cap when the owner set none: a tenth of the free space, at most 20 GiB and at least
@@ -335,7 +335,7 @@ impl Storage {
         }
     }
 
-    /// Start `copal store` and connect to its local API.
+    /// Start `core-cli store` and connect to its local API.
     async fn spawn(
         &self,
         settings: Settings,
@@ -375,7 +375,7 @@ impl Storage {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                info!(target: "copal::store", "{line}");
+                info!(target: "core_cli::store", "{line}");
             }
         });
         let stdin = child.stdin.take().expect("stdin is piped");

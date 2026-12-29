@@ -1,10 +1,10 @@
-//! The backend's public ticket keys, and the check every ticket starts with. Copal's sign-in and
+//! The backend's public ticket keys, and the check every ticket starts with. The Core's sign-in and
 //! the store's tickets both verify with [`Keys::verify`] and differ only in the claims they then
 //! require.
 //!
 //! The keys are kept so tickets verify while the backend is down, refreshed once a day, and
 //! refetched when a ticket names a key that is not known, at most once every ten minutes. Where
-//! they are kept is the caller's [`Persist`]: Copal's database, or the store's `keys.json`.
+//! they are kept is the caller's [`Persist`]: the Core's database, or the store's `keys.json`.
 
 use std::{
     collections::HashMap,
@@ -312,7 +312,7 @@ impl<'a> Unverified<'a> {
     }
 }
 
-/// Signing tickets the way the backend does, for tests here and in Copal.
+/// Signing tickets the way the backend does, for tests here and in the Core.
 #[cfg(any(test, feature = "testing"))]
 pub mod test_support {
     use ring::{

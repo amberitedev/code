@@ -84,7 +84,7 @@ pub fn args(
     }
     args.extend([
         format!("-Djava.io.tmpdir={}", dir.join("tmp").display()),
-        // `copal-servers` has no home folder.
+        // `amberite-servers` has no home folder.
         format!("-Duser.home={}", dir.display()),
     ]);
     args.extend(server_args);

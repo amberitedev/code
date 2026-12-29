@@ -32,7 +32,8 @@ CREATE TABLE core (
     storage_egress_cap INTEGER NOT NULL DEFAULT 53687091200
 );
 
--- The pairing code this Core is showing, shared by every copal process on this data folder. One row.
+-- The pairing code this Core is showing, shared by every core-cli process on this data folder. One
+-- row.
 CREATE TABLE pairing (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     code TEXT NOT NULL,

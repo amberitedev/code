@@ -1,5 +1,5 @@
-//! `copal list`, `copal start` and `copal stop`. A server is named by its name, or the start of
-//! its id. Everything else about a server is done in the App.
+//! `core-cli list`, `core-cli start` and `core-cli stop`. A server is named by its name, or the
+//! start of its id. Everything else about a server is done in the App.
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use crate::core_rpcs::{AcceptEula, GetEula, SetPower, WatchServers};
 
 rsfx::import!({ PowerAction, Server, ServerPower } from "@amberite/contracts/core");
 
-/// `copal list`: every server, in three groups. With `online`, only the ones that are on.
+/// `core-cli list`: every server, in three groups. With `online`, only the ones that are on.
 pub async fn list(ui: &Ui, client: &Client, online: bool) -> Result<Done> {
     ui.begin();
     let mut servers = all(client).await?;
@@ -44,7 +44,7 @@ pub async fn list(ui: &Ui, client: &Client, online: bool) -> Result<Done> {
 }
 
 pub const NO_SERVERS: &str = "No servers yet. Create one in Amberite.";
-const NONE_ONLINE: &str = "No server is on. Start one with: copal start";
+const NONE_ONLINE: &str = "No server is on. Start one with: core-cli start";
 
 /// Which group a server is shown in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,8 +88,8 @@ pub fn group(server: &Server) -> Group {
 }
 
 /// Each group that has servers, as one block: its title, then a row per server, lined up
-/// across every group. `columns` adds the column titles and the join address, for `copal list`;
-/// `copal status` shows less.
+/// across every group. `columns` adds the column titles and the join address, for `core-cli list`;
+/// `core-cli status` shows less.
 pub fn groups(
     servers: &[Server],
     columns: bool,
@@ -206,7 +206,7 @@ fn problem(server: &Server) -> String {
     format!(
         "{}  {}",
         draw::ink("Crashed", draw::BAD),
-        draw::hint("Start it again:", &format!("copal start {name}"))
+        draw::hint("Start it again:", &format!("core-cli start {name}"))
     )
 }
 
@@ -219,13 +219,13 @@ pub fn next_step(servers: &[Server]) -> String {
         let name = argument(&super::safe(&server.name), &server.server_id);
         return draw::hint(
             "See why it crashed with",
-            &format!("copal logs {name} -p"),
+            &format!("core-cli logs {name} -p"),
         );
     }
     if servers.iter().all(|server| group(server) == Group::Offline) {
-        return draw::hint("Start one with", "copal start");
+        return draw::hint("Start one with", "core-cli start");
     }
-    draw::hint("Where players join one:", "copal address <name>")
+    draw::hint("Where players join one:", "core-cli address <name>")
 }
 
 /// One line per server, for scripts: name, state, what it runs, its port, who is online, and its
@@ -271,7 +271,7 @@ fn runs_drawn(server: &Server) -> String {
     }
 }
 
-/// `copal start`: each server named, every server that is off, or one picked from a list. One
+/// `core-cli start`: each server named, every server that is off, or one picked from a list. One
 /// server is answered with that server, several with a list.
 pub async fn start(
     ui: &Ui,
@@ -345,7 +345,7 @@ pub async fn start(
     })
 }
 
-/// The Minecraft EULA as one `copal start` goes: accepted with its flag, or once asked.
+/// The Minecraft EULA as one `core-cli start` goes: accepted with its flag, or once asked.
 struct Eula {
     flag: bool,
     accepted: bool,
@@ -417,7 +417,7 @@ async fn start_one(
                 server,
                 next: ui
                     .terminal()
-                    .then(|| "Check on it with: copal status".to_owned()),
+                    .then(|| "Check on it with: core-cli status".to_owned()),
                 ok: true,
                 interrupted: false,
             });
@@ -441,7 +441,7 @@ async fn start_one(
             return Ok(Started {
                 server: now.unwrap_or(server),
                 next: Some(format!(
-                    "Stopped waiting. {name} {state}. Check on it with: copal status"
+                    "Stopped waiting. {name} {state}. Check on it with: core-cli status"
                 )),
                 ok: true,
                 interrupted: true,
@@ -464,21 +464,21 @@ async fn start_one(
         ServerPower::Crashed => {
             spinner.failed(format!("{name} crashed while starting"));
             format!(
-                "See why with: copal logs {} -p",
+                "See why with: core-cli logs {} -p",
                 argument(&name, &now.server_id)
             )
         }
         ServerPower::Killed => {
             spinner.failed(format!("{name} was ended before it was ready"));
             format!(
-                "Start it again with: copal start {}",
+                "Start it again with: core-cli start {}",
                 argument(&name, &now.server_id)
             )
         }
         _ => {
             spinner.failed(format!("{name} stopped before it was ready"));
             format!(
-                "See why with: copal logs {} -p",
+                "See why with: core-cli logs {} -p",
                 argument(&name, &now.server_id)
             )
         }
@@ -496,7 +496,10 @@ fn join_at(server: &Server) -> String {
         .iter()
         .map(|(address, place)| format!("{address} ({})", place.short()))
         .collect();
-    format!("Join at {}. Copy it with: copal address", at.join(" or "))
+    format!(
+        "Join at {}. Copy it with: core-cli address",
+        at.join(" or ")
+    )
 }
 
 /// Where a join address works.
@@ -579,7 +582,7 @@ fn on_a_network(ip: std::net::IpAddr) -> bool {
     }
 }
 
-/// `copal address`: where players join a server, each address with who it is for. In a
+/// `core-cli address`: where players join a server, each address with who it is for. In a
 /// terminal the one most people need is copied, since a terminal cannot copy on a click.
 pub async fn address(
     ui: &Ui,
@@ -625,7 +628,7 @@ pub async fn address(
     let name = super::safe(&server.name);
     if at.is_empty() {
         ui.outro(format!(
-            "Players join {name} on port {}. Find this computer's address with: copal network",
+            "Players join {name} on port {}. Find this computer's address with: core-cli network",
             server.net.game_port
         ));
         return Ok(Done::ok(&json));
@@ -656,7 +659,7 @@ pub async fn address(
         String::new()
     } else {
         format!(
-            " {name} is off. Start it with: copal start {}",
+            " {name} is off. Start it with: core-cli start {}",
             argument(&name, &server.server_id)
         )
     };
@@ -692,7 +695,7 @@ async fn accept(ui: &Ui, client: &Client, flag: bool) -> Result<()> {
     Ok(())
 }
 
-/// `copal stop`: each server named, every running one, or one picked from a list. One server
+/// `core-cli stop`: each server named, every running one, or one picked from a list. One server
 /// named or picked is answered with that server as it is now, more with the ones it stopped.
 pub async fn stop(
     ui: &Ui,
@@ -835,7 +838,7 @@ pub async fn stop(
                 () = &mut slow, if !hinted => {
                     hinted = true;
                     let command = format!(
-                        "copal stop {} --kill",
+                        "core-cli stop {} --kill",
                         argument(&name, &server.server_id)
                     );
                     let hint = |command: String| {
@@ -876,7 +879,7 @@ pub async fn stop(
                     )
                 };
                 ui.outro(format!(
-                    "Stopped waiting. Not stopped yet: {}.{kept} Check with: copal status",
+                    "Stopped waiting. Not stopped yet: {}.{kept} Check with: core-cli status",
                     left.join(", ")
                 ));
                 return Ok(Done {
@@ -905,12 +908,16 @@ pub async fn stop(
                 "keeps",
                 "it",
                 format!(
-                    "copal stop {}",
+                    "core-cli stop {}",
                     argument(&super::safe(&server.name), &server.server_id)
                 ),
             ),
-            _ if every => ("keep", "them", "copal stop --all".to_owned()),
-            _ => ("keep", "them", format!("copal stop {}", arguments(&joined))),
+            _ if every => ("keep", "them", "core-cli stop --all".to_owned()),
+            _ => (
+                "keep",
+                "them",
+                format!("core-cli stop {}", arguments(&joined)),
+            ),
         };
         let kill = if kill { " --kill" } else { "" };
         ui.outro(format!(
@@ -947,9 +954,9 @@ pub async fn stop(
     if ui.terminal() {
         let again = arguments(&stopped);
         ui.outro(if stopped.len() == 1 {
-            format!("Start it again with: copal start {again}")
+            format!("Start it again with: core-cli start {again}")
         } else {
-            format!("Start them again with: copal start {again}")
+            format!("Start them again with: core-cli start {again}")
         });
     }
     let done = answer(&stopped, &[]);
@@ -960,7 +967,7 @@ pub async fn stop(
     })
 }
 
-/// `copal restart`: save, stop and start each server again, asking first where players are on.
+/// `core-cli restart`: save, stop and start each server again, asking first where players are on.
 pub async fn restart(
     ui: &Ui,
     client: &Client,
@@ -1012,7 +1019,7 @@ pub async fn restart(
             ui.say(
                 Mark::Info,
                 format!(
-                    "{name} is not on. Start it with: copal start {}",
+                    "{name} is not on. Start it with: core-cli start {}",
                     argument(&name, &server.server_id)
                 ),
             );
@@ -1059,7 +1066,7 @@ pub async fn restart(
         } else {
             failed = true;
             spinner.failed(format!(
-                "{name} did not come back. See why with: copal logs {} -p",
+                "{name} did not come back. See why with: core-cli logs {} -p",
                 argument(&name, &server.server_id)
             ));
         }
@@ -1123,15 +1130,15 @@ fn choose(
         .collect();
     let how = match command {
         "stop" | "restart" => format!(
-            "Name the server: copal {command} <server>, or all of them: copal {command} --all. On: {}",
+            "Name the server: core-cli {command} <server>, or all of them: core-cli {command} --all. On: {}",
             names.join(", ")
         ),
         "start" => format!(
-            "Name the server: copal start <server>, or all of them: copal start --all. Off: {}",
+            "Name the server: core-cli start <server>, or all of them: core-cli start --all. Off: {}",
             names.join(", ")
         ),
         _ => format!(
-            "Name the server: copal {command} <server>. Servers: {}",
+            "Name the server: core-cli {command} <server>. Servers: {}",
             names.join(", ")
         ),
     };
@@ -1181,7 +1188,7 @@ fn picks(servers: &[Server], queries: &[String]) -> Result<Vec<Server>> {
 pub fn pick(servers: &[Server], query: &str) -> Result<Server> {
     // An empty start of an id would name every server.
     if query.trim().is_empty() {
-        bail!("the server name is empty. See copal list");
+        bail!("the server name is empty. See core-cli list");
     }
     let query_lower = query.to_lowercase();
     let exact: Vec<&Server> = servers
@@ -1202,9 +1209,9 @@ pub fn pick(servers: &[Server], query: &str) -> Result<Server> {
     };
     match matches.len() {
         1 => Ok(matches.remove(0)),
-        0 => bail!("there is no server named {query}. See copal list"),
+        0 => bail!("there is no server named {query}. See core-cli list"),
         _ => bail!(
-            "{query} names more than one server. Use the start of its id from copal list instead"
+            "{query} names more than one server. Use the start of its id from core-cli list instead"
         ),
     }
 }

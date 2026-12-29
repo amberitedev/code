@@ -96,7 +96,7 @@ export class Launcher extends Context.Service<
 		readonly welcome: (status: Status, ms: number | undefined) => Effect.Effect<void>
 		/** A terminal command the runner does not know itself, such as `tab`. False when none is. */
 		readonly command: (line: string, status: Status) => Effect.Effect<boolean>
-		/** Writes the status where the dev shell and copal read it. `stopped` once the runner ends. */
+		/** Writes the status where the dev shell and `core-cli` read it. `stopped` once the runner ends. */
 		readonly save: (status: Status, stopped: boolean) => Effect.Effect<void>
 	}
 >()('amberite/dev/Launcher') {}
@@ -252,8 +252,8 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 					Effect.sync(() => children.get(label) === child && children.delete(label)),
 				)
 				if (label.startsWith('core:') && program) {
-					const copal = program
-					yield* update((status) => ({ ...status, copal }))
+					const coreCli = program
+					yield* update((status) => ({ ...status, coreCli }))
 				}
 				yield* untilAnswers(label).pipe(
 					Effect.andThen(setProgram(label, 'running')),

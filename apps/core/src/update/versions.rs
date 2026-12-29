@@ -1,14 +1,14 @@
 //! The `versions/` folder: every installed Core version in a folder of its own, and the state
 //! that tells the launcher (`update::launcher`) which one to run.
 //!
-//! - `versions/<version>/copal` (`copal.exe` on Windows): that version's binary, never
+//! - `versions/<version>/core-cli` (`core-cli.exe` on Windows): that version's binary, never
 //!   overwritten.
 //! - `versions/<version>/healthy`: that version answered its first request.
 //! - `versions/state.json`: a [`State`]. Core writes it to update or roll back; the launcher
 //!   writes it while it tries a new version.
 //!
 //! Without `state.json` the launcher runs its own binary, as in development and right after
-//! `copal setup`.
+//! `core-cli setup`.
 
 use std::{
     io,
@@ -32,7 +32,7 @@ pub struct State {
     #[serde(default)]
     pub restore_database: bool,
     /// The last version that failed its health check and was rolled back from. Neither
-    /// auto-update nor `copal update` installs it again unless asked to retry.
+    /// auto-update nor `core-cli update` installs it again unless asked to retry.
     pub failed: Option<String>,
     /// How `failed` failed. Launchers from before this field leave it out.
     pub failed_reason: Option<FailedTrial>,
@@ -125,9 +125,9 @@ impl State {
 /// A version's binary.
 pub fn binary(paths: &Paths, version: &str) -> PathBuf {
     paths.version(version).join(if cfg!(windows) {
-        "copal.exe"
+        "core-cli.exe"
     } else {
-        "copal"
+        "core-cli"
     })
 }
 
@@ -273,7 +273,7 @@ pub fn keep_running(paths: &Paths, version: &str) -> io::Result<()> {
     }
     let dir = paths.version(version);
     std::fs::create_dir_all(&dir)?;
-    let staged = dir.join("copal.new");
+    let staged = dir.join("core-cli.new");
     std::fs::copy(std::env::current_exe()?, &staged)?;
     std::fs::rename(staged, target)
 }

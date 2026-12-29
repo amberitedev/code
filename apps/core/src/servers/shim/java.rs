@@ -1,4 +1,4 @@
-//! Starting Java as `copal-servers`, the shim's own child.
+//! Starting Java as `amberite-servers`, the shim's own child.
 //!
 //! Linux and macOS: through `sudo` and the one helper the sudoers file allows (see
 //! `daemon::install::HELPER`). The helper prints its pid before it becomes Java, because the
@@ -14,9 +14,9 @@ use super::Launch;
 
 /// Whose account Java runs as.
 pub enum RunAs {
-    /// Development without `copal setup`: the shim's own account.
+    /// Development without `core-cli setup`: the shim's own account.
     Shim,
-    /// `copal-servers`. On Windows the shim logs on with the password install stored.
+    /// `amberite-servers`. On Windows the shim logs on with the password install stored.
     Servers {
         #[cfg(windows)]
         password: String,
@@ -54,17 +54,17 @@ mod platform {
         servers::shim::Launch,
     };
 
-    /// `sudo` without a prompt, as `copal-servers`, through the helper.
+    /// `sudo` without a prompt, as `amberite-servers`, through the helper.
     fn as_servers() -> Command {
         let mut command = Command::new("sudo");
         command.args(["-n", "-u", SERVERS, "--", HELPER]);
         command
     }
 
-    /// Let Core read what a server wrote in `dir`: every file and folder `copal-servers` owns
+    /// Let Core read what a server wrote in `dir`: every file and folder `amberite-servers` owns
     /// there gets group read, and folders group search. Minecraft writes `level.dat` as 0600,
     /// which Core, reading servers' files through the group, cannot back up otherwise. Only the
-    /// owner may change a mode, so this runs as `copal-servers`; links are left alone. Nothing
+    /// owner may change a mode, so this runs as `amberite-servers`; links are left alone. Nothing
     /// becomes readable that the server's own account could not already hand Core.
     pub fn share_with_core(dir: &std::path::Path) -> io::Result<()> {
         let output = share_command(dir).stdin(Stdio::null()).output()?;
@@ -75,7 +75,7 @@ mod platform {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let reason: Vec<&str> = stderr
             .lines()
-            .filter(|line| !line.starts_with("copal-pid "))
+            .filter(|line| !line.starts_with("core-pid "))
             .collect();
         Err(io::Error::other(format!(
             "could not let Core read {}: {}",
@@ -98,7 +98,7 @@ mod platform {
     #[test]
     fn sharing_changes_only_what_the_servers_account_owns_and_never_a_link() {
         let command =
-            share_command(std::path::Path::new("/srv/copal/servers/a"));
+            share_command(std::path::Path::new("/srv/amberite-core/servers/a"));
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -113,7 +113,7 @@ mod platform {
                 "--",
                 HELPER,
                 "find",
-                "/srv/copal/servers/a",
+                "/srv/amberite-core/servers/a",
                 "-user",
                 SERVERS,
                 "!",
@@ -152,7 +152,7 @@ mod platform {
             RunAs::Servers {} => {
                 let mut first = String::new();
                 stderr.read_line(&mut first)?;
-                match first.trim().strip_prefix("copal-pid ").map(str::parse) {
+                match first.trim().strip_prefix("core-pid ").map(str::parse) {
                     Some(Ok(pid)) => pid,
                     _ => {
                         let _ = child.wait();
@@ -177,8 +177,8 @@ mod platform {
         })
     }
 
-    /// Kills Java. `copal` may not signal a `copal-servers` process, so that goes through the
-    /// helper too.
+    /// Kills Java. `amberite-core` may not signal an `amberite-servers` process, so that goes
+    /// through the helper too.
     pub struct Killer {
         pid: u32,
         as_servers: bool,
@@ -327,7 +327,7 @@ mod platform {
                             "SeAssignPrimaryTokenPrivilege",
                             "SeIncreaseQuotaPrivilege",
                         ])?;
-                        // SAFETY: as above, with a primary token for `copal-servers`.
+                        // SAFETY: as above, with a primary token for `amberite-servers`.
                         check(unsafe {
                             CreateProcessAsUserW(
                                 token.0,

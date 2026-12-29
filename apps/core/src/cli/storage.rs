@@ -1,4 +1,4 @@
-//! `copal storage` and `copal sharing`: what takes up space on this computer's disk, what can
+//! `core-cli storage` and `core-cli sharing`: what takes up space on this computer's disk, what can
 //! go, and the space lent to friends' shares.
 
 use crate::core_rpcs::{
@@ -30,13 +30,13 @@ struct Storage<'a> {
     core: u64,
     /// What everything else on the disk takes.
     other: u64,
-    /// What `copal storage clean` can remove.
+    /// What `core-cli storage clean` can remove.
     can_free: u64,
     /// The data folder.
     folder: String,
 }
 
-/// `copal storage`, and its views.
+/// `core-cli storage`, and its views.
 pub async fn run(
     ui: &Ui,
     client: &Client,
@@ -132,7 +132,7 @@ fn kinds(usage: &DiskUsage) -> Vec<Kind> {
     ]
 }
 
-/// Something `copal storage clean` can remove.
+/// Something `core-cli storage clean` can remove.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Freeable {
     /// Content no server uses.
@@ -235,7 +235,7 @@ fn kind_rows(kinds: &[Kind]) -> Vec<String> {
     draw::columns(None, &rows)
 }
 
-/// `copal storage`: one bar of everything, a line per kind, then what can go.
+/// `core-cli storage`: one bar of everything, a line per kind, then what can go.
 async fn overview(ui: &Ui, client: &Client) -> Result<Done> {
     let usage = measure(ui, client).await?;
     let kinds = kinds(&usage);
@@ -291,7 +291,7 @@ fn server_total(server: &ServerUsage) -> u64 {
     server.world + server.other_files + server.backups
 }
 
-/// `copal storage servers`: one bar of every server, then each server's world and backups.
+/// `core-cli storage servers`: one bar of every server, then each server's world and backups.
 async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
     let usage = measure(ui, client).await?;
     let mut servers: Vec<&ServerUsage> = usage.servers.iter().collect();
@@ -327,7 +327,7 @@ async fn servers(ui: &Ui, client: &Client) -> Result<Done> {
     Ok(Done::ok(&usage.servers))
 }
 
-/// `copal storage content`: mods, packs, game files and Java, each kept once and linked into
+/// `core-cli storage content`: mods, packs, game files and Java, each kept once and linked into
 /// every server that uses it.
 async fn content(ui: &Ui, client: &Client) -> Result<Done> {
     let usage = measure(ui, client).await?;
@@ -353,7 +353,7 @@ async fn content(ui: &Ui, client: &Client) -> Result<Done> {
     Ok(Done::ok(content))
 }
 
-/// `copal storage clean`: pick what goes from what can, then remove it.
+/// `core-cli storage clean`: pick what goes from what can, then remove it.
 async fn clean(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     #[derive(Serialize)]
     struct Cleaned {
@@ -439,7 +439,7 @@ async fn clean(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     Ok(Done::ok(&Cleaned { freed, free }))
 }
 
-/// `copal storage limit`: how much unused content to keep, so reinstalling is fast.
+/// `core-cli storage limit`: how much unused content to keep, so reinstalling is fast.
 async fn limit(
     ui: &Ui,
     client: &Client,
@@ -452,7 +452,7 @@ async fn limit(
             ui.size(
                 "Keep up to how much unused content, in GB?",
                 &gb(usage.content.cache_limit_bytes),
-                "Give it: copal storage limit 5",
+                "Give it: core-cli storage limit 5",
             )?
         }
     };
@@ -487,7 +487,7 @@ impl Out for Ui {
     }
 }
 
-/// `copal storage`'s overview, drawn.
+/// `core-cli storage`'s overview, drawn.
 fn draw_overview(out: &impl Out, usage: &DiskUsage) {
     let kinds = kinds(usage);
     let core: u64 = kinds.iter().map(Kind::bytes).sum();
@@ -523,16 +523,19 @@ fn draw_overview(out: &impl Out, usage: &DiskUsage) {
         )];
         block.extend(draw::columns(None, &rows));
         out.say(Mark::Warning, block.join("\n"));
-        out.outro(draw::hint("Choose what goes with", "copal storage clean"));
+        out.outro(draw::hint(
+            "Choose what goes with",
+            "core-cli storage clean",
+        ));
     } else {
         out.outro(draw::hint(
             "Each server's world and backups:",
-            "copal storage servers",
+            "core-cli storage servers",
         ));
     }
 }
 
-/// `copal storage servers`, drawn.
+/// `core-cli storage servers`, drawn.
 fn draw_servers(out: &impl Out, usage: &DiskUsage) {
     let mut servers: Vec<&ServerUsage> = usage.servers.iter().collect();
     servers.sort_by_key(|server| std::cmp::Reverse(server_total(server)));
@@ -612,17 +615,17 @@ fn draw_servers(out: &impl Out, usage: &DiskUsage) {
             .iter()
             .any(|server| !server.old_backup_ids.is_empty())
         {
-            draw::hint("Remove old backups with", "copal storage clean")
+            draw::hint("Remove old backups with", "core-cli storage clean")
         } else {
             draw::hint(
                 "Delete backups or servers in Amberite. Everything:",
-                "copal storage",
+                "core-cli storage",
             )
         },
     );
 }
 
-/// `copal storage content`, drawn.
+/// `core-cli storage content`, drawn.
 fn draw_content(out: &impl Out, usage: &DiskUsage) {
     let content = &usage.content;
     let mut kind = Kind {
@@ -691,13 +694,16 @@ fn draw_content(out: &impl Out, usage: &DiskUsage) {
         );
     }
     out.outro(if content.unused_cache_bytes > 0 {
-        draw::hint("Remove unused content with", "copal storage clean")
+        draw::hint("Remove unused content with", "core-cli storage clean")
     } else {
-        draw::hint("Change how much unused to keep with", "copal storage limit")
+        draw::hint(
+            "Change how much unused to keep with",
+            "core-cli storage limit",
+        )
     });
 }
 
-/// `copal sharing`, drawn.
+/// `core-cli sharing`, drawn.
 fn draw_sharing(out: &impl Out, status: &StorageStatus) {
     const WIDTH: usize = 24;
     let rows = vec![
@@ -759,9 +765,9 @@ fn draw_sharing(out: &impl Out, status: &StorageStatus) {
         block.join("\n"),
     );
     out.outro(if status.enabled {
-        draw::hint("Change the limits with", "copal sharing limit")
+        draw::hint("Change the limits with", "core-cli sharing limit")
     } else {
-        draw::hint("Lend space to friends' shares with", "copal sharing on")
+        draw::hint("Lend space to friends' shares with", "core-cli sharing on")
     });
 }
 
@@ -834,7 +840,7 @@ impl Out for Screen {
 }
 
 /// Show storage one view at a time, ←→ between them, until q. `c` leaves for
-/// `copal storage clean`, and is answered with what that did. What each view needs is measured
+/// `core-cli storage clean`, and is answered with what that did. What each view needs is measured
 /// the first time it is shown.
 async fn browse(
     ui: &Ui,
@@ -986,7 +992,7 @@ fn backups(count: u64) -> String {
     }
 }
 
-/// What `copal sharing` changes: each given part.
+/// What `core-cli sharing` changes: each given part.
 #[derive(Default)]
 struct Lending {
     enabled: Option<bool>,
@@ -994,7 +1000,7 @@ struct Lending {
     egress_cap: Option<u64>,
 }
 
-/// `copal sharing`: the disk space lent to friends' shares, and its limits.
+/// `core-cli sharing`: the disk space lent to friends' shares, and its limits.
 pub async fn sharing(
     ui: &Ui,
     client: &Client,
@@ -1016,7 +1022,7 @@ pub async fn sharing(
         Some(SharingAction::Limit { size, daily }) => {
             let (cap, egress_cap) = match (size, daily) {
                 (None, None) => {
-                    let how = "Give it: copal sharing limit 20 --daily 5";
+                    let how = "Give it: core-cli sharing limit 20 --daily 5";
                     let cap = ui.size(
                         "The most disk space to lend, in GB",
                         &gb(status.cap),

@@ -1,4 +1,4 @@
-//! `copal logs`: what happened on this Core, from its event log, each problem with what to do.
+//! `core-cli logs`: what happened on this Core, from its event log, each problem with what to do.
 //! In a terminal it opens a viewer of one day at a time; piped, and with `--json`, `--last`,
 //! `-n` or `-f`, it prints and leaves. `--debug` is everything Core wrote, for bug reports.
 
@@ -29,7 +29,7 @@ fn everything() -> ListEventLog {
     }
 }
 
-/// What `copal logs` was asked for.
+/// What `core-cli logs` was asked for.
 #[derive(Debug, Default)]
 pub struct Query {
     pub server: Option<String>,
@@ -53,7 +53,7 @@ struct Event {
     help: Vec<String>,
 }
 
-/// `copal logs`.
+/// `core-cli logs`.
 pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     if query.debug {
         if query.server.is_some() {
@@ -170,7 +170,7 @@ pub async fn run(ui: &Ui, client: &Client, query: Query) -> Result<Done> {
     Ok(Done::printed())
 }
 
-/// Where `copal logs -f` picks up: after `newest`, the last event written before the first
+/// Where `core-cli logs -f` picks up: after `newest`, the last event written before the first
 /// page, not after the last one shown, since an event written in between can fall outside that
 /// page's time range. What the page did show is not shown again.
 struct Follow {
@@ -309,7 +309,7 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
     let name = server.clone().unwrap_or_else(|| "A server".to_owned());
     let by = match &entry.actor {
         ActionUser::User { .. } => " in Amberite",
-        ActionUser::Cli {} => " with copal",
+        ActionUser::Cli {} => " with core-cli",
         ActionUser::Schedule {} => " on its schedule",
         ActionUser::CrashRestart {} => " after it crashed",
         ActionUser::Core {} => "",
@@ -423,13 +423,15 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
                         .into(),
                 ),
                 Some(CrashCause::DidNotStart) => help.push(
-                    "Java did not start. See why with: copal logs --debug".into(),
+                    "Java did not start. See why with: core-cli logs --debug".into(),
                 ),
                 None => help.push(format!(
                     "See its last lines in Amberite: {name} > Console."
                 )),
             }
-            help.push(format!("Start it again with: copal start {argument}"));
+            help.push(format!(
+                "Start it again with: core-cli start {argument}"
+            ));
             let why = match cause {
                 Some(CrashCause::OutOfMemory) => ": out of memory",
                 Some(CrashCause::Killed) => ": ended from outside",
@@ -440,7 +442,7 @@ fn event(entry: ActionEntry, names: &HashMap<String, String>) -> Event {
         }
         Action::ServerFrozen {} => {
             help.push(format!(
-                "Players can't play until it answers. Restart it with: copal restart {argument}"
+                "Players can't play until it answers. Restart it with: core-cli restart {argument}"
             ));
             format!("{name} stopped answering")
         }
@@ -715,7 +717,7 @@ mod tests {
             crashed.help,
             [
                 "It had 2 GB and needed more. Give it more memory in Amberite: My World > Settings.",
-                "Start it again with: copal start \"My World\"",
+                "Start it again with: core-cli start \"My World\"",
             ]
         );
         // A deleted server is still named, if not by its name.
