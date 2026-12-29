@@ -34,10 +34,7 @@ final class SafeWrite {
         if (beside.equals(file) || !Files.exists(beside)) {
             return;
         }
-        // Without this, a power cut can leave the new name with nothing in it.
-        try (FileChannel written = FileChannel.open(beside, StandardOpenOption.WRITE)) {
-            written.force(true);
-        }
+        force(beside.toFile());
         try {
             Files.move(beside, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException inUse) {
@@ -46,6 +43,13 @@ final class SafeWrite {
                 Files.copy(beside, old);
             }
             Files.delete(beside);
+        }
+    }
+
+    /** Without this, a file that is then renamed can have its new name and nothing in it after a power cut. */
+    static void force(File file) throws IOException {
+        try (FileChannel written = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
+            written.force(true);
         }
     }
 
