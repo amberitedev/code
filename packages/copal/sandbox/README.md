@@ -21,7 +21,9 @@ async fn main() -> Result<()> {
 	command.jre_path = "/path/to/the/jre".into();
 	command.classpath = vec!["/path/to/minecraft.jar".into()];
 	command.instance_path = "/path/to/instance".into();
-	command.persistent_dir = Some("/path/to/instance-data".into());
+	command.label = "the-instance-id".into();
+	command.app_container_name = "MyLauncherSandbox".into();
+	command.private_dir = "/path/to/private/the-instance-id".into();
 	// etc.
 
 	// Spawn Minecraft.
@@ -77,6 +79,30 @@ The general flow of spawning a sandboxed process is:
 - Run `SandboxEnv::spawn`
 
   This starts the sandboxed process, and gives us back a `SandboxChild`, which we can use to wait for process termination, or kill the process, or anything else we need to do.
+
+# One sandbox cannot reach another
+
+On Linux and macOS each process gets its own rules. On Windows every sandbox has the same AppContainer identity, because two identities can't connect to each other and a game could then not join a server on the same computer. What keeps them apart is a label per game or server:
+
+- Folders are given to the label.
+- The process, its threads, its token and the processes it starts can be opened only by its label.
+- Home, app data and temporary files are in a folder of its own.
+
+What every sandbox on Windows still shares:
+
+- The identity's own folder in `%LOCALAPPDATA%\Packages` and its registry. Nothing we set points there, but a program that asks Windows for its app data folder gets it.
+- The names of the files next to a granted folder, and next to each folder above it.
+- Objects in memory that have a name, such as a mutex or a shared piece of memory. Another sandbox that knows the name can open them.
+- Window messages and the clipboard. Not tested.
+- Read-only files passed as shared, such as Java and the game's libraries.
+- Folders that are given to several of them, such as the skins every Minecraft instance downloads into.
+
+On Windows an administrator has to allow two things, once per `app_container_name`:
+
+- Connecting to programs outside of the sandbox on the same computer.
+- Listing the names, and only those, in folders such as `C:\` and `C:\Users` that are above something a sandbox was given. Java can't resolve a path or make a temporary file without it. Something moved to another drive needs that drive's top folder too, and asks again.
+
+A Java that is kept where only an administrator can change permissions, outside of `Program Files`, is made readable by the same prompt.
 
 # License
 

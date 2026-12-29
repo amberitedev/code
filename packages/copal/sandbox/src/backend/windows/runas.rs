@@ -46,6 +46,7 @@ pub fn spawn(
 
     Ok(super::WindowsChild {
         process_handle: sei.hProcess,
+        job: None,
         exit_status: None,
     })
 }

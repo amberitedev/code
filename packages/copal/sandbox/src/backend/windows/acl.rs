@@ -1,7 +1,12 @@
 //! Handles tracking which file paths we've given the sandbox access to, in a
-//! global per-container [`AppliedAclLedger`].
+//! per-identity [`AppliedAclLedger`].
 //!
-//! For each AppContainer we make, we give it a registry key at
+//! Every sandbox runs as one AppContainer identity and carries a label of its own (a capability).
+//! A folder of one game or server is given to its label, so another one, which has the same
+//! identity and a different label, can't open it. Only what every sandbox may see is given to the
+//! identity: shared read-only files, and listing the folders above a granted one.
+//!
+//! For each identity, we have a registry key at
 //! `HKCU\Software\MinecraftSandbox\<SID>`, under the name `Grant`. When we give
 //! the sandbox permission to access a specific path, we add it to the ACL, and
 //! record it in the ledger; when we want to reset the sandbox's file access,
@@ -34,8 +39,8 @@
 //! also prune the ledger - find any entries keyed by a process which is now
 //! dead, and remove it. This lets up clean up the grants list automatically.
 //!
-//! ACL grants are per-container, **not** per process. So all processes in the
-//! same AppContainer sandbox share the same access. If you spawn a new process,
+//! ACL grants are per label or identity, **not** per process. So all processes with the
+//! same label share the same access. If you spawn a new process,
 //! and it has less permissions than a process that we spawned before, then we
 //! wouldn't want that old process to suddenly stop working since it can no
 //! longer access some files; to solve this, the real ACL that we apply is the
@@ -75,7 +80,7 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 use crate::path_access::PathPermission;
 
-use super::appcontainer::is_access_denied;
+use super::appcontainer::{is_access_denied, is_grant_listed, revoke_grant};
 
 const REGISTRY_BASE: &str = r"Software\MinecraftSandbox";
 const GRANT_VALUE: &str = "Grant";
@@ -101,19 +106,17 @@ impl From<PathPermission> for PermissionType {
     }
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize,
-)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GrantKind {
-    #[default]
     File,
     RegistryKey,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Grant {
-    #[serde(default)]
+    /// Who may use the path: a label, or the identity that every sandbox shares.
+    pub sid: String,
     pub kind: GrantKind,
     pub path: String,
     pub permission: PermissionType,
@@ -121,9 +124,10 @@ pub struct Grant {
 
 impl Grant {
     /// Grants read access to a key inside of `HKEY_CURRENT_USER`, if it exists.
-    pub fn from_registry_key(key: &str) -> Option<Self> {
+    pub fn from_registry_key(sid: &str, key: &str) -> Option<Self> {
         RegKey::predef(HKEY_CURRENT_USER).open_subkey(key).ok()?;
         Some(Self {
+            sid: sid.to_owned(),
             kind: GrantKind::RegistryKey,
             path: format!(r"CURRENT_USER\{key}"),
             permission: PermissionType::Read,
@@ -131,6 +135,7 @@ impl Grant {
     }
 
     pub fn from_path(
+        sid: &str,
         path: &Path,
         permission: PermissionType,
     ) -> Result<Option<Self>> {
@@ -144,10 +149,20 @@ impl Grant {
             )
         })?;
         Ok(Some(Self {
+            sid: sid.to_owned(),
             kind: GrantKind::File,
             path: path.to_owned(),
             permission,
         }))
+    }
+
+    /// Whether both are about the same path and the same SID, whatever they permit.
+    pub fn same_target(&self, other: &Self) -> bool {
+        self.target() == other.target()
+    }
+
+    fn target(&self) -> (String, String) {
+        (self.sid.clone(), path_key(&self.path))
     }
 }
 
@@ -193,13 +208,8 @@ pub struct AppliedAclLedger {
 }
 
 impl AppliedAclLedger {
-    pub fn open(app_container_sid: &OsStr) -> Result<Self> {
-        let sid = app_container_sid.to_str().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "AppContainer SID is not valid Unicode",
-            )
-        })?;
+    /// Takes the SID of the identity.
+    pub fn open(sid: &str) -> Result<Self> {
         let key_path = format!(r"{REGISTRY_BASE}\{sid}");
         let (key, _) =
             RegKey::predef(HKEY_CURRENT_USER).create_subkey(key_path)?;
@@ -240,9 +250,7 @@ impl AppliedAclLedger {
             normalize_grants(old_grants.iter().chain(&grants));
 
         let find_old = |grant: &Grant| {
-            old_effective
-                .iter()
-                .find(|old| paths_equal(&old.path, &grant.path))
+            old_effective.iter().find(|old| old.same_target(grant))
         };
         let mut pending = effective_union(&ledger.state, |_| true);
         pending.retain(|grant| {
@@ -367,6 +375,7 @@ impl<'a> LockedAclLedger<'a> {
             dead_instances,
             old_effective,
             desired_effective,
+            is_active: false,
         })
     }
 
@@ -385,6 +394,7 @@ pub struct PreparedInstance<'a> {
     dead_instances: HashSet<Uuid>,
     old_effective: Vec<Grant>,
     desired_effective: Vec<Grant>,
+    is_active: bool,
 }
 
 impl PreparedInstance<'_> {
@@ -408,9 +418,7 @@ impl PreparedInstance<'_> {
                 return true;
             }
             instance.grants.retain(|grant| {
-                not_revoked
-                    .iter()
-                    .any(|other| paths_equal(&other.path, &grant.path))
+                not_revoked.iter().any(|other| other.same_target(grant))
             });
             !instance.grants.is_empty()
         });
@@ -421,7 +429,42 @@ impl PreparedInstance<'_> {
     pub fn activate(&mut self, process: ProcessIdentity) -> Result<()> {
         let instance = self.ledger.instance_mut(self.id)?;
         instance.state = InstanceState::Running { process };
+        self.ledger.persist()?;
+        self.is_active = true;
+        Ok(())
+    }
+
+    /// Takes back what this instance was given and no running one also has. What can't be taken back
+    /// stays in the ledger for the next start.
+    fn abandon(&mut self) -> Result<()> {
+        let kept = effective_union(&self.ledger.state, |instance| {
+            instance.id != self.id
+                && !self.dead_instances.contains(&instance.id)
+        });
+        let id = self.id;
+        self.ledger.instance_mut(id)?.grants.retain(|grant| {
+            if kept.iter().any(|other| other.same_target(grant)) {
+                return false;
+            }
+            let was_listed = is_grant_listed(grant).unwrap_or(true);
+            revoke_grant(grant).is_err() && was_listed
+        });
+        self.ledger.state.instances.retain(|instance| {
+            instance.id != id || !instance.grants.is_empty()
+        });
         self.ledger.persist()
+    }
+}
+
+impl Drop for PreparedInstance<'_> {
+    fn drop(&mut self) {
+        if !self.is_active
+            && let Err(err) = self.abandon()
+        {
+            tracing::error!(
+                "unable to take back the access of a sandbox that did not start: {err:#}"
+            );
+        }
     }
 }
 
@@ -514,9 +557,9 @@ fn path_key(path: &str) -> String {
 fn normalize_grants<'a>(
     grants: impl IntoIterator<Item = &'a Grant>,
 ) -> Vec<Grant> {
-    let mut normalized = BTreeMap::<String, Grant>::new();
+    let mut normalized = BTreeMap::<(String, String), Grant>::new();
     for grant in grants {
-        let key = path_key(&grant.path);
+        let key = grant.target();
         match normalized.get_mut(&key) {
             Some(existing)
                 if permission_strength(grant.permission)

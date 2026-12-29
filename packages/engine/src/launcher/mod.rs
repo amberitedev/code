@@ -1333,6 +1333,7 @@ pub async fn launch_minecraft(
         let command = sandbox::prepare_command(
             sandbox_session,
             sandbox::CommandInput {
+                instance_id: &instance.id,
                 directories: &state.directories,
                 java: &java_version,
                 version_info: &version_info,

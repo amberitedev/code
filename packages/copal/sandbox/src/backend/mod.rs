@@ -92,6 +92,7 @@ impl SandboxCommand {
         &mut self,
     ) -> anyhow::Result<(ReadWritePathSet, PathRules)> {
         let mut read_only_paths = std::mem::take(&mut self.read_only_paths);
+        read_only_paths.append(&mut self.shared_read_only_paths);
         let mut requested_write_paths =
             std::mem::take(&mut self.read_write_paths);
 

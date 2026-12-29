@@ -45,9 +45,10 @@ async fn main() -> Result<()> {
     command.stdin = SandboxStdio::Null;
     command.stdout = SandboxStdio::Pipe;
     command.stderr = SandboxStdio::Pipe;
-    command.app_container_name = "ModrinthMinecraftSandbox".into();
-    command.app_container_description =
-        "Sandbox for Minecraft instances created by modrinth-sandbox".into();
+    command.label = "example".into();
+    command.private_dir = std::env::temp_dir().join("copal-sandbox-example");
+    command.app_container_name = "CopalSandboxExample".into();
+    command.app_container_description = "copal-sandbox example".into();
 
     let mut child = env
         .spawn(command)

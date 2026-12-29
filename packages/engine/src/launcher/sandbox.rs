@@ -24,6 +24,8 @@ use uuid::Uuid;
 const THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS: &str =
     "com.modrinth.theseus.MinecraftLaunch";
 const SANDBOX_API_PORT: u16 = 28881;
+/// The one Windows identity of every sandbox. Changing it asks each person for an administrator again.
+const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
 
 static LOGIN_HANDLER: LazyLock<Arc<SimpleLoginHandler>> =
     LazyLock::new(Default::default);
@@ -166,6 +168,7 @@ pub(super) fn select_env(
 }
 
 pub(super) struct CommandInput<'a> {
+    pub instance_id: &'a str,
     pub directories: &'a DirectoryInfo,
     pub java: &'a JavaVersion,
     pub version_info: &'a VersionInfo,
@@ -247,11 +250,14 @@ pub(super) fn prepare_command(
     command.assets_path = input.directories.assets_dir();
     command.logging_config = logging_config;
     command.instance_path = input.instance_path;
-    command.persistent_dir = Some(input.directories.instance_data_dir());
+    command.label = input.instance_id.to_owned().into();
+    command.app_container_name = SANDBOX_NAME.into();
+    command.private_dir =
+        input.directories.instance_private_dir(input.instance_id);
     command.launcher_files_dir = Some(input.directories.launcher_files_dir());
     command.read_only_paths = input.granted_paths.read_only;
     command
-        .read_only_paths
+        .shared_read_only_paths
         .push(input.directories.libraries_dir());
     command.read_write_paths = input.granted_paths.read_write;
     command.allow_network = input.allow_network;

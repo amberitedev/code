@@ -47,11 +47,17 @@ pub(crate) async fn remove_instance(
 
                     let path =
                         state.directories.instances_dir().join(&instance.path);
-                    if path.exists() {
-                        io::remove_dir_all(&path).await?;
+                    let private =
+                        state.directories.instance_private_dir(&instance.id);
+                    let mut removed = Ok(());
+                    for path in [path, private] {
+                        if path.exists() {
+                            removed =
+                                removed.and(io::remove_dir_all(&path).await);
+                        }
                     }
 
-                    Ok(())
+                    Ok(removed?)
                 })
                 .await
         })
@@ -62,7 +68,7 @@ pub(crate) async fn remove_instance(
 mod tests {
     use super::*;
     use crate::access::BoxFuture;
-    use crate::state::tests::{add_instance, config};
+    use crate::state::tests::{add_instance, config, link_dir};
     use crate::state::{EngineConfig, InstanceHooks};
     use std::sync::Arc;
     use tokio::sync::Notify;
@@ -88,7 +94,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_folder_stays_until_the_removing_hook_lets_go() {
+    async fn the_folders_stay_until_the_removing_hook_lets_go() {
         let dir = tempfile::tempdir().unwrap();
         let gate = Arc::new(Gate::default());
         let engine = Engine::new(EngineConfig {
@@ -97,18 +103,27 @@ mod tests {
         })
         .await
         .unwrap();
-        add_instance(&engine, "a", "A").await;
+        add_instance(&engine, "local:a", "A").await;
         let folder = engine.directories.instances_dir().join("A");
         std::fs::create_dir_all(&folder).unwrap();
+        let private = engine.directories.instance_private_dir("local:a");
+        std::fs::create_dir_all(&private).unwrap();
+        // The sandbox links folders of the person into a game's home, such as Documents.
+        let outside = tempfile::tempdir().unwrap();
+        let document = outside.path().join("file.txt");
+        std::fs::write(&document, "mine").unwrap();
+        link_dir(outside.path(), &private.join("Documents"));
 
         let removal = tokio::spawn({
             let engine = Arc::clone(&engine);
-            async move { remove_instance("a", &engine).await }
+            async move { remove_instance("local:a", &engine).await }
         });
         gate.entered.notified().await;
         assert!(folder.exists());
         gate.released.notify_one();
         removal.await.unwrap().unwrap();
         assert!(!folder.exists());
+        assert!(!private.exists());
+        assert_eq!(std::fs::read_to_string(document).unwrap(), "mine");
     }
 }

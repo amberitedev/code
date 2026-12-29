@@ -160,13 +160,23 @@ impl DirectoryInfo {
         self.metadata_dir().join("launcher-files")
     }
 
-    /// Get the persistent directory shared by sandboxed instances.
+    /// Holds a folder for each sandboxed instance, see [`Self::instance_private_dir`].
+    #[inline]
+    pub fn instance_data_dir(&self) -> PathBuf {
+        self.config_dir.join(INSTANCE_DATA_FOLDER_NAME)
+    }
+
+    /// An instance's own home, app data and temporary files, which no other instance reaches.
     ///
     /// This must not be used by the launcher, since anything in it can be tampered
     /// with by the game.
     #[inline]
-    pub fn instance_data_dir(&self) -> PathBuf {
-        self.config_dir.join(INSTANCE_DATA_FOLDER_NAME)
+    pub fn instance_private_dir(&self, instance_id: &str) -> PathBuf {
+        // An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance
+        // deletes this folder, so it is never the one above.
+        let name = instance_id
+            .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+        self.instance_data_dir().join(format!("instance-{name}"))
     }
 
     #[inline]

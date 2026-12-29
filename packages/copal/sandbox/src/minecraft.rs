@@ -41,24 +41,32 @@ pub struct MinecraftCommand {
     pub logging_config: Option<MinecraftLoggingConfig>,
     /// Path to the Minecraft instance directory on the host.
     pub instance_path: PathBuf,
-    /// Directory for persistent home, data, configuration, cache, and state,
-    /// shared across all game instances. If this isn't set, the game doesn't have a
-    /// home directory.
-    pub persistent_dir: Option<PathBuf>,
+    /// Which sandbox this is, such as the ID of the instance. See
+    /// [`SandboxCommand::label`].
+    pub label: SandboxArg,
+    /// Machine-facing name of the launcher's sandboxes. See
+    /// [`SandboxCommand::app_container_name`].
+    pub app_container_name: SandboxArg,
+    /// Directory for this game's own home, data, configuration, cache, and state,
+    /// kept between launches. No other game may use it.
+    pub private_dir: PathBuf,
     /// Directory for files that the launcher uses to run the game, such as JARs created
     /// by [`create_launcher_jar`]. Required if [`MinecraftCommand::sandbox_api_child`] is
     /// set.
     ///
     /// The game can't be given write access to this directory, so it must not overlap
-    /// with [`instance_path`], [`persistent_dir`], or the skins in [`assets_path`].
+    /// with [`instance_path`], [`private_dir`], or the skins in [`assets_path`].
     ///
     /// [`instance_path`]: Self::instance_path
-    /// [`persistent_dir`]: Self::persistent_dir
+    /// [`private_dir`]: Self::private_dir
     /// [`assets_path`]: Self::assets_path
     pub launcher_files_dir: Option<PathBuf>,
     /// Extra host paths that can be read by the sandboxed application.
     /// Ignored if blocked by [`MinecraftCommand::path_rules`]
     pub read_only_paths: Vec<PathBuf>,
+    /// Extra host paths that hold nothing private, such as the game's libraries. See
+    /// [`SandboxCommand::shared_read_only_paths`].
+    pub shared_read_only_paths: Vec<PathBuf>,
     /// Extra host paths that can be read and written by the sandboxed application.
     /// Ignored if blocked by [`MinecraftCommand::path_rules`].
     /// If there is a read-only path rule then this will become a read only path
@@ -104,9 +112,12 @@ impl Default for MinecraftCommand {
             assets_path: PathBuf::new(),
             logging_config: None,
             instance_path: PathBuf::new(),
-            persistent_dir: None,
+            label: SandboxArg::default(),
+            app_container_name: SandboxArg::default(),
+            private_dir: PathBuf::new(),
             launcher_files_dir: None,
             read_only_paths: Vec::new(),
+            shared_read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
             path_rules: Vec::new(),
             allow_network: true,
@@ -269,7 +280,7 @@ const MINECRAFT_PASSTHROUGH_ENVIRONMENT: &[&str] = &[
 ];
 
 /// Environment variables which are set to a folder in
-/// [`MinecraftCommand::persistent_dir`].
+/// [`MinecraftCommand::private_dir`].
 const PERSISTENT_ENVIRONMENT: &[(&str, &str)] = &[
     #[cfg(unix)]
     ("HOME", "home"),
@@ -307,17 +318,16 @@ pub async fn setup_minecraft_command(
         }
     };
 
-    let mut persistent_environment = Vec::new();
-    if let Some(persistent_dir) = &minecraft.persistent_dir {
-        for (variable, folder) in PERSISTENT_ENVIRONMENT {
-            persistent_environment
-                .push((*variable, persistent_dir.join(folder)));
-        }
-    }
+    let persistent_environment = PERSISTENT_ENVIRONMENT
+        .iter()
+        .map(|(variable, folder)| {
+            (*variable, minecraft.private_dir.join(folder))
+        })
+        .collect::<Vec<_>>();
 
     let skins_path = minecraft.assets_path.join("skins");
     let mut classpath = minecraft.classpath;
-    let mut read_only_paths = vec![
+    let mut shared_read_only_paths = vec![
         minecraft.jre_path.clone(),
         minecraft.natives_path.clone(),
         minecraft.assets_path,
@@ -331,11 +341,11 @@ pub async fn setup_minecraft_command(
         if let Ok(real_dir) = real_dir
             && !real_dir.starts_with(&minecraft.jre_path)
         {
-            read_only_paths.push(real_dir);
+            shared_read_only_paths.push(real_dir);
         }
     }
 
-    read_only_paths.extend(classpath.clone());
+    shared_read_only_paths.extend(classpath.clone());
 
     let mut args = minecraft.jvm_args;
     args.extend([
@@ -358,22 +368,20 @@ pub async fn setup_minecraft_command(
     ]);
 
     #[cfg(unix)]
-    if let Some(persistent_dir) = &minecraft.persistent_dir {
-        args.push(
-            jvm_path_argument(
-                USER_HOME_JVM_ARGUMENT,
-                "=",
-                &persistent_dir.join("home"),
-            )
-            .into(),
-        );
-    }
+    args.push(
+        jvm_path_argument(
+            USER_HOME_JVM_ARGUMENT,
+            "=",
+            &minecraft.private_dir.join("home"),
+        )
+        .into(),
+    );
 
     if let Some(java_agent) = minecraft.java_agent.clone() {
         args.push(
             jvm_path_argument(JAVA_AGENT_JVM_ARGUMENT, ":", &java_agent).into(),
         );
-        read_only_paths.push(java_agent);
+        shared_read_only_paths.push(java_agent);
     }
 
     if let Some(logging_config) = minecraft.logging_config {
@@ -381,7 +389,7 @@ pub async fn setup_minecraft_command(
             logging_config.argument.contains("${path}"),
             "logging configuration argument must contain a `${{path}}` placeholder"
         );
-        read_only_paths.push(logging_config.path.clone());
+        shared_read_only_paths.push(logging_config.path.clone());
         args.push(
             replace_path_placeholder(
                 &logging_config.argument,
@@ -410,7 +418,7 @@ pub async fn setup_minecraft_command(
         .await??;
 
         classpath.push(sandbox_agent_path.clone());
-        read_only_paths.push(sandbox_agent_path.clone());
+        shared_read_only_paths.push(sandbox_agent_path.clone());
 
         let mut agent_argument = OsString::new();
         agent_argument.push(JAVA_AGENT_JVM_ARGUMENT);
@@ -447,9 +455,8 @@ pub async fn setup_minecraft_command(
         // .minecraft assets/skins; assets/ is shared among instances,
         // and so is the skin cache, but the game writes into the skin cache
         skins_path,
+        minecraft.private_dir.clone(),
     ];
-    // global persistent dirs for all mods
-    read_write_paths.extend(minecraft.persistent_dir);
 
     // Hard blocks have to be last, so that nothing else takes precedence over them
     let mut path_rules = soft_path_rules();
@@ -473,6 +480,8 @@ pub async fn setup_minecraft_command(
         path_rules.push(rule);
     }
     let resolved_rules = PathRules::new(path_rules.clone());
+    shared_read_only_paths.extend(minecraft.shared_read_only_paths);
+    let mut read_only_paths = Vec::new();
     for path in minecraft.read_only_paths {
         match resolved_rules.calculate_bind_permission(&path) {
             Ok(_) => read_only_paths.push(path),
@@ -510,6 +519,8 @@ pub async fn setup_minecraft_command(
         }));
     }
 
+    shared_read_only_paths.sort_unstable();
+    shared_read_only_paths.dedup();
     read_only_paths.sort_unstable();
     read_only_paths.dedup();
     read_write_paths.sort_unstable();
@@ -520,7 +531,9 @@ pub async fn setup_minecraft_command(
         args,
         ensure_dirs_exist,
         read_only_paths,
+        shared_read_only_paths,
         read_write_paths,
+        private_dir: minecraft.private_dir,
         path_rules,
         registry_read_keys: vec![SIGNALRGB_REGISTRY_KEY.to_owned()],
         working_directory: Some(instance_path),
@@ -535,10 +548,10 @@ pub async fn setup_minecraft_command(
         stdin: minecraft.stdin,
         stdout: minecraft.stdout,
         stderr: minecraft.stderr,
-        app_container_name: "ModrinthMinecraftSandbox".into(),
-        app_container_description:
-            "Sandbox for Minecraft instances created by `modrinth-sandbox`"
-                .into(),
+        label: minecraft.label,
+        may_elevate: true,
+        app_container_name: minecraft.app_container_name,
+        app_container_description: "Sandbox for Minecraft".into(),
         on_start,
         on_finish,
     })

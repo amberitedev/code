@@ -1,0 +1,44 @@
+name: copal-sandbox
+
+# packages/copal/sandbox on the systems CI's Rust job does not build it for. Windows' tests start
+# real sandboxes. Runs only when the sandbox changes, and on manual runs.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - packages/copal/sandbox/**
+      - rust-toolchain.toml
+      - .github/workflows/copal-sandbox.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copal-sandbox-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Sandbox (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast
+      # After the tests, so that a lint never hides their result.
+      - if: ${{ !cancelled() }}
+        run: cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings

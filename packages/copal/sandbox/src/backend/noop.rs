@@ -201,24 +201,10 @@ mod tests {
         SandboxCommand {
             executable: "/bin/sh".into(),
             args: vec!["-c".into(), script.into()],
-            ensure_dirs_exist: Vec::new(),
-            read_only_paths: Vec::new(),
-            read_write_paths: Vec::new(),
-            path_rules: Vec::new(),
-            registry_read_keys: Vec::new(),
-            working_directory: None,
-            passthrough_environment: BTreeSet::new(),
-            extra_environment: BTreeMap::new(),
-            allow_network: false,
-            is_jvm: false,
-            die_with_parent: false,
             stdin: SandboxStdio::Pipe,
             stdout: SandboxStdio::Pipe,
             stderr: SandboxStdio::Pipe,
-            app_container_name: "test".into(),
-            app_container_description: "test".into(),
-            on_start: Vec::new(),
-            on_finish: Vec::new(),
+            ..Default::default()
         }
     }
 
