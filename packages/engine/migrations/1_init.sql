@@ -21,6 +21,7 @@ CREATE TABLE cache (
 
 CREATE TABLE instances (
 	id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('client', 'server')),
 	path TEXT NOT NULL,
 	applied_content_set_id TEXT NULL,
 
@@ -39,12 +40,47 @@ CREATE TABLE instances (
 	recent_time_played INTEGER NOT NULL DEFAULT 0,
 
 	PRIMARY KEY (id),
-	UNIQUE (path)
+	UNIQUE (path),
+	-- What `instance_servers` refers to, so only a server has a row there.
+	UNIQUE (id, kind)
+);
+
+CREATE TRIGGER instances_kind_never_changes
+BEFORE UPDATE OF kind ON instances
+WHEN NEW.kind IS NOT OLD.kind
+BEGIN
+	SELECT RAISE(ABORT, 'an instance never changes its kind');
+END;
+
+-- What only a server has, one row for each.
+CREATE TABLE instance_servers (
+	instance_id TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT 'server' CHECK (kind = 'server'),
+
+	port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+	memory_mb INTEGER NOT NULL CHECK (memory_mb > 0),
+	-- A JSON array. Null: the flags the host tunes.
+	java_args TEXT NULL CHECK (json_type(java_args) = 'array'),
+	-- Null: the Java the host manages for the Minecraft version.
+	java_path TEXT NULL,
+	auto_start TEXT NOT NULL CHECK (auto_start IN ('never', 'on_app_open', 'on_boot')),
+	-- Whether the owner has the server open for play. Not who may join, nor whether it runs now.
+	access_state TEXT NOT NULL CHECK (access_state IN ('open', 'closed')),
+	priority_order INTEGER NOT NULL,
+	eula_accepted_at INTEGER NULL,
+
+	PRIMARY KEY (instance_id),
+	UNIQUE (port),
+	FOREIGN KEY (instance_id, kind) REFERENCES instances(id, kind) ON DELETE CASCADE
 );
 
 CREATE TABLE instance_links (
 	instance_id TEXT NOT NULL,
 	link_kind TEXT NOT NULL,
+
+	-- The player's instance a server is linked to, whatever `link_kind` is. It cannot be deleted
+	-- while it has servers.
+	parent_instance_id TEXT NULL,
 
 	modrinth_project_id TEXT NULL,
 	modrinth_version_id TEXT NULL,
@@ -71,8 +107,29 @@ CREATE TABLE instance_links (
 	shared_instance_pushed_version TEXT NULL,
 
 	PRIMARY KEY (instance_id),
-	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE
+	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE,
+	FOREIGN KEY (parent_instance_id) REFERENCES instances(id) ON DELETE RESTRICT
 );
+
+CREATE TRIGGER instance_links_parent_inserted
+BEFORE INSERT ON instance_links
+WHEN NEW.parent_instance_id IS NOT NULL AND (
+	(SELECT kind FROM instances WHERE id = NEW.instance_id) IS NOT 'server'
+	OR (SELECT kind FROM instances WHERE id = NEW.parent_instance_id) IS NOT 'client'
+)
+BEGIN
+	SELECT RAISE(ABORT, 'only a server is linked, and only to a player''s instance');
+END;
+
+CREATE TRIGGER instance_links_parent_updated
+BEFORE UPDATE OF instance_id, parent_instance_id ON instance_links
+WHEN NEW.parent_instance_id IS NOT NULL AND (
+	(SELECT kind FROM instances WHERE id = NEW.instance_id) IS NOT 'server'
+	OR (SELECT kind FROM instances WHERE id = NEW.parent_instance_id) IS NOT 'client'
+)
+BEGIN
+	SELECT RAISE(ABORT, 'only a server is linked, and only to a player''s instance');
+END;
 
 CREATE TABLE instance_launch_overrides (
 	instance_id TEXT NOT NULL,
@@ -313,6 +370,9 @@ CREATE TABLE shared_instance_applied_files (
 );
 
 CREATE INDEX instances_path ON instances(path);
+
+CREATE INDEX instance_links_parent_instance_id
+	ON instance_links(parent_instance_id);
 
 CREATE INDEX instances_applied_content_set_id
 	ON instances(applied_content_set_id);

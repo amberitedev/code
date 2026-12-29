@@ -32,32 +32,44 @@ pub(crate) async fn remove_instance(
                     }
                     state.content_store.recover(Some(instance_id)).await?;
 
-                    instance_rows::delete_instance_by_id(
+                    let row = instance_rows::delete_instance_by_id(
                         &instance.id,
                         &state.pool,
-                    )
-                    .await?;
-                    super::super::watcher::unwatch_instance_folder(
-                        &instance.id,
-                        &instance.path,
-                        &state.file_watcher,
-                        &state.directories,
-                    )
-                    .await;
-
-                    let path =
-                        state.directories.instances_dir().join(&instance.path);
-                    let private =
-                        state.directories.instance_private_dir(&instance.id);
-                    let mut removed = Ok(());
-                    for path in [path, private] {
-                        if path.exists() {
-                            removed =
-                                removed.and(io::remove_dir_all(&path).await);
+                    );
+                    let files = async {
+                        super::super::watcher::unwatch_instance_folder(
+                            &instance,
+                            &state.file_watcher,
+                            &state.directories,
+                        )
+                        .await;
+                        let path = state
+                            .directories
+                            .instances_dir()
+                            .join(&instance.path);
+                        let private = state
+                            .directories
+                            .instance_private_dir(&instance.id);
+                        let mut removed = Ok(());
+                        for path in [path, private] {
+                            if path.exists() {
+                                removed = removed
+                                    .and(io::remove_dir_all(&path).await);
+                            }
                         }
+                        Ok::<_, crate::Error>(removed?)
+                    };
+                    // A player's instance can have servers, which its row then refuses to leave.
+                    // A server's row stays until its files are gone, so the Core can try again.
+                    if instance.kind.is_server() {
+                        files.await?;
+                        row.await?;
+                    } else {
+                        row.await?;
+                        files.await?;
                     }
 
-                    Ok(removed?)
+                    Ok(())
                 })
                 .await
         })
@@ -68,7 +80,9 @@ pub(crate) async fn remove_instance(
 mod tests {
     use super::*;
     use crate::access::BoxFuture;
-    use crate::state::tests::{add_instance, config, link_dir};
+    use crate::state::tests::{
+        add_instance, add_server, config, engine, link_dir,
+    };
     use crate::state::{EngineConfig, InstanceHooks};
     use std::sync::Arc;
     use tokio::sync::Notify;
@@ -125,5 +139,28 @@ mod tests {
         assert!(!folder.exists());
         assert!(!private.exists());
         assert_eq!(std::fs::read_to_string(document).unwrap(), "mine");
+    }
+
+    #[tokio::test]
+    async fn a_server_is_listed_until_its_files_are_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        add_server(&engine, "a", "A", 25565).await;
+        let folder = engine.directories.instances_dir().join("A");
+        // A file in the folder's place cannot be removed as one.
+        std::fs::write(&folder, "").unwrap();
+        let listed = async || {
+            instance_rows::get_instance_by_id("a", &engine.pool)
+                .await
+                .unwrap()
+                .is_some()
+        };
+
+        remove_instance("a", &engine).await.unwrap_err();
+        assert!(listed().await);
+
+        std::fs::remove_file(&folder).unwrap();
+        remove_instance("a", &engine).await.unwrap();
+        assert!(!listed().await);
     }
 }

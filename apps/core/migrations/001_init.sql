@@ -47,7 +47,6 @@ CREATE TABLE pairing (
 -- version are its engine instance's, which has the server's id.
 CREATE TABLE servers (
     id TEXT PRIMARY KEY,
-    port INTEGER NOT NULL UNIQUE,
     -- The managed Java major the owner chose; null means the one the Minecraft version needs.
     java_version INTEGER
 );

@@ -28,7 +28,7 @@ use super::engine_rpcs::{
 use super::{EngineError, EngineRpcs};
 use crate::Engine;
 use crate::access::{Access, BoxFuture, Caller};
-use crate::state::tests::{add_instance, config, engine};
+use crate::state::tests::{add_instance, add_server, config, engine};
 
 rsfx::import!({
     Forbidden, SessionEnded, SharedInstanceUsers, UploadScope
@@ -214,12 +214,26 @@ async fn host(
     dir: &std::path::Path,
     side: Side,
 ) -> (Arc<Engine>, RpcClient<EngineRpcs>) {
-    let mut config = config(dir.to_path_buf()).await;
-    config.side = side;
-    let engine = Engine::new(config).await.unwrap();
-    add_instance(&engine, "mine", "mine").await;
+    let engine = engine_with_mine(config(dir.to_path_buf()).await, side).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     (engine, client)
+}
+
+/// The engine of the program `side`'s instances are on, with the instance `mine` of that side.
+async fn engine_with_mine(
+    mut config: crate::EngineConfig,
+    side: Side,
+) -> Arc<Engine> {
+    config.host = match side {
+        Side::Client => crate::Host::App,
+        Side::Server => crate::Host::Core,
+    };
+    let engine = Engine::new(config).await.unwrap();
+    match side {
+        Side::Client => add_instance(&engine, "mine", "mine").await,
+        Side::Server => add_server(&engine, "mine", "mine", 25565).await,
+    }
+    engine
 }
 
 /// The folder of the instance `mine`, in the engine on `dir`.

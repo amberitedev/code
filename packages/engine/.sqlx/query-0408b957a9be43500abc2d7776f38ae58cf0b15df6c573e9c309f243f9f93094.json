@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE instance_links SET parent_instance_id = ? WHERE instance_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "0408b957a9be43500abc2d7776f38ae58cf0b15df6c573e9c309f243f9f93094"
+}

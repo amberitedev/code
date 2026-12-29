@@ -15,6 +15,7 @@ use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides,
 };
+use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     CacheBehaviour, ContentRequirement, Engine, InstanceMetadata, ModLoader,
     ProjectType,
@@ -683,12 +684,14 @@ impl ExportSides {
     }
 }
 
-/// On a server engine, the sides of every addon it tracks, by enabled path.
+/// For a server, the sides of every addon it tracks, by enabled path.
 async fn server_export_sides(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Option<HashMap<String, ExportSides>>> {
-    if state.side != shared::Side::Server {
+    if instance_rows::instance_side(instance_id, &state.pool).await?
+        == shared::Side::Client
+    {
         return Ok(None);
     }
     let enabled = content_rows::get_instance_files(instance_id, &state.pool)

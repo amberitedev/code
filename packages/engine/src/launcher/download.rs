@@ -638,6 +638,7 @@ async fn fetch_server_profile(
 
 pub async fn download_version_info(
     st: &Engine,
+    side: Side,
     version: &GameVersion,
     loader: Option<&LoaderVersion>,
     force: Option<bool>,
@@ -647,10 +648,9 @@ pub async fn download_version_info(
         format!("{}-{}", version.id, it.id)
     });
     tracing::debug!("Loading version info for Minecraft {version_id}");
-    let path = st
-        .directories
-        .version_dir(&version_id)
-        .join(format!("{version_id}.json"));
+    let path =
+        st.directories
+            .version_info_file(&version_id, loader.is_some(), side);
 
     if let Some(loader) =
         loader.filter(|loader| super::is_locally_installed_loader(loader))
@@ -702,7 +702,7 @@ pub async fn download_version_info(
             .await
             .context(format!("fetching loader {} version info", loader.id))?;
             info = merge_partial_version(partial, info);
-            if st.side == Side::Server
+            if side == Side::Server
                 && let Some(url) = server_profile_url(loader.url.as_str())
             {
                 let server =

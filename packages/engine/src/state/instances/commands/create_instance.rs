@@ -1,7 +1,7 @@
 use crate::ErrorKind;
 use crate::launcher::get_loader_version_from_profile;
 use crate::state::instances::{
-    ContentSet, ContentSetStatus, ContentSourceKind, Instance,
+    ContentSet, ContentSetStatus, ContentSourceKind, Instance, InstanceKind,
     InstanceLaunchOverrides, InstanceLink,
     adapters::sqlite::{content_rows, instance_rows},
 };
@@ -22,6 +22,7 @@ rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreateInstance {
+    pub kind: InstanceKind,
     pub id: Option<String>,
     pub name: String,
     pub path: Option<String>,
@@ -70,7 +71,7 @@ pub(crate) async fn create_instance(
                 &input.game_version,
                 input.loader,
                 input.loader_version.as_deref(),
-                &state.directories,
+                input.kind.side(),
             )
             .await?
             .map(|value| value.id)
@@ -84,6 +85,7 @@ pub(crate) async fn create_instance(
         let content_set_id = format!("content-set:{}", Uuid::new_v4());
         let instance = Instance {
             id: instance_id.clone(),
+            kind: input.kind,
             path: path.clone(),
             applied_content_set_id: Some(content_set_id.clone()),
             install_stage: InstanceInstallStage::NotInstalled,
@@ -143,8 +145,7 @@ pub(crate) async fn create_instance(
             .await?;
 
         crate::state::instances::watcher::watch_instance_folder(
-            &instance.id,
-            &instance.path,
+            &instance,
             &state.file_watcher,
             &state.directories,
         )
@@ -303,9 +304,11 @@ fn sanitize_instance_name(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::ClientConfig;
 
     fn input(id: &str, folder: &str) -> CreateInstance {
         CreateInstance {
+            kind: InstanceKind::Client(ClientConfig {}),
             id: Some(id.to_string()),
             name: "Server".to_string(),
             path: Some(folder.to_string()),

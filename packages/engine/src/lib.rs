@@ -50,7 +50,7 @@ pub use self_hosted::accounts::AccountEndpoints;
 pub use state::INSTANCES_FOLDER_NAME;
 pub use state::{
     BackendSession, BackendSessionKind, Engine, EngineConfig,
-    GameOptionsPackSource, InstanceHooks, ModrinthSession, PackOverrides,
+    GameOptionsPackSource, Host, InstanceHooks, ModrinthSession, PackOverrides,
     PackServers, ProcessManager, SavedMinecraftAccount, SavedSecrets, Sessions,
 };
 pub use util::content_hash::encode_hex;

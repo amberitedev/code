@@ -143,8 +143,16 @@ impl Files {
 }
 
 /// The instance's kind, which answers what the kinds do differently.
-pub(super) fn kind<'a>(engine: &'a Engine, id: &str) -> &'a dyn Kind {
-    engine.kinds.of(&engine.kind_of(id))
+pub(super) async fn kind<'a, E: From<InstanceNotFound>>(
+    engine: &'a Engine,
+    id: &str,
+) -> Result<&'a dyn Kind, Failure<E>> {
+    let kind = engine.kind_of(id).await.map_err(die)?.ok_or_else(|| {
+        fail(InstanceNotFound {
+            instance_id: id.to_owned(),
+        })
+    })?;
+    Ok(engine.kinds.of(&kind))
 }
 
 async fn root<E: From<InstanceNotFound>>(
@@ -173,13 +181,14 @@ async fn open<E: From<InstanceNotFound>>(
     open_at(engine, id, &root(engine, id).await?).await
 }
 
-async fn open_at<E>(
+async fn open_at<E: From<InstanceNotFound>>(
     engine: &Engine,
     id: &str,
     root: &Path,
 ) -> Result<Files, Failure<E>> {
     let folder = Folder::open(root).map_err(die)?;
     let guard = kind(engine, id)
+        .await?
         .file_guard(engine, id, &folder)
         .await
         .map_err(die)?;
@@ -231,7 +240,7 @@ where
             })
             .await
         };
-        let store = usize::from(kind(&engine, &id).holds_store_files());
+        let store = usize::from(kind(&engine, &id).await?.holds_store_files());
         let change =
             engine.content_store.files_lock.with_permits(store, change);
         engine.instance_locks.content(&id, change).await
@@ -268,7 +277,7 @@ pub(super) async fn list(
     id: &str,
     path: &str,
 ) -> Result<Vec<InstanceFileItem>, Failure<ListInstanceFilesError>> {
-    let path = api_path(kind(engine, id), path)?;
+    let path = api_path(kind(engine, id).await?, path)?;
     let files = open(engine, id).await?;
     blocking(move || {
         let dir = files
@@ -322,7 +331,7 @@ pub(super) async fn open_file(
     id: &str,
     path: &str,
 ) -> Result<std::fs::File, Failure<ReadInstanceFileError>> {
-    let kind = kind(engine, id);
+    let kind = kind(engine, id).await?;
     let path = inner_path(kind, path)?;
     let root = root(engine, id).await?;
     let files = open_at(engine, id, &root).await?;
@@ -376,7 +385,7 @@ pub(super) async fn write(
     bytes: Vec<u8>,
     create_only: bool,
 ) -> Result<(), Failure<WriteInstanceFileError>> {
-    let path = inner_path(kind(engine, id), path)?;
+    let path = inner_path(kind(engine, id).await?, path)?;
     change_placing(engine, id, move |files| {
         files.edit(&path)?;
         if create_only && files.folder.exists(&path) {
@@ -396,7 +405,7 @@ pub(super) async fn create_directory(
     id: &str,
     path: &str,
 ) -> Result<(), Failure<CreateInstanceDirectoryError>> {
-    let path = inner_path(kind(engine, id), path)?;
+    let path = inner_path(kind(engine, id).await?, path)?;
     change(engine, id, move |files| {
         files.edit(&path)?;
         files
@@ -415,8 +424,9 @@ pub(super) async fn rename(
     from: &str,
     to: &str,
 ) -> Result<(), Failure<MoveInstanceFileError>> {
-    let from = inner_path(kind(engine, id), from)?;
-    let to = inner_path(kind(engine, id), to)?;
+    let kind = kind(engine, id).await?;
+    let from = inner_path(kind, from)?;
+    let to = inner_path(kind, to)?;
     change_placing(engine, id, move |files| {
         files.edit(&from)?;
         files.edit(&to)?;
@@ -446,7 +456,7 @@ pub(super) async fn delete(
     path: &str,
     recursive: bool,
 ) -> Result<(), Failure<DeleteInstanceFileError>> {
-    let path = inner_path(kind(engine, id), path)?;
+    let path = inner_path(kind(engine, id).await?, path)?;
     change(engine, id, move |files| {
         files.edit(&path)?;
         let meta =
@@ -479,7 +489,7 @@ pub(super) async fn extract(
     overwrite: bool,
     dry: bool,
 ) -> Result<Option<ExtractDryRunResult>, Failure<ExtractInstanceZipError>> {
-    let kind = kind(engine, id);
+    let kind = kind(engine, id).await?;
     let source = inner_path(kind, source)?;
     let target = match target {
         Some(target) => api_path(kind, target)?,
@@ -559,7 +569,7 @@ pub(super) async fn stat(
     id: &str,
     path: &str,
 ) -> Result<InstanceFileStat, Failure<StatInstanceFileError>> {
-    let path = api_path(kind(engine, id), path)?;
+    let path = api_path(kind(engine, id).await?, path)?;
     let files = open(engine, id).await?;
     blocking(move || {
         let folder = &files.folder;
@@ -647,7 +657,7 @@ pub(super) async fn zip(
     id: &str,
     request: InstanceZipRequest,
 ) -> Result<(), Failure<ZipInstanceFilesError>> {
-    let kind = kind(engine, id);
+    let kind = kind(engine, id).await?;
     let (parent, include, target) = match request {
         InstanceZipRequest::Directory { path } => {
             let path = inner_path(kind, &path)?;

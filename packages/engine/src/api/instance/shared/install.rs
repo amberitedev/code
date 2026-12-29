@@ -36,6 +36,7 @@ pub(crate) async fn shared_install_data(
     let version = latest_version(&read)?.clone();
     let configs = remote_config_update(None, None, &version, state).await?;
     let mut data = shared_instance_install_data(
+        shared::Side::Client,
         shared_instance_id,
         read.share.as_ref(),
         manager_id,
@@ -462,6 +463,7 @@ pub(crate) async fn shared_instance_update_data(
     )
     .await?;
     let mut data = shared_instance_install_data(
+        metadata.instance.kind.side(),
         &attachment.id,
         read.share.as_ref(),
         attachment.manager_id.clone(),
@@ -665,6 +667,7 @@ fn shared_instance_external_file_data(
 /// `share` is what the caller knows of the share besides `version`: nothing for a Core, and maybe
 /// nothing for a restore, which reads only what is on this computer.
 pub(super) async fn shared_instance_install_data(
+    side: shared::Side,
     shared_instance_id: &str,
     share: Option<&Share>,
     manager_id: Option<String>,
@@ -719,9 +722,8 @@ pub(super) async fn shared_instance_install_data(
     };
     // The modpack's install places its own files, so only what the version adds is installed:
     // its Modrinth versions, the pool files it places and the configs that left the share.
-    let plan = sharing::install::install_plan(
-        &version, inherited, configs, state.side,
-    );
+    let plan =
+        sharing::install::install_plan(&version, inherited, configs, side);
     let access = sharing::pool::pool_access(&version, shared_instance_id);
     let external_files = plan
         .pool_files()

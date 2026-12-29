@@ -167,6 +167,7 @@ pub(crate) async fn restore_data(
     });
     let held = super::client::held_share(&attachment.id, state).await;
     let mut data = shared_instance_install_data(
+        metadata.instance.kind.side(),
         &attachment.id,
         held.as_ref().and_then(|read| read.share.as_ref()),
         attachment.manager_id.clone(),

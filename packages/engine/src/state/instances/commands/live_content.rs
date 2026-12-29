@@ -30,10 +30,9 @@ pub(crate) async fn list_content_rows(
     let modified =
         list_content::modification_times(&resolved.instance, &files, state)
             .await?;
-    let sides =
-        list_content::server_sides(&resolved.instance.id, state).await?;
+    let sides = list_content::server_sides(&resolved.instance, state).await?;
     // A Core's own paths mean nothing to the App that reads its list.
-    let local = state.side != shared::Side::Server;
+    let local = state.host == crate::Host::App;
     let enabled = |path: &str, on_disk| {
         sides
             .as_ref()

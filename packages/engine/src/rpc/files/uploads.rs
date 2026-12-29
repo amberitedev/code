@@ -333,7 +333,11 @@ pub(super) async fn add_chunk<E>(
     bytes: &[u8],
 ) -> Result<InstanceUpload, Failure<E>>
 where
-    E: OnUpload + From<WrongOffset> + From<InvalidPath> + From<DiskFull>,
+    E: OnUpload
+        + From<InstanceNotFound>
+        + From<WrongOffset>
+        + From<InvalidPath>
+        + From<DiskFull>,
 {
     rsfx::scoped(|held| async move {
         let upload = engine.uploads.get(upload_id, &held).await?;
@@ -342,7 +346,9 @@ where
                 Ok(session.scope.clone())
             })?;
         let key = match scope {
-            UploadScope::Files => inner_path(kind(engine, instance_id), name)?,
+            UploadScope::Files => {
+                inner_path(kind(engine, instance_id).await?, name)?
+            }
             UploadScope::Content => copal_files::clean(name).map_err(|_| {
                 fail(InvalidPath {
                     path: name.to_owned(),

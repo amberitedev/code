@@ -21,7 +21,7 @@ use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::tests::{add_instance, engine};
+use crate::state::tests::{add_instance, add_server, engine};
 use crate::state::{
     BackendSession, BackendSessionKind, CacheValue, CachedEntry, CachedFile,
     ContentSourceKind,
@@ -680,7 +680,6 @@ async fn share_backend() -> String {
 /// An App engine signed in to the backend at `url`, as someone the share is not from.
 async fn signed_in(dir: &std::path::Path, url: &str) -> Arc<Engine> {
     let mut config = config(dir.to_path_buf()).await;
-    config.side = shared::Side::Client;
     config.accounts = Some(AccountEndpoints::new(url).unwrap());
     let engine = Engine::new(config).await.unwrap();
     engine.sessions.set_backend_session(Some(BackendSession {
@@ -1560,11 +1559,11 @@ async fn a_cancelled_update_of_a_server_restores_its_plugins_and_not_its_world()
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(dir.path().to_path_buf()).await;
-    config.side = shared::Side::Server;
+    config.host = crate::Host::Core;
     let engine = Engine::new(config).await.unwrap();
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     let id = "local:plugins";
-    add_instance(&engine, id, "plugins").await;
+    add_server(&engine, id, "plugins", 25565).await;
     let instance = engine.directories.instances_dir().join("plugins");
     let write = |path: &str, text: &str| {
         let path = instance.join(path);
@@ -1848,7 +1847,6 @@ async fn owners_app(
         .unwrap();
     let url = fake.serve(server).await;
     let mut config = config(dir.to_path_buf()).await;
-    config.side = shared::Side::Client;
     config.accounts = Some(AccountEndpoints::new(&url).unwrap());
     config.modrinth_api = Some(api);
     let engine = Engine::new(config).await.unwrap();

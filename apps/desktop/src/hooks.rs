@@ -62,6 +62,9 @@ impl InstanceHooks for DesktopHooks {
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
+            if synced::state::is_server(&self.desktop(), instance_id).await? {
+                return Ok(());
+            }
             synced::prepare_instance_update(&self.desktop(), instance_id).await
         })
     }
@@ -74,6 +77,9 @@ impl InstanceHooks for DesktopHooks {
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
             let desktop = self.desktop();
+            if synced::state::is_server(&desktop, instance_id).await? {
+                return Ok(());
+            }
             match overrides.servers {
                 PackServers::Untouched => {}
                 PackServers::Ignored => {
@@ -198,8 +204,11 @@ impl InstanceHooks for DesktopHooks {
     ) -> BoxFuture<'a, engine::Result<Vec<ServerRecord>>> {
         Box::pin(async move {
             let desktop = self.desktop();
-            let metadata =
-                synced::state::with_synced_options(&desktop, metadata).await?;
+            let Some(metadata) =
+                synced::state::with_synced_options(&desktop, metadata).await?
+            else {
+                return Ok(Vec::new());
+            };
             synced::list_server_records(&metadata, &desktop).await
         })
     }
@@ -212,8 +221,11 @@ impl InstanceHooks for DesktopHooks {
     ) -> BoxFuture<'a, engine::Result<String>> {
         Box::pin(async move {
             let desktop = self.desktop();
-            let metadata =
-                synced::state::with_synced_options(&desktop, metadata).await?;
+            let Some(metadata) =
+                synced::state::with_synced_options(&desktop, metadata).await?
+            else {
+                return Err(no_server_list());
+            };
             synced::add_user_server(&metadata, data, &desktop).await
         })
     }
@@ -226,8 +238,11 @@ impl InstanceHooks for DesktopHooks {
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
             let desktop = self.desktop();
-            let metadata =
-                synced::state::with_synced_options(&desktop, metadata).await?;
+            let Some(metadata) =
+                synced::state::with_synced_options(&desktop, metadata).await?
+            else {
+                return Ok(());
+            };
             synced::ensure_managed_server(&metadata, data, &desktop).await
         })
     }
@@ -243,8 +258,11 @@ impl InstanceHooks for DesktopHooks {
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
             let desktop = self.desktop();
-            let metadata =
-                synced::state::with_synced_options(&desktop, metadata).await?;
+            let Some(metadata) =
+                synced::state::with_synced_options(&desktop, metadata).await?
+            else {
+                return Err(no_server_list());
+            };
             synced::update_server_by_index(
                 &metadata,
                 index,
@@ -265,8 +283,11 @@ impl InstanceHooks for DesktopHooks {
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
             let desktop = self.desktop();
-            let metadata =
-                synced::state::with_synced_options(&desktop, metadata).await?;
+            let Some(metadata) =
+                synced::state::with_synced_options(&desktop, metadata).await?
+            else {
+                return Err(no_server_list());
+            };
             synced::remove_server_by_index(&metadata, index, &desktop).await
         })
     }
@@ -277,6 +298,9 @@ impl InstanceHooks for DesktopHooks {
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
+            if synced::state::is_server(&self.desktop(), instance_id).await? {
+                return Ok(());
+            }
             synced::remove_managed_servers(instance_id, &self.desktop()).await
         })
     }
@@ -287,6 +311,9 @@ impl InstanceHooks for DesktopHooks {
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
+            if synced::state::is_server(&self.desktop(), instance_id).await? {
+                return Ok(());
+            }
             synced::discard_modpack_servers(instance_id, &self.desktop()).await
         })
     }
@@ -305,10 +332,18 @@ impl InstanceHooks for DesktopHooks {
     }
 }
 
+fn no_server_list() -> engine::Error {
+    engine::ErrorKind::InputError("a server has no server list".to_string())
+        .into()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use engine::data::{InstanceLink, InstanceSyncedOption, ModLoader};
+    use engine::data::{
+        ClientConfig, InstanceKind, InstanceLink, InstanceSyncedOption,
+        ModLoader, ServerConfig,
+    };
     use engine::instance;
     use std::path::Path;
 
@@ -330,8 +365,16 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn create(engine: &Desktop) -> InstanceMetadata {
+        create_as(engine, InstanceKind::Client(ClientConfig {})).await
+    }
+
+    async fn create_as(
+        engine: &Desktop,
+        kind: InstanceKind,
+    ) -> InstanceMetadata {
         instance::create(
             engine,
+            kind,
             "Followed".to_string(),
             "1.21.1".to_string(),
             ModLoader::Vanilla,
@@ -392,6 +435,73 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(problem(unsynced), Some(ServerListProblem::NotSyncing));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_gets_none_of_a_players_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = offline_engine(dir.path()).await;
+        let player = create(&engine).await;
+        let server =
+            create_as(&engine, InstanceKind::Server(ServerConfig::new(25565)))
+                .await;
+        let id = server.instance.id.as_str();
+        let synced = synced::state::list_instances(&engine).await.unwrap();
+        assert_eq!(
+            synced
+                .iter()
+                .map(|synced| synced.instance.id.as_str())
+                .collect::<Vec<_>>(),
+            [player.instance.id.as_str()]
+        );
+        assert!(
+            synced::state::get_instance(&engine, id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let hooks = engine.hooks();
+        let entry = || {
+            engine::server_list::server_data(
+                "Play".into(),
+                "play.example".into(),
+                None,
+            )
+        };
+        let folder = async |id: &str| {
+            instance::get_full_path(&engine, id).await.unwrap()
+        };
+        // What the same calls do to a player's instance.
+        hooks
+            .ensure_managed_server(&engine, &player, entry())
+            .await
+            .unwrap();
+        let played = folder(&player.instance.id).await;
+        assert!(played.join("servers.dat").exists());
+
+        hooks
+            .ensure_managed_server(&engine, &server, entry())
+            .await
+            .unwrap();
+        assert!(hooks.add_server(&engine, &server, entry()).await.is_err());
+        // An update of the server's pack, as the engine runs it around the pack's files.
+        hooks.before_pack_update(&engine, id).await.unwrap();
+        let overrides = PackOverrides {
+            servers: PackServers::Pack(None),
+            game_options: None,
+        };
+        hooks
+            .after_pack_update(&engine, id, overrides)
+            .await
+            .unwrap();
+        hooks.discard_modpack_servers(&engine, id).await.unwrap();
+        hooks.remove_managed_servers(&engine, id).await.unwrap();
+        synced::reconcile_instance_synced_options(&engine, id)
+            .await
+            .unwrap();
+        let folder = folder(id).await;
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     }
 
     #[tokio::test(flavor = "multi_thread")]

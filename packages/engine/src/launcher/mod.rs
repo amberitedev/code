@@ -172,7 +172,7 @@ pub async fn get_loader_version_from_profile(
     game_version: &str,
     loader: ModLoader,
     loader_version: Option<&str>,
-    directories: &DirectoryInfo,
+    side: Side,
 ) -> crate::Result<Option<LoaderVersion>> {
     // Paper is not on launcher-meta: a Paper server runs vanilla's version info.
     if matches!(loader, ModLoader::Vanilla | ModLoader::Paper) {
@@ -214,24 +214,25 @@ pub async fn get_loader_version_from_profile(
     }
 
     Ok(installed_loader_version(
-        &directories.versions_dir(),
+        &state.directories,
         game_version,
         version,
+        side,
     ))
 }
 
 fn installed_loader_version(
-    versions_dir: &Path,
+    directories: &DirectoryInfo,
     game_version: &str,
     loader_version: &str,
+    side: Side,
 ) -> Option<LoaderVersion> {
     let loader_version = concrete_loader_version_id(loader_version)?;
-    let path = installed_loader_metadata_path(
-        versions_dir,
-        game_version,
-        loader_version,
-    );
-    if !path.is_file() {
+    let version_id = format!("{game_version}-{loader_version}");
+    if !directories
+        .version_info_file(&version_id, true, side)
+        .is_file()
+    {
         return None;
     }
 
@@ -258,17 +259,6 @@ fn concrete_loader_version_id(loader_version: &str) -> Option<&str> {
         "" | "latest" | "stable" => None,
         id => Some(id),
     }
-}
-
-fn installed_loader_metadata_path(
-    versions_dir: &Path,
-    game_version: &str,
-    loader_version: &str,
-) -> PathBuf {
-    let version_id = format!("{game_version}-{loader_version}");
-    versions_dir
-        .join(&version_id)
-        .join(format!("{version_id}.json"))
 }
 
 fn loader_versions_for_game_version<'a>(
@@ -308,7 +298,7 @@ pub(crate) async fn resolve_java_for_launch(
         &content_set.game_version,
         content_set.loader,
         content_set.loader_version.as_deref(),
-        &state.directories,
+        context.instance.kind.side(),
     )
     .await?;
 
@@ -318,13 +308,14 @@ pub(crate) async fn resolve_java_for_launch(
             &content_set.game_version,
             content_set.loader,
             Some("stable"),
-            &state.directories,
+            context.instance.kind.side(),
         )
         .await?;
     }
 
     let version_info = download::download_version_info(
         state,
+        context.instance.kind.side(),
         version,
         loader_version.as_ref(),
         None,
@@ -497,7 +488,7 @@ async fn install_minecraft_inner(
         &content_set.game_version,
         content_set.loader,
         content_set.loader_version.as_deref(),
-        &state.directories)
+        instance.kind.side())
     .await?;
 
     // If no loader version is selected, try to select the stable version!
@@ -509,7 +500,7 @@ async fn install_minecraft_inner(
             &content_set.game_version,
             content_set.loader,
             Some("stable"),
-            &state.directories)
+            instance.kind.side())
         .await?;
 
 			crate::state::instances::commands::set_applied_content_set_loader_version(
@@ -529,6 +520,7 @@ async fn install_minecraft_inner(
 		// Download version info (5)
 		let mut version_info = download::download_version_info(
 			state,
+			instance.kind.side(),
 			version,
 			loader_version.as_ref(),
 			Some(repairing),
@@ -613,7 +605,7 @@ async fn install_minecraft_inner(
             )
             .await?;
     }
-	match state.side {
+	match instance.kind.side() {
 		Side::Client => download::download_minecraft(
 			state,
 			&version_info,
@@ -638,7 +630,7 @@ async fn install_minecraft_inner(
 		)
 		.await?,
 	}
-    if state.side == Side::Server && content_set.loader == ModLoader::Paper {
+    if instance.kind.is_server() && content_set.loader == ModLoader::Paper {
         let build = server::paper::install(
             state,
             &version.id,
@@ -706,7 +698,7 @@ async fn install_minecraft_inner(
 
             // Forge processors (90-100)
             for (index, processor) in processors.iter().enumerate() {
-                if !server::runs_on(processor, state.side) {
+                if !server::runs_on(processor, instance.kind.side()) {
                     if let Some(reporter) = &reporter {
                         reporter
                             .update(
@@ -752,7 +744,7 @@ async fn install_minecraft_inner(
                         &libraries_dir,
                         &processor.args,
                         data,
-                        state.side,
+                        instance.kind.side(),
                     )?)
                     .output()
                     .await
@@ -794,7 +786,7 @@ async fn install_minecraft_inner(
 			}
 		}
 
-    let protocol_version = read_protocol_version_from_jar(match state.side {
+    let protocol_version = read_protocol_version_from_jar(match instance.kind.side() {
         Side::Client => client_path,
         Side::Server => server_jar,
     })
@@ -890,12 +882,13 @@ pub(crate) async fn refresh_installed_version_info(
         else {
             continue;
         };
+        let side = metadata.instance.kind.side();
         let Ok(loader) = get_loader_version_from_profile(
             state,
             &content_set.game_version,
             content_set.loader,
             content_set.loader_version.as_deref(),
-            &state.directories,
+            side,
         )
         .await
         else {
@@ -904,11 +897,16 @@ pub(crate) async fn refresh_installed_version_info(
         let version_id = loader.as_ref().map_or(version.id.to_string(), |it| {
             format!("{}-{}", version.id, it.id)
         });
-        if !refreshed.insert(version_id) {
+        if !refreshed.insert(state.directories.version_info_file(
+            &version_id,
+            loader.is_some(),
+            side,
+        )) {
             continue;
         }
         if let Err(error) = download::download_version_info(
             state,
+            side,
             version,
             loader.as_ref(),
             Some(true),
@@ -1053,7 +1051,7 @@ pub async fn launch_minecraft(
         &content_set.game_version,
         content_set.loader,
         content_set.loader_version.as_deref(),
-        &state.directories,
+        instance.kind.side(),
     )
     .await
     .context("resolving loader version")?;
@@ -1072,6 +1070,7 @@ pub async fn launch_minecraft(
 
     let mut version_info = download::download_version_info(
         state,
+        instance.kind.side(),
         version,
         loader_version.as_ref(),
         None,
@@ -1089,6 +1088,7 @@ pub async fn launch_minecraft(
         if requires_logging_info {
             version_info = download::download_version_info(
                 state,
+                instance.kind.side(),
                 version,
                 loader_version.as_ref(),
                 Some(true),

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use futures::StreamExt;
 
 use rsfx::rpc::RpcClient;
-use shared::Side;
 use sharing::backend::fake::FakeBackend;
 
 use super::super::EngineRpcs;
@@ -68,7 +67,6 @@ async fn host(
     signed_in: bool,
 ) -> (Arc<Engine>, RpcClient<EngineRpcs>) {
     let mut config = config(dir.to_path_buf()).await;
-    config.side = Side::Client;
     config.accounts = backend.map(|url| AccountEndpoints::new(url).unwrap());
     let engine = Engine::new(config).await.unwrap();
     add_instance(&engine, "mine", "mine").await;

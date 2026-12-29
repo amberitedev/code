@@ -4,7 +4,6 @@ use std::sync::Arc;
 use dashmap::DashMap;
 use futures::Stream;
 use serde::{Deserialize, Serialize};
-use shared::Side;
 
 use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
@@ -174,7 +173,7 @@ pub async fn get_linked_modpack_info(
 }
 
 // A server's addons can be turned off for one side, and the pack it follows can hold client-only
-// files someone turns on for it. Only a server engine answers these.
+// files someone turns on for it. Only a server answers these.
 
 /// A side an addon can be turned off for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,9 +183,9 @@ pub enum ContentSide {
     Player,
 }
 
-fn server_only(state: &Engine) -> crate::Result<()> {
-    if state.side != Side::Server {
-        return Err(refused("only a server engine has this"));
+fn server_only(metadata: &InstanceMetadata) -> crate::Result<()> {
+    if metadata.instance.kind.is_client() {
+        return Err(refused("only a server has this"));
     }
     Ok(())
 }
@@ -307,9 +306,9 @@ pub async fn set_content_side(
     side: ContentSide,
     enabled: bool,
 ) -> crate::Result<()> {
-    server_only(state)?;
     let path = addon_path(path)?;
     let metadata = instance_metadata(state, instance_id).await?;
+    server_only(&metadata)?;
     server_first(&metadata)?;
     state
         .instance_locks
@@ -380,11 +379,11 @@ pub(super) async fn toggle_off_the_server(
     path: &str,
     desired_enabled: Option<bool>,
 ) -> crate::Result<bool> {
-    if state.side != Side::Server {
+    let metadata = instance_metadata(state, instance_id).await?;
+    if metadata.instance.kind.is_client() {
         return Ok(false);
     }
     let path = path.trim_end_matches(".disabled");
-    let metadata = instance_metadata(state, instance_id).await?;
     state
         .instance_locks
         .content(instance_id, async {
@@ -412,9 +411,9 @@ pub async fn set_content_sides_unlocked(
     path: &str,
     unlocked: bool,
 ) -> crate::Result<()> {
-    server_only(state)?;
     let path = addon_path(path)?;
     let metadata = instance_metadata(state, instance_id).await?;
+    server_only(&metadata)?;
     server_first(&metadata)?;
     state
         .instance_locks
@@ -434,7 +433,7 @@ pub async fn repair_content(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    server_only(state)?;
+    server_only(&instance_metadata(state, instance_id).await?)?;
     repair_server_pack(state, instance_id).await
 }
 

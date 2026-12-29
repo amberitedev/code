@@ -289,7 +289,7 @@ CREATE TABLE game_option_locale_origins (
 	PRIMARY KEY (scope, option_id)
 );
 
-CREATE TABLE instance_servers (
+CREATE TABLE instance_server_list (
 	instance_id TEXT NOT NULL,
 	id TEXT NOT NULL,
 	source TEXT NOT NULL CHECK (source IN ('modpack', 'linked_server_project', 'local_desynced')),

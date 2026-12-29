@@ -1,3 +1,4 @@
+use super::InstanceKind;
 use crate::state::{
     InstanceInstallStage, LauncherFeatureVersion, ReleaseChannel,
 };
@@ -66,6 +67,7 @@ pub type InstanceSyncedOption = SyncedOption;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Instance {
     pub id: String,
+    pub kind: InstanceKind,
     pub path: String,
     pub applied_content_set_id: Option<String>,
     pub install_stage: InstanceInstallStage,

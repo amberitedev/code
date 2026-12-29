@@ -220,7 +220,7 @@ async fn import_atlauncher_unmanaged(
             &game_version,
             mod_loader,
             Some(&atinstance.launcher.loader_version.version),
-            &state.directories,
+            shared::Side::Client,
         )
         .await?
     } else {

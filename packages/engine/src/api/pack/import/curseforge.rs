@@ -133,7 +133,7 @@ pub async fn import_curseforge(
             &game_version,
             mod_loader,
             Some(loader_version),
-            &state.directories,
+            shared::Side::Client,
         )
         .await?;
 

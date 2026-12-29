@@ -208,7 +208,7 @@ async fn load_local_with<'e>(
     let rows = sqlx::query!(
         "
 		SELECT id, source, excluded_synced_server_id, nbt, position
-		FROM instance_servers
+		FROM instance_server_list
 		WHERE instance_id = ?
 		ORDER BY position
 		",
@@ -249,7 +249,7 @@ pub(super) async fn write_local_rows(
     servers: &[LocalServer],
 ) -> engine::Result<()> {
     sqlx::query!(
-        "DELETE FROM instance_servers WHERE instance_id = ?",
+        "DELETE FROM instance_server_list WHERE instance_id = ?",
         instance_id,
     )
     .execute(&mut **tx)
@@ -259,7 +259,7 @@ pub(super) async fn write_local_rows(
         let nbt = nbt_to_bytes(&server.data)?;
         sqlx::query!(
             "
-			INSERT INTO instance_servers
+			INSERT INTO instance_server_list
 				(instance_id, id, source, excluded_synced_server_id,
 				 nbt, position)
 			VALUES (?, ?, ?,

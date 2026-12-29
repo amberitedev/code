@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n                SELECT\n                    i.id AS \"id!: String\",\n                    i.path AS \"path!: String\",\n                    i.applied_content_set_id AS \"applied_content_set_id?: String\",\n                    i.install_stage AS \"install_stage!: String\",\n                    i.launcher_feature_version AS \"launcher_feature_version!: String\",\n                    i.update_channel AS \"update_channel!: String\",\n                    i.name AS \"name!: String\",\n                    i.icon_path AS \"icon_path?: String\",\n                    config.background AS \"icon_config_background?: String\",\n                    config.symbol AS \"icon_config_symbol?: String\",\n                    i.created AS \"created!: i64\",\n                    i.modified AS \"modified!: i64\",\n                    i.last_played AS \"last_played?: i64\",\n                    i.submitted_time_played AS \"submitted_time_played!: i64\",\n                    i.recent_time_played AS \"recent_time_played!: i64\",\n                    cs.id AS \"content_set_id?: String\",\n                    cs.instance_id AS \"content_set_instance_id?: String\",\n                    cs.name AS \"content_set_name?: String\",\n                    cs.source_kind AS \"content_set_source_kind?: String\",\n                    cs.status AS \"content_set_status?: String\",\n                    cs.game_version AS \"content_set_game_version?: String\",\n                    cs.protocol_version AS \"content_set_protocol_version?: i64\",\n                    cs.loader AS \"content_set_loader?: String\",\n                    cs.loader_version AS \"content_set_loader_version?: String\",\n                    cs.created AS \"content_set_created?: i64\",\n                    cs.modified AS \"content_set_modified?: i64\",\n                    COALESCE(link.link_kind, 'unmanaged') AS \"link_kind!: String\",\n                    link.modrinth_project_id AS \"modrinth_project_id?: String\",\n                    link.modrinth_version_id AS \"modrinth_version_id?: String\",\n                    link.server_project_id AS \"server_project_id?: String\",\n                    link.content_project_id AS \"content_project_id?: String\",\n                    link.content_version_id AS \"content_version_id?: String\",\n                    link.hosting_server_id AS \"hosting_server_id?: String\",\n                    json(link.hosting_instance_ids) AS \"hosting_instance_ids?: String\",\n                    link.hosting_active_instance_id AS \"hosting_active_instance_id?: String\",\n                    link.shared_instance_id AS \"shared_instance_id?: String\",\n                    link.shared_instance_role AS \"shared_instance_role?: String\",\n                    link.shared_instance_manager_id AS \"shared_instance_manager_id?: String\",\n                    link.shared_instance_server_manager_name AS \"shared_instance_server_manager_name?: String\",\n                    link.shared_instance_server_manager_icon_url AS \"shared_instance_server_manager_icon_url?: String\",\n                    link.shared_instance_linked_user_id AS \"shared_instance_linked_user_id?: String\",\n                    link.shared_instance_restored_from_remote AS \"shared_instance_restored_from_remote?: bool\",\n                    sync.applied_update_id AS \"shared_sync_applied_update_id?: String\",\n                    sync.applied_backtrack_version AS \"shared_sync_applied_backtrack_version?: String\",\n                    sync.latest_available_update_id AS \"shared_sync_latest_available_update_id?: String\",\n                    sync.status AS \"shared_sync_status?: String\",\n                    link.imported_name AS \"imported_name?: String\",\n                    link.imported_version_number AS \"imported_version_number?: String\",\n                    link.imported_filename AS \"imported_filename?: String\",\n                    json(overrides.overrides) AS \"launch_overrides?: String\"\n                FROM instances i\n                LEFT JOIN instance_content_sets cs\n                    ON cs.id = i.applied_content_set_id\n                    AND cs.instance_id = i.id\n                LEFT JOIN instance_links link\n                    ON link.instance_id = i.id\n                LEFT JOIN instance_content_set_sync_state sync\n                    ON sync.content_set_id = cs.id\n                    AND sync.provider = 'shared_instance'\n                LEFT JOIN instance_launch_overrides overrides\n                    ON overrides.instance_id = i.id\n                LEFT JOIN instance_icon_configs config\n                    ON config.instance_id = i.id\n                WHERE 1 = ?",
+  "query": "\n                SELECT\n                    i.id AS \"id!: String\",\n                    i.kind AS \"kind!: String\",\n                    (\n                        SELECT json_object(\n                            'port', s.port,\n                            'memory_mb', s.memory_mb,\n                            'java_args', json(s.java_args),\n                            'java_path', s.java_path,\n                            'auto_start', s.auto_start,\n                            'access_state', s.access_state,\n                            'priority_order', s.priority_order,\n                            'eula_accepted_at', s.eula_accepted_at\n                        )\n                        FROM instance_servers s\n                        WHERE s.instance_id = i.id\n                    ) AS \"server?: String\",\n                    i.path AS \"path!: String\",\n                    i.applied_content_set_id AS \"applied_content_set_id?: String\",\n                    i.install_stage AS \"install_stage!: String\",\n                    i.launcher_feature_version AS \"launcher_feature_version!: String\",\n                    i.update_channel AS \"update_channel!: String\",\n                    i.name AS \"name!: String\",\n                    i.icon_path AS \"icon_path?: String\",\n                    config.background AS \"icon_config_background?: String\",\n                    config.symbol AS \"icon_config_symbol?: String\",\n                    i.created AS \"created!: i64\",\n                    i.modified AS \"modified!: i64\",\n                    i.last_played AS \"last_played?: i64\",\n                    i.submitted_time_played AS \"submitted_time_played!: i64\",\n                    i.recent_time_played AS \"recent_time_played!: i64\",\n                    cs.id AS \"content_set_id?: String\",\n                    cs.instance_id AS \"content_set_instance_id?: String\",\n                    cs.name AS \"content_set_name?: String\",\n                    cs.source_kind AS \"content_set_source_kind?: String\",\n                    cs.status AS \"content_set_status?: String\",\n                    cs.game_version AS \"content_set_game_version?: String\",\n                    cs.protocol_version AS \"content_set_protocol_version?: i64\",\n                    cs.loader AS \"content_set_loader?: String\",\n                    cs.loader_version AS \"content_set_loader_version?: String\",\n                    cs.created AS \"content_set_created?: i64\",\n                    cs.modified AS \"content_set_modified?: i64\",\n                    COALESCE(link.link_kind, 'unmanaged') AS \"link_kind!: String\",\n                    link.modrinth_project_id AS \"modrinth_project_id?: String\",\n                    link.modrinth_version_id AS \"modrinth_version_id?: String\",\n                    link.server_project_id AS \"server_project_id?: String\",\n                    link.content_project_id AS \"content_project_id?: String\",\n                    link.content_version_id AS \"content_version_id?: String\",\n                    link.hosting_server_id AS \"hosting_server_id?: String\",\n                    json(link.hosting_instance_ids) AS \"hosting_instance_ids?: String\",\n                    link.hosting_active_instance_id AS \"hosting_active_instance_id?: String\",\n                    link.parent_instance_id AS \"parent_instance_id?: String\",\n                    link.shared_instance_id AS \"shared_instance_id?: String\",\n                    link.shared_instance_role AS \"shared_instance_role?: String\",\n                    link.shared_instance_manager_id AS \"shared_instance_manager_id?: String\",\n                    link.shared_instance_server_manager_name AS \"shared_instance_server_manager_name?: String\",\n                    link.shared_instance_server_manager_icon_url AS \"shared_instance_server_manager_icon_url?: String\",\n                    link.shared_instance_linked_user_id AS \"shared_instance_linked_user_id?: String\",\n                    link.shared_instance_restored_from_remote AS \"shared_instance_restored_from_remote?: bool\",\n                    sync.applied_update_id AS \"shared_sync_applied_update_id?: String\",\n                    sync.applied_backtrack_version AS \"shared_sync_applied_backtrack_version?: String\",\n                    sync.latest_available_update_id AS \"shared_sync_latest_available_update_id?: String\",\n                    sync.status AS \"shared_sync_status?: String\",\n                    link.imported_name AS \"imported_name?: String\",\n                    link.imported_version_number AS \"imported_version_number?: String\",\n                    link.imported_filename AS \"imported_filename?: String\",\n                    json(overrides.overrides) AS \"launch_overrides?: String\"\n                FROM instances i\n                LEFT JOIN instance_content_sets cs\n                    ON cs.id = i.applied_content_set_id\n                    AND cs.instance_id = i.id\n                LEFT JOIN instance_links link\n                    ON link.instance_id = i.id\n                LEFT JOIN instance_content_set_sync_state sync\n                    ON sync.content_set_id = cs.id\n                    AND sync.provider = 'shared_instance'\n                LEFT JOIN instance_launch_overrides overrides\n                    ON overrides.instance_id = i.id\n                LEFT JOIN instance_icon_configs config\n                    ON config.instance_id = i.id\n                WHERE i.id = ?",
   "describe": {
     "columns": [
       {
@@ -15,8 +15,25 @@
         }
       },
       {
-        "name": "path!: String",
+        "name": "kind!: String",
         "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "server?: String",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +44,7 @@
       },
       {
         "name": "applied_content_set_id?: String",
-        "ordinal": 2,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +55,7 @@
       },
       {
         "name": "install_stage!: String",
-        "ordinal": 3,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +66,7 @@
       },
       {
         "name": "launcher_feature_version!: String",
-        "ordinal": 4,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +77,7 @@
       },
       {
         "name": "update_channel!: String",
-        "ordinal": 5,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +88,7 @@
       },
       {
         "name": "name!: String",
-        "ordinal": 6,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +99,7 @@
       },
       {
         "name": "icon_path?: String",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +110,7 @@
       },
       {
         "name": "icon_config_background?: String",
-        "ordinal": 8,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +121,7 @@
       },
       {
         "name": "icon_config_symbol?: String",
-        "ordinal": 9,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +132,7 @@
       },
       {
         "name": "created!: i64",
-        "ordinal": 10,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -126,7 +143,7 @@
       },
       {
         "name": "modified!: i64",
-        "ordinal": 11,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +154,7 @@
       },
       {
         "name": "last_played?: i64",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +165,7 @@
       },
       {
         "name": "submitted_time_played!: i64",
-        "ordinal": 13,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -159,7 +176,7 @@
       },
       {
         "name": "recent_time_played!: i64",
-        "ordinal": 14,
+        "ordinal": 16,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -170,7 +187,7 @@
       },
       {
         "name": "content_set_id?: String",
-        "ordinal": 15,
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -181,7 +198,7 @@
       },
       {
         "name": "content_set_instance_id?: String",
-        "ordinal": 16,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,7 +209,7 @@
       },
       {
         "name": "content_set_name?: String",
-        "ordinal": 17,
+        "ordinal": 19,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -203,7 +220,7 @@
       },
       {
         "name": "content_set_source_kind?: String",
-        "ordinal": 18,
+        "ordinal": 20,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -214,7 +231,7 @@
       },
       {
         "name": "content_set_status?: String",
-        "ordinal": 19,
+        "ordinal": 21,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -225,7 +242,7 @@
       },
       {
         "name": "content_set_game_version?: String",
-        "ordinal": 20,
+        "ordinal": 22,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -236,7 +253,7 @@
       },
       {
         "name": "content_set_protocol_version?: i64",
-        "ordinal": 21,
+        "ordinal": 23,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -247,7 +264,7 @@
       },
       {
         "name": "content_set_loader?: String",
-        "ordinal": 22,
+        "ordinal": 24,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -258,7 +275,7 @@
       },
       {
         "name": "content_set_loader_version?: String",
-        "ordinal": 23,
+        "ordinal": 25,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -269,7 +286,7 @@
       },
       {
         "name": "content_set_created?: i64",
-        "ordinal": 24,
+        "ordinal": 26,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -280,7 +297,7 @@
       },
       {
         "name": "content_set_modified?: i64",
-        "ordinal": 25,
+        "ordinal": 27,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -291,13 +308,13 @@
       },
       {
         "name": "link_kind!: String",
-        "ordinal": 26,
+        "ordinal": 28,
         "type_info": "Text",
         "origin": "Expression"
       },
       {
         "name": "modrinth_project_id?: String",
-        "ordinal": 27,
+        "ordinal": 29,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -308,7 +325,7 @@
       },
       {
         "name": "modrinth_version_id?: String",
-        "ordinal": 28,
+        "ordinal": 30,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -319,7 +336,7 @@
       },
       {
         "name": "server_project_id?: String",
-        "ordinal": 29,
+        "ordinal": 31,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -330,7 +347,7 @@
       },
       {
         "name": "content_project_id?: String",
-        "ordinal": 30,
+        "ordinal": 32,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -341,7 +358,7 @@
       },
       {
         "name": "content_version_id?: String",
-        "ordinal": 31,
+        "ordinal": 33,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -352,7 +369,7 @@
       },
       {
         "name": "hosting_server_id?: String",
-        "ordinal": 32,
+        "ordinal": 34,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -363,13 +380,13 @@
       },
       {
         "name": "hosting_instance_ids?: String",
-        "ordinal": 33,
+        "ordinal": 35,
         "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "hosting_active_instance_id?: String",
-        "ordinal": 34,
+        "ordinal": 36,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -379,8 +396,19 @@
         }
       },
       {
+        "name": "parent_instance_id?: String",
+        "ordinal": 37,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_links",
+            "name": "parent_instance_id"
+          }
+        }
+      },
+      {
         "name": "shared_instance_id?: String",
-        "ordinal": 35,
+        "ordinal": 38,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -391,7 +419,7 @@
       },
       {
         "name": "shared_instance_role?: String",
-        "ordinal": 36,
+        "ordinal": 39,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -402,7 +430,7 @@
       },
       {
         "name": "shared_instance_manager_id?: String",
-        "ordinal": 37,
+        "ordinal": 40,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -413,7 +441,7 @@
       },
       {
         "name": "shared_instance_server_manager_name?: String",
-        "ordinal": 38,
+        "ordinal": 41,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -424,7 +452,7 @@
       },
       {
         "name": "shared_instance_server_manager_icon_url?: String",
-        "ordinal": 39,
+        "ordinal": 42,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -435,7 +463,7 @@
       },
       {
         "name": "shared_instance_linked_user_id?: String",
-        "ordinal": 40,
+        "ordinal": 43,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -446,7 +474,7 @@
       },
       {
         "name": "shared_instance_restored_from_remote?: bool",
-        "ordinal": 41,
+        "ordinal": 44,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -457,7 +485,7 @@
       },
       {
         "name": "shared_sync_applied_update_id?: String",
-        "ordinal": 42,
+        "ordinal": 45,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -468,7 +496,7 @@
       },
       {
         "name": "shared_sync_applied_backtrack_version?: String",
-        "ordinal": 43,
+        "ordinal": 46,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -479,7 +507,7 @@
       },
       {
         "name": "shared_sync_latest_available_update_id?: String",
-        "ordinal": 44,
+        "ordinal": 47,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -490,7 +518,7 @@
       },
       {
         "name": "shared_sync_status?: String",
-        "ordinal": 45,
+        "ordinal": 48,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -501,7 +529,7 @@
       },
       {
         "name": "imported_name?: String",
-        "ordinal": 46,
+        "ordinal": 49,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -512,7 +540,7 @@
       },
       {
         "name": "imported_version_number?: String",
-        "ordinal": 47,
+        "ordinal": 50,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -523,7 +551,7 @@
       },
       {
         "name": "imported_filename?: String",
-        "ordinal": 48,
+        "ordinal": 51,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -534,7 +562,7 @@
       },
       {
         "name": "launch_overrides?: String",
-        "ordinal": 49,
+        "ordinal": 52,
         "type_info": "Null",
         "origin": "Expression"
       }
@@ -544,6 +572,8 @@
     },
     "nullable": [
       false,
+      false,
+      true,
       false,
       true,
       false,
@@ -592,8 +622,9 @@
       true,
       true,
       true,
+      true,
       null
     ]
   },
-  "hash": "692518adc361b19d250f8618e5d80996ddfe69cccb1859ddbe6eb83cab4fe773"
+  "hash": "7ee4f77f604b949c74b9f70c485939939325119d2d9973818974aefaf2d4fe17"
 }

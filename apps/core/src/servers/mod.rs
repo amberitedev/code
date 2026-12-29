@@ -193,6 +193,8 @@ pub struct Servers {
     recorder: Recorder,
     /// Held while a whitelist or ban list changes. See `players`.
     lists: tokio::sync::Mutex<()>,
+    /// Held from picking a new server's port until its instance has it.
+    creating: tokio::sync::Mutex<()>,
 }
 
 /// A change in which servers run.
@@ -260,6 +262,7 @@ impl Servers {
             usage: Mutex::default(),
             recorder,
             lists: tokio::sync::Mutex::default(),
+            creating: tokio::sync::Mutex::default(),
         });
         servers.remove_orphans().await?;
         servers.scan().await?;
@@ -272,30 +275,24 @@ impl Servers {
         Ok(servers)
     }
 
-    /// Remove the engine instances and server folders that have no server row: what a deletion
-    /// left when a file could not go, or when Core stopped between the two databases. A new
-    /// server's instance is made before its row, so a create cut short leaves the same.
+    /// Remove the server instances that have no server row, with their files: what a deletion left
+    /// when a file could not go, or when Core stopped midway. A new server's instance is made
+    /// before its row, so a create cut short leaves the same. Only the engine's list says what a
+    /// server is: a folder it does not know may be someone's world, and stays.
     async fn remove_orphans(&self) -> Result<()> {
         let rows: HashSet<String> =
             server_rows::ids(&self.db).await?.into_iter().collect();
-        let mut ids: HashSet<String> = engine::instance::list(&self.engine)
+        let servers = engine::instance::list(&self.engine)
             .await
             .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?
             .into_iter()
-            .map(|instance| instance.instance.id)
-            .collect();
-        if let Ok(folders) = std::fs::read_dir(self.paths.servers()) {
-            ids.extend(
-                folders
-                    .filter_map(Result::ok)
-                    .filter_map(|folder| folder.file_name().into_string().ok()),
-            );
-        }
-        for id in ids.difference(&rows) {
-            if shim::is_running(&self.paths, id) {
+            .map(|instance| instance.instance)
+            .filter(|instance| instance.kind.is_server());
+        for id in servers.map(|server| server.id) {
+            if rows.contains(&id) || shim::is_running(&self.paths, &id) {
                 continue;
             }
-            match self.delete_folders(id).await {
+            match self.delete_folders(&id).await {
                 Ok(()) => {
                     info!(server = %id, "removed a deleted server's files")
                 }
@@ -1060,22 +1057,26 @@ impl Servers {
     ) -> Result<server_rows::ServerRow, ServerError> {
         let id = crate::util::new_id();
         // The engine makes the folder; Core then gives it the server account's rights.
-        platform::create(&self.engine, &id, name)
-            .await
-            .map_err(|error| {
-                ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
-            })?;
+        {
+            let _creating = self.creating.lock().await;
+            let port = server_rows::next_port(&self.engine, |port| {
+                server_rows::port_free(port, self.local_only)
+            })
+            .await?
+            .ok_or(ServerError::NoPorts)?;
+            platform::create(&self.engine, &id, name, port)
+                .await
+                .map_err(|error| {
+                    ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
+                })?;
+        }
         let created = async {
             crate::daemon::folders::create_server_folder(
                 &self.paths.server(&id),
             )?;
             // Bots find an open server within hours, so only the invited get in by default.
             players::invite_only(&self.paths.server(&id))?;
-            server_rows::create(&self.db, &id, |port| {
-                server_rows::port_free(port, self.local_only)
-            })
-            .await?
-            .ok_or(ServerError::NoPorts)?;
+            server_rows::create(&self.db, &id).await?;
             server_rows::get(&self.db, &self.engine, &id)
                 .await?
                 .ok_or_else(|| ServerError::NotFound(id.clone()))
@@ -1106,22 +1107,20 @@ impl Servers {
         self.deleted.lock().expect("not poisoned").remove(id);
     }
 
-    /// Remove a held server's engine instance, world, run files, and backups, once its row is
-    /// gone.
+    /// Remove a held server's run files, backups, world and engine instance, once its row is gone.
+    /// The instance goes last: while it is there, `remove_orphans` finds what could not go.
     pub async fn delete_folders(&self, id: &str) -> Result<(), ServerError> {
+        for folder in [self.paths.run(id), self.paths.backups().join(id)] {
+            // Backups can be gigabytes; tokio removes them on a blocking thread.
+            if_present(tokio::fs::remove_dir_all(&folder).await)?;
+        }
         engine::instance::remove(&self.engine, id)
             .await
             .map_err(|error| {
                 ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
             })?;
-        for folder in [
-            self.paths.server(id),
-            self.paths.run(id),
-            self.paths.backups().join(id),
-        ] {
-            // A world can be thousands of files; tokio removes them on a blocking thread.
-            if_present(tokio::fs::remove_dir_all(&folder).await)?;
-        }
+        // A content change that waited for the removal makes the folder again.
+        if_present(tokio::fs::remove_dir_all(self.paths.server(id)).await)?;
         Ok(())
     }
 
@@ -1244,6 +1243,7 @@ fn crash_report_since(folder: &Path, since: i64) -> io::Result<bool> {
 mod tests {
     use super::*;
     use crate::db;
+    use engine::state::{ClientConfig, InstanceKind, InstanceLink, ModLoader};
 
     pub(super) async fn servers() -> (tempfile::TempDir, Arc<Servers>) {
         let dir = tempfile::tempdir().unwrap();
@@ -1346,9 +1346,28 @@ mod tests {
             .execute(&servers.db)
             .await
             .unwrap();
-        // An engine removal that deleted the instance but not all of its folder.
-        let stray = servers.paths.server("stray");
-        std::fs::create_dir_all(stray.join("world")).unwrap();
+        // A player's instance, in a folder named as a server's would be.
+        engine::instance::create(
+            &servers.engine,
+            InstanceKind::Client(ClientConfig {}),
+            "Survival".to_owned(),
+            String::new(),
+            ModLoader::Vanilla,
+            None,
+            None,
+            None,
+            InstanceLink::Unmanaged,
+            Some("local:survival".to_owned()),
+            Some("a1b2c3d4".to_owned()),
+        )
+        .await
+        .unwrap();
+        // The other is a folder no instance has, such as a world whose rows were rolled back.
+        let worlds = ["a1b2c3d4", "z9y8x7w6"]
+            .map(|folder| servers.paths.server(folder).join("world"));
+        for world in &worlds {
+            std::fs::create_dir_all(world).unwrap();
+        }
 
         let servers = Servers::open(
             servers.paths.clone(),
@@ -1364,7 +1383,10 @@ mod tests {
         };
         assert!(instance(gone.id.clone()).await.is_none());
         assert!(!servers.paths.server(&gone.id).exists());
-        assert!(!stray.exists());
+        assert!(instance("local:survival".to_owned()).await.is_some());
+        for world in &worlds {
+            assert!(world.exists(), "{} is gone", world.display());
+        }
         assert!(instance(kept.id.clone()).await.is_some());
         assert!(servers.paths.server(&kept.id).exists());
     }
@@ -1375,10 +1397,7 @@ mod tests {
         let paths = Paths::new(dir.path());
         crate::daemon::folders::create(&paths, None).unwrap();
         let db = db::memory().await;
-        server_rows::create(&db, "a", |_| true)
-            .await
-            .unwrap()
-            .unwrap();
+        server_rows::create(&db, "a").await.unwrap();
         let server = "a";
         // The dead Core recorded the run and wrote the launch; its shim has not started yet.
         let now = chrono::Utc::now().timestamp();
@@ -1400,7 +1419,7 @@ mod tests {
         .unwrap();
 
         let servers = Servers::open_for_test(paths.clone(), db.clone()).await;
-        platform::create(&servers.engine, server, "A")
+        platform::create(&servers.engine, server, "A", 25565)
             .await
             .unwrap();
         assert_eq!(servers.phase(server), None);
@@ -1480,10 +1499,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         let db = db::memory().await;
-        server_rows::create(&db, "a", |_| true)
-            .await
-            .unwrap()
-            .unwrap();
+        server_rows::create(&db, "a").await.unwrap();
         let server = "a";
         let _shim = shim::try_lock(&paths, server).unwrap().unwrap();
         std::fs::write(
@@ -1493,7 +1509,7 @@ mod tests {
         .unwrap();
 
         let servers = Servers::open_for_test(paths, db).await;
-        platform::create(&servers.engine, server, "A")
+        platform::create(&servers.engine, server, "A", 25565)
             .await
             .unwrap();
         assert_eq!(servers.phase(server), Some(Phase::Unmanaged(Some(1))));
@@ -1512,10 +1528,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         let db = db::memory().await;
-        server_rows::create(&db, "a", |_| true)
-            .await
-            .unwrap()
-            .unwrap();
+        server_rows::create(&db, "a").await.unwrap();
         let server = "a";
         server_rows::start_run(&db, server, "killed", 1)
             .await

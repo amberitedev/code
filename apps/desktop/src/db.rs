@@ -118,7 +118,7 @@ pub async fn reconcile_instances(engine: &Desktop) -> engine::Result<()> {
 		UNION SELECT instance_id FROM instance_game_option_update_state
 		UNION SELECT instance_id FROM instance_server_pack_state
 		UNION SELECT instance_id FROM instance_server_projection_entries
-		UNION SELECT instance_id FROM instance_servers
+		UNION SELECT instance_id FROM instance_server_list
 		UNION SELECT instance_id FROM instance_sync_checkpoints
 		UNION SELECT instance_id FROM instance_sync_preferences
 		UNION SELECT instance_id FROM screenshots
@@ -188,7 +188,7 @@ pub async fn forget_instance(
     .execute(&mut *tx)
     .await?;
     sqlx::query!(
-        "DELETE FROM instance_servers WHERE instance_id = ?",
+        "DELETE FROM instance_server_list WHERE instance_id = ?",
         instance_id
     )
     .execute(&mut *tx)

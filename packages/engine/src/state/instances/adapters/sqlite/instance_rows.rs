@@ -2,10 +2,11 @@
 
 use crate::ErrorKind;
 use crate::state::instances::{
-    ContentSet, ContentSetStatus, ContentSetSyncStatus, ContentSourceKind,
-    Instance, InstanceLaunchContext, InstanceLaunchOverrides,
-    InstanceLaunchOverridesData, InstanceLink, SharedInstanceAttachment,
-    SharedInstanceRole, playtime_to_storage,
+    ClientConfig, ContentSet, ContentSetStatus, ContentSetSyncStatus,
+    ContentSourceKind, Instance, InstanceKind, InstanceLaunchContext,
+    InstanceLaunchOverrides, InstanceLaunchOverridesData, InstanceLink,
+    ServerConfig, SharedInstanceAttachment, SharedInstanceRole,
+    playtime_to_storage,
 };
 use crate::state::{
     InstanceInstallStage, LauncherFeatureVersion, ModLoader, ReleaseChannel,
@@ -15,6 +16,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use rsfx::sql::Transaction;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
+use shared::Side;
 use sqlx::{Executor, Sqlite};
 use uuid::Uuid;
 
@@ -23,6 +25,9 @@ rsfx::import!({ IconBackground, IconConfig } from "@amberite/contracts/icons");
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct InstanceRow {
     pub id: String,
+    pub kind: String,
+    /// Its row of `instance_servers`, as JSON.
+    pub server: Option<String>,
     pub path: String,
     pub applied_content_set_id: Option<String>,
     pub install_stage: String,
@@ -42,6 +47,7 @@ impl TryFrom<InstanceRow> for Instance {
 
     fn try_from(row: InstanceRow) -> crate::Result<Self> {
         Ok(Self {
+            kind: InstanceKind::from_stored(&row.kind, row.server.as_deref())?,
             id: row.id,
             path: row.path,
             applied_content_set_id: row.applied_content_set_id,
@@ -170,6 +176,7 @@ pub(crate) struct InstanceMetadataRecord {
     pub icon_config: Option<IconConfig>,
     pub applied_content_set: ContentSet,
     pub link: InstanceLink,
+    pub parent_id: Option<String>,
     pub shared_instance: Option<SharedInstanceAttachment>,
     pub launch_overrides: InstanceLaunchOverrides,
 }
@@ -190,6 +197,8 @@ pub struct InstanceScreenshotSource {
 #[derive(Debug, sqlx::FromRow)]
 struct InstanceMetadataRow {
     id: String,
+    kind: String,
+    server: Option<String>,
     path: String,
     applied_content_set_id: Option<String>,
     install_stage: String,
@@ -216,6 +225,7 @@ struct InstanceMetadataRow {
     content_set_created: Option<i64>,
     content_set_modified: Option<i64>,
     link_kind: String,
+    parent_instance_id: Option<String>,
     modrinth_project_id: Option<String>,
     modrinth_version_id: Option<String>,
     server_project_id: Option<String>,
@@ -260,6 +270,8 @@ impl InstanceMetadataRow {
         let instance_id = self.id.clone();
         let instance = InstanceRow {
             id: self.id,
+            kind: self.kind,
+            server: self.server,
             path: self.path,
             applied_content_set_id: self.applied_content_set_id,
             install_stage: self.install_stage,
@@ -369,6 +381,7 @@ impl InstanceMetadataRow {
             icon_config,
             applied_content_set,
             link,
+            parent_id: self.parent_instance_id,
             shared_instance,
             launch_overrides,
         })
@@ -386,6 +399,48 @@ impl InstanceMetadataRow {
     }
 }
 
+/// The instances `$suffix` picks, as [`InstanceRow`]s.
+macro_rules! query_instances {
+    ($suffix:literal $(, $arg:expr)* $(,)?) => {
+        sqlx::query_as!(
+            InstanceRow,
+            r#"
+                SELECT
+                    i.kind,
+                    (
+                        SELECT json_object(
+                            'port', s.port,
+                            'memory_mb', s.memory_mb,
+                            'java_args', json(s.java_args),
+                            'java_path', s.java_path,
+                            'auto_start', s.auto_start,
+                            'access_state', s.access_state,
+                            'priority_order', s.priority_order,
+                            'eula_accepted_at', s.eula_accepted_at
+                        )
+                        FROM instance_servers s
+                        WHERE s.instance_id = i.id
+                    ) AS "server?: String",
+                    i.id,
+                    i.path,
+                    i.applied_content_set_id,
+                    i.install_stage,
+                    i.launcher_feature_version,
+                    i.update_channel,
+                    i.name,
+                    i.icon_path,
+                    i.created,
+                    i.modified,
+                    i.last_played,
+                    i.submitted_time_played,
+                    i.recent_time_played
+                FROM instances i
+                "# + $suffix
+            $(, $arg)*
+        )
+    };
+}
+
 pub(crate) async fn get_instance_by_id<'e, E>(
     id: &str,
     exec: E,
@@ -393,17 +448,9 @@ pub(crate) async fn get_instance_by_id<'e, E>(
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let row = sqlx::query_as!(
-        InstanceRow,
-        "
-		SELECT *
-		FROM instances
-		WHERE id = ?
-		",
-        id,
-    )
-    .fetch_optional(exec)
-    .await?;
+    let row = query_instances!("WHERE i.id = ?", id)
+        .fetch_optional(exec)
+        .await?;
 
     row.map(TryInto::try_into).transpose()
 }
@@ -415,19 +462,29 @@ pub(crate) async fn get_instance_by_path<'e, E>(
 where
     E: Executor<'e, Database = Sqlite>,
 {
-    let row = sqlx::query_as!(
-        InstanceRow,
-        "
-		SELECT *
-		FROM instances
-		WHERE path = ?
-		",
-        path,
-    )
-    .fetch_optional(exec)
-    .await?;
+    let row = query_instances!("WHERE i.path = ?", path)
+        .fetch_optional(exec)
+        .await?;
 
     row.map(TryInto::try_into).transpose()
+}
+
+/// The half of Minecraft the instance runs, for a caller that has only its id.
+pub(crate) async fn instance_side<'e, E>(
+    id: &str,
+    exec: E,
+) -> crate::Result<Side>
+where
+    E: Executor<'e, Database = Sqlite>,
+{
+    let server = sqlx::query_scalar!(
+        r#"SELECT kind = 'server' AS "server!: bool" FROM instances WHERE id = ?"#,
+        id,
+    )
+    .fetch_optional(exec)
+    .await?
+    .ok_or_else(|| ErrorKind::InputError("unknown instance".to_string()))?;
+    Ok(if server { Side::Server } else { Side::Client })
 }
 
 pub(crate) async fn get_instance_path_by_id<'e, E>(
@@ -592,6 +649,21 @@ macro_rules! query_instance_metadata {
                 + r#"
                 SELECT
                     i.id AS "id!: String",
+                    i.kind AS "kind!: String",
+                    (
+                        SELECT json_object(
+                            'port', s.port,
+                            'memory_mb', s.memory_mb,
+                            'java_args', json(s.java_args),
+                            'java_path', s.java_path,
+                            'auto_start', s.auto_start,
+                            'access_state', s.access_state,
+                            'priority_order', s.priority_order,
+                            'eula_accepted_at', s.eula_accepted_at
+                        )
+                        FROM instance_servers s
+                        WHERE s.instance_id = i.id
+                    ) AS "server?: String",
                     i.path AS "path!: String",
                     i.applied_content_set_id AS "applied_content_set_id?: String",
                     i.install_stage AS "install_stage!: String",
@@ -626,6 +698,7 @@ macro_rules! query_instance_metadata {
                     link.hosting_server_id AS "hosting_server_id?: String",
                     json(link.hosting_instance_ids) AS "hosting_instance_ids?: String",
                     link.hosting_active_instance_id AS "hosting_active_instance_id?: String",
+                    link.parent_instance_id AS "parent_instance_id?: String",
                     link.shared_instance_id AS "shared_instance_id?: String",
                     link.shared_instance_role AS "shared_instance_role?: String",
                     link.shared_instance_manager_id AS "shared_instance_manager_id?: String",
@@ -821,15 +894,7 @@ pub(crate) async fn get_instance_launch_context(
 pub async fn list_instances(
     pool: &SqliteClient,
 ) -> crate::Result<Vec<Instance>> {
-    let rows = sqlx::query_as!(
-        InstanceRow,
-        "
-		SELECT *
-		FROM instances
-		",
-    )
-    .fetch_all(pool)
-    .await?;
+    let rows = query_instances!("").fetch_all(pool).await?;
 
     rows.into_iter().map(TryInto::try_into).collect()
 }
@@ -905,6 +970,10 @@ pub(crate) async fn insert_instance(
     tx: &mut Transaction<Sqlite>,
 ) -> crate::Result<()> {
     let id = instance.id.as_str();
+    let kind = match instance.kind {
+        InstanceKind::Client(_) => "client",
+        InstanceKind::Server(_) => "server",
+    };
     let path = instance.path.as_str();
     let applied_content_set_id = instance.applied_content_set_id.as_deref();
     let install_stage = instance.install_stage.as_str();
@@ -926,6 +995,7 @@ pub(crate) async fn insert_instance(
         "
 		INSERT INTO instances (
 			id,
+			kind,
 			path,
 			applied_content_set_id,
 			install_stage,
@@ -939,9 +1009,10 @@ pub(crate) async fn insert_instance(
 			submitted_time_played,
 			recent_time_played
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		",
         id,
+        kind,
         path,
         applied_content_set_id,
         install_stage,
@@ -958,9 +1029,90 @@ pub(crate) async fn insert_instance(
     .execute(&mut *tx)
     .await?;
 
+    match &instance.kind {
+        InstanceKind::Client(ClientConfig {}) => Ok(()),
+        InstanceKind::Server(config) => insert_server(id, config, tx).await,
+    }
+}
+
+async fn insert_server(
+    instance_id: &str,
+    config: &ServerConfig,
+    tx: &mut Transaction<Sqlite>,
+) -> crate::Result<()> {
+    let java_args = config
+        .java_args
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    let eula_accepted_at = config.eula_accepted_at.map(|at| at.timestamp());
+
+    sqlx::query!(
+        "
+		INSERT INTO instance_servers (
+			instance_id,
+			port,
+			memory_mb,
+			java_args,
+			java_path,
+			auto_start,
+			access_state,
+			priority_order,
+			eula_accepted_at
+		)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		",
+        instance_id,
+        config.port,
+        config.memory_mb,
+        java_args,
+        config.java_path,
+        config.auto_start,
+        config.access_state,
+        config.priority_order,
+        eula_accepted_at,
+    )
+    .execute(&mut *tx)
+    .await?;
+
     Ok(())
 }
 
+/// Links the server to a player's instance, or with no `parent_id` unlinks it. Its content stays
+/// either way.
+pub(crate) async fn set_server_parent(
+    server_id: &str,
+    parent_id: Option<&str>,
+    pool: &SqliteClient,
+) -> crate::Result<()> {
+    sqlx::query!(
+        "UPDATE instance_links SET parent_instance_id = ? WHERE instance_id = ?",
+        parent_id,
+        server_id,
+    )
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+pub(crate) async fn has_servers(
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> crate::Result<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"
+		SELECT EXISTS (
+			SELECT 1 FROM instance_links WHERE parent_instance_id = ?
+		) AS "found!: bool"
+		"#,
+        instance_id,
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Changes everything but the kind, which is fixed.
 pub(crate) async fn update_instance(
     instance: &Instance,
     tx: &mut Transaction<Sqlite>,

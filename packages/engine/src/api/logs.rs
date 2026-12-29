@@ -5,9 +5,9 @@ use std::time::SystemTime;
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
 
+use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::{Engine, ErrorKind, util::io::IOError};
 use copal_files::Folder;
-use shared::Side;
 
 pub use crate::util::redactions::CensoredString;
 
@@ -76,13 +76,18 @@ impl LogType {
 }
 
 /// A server's folder, which its logs are read from through a handle ([`Folder`]), so a link or
-/// FIFO a mod planted there is never followed or read. `None` on the App, which reads its own
-/// folders.
-fn server_folder(
+/// FIFO a mod planted there is never followed or read. `None` for a player's instance.
+async fn server_folder(
     state: &Engine,
     instance_path: &str,
 ) -> crate::Result<Option<Folder>> {
-    if state.side != Side::Server {
+    let instance =
+        instance_rows::get_instance_by_path(instance_path, &state.pool)
+            .await?
+            .ok_or_else(|| {
+                ErrorKind::InputError("unknown instance".to_string())
+            })?;
+    if instance.kind.is_client() {
         return Ok(None);
     }
     let root = state.directories.instances_dir().join(instance_path);
@@ -92,14 +97,14 @@ fn server_folder(
 }
 
 /// The plain file `file_name` among the instance's logs of `log_type`, at `path` on the App.
-fn open_log(
+async fn open_log(
     state: &Engine,
     instance_path: &str,
     log_type: LogType,
     file_name: &str,
     path: &std::path::Path,
 ) -> crate::Result<std::fs::File> {
-    let Some(folder) = server_folder(state, instance_path)? else {
+    let Some(folder) = server_folder(state, instance_path).await? else {
         return std::fs::File::open(path).map_err(|e| log_io(e, path));
     };
     let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
@@ -317,7 +322,7 @@ pub async fn get_logs_from_type(
         }
     };
 
-    if let Some(folder) = server_folder(state, &instance_path)? {
+    if let Some(folder) = server_folder(state, &instance_path).await? {
         // No folder, or a link where it should be, holds no logs.
         let Ok(dir) = folder.open_dir(Some(log_type.folder())) else {
             return Ok(());
@@ -432,7 +437,8 @@ async fn get_output_by_filename_from_path(
         _ => bail!(LogProblem::NotALog),
     };
     let credentials = state.hooks().secrets(state).await?.minecraft;
-    let file = open_log(state, instance_path, log_type, file_name, &path)?;
+    let file =
+        open_log(state, instance_path, log_type, file_name, &path).await?;
     // A log can run to hundreds of megabytes: read on a runtime thread, it would stall the tasks
     // queued behind it.
     let compacted = tokio::task::spawn_blocking(move || {
@@ -481,7 +487,7 @@ pub async fn delete_logs_by_filename(
     };
 
     let path = logs_folder.join(filename);
-    if let Some(folder) = server_folder(state, &instance_path)? {
+    if let Some(folder) = server_folder(state, &instance_path).await? {
         // Only a plain file: never a link, or what is behind one.
         let name = format!("{}/{filename}", log_type.folder());
         if !folder

@@ -4,7 +4,6 @@ use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
 use crate::feeds::Feeds;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use copal_sandbox::SandboxEnv;
-use shared::Side;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -60,6 +59,14 @@ pub mod db_backup;
 
 pub mod attached_world_data;
 
+/// The program an engine runs in. What an instance is comes from its own
+/// [`InstanceKind`](instances::InstanceKind).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    App,
+    Core,
+}
+
 pub struct EngineConfig {
     /// The host's database, with the engine's migrations run ([`db::migrate`]).
     pub db: SqliteClient,
@@ -68,7 +75,7 @@ pub struct EngineConfig {
     pub logs_dir: Option<PathBuf>,
     /// Where game files go: versions, libraries, loaders and Java. `None` is `data_dir/meta`.
     pub metadata_dir: Option<PathBuf>,
-    pub side: Side,
+    pub host: Host,
     pub max_concurrent_downloads: usize,
     pub max_concurrent_writes: usize,
     pub feeds: Feeds,
@@ -371,7 +378,7 @@ pub enum PackServers<'a> {
 }
 
 pub struct Engine {
-    pub side: Side,
+    pub host: Host,
 
     /// Information on the location of files used in the launcher
     pub directories: DirectoryInfo,
@@ -406,8 +413,8 @@ pub struct Engine {
 
     pub modrinth: crate::modrinth::Modrinth,
 
-    /// A server engine's client for the files a pack downloads (`pack_hosts`).
-    pub(crate) pack_client: Option<reqwest::Client>,
+    /// The client for the files a server's pack downloads (`pack_hosts`).
+    pub(crate) pack_client: reqwest::Client,
 
     hooks: Arc<dyn InstanceHooks>,
 
@@ -459,7 +466,7 @@ impl Engine {
             instances_dir,
             logs_dir,
             metadata_dir,
-            side,
+            host,
             max_concurrent_downloads,
             max_concurrent_writes,
             feeds,
@@ -497,19 +504,16 @@ impl Engine {
 
         tracing::info!("Initializing file watcher");
         let (file_watcher, watcher_events) =
-            instances::watcher::init_watcher(side)?;
-        let pack_client = match side {
-            Side::Server => Some(crate::util::fetch::pack_client()?),
-            Side::Client => None,
-        };
+            instances::watcher::init_watcher()?;
+        let pack_client = crate::util::fetch::pack_client()?;
         // The sandbox helper re-runs the current binary; only the App's
         // main handles that.
-        let sandbox_env = match side {
-            Side::Client => SandboxEnv::new().await.map_err(|error| {
+        let sandbox_env = match host {
+            Host::App => SandboxEnv::new().await.map_err(|error| {
                 tracing::error!("Failed to set up sandboxing: {error:?}");
                 format!("{error:#}")
             }),
-            Side::Server => {
+            Host::Core => {
                 Err("Sandboxing is only available in the App".to_owned())
             }
         };
@@ -527,7 +531,7 @@ impl Engine {
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
-                side,
+                host,
                 directories,
                 content_store,
                 fetch_semaphore,
@@ -648,7 +652,27 @@ pub(crate) mod tests {
     };
     use std::path::Path;
 
+    /// A player's instance.
     pub(crate) async fn add_instance(state: &Engine, id: &str, path: &str) {
+        add(state, InstanceKind::Client(ClientConfig {}), id, path).await;
+    }
+
+    pub(crate) async fn add_server(
+        state: &Engine,
+        id: &str,
+        path: &str,
+        port: u16,
+    ) {
+        add(
+            state,
+            InstanceKind::Server(ServerConfig::new(port)),
+            id,
+            path,
+        )
+        .await;
+    }
+
+    async fn add(state: &Engine, kind: InstanceKind, id: &str, path: &str) {
         let now = chrono::Utc::now();
         let content_set_id = format!("content-set:{id}");
         state
@@ -657,6 +681,7 @@ pub(crate) mod tests {
                 instance_rows::insert_instance(
                     &Instance {
                         id: id.to_string(),
+                        kind,
                         path: path.to_string(),
                         applied_content_set_id: Some(content_set_id.clone()),
                         install_stage: InstanceInstallStage::Installed,
@@ -720,7 +745,7 @@ pub(crate) mod tests {
             data_dir: dir,
             logs_dir: None,
             metadata_dir: None,
-            side: Side::Client,
+            host: Host::App,
             max_concurrent_downloads: 10,
             max_concurrent_writes: 10,
             feeds: Feeds::new(),
@@ -754,7 +779,7 @@ pub(crate) mod tests {
         );
     }
 
-    pub(super) fn write(path: &Path) {
+    pub(crate) fn write(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, path.to_string_lossy().as_bytes()).unwrap();
     }

@@ -1,4 +1,4 @@
-//! A server engine installs a pack its own way. It takes only the files that run on a server
+//! A server installs a pack its own way. It takes only the files that run on a server
 //! (`server_split`) and places them through the folder sandbox, after staging every download
 //! through its pack client, so a download that fails leaves the server as it was. The pack is kept,
 //! so repair and a client-only file turned on can read it again. An update overwrites the files the
@@ -611,7 +611,7 @@ pub(crate) async fn open_folder(dir: &Path) -> crate::Result<Arc<Folder>> {
     Ok(Arc::new(Folder::open(dir)?))
 }
 
-/// A server engine's pack install, once the instance has the pack's information: keep the pack
+/// A server's pack install, once the instance has the pack's information: keep the pack
 /// in `file`, install it over the server's files, then install the game.
 pub(super) async fn install_pack(
     state: &Engine,
@@ -856,11 +856,7 @@ async fn fetch_index_file(
     file: &PackFile,
     path: &Path,
 ) -> crate::Result<()> {
-    let client = state.pack_client.as_ref().ok_or_else(|| {
-        crate::ErrorKind::InputError(
-            "only a server engine installs a pack this way".to_string(),
-        )
-    })?;
+    let client = &state.pack_client;
     let hash = match (
         file.hashes.get(&PackFileHash::Sha512),
         file.hashes.get(&PackFileHash::Sha1),
@@ -1201,7 +1197,7 @@ mod server_pack_tests {
     use crate::state::instances::commands::{
         DownloadedProjectVersion, add_downloaded_project_version_with_enabled,
     };
-    use crate::state::tests::{add_instance, config};
+    use crate::state::tests::{add_server, config};
     use crate::state::{EditInstance, InstanceLink, ProjectType};
     use crate::util::fetch::DownloadedFile;
 
@@ -1217,12 +1213,12 @@ mod server_pack_tests {
         crate::install_crypto_provider();
         let tmp = tempfile::tempdir().unwrap();
         let state = Engine::new(crate::state::EngineConfig {
-            side: Side::Server,
+            host: crate::Host::Core,
             ..config(tmp.path().to_path_buf()).await
         })
         .await
         .unwrap();
-        add_instance(&state, ID, "srv").await;
+        add_server(&state, ID, "srv", 25565).await;
         let link = InstanceLink::ImportedModpack {
             project_id: None,
             version_id: None,

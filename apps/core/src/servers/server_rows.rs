@@ -1,20 +1,23 @@
 //! Server rows and their run history in the database.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
 use color_eyre::eyre::{Result, eyre};
 rsfx::import!({ CrashCause } from "@amberite/contracts/core");
-use engine::{Engine, state::InstanceMetadata};
+use engine::{
+    Engine,
+    state::{InstanceKind, InstanceMetadata},
+};
 use sqlx::SqlitePool;
 
 use crate::network::firewall::SERVER_PORTS;
 use crate::servers::shim::{EndedBy, ExitStatus};
 
-/// A server: its row of `servers`, with the name, creation time and launch settings its engine
-/// instance keeps. What it runs is its engine instance's too (see `servers::platform`).
+/// A server: its row of `servers`, with the name, creation time, port and launch settings its
+/// engine instance keeps. What it runs is its engine instance's too (see `servers::platform`).
 #[derive(Debug, Clone)]
 pub struct ServerRow {
     pub id: String,
@@ -34,25 +37,28 @@ pub struct ServerRow {
 #[derive(sqlx::FromRow)]
 struct Row {
     id: String,
-    port: i64,
     java_version: Option<i64>,
 }
 
 impl ServerRow {
-    fn new(row: Row, instance: InstanceMetadata) -> Self {
+    /// `None` if the instance is a player's, which is no server.
+    fn new(row: Row, instance: InstanceMetadata) -> Option<Self> {
+        let InstanceKind::Server(config) = instance.instance.kind else {
+            return None;
+        };
         let launch = instance.launch_overrides;
-        Self {
+        Some(Self {
             id: row.id,
             name: instance.instance.name,
             created_at: instance.instance.created.timestamp(),
-            port: row.port,
+            port: i64::from(config.port),
             memory_mb: launch
                 .memory
                 .map_or(DEFAULT_MEMORY_MB, |memory| i64::from(memory.maximum)),
             jvm_flags: launch.extra_launch_args,
             java_path: launch.java_path,
             java_version: row.java_version,
-        }
+        })
     }
 }
 
@@ -78,7 +84,7 @@ pub struct Ended {
 /// Memory for a server whose owner has not picked any.
 const DEFAULT_MEMORY_MB: i64 = 2048;
 
-const COLUMNS: &str = "id, port, java_version";
+const COLUMNS: &str = "id, java_version";
 
 /// Whether no other program on this machine holds `port`. Minecraft listens on the addresses
 /// [`probed_ips`] gives, TCP for the game and UDP for query and voice mods, so Core tries to bind
@@ -149,7 +155,7 @@ pub async fn list(db: &SqlitePool, engine: &Engine) -> Result<Vec<ServerRow>> {
         .into_iter()
         .filter_map(|row| {
             let instance = instances.remove(&row.id)?;
-            Some(ServerRow::new(row, instance))
+            ServerRow::new(row, instance)
         })
         .collect();
     servers.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
@@ -180,44 +186,40 @@ pub async fn get(
     let instance = engine::instance::get(engine, id)
         .await
         .map_err(engine_error)?;
-    Ok(instance.map(|instance| ServerRow::new(row, instance)))
+    Ok(instance.and_then(|instance| ServerRow::new(row, instance)))
 }
 
-/// Give the server `id`, whose engine instance exists, a row on the lowest port of the server
-/// range that no server has and `free` accepts ([`port_free`] outside tests). Its port, or
-/// `None` when every port is taken.
-pub async fn create(
-    db: &SqlitePool,
-    id: &str,
+/// The lowest port of the server range that no server has and `free` accepts ([`port_free`] outside
+/// tests), or `None` when every port is taken.
+pub async fn next_port(
+    engine: &Engine,
     free: impl Fn(u16) -> bool,
-) -> sqlx::Result<Option<i64>> {
-    // Two creates at once can pick the same port; `port` is UNIQUE, so the later one picks again.
-    loop {
-        let used: Vec<i64> = sqlx::query_scalar("SELECT port FROM servers")
-            .fetch_all(db)
-            .await?;
-        let Some(port) = SERVER_PORTS
-            .filter(|port| !used.contains(&i64::from(*port)) && free(*port))
-            .map(i64::from)
-            .next()
-        else {
-            return Ok(None);
-        };
-        let inserted =
-            sqlx::query("INSERT INTO servers (id, port) VALUES (?, ?)")
-                .bind(id)
-                .bind(port)
-                .execute(db)
-                .await;
-        match inserted {
-            Err(sqlx::Error::Database(error))
-                if error.is_unique_violation() => {}
-            inserted => {
-                inserted?;
-                return Ok(Some(port));
-            }
-        }
-    }
+) -> Result<Option<u16>> {
+    let used: HashSet<u16> = engine::instance::list(engine)
+        .await
+        .map_err(engine_error)?
+        .into_iter()
+        .filter_map(|instance| match instance.instance.kind {
+            InstanceKind::Server(config) => Some(config.port),
+            InstanceKind::Client(_) => None,
+        })
+        .collect();
+    Ok(lowest_port(&used, free))
+}
+
+fn lowest_port(used: &HashSet<u16>, free: impl Fn(u16) -> bool) -> Option<u16> {
+    SERVER_PORTS
+        .into_iter()
+        .find(|port| !used.contains(port) && free(*port))
+}
+
+/// Give the server `id`, whose engine instance exists, a row.
+pub async fn create(db: &SqlitePool, id: &str) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO servers (id) VALUES (?)")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// Choose the managed Java major a server runs, `None` for the one its Minecraft version needs.
@@ -452,8 +454,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_is_recorded_once_with_its_crash_lines() {
         let db = db::memory().await;
-        let port = create(&db, "a", |_| true).await.unwrap().unwrap();
-        assert_eq!(port, i64::from(*SERVER_PORTS.start()));
+        create(&db, "a").await.unwrap();
         start_run(&db, "a", "run", 1).await.unwrap();
         assert_eq!(open_runs(&db, "a", i64::MAX).await.unwrap(), ["run"]);
         assert_eq!(servers_with_open_runs(&db).await.unwrap(), ["a"]);
@@ -493,25 +494,16 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn new_servers_take_the_next_free_port() {
-        let db = db::memory().await;
-        let first = create(&db, "a", |_| true).await.unwrap().unwrap();
-        let second = create(&db, "b", |_| true).await.unwrap().unwrap();
-        assert_eq!(second, first + 1);
-    }
-
-    #[tokio::test]
-    async fn ports_another_program_holds_are_skipped() {
-        let db = db::memory().await;
+    #[test]
+    fn a_new_server_takes_the_lowest_port_nothing_holds() {
         let start = *SERVER_PORTS.start();
-        let taken = [start, start + 1];
-        let port = create(&db, "a", |port| !taken.contains(&port))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(port, i64::from(start + 2));
-        assert!(create(&db, "b", |_| false).await.unwrap().is_none());
+        let none = HashSet::new();
+        assert_eq!(lowest_port(&none, |_| true), Some(start));
+        // One another server has, and one another program holds.
+        let used = HashSet::from([start]);
+        let port = lowest_port(&used, |port| port != start + 1);
+        assert_eq!(port, Some(start + 2));
+        assert_eq!(lowest_port(&none, |_| false), None);
     }
 
     #[test]

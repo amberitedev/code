@@ -319,7 +319,7 @@ fn change_window(app: &AppHandle, change: WindowChange) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::data::{InstanceLink, ModLoader};
+    use engine::data::{ClientConfig, InstanceKind, InstanceLink, ModLoader};
     use engine::instance;
 
     rsfx::import!({ IconBackground, IconConfig } from "@amberite/contracts/icons");
@@ -381,6 +381,7 @@ mod tests {
         };
         let created = instance::create(
             &engine,
+            InstanceKind::Client(ClientConfig {}),
             "Followed".to_string(),
             "1.21.1".to_string(),
             ModLoader::Vanilla,

@@ -76,6 +76,12 @@ async fn source(
         crate::state::get_instance(&payload.source_instance_id, &engine.pool)
             .await?
             .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    if source.instance.kind.is_server() {
+        return Err(ErrorKind::InputError(
+            "a server cannot be duplicated".to_string(),
+        )
+        .into());
+    }
     if source.quarantined {
         return Err(ErrorKind::InputError(
             "quarantined instances cannot be duplicated".to_string(),

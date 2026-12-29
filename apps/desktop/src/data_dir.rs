@@ -3,7 +3,6 @@ use anyhow::Context;
 use engine::{AccountEndpoints, Engine, EngineConfig, Feeds};
 use futures::Stream;
 use rsfx::sql_sqlite::SqliteClient;
-use shared::Side;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -62,7 +61,7 @@ pub async fn open(
         data_dir,
         logs_dir: Some(settings_dir.join(LOGS_FOLDER)),
         metadata_dir: None,
-        side: Side::Client,
+        host: engine::Host::App,
         max_concurrent_downloads: settings.max_concurrent_downloads as usize,
         max_concurrent_writes: settings.max_concurrent_writes as usize,
         feeds,

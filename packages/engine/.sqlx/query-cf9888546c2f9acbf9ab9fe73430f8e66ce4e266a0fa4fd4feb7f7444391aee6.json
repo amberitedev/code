@@ -1,11 +1,28 @@
 {
   "db_name": "SQLite",
-  "query": "\n\t\tSELECT *\n\t\tFROM instances\n\t\t",
+  "query": "\n                SELECT\n                    i.kind,\n                    (\n                        SELECT json_object(\n                            'port', s.port,\n                            'memory_mb', s.memory_mb,\n                            'java_args', json(s.java_args),\n                            'java_path', s.java_path,\n                            'auto_start', s.auto_start,\n                            'access_state', s.access_state,\n                            'priority_order', s.priority_order,\n                            'eula_accepted_at', s.eula_accepted_at\n                        )\n                        FROM instance_servers s\n                        WHERE s.instance_id = i.id\n                    ) AS \"server?: String\",\n                    i.id,\n                    i.path,\n                    i.applied_content_set_id,\n                    i.install_stage,\n                    i.launcher_feature_version,\n                    i.update_channel,\n                    i.name,\n                    i.icon_path,\n                    i.created,\n                    i.modified,\n                    i.last_played,\n                    i.submitted_time_played,\n                    i.recent_time_played\n                FROM instances i\n                ",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "kind",
         "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instances",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "server?: String",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "id",
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -16,7 +33,7 @@
       },
       {
         "name": "path",
-        "ordinal": 1,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +44,7 @@
       },
       {
         "name": "applied_content_set_id",
-        "ordinal": 2,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +55,7 @@
       },
       {
         "name": "install_stage",
-        "ordinal": 3,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +66,7 @@
       },
       {
         "name": "launcher_feature_version",
-        "ordinal": 4,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +77,7 @@
       },
       {
         "name": "update_channel",
-        "ordinal": 5,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +88,7 @@
       },
       {
         "name": "name",
-        "ordinal": 6,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +99,7 @@
       },
       {
         "name": "icon_path",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +110,7 @@
       },
       {
         "name": "created",
-        "ordinal": 8,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +121,7 @@
       },
       {
         "name": "modified",
-        "ordinal": 9,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +132,7 @@
       },
       {
         "name": "last_played",
-        "ordinal": 10,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -126,7 +143,7 @@
       },
       {
         "name": "submitted_time_played",
-        "ordinal": 11,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +154,7 @@
       },
       {
         "name": "recent_time_played",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -151,6 +168,8 @@
       "Right": 0
     },
     "nullable": [
+      false,
+      true,
       false,
       false,
       true,
@@ -166,5 +185,5 @@
       false
     ]
   },
-  "hash": "3a37cede69531f9efc2bbfc4adc92700c486467dd187f16bf22b34289fccff98"
+  "hash": "cf9888546c2f9acbf9ab9fe73430f8e66ce4e266a0fa4fd4feb7f7444391aee6"
 }

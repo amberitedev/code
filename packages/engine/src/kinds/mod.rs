@@ -9,6 +9,7 @@ mod server;
 use futures::future::BoxFuture;
 
 use crate::Engine;
+use crate::state::instances::adapters::sqlite::instance_rows;
 use copal_files::Folder;
 
 rsfx::import!({ InstanceKind, NotForThisKind } from "@amberite/contracts/engine");
@@ -81,12 +82,22 @@ impl Kinds {
 }
 
 impl Engine {
-    /// The kind of the instance `_id`. Every instance of an engine is its side's kind today; one
-    /// engine holding both stores it with the instance.
-    pub(crate) fn kind_of(&self, _id: &str) -> InstanceKind {
-        match self.side {
-            shared::Side::Client => InstanceKind::Client {},
-            shared::Side::Server => InstanceKind::Server {},
+    /// The kind of the instance `id`, `None` if there is no such instance.
+    pub(crate) async fn kind_of(
+        &self,
+        id: &str,
+    ) -> crate::Result<Option<InstanceKind>> {
+        let instance =
+            instance_rows::get_instance_by_id(id, &self.pool).await?;
+        Ok(instance.map(|instance| (&instance.kind).into()))
+    }
+}
+
+impl From<&crate::state::InstanceKind> for InstanceKind {
+    fn from(kind: &crate::state::InstanceKind) -> Self {
+        match kind {
+            crate::state::InstanceKind::Client(_) => Self::Client {},
+            crate::state::InstanceKind::Server(_) => Self::Server {},
         }
     }
 }

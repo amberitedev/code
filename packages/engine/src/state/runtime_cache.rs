@@ -259,8 +259,11 @@ impl References {
             format!("{}-{loader}", content.game_version)
         };
         let version_dir = dirs.version_dir(&version_id);
-        let version: VersionInfo =
-            read_json(&version_dir.join(format!("{version_id}.json")))?;
+        let version: VersionInfo = read_json(&dirs.version_info_file(
+            &version_id,
+            content.loader != ModLoader::Vanilla,
+            context.instance.kind.side(),
+        ))?;
         self.tree(&version_dir, owner);
         self.tree(&dirs.version_natives_dir(&version_id), owner);
         for library in &version.libraries {

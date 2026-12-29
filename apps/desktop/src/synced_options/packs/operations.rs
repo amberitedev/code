@@ -319,10 +319,11 @@ async fn sync_pack_once(
     project_path: &str,
     automatic: bool,
 ) -> engine::Result<()> {
-    let initial_metadata =
-        crate::synced_options::state::get_instance(state, instance_id)
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_owned()))?;
+    let Some(initial_metadata) =
+        crate::synced_options::state::get_instance(state, instance_id).await?
+    else {
+        return Ok(());
+    };
     let mut preparation =
         super::worker::Preparation::new(state, &initial_metadata).await;
     let global = get_global_options(state).await?;

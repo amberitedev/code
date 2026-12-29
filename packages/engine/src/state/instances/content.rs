@@ -25,7 +25,7 @@ pub struct ContentItem {
     pub embedded_metadata: Option<EmbeddedContentMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synced_pack: Option<SyncedPackInfo>,
-    /// Where the addon runs, on a server engine.
+    /// Where the addon runs, on a server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerSides>,
 }
