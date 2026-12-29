@@ -240,7 +240,9 @@ const run = Effect.fn('check.run')(
 			Effect.succeed({ ok: false, output: `${command}: ${error.message}` }),
 		),
 )
-// Each step's output is printed whole when it finishes.
+// A step's output is printed whole when it finishes, or at the end if it failed, so the end of the log
+// says which test or type failed.
+const failures: string[] = []
 const runStep = Effect.fn('check.step')(function* (step: Step) {
 	// vp steps read only the checkout and its installed packages, which `checkout` covers. Cargo
 	// skips what it already checked.
@@ -258,7 +260,12 @@ const runStep = Effect.fn('check.step')(function* (step: Step) {
 		output += result.output
 	}
 	if (ok && step.buildInfo) shareBuildInfo(step.buildInfo, 'out')
-	console.log(`\n[check] ${step.name}\n${output.trimEnd()}`)
+	const report = `\n[check] ${step.name}\n${output.trimEnd()}`
+	if (ok) console.log(report)
+	else {
+		console.log(`\n[check] ${step.name} failed, its output is at the end`)
+		failures.push(report)
+	}
 	if (key) delete passed[step.name]
 	if (key && ok) passed[step.name] = key
 	return { name: step.name, ok, reused: false }
@@ -269,6 +276,7 @@ const results = await runAll(steps, runStep, heavyStepsAtOnce(NodeOS.freemem()))
 )
 // A file edited while the steps ran may have been read by one, so no pass is kept then.
 if (checkoutHash() === checkout) writePassed(passed)
+for (const failure of failures) console.log(failure)
 const report = summarize(results, failed, skipped)
 console.log(report.lines.join('\n'))
 process.exitCode = report.exitCode
