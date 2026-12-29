@@ -2,6 +2,7 @@
 
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Semaphore from 'effect/Semaphore'
 
 export type StepResult = {
 	readonly name: string
@@ -9,22 +10,39 @@ export type StepResult = {
 	readonly reused: boolean
 }
 
-/** Runs every step at once. A step that fails or dies is a failed step, and the others still report. */
-export const runAll = <Step extends { readonly name: string }, E, R>(
+/**
+ * Runs the light steps at once and `heavyAtOnce` of the heavy ones. A step that fails or dies is a
+ * failed step, and the others still report. Results keep the steps' order.
+ */
+export const runAll = Effect.fn('check.runAll')(function* <
+	Step extends { readonly name: string; readonly heavy?: boolean },
+	E,
+	R,
+>(
 	steps: ReadonlyArray<Step>,
 	runStep: (step: Step) => Effect.Effect<StepResult, E, R>,
-) =>
-	Effect.forEach(
+	heavyAtOnce: number,
+) {
+	const heavy = yield* Semaphore.make(heavyAtOnce)
+	return yield* Effect.forEach(
 		steps,
-		(step) =>
-			Effect.catchCause(runStep(step), (cause) =>
+		(step) => {
+			const result = Effect.catchCause(runStep(step), (cause) =>
 				Effect.sync(() => {
 					console.log(`\n[check] ${step.name}\n${Cause.pretty(cause)}`)
 					return { name: step.name, ok: false, reused: false }
 				}),
-			),
+			)
+			return step.heavy ? heavy.withPermit(result) : result
+		},
 		{ concurrency: 'unbounded' },
 	)
+})
+
+/** How many heavy steps fit in the free memory. A typecheck or a Cargo run takes 2 to 3 GB. */
+export function heavyStepsAtOnce(freeBytes: number): number {
+	return Math.max(1, Math.min(4, Math.floor(freeBytes / (2.5 * 2 ** 30))))
+}
 
 /**
  * The report's lines and the run's exit code. The last line names every failed step, because a
