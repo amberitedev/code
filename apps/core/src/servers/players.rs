@@ -382,14 +382,16 @@ impl Servers {
         let written = || path.metadata().and_then(|meta| meta.modified());
         let ours = read_server_file(path)?;
         let before = written()?;
-        if !self.tell_running(id, command).await? {
+        let Some(answer) = self.tell_running(id, command).await? else {
             return Ok(true);
-        }
+        };
         // It answers once it has written. Two writes can come so close that the file has the same
         // time after both.
         let saved = written()? != before || read_server_file(path)? != ours;
         if saved {
             write_server_file(path, ours.as_bytes())?;
+        } else {
+            tracing::info!(server = %id, command, answer, "the game saved nothing");
         }
         Ok(saved)
     }
@@ -1032,7 +1034,7 @@ impl Servers {
             return Err(ServerError::Unconfirmed);
         };
         let told = self.tell_running(id, &command).await;
-        if let Ok(false) = told {
+        if let Ok(None) = told {
             // It stopped meanwhile.
             return Ok(files.write(*list, after)?);
         }
@@ -1047,6 +1049,9 @@ impl Servers {
                 return Ok(());
             }
             rsfx::clock::sleep(LOOK_AGAIN).await;
+        }
+        if let Ok(Some(answer)) = told {
+            tracing::warn!(server = %id, command, answer, "the game did not do it");
         }
         // Takes another account off again, or one that comes late, as from a game that hung.
         let lift = match list {
@@ -1075,29 +1080,29 @@ impl Servers {
     }
 
     /// Runs a console command on a server that already read its files. One that has not started
-    /// Java yet reads what was written. Answers whether it ran.
+    /// Java yet reads what was written, and gives no answer.
     async fn tell_running(
         &self,
         id: &str,
         command: &str,
-    ) -> Result<bool, ServerError> {
+    ) -> Result<Option<String>, ServerError> {
         if self.is_frozen(id) {
             return Err(ServerError::Unconfirmed);
         }
         if self.phase(id) == Some(Phase::Stopping) {
-            return Ok(false);
+            return Ok(None);
         }
         match self.command(id, command, Some(ANSWERS_WITHIN)).await {
             Err(
                 ServerError::NotRunning
                 | ServerError::Starting
                 | ServerError::Installing,
-            ) => Ok(false),
+            ) => Ok(None),
             Err(ServerError::Minecraft(error)) => {
                 tracing::warn!(server = %id, %error, "could not tell the game");
                 Err(ServerError::Unconfirmed)
             }
-            told => told.map(|_| true),
+            told => told.map(Some),
         }
     }
 }
