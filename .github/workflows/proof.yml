@@ -1,0 +1,30 @@
+name: proof
+# Throwaway: does a server in a Windows sandbox get its players through connections it opens itself?
+on:
+  push:
+    branches: [proof/copal-run-relay]
+permissions:
+  contents: read
+jobs:
+  relay:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: |
+          java="$JAVA_HOME_17_X64"; work="$GITHUB_WORKSPACE/work"; mkdir -p work/server; cd work
+          "$java/bin/javac" --release 8 -d . ../proof/Tunnel.java
+          printf 'Premain-Class: Tunnel\n' > m.txt; "$java/bin/jar" cfm tunnel.jar m.txt Tunnel*.class
+          url=$(curl -fsS https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.versions[]|select(.id=="1.20.1").url')
+          curl -fsSL -o server.jar "$(curl -fsS "$url" | jq -r .downloads.server.url)"
+          cd ..; python proof/relay.py "$java" work
