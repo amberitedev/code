@@ -1,0 +1,58 @@
+name: proof
+# Throwaway: proves on real servers what changing how Minecraft writes chunks does. Never merged.
+on:
+  push:
+    branches: [proof/copal-run-chunks]
+permissions:
+  contents: read
+concurrency:
+  group: proof-chunks
+  cancel-in-progress: true
+jobs:
+  prove:
+    name: ${{ matrix.server }}
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [vanilla-1.8.9, vanilla-1.12.2, forge-1.12.2, paper-1.12.2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            21
+      - name: The agent before and after, and the one that looks
+        run: |
+          mkdir -p "$RUNNER_TEMP/agents" "$RUNNER_TEMP/look"
+          git show origin/feat/copal-run-dials-out:packages/copal/run/agent/copal-run-agent.jar > "$RUNNER_TEMP/agents/old.jar"
+          (cd packages/copal/run/agent && sh ./gradlew --no-daemon -q shadowJar)
+          cp packages/copal/run/agent/copal-run-agent.jar "$RUNNER_TEMP/agents/new.jar"
+          if cmp "$RUNNER_TEMP/agents/old.jar" "$RUNNER_TEMP/agents/new.jar"; then exit 1; fi
+          cd "$RUNNER_TEMP/look"
+          for a in asm asm-tree; do curl -fsSLO "https://repo1.maven.org/maven2/org/ow2/asm/$a/9.9/$a-9.9.jar"; unzip -qo "$a-9.9.jar"; done
+          javac --release 8 -cp . -d . "$GITHUB_WORKSPACE/proof/look/Look.java"
+          printf 'Premain-Class: Look\n' > manifest.txt
+          rm -rf META-INF module-info.class
+          jar cfm "$RUNNER_TEMP/agents/look.jar" manifest.txt Look*.class org
+      - name: The server
+        run: |
+          servers="$RUNNER_TEMP/servers"
+          if [ "${{ matrix.server }}" = forge-1.12.2 ]; then
+            mkdir -p "$servers/forge-1.12.2" && cd "$servers/forge-1.12.2"
+            v=1.12.2-14.23.5.2859
+            curl -fsSL -o installer.jar "https://maven.minecraftforge.net/net/minecraftforge/forge/$v/forge-$v-installer.jar"
+            "$JAVA_HOME_8_X64/bin/java" -jar installer.jar --installServer > installer.txt
+            python3 "$GITHUB_WORKSPACE/proof/mods.py" mods biomes-o-plenty bookshelf-lib worldedit lootr packet-fixer the-lost-cities aether carry-on travelersbackpack jei ai-improvements distanthorizons
+            printf '%s\n' "$JAVA_HOME_8_X64/bin/java" -Xmx2500M -jar "forge-$v.jar" nogui > launch.txt
+          else
+            packages/copal/run/tests/get.sh "$servers" ${{ matrix.server }}
+            sed -i "1s#.*#$JAVA_HOME_8_X64/bin/java#" "$servers/${{ matrix.server }}/launch.txt"
+          fi
+      - run: python3 proof/all.py "$RUNNER_TEMP/servers/${{ matrix.server }}" "$RUNNER_TEMP/agents"
