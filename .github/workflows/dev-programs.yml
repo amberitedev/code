@@ -18,7 +18,6 @@ on:
       - apps/desktop/**
       - apps/core/**
       - apps/app/package.json
-      - packages/async-minecraft-ping/**
       - packages/connect/**
       - packages/copal/**
       - packages/contracts/**
