@@ -12,7 +12,7 @@
 
 use std::{
     collections::HashMap,
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::Mutex,
     time::SystemTime,
@@ -352,7 +352,10 @@ impl Folder {
         let mut dir = self.dir.try_clone()?;
         for part in path.split('/') {
             match dir.create_dir(part) {
-                Ok(()) => shared(&dir, Path::new(part), true)?,
+                Ok(()) => {
+                    shared(&dir, Path::new(part), true)?;
+                    sync_dir(&dir)?;
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
@@ -361,18 +364,20 @@ impl Folder {
         Ok(dir)
     }
 
-    /// Write `path` whole: into a file beside it, renamed over it once complete. A server that
-    /// has the old file open keeps reading the old one.
+    /// Write `path` whole: into a file beside it, renamed over it once its bytes are on disk, so
+    /// a power cut leaves the old file or the new one. A server that has the old file open keeps
+    /// reading the old one.
     pub fn write(&self, path: &str, reader: &mut impl Read) -> io::Result<u64> {
         let (dir, name) = self.parent_creating(path)?;
         let staged = staging();
         let result = (|| {
             let mut file = dir.create(&staged)?;
             let written = io::copy(reader, &mut file)?;
-            file.flush()?;
-            drop(file);
             shared(&dir, Path::new(&staged), false)?;
+            file.sync_all()?;
+            drop(file);
             dir.rename(&staged, &dir, name)?;
+            sync_dir(&dir)?;
             Ok(written)
         })();
         if result.is_err() {
@@ -504,6 +509,25 @@ impl Folder {
 /// near the 255-byte limit can still be written.
 fn staging() -> String {
     format!(".{}.part", uuid::Uuid::new_v4().simple())
+}
+
+/// Make what was created and renamed in `dir` durable. Windows cannot sync a folder; NTFS journals
+/// the change itself.
+#[cfg_attr(windows, allow(unused_variables))]
+fn sync_dir(dir: &Dir) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags, openat};
+        // `Dir` holds an `O_PATH` handle on Linux, which cannot be synced.
+        let readable = openat(
+            dir,
+            ".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        std::fs::File::from(readable).sync_all()?;
+    }
+    Ok(())
 }
 
 /// Unix: Core's umask keeps what it creates from its group, but servers must be able to change
