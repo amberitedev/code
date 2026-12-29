@@ -696,6 +696,20 @@ async fn a_copy_that_may_not_be_on_disk_fails_and_leaves_nothing() {
 }
 
 #[tokio::test]
+async fn a_file_the_game_has_open_is_listed_with_the_size_it_has_now() {
+    let setup = setup().await;
+    let server = setup.paths.server(&setup.server);
+    let mut region = std::fs::File::options()
+        .append(true)
+        .open(server.join("world/region/r.0.0.mca"))
+        .unwrap();
+    region.write_all(b" and more").unwrap();
+    let listing = files(&Folder::open(&server).unwrap()).unwrap();
+    let region = ("world/region/r.0.0.mca".to_owned(), 15);
+    assert!(listing.files.contains(&region), "{:?}", listing.files);
+}
+
+#[tokio::test]
 async fn a_file_that_grows_past_its_listed_size_fails_the_copy() {
     let setup = setup().await;
     let folder = Folder::open(&setup.paths.server(&setup.server)).unwrap();

@@ -1081,7 +1081,12 @@ fn walk(
             folders.push(path.clone());
             walk(&child, &path, files, folders)?;
         } else if kind.is_file() {
-            files.push((path, entry.metadata()?.len()));
+            // Not the entry's own size: on Windows that is an old one while the game has the file open.
+            match dir.symlink_metadata(&name) {
+                Ok(metadata) => files.push((path, metadata.len())),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
         check_count(files.len() + folders.len())?;
     }
