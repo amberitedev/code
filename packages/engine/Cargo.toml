@@ -14,7 +14,6 @@ async-walkdir = { workspace = true }
 bytes = { workspace = true, features = ["serde"] }
 cap-fs-ext = "3.4"
 cap-std = "3.4"
-chacha20poly1305 = { workspace = true }
 chardetng = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 connect = { workspace = true }
@@ -32,11 +31,9 @@ futures = { workspace = true, features = ["alloc", "async-await"] }
 governor = { workspace = true }
 hex = { workspace = true }
 hickory-resolver = { workspace = true }
-hkdf = { workspace = true }
 httpdate = { workspace = true }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = { workspace = true }
-infer = { workspace = true }
 itertools = { workspace = true }
 json5 = { workspace = true }
 mcrun = { workspace = true }
@@ -84,6 +81,7 @@ sha1 = { workspace = true }
 sha1_smol = { workspace = true }
 sha2 = { workspace = true }
 shared = { workspace = true }
+sharing = { workspace = true }
 sharing-storage = { workspace = true }
 shlex = { workspace = true }
 sqlx = { workspace = true, features = [
@@ -115,7 +113,7 @@ whoami = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
-sharing-storage = { workspace = true, features = ["testing"] }
+sharing = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
@@ -132,7 +130,7 @@ rustix = { workspace = true, features = ["fs"] }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [features]
-# `sharing::backend::fake` and `install::stub`, for the App's and Core's tests.
+# `install::stub`, for the App's and Core's tests.
 testing = ["tokio/rt"]
 
 [lints]

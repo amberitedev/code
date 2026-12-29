@@ -3,7 +3,7 @@ use super::install::*;
 use super::publish::*;
 use super::types::*;
 use super::*;
-use crate::sharing::shares::Age;
+use sharing::shares::Age;
 
 /// Resolves a pasted invite link or ID to the shared instance it points to,
 /// and previews relinking a local instance to it as its owner.

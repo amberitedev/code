@@ -55,6 +55,7 @@ serde_json = { workspace = true }
 sha1_smol = { workspace = true }
 sha2 = { workspace = true }
 shared = { workspace = true }
+sharing = { workspace = true }
 sqlx = { workspace = true, features = ["macros", "runtime-tokio", "sqlite"] }
 tauri-plugin-deep-link = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
@@ -81,6 +82,7 @@ features = ["devtools", "macos-private-api", "unstable"]
 
 [dev-dependencies]
 engine = { workspace = true, features = ["testing"] }
+sharing = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 
 [build-dependencies]

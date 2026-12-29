@@ -3,11 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::sharing::diff::{
-    SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType,
-};
-use crate::sharing::rules::CONFIG_FILE_TYPE;
-use crate::sharing::versions::loader_name;
+use crate::diff::{SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType};
+use crate::rules::CONFIG_FILE_TYPE;
+use crate::versions::loader_name;
 use rsfx::import;
 
 import!({ ExternalFile, VersionContent } from "@amberite/contracts/backend");

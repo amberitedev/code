@@ -1,16 +1,16 @@
 //! The App's half of the shared file pool. A member fetches each
-//! file back from one of the version's holders with `crate::sharing::pool::fetch`, which checks
+//! file back from one of the version's holders with `sharing::pool::fetch`, which checks
 //! it twice, against the object's hash and then the plain bytes', and reports holders that served bad bytes. An owner's push
-//! goes through `crate::sharing::push`. Both are the code Core uses too.
+//! goes through `sharing::push`. Both are the code Core uses too.
 
-pub use crate::sharing::pool::{PoolAccess, PoolFile};
+pub use sharing::pool::{PoolAccess, PoolFile};
 
 use std::future::Future;
 use std::sync::LazyLock;
 
 use sharing_storage::client::StoreClient;
 
-use crate::sharing::pool::FetchError;
+use sharing::pool::FetchError;
 
 use crate::ErrorKind;
 
@@ -32,17 +32,11 @@ where
     Fut: Future<Output = crate::Result<T>>,
 {
     let backend = crate::api::instance::share_backend(sessions)?;
-    crate::sharing::pool::fetch(
-        &STORE,
-        &backend.backend,
-        file,
-        downloaded,
-        sink,
-    )
-    .await
-    .map_err(|error| match error {
-        FetchError::Broken => ErrorKind::PoolFilesBroken.into(),
-        FetchError::Unavailable => ErrorKind::PoolFilesUnavailable.into(),
-        FetchError::Sink(error) => error,
-    })
+    sharing::pool::fetch(&STORE, &backend.backend, file, downloaded, sink)
+        .await
+        .map_err(|error| match error {
+            FetchError::Broken => ErrorKind::PoolFilesBroken.into(),
+            FetchError::Unavailable => ErrorKind::PoolFilesUnavailable.into(),
+            FetchError::Sink(error) => error,
+        })
 }

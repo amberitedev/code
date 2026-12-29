@@ -6,7 +6,7 @@ use super::install::*;
 use super::publish::*;
 use super::types::*;
 use super::*;
-use crate::sharing::shares::{Age, ReadShare};
+use sharing::shares::{Age, ReadShare};
 
 rsfx::import!({ InstanceUsers } from "@amberite/contracts/backend");
 

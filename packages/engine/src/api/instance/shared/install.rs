@@ -5,10 +5,10 @@ use super::publish::*;
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool::{PoolAccess, PoolFile};
-use crate::sharing::diff::CarriedFile;
-use crate::sharing::install::ConfigUpdate;
-use crate::sharing::shares::{Age, ReadShare};
 use crate::state::BackendSessionKind;
+use sharing::diff::CarriedFile;
+use sharing::install::ConfigUpdate;
+use sharing::shares::{Age, ReadShare};
 use std::sync::Arc;
 
 rsfx::import!({ Share } from "@amberite/contracts/backend");
@@ -718,11 +718,10 @@ pub(super) async fn shared_instance_install_data(
     };
     // The modpack's install places its own files, so only what the version adds is installed:
     // its Modrinth versions, the pool files it places and the configs that left the share.
-    let plan = crate::sharing::install::install_plan(
+    let plan = sharing::install::install_plan(
         &version, inherited, configs, state.side,
     );
-    let access =
-        crate::sharing::pool::pool_access(&version, shared_instance_id);
+    let access = sharing::pool::pool_access(&version, shared_instance_id);
     let external_files = plan
         .pool_files()
         .map(|(_, file)| {

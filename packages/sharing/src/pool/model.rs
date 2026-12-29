@@ -3,8 +3,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use shared::Hash;
 
-use crate::sharing::crypto;
-use crate::sharing::versions::SharedVersion;
+use crate::crypto;
+use crate::versions::SharedVersion;
 use crate::{ExternalFile, Sha256, StoreHost};
 
 /// What a reader needs to fetch one version's files: where they are, and the ticket.

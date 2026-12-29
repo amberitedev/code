@@ -152,6 +152,7 @@ dependencies = [
  "sha1_smol",
  "sha2 0.11.1",
  "shared",
+ "sharing",
  "sqlx",
  "tauri",
  "tauri-build",
@@ -1557,6 +1558,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "shared",
+ "sharing",
  "sharing-storage",
  "socket2",
  "sqlx",
@@ -2402,7 +2404,6 @@ dependencies = [
  "bytes",
  "cap-fs-ext",
  "cap-std",
- "chacha20poly1305",
  "chardetng",
  "chrono",
  "connect",
@@ -2421,11 +2422,9 @@ dependencies = [
  "governor",
  "hex",
  "hickory-resolver",
- "hkdf",
  "httpdate",
  "image",
  "indexmap 2.14.2",
- "infer 0.22.0",
  "itertools 0.15.0",
  "json5",
  "mcrun",
@@ -2458,6 +2457,7 @@ dependencies = [
  "sha1_smol",
  "sha2 0.11.1",
  "shared",
+ "sharing",
  "sharing-storage",
  "shlex",
  "sqlx",
@@ -7815,6 +7815,28 @@ dependencies = [
 [[package]]
 name = "sharing"
 version = "0.0.0"
+dependencies = [
+ "chacha20poly1305",
+ "futures",
+ "hex",
+ "hkdf",
+ "infer 0.22.0",
+ "modrinth-content-management",
+ "rand 0.10.3",
+ "rsfx",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "sha2 0.11.1",
+ "shared",
+ "sharing-storage",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
 
 [[package]]
 name = "sharing-storage"

@@ -1,9 +1,9 @@
 //! Signing in to Amberite with a Minecraft account, and linking more of them, by proof (see
 //! [`prove`]).
 
-use engine::sharing::backend::{Backend, BackendCallError};
 use engine::{BackendSession, ErrorKind};
 use futures::{StreamExt as _, stream};
+use sharing::backend::{Backend, BackendCallError};
 use uuid::Uuid;
 
 use crate::accounts::state::{Credentials, Proven, prove};

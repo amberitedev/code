@@ -4,15 +4,15 @@ use super::*;
 use crate::api::pack::install_from::{
     EnvType, PackDependency, PackFileHash, PackFormat,
 };
-use crate::sharing::diff::{CarriedFile, ShareContent};
-use crate::sharing::install::{ConfigUpdate, ModpackFile, config_update};
 use crate::util::fetch::{DownloadMeta, DownloadReason};
+use sharing::diff::{CarriedFile, ShareContent};
+use sharing::install::{ConfigUpdate, ModpackFile, config_update};
 use std::collections::BTreeMap;
 
 rsfx::import!({ DependencyType, SideSupport } from "@amberite/contracts/modrinth");
 
 /// What reaching `latest` does to a member's config files (see
-/// `crate::sharing::install::config_update`), from the manifest of the version their instance
+/// `sharing::install::config_update`), from the manifest of the version their instance
 /// applied, which the App keeps beside its attachment. Every config is written on a first install
 /// (no `instance_id`), and when that manifest is not kept.
 pub(super) async fn remote_config_update(
@@ -261,7 +261,7 @@ pub(super) async fn shared_content(
     state: &Engine,
 ) -> crate::Result<ShareContent> {
     check_removed_files(content)?;
-    let modpack = match crate::sharing::versions::modpack_id(content) {
+    let modpack = match sharing::versions::modpack_id(content) {
         Some(modpack_id) => shared_modpack_files(modpack_id, state).await?,
         None => Vec::new(),
     };

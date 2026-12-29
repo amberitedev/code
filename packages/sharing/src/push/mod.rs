@@ -35,11 +35,11 @@ use rsfx::schedule::{Options, Schedule};
 use shared::Hash;
 use sharing_storage::client::{StoreClient, StoreError};
 
-use crate::sharing::backend::BackendCallError;
-use crate::sharing::crypto;
-use crate::sharing::rules::ShareScope;
-use crate::sharing::shares::{Caller, ShareBackend, Unavailable};
-use crate::sharing::versions::{
+use crate::backend::BackendCallError;
+use crate::crypto;
+use crate::rules::ShareScope;
+use crate::shares::{Caller, ShareBackend, Unavailable};
+use crate::versions::{
     InvalidManifest, SharedVersion, check, configs, loader, loader_name,
     objects_of,
 };
@@ -187,7 +187,7 @@ struct Object {
 
 /// Pushes a new version of the share `target` holding `files`, plus the configs of the latest
 /// version that `kept` keeps, and returns it once members can install it. Encrypted files wait in
-/// a folder of their own under `scratch` until the Core has them.
+/// a folder of their own under `scratch` until the Core has them, or the push is dropped.
 #[allow(clippy::too_many_arguments)]
 pub async fn push(
     backend: &ShareBackend,
@@ -222,7 +222,8 @@ pub async fn push(
         return Err(PushError::Unchanged);
     }
 
-    let folder = scratch.join(hex::encode(rand::random::<[u8; 16]>()));
+    tokio::fs::create_dir_all(scratch).await?;
+    let folder = tempfile::tempdir_in(scratch)?;
     let result = push_hashed(
         backend,
         store,
@@ -230,7 +231,7 @@ pub async fn push(
         content,
         &hashed,
         scratch,
-        &folder,
+        folder.path(),
         on_creating,
         on_event,
     )
@@ -244,14 +245,9 @@ pub async fn push(
             .map(|file| file.path().to_path_buf())
             .collect(),
     });
-    if let Err(error) = tokio::fs::remove_dir_all(&folder).await
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(
-            folder = %folder.display(),
-            error = %error,
-            "Could not remove a push's encrypted files"
-        );
+    let removed = tokio::task::spawn_blocking(move || folder.close()).await;
+    if let Err(error) = removed.map_err(std::io::Error::other).flatten() {
+        tracing::warn!(%error, "Could not remove a push's encrypted files");
     }
     result
 }
@@ -275,7 +271,6 @@ async fn push_hashed(
         .latest
         .map_or(&[][..], |latest| &latest.manifest.external_files);
     let keys = file_keys(resumed.iter().chain(latest), hashed);
-    tokio::fs::create_dir_all(folder).await?;
     // Collected first so the stream holds plain futures, not a borrowing closure, which keeps
     // the push future Send for Tauri commands.
     let encryptions = hashed
@@ -540,7 +535,7 @@ async fn with_kept_configs(
         match path {
             Some(path) => files.push(PushFile {
                 file_name,
-                file_type: crate::sharing::rules::CONFIG_FILE_TYPE.to_owned(),
+                file_type: crate::rules::CONFIG_FILE_TYPE.to_owned(),
                 path,
             }),
             None => dropped.push(file_name),

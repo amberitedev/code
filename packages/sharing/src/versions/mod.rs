@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use shared::Hash;
 use shared::share_paths::is_safe_relative;
 
-use crate::sharing::crypto;
+use crate::crypto;
 
 import!({
     ExternalFile, InstanceVersion, VersionContent, VersionDownload, VersionManifest, VersionReports
@@ -112,9 +112,11 @@ pub fn objects_of(files: &[ExternalFile]) -> Vec<(Hash, u32)> {
 
 /// The manifest's config files: single files the owner picked, by their path.
 pub fn configs(version: &SharedVersion) -> impl Iterator<Item = &ExternalFile> {
-    version.manifest.external_files.iter().filter(|file| {
-        file.file_type == crate::sharing::rules::CONFIG_FILE_TYPE
-    })
+    version
+        .manifest
+        .external_files
+        .iter()
+        .filter(|file| file.file_type == crate::rules::CONFIG_FILE_TYPE)
 }
 
 /// The modpack a version with `content` is based on, when it has one.

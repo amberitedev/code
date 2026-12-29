@@ -5,5 +5,36 @@ edition.workspace = true
 rust-version.workspace = true
 description = "What a share is, and moving one to and from friends."
 
+# What the App and a Core do the same way with a share: its calls to the backend, its versions, and
+# its files on their way to and from the stores. Below the engine, which puts them in instances.
+[dependencies]
+chacha20poly1305 = { workspace = true }
+futures = { workspace = true }
+hex = { workspace = true }
+hkdf = { workspace = true }
+infer = { workspace = true }
+modrinth-content-management = { workspace = true }
+rand = { workspace = true }
+rsfx = { workspace = true, features = ["http", "import", "tls"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha1_smol = { workspace = true }
+sha2 = { workspace = true }
+shared = { workspace = true }
+sharing-storage = { workspace = true }
+sqlx = { workspace = true, features = ["json", "runtime-tokio", "sqlite"] }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["io"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[features]
+# `backend::fake`, for the tests of the engine, the App and the Core.
+testing = []
+
 [lints]
 workspace = true

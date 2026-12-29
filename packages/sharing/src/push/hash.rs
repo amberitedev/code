@@ -5,7 +5,7 @@ use sha2::Digest;
 use tokio::io::AsyncReadExt;
 
 use super::{CONCURRENCY, PushError, PushFile};
-use crate::sharing::rules::{SCAN_HEAD_SIZE, is_executable_content};
+use crate::rules::{SCAN_HEAD_SIZE, is_executable_content};
 
 /// A file as hashed for the push.
 pub struct HashedFile {

@@ -5,8 +5,8 @@
 use std::collections::HashSet;
 
 use super::PushFile;
-use crate::sharing::rules::{CONFIG_FILE_TYPE, ShareScope};
-use crate::sharing::versions::{InvalidRemovedFile, RemovedFileRules, loader};
+use crate::rules::{CONFIG_FILE_TYPE, ShareScope};
+use crate::versions::{InvalidRemovedFile, RemovedFileRules, loader};
 use rsfx::import;
 
 import!({ RemovedFile, VersionContent } from "@amberite/contracts/backend");

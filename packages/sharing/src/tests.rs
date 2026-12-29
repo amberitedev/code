@@ -1,23 +1,24 @@
 //! How the backend's errors reach callers: a revoked member is not a new share, and deleting a
 //! share that is already gone succeeds. A Core's key calls its own RPCs. Each test serves the
 //! RPCs it calls from a local fake backend.
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
-use crate::sharing::backend::fake::FakeBackend;
-use crate::sharing::backend::{Backend, BackendCallError};
-use crate::sharing::push::{
-    self, KeptConfigs, LocateConfig, PushError, PushFile, Target,
+use crate::backend::fake::FakeBackend;
+use crate::backend::{Backend, BackendCallError};
+use crate::push::{
+    self, KeptConfigs, LocateConfig, OnCreating, PushError, PushFile, Target,
 };
-use crate::sharing::rules::ShareScope;
-use crate::sharing::shares::{Caller, ShareBackend, Unavailable, delete_share};
-use crate::sharing::versions::{SharedVersion, loader};
+use crate::rules::ShareScope;
+use crate::shares::{Caller, ShareBackend, Unavailable, delete_share};
+use crate::versions::{SharedVersion, loader};
+use futures::FutureExt;
 use rsfx::import;
 use rsfx::rpc::{RpcServer, rpc_group};
 use serde_json::json;
 use sharing_storage::client::StoreClient;
 
 import!({
-    BackendError, BackendRpcs, Conflict, ConflictReason, CoreRemoved, Forbidden, ForbiddenReason,
+    BackendError, BackendRpcs, Conflict, ConflictReason, CoreRemoved, ExternalFile, Forbidden, ForbiddenReason,
     InstanceVersion, NoStorage, NotFound, NotFoundResource, NotMember, VersionContent,
     VersionManifest, VersionPreview
 } from "@amberite/contracts/backend");
@@ -72,13 +73,24 @@ async fn push_to(
     latest: Option<&SharedVersion>,
     files: Vec<PushFile>,
 ) -> Result<i32, PushError> {
+    let scratch = tempfile::tempdir().unwrap();
+    let on_creating: &OnCreating = &|_| Box::pin(async {});
+    push_in(scratch.path(), backend, latest, files, on_creating).await
+}
+
+async fn push_in(
+    scratch: &Path,
+    backend: &ShareBackend,
+    latest: Option<&SharedVersion>,
+    files: Vec<PushFile>,
+    on_creating: &OnCreating,
+) -> Result<i32, PushError> {
     let locate: &LocateConfig = &|_| Box::pin(async { Ok(None) });
     let kept = KeptConfigs {
         scope: ShareScope::Server,
         removed: &[],
         locate,
     };
-    let scratch = tempfile::tempdir().unwrap();
     let content = VersionContent {
         modrinth_ids: Vec::new(),
         modpack_id: None,
@@ -100,8 +112,8 @@ async fn push_to(
         &content,
         files,
         kept,
-        scratch.path(),
-        &|_| Box::pin(async {}),
+        scratch,
+        on_creating,
         &mut |_| {},
     )
     .await
@@ -209,6 +221,42 @@ async fn a_push_is_one_call_with_everything_beside_it() {
             manifest.version_hash.0.as_str()
         );
     }
+}
+
+#[tokio::test]
+async fn a_cancelled_push_leaves_no_encrypted_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let left = |scratch: &Path| {
+        std::fs::read_dir(scratch)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>()
+    };
+    let backend = serve(Caller::Account, &FakeBackend::default()).await;
+    let encrypted = Arc::new(tokio::sync::Notify::new());
+    let on_creating = {
+        let scratch = scratch.path().to_owned();
+        let encrypted = Arc::clone(&encrypted);
+        move |_: &[ExternalFile]| {
+            assert_eq!(
+                left(&scratch).len(),
+                2,
+                "the encrypted files are there"
+            );
+            encrypted.notify_one();
+            std::future::pending().boxed()
+        }
+    };
+    let files = mods(folder.path(), 3);
+    tokio::select! {
+        _ = push_in(scratch.path(), &backend, None, files, &on_creating) => {
+            unreachable!("the push waits for `on_creating`")
+        }
+        () = encrypted.notified() => {}
+    }
+    // What the next push goes on from.
+    assert_eq!(left(scratch.path()), ["share.json"]);
 }
 
 #[tokio::test]

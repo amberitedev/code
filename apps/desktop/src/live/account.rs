@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use engine::Sessions;
 use engine::changes::ShareChange;
-use engine::sharing::backend::Backend;
 use rsfx::SubscriptionRef;
+use sharing::backend::Backend;
 
 use crate::accounts::self_hosted::{backend, client};
 

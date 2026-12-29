@@ -1,9 +1,9 @@
 use super::*;
 rsfx::import!({ InstanceUsers, InviteLink } from "@amberite/contracts/backend");
-pub use crate::sharing::diff::{
+pub use sharing::diff::{
     SharedInstanceUpdateDiff, SharedInstanceUpdateDiffType,
 };
-pub use crate::sharing::history::SharedInstanceHistoryEntry;
+pub use sharing::history::SharedInstanceHistoryEntry;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SharedInstanceUsers {
@@ -134,7 +134,7 @@ pub struct SharedInstancePublishPreview {
 pub struct SharedInstancePublishFile {
     pub path: String,
     pub size: u64,
-    /// In the instance, but a share cannot carry it (see `crate::sharing::rules`).
+    /// In the instance, but a share cannot carry it (see `sharing::rules`).
     pub blocked: bool,
     /// The share's latest version carries it.
     pub shared: bool,

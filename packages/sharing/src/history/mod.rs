@@ -22,10 +22,10 @@ use sqlx::SqlitePool;
 pub use adapters::counts;
 pub use model::{HistoryEntry, HistoryFile, SharedInstanceHistoryEntry};
 
-use crate::sharing::diff::SharedInstanceUpdateDiff;
-use crate::sharing::install::{ConfigUpdate, config_update};
-use crate::sharing::push::Pushed;
-use crate::sharing::rules::CONFIG_FILE_TYPE;
+use crate::diff::SharedInstanceUpdateDiff;
+use crate::install::{ConfigUpdate, config_update};
+use crate::push::Pushed;
+use crate::rules::CONFIG_FILE_TYPE;
 use rsfx::import;
 
 import!({ ExternalFile, VersionContent } from "@amberite/contracts/backend");
@@ -375,7 +375,7 @@ mod tests {
             modpack_id: None,
             removed_files: Vec::new(),
             game_version: "1.21.1".into(),
-            loader: crate::sharing::versions::loader("fabric").unwrap(),
+            loader: crate::versions::loader("fabric").unwrap(),
             loader_version: "0.16.0".into(),
         }
     }

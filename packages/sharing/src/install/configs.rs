@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::sharing::rules::CONFIG_FILE_TYPE;
+use crate::rules::CONFIG_FILE_TYPE;
 use rsfx::import;
 
 import!({ ExternalFile } from "@amberite/contracts/backend");

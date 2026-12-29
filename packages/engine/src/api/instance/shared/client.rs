@@ -5,14 +5,14 @@
 use super::install::*;
 use super::*;
 use crate::ErrorKind;
-use crate::sharing::backend::{Backend, BackendCallError};
-use crate::sharing::shares::{
-    Age, Caller, ReadShare, ShareBackend, Unavailable, delete_share,
-};
 use crate::state::{BackendSessionKind, Sessions};
 use rsfx::http::Bytes;
 use rsfx::rpc::{Member, Rpc, Unary};
 use rsfx::schema::Uint8Array;
+use sharing::backend::{Backend, BackendCallError};
+use sharing::shares::{
+    Age, Caller, ReadShare, ShareBackend, Unavailable, delete_share,
+};
 use std::sync::Arc;
 
 rsfx::import!({
@@ -53,7 +53,7 @@ pub(super) enum ExternalFileSource {
 /// The loader an instance installs a version with. Servers without a client loader (vanilla,
 /// Paper, Purpur) are installed as Fabric so players can add client-side mods on top.
 pub(super) fn instance_loader(content: &VersionContent) -> (ModLoader, String) {
-    let loader = crate::sharing::versions::loader_name(content);
+    let loader = sharing::versions::loader_name(content);
     match ModLoader::from_string(&loader) {
         ModLoader::Vanilla => (ModLoader::Fabric, String::new()),
         loader => (loader, content.loader_version.clone()),
@@ -64,7 +64,7 @@ pub(super) fn instance_loader(content: &VersionContent) -> (ModLoader, String) {
 pub(super) fn check_removed_files(
     content: &VersionContent,
 ) -> crate::Result<()> {
-    crate::sharing::versions::check_removed_files(content)
+    sharing::versions::check_removed_files(content)
         .map_err(|error| ErrorKind::InputError(error.to_string()).into())
 }
 

@@ -11,11 +11,6 @@ and launching Modrinth mod packs
 // The engine holds the Rust code of its contract, which names Modrinth crates' types, so the
 // first `import!` sits here, at the root.
 rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
-rsfx::import!({
-    BackendError, BackendRpcs, ExternalFile, FaultKind, Paths
-} from "@amberite/contracts/backend");
-rsfx::import!({ Sha256 } from "@amberite/contracts/store");
-rsfx::import!({ StoreHost } from "@amberite/contracts/tickets");
 // The App and the Core both speak the Core's contract, and the engine is the crate below both.
 rsfx::import!({ CoreRpcs } from "@amberite/contracts/core-rpcs");
 rsfx::import!({ CoreFilesApi } from "@amberite/contracts/core");
@@ -37,7 +32,6 @@ pub mod modrinth;
 pub mod rpc;
 
 pub mod self_hosted;
-pub mod sharing;
 pub mod state;
 mod workflows;
 
