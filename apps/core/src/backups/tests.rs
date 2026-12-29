@@ -859,6 +859,64 @@ async fn a_restore_that_cannot_be_undone_keeps_its_server_stopped() {
     assert!(setup.backups.servers.hold(&setup.server).is_err());
 }
 
+#[tokio::test]
+async fn an_old_world_whose_journal_is_gone_goes_back_where_nothing_replaced_it()
+ {
+    let setup = setup().await;
+    let stage = interrupted(&setup, Step::Aside);
+    std::fs::remove_file(stage.join(JOURNAL)).unwrap();
+    setup.backups.recover_restores().await;
+    let dir = setup.paths.server(&setup.server);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("world/level.dat")).unwrap(),
+        "level"
+    );
+    assert!(!stage.exists());
+    assert!(setup.backups.stuck.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_old_world_whose_journal_is_gone_is_kept_beside_the_one_in_its_place()
+ {
+    let setup = setup().await;
+    let stage = interrupted(&setup, Step::Unpack);
+    std::fs::remove_file(stage.join(JOURNAL)).unwrap();
+    setup.backups.recover_restores().await;
+    let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+    assert_eq!(read(stage.join("old/world/level.dat")), "level");
+    let dir = setup.paths.server(&setup.server);
+    assert_eq!(read(dir.join("world/level.dat")), "half");
+    assert_eq!(setup.backups.stuck.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn undoing_a_restore_again_after_it_stopped_midway_keeps_the_old_world() {
+    let setup = setup().await;
+    let stage = interrupted(&setup, Step::Unpack);
+    let dir = setup.paths.server(&setup.server);
+    let folder = Folder::open(&dir).unwrap();
+    // A file where a root's folder goes, so the undo fails after it got to the world.
+    let blocked = dir.join("blocked");
+    std::fs::write(&blocked, "").unwrap();
+    crate::servers::shim::write_json(
+        &stage.join(JOURNAL),
+        &Journal {
+            v: 1,
+            roots: vec!["world".into(), "blocked/world".into()],
+            step: Step::Unpack,
+        },
+    )
+    .unwrap();
+    assert!(undo(&folder, &stage).is_err());
+    std::fs::remove_file(blocked).unwrap();
+    undo(&folder, &stage).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("world/level.dat")).unwrap(),
+        "level"
+    );
+    assert!(!stage.exists());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_world_file_written_as_0600_is_still_backed_up() {
