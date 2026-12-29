@@ -1,0 +1,1098 @@
+use std::{
+    collections::BTreeMap,
+    io,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+use proptest::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::*;
+
+type Hook = Box<dyn FnMut(&str, &str) + Send>;
+
+/// The disk's power. Once it is out, no change reaches the disk any more, as in a crash.
+#[derive(Clone, Default)]
+pub(super) struct Power(Arc<Mutex<Meter>>);
+
+#[derive(Default)]
+struct Meter {
+    /// How many more changes there is power for. `None` for any number.
+    left: Option<usize>,
+    out: bool,
+    log: Vec<String>,
+    /// The renames since the last sync, from and to.
+    unsynced: Vec<(String, String)>,
+    /// Called before each change with what it is and its path.
+    hook: Option<Hook>,
+}
+
+impl Power {
+    fn for_changes(count: usize) -> Self {
+        let power = Self::default();
+        power.0.lock().unwrap().left = Some(count);
+        power
+    }
+
+    fn with_hook(hook: impl FnMut(&str, &str) + Send + 'static) -> Self {
+        let power = Self::default();
+        power.0.lock().unwrap().hook = Some(Box::new(hook));
+        power
+    }
+
+    pub fn spend(&self, what: &str, path: &str) -> io::Result<()> {
+        let mut meter = self.0.lock().unwrap();
+        if let Some(hook) = &mut meter.hook {
+            hook(what, path);
+        }
+        match &mut meter.left {
+            Some(0) => {
+                meter.out = true;
+                return Err(io::Error::other("the power is out"));
+            }
+            Some(left) => *left -= 1,
+            None => {}
+        }
+        meter.log.push(format!("{what} {path}"));
+        Ok(())
+    }
+
+    pub fn renamed(&self, from: &str, to: &str) {
+        let renamed = (from.to_owned(), to.to_owned());
+        self.0.lock().unwrap().unsynced.push(renamed);
+    }
+
+    pub fn synced(&self) {
+        self.0.lock().unwrap().unsynced.clear();
+    }
+
+    /// What moved out of a removed folder has to be on disk before: losing only that move would
+    /// lose the file.
+    pub fn removed(&self, path: &str) {
+        let meter = self.0.lock().unwrap();
+        let moved = meter
+            .unsynced
+            .iter()
+            .find(|(from, _)| moved_with(from, path, "").is_some());
+        assert_eq!(moved, None, "{path} is removed too early");
+    }
+
+    /// Lose renames that no sync waited for, as a power cut may: those whose bit in `lost` is set.
+    /// A name in a folder goes where the folder goes.
+    fn lose_unsynced(&self, root: &Path, lost: u32) {
+        let unsynced = std::mem::take(&mut self.0.lock().unwrap().unsynced);
+        let mut kept: Vec<&(String, String)> = Vec::new();
+        for (number, renamed) in unsynced.iter().enumerate().rev() {
+            if lost >> (number % 32) & 1 == 0 {
+                kept.push(renamed);
+                continue;
+            }
+            let now = |path: &str| {
+                let path = kept.iter().rev().fold(
+                    path.to_owned(),
+                    |path, (from, to)| {
+                        moved_with(&path, from, to).unwrap_or(path)
+                    },
+                );
+                root.join(path)
+            };
+            let (from, to) = (now(&renamed.0), now(&renamed.1));
+            assert!(!from.exists(), "{renamed:?} was not synced in time");
+            std::fs::rename(to, from).unwrap();
+        }
+    }
+
+    fn went_out(&self) -> bool {
+        self.0.lock().unwrap().out
+    }
+}
+
+/// Where `path` is after `from` moved to `to`, if it is inside `from`.
+fn moved_with(path: &str, from: &str, to: &str) -> Option<String> {
+    let inside = path.strip_prefix(from)?;
+    inside.starts_with('/').then(|| format!("{to}{inside}"))
+}
+
+/// Every file with its text and every folder, by path. A transaction's own files count too, so a
+/// folder that is wholly old or new has none left.
+type Tree = BTreeMap<String, Option<String>>;
+
+fn tree(root: &Path) -> Tree {
+    fn walk(root: &Path, dir: &Path, tree: &mut Tree) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\\', "/");
+            if path.is_dir() {
+                tree.insert(name, None);
+                walk(root, &path, tree);
+            } else {
+                tree.insert(name, Some(std::fs::read_to_string(path).unwrap()));
+            }
+        }
+    }
+    let mut found = Tree::new();
+    walk(root, root, &mut found);
+    found
+}
+
+fn lay(root: &Path, tree: &Tree) {
+    for (path, text) in tree {
+        match text {
+            Some(text) => std::fs::write(root.join(path), text).unwrap(),
+            None => std::fs::create_dir(root.join(path)).unwrap(),
+        }
+    }
+}
+
+fn tree_of(entries: &[(&str, Option<&str>)]) -> Tree {
+    entries
+        .iter()
+        .map(|(path, text)| ((*path).to_owned(), text.map(str::to_owned)))
+        .collect()
+}
+
+fn text(text: &str) -> io::Cursor<Vec<u8>> {
+    io::Cursor::new(text.as_bytes().to_vec())
+}
+
+fn with_power<Id>(mut builder: Builder<Id>, power: &Power) -> Builder<Id> {
+    builder.disk.power = power.clone();
+    builder
+}
+
+fn builder(root: &Path, power: &Power) -> Builder<NoAcquire> {
+    with_power(TxFileSystem::builder(Folder::open(root).unwrap()), power)
+}
+
+async fn fs(root: &Path) -> TxFileSystem {
+    builder(root, &Power::default()).make().await.unwrap()
+}
+
+fn old() -> Tree {
+    tree_of(&[
+        ("config", None),
+        ("config/a.toml", Some("a = 1")),
+        ("config/b.toml", Some("b = 1")),
+        ("mods", None),
+        ("mods/sodium.jar", Some("sodium 1")),
+        ("mods/lithium.jar", Some("lithium")),
+        ("resourcepacks", None),
+        ("resourcepacks/pack.zip", Some("pack")),
+    ])
+}
+
+/// Every kind of change, some on what an earlier one did.
+async fn change<Id: AcquireId>(
+    tx: &mut Transaction<Id>,
+) -> Result<(), TxError<Id>> {
+    use Compensation::Restore;
+    tx.remove("mods/sodium.jar", Restore).await?;
+    tx.write_file("mods/sodium.jar", text("sodium 2"), Restore)
+        .await?;
+    tx.rename("mods/lithium.jar", "mods/lithium.jar.disabled")
+        .await?;
+    // Two files trade names.
+    tx.rename("config/a.toml", "config/c.toml").await?;
+    tx.rename("config/b.toml", "config/a.toml").await?;
+    tx.rename("config/c.toml", "config/b.toml").await?;
+    // A folder moves, and something changes inside it.
+    tx.rename("resourcepacks", "packs/resource").await?;
+    tx.write_file("packs/resource/new.zip", text("new"), Restore)
+        .await?;
+    tx.write_file("packs/resource/pack.zip", text("pack 2"), Restore)
+        .await?;
+    tx.make_directory("shaders/empty").await
+}
+
+fn new() -> Tree {
+    tree_of(&[
+        ("config", None),
+        ("config/a.toml", Some("b = 1")),
+        ("config/b.toml", Some("a = 1")),
+        ("mods", None),
+        ("mods/sodium.jar", Some("sodium 2")),
+        ("mods/lithium.jar.disabled", Some("lithium")),
+        ("packs", None),
+        ("packs/resource", None),
+        ("packs/resource/new.zip", Some("new")),
+        ("packs/resource/pack.zip", Some("pack 2")),
+        ("shaders", None),
+        ("shaders/empty", None),
+    ])
+}
+
+fn platform_tag<Id>(error: &TxError<Id>) -> Option<SystemErrorTag> {
+    match error {
+        TxError::Platform(error) => error.tag(),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn changes_all_happen_or_none_do() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let fs = fs(dir.path()).await;
+
+    let failed = fs
+        .with_transaction(async |tx| {
+            change(tx).await?;
+            Err::<(), _>(TxError::Conflict {
+                path: "from the body".into(),
+            })
+        })
+        .await;
+    assert!(
+        matches!(failed, Err(TxError::Conflict { path }) if path == "from the body")
+    );
+    assert_eq!(tree(dir.path()), old());
+
+    fs.with_transaction(async |tx| change(tx).await)
+        .await
+        .unwrap();
+    assert_eq!(tree(dir.path()), new());
+}
+
+/// Stop the disk after every change a transaction makes, and again after every change the next
+/// start makes to clean up.
+#[tokio::test]
+async fn a_crash_anywhere_leaves_the_folder_wholly_old_or_new() {
+    let mut ends = [0, 0];
+    for first in 0.. {
+        let mut finished = false;
+        for second in 0.. {
+            let dir = tempfile::tempdir().unwrap();
+            lay(dir.path(), &old());
+            let power = Power::for_changes(first);
+            let done = match builder(dir.path(), &power).make().await {
+                Ok(fs) => {
+                    fs.with_transaction(async |tx| change(tx).await).await
+                }
+                Err(error) => Err(error),
+            };
+            finished = !power.went_out();
+
+            let again = Power::for_changes(second);
+            let recovered = builder(dir.path(), &again).make().await;
+            let recovery_finished = !again.went_out();
+            // Tidying up afterwards may fail in silence, so it can work without power left.
+            assert!(
+                recovered.is_ok() || !recovery_finished,
+                "{first}, {second}"
+            );
+            if !recovery_finished {
+                fs(dir.path()).await;
+            }
+            let end = tree(dir.path());
+            assert!(
+                end == old() || end == new(),
+                "{first}, {second}: {end:#?}"
+            );
+            // What the caller was told is true.
+            if done.is_ok() {
+                assert_eq!(end, new(), "{first}, {second}");
+            }
+            ends[usize::from(end == new())] += 1;
+            if recovery_finished {
+                break;
+            }
+        }
+        if finished {
+            break;
+        }
+    }
+    assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");
+}
+
+/// As the test above, but renames that were not synced yet are lost in several patterns.
+#[tokio::test]
+async fn a_power_cut_that_loses_renames_leaves_the_folder_wholly_old_or_new() {
+    for (lost, fails) in [u32::MAX, 0x5555_5555, 0xaaaa_aaaa, 0x3333_3333]
+        .into_iter()
+        .flat_map(|lost| [(lost, false), (lost, true)])
+    {
+        for first in 0.. {
+            let dir = tempfile::tempdir().unwrap();
+            lay(dir.path(), &old());
+            let power = Power::for_changes(first);
+            let mut done = false;
+            if let Ok(fs) = builder(dir.path(), &power).make().await {
+                done = fs
+                    .with_transaction(async |tx| {
+                        change(tx).await?;
+                        if fails {
+                            tx.apply().await?;
+                            return Err(TxError::Conflict { path: "x".into() });
+                        }
+                        Ok(())
+                    })
+                    .await
+                    .is_ok();
+            }
+            power.lose_unsynced(dir.path(), lost);
+            fs(dir.path()).await;
+            let end = tree(dir.path());
+            let context = format!("{lost:x}, {fails}, {first}: {end:#?}");
+            assert!(end == old() || (end == new() && !fails), "{context}");
+            assert!(!done || end == new(), "{context}");
+            if !power.went_out() {
+                break;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn everything_is_on_disk_before_what_relies_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a"), "old").unwrap();
+    let power = Power::default();
+    let fs = builder(dir.path(), &power).make().await.unwrap();
+    power.0.lock().unwrap().log.clear();
+    let id = fs
+        .with_transaction(async |tx| {
+            tx.write_file("a", text("new"), Compensation::Restore)
+                .await?;
+            tx.apply().await
+        })
+        .await
+        .unwrap();
+    let log = power.0.lock().unwrap().log.clone();
+    let log: Vec<_> = log
+        .iter()
+        .map(|line| line.replace(&format!("{HOME}/{id}"), "tx"))
+        .skip_while(|line| !line.starts_with("write"))
+        .take_while(|line| !line.starts_with("remove"))
+        .filter(|line| !line.starts_with("check_movable"))
+        .collect();
+    // `write` waits for the disk itself.
+    assert_eq!(
+        log,
+        [
+            "write tx/1",
+            "write tx/journal",
+            "rename tx/taking",
+            "sync ",
+            "rename tx/2",
+            "sync ",
+            "rename tx/placing",
+            "sync ",
+            "rename a",
+            "sync ",
+            "rename tx/placed",
+            "sync ",
+            "sync ",
+            "rename tx/committed",
+            "sync ",
+        ]
+    );
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Version(String);
+
+type Store = Arc<Mutex<BTreeMap<String, String>>>;
+
+fn with_store(builder: Builder<NoAcquire>, store: &Store) -> Builder<Version> {
+    let store = Arc::clone(store);
+    builder.acquire(move |id: Version| {
+        let found = store.lock().unwrap().get(&id.0).cloned();
+        async move {
+            found
+                .map(|found| text(&found))
+                .ok_or_else(|| Arc::new(io::Error::other("offline")) as Cause)
+        }
+    })
+}
+
+async fn update_sodium(
+    tx: &mut Transaction<Version>,
+) -> Result<(), TxError<Version>> {
+    tx.remove(
+        "mods/sodium.jar",
+        Compensation::Acquire(Version("sodium-1".into())),
+    )
+    .await?;
+    tx.write_file("mods/sodium-2.jar", text("sodium 2"), Compensation::Restore)
+        .await
+}
+
+fn updated() -> Tree {
+    let mut tree = old();
+    tree.remove("mods/sodium.jar");
+    tree.insert("mods/sodium-2.jar".into(), Some("sodium 2".into()));
+    tree
+}
+
+fn stored() -> Store {
+    Arc::new(Mutex::new(BTreeMap::from([(
+        "sodium-1".to_owned(),
+        "sodium 1".to_owned(),
+    )])))
+}
+
+#[tokio::test]
+async fn a_file_that_is_got_again_survives_a_crash_anywhere() {
+    for first in 0.. {
+        let mut finished = false;
+        for second in 0.. {
+            let dir = tempfile::tempdir().unwrap();
+            lay(dir.path(), &old());
+            let store = stored();
+            let power = Power::for_changes(first);
+            let started =
+                with_store(builder(dir.path(), &power), &store).make().await;
+            if let Ok(fs) = started {
+                // Applied, then the body fails, so going back also has to stop everywhere.
+                let _ = fs
+                    .with_transaction(async |tx| {
+                        update_sodium(tx).await?;
+                        tx.apply().await?;
+                        Err::<(), _>(TxError::Conflict { path: "x".into() })
+                    })
+                    .await;
+            }
+            finished = !power.went_out();
+            let again = Power::for_changes(second);
+            let _ =
+                with_store(builder(dir.path(), &again), &store).make().await;
+            with_store(builder(dir.path(), &Power::default()), &store)
+                .make()
+                .await
+                .unwrap();
+            assert_eq!(tree(dir.path()), old(), "{first}, {second}");
+            if !again.went_out() {
+                break;
+            }
+        }
+        if finished {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_got_again_is_not_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let store = stored();
+    let fs = with_store(builder(dir.path(), &Power::default()), &store)
+        .make()
+        .await
+        .unwrap();
+    // The store has the file, but this one was edited.
+    std::fs::write(dir.path().join("mods/sodium.jar"), "edited").unwrap();
+    let before = tree(dir.path());
+    let refused = fs
+        .with_transaction(async |tx| update_sodium(tx).await)
+        .await;
+    assert!(matches!(refused, Err(TxError::AcquireFailed { .. })));
+    assert_eq!(tree(dir.path()), before);
+
+    store.lock().unwrap().clear();
+    std::fs::write(dir.path().join("mods/sodium.jar"), "sodium 1").unwrap();
+    let refused = fs
+        .with_transaction(async |tx| update_sodium(tx).await)
+        .await;
+    assert!(
+        matches!(refused, Err(TxError::AcquireFailed { id, .. }) if id.0 == "sodium-1")
+    );
+    assert_eq!(tree(dir.path()), old());
+}
+
+#[tokio::test]
+async fn going_back_waits_until_the_file_can_be_got_again() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let store = stored();
+    let fs = with_store(builder(dir.path(), &Power::default()), &store)
+        .make()
+        .await
+        .unwrap();
+    let offline = Arc::clone(&store);
+    let stuck = fs
+        .with_transaction(async move |tx| {
+            update_sodium(tx).await?;
+            tx.apply().await?;
+            offline.lock().unwrap().clear();
+            Err::<(), _>(TxError::Conflict { path: "x".into() })
+        })
+        .await;
+    assert!(matches!(stuck, Err(TxError::AcquireFailed { .. })));
+    // Wholly new until then, not half of each.
+    let mut now = tree(dir.path());
+    now.retain(|path, _| !path.starts_with(HOME));
+    assert_eq!(now, updated());
+
+    store
+        .lock()
+        .unwrap()
+        .insert("sodium-1".into(), "sodium 1".into());
+    fs.with_transaction(async |_| Ok::<_, TxError<Version>>(()))
+        .await
+        .unwrap();
+    assert_eq!(tree(dir.path()), old());
+}
+
+#[tokio::test]
+async fn after_a_crash_the_log_says_whether_the_changes_stay() {
+    for stored in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let power = Power::default();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let verify = |log: &Arc<Mutex<Vec<TxId>>>| {
+            let log = Arc::clone(log);
+            move |id: TxId| {
+                let known = log.lock().unwrap().contains(&id);
+                async move { Ok(known) }
+            }
+        };
+        let fs = builder(dir.path(), &power)
+            .verify_commit(verify(&log))
+            .make()
+            .await
+            .unwrap();
+        let crashed = fs
+            .with_transaction(async |tx| {
+                change(tx).await?;
+                let id = tx.apply().await?;
+                if stored {
+                    log.lock().unwrap().push(id);
+                }
+                power.0.lock().unwrap().left = Some(0);
+                Ok::<_, TxError<NoAcquire>>(())
+            })
+            .await;
+        assert!(crashed.is_err());
+        drop(fs);
+        let expected = if stored { new() } else { old() };
+
+        // A log that cannot answer leaves everything for later.
+        let unsure = builder(dir.path(), &Power::default())
+            .verify_commit(|_| async {
+                Err(Arc::new(io::Error::other("locked")) as Cause)
+            })
+            .make()
+            .await;
+        assert!(unsure.is_err());
+
+        builder(dir.path(), &Power::default())
+            .verify_commit(verify(&log))
+            .make()
+            .await
+            .unwrap();
+        assert_eq!(tree(dir.path()), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_transaction_goes_back_before_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let fs = fs(dir.path()).await;
+    let (applied, reached) = tokio::sync::oneshot::channel();
+    let running = tokio::spawn({
+        let fs = fs.clone();
+        async move {
+            fs.with_transaction(async move |tx| {
+                change(tx).await?;
+                tx.apply().await?;
+                applied.send(()).unwrap();
+                std::future::pending::<Result<(), TxError<NoAcquire>>>().await
+            })
+            .await
+        }
+    });
+    reached.await.unwrap();
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+
+    let seen = fs
+        .with_transaction(async |_| {
+            let mut seen = tree(dir.path());
+            seen.retain(|path, _| !path.starts_with(HOME));
+            Ok::<_, TxError<NoAcquire>>(seen)
+        })
+        .await
+        .unwrap();
+    assert_eq!(seen, old());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_transaction_runs_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("count"), "0").unwrap();
+    // Each has its own, as two programs would.
+    let adding: Vec<_> = (0..8)
+        .map(|_| {
+            let root = dir.path().to_owned();
+            tokio::spawn(async move {
+                fs(&root)
+                    .await
+                    .with_transaction(async |tx| {
+                        let count: u32 =
+                            std::fs::read_to_string(root.join("count"))
+                                .unwrap()
+                                .parse()
+                                .unwrap();
+                        tx.write_file(
+                            "count",
+                            text(&(count + 1).to_string()),
+                            Compensation::Restore,
+                        )
+                        .await
+                    })
+                    .await
+            })
+        })
+        .collect();
+    for one in adding {
+        one.await.unwrap().unwrap();
+    }
+    assert_eq!(tree(dir.path()), tree_of(&[("count", Some("8"))]));
+}
+
+#[tokio::test]
+async fn a_hand_edit_is_kept_and_so_is_the_old_file() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let fs = fs(dir.path()).await;
+    let conflict = fs
+        .with_transaction(async |tx| {
+            change(tx).await?;
+            tx.apply().await?;
+            std::fs::write(dir.path().join("mods/sodium.jar"), "mine").unwrap();
+            // A file of theirs in a folder of ours.
+            std::fs::write(dir.path().join("shaders/theirs"), "x").unwrap();
+            Err::<(), _>(TxError::Conflict { path: "x".into() })
+        })
+        .await;
+    assert!(
+        matches!(conflict, Err(TxError::Conflict { path }) if path == "mods/sodium.jar")
+    );
+    let mut expected = old();
+    expected.insert("mods/sodium.jar".into(), Some("mine".into()));
+    expected.insert("mods/sodium.jar.old".into(), Some("sodium 1".into()));
+    expected.insert("shaders".into(), None);
+    expected.insert("shaders/theirs".into(), Some("x".into()));
+    assert_eq!(tree(dir.path()), expected);
+    // It is over: the next one is not in its way.
+    fs.with_transaction(async |tx| {
+        tx.remove("mods/sodium.jar.old", Compensation::Restore)
+            .await
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_file_that_appears_meanwhile_is_not_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let root = dir.path().to_owned();
+    let power = Power::with_hook(move |what, path| {
+        if (what, path) == ("rename", "mods/sodium.jar")
+            && !root.join(path).exists()
+        {
+            std::fs::write(root.join(path), "theirs").unwrap();
+        }
+    });
+    let fs = builder(dir.path(), &power).make().await.unwrap();
+    let conflict = fs.with_transaction(async |tx| change(tx).await).await;
+    assert!(matches!(conflict, Err(TxError::Conflict { .. })));
+    let mut expected = old();
+    expected.insert("mods/sodium.jar".into(), Some("theirs".into()));
+    expected.insert("mods/sodium.jar.old".into(), Some("sodium 1".into()));
+    assert_eq!(tree(dir.path()), expected);
+}
+
+/// Point `link` at the folder `to`, as a mod can without any privilege.
+fn plant(to: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, link).unwrap();
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, to])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_planted_link_is_never_followed() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("sodium.jar"), "outside").unwrap();
+    let untouched = tree(outside.path());
+
+    // Before the transaction.
+    let dir = tempfile::tempdir().unwrap();
+    plant(outside.path(), &dir.path().join("mods"));
+    let linked = fs(dir.path()).await;
+    for refused in [
+        linked
+            .with_transaction(async |tx| {
+                tx.write_file("mods/a", text("x"), Compensation::Restore)
+                    .await
+            })
+            .await,
+        linked
+            .with_transaction(async |tx| {
+                tx.remove("mods/sodium.jar", Compensation::Restore).await
+            })
+            .await,
+    ] {
+        assert_eq!(
+            platform_tag(&refused.unwrap_err()),
+            Some(SystemErrorTag::BadResource)
+        );
+    }
+    // The link itself can go, and what it points to stays.
+    linked
+        .with_transaction(async |tx| {
+            tx.remove("mods", Compensation::Restore).await
+        })
+        .await
+        .unwrap();
+    assert_eq!(tree(dir.path()), Tree::new());
+    assert_eq!(tree(outside.path()), untouched);
+
+    // Between the planning and the moves: the old file is kept where no link is.
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let fs = fs(dir.path()).await;
+    let conflict = fs
+        .with_transaction(async |tx| {
+            tx.remove("mods/sodium.jar", Compensation::Restore).await?;
+            tx.apply().await?;
+            std::fs::rename(dir.path().join("mods"), dir.path().join("moved"))
+                .unwrap();
+            plant(outside.path(), &dir.path().join("mods"));
+            Err::<(), _>(TxError::Conflict { path: "x".into() })
+        })
+        .await;
+    assert!(
+        matches!(conflict, Err(TxError::Conflict { path }) if path == "mods/sodium.jar")
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("sodium.jar.old")).unwrap(),
+        "sodium 1"
+    );
+    assert_eq!(tree(outside.path()), untouched);
+
+    // Where the transactions keep their own files.
+    let dir = tempfile::tempdir().unwrap();
+    plant(outside.path(), &dir.path().join(HOME));
+    let refused = builder(dir.path(), &Power::default()).make().await;
+    assert!(refused.is_err());
+    assert_eq!(tree(outside.path()), untouched);
+}
+
+#[tokio::test]
+async fn a_journal_that_names_a_path_outside_is_refused() {
+    for path in ["../outside", "mods/../../outside", ".copal-tx/lock"] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join(HOME).join(TxId::new().to_string());
+        std::fs::create_dir_all(&home).unwrap();
+        let plan = format!(
+            r#"{{"items":[{{"slot":1,"origin":{{"Disk":{{"path":"{path}","again":null}}}},"place":null}}],"slots":1,"case_insensitive":false}}"#
+        );
+        std::fs::write(home.join("taking"), plan).unwrap();
+        std::fs::write(home.join("1"), "planted").unwrap();
+        let refused = builder(dir.path(), &Power::default()).make().await;
+        assert_eq!(
+            refused.err().as_ref().and_then(platform_tag),
+            Some(SystemErrorTag::InvalidData),
+            "{path}"
+        );
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use super::*;
+
+    /// Hold a file as a program does that lets others read and write it, but not move it.
+    fn hold(path: &Path) -> std::fs::File {
+        const READ_AND_WRITE: u32 = 1 | 2;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(READ_AND_WRITE)
+            .open(path)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn nothing_moves_while_a_file_is_held() {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let power = Power::default();
+        let fs = builder(dir.path(), &power).make().await.unwrap();
+        let held = hold(&dir.path().join("mods/lithium.jar"));
+        let busy = fs.with_transaction(async |tx| change(tx).await).await;
+        assert_eq!(
+            platform_tag(&busy.unwrap_err()),
+            Some(SystemErrorTag::Busy)
+        );
+        assert_eq!(tree(dir.path()), old());
+        let log = power.0.lock().unwrap().log.clone();
+        assert!(
+            !log.iter().any(|line| line.starts_with("rename")),
+            "{log:?}"
+        );
+        drop(held);
+        fs.with_transaction(async |tx| change(tx).await)
+            .await
+            .unwrap();
+        assert_eq!(tree(dir.path()), new());
+    }
+
+    #[tokio::test]
+    async fn a_file_held_halfway_puts_everything_back() {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let root = dir.path().to_owned();
+        let mut held = None;
+        // The last check is done once the journal is written.
+        let power = Power::with_hook(move |what, path| {
+            if what == "rename" && path.ends_with("/taking") {
+                held = Some(hold(&root.join("mods/lithium.jar")));
+            }
+        });
+        let fs = builder(dir.path(), &power).make().await.unwrap();
+        let busy = fs.with_transaction(async |tx| change(tx).await).await;
+        assert_eq!(
+            platform_tag(&busy.unwrap_err()),
+            Some(SystemErrorTag::Busy)
+        );
+        assert_eq!(tree(dir.path()), old());
+    }
+
+    #[tokio::test]
+    async fn a_read_only_file_is_replaced_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let path = dir.path().join("mods/sodium.jar");
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        fs(dir.path())
+            .await
+            .with_transaction(async |tx| change(tx).await)
+            .await
+            .unwrap();
+        assert_eq!(tree(dir.path()), new());
+    }
+
+    #[tokio::test]
+    async fn only_the_case_of_a_name_can_change() {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let fs = fs(dir.path()).await;
+        fs.with_transaction(async |tx| {
+            tx.rename("mods", "Mods").await?;
+            tx.remove("MODS/SODIUM.jar", Compensation::Restore).await
+        })
+        .await
+        .unwrap();
+        let tree = tree(dir.path());
+        assert!(tree.contains_key("Mods/lithium.jar"), "{tree:?}");
+        assert!(!tree.contains_key("Mods/sodium.jar"), "{tree:?}");
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Op {
+    Write(String, String),
+    Remove(String),
+    Rename(String, String),
+    MakeDirectory(String),
+}
+
+#[derive(Debug, Clone, Copy)]
+enum End {
+    Commit,
+    Fail,
+    FailApplied,
+    /// The power goes out after this many changes, then after this many while cleaning up, and
+    /// each time these unsynced renames are lost.
+    Crash(usize, usize, u32),
+}
+
+/// The changes on a map, one after another.
+fn model(tree: &mut Tree, op: &Op) -> Result<(), ()> {
+    fn within(path: &str, folder: &str) -> bool {
+        path.strip_prefix(folder)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+    fn make(tree: &mut Tree, path: &str) -> Result<(), ()> {
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            make(tree, parent)?;
+        }
+        match tree.get(path) {
+            Some(Some(_)) => Err(()),
+            Some(None) => Ok(()),
+            None => {
+                tree.insert(path.to_owned(), None);
+                Ok(())
+            }
+        }
+    }
+    fn make_parent(tree: &mut Tree, path: &str) -> Result<(), ()> {
+        path.rsplit_once('/')
+            .map_or(Ok(()), |(parent, _)| make(tree, parent))
+    }
+    let mut next = tree.clone();
+    match op {
+        Op::Write(path, text) => {
+            make_parent(&mut next, path)?;
+            if next.get(path) == Some(&None) {
+                return Err(());
+            }
+            next.insert(path.clone(), Some(text.clone()));
+        }
+        Op::Remove(path) => {
+            next.get(path).ok_or(())?;
+            next.retain(|other, _| !within(other, path));
+        }
+        Op::Rename(from, to) => {
+            next.get(from).ok_or(())?;
+            if from != to {
+                if within(to, from) {
+                    return Err(());
+                }
+                make_parent(&mut next, to)?;
+                if next.contains_key(to) {
+                    return Err(());
+                }
+                next = next
+                    .into_iter()
+                    .map(|(path, text)| {
+                        if within(&path, from) {
+                            (format!("{to}{}", &path[from.len()..]), text)
+                        } else {
+                            (path, text)
+                        }
+                    })
+                    .collect();
+            }
+        }
+        Op::MakeDirectory(path) => make(&mut next, path)?,
+    }
+    *tree = next;
+    Ok(())
+}
+
+async fn run(tx: &mut Transaction, op: &Op) -> Result<(), TxError<NoAcquire>> {
+    match op {
+        Op::Write(path, body) => {
+            tx.write_file(path, text(body), Compensation::Restore).await
+        }
+        Op::Remove(path) => tx.remove(path, Compensation::Restore).await,
+        Op::Rename(from, to) => tx.rename(from, to).await,
+        Op::MakeDirectory(path) => tx.make_directory(path).await,
+    }
+}
+
+fn a_path() -> impl Strategy<Value = String> {
+    prop::collection::vec(prop::sample::select(vec!["a", "b", "c"]), 1..4)
+        .prop_map(|parts| parts.join("/"))
+}
+
+fn an_op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        3 => (a_path(), "[xyz]").prop_map(|(path, text)| Op::Write(path, text)),
+        2 => a_path().prop_map(Op::Remove),
+        3 => (a_path(), a_path()).prop_map(|(from, to)| Op::Rename(from, to)),
+        1 => a_path().prop_map(Op::MakeDirectory),
+    ]
+}
+
+fn an_end() -> impl Strategy<Value = End> {
+    prop_oneof![
+        3 => Just(End::Commit),
+        1 => Just(End::Fail),
+        1 => Just(End::FailApplied),
+        3 => (0..60usize, 0..20usize, any::<u32>())
+            .prop_map(|(first, second, lost)| End::Crash(first, second, lost)),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+
+    /// Any transactions, one after another, do what the same changes do to a map.
+    #[test]
+    fn any_transactions_match_the_model(
+        transactions in prop::collection::vec(
+            (prop::collection::vec(an_op(), 0..8), an_end()),
+            1..5,
+        ),
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let mut before = Tree::new();
+            for (ops, end) in transactions {
+                let mut after = before.clone();
+                let power = match end {
+                    End::Crash(first, ..) => Power::for_changes(first),
+                    _ => Power::default(),
+                };
+                let mut done = false;
+                if let Ok(fs) = builder(dir.path(), &power).make().await {
+                    done = fs
+                        .with_transaction(async |tx| {
+                            for op in &ops {
+                                let expected = model(&mut after, op);
+                                let result = run(tx, op).await;
+                                if !power.went_out() {
+                                    // One that fails changes nothing, and the rest go on.
+                                    assert_eq!(result.is_ok(), expected.is_ok(), "{op:?}: {result:?}");
+                                }
+                            }
+                            if matches!(end, End::FailApplied) {
+                                tx.apply().await?;
+                            }
+                            match end {
+                                End::Fail | End::FailApplied => {
+                                    Err(TxError::Conflict { path: "x".into() })
+                                }
+                                End::Commit | End::Crash(..) => Ok(()),
+                            }
+                        })
+                        .await
+                        .is_ok();
+                }
+                if let End::Crash(_, second, lost) = end {
+                    power.lose_unsynced(dir.path(), lost);
+                    let again = Power::for_changes(second);
+                    let _ = builder(dir.path(), &again).make().await;
+                    again.lose_unsynced(dir.path(), lost);
+                    fs(dir.path()).await;
+                }
+                let now = tree(dir.path());
+                match end {
+                    End::Commit => assert_eq!(&now, &after),
+                    End::Fail | End::FailApplied => assert_eq!(&now, &before),
+                    End::Crash(..) if done => assert_eq!(&now, &after),
+                    End::Crash(..) => assert!(now == before || now == after, "{now:?}"),
+                }
+                before = now;
+            }
+        });
+    }
+}

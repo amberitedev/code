@@ -245,7 +245,10 @@ impl Folder {
     }
 
     /// The folder holding `path`, and the last part of `path`.
-    fn parent<'a>(&self, path: &'a str) -> io::Result<(Dir, &'a str)> {
+    pub(crate) fn parent<'a>(
+        &self,
+        path: &'a str,
+    ) -> io::Result<(Dir, &'a str)> {
         match path.rsplit_once('/') {
             Some((parent, name)) => Ok((self.open_dir(Some(parent))?, name)),
             None => Ok((self.dir.try_clone()?, path)),
@@ -437,7 +440,7 @@ fn staging() -> String {
 /// Make what was created and renamed in `dir` durable. Windows cannot sync a folder; NTFS journals
 /// the change itself.
 #[cfg_attr(windows, allow(unused_variables))]
-fn sync_dir(dir: &Dir) -> io::Result<()> {
+pub(crate) fn sync_dir(dir: &Dir) -> io::Result<()> {
     #[cfg(unix)]
     {
         use rustix::fs::{Mode, OFlags, openat};
@@ -456,7 +459,7 @@ fn sync_dir(dir: &Dir) -> io::Result<()> {
 /// Unix: the umask keeps what a program creates from its group, but whoever shares the folder must
 /// be able to change what is placed here, as they would their own files. Windows inherits the folder's permissions.
 #[cfg_attr(windows, allow(unused_variables))]
-fn shared(dir: &Dir, path: &Path, folder: bool) -> io::Result<()> {
+pub(crate) fn shared(dir: &Dir, path: &Path, folder: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
         use cap_std::fs::{Permissions, PermissionsExt};

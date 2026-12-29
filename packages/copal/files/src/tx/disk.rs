@@ -1,0 +1,413 @@
+//! The changes a transaction makes to its folder, each one here so a test can stop the disk after
+//! any of them. A rename here never replaces anything.
+
+use std::{
+    io::{self, Read},
+    time::Duration,
+};
+
+use cap_fs_ext::OpenOptionsFollowExt;
+use cap_std::fs::{Dir, OpenOptions};
+use sha2::{Digest, Sha256};
+
+use super::HOME;
+use crate::{
+    Folder, folder::shared, folder::sync_dir, is_held_elsewhere, open_plain,
+};
+
+pub(super) struct Disk {
+    pub folder: Folder,
+    #[cfg(test)]
+    pub power: super::tests::Power,
+}
+
+/// What is at a path, no link followed.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum There {
+    Nothing,
+    File,
+    Directory,
+    /// A link, or something no one can read whole.
+    Other,
+    /// A link or a file is where a folder above it should be.
+    Blocked,
+}
+
+impl Disk {
+    /// Make one change, again for a moment while another program holds the file.
+    fn change<T>(
+        &self,
+        #[cfg_attr(not(test), allow(unused_variables))] what: &'static str,
+        path: &str,
+        mut change: impl FnMut() -> io::Result<T>,
+    ) -> io::Result<T> {
+        #[cfg(test)]
+        self.power.spend(what, path)?;
+        let mut wait = Duration::from_millis(10);
+        loop {
+            match change() {
+                Err(error)
+                    if is_briefly_held(&error)
+                        && wait < Duration::from_millis(400) =>
+                {
+                    std::thread::sleep(wait);
+                    wait *= 2;
+                }
+                result => {
+                    return result
+                        .map_err(|error| crate::held_elsewhere(error, path));
+                }
+            }
+        }
+    }
+
+    pub fn look(&self, path: &str) -> io::Result<There> {
+        match self.folder.metadata(path) {
+            Ok(found) if found.is_symlink() => Ok(There::Other),
+            Ok(found) if found.is_file() => Ok(There::File),
+            Ok(found) if found.is_dir() => Ok(There::Directory),
+            Ok(_) => Ok(There::Other),
+            Err(error) => match error.kind() {
+                io::ErrorKind::NotFound => Ok(There::Nothing),
+                io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory => {
+                    Ok(There::Blocked)
+                }
+                _ => Err(error),
+            },
+        }
+    }
+
+    /// The SHA-256 of the plain file at `path`.
+    pub fn sha256(&self, path: &str) -> io::Result<String> {
+        let (dir, name) = self.folder.parent(path)?;
+        copy_hashed(&mut open_plain(&dir, name, path)?, &mut io::sink())
+            .map_err(|error| crate::held_elsewhere(error, path))
+    }
+
+    /// Write a new file, wait until it is on disk, and return its SHA-256.
+    pub fn write(
+        &self,
+        path: &str,
+        reader: &mut impl Read,
+    ) -> io::Result<String> {
+        self.change("write", path, || {
+            let (dir, name) = self.folder.parent(path)?;
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            let mut file = dir.open_with(name, &options)?;
+            let sha256 = copy_hashed(reader, &mut file)?;
+            shared(&dir, name.as_ref(), false)?;
+            file.sync_all()?;
+            Ok(sha256)
+        })
+    }
+
+    /// Create one folder.
+    pub fn create_dir(&self, path: &str) -> io::Result<()> {
+        self.change("create_dir", path, || {
+            let (dir, name) = self.folder.parent(path)?;
+            dir.create_dir(name)?;
+            shared(&dir, name.as_ref(), true)
+        })
+    }
+
+    /// Create a folder and those above it that are missing, each on disk before the next.
+    pub fn create_dir_all(&self, path: &str) -> io::Result<()> {
+        self.change("create_dir_all", path, || {
+            self.folder.create_dir_all(path).map(drop)
+        })
+    }
+
+    /// Rename `from` to `to`, which fails with `AlreadyExists` when anything is there.
+    pub fn rename(
+        &self,
+        from: &str,
+        to: &str,
+        touched: &mut Touched,
+    ) -> io::Result<()> {
+        self.change("rename", to, || {
+            let (from_dir, from_name) = self.folder.parent(from)?;
+            let (to_dir, to_name) = self.folder.parent(to)?;
+            rename_new(&from_dir, from_name, &to_dir, to_name)?;
+            #[cfg(test)]
+            self.power.renamed(from, to);
+            touched.add(&from_dir)?;
+            touched.add(&to_dir)
+        })
+    }
+
+    /// Wait until the renames in the folders `touched` holds are on disk.
+    pub fn sync(&self, touched: Touched) -> io::Result<()> {
+        self.change("sync", "", || touched.sync())?;
+        #[cfg(test)]
+        self.power.synced();
+        Ok(())
+    }
+
+    /// Wait until what was made in or removed from the folder at `path` is on disk.
+    pub fn sync_dir(&self, path: &str) -> io::Result<()> {
+        let mut touched = Touched::default();
+        touched.add(&self.folder.open_dir(Some(path))?)?;
+        self.sync(touched)
+    }
+
+    pub fn remove(&self, path: &str) -> io::Result<()> {
+        self.change("remove", path, || self.folder.remove(path))?;
+        #[cfg(test)]
+        self.power.removed(path);
+        Ok(())
+    }
+
+    pub fn remove_empty_dir(
+        &self,
+        path: &str,
+        touched: &mut Touched,
+    ) -> io::Result<()> {
+        self.change("remove_empty_dir", path, || {
+            let (dir, name) = self.folder.parent(path)?;
+            dir.remove_dir(name)?;
+            #[cfg(test)]
+            self.power.removed(path);
+            touched.add(&dir)
+        })
+    }
+
+    /// Fail if another program would keep the file at `path` from moving. Only Windows has this.
+    #[cfg_attr(not(windows), allow(clippy::unused_self, unused_variables))]
+    pub fn check_movable(&self, path: &str) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            use windows::Win32::Storage::FileSystem::{
+                DELETE, FILE_FLAG_BACKUP_SEMANTICS,
+            };
+            self.change("check_movable", path, || {
+                let (dir, name) = self.folder.parent(path)?;
+                let mut options = OpenOptions::new();
+                options.follow(cap_fs_ext::FollowSymlinks::No);
+                options.access_mode(DELETE.0);
+                // Without it, a folder cannot be opened at all.
+                options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0);
+                dir.open_with(name, &options).map(drop)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Take the folder's lock, which ends with this process however it ends.
+    pub fn lock(self: std::sync::Arc<Self>) -> io::Result<Lock> {
+        loop {
+            match self.try_lock() {
+                Ok(Some(file)) => {
+                    return Ok(Lock {
+                        disk: self,
+                        file: Some(file),
+                    });
+                }
+                Ok(None) => {}
+                // The last holder removed the folder between two steps.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn try_lock(&self) -> io::Result<Option<std::fs::File>> {
+        use cap_fs_ext::MetadataExt;
+        self.create_dir_all(HOME)?;
+        let home = self.folder.open_dir(Some(HOME))?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true);
+        options.follow(cap_fs_ext::FollowSymlinks::No);
+        let file = home.open_with(LOCK, &options)?;
+        let ours = file.metadata()?;
+        let file = file.into_std();
+        file.lock()?;
+        // The last holder removed the file it held, so this may be one that nobody else can find.
+        let there = home.symlink_metadata(LOCK)?;
+        Ok(((ours.dev(), ours.ino()) == (there.dev(), there.ino()))
+            .then_some(file))
+    }
+
+    /// Whether `a` and `A` are one file here. Only while the lock is held.
+    pub fn case_insensitive(&self) -> bool {
+        self.folder
+            .exists(&format!("{HOME}/{}", LOCK.to_uppercase()))
+    }
+}
+
+pub(super) const LOCK: &str = "lock";
+
+/// The folder, held for one transaction.
+pub(super) struct Lock {
+    disk: std::sync::Arc<Disk>,
+    file: Option<std::fs::File>,
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Removed while held, so whoever waited for this file sees that it is gone.
+        let _ = self.disk.remove(&format!("{HOME}/{LOCK}"));
+        drop(self.file.take());
+        let _ = self.disk.remove_empty_dir(HOME, &mut Touched::default());
+    }
+}
+
+/// The folders that renames changed, to sync once each. By handle, because a folder may have moved
+/// since. Windows cannot sync a folder: `rename_new` waits for the disk itself there.
+#[derive(Default)]
+pub(super) struct Touched {
+    #[cfg(unix)]
+    dirs: std::collections::HashMap<(u64, u64), Dir>,
+}
+
+impl Touched {
+    #[cfg_attr(
+        windows,
+        allow(
+            clippy::unused_self,
+            clippy::unnecessary_wraps,
+            unused_variables
+        )
+    )]
+    fn add(&mut self, dir: &Dir) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use cap_fs_ext::MetadataExt;
+            // Each one is an open file, and a process may hold only so many.
+            if self.dirs.len() == 64 {
+                self.sync()?;
+                self.dirs.clear();
+            }
+            let found = dir.dir_metadata()?;
+            self.dirs
+                .insert((found.dev(), found.ino()), dir.try_clone()?);
+        }
+        Ok(())
+    }
+
+    #[cfg_attr(windows, allow(clippy::unused_self, clippy::unnecessary_wraps))]
+    fn sync(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        self.dirs.values().try_for_each(sync_dir)?;
+        Ok(())
+    }
+}
+
+/// Whether trying again soon may work. A virus scanner or an indexer opens a new file for a moment,
+/// and Windows then also says "access denied" when a folder around it moves.
+fn is_briefly_held(error: &io::Error) -> bool {
+    is_held_elsewhere(error)
+        || (cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied)
+}
+
+pub(super) fn copy_hashed(
+    reader: &mut impl Read,
+    writer: &mut impl io::Write,
+) -> io::Result<String> {
+    struct Hashing<'a, W>(&'a mut W, Sha256);
+    impl<W: io::Write> io::Write for Hashing<'_, W> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let written = self.0.write(bytes)?;
+            self.1.update(&bytes[..written]);
+            Ok(written)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+    let mut writer = Hashing(writer, Sha256::new());
+    io::copy(reader, &mut writer)?;
+    Ok(hex::encode(writer.1.finalize()))
+}
+
+/// Rename without ever replacing what is at `to`, not even what appeared there a moment ago.
+#[cfg(unix)]
+fn rename_new(
+    from_dir: &Dir,
+    from: &str,
+    to_dir: &Dir,
+    to: &str,
+) -> io::Result<()> {
+    use rustix::{
+        fs::{RenameFlags, renameat_with},
+        io::Errno,
+    };
+    match renameat_with(from_dir, from, to_dir, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
+        // Some file systems, such as NFS, only have the plain rename.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {
+            match to_dir.symlink_metadata(to) {
+                Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    from_dir.rename(from, to_dir, to)
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Rename without ever replacing what is at `to`, not even what appeared there a moment ago, and
+/// wait until it is on disk. `cap-std` renames by path here too, and the open handles keep the
+/// folders of both paths from being swapped for a link meanwhile.
+#[cfg(windows)]
+fn rename_new(
+    from_dir: &Dir,
+    from: &str,
+    to_dir: &Dir,
+    to: &str,
+) -> io::Result<()> {
+    use windows::{
+        Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW},
+        core::PCWSTR,
+    };
+    let from = full_path(from_dir, from)?;
+    let to = full_path(to_dir, to)?;
+    // SAFETY: both are NUL-terminated and outlive the call.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    }
+    .map_err(|_| io::Error::last_os_error())
+}
+
+/// The full path of `name` in `dir`, NUL-terminated.
+#[cfg(windows)]
+fn full_path(dir: &Dir, name: &str) -> io::Result<Vec<u16>> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW,
+        },
+    };
+    let mut path = vec![0u16; 1024];
+    loop {
+        // SAFETY: the handle is open for as long as `dir` is borrowed.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(
+                HANDLE(dir.as_raw_handle()),
+                &mut path,
+                FILE_NAME_NORMALIZED,
+            )
+        } as usize;
+        if length == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if length < path.len() {
+            path.truncate(length);
+            break;
+        }
+        path.resize(length + 1, 0);
+    }
+    path.push(u16::from(b'\\'));
+    path.extend(name.encode_utf16());
+    path.push(0);
+    Ok(path)
+}
