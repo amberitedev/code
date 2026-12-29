@@ -238,58 +238,10 @@ impl Open {
         self.change(|open| open.make_dirs(METHOD, &path))
     }
 
-    /// The file a change at `path` takes away, and its SHA-256. `None` when nothing is there, or
-    /// only what the transaction wrote itself.
-    pub fn original(
-        &self,
-        method: &'static str,
-        path: &str,
-    ) -> Result<Option<(There, String)>, TxError> {
-        let path = self.path(method, path)?;
-        let (there, spot) = self.found(method, &path)?;
-        let on_disk = match (&there, spot) {
-            (There::Nothing, _) => return Ok(None),
-            (There::File { .. }, Spot::Disk(on_disk)) => on_disk,
-            (There::File { .. }, Spot::Item(index)) => {
-                match &self.plan.items[index].origin {
-                    Origin::Disk { path, .. } => path.clone(),
-                    Origin::Staged { .. } | Origin::Directory => {
-                        return Ok(None);
-                    }
-                }
-            }
-            _ => {
-                return Err(bad_argument(
-                    method,
-                    format!("{path} is not a file, so it cannot be got again"),
-                ));
-            }
-        };
-        self.disk
-            .sha256(&on_disk)
-            .map(|sha256| Some((there, sha256)))
-            .map_err(io_error(method, &path))
-    }
-
-    /// Fail when what is at `path` is no longer what `original` found.
-    fn still(
-        path: &str,
-        there: &There,
-        original: Option<&There>,
-    ) -> Result<(), TxError> {
-        if original.is_some_and(|original| original != there) {
-            return Err(TxError::Conflict {
-                path: path.to_owned(),
-            });
-        }
-        Ok(())
-    }
-
     pub fn write_file(
         &mut self,
         path: &str,
         reader: &mut impl Read,
-        original: Option<There>,
     ) -> Result<(), TxError> {
         const METHOD: &str = "writeFile";
         let path = self.path(METHOD, path)?;
@@ -306,7 +258,6 @@ impl Open {
                     "it is a folder",
                 ));
             }
-            Self::still(&path, &there, original.as_ref())?;
             let slot = open.plan.new_slot();
             let sha256 = open
                 .disk
@@ -324,18 +275,13 @@ impl Open {
         })
     }
 
-    pub fn remove(
-        &mut self,
-        path: &str,
-        original: Option<There>,
-    ) -> Result<(), TxError> {
+    pub fn remove(&mut self, path: &str) -> Result<(), TxError> {
         const METHOD: &str = "remove";
         let path = self.path(METHOD, path)?;
         let (there, spot) = self.found(METHOD, &path)?;
         if there == There::Nothing {
             return Err(missing(METHOD, &path));
         }
-        Self::still(&path, &there, original.as_ref())?;
         self.plan.remove(&path, spot, there);
         Ok(())
     }

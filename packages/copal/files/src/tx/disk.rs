@@ -355,7 +355,7 @@ fn is_briefly_held(error: &io::Error) -> bool {
         || (cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied)
 }
 
-pub(super) fn copy_hashed(
+fn copy_hashed(
     reader: &mut impl Read,
     writer: &mut impl io::Write,
 ) -> io::Result<String> {

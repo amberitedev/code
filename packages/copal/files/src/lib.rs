@@ -14,6 +14,5 @@ pub use platform_error::{
     SystemErrorTag,
 };
 pub use tx::{
-    AcquireId, Builder, Compensation, NoAcquire, Transaction, TransactionLog,
-    TxError, TxFileSystem, TxId,
+    Builder, Transaction, TransactionLog, TxError, TxFileSystem, TxId,
 };

@@ -217,13 +217,13 @@ fn text(text: &str) -> io::Cursor<Vec<u8>> {
     io::Cursor::new(text.as_bytes().to_vec())
 }
 
-fn with_power<Id>(mut builder: Builder<Id>, power: &Power) -> Builder<Id> {
+fn with_power(mut builder: Builder, power: &Power) -> Builder {
     builder.disk.power = power.clone();
     builder
 }
 
 /// With a log that says that nothing was stored.
-fn builder(root: &Path, power: &Power) -> Builder<NoAcquire> {
+fn builder(root: &Path, power: &Power) -> Builder {
     let builder = TxFileSystem::builder(Folder::open(root).unwrap());
     with_power(builder, power).verify_commit(async |_| Ok(false))
 }
@@ -257,13 +257,9 @@ fn old() -> Tree {
 }
 
 /// Every kind of change, some on what an earlier one did.
-async fn change<Id: AcquireId>(
-    tx: &mut Transaction<Id>,
-) -> Result<(), TxError<Id>> {
-    use Compensation::Restore;
-    tx.remove("mods/sodium.jar", Restore).await?;
-    tx.write_file("mods/sodium.jar", text("sodium 2"), Restore)
-        .await?;
+async fn change(tx: &mut Transaction) -> Result<(), TxError> {
+    tx.remove("mods/sodium.jar").await?;
+    tx.write_file("mods/sodium.jar", text("sodium 2")).await?;
     tx.rename("mods/lithium.jar", "mods/lithium.jar.disabled")
         .await?;
     // Two files trade names.
@@ -272,9 +268,8 @@ async fn change<Id: AcquireId>(
     tx.rename("config/c.toml", "config/b.toml").await?;
     // A folder moves, and something changes inside it.
     tx.rename("resourcepacks", "packs/resource").await?;
-    tx.write_file("packs/resource/new.zip", text("new"), Restore)
-        .await?;
-    tx.write_file("packs/resource/pack.zip", text("pack 2"), Restore)
+    tx.write_file("packs/resource/new.zip", text("new")).await?;
+    tx.write_file("packs/resource/pack.zip", text("pack 2"))
         .await?;
     tx.make_directory("shaders/empty").await
 }
@@ -296,7 +291,7 @@ fn new() -> Tree {
     ])
 }
 
-fn platform_tag<Id>(error: &TxError<Id>) -> Option<SystemErrorTag> {
+fn platform_tag(error: &TxError) -> Option<SystemErrorTag> {
     match error {
         TxError::Platform(error) | TxError::Unfinished(error) => error.tag(),
         _ => None,
@@ -432,8 +427,7 @@ async fn everything_is_on_disk_before_what_relies_on_it() {
     power.0.lock().unwrap().log.clear();
     let id = fs
         .with_transaction(async |tx| {
-            tx.write_file("a", text("new"), Compensation::Restore)
-                .await?;
+            tx.write_file("a", text("new")).await?;
             tx.apply().await
         })
         .await
@@ -575,71 +569,6 @@ async fn one_failure_anywhere_ends_as_the_caller_is_told() {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Version(String);
-
-type Store = Arc<Mutex<BTreeMap<String, String>>>;
-
-fn with_store(builder: Builder<NoAcquire>, store: &Store) -> Builder<Version> {
-    let store = Arc::clone(store);
-    builder.acquire(move |id: Version| {
-        let found = store.lock().unwrap().get(&id.0).cloned();
-        async move {
-            found
-                .map(|found| text(&found))
-                .ok_or_else(|| Arc::new(io::Error::other("offline")) as Cause)
-        }
-    })
-}
-
-async fn update_sodium(
-    tx: &mut Transaction<Version>,
-) -> Result<(), TxError<Version>> {
-    tx.remove(
-        "mods/sodium.jar",
-        Compensation::Acquire(Version("sodium-1".into())),
-    )
-    .await?;
-    tx.write_file("mods/sodium-2.jar", text("sodium 2"), Compensation::Restore)
-        .await
-}
-
-fn stored() -> Store {
-    Arc::new(Mutex::new(BTreeMap::from([(
-        "sodium-1".to_owned(),
-        "sodium 1".to_owned(),
-    )])))
-}
-
-#[tokio::test]
-async fn a_file_that_cannot_be_got_again_is_not_touched() {
-    let dir = tempfile::tempdir().unwrap();
-    lay(dir.path(), &old());
-    let store = stored();
-    let fs = with_store(builder(dir.path(), &Power::default()), &store)
-        .make()
-        .await
-        .unwrap();
-    // The store has the file, but this one was edited.
-    std::fs::write(dir.path().join("mods/sodium.jar"), "edited").unwrap();
-    let before = tree(dir.path());
-    let refused = fs
-        .with_transaction(async |tx| update_sodium(tx).await)
-        .await;
-    assert!(matches!(refused, Err(TxError::AcquireFailed { .. })));
-    assert_eq!(tree(dir.path()), before);
-
-    store.lock().unwrap().clear();
-    std::fs::write(dir.path().join("mods/sodium.jar"), "sodium 1").unwrap();
-    let refused = fs
-        .with_transaction(async |tx| update_sodium(tx).await)
-        .await;
-    assert!(
-        matches!(refused, Err(TxError::AcquireFailed { id, .. }) if id.0 == "sodium-1")
-    );
-    assert_eq!(tree(dir.path()), old());
-}
-
 #[tokio::test]
 async fn after_a_crash_the_log_says_whether_the_changes_stay() {
     for stored in [true, false] {
@@ -660,7 +589,7 @@ async fn after_a_crash_the_log_says_whether_the_changes_stay() {
                     log.lock().unwrap().push(id);
                 }
                 power.0.lock().unwrap().left = Some(0);
-                Ok::<_, TxError<NoAcquire>>(())
+                Ok::<_, TxError>(())
             })
             .await;
         assert!(matches!(crashed, Err(TxError::Unfinished(_))));
@@ -701,7 +630,7 @@ async fn a_dropped_transaction_goes_back_before_the_next_one() {
                 change(tx).await?;
                 tx.apply().await?;
                 applied.send(()).unwrap();
-                std::future::pending::<Result<(), TxError<NoAcquire>>>().await
+                std::future::pending::<Result<(), TxError>>().await
             })
             .await
         }
@@ -711,9 +640,7 @@ async fn a_dropped_transaction_goes_back_before_the_next_one() {
     assert!(running.await.unwrap_err().is_cancelled());
 
     let seen = fs
-        .with_transaction(async |_| {
-            Ok::<_, TxError<NoAcquire>>(theirs(dir.path()))
-        })
+        .with_transaction(async |_| Ok::<_, TxError>(theirs(dir.path())))
         .await
         .unwrap();
     assert_eq!(seen, old());
@@ -736,12 +663,8 @@ async fn one_transaction_runs_at_a_time() {
                                 .unwrap()
                                 .parse()
                                 .unwrap();
-                        tx.write_file(
-                            "count",
-                            text(&(count + 1).to_string()),
-                            Compensation::Restore,
-                        )
-                        .await
+                        tx.write_file("count", text(&(count + 1).to_string()))
+                            .await
                     })
                     .await
             })
@@ -778,12 +701,9 @@ async fn a_hand_edit_is_kept_and_so_is_the_old_file() {
     expected.insert("shaders/theirs".into(), Some("x".into()));
     assert_eq!(tree(dir.path()), expected);
     // It is over: the next one is not in its way.
-    fs.with_transaction(async |tx| {
-        tx.remove("mods/sodium.jar.old", Compensation::Restore)
-            .await
-    })
-    .await
-    .unwrap();
+    fs.with_transaction(async |tx| tx.remove("mods/sodium.jar.old").await)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -797,15 +717,9 @@ async fn an_edit_after_a_change_was_planned_is_kept() {
             let conflict = fs
                 .with_transaction(async |tx| {
                     if replaces {
-                        tx.write_file(
-                            "config/a.toml",
-                            text("ours"),
-                            Compensation::Restore,
-                        )
-                        .await?;
+                        tx.write_file("config/a.toml", text("ours")).await?;
                     } else {
-                        tx.remove("config/a.toml", Compensation::Restore)
-                            .await?;
+                        tx.remove("config/a.toml").await?;
                     }
                     if by_folder {
                         std::fs::remove_file(&config).unwrap();
@@ -855,8 +769,7 @@ async fn an_edit_while_going_back_is_kept() {
         if let Ok(fs) = builder(dir.path(), &power).make().await {
             let _ = fs
                 .with_transaction(async |tx| {
-                    tx.write_file("a", text("ours"), Compensation::Restore)
-                        .await?;
+                    tx.write_file("a", text("ours")).await?;
                     tx.apply().await?;
                     Err::<(), _>(TxError::Conflict { path: "x".into() })
                 })
@@ -887,9 +800,7 @@ async fn a_folder_that_is_gone_is_an_error() {
     std::fs::create_dir(&root).unwrap();
     let fs = fs(&root).await;
     std::fs::remove_dir(&root).unwrap();
-    let gone = fs
-        .with_transaction(async |_| Ok::<_, TxError<NoAcquire>>(()))
-        .await;
+    let gone = fs.with_transaction(async |_| Ok::<_, TxError>(())).await;
     assert_eq!(
         platform_tag(&gone.unwrap_err()),
         Some(SystemErrorTag::NotFound)
@@ -945,14 +856,11 @@ async fn a_planted_link_is_never_followed() {
     for refused in [
         linked
             .with_transaction(async |tx| {
-                tx.write_file("mods/a", text("x"), Compensation::Restore)
-                    .await
+                tx.write_file("mods/a", text("x")).await
             })
             .await,
         linked
-            .with_transaction(async |tx| {
-                tx.remove("mods/sodium.jar", Compensation::Restore).await
-            })
+            .with_transaction(async |tx| tx.remove("mods/sodium.jar").await)
             .await,
     ] {
         assert_eq!(
@@ -962,9 +870,7 @@ async fn a_planted_link_is_never_followed() {
     }
     // The link itself can go, and what it points to stays.
     linked
-        .with_transaction(async |tx| {
-            tx.remove("mods", Compensation::Restore).await
-        })
+        .with_transaction(async |tx| tx.remove("mods").await)
         .await
         .unwrap();
     assert_eq!(tree(dir.path()), Tree::new());
@@ -976,7 +882,7 @@ async fn a_planted_link_is_never_followed() {
     let fs = fs(dir.path()).await;
     let conflict = fs
         .with_transaction(async |tx| {
-            tx.remove("mods/sodium.jar", Compensation::Restore).await?;
+            tx.remove("mods/sodium.jar").await?;
             tx.apply().await?;
             std::fs::rename(dir.path().join("mods"), dir.path().join("moved"))
                 .unwrap();
@@ -1087,6 +993,28 @@ mod windows {
     }
 
     #[tokio::test]
+    async fn a_folder_that_cannot_go_back_yet_is_refused_until_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let mut held = None;
+        let stuck = fs(dir.path())
+            .await
+            .with_transaction(async |tx| {
+                change(tx).await?;
+                tx.apply().await?;
+                held = Some(hold(&dir.path().join("mods/sodium.jar")));
+                Err::<(), _>(TxError::Conflict { path: "x".into() })
+            })
+            .await;
+        assert!(matches!(stuck, Err(TxError::Unfinished(_))), "{stuck:?}");
+        let refused = builder(dir.path(), &Power::default()).make().await;
+        assert!(matches!(refused, Err(TxError::Unfinished(_))));
+        drop(held);
+        fs(dir.path()).await;
+        assert_eq!(tree(dir.path()), old());
+    }
+
+    #[tokio::test]
     async fn a_read_only_file_is_replaced_and_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
         lay(dir.path(), &old());
@@ -1109,7 +1037,7 @@ mod windows {
         let fs = fs(dir.path()).await;
         fs.with_transaction(async |tx| {
             tx.rename("mods", "Mods").await?;
-            tx.remove("MODS/SODIUM.jar", Compensation::Restore).await
+            tx.remove("MODS/SODIUM.jar").await
         })
         .await
         .unwrap();
@@ -1201,12 +1129,10 @@ fn model(tree: &mut Tree, op: &Op) -> Result<(), ()> {
     Ok(())
 }
 
-async fn run(tx: &mut Transaction, op: &Op) -> Result<(), TxError<NoAcquire>> {
+async fn run(tx: &mut Transaction, op: &Op) -> Result<(), TxError> {
     match op {
-        Op::Write(path, body) => {
-            tx.write_file(path, text(body), Compensation::Restore).await
-        }
-        Op::Remove(path) => tx.remove(path, Compensation::Restore).await,
+        Op::Write(path, body) => tx.write_file(path, text(body)).await,
+        Op::Remove(path) => tx.remove(path).await,
         Op::Rename(from, to) => tx.rename(from, to).await,
         Op::MakeDirectory(path) => tx.make_directory(path).await,
     }
