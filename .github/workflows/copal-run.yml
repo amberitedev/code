@@ -113,7 +113,7 @@ jobs:
       # one it may use, and it is not on crates.io yet.
       - name: Build and test the packed crate by itself
         run: |
-          rsfx="patch.crates-io.rsfx.path='$GITHUB_WORKSPACE/packages/effect-rs/packages/effect'"
+          rsfx="patch.crates-io.rsfx-core.path='$GITHUB_WORKSPACE/packages/effect-rs/packages/effect/core'"
           cargo package -p copal-run --locked --no-verify --config "$rsfx"
           tar -xzf target/package/copal-run-*.crate -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"/copal-run-*/

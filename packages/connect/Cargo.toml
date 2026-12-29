@@ -15,7 +15,8 @@ quinn = { version = "0.11.12", default-features = false, features = ["runtime-to
 rand = { workspace = true }
 rcgen = "0.14.7"
 ring = "0.17.14"
-rsfx = { workspace = true }
+# Only rsfx's core: `rsfx` itself holds the Rust of every contract Amberite imports.
+rsfx = { package = "rsfx-core", path = "../effect-rs/packages/effect/core", version = "0.1.0", default-features = false }
 # The ring backend avoids aws-lc-sys's CMake build on Windows.
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 sha2 = { workspace = true }
