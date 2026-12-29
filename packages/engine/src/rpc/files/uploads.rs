@@ -15,7 +15,7 @@ use super::{
     InvalidPath, LinkRefused, ManagedByContent, ServerOwnedFile,
     UnreadableContent, UploadNotFound, UploadOver, UploadScope, WrongOffset,
 };
-use crate::{Engine, access::Caller, archive, sandbox, state::DirectoryInfo};
+use crate::{Engine, access::Caller, disk_room, state::DirectoryInfo};
 
 /// What every call that changes an upload can fail with.
 pub(super) trait OnUpload:
@@ -307,7 +307,7 @@ async fn stage<E: From<DiskFull>>(
 ) -> Result<(), Failure<E>> {
     let parent = staged.parent().unwrap_or(staged);
     tokio::fs::create_dir_all(parent).await.map_err(die)?;
-    ensure_room(bytes.len() as u64, archive::room(parent).map_err(die)?)?;
+    ensure_room(bytes.len() as u64, disk_room::room(parent).map_err(die)?)?;
     let mut file = if offset == 0 {
         tokio::fs::File::create(staged).await
     } else {
@@ -343,7 +343,7 @@ where
             })?;
         let key = match scope {
             UploadScope::Files => inner_path(kind(engine, instance_id), name)?,
-            UploadScope::Content => sandbox::clean(name).map_err(|_| {
+            UploadScope::Content => copal_files::clean(name).map_err(|_| {
                 fail(InvalidPath {
                     path: name.to_owned(),
                 })

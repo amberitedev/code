@@ -719,8 +719,8 @@ fn names_and_counts_a_restore_refuses_fail_the_backup() {
     // Fine on Linux, but a name Windows would change: a restore refuses it.
     assert!(restorable("world/bad:name").is_err());
     assert!(restorable("world/region/r.0.0.mca").is_ok());
-    assert!(check_count(archive::MAX_ENTRIES - 1).is_ok());
-    assert!(check_count(archive::MAX_ENTRIES).is_err());
+    assert!(check_count(LIMITS.max_entries - 1).is_ok());
+    assert!(check_count(LIMITS.max_entries).is_err());
 }
 
 #[cfg(unix)]

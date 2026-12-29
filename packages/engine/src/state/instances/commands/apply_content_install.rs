@@ -668,7 +668,7 @@ async fn content_folder(
         .ok_or_else(|| ErrorKind::InputError("unknown instance".to_string()))?;
     let dir = state.directories.instances_dir().join(&instance.path);
     let level = tokio::task::spawn_blocking(move || {
-        crate::util::sandbox::level_name(&dir)
+        crate::util::server_files::level_name_at(&dir)
     })
     .await?;
     Ok(format!("{level}/datapacks"))

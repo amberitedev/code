@@ -1,71 +1,44 @@
-//! Unpacking zip archives into a server folder: pack overrides, uploaded worlds and folders, and
-//! the file manager's unarchive. Every entry is checked before anything is written; one entry
-//! with `..`, a root, a link, or a name Windows would change refuses the whole archive, and so do
-//! listed sizes that do not fit in the disk's free space less what Core keeps free ([`room`]).
-//! Listed sizes can lie, so what is unpacked is also counted in the bytes actually inflated: an
-//! entry may grow at most `MAX_COMPRESSION_RATIO` times its packed size, and everything unpacked
-//! must fit in the room.
+//! Unpacking zip archives into a [`Folder`]. Every entry is checked before anything is written; one
+//! entry with `..`, a root, a link, or a name Windows would change refuses the whole archive, and so
+//! do listed sizes that do not fit in the room the caller gives. Listed sizes can lie, so what is
+//! unpacked is also counted in the bytes actually inflated: an entry may grow at most
+//! [`Limits::max_ratio`] times its packed size, and everything unpacked must fit in the room.
 
 use std::io::{self, Read, Seek};
 
-rsfx::import!({
-    DISK_MARGIN_BYTES, MAX_ARCHIVE_ENTRIES, MAX_COMPRESSION_RATIO
-} from "@amberite/contracts/limits");
-
-pub const MAX_ENTRIES: usize = MAX_ARCHIVE_ENTRIES as usize;
+use crate::{Folder, PathError, clean};
 use sha1::Digest;
-use shared::disk::label;
-/// What Core may still write on the disk at a path: its free space less the margin it keeps.
-pub use shared::disk::room;
 
-use super::sandbox::{self, Folder, PathError};
+/// What an archive may hold before it is refused.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub max_entries: usize,
+    /// How many times its packed size an entry may unpack to.
+    pub max_ratio: u64,
+}
 
 /// An entry this small never counts as a zip bomb, whatever its ratio: a short file of one
 /// repeated byte packs to almost nothing, and the disk check still covers it.
 const SMALL_ENTRY: u64 = 1024 * 1024;
 
-/// Something does not fit in the disk's free space less what Core keeps free.
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "There is not enough disk space on the Core for {what}{}. The Core keeps {} free.",
-    needed.map(|needed| format!(": it needs about {} and {} can be used", label(needed), label(*room))).unwrap_or_default(),
-    label(DISK_MARGIN_BYTES as u64)
-)]
-pub struct NoRoom {
-    /// What did not fit, such as "the pack" or "the upload".
-    pub what: String,
-    /// How much it needs, when that is known before writing.
-    pub needed: Option<u64>,
-    /// What Core could write.
-    pub room: u64,
-}
-
-impl NoRoom {
-    /// Refuse `what` unless `needed` bytes fit in `room`.
-    pub fn check(what: &str, needed: u64, room: u64) -> Result<(), Self> {
-        if needed > room {
-            return Err(Self {
-                what: what.to_owned(),
-                needed: Some(needed),
-                room,
-            });
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
     #[error("the archive has an entry {name} that is refused: {reason}")]
     Entry { name: String, reason: String },
-    #[error(transparent)]
-    NoRoom(#[from] NoRoom),
+    #[error("there is no room for {what}")]
+    NoRoom {
+        /// What did not fit, such as "the archive".
+        what: String,
+        /// How much it needs, when that is known before writing.
+        needed: Option<u64>,
+        room: u64,
+    },
     #[error(
-        "This archive is a zip bomb: its entry {0} unpacks to more than {MAX_COMPRESSION_RATIO} times its packed size."
+        "This archive is a zip bomb: its entry {name} unpacks to more than {max_ratio} times its packed size."
     )]
-    Bomb(String),
-    #[error("the archive has more than {MAX_ENTRIES} entries")]
-    TooMany,
+    Bomb { name: String, max_ratio: u64 },
+    #[error("the archive has more than {0} entries")]
+    TooMany(usize),
     #[error("the archive is damaged: {0}")]
     Zip(#[from] zip::result::ZipError),
     #[error(transparent)]
@@ -88,12 +61,13 @@ pub struct Placed {
 }
 
 /// The checked path of every entry, in archive order, with whether it is a folder. Refuses the
-/// archive on the first bad entry, and one with more than [`MAX_ENTRIES`].
+/// archive on the first bad entry, and one with more than `max_entries`.
 pub fn entries<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
+    max_entries: usize,
 ) -> Result<Vec<(String, bool)>, ArchiveError> {
-    if archive.len() > MAX_ENTRIES {
-        return Err(ArchiveError::TooMany);
+    if archive.len() > max_entries {
+        return Err(ArchiveError::TooMany(max_entries));
     }
     let mut checked = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
@@ -110,20 +84,19 @@ pub fn entries<R: Read + Seek>(
         // first means `..`, roots and drives are still refused however they are spelled.
         let slashed = name.replace('\\', "/");
         let is_dir = slashed.ends_with('/');
-        let path =
-            sandbox::clean(slashed.trim_end_matches('/')).map_err(|error| {
-                refuse(match error {
-                    PathError::Escapes(_) => "it leaves the folder".into(),
-                    PathError::Invalid(_) => "it is not a usable name".into(),
-                })
-            })?;
+        let path = clean(slashed.trim_end_matches('/')).map_err(|error| {
+            refuse(match error {
+                PathError::Escapes(_) => "it leaves the folder".into(),
+                PathError::Invalid(_) => "it is not a usable name".into(),
+            })
+        })?;
         checked.push((path, is_dir));
     }
     Ok(checked)
 }
 
 /// Unpack every entry `place` maps to a path into `folder`, and return what was written, at most
-/// `room` bytes in all (see [`room`]). `place` gets each checked entry path, once and before
+/// `room` bytes in all. `place` gets each checked entry path, once and before
 /// anything is written, and returns where it goes, or `None` to skip it. Refuses the whole archive
 /// before writing anything if an entry is bad or the entries' listed sizes do not fit in `room`.
 /// Listed sizes can lie, so what is inflated is still counted while writing, and an archive that
@@ -131,12 +104,16 @@ pub fn entries<R: Read + Seek>(
 pub fn extract<R: Read + Seek>(
     folder: &Folder,
     archive: &mut zip::ZipArchive<R>,
+    limits: Limits,
     mut room: u64,
     mut place: impl FnMut(&str) -> Option<String>,
 ) -> Result<Vec<Placed>, ArchiveError> {
     let mut targets = Vec::new();
     let mut listed = 0u64;
-    for (index, (path, is_dir)) in entries(archive)?.into_iter().enumerate() {
+    for (index, (path, is_dir)) in entries(archive, limits.max_entries)?
+        .into_iter()
+        .enumerate()
+    {
         let Some(target) = place(&path) else {
             continue;
         };
@@ -145,15 +122,25 @@ pub fn extract<R: Read + Seek>(
         }
         targets.push((index, path, target, is_dir));
     }
-    NoRoom::check("the archive", listed, room)?;
+    if listed > room {
+        return Err(ArchiveError::NoRoom {
+            what: "the archive".into(),
+            needed: Some(listed),
+            room,
+        });
+    }
     let mut placed = Vec::new();
     for (index, path, target, is_dir) in targets {
         if is_dir {
             folder.create_dir_all(&target)?;
             continue;
         }
-        let mut reader =
-            Hashing::new(Inflating::new(archive.by_index(index)?, &path, room));
+        let mut reader = Hashing::new(Inflating::new(
+            archive.by_index(index)?,
+            &path,
+            limits.max_ratio,
+            room,
+        ));
         // Past a limit the read fails, so the write never replaces what was there.
         let written = folder
             .write(&target, &mut reader)
@@ -175,10 +162,15 @@ pub fn entry_sha1<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     index: usize,
     name: &str,
+    max_ratio: u64,
     budget: &mut u64,
 ) -> Result<(String, u64), ArchiveError> {
-    let mut reader =
-        Hashing::new(Inflating::new(archive.by_index(index)?, name, *budget));
+    let mut reader = Hashing::new(Inflating::new(
+        archive.by_index(index)?,
+        name,
+        max_ratio,
+        *budget,
+    ));
     let size = io::copy(&mut reader, &mut io::sink())
         .map_err(ArchiveError::from_read)?;
     *budget -= size;
@@ -190,6 +182,7 @@ pub fn entry_sha1<R: Read + Seek>(
 pub struct Inflating<R> {
     inner: R,
     name: String,
+    max_ratio: u64,
     /// What it may still grow before it counts as a zip bomb.
     bomb: u64,
     room: u64,
@@ -199,15 +192,17 @@ impl<'a, R: Read> Inflating<zip::read::ZipFile<'a, R>> {
     pub fn new(
         entry: zip::read::ZipFile<'a, R>,
         name: &str,
+        max_ratio: u64,
         room: u64,
     ) -> Self {
         let bomb = entry
             .compressed_size()
-            .saturating_mul(MAX_COMPRESSION_RATIO as u64)
+            .saturating_mul(max_ratio)
             .max(SMALL_ENTRY);
         Self {
             inner: entry,
             name: name.to_owned(),
+            max_ratio,
             bomb,
             room,
         }
@@ -219,16 +214,17 @@ impl<R: Read> Read for Inflating<R> {
         let read = self.inner.read(buf)?;
         let grown = read as u64;
         if grown > self.bomb {
-            return Err(io::Error::other(ArchiveError::Bomb(
-                self.name.clone(),
-            )));
+            return Err(io::Error::other(ArchiveError::Bomb {
+                name: self.name.clone(),
+                max_ratio: self.max_ratio,
+            }));
         }
         if grown > self.room {
-            return Err(io::Error::other(ArchiveError::NoRoom(NoRoom {
+            return Err(io::Error::other(ArchiveError::NoRoom {
                 what: format!("the archive entry {}", self.name),
                 needed: None,
                 room: self.room,
-            })));
+            }));
         }
         self.bomb -= grown;
         self.room -= grown;
@@ -289,6 +285,11 @@ mod tests {
 
     use super::*;
 
+    const LIMITS: Limits = Limits {
+        max_entries: 100,
+        max_ratio: 100,
+    };
+
     fn archive(
         build: impl FnOnce(&mut zip::ZipWriter<Cursor<Vec<u8>>>),
     ) -> zip::ZipArchive<Cursor<Vec<u8>>> {
@@ -315,7 +316,7 @@ mod tests {
     #[test]
     fn entries_that_leave_the_folder_refuse_the_archive() {
         for bad in [
-            "../db/copal.db",
+            "../db/secret.db",
             "/etc/cron.d/x",
             "mods/../../x",
             "C:/Windows/x",
@@ -329,8 +330,8 @@ mod tests {
                 file(writer, "config/fine.toml", b"x");
                 file(writer, bad, b"payload");
             });
-            let error =
-                extract(&folder, &mut zip, u64::MAX, anywhere).unwrap_err();
+            let error = extract(&folder, &mut zip, LIMITS, u64::MAX, anywhere)
+                .unwrap_err();
             assert!(
                 matches!(error, ArchiveError::Entry { .. }),
                 "{bad}: {error}"
@@ -354,7 +355,8 @@ mod tests {
                 .unwrap();
             file(writer, "config\\sodium\\options.json", b"{}");
         });
-        let placed = extract(&folder, &mut zip, u64::MAX, anywhere).unwrap();
+        let placed =
+            extract(&folder, &mut zip, LIMITS, u64::MAX, anywhere).unwrap();
         assert_eq!(placed[0].path, "config/sodium/options.json");
         assert_eq!(
             std::fs::read_to_string(
@@ -374,13 +376,13 @@ mod tests {
             writer
                 .add_symlink(
                     "mods",
-                    "/var/lib/copal/db",
+                    "/var/lib/secret",
                     SimpleFileOptions::default(),
                 )
                 .unwrap();
         });
         assert!(matches!(
-            extract(&folder, &mut zip, u64::MAX, anywhere),
+            extract(&folder, &mut zip, LIMITS, u64::MAX, anywhere),
             Err(ArchiveError::Entry { .. })
         ));
     }
@@ -396,21 +398,19 @@ mod tests {
             file(writer, "config/b.toml", &[b'b'; 10]);
             file(writer, "config/a.toml", &[b'a'; 10]);
         });
-        let error = extract(&folder, &mut zip, 15, anywhere).unwrap_err();
+        let error =
+            extract(&folder, &mut zip, LIMITS, 15, anywhere).unwrap_err();
         assert!(
             matches!(
                 error,
-                ArchiveError::NoRoom(NoRoom {
+                ArchiveError::NoRoom {
                     needed: Some(20),
                     room: 15,
                     ..
-                })
+                }
             ),
             "{error}"
         );
-        assert!(error.to_string().starts_with(
-            "There is not enough disk space on the Core for the archive: it needs about"
-        ));
         assert_eq!(
             std::fs::read_to_string(dir.path().join("config/a.toml")).unwrap(),
             "original"
@@ -420,18 +420,6 @@ mod tests {
                 .unwrap()
                 .count(),
             1
-        );
-    }
-
-    #[test]
-    fn no_room_says_what_is_needed_and_what_can_be_used() {
-        const GB: u64 = 1024 * 1024 * 1024;
-        assert!(NoRoom::check("the pack", GB, GB).is_ok());
-        assert_eq!(
-            NoRoom::check("the pack", 2 * GB, GB)
-                .unwrap_err()
-                .to_string(),
-            "There is not enough disk space on the Core for the pack: it needs about 2.0 GB and 1.0 GB can be used. The Core keeps 256 MB free."
         );
     }
 
@@ -449,14 +437,26 @@ mod tests {
         });
         let mut budget = u64::MAX;
         assert!(matches!(
-            entry_sha1(&mut zip, 0, "overrides/zeros", &mut budget),
-            Err(ArchiveError::Bomb(_))
+            entry_sha1(
+                &mut zip,
+                0,
+                "overrides/zeros",
+                LIMITS.max_ratio,
+                &mut budget
+            ),
+            Err(ArchiveError::Bomb { .. })
         ));
         // A small entry passes whatever its ratio.
         assert_eq!(
-            entry_sha1(&mut zip, 1, "overrides/small", &mut budget)
-                .unwrap()
-                .1,
+            entry_sha1(
+                &mut zip,
+                1,
+                "overrides/small",
+                LIMITS.max_ratio,
+                &mut budget
+            )
+            .unwrap()
+            .1,
             1000
         );
     }
@@ -469,15 +469,27 @@ mod tests {
         });
         let mut budget = 15;
         assert_eq!(
-            entry_sha1(&mut zip, 0, "overrides/a", &mut budget)
-                .unwrap()
-                .1,
+            entry_sha1(
+                &mut zip,
+                0,
+                "overrides/a",
+                LIMITS.max_ratio,
+                &mut budget
+            )
+            .unwrap()
+            .1,
             10
         );
         assert_eq!(budget, 5);
         assert!(matches!(
-            entry_sha1(&mut zip, 1, "overrides/b", &mut budget),
-            Err(ArchiveError::NoRoom(_))
+            entry_sha1(
+                &mut zip,
+                1,
+                "overrides/b",
+                LIMITS.max_ratio,
+                &mut budget
+            ),
+            Err(ArchiveError::NoRoom { .. })
         ));
     }
 
@@ -495,7 +507,7 @@ mod tests {
             file(writer, "overrides/config/a.toml", b"x = 1");
             file(writer, "client-overrides/options.txt", b"fov");
         });
-        let placed = extract(&folder, &mut zip, u64::MAX, |path| {
+        let placed = extract(&folder, &mut zip, LIMITS, u64::MAX, |path| {
             path.strip_prefix("overrides/").map(str::to_owned)
         })
         .unwrap();

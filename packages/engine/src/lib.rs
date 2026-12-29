@@ -58,7 +58,7 @@ pub use util::fetch::{
     DownloadReason, FetchSemaphore, INSECURE_REQWEST_CLIENT, fetch_advanced,
     fetch_json,
 };
-pub use util::{archive, pack_hosts, sandbox};
+pub use util::{disk_room, pack_hosts, server_files};
 
 /// Installs `ring` as the process-wide rustls crypto provider.
 ///

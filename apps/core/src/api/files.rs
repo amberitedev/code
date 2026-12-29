@@ -262,10 +262,9 @@ async fn export_modpack(
     let staging = core.servers.paths().staging(&id);
     tokio::fs::create_dir_all(&staging).await.map_err(failed)?;
     let path = staging.join(format!("export-{}.mrpack", Uuid::new_v4()));
-    let level =
-        engine::sandbox::Folder::open(&core.servers.paths().server(&id))
-            .map_err(failed)?
-            .level_name();
+    let level = copal_files::Folder::open(&core.servers.paths().server(&id))
+        .map(|folder| engine::server_files::level_name(&folder))
+        .map_err(failed)?;
     let included = engine::instance::DEFAULT_SELECTED_EXPORT_PATH_PREFIXES
         .iter()
         .chain(&["plugins"])
@@ -343,7 +342,7 @@ async fn install_modpack(
     let dir = core.servers.paths().run(&id);
     tokio::fs::create_dir_all(&dir).await.map_err(failed)?;
     let pack = dir.join("upload.mrpack");
-    let mut room = engine::archive::room(&dir).map_err(failed)?;
+    let mut room = engine::disk_room::room(&dir).map_err(failed)?;
     let mut file = tokio::fs::File::create(&pack).await.map_err(failed)?;
     let mut body = request.payload.0;
     while let Some(chunk) = body.chunk().await {

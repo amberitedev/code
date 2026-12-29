@@ -1,14 +1,12 @@
-//! A server's folder, as Core opens it. Mods write in it too and can plant links anywhere inside,
-//! so Core walks every path one part at a time from a handle on the folder and refuses a link or
-//! reparse point at any part, the folder itself included: a link can neither lead out of the
-//! folder nor from one place in it to another (`mods` to the world, past the deny-list). Files
-//! are opened without following a link and without blocking, and read only once the handle is a
-//! plain file, so a FIFO a mod planted cannot hang Core. Paths from the API, packs, and archives
-//! are also checked by [`clean`] first, so they fail with a clear reason and mean the same thing
-//! on every OS.
+//! A folder that other programs write in too and can plant links in. Every path is walked one part
+//! at a time from a handle on the folder, and a link or reparse point is refused at any part, the
+//! folder itself included: a link can neither lead out of the folder nor from one place in it to
+//! another (`mods` to the world, past a deny-list). Files are opened without following a link and
+//! without blocking, and read only once the handle is a plain file, so a planted FIFO cannot hang
+//! the reader. Paths from outside are also checked by [`clean`] first, so they fail with a clear
+//! reason and mean the same thing on every OS.
 //!
-//! Files and folders Core creates here stay writable by `copal-servers` (see Core's
-//! `daemon::folders`).
+//! Files and folders created here stay writable by the folder's group.
 
 use std::{
     collections::HashMap,
@@ -21,12 +19,12 @@ use std::{
 use cap_fs_ext::DirExt;
 use cap_std::{ambient_authority, fs::Dir};
 
-use super::archive::Hashing;
+use crate::archive::Hashing;
 
 /// Why a path is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathError {
-    #[error("{0} leaves the server folder")]
+    #[error("{0} leaves the folder")]
     Escapes(String),
     #[error("{0} is not a usable file name")]
     Invalid(String),
@@ -76,7 +74,7 @@ pub fn clean(path: &str) -> Result<String, PathError> {
     Ok(parts.join("/"))
 }
 
-/// A path the App sends: relative to the server folder, a leading `/` allowed. `None` for the
+/// A path a person sends: relative to the folder, a leading `/` allowed. `None` for the
 /// folder itself.
 pub fn from_api(path: &str) -> Result<Option<String>, PathError> {
     let trimmed = path.trim_start_matches('/').trim_end_matches('/');
@@ -86,9 +84,6 @@ pub fn from_api(path: &str) -> Result<Option<String>, PathError> {
     clean(trimmed).map(Some)
 }
 
-/// Files that belong to the server, not to its content: settings, the operator and ban lists,
-/// the EULA, and the worlds. Pack overrides and uploads never replace them; the App edits them
-/// on purpose through the file and properties routes. Matched without case, because Windows does.
 /// A path as a case-insensitive file system compares it: each character by its simple
 /// uppercase mapping, the way NTFS and APFS fold names (`ß` stays `ß`; `İ` and `i̇` differ).
 pub fn fold_case(path: &str) -> String {
@@ -103,84 +98,7 @@ pub fn fold_case(path: &str) -> String {
         .collect()
 }
 
-/// Whether the file at `path` names who may join a server or run it, or says whose account a name
-/// is. Minecraft takes the text ones in at its next start, whatever version it is.
-pub fn is_player_list(path: &str) -> bool {
-    [
-        "ops.json",
-        "ops.txt",
-        "whitelist.json",
-        "white-list.txt",
-        "banned-players.json",
-        "banned-players.txt",
-        "banned-ips.json",
-        "banned-ips.txt",
-        "usercache.json",
-    ]
-    .iter()
-    .any(|file| fold_case(file) == fold_case(path))
-}
-
-/// Whether a server-owned file is at `path` for a server whose world is `level_name`. Compared
-/// without case on every OS: protecting `World/` on Linux too costs nothing.
-pub fn is_server_owned(path: &str, level_name: &str) -> bool {
-    if is_player_list(path) {
-        return true;
-    }
-    let path = fold_case(path);
-    if ["server.properties", "eula.txt"]
-        .iter()
-        .any(|file| fold_case(file) == path)
-    {
-        return true;
-    }
-    let level = level_name.trim_matches('/');
-    [
-        level.to_owned(),
-        format!("{level}_nether"),
-        format!("{level}_the_end"),
-    ]
-    .iter()
-    .map(|world| fold_case(world))
-    .any(|world| path == world || path.starts_with(&format!("{world}/")))
-}
-
-/// The key of a `server.properties` line, or `None` for comments and blank lines.
-pub fn property_key(line: &str) -> Option<&str> {
-    let line = line.trim_start();
-    if line.is_empty() || line.starts_with(['#', '!']) {
-        return None;
-    }
-    let end = line.find(['=', ':']).unwrap_or(line.len());
-    Some(line[..end].trim_end())
-}
-
-/// The world folder `server.properties` names, `world` by default. At most 1 MB of it is read.
-pub fn level_name(server_dir: &Path) -> String {
-    Folder::open(server_dir)
-        .and_then(|folder| folder.open_file("server.properties"))
-        .ok()
-        .flatten()
-        .and_then(|file| {
-            let mut text = String::new();
-            file.take(1024 * 1024).read_to_string(&mut text).ok()?;
-            Some(text)
-        })
-        .and_then(|text| {
-            text.lines().find_map(|line| {
-                (property_key(line) == Some("level-name"))
-                    .then(|| {
-                        line.split_once(['=', ':'])
-                            .map(|(_, v)| v.trim().to_owned())
-                    })
-                    .flatten()
-            })
-        })
-        .and_then(|name| clean(&name).ok())
-        .unwrap_or_else(|| "world".into())
-}
-
-/// One server's folder, opened so no path can leave it or pass through a link.
+/// A folder, opened so no path can leave it or pass through a link.
 pub struct Folder {
     dir: Dir,
     root: PathBuf,
@@ -270,12 +188,12 @@ pub fn open_plain(
         {
             return Err(error);
         }
-        // Java writes some files, such as `level.dat`, that only `copal-servers` may read. Say
-        // so, instead of calling them something other than a plain file.
+        // Another account may have written a file only it can read. Say so, instead of calling it
+        // something other than a plain file.
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("Core may not read {path}"),
+                format!("this account may not read {path}"),
             ));
         }
         Err(error) if dir.symlink_metadata(name).is_ok() => {
@@ -291,12 +209,12 @@ pub fn open_plain(
 }
 
 /// The SHA-1s [`Folder::sha1_cached`] took, by file, with the size and modification time each
-/// file had then. Checks that run on every server read (`needs_update`) hash only what changed.
+/// file had then, so a check that runs often hashes only what changed.
 #[derive(Default)]
 pub struct Sha1Cache(Mutex<HashMap<PathBuf, ((u64, SystemTime), String)>>);
 
 impl Folder {
-    /// Open a server folder. The folder itself must not be a link.
+    /// Open a folder. The folder itself must not be a link.
     pub fn open(root: &Path) -> io::Result<Self> {
         if std::fs::symlink_metadata(root)?.file_type().is_symlink() {
             return Err(link(&root.display().to_string()));
@@ -310,19 +228,14 @@ impl Folder {
     /// Whether this folder's file system treats names that differ only in case as one, found by
     /// making a file and looking for it under another case.
     pub fn case_insensitive(&self) -> io::Result<bool> {
-        let probe = format!(".copal-case-{}", uuid::Uuid::new_v4().simple());
+        let probe = format!(".case-{}", uuid::Uuid::new_v4().simple());
         self.dir.create(&probe)?;
         let found = self.dir.symlink_metadata(probe.to_uppercase()).is_ok();
         self.dir.remove_file(&probe)?;
         Ok(found)
     }
 
-    /// The world folder this server uses.
-    pub fn level_name(&self) -> String {
-        level_name(&self.root)
-    }
-
-    /// The folder at `path`, or the server folder itself for `None`.
+    /// The folder at `path`, or the folder itself for `None`.
     pub fn open_dir(&self, path: Option<&str>) -> io::Result<Dir> {
         let mut dir = self.dir.try_clone()?;
         for part in path.into_iter().flat_map(|path| path.split('/')) {
@@ -347,7 +260,7 @@ impl Folder {
         }
     }
 
-    /// Create `path` and the folders above it, writable by servers, and open it.
+    /// Create `path` and the folders above it, writable by the group, and open it.
     pub fn create_dir_all(&self, path: &str) -> io::Result<Dir> {
         let mut dir = self.dir.try_clone()?;
         for part in path.split('/') {
@@ -365,7 +278,7 @@ impl Folder {
     }
 
     /// Write `path` whole: into a file beside it, renamed over it once its bytes are on disk, so
-    /// a power cut leaves the old file or the new one. A server that has the old file open keeps
+    /// a power cut leaves the old file or the new one. A program that has the old file open keeps
     /// reading the old one.
     pub fn write(&self, path: &str, reader: &mut impl Read) -> io::Result<u64> {
         let (dir, name) = self.parent_creating(path)?;
@@ -540,8 +453,8 @@ fn sync_dir(dir: &Dir) -> io::Result<()> {
     Ok(())
 }
 
-/// Unix: Core's umask keeps what it creates from its group, but servers must be able to change
-/// what Core places, as they would their own files. Windows inherits the folder's permissions.
+/// Unix: the umask keeps what a program creates from its group, but whoever shares the folder must
+/// be able to change what is placed here, as they would their own files. Windows inherits the folder's permissions.
 #[cfg_attr(windows, allow(unused_variables))]
 fn shared(dir: &Dir, path: &Path, folder: bool) -> io::Result<()> {
     #[cfg(unix)]
@@ -560,7 +473,7 @@ mod tests {
     use super::*;
 
     // Another program holding a file cannot be arranged on every OS, so this checks the errors
-    // that mean it, which `FileBusy` and `LogInUse` both rest on.
+    // that mean it.
     #[test]
     fn a_file_held_elsewhere_is_recognised_by_its_error() {
         assert!(is_held_elsewhere(&io::ErrorKind::ResourceBusy.into()));
@@ -588,7 +501,7 @@ mod tests {
             "config/sub dir/b.toml"
         );
         for escapes in [
-            "../db/copal.db",
+            "../db/secret.db",
             "mods/../../x",
             "/etc/passwd",
             "C:/x",
@@ -621,59 +534,12 @@ mod tests {
     }
 
     #[test]
-    fn server_owned_files_and_worlds_are_denied() {
-        for owned in [
-            "server.properties",
-            "Server.Properties",
-            "ops.json",
-            "whitelist.json",
-            "banned-players.json",
-            "banned-ips.json",
-            "eula.txt",
-            "world",
-            "world/level.dat",
-            "world_nether/DIM-1/region/r.0.0.mca",
-            "world_the_end/level.dat",
-        ] {
-            assert!(is_server_owned(owned, "world"), "{owned}");
-        }
-        for content in [
-            "mods/a.jar",
-            "config/server.properties",
-            "worldedit/config.yml",
-            "world2/level.dat",
-            "plugins/ops.json",
-        ] {
-            assert!(!is_server_owned(content, "world"), "{content}");
-        }
-        assert!(is_server_owned("Survival/level.dat", "survival"));
-        // Folded the way Windows and macOS fold names, not only ASCII.
-        assert!(is_server_owned("w\u{f6}rld/level.dat", "W\u{d6}RLD"));
-        assert!(is_server_owned("SERVER.PROPERTIES", "world"));
+    fn case_is_folded_as_ntfs_and_apfs_fold_it() {
         assert_ne!(
             fold_case("config/\u{130}.toml"),
             fold_case("config/i\u{307}.toml")
         );
         assert_eq!(fold_case("stra\u{df}e"), "STRA\u{df}E");
-        assert!(!is_server_owned("world/level.dat", "survival"));
-    }
-
-    #[test]
-    fn the_level_name_comes_from_server_properties() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(level_name(dir.path()), "world");
-        std::fs::write(
-            dir.path().join("server.properties"),
-            "motd=x\nlevel-name=Survival\n",
-        )
-        .unwrap();
-        assert_eq!(level_name(dir.path()), "Survival");
-        std::fs::write(
-            dir.path().join("server.properties"),
-            "level-name=../../db\n",
-        )
-        .unwrap();
-        assert_eq!(level_name(dir.path()), "world");
     }
 
     #[test]
@@ -703,7 +569,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_file_core_may_not_read_says_so() {
+    fn a_file_this_account_may_not_read_says_so() {
         use std::os::unix::fs::PermissionsExt;
         // Root reads everything, so there is nothing to check.
         if nix::unistd::geteuid().is_root() {
@@ -745,21 +611,21 @@ mod tests {
     #[test]
     fn a_link_a_mod_planted_cannot_reach_outside() {
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("copal.db"), "secret").unwrap();
+        std::fs::write(outside.path().join("secret.db"), "secret").unwrap();
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("mods"))
             .unwrap();
         let folder = Folder::open(dir.path()).unwrap();
         // Read as no file at all: the link is never followed.
-        assert_eq!(folder.sha1("mods/copal.db").unwrap(), None);
-        assert!(folder.open_file("mods/copal.db").is_err());
+        assert_eq!(folder.sha1("mods/secret.db").unwrap(), None);
+        assert!(folder.open_file("mods/secret.db").is_err());
         assert!(
             folder
-                .write("mods/copal.db", &mut &b"overwritten"[..])
+                .write("mods/secret.db", &mut &b"overwritten"[..])
                 .is_err()
         );
         assert_eq!(
-            std::fs::read_to_string(outside.path().join("copal.db")).unwrap(),
+            std::fs::read_to_string(outside.path().join("secret.db")).unwrap(),
             "secret"
         );
     }
@@ -895,7 +761,7 @@ mod tests {
     #[test]
     fn a_junction_a_mod_planted_cannot_reach_outside() {
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("copal.db"), "secret").unwrap();
+        std::fs::write(outside.path().join("secret.db"), "secret").unwrap();
         let dir = tempfile::tempdir().unwrap();
         // Any account can make a junction where it may write; no privilege needed.
         let status = std::process::Command::new("cmd")
@@ -909,15 +775,15 @@ mod tests {
         assert!(status.status.success(), "{status:?}");
         let folder = Folder::open(dir.path()).unwrap();
         // Read as no file at all: the link is never followed.
-        assert_eq!(folder.sha1("mods/copal.db").unwrap(), None);
-        assert!(folder.open_file("mods/copal.db").is_err());
+        assert_eq!(folder.sha1("mods/secret.db").unwrap(), None);
+        assert!(folder.open_file("mods/secret.db").is_err());
         assert!(
             folder
-                .write("mods/copal.db", &mut &b"overwritten"[..])
+                .write("mods/secret.db", &mut &b"overwritten"[..])
                 .is_err()
         );
         assert_eq!(
-            std::fs::read_to_string(outside.path().join("copal.db")).unwrap(),
+            std::fs::read_to_string(outside.path().join("secret.db")).unwrap(),
             "secret"
         );
     }

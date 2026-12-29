@@ -144,7 +144,7 @@ fn server_usage(
     now: i64,
 ) -> io::Result<ServerUsage> {
     let folder = paths.server(&server.id);
-    let level = engine::sandbox::level_name(&folder);
+    let level = engine::server_files::level_name_at(&folder);
     let worlds = [format!("{level}_nether"), format!("{level}_the_end"), level];
     let (mut world, mut other_files) = (0, 0);
     each_file(&folder, |path, bytes| {

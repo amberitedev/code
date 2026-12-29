@@ -1,5 +1,5 @@
 //! The Files tab, for either kind. Every path is walked from a handle on the instance's folder
-//! ([`sandbox`]), so nothing reaches outside it through a link in it; a link above the folder,
+//! ([`copal_files`]), so nothing reaches outside it through a link in it; a link above the folder,
 //! such as the App's data folder moved to another drive, is followed. The instance's kind then
 //! guards what it owns ([`FileGuard`]).
 //!
@@ -29,11 +29,14 @@ use super::{
 use crate::{
     Engine,
     api::pack::install_from::PackFormat,
-    archive::{self, ArchiveError, NoRoom},
+    disk_room::{self, LIMITS},
     install::recovery::{Placed, keep_in_backups},
     kinds::{FileGuard, Kind, Refusal},
-    sandbox::{self, Folder},
     state::instances::adapters::sqlite::instance_rows,
+};
+use copal_files::{
+    Folder,
+    archive::{self, ArchiveError},
 };
 
 /// A folder's refusal of the path, such as one through a link, is the caller's, and a file
@@ -43,7 +46,7 @@ where
     E: From<LinkRefused> + From<FileBusy>,
 {
     let path = path.to_owned();
-    if sandbox::is_held_elsewhere(&error) {
+    if copal_files::is_held_elsewhere(&error) {
         return fail(FileBusy {
             path,
             cause: cause(&error),
@@ -55,20 +58,15 @@ where
     }
 }
 
-pub(super) fn disk_full<E: From<DiskFull>>(error: NoRoom) -> Failure<E> {
-    fail(DiskFull {
-        needed: error.needed,
-        room: error.room,
-    })
-}
-
 /// `archive`'s failure on the zip at `path`.
 fn archive_error<E>(error: ArchiveError, path: &str) -> Failure<E>
 where
     E: From<DiskFull> + From<InvalidArchive>,
 {
     match error {
-        ArchiveError::NoRoom(error) => disk_full(error),
+        ArchiveError::NoRoom { needed, room, .. } => {
+            fail(DiskFull { needed, room })
+        }
         ArchiveError::Io(error) => die(error),
         error => fail(InvalidArchive {
             path: path.to_owned(),
@@ -352,7 +350,7 @@ pub(super) async fn open_file(
                     Err(not_found(&path))
                 }
             }
-            Err(error) if sandbox::is_held_elsewhere(&error) => {
+            Err(error) if copal_files::is_held_elsewhere(&error) => {
                 Err(fail(FileBusy {
                     cause: cause(&error),
                     path,
@@ -487,7 +485,7 @@ pub(super) async fn extract(
         Some(target) => api_path(kind, target)?,
         None => source.rsplit_once('/').map(|(parent, _)| parent.to_owned()),
     };
-    let room = archive::room(&root(engine, id).await?).map_err(die)?;
+    let room = disk_room::room(&root(engine, id).await?).map_err(die)?;
     change_placing(engine, id, move |files| {
         let folder = &files.folder;
         let file = folder
@@ -502,7 +500,7 @@ pub(super) async fn extract(
             Some(target) => format!("{target}/{entry}"),
             None => entry.to_owned(),
         };
-        let entries = archive::entries(&mut zip)
+        let entries = archive::entries(&mut zip, LIMITS.max_entries)
             .map_err(|error| archive_error(error, &source))?;
         for (entry, _) in &entries {
             files.edit(&destination(entry))?;
@@ -530,15 +528,16 @@ pub(super) async fn extract(
         // Paths nothing was at before, so a partway failure can take them away again. Files it
         // replaced stay replaced: what they held is already gone.
         let mut created = Vec::new();
-        let extracted = archive::extract(folder, &mut zip, room, |entry| {
-            let path = destination(entry);
-            let exists = folder.exists(&path);
-            if !exists {
-                created.push(path.clone());
-            }
-            (!exists || (overwrite && !files.guard.keeps(folder, &path)))
-                .then_some(path)
-        });
+        let extracted =
+            archive::extract(folder, &mut zip, LIMITS, room, |entry| {
+                let path = destination(entry);
+                let exists = folder.exists(&path);
+                if !exists {
+                    created.push(path.clone());
+                }
+                (!exists || (overwrite && !files.guard.keeps(folder, &path)))
+                    .then_some(path)
+            });
         match extracted {
             Ok(placed) => Ok((
                 None,
@@ -625,16 +624,16 @@ fn zip_tree(
                 .map_err(die)?;
             zip_tree(
                 zip,
-                &sandbox::open_child(dir, &name, &path)
+                &copal_files::open_child(dir, &name, &path)
                     .map_err(|error| io_error(error, &path))?,
                 &format!("{path}/"),
             )?;
         } else if kind.is_file() {
             zip.start_file(&path, options).map_err(die)?;
-            let mut file = sandbox::open_plain(dir, &name, &path)
+            let mut file = copal_files::open_plain(dir, &name, &path)
                 .map_err(|error| io_error(error, &path))?;
             std::io::copy(&mut file, zip).map_err(|error| {
-                io_error(sandbox::held_elsewhere(error, &path), &path)
+                io_error(copal_files::held_elsewhere(error, &path), &path)
             })?;
         }
     }
@@ -723,7 +722,10 @@ pub(super) async fn zip(
                         .map_err(|error| io_error(error, &path))?
                         .ok_or_else(|| not_found(name))?;
                     std::io::copy(&mut file, &mut zip).map_err(|error| {
-                        io_error(sandbox::held_elsewhere(error, &path), &path)
+                        io_error(
+                            copal_files::held_elsewhere(error, &path),
+                            &path,
+                        )
                     })?;
                 }
             }
@@ -883,11 +885,11 @@ mod tests {
     #[test]
     fn no_room_is_a_full_disk() {
         let full = archive_error::<ExtractInstanceZipError>(
-            ArchiveError::NoRoom(NoRoom {
+            ArchiveError::NoRoom {
                 what: "the zip".into(),
                 needed: Some(10),
                 room: 3,
-            }),
+            },
             "pack.zip",
         );
         assert!(

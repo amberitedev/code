@@ -9,7 +9,7 @@ use std::{
 };
 
 use color_eyre::eyre::{Result, eyre};
-pub use engine::sandbox::property_key;
+pub use engine::server_files::property_key;
 use engine::{Engine, server::ServerCommand};
 
 use super::shim::{Launch, PROTOCOL};

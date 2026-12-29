@@ -619,7 +619,7 @@ impl SharedInstanceUpdateRollback {
 /// `path` as this system's disks compare it, which on Windows and macOS is without case.
 fn name_on_disk(path: &str) -> String {
     if cfg!(any(windows, target_os = "macos")) {
-        crate::util::sandbox::fold_case(path)
+        copal_files::fold_case(path)
     } else {
         path.to_owned()
     }
@@ -855,7 +855,7 @@ async fn server_addon_folders(
 ) -> crate::Result<std::collections::BTreeSet<String>> {
     let dir = instance_path.to_path_buf();
     let level = tokio::task::spawn_blocking(move || {
-        crate::util::sandbox::level_name(&dir)
+        crate::util::server_files::level_name_at(&dir)
     })
     .await?;
     let recorded = files.iter().filter_map(|file| {
