@@ -221,7 +221,8 @@ pub fn write_server_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o660);
     let mut file = no_follow(&mut options).open(path).and_then(regular)?;
     file.write_all(contents)?;
-    file.set_len(contents.len() as u64)
+    file.set_len(contents.len() as u64)?;
+    file.sync_all()
 }
 
 fn no_follow(options: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
