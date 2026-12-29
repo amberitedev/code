@@ -672,6 +672,30 @@ async fn a_copy_that_would_outlast_the_hold_fails_and_leaves_nothing() {
     assert!(!destination.with_extension("zip.part").exists());
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_copy_that_may_not_be_on_disk_fails_and_leaves_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let setup = setup().await;
+    let folder =
+        Arc::new(Folder::open(&setup.paths.server(&setup.server)).unwrap());
+    let backups = setup.paths.backups().join(&setup.server);
+    std::fs::create_dir_all(&backups).unwrap();
+    // Files can be made in it, but it cannot be opened to sync it.
+    std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o300))
+        .unwrap();
+    let result =
+        copy(folder, &backups.join("x.zip"), |_| {}, async { Ok(None) }).await;
+    std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o700))
+        .unwrap();
+    assert!(matches!(result, Err(Error::Io(_))));
+    assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
+}
+
 #[tokio::test]
 async fn a_file_that_grows_past_its_listed_size_fails_the_copy() {
     let setup = setup().await;

@@ -47,6 +47,7 @@ use uuid::Uuid;
 use engine::{
     archive,
     sandbox::{self, Folder},
+    util::io::sync_dir,
 };
 
 use crate::{
@@ -1103,7 +1104,8 @@ fn walk(
 }
 
 /// Flush the server with `save`, which gives the time a hot copy must end by, then list its files,
-/// check the space, and zip them into `destination`. Leaves nothing behind when it fails.
+/// check the space, and zip them into `destination`. Once this returns the zip is on disk, so an
+/// older backup may go. Leaves nothing behind when it fails.
 async fn copy(
     folder: Arc<Folder>,
     destination: &Path,
@@ -1123,27 +1125,32 @@ async fn copy(
     enough_space(total, space::free(parent)?)?;
     let staged = destination.with_extension("zip.part");
     let result = {
-        let staged = staged.clone();
+        let (staged, destination) = (staged.clone(), destination.to_owned());
         tokio::task::spawn_blocking(move || {
-            write_zip(&folder, &listing, &staged, deadline, &progress)
+            write_zip(&folder, &listing, &staged, deadline, &progress)?;
+            std::fs::rename(&staged, &destination)?;
+            // The folder above too: a server's first backup makes its folder.
+            for folder in destination.ancestors().skip(1).take(2) {
+                sync_dir(folder)?;
+            }
+            Ok(std::fs::metadata(&destination)?.len())
         })
         .await
         .map_err(io::Error::other)
         .map_err(Error::from)
         .and_then(|result| result)
     };
-    match result.and_then(|()| Ok(std::fs::rename(&staged, destination)?)) {
-        Ok(()) => Ok(std::fs::metadata(destination)?.len()),
-        Err(error) => {
-            let _ = std::fs::remove_file(&staged);
-            Err(error)
-        }
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+        let _ = std::fs::remove_file(destination);
     }
+    result
 }
 
-/// Write the listed files from `folder` into a zip at `path`, the manifest first. Region files
-/// are stored, being compressed already; the rest is deflated. A file gone by the time it is
-/// read is left out; one larger than listed fails the copy, as does passing `deadline`.
+/// Write the listed files from `folder` into a zip at `path`, the manifest first, and wait until
+/// its bytes are on disk. Region files are stored, being compressed already; the rest is deflated.
+/// A file gone by the time it is read is left out; one larger than listed fails the copy, as does
+/// passing `deadline`.
 fn write_zip(
     folder: &Folder,
     listing: &Listing,
@@ -1206,7 +1213,11 @@ fn write_zip(
             progress((done as f64 / total.max(1) as f64).min(1.0));
         }
     }
-    zip.finish()?.flush()?;
+    let file = zip
+        .finish()?
+        .into_inner()
+        .map_err(|error| error.into_error())?;
+    file.sync_all()?;
     Ok(())
 }
 

@@ -364,9 +364,16 @@ fn sync_write(
     tempfile.write_all(data.as_ref())?;
     tempfile.as_file().sync_all()?;
     tempfile.into_temp_path().persist(path)?;
-    // Windows cannot sync a folder; NTFS journals the rename itself.
+    sync_dir(parent)
+}
+
+/// Waits until the names in a folder are on disk: files made in it, renamed into it or removed.
+/// Windows cannot sync a folder; NTFS journals the rename itself.
+pub fn sync_dir(folder: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
-    std::fs::File::open(parent)?.sync_all()?;
+    std::fs::File::open(folder)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = folder;
     Ok(())
 }
 
