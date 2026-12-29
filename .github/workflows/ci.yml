@@ -64,14 +64,18 @@ jobs:
               - apps/desktop/**
               - apps/core/**
               - packages/async-minecraft-ping/**
+              - packages/copal/**
               - packages/contracts/**
               # rsfx, a submodule: a moved commit shows as the folder itself.
               - packages/effect-rs
               - packages/engine/**
+              - packages/instances/**
               - packages/minecraft-meta-manifest/**
               - packages/modrinth-content-management/**
               - packages/shared/**
+              - packages/sharing/**
               - packages/sharing-storage/**
+              - packages/sync/**
               - .github/workflows/ci.yml
 
   checks:
@@ -297,7 +301,7 @@ jobs:
       # Built with the App, Copal gets the App's `os-sandbox`. Alone it gets what a release does.
       - run: cargo check -p copal --locked
       # A cargo error fails the step, and amberite-app proves the pattern matches tauri.
-      - name: Copal does not depend on Tauri, the engine on no desktop crate, the store on neither the engine nor Copal, and mcrun on none of our crates but rsfx
+      - name: Copal does not depend on Tauri, the engine on no desktop crate, the store on neither the engine nor Copal, and mcrun and the copal crates on none of our crates but rsfx
         run: |
           gui=$(cargo tree --locked -e normal -p amberite-app --prefix none -f '{p}')
           copal=$(cargo tree --locked -e normal -p copal --prefix none -f '{p}')
@@ -312,6 +316,11 @@ jobs:
           if grep -E '^(tauri|discord-rich-presence|async-tungstenite|p256|zbus|cidre) v' <<< "$engine"; then echo '::error::engine depends on a desktop crate'; exit 1; fi
           if grep -E '^(engine|copal) v' <<< "$store"; then echo '::error::sharing-storage depends on the engine or copal'; exit 1; fi
           if grep -v '^mcrun v' <<< "$mcrun" | grep ' (/' | grep -v '/packages/effect-rs/'; then echo '::error::mcrun depends on one of our crates other than rsfx; it has to stand alone'; exit 1; fi
+          for manifest in packages/copal/*/Cargo.toml; do
+            crate=copal-$(basename "$(dirname "$manifest")")
+            tree=$(cargo tree --locked -e normal,build,dev -p "$crate" --target all --prefix none -f '{p}')
+            if grep ' (/' <<< "$tree" | grep -v -e '/packages/effect-rs/' -e '/packages/copal/'; then echo "::error::$crate depends on one of our crates outside packages/copal; it has to stand alone"; exit 1; fi
+          done
       # rustc keeps the session it started from beside the new one until the next build; drop it so
       # the saved build doesn't carry both.
       - name: Keep each crate's newest incremental session

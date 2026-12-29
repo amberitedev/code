@@ -1581,6 +1581,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "copal-files"
+version = "0.0.0"
+
+[[package]]
+name = "copal-install"
+version = "0.0.0"
+
+[[package]]
+name = "copal-library"
+version = "0.0.0"
+
+[[package]]
+name = "copal-sandbox"
+version = "0.0.0"
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4066,6 +4082,10 @@ dependencies = [
  "block-padding",
  "hybrid-array",
 ]
+
+[[package]]
+name = "instances"
+version = "0.0.0"
 
 [[package]]
 name = "interpolate_name"
@@ -7793,6 +7813,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharing"
+version = "0.0.0"
+
+[[package]]
 name = "sharing-storage"
 version = "0.1.0"
 dependencies = [
@@ -8335,6 +8359,10 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
+
+[[package]]
+name = "sync"
+version = "0.0.0"
 
 [[package]]
 name = "sync_wrapper"
