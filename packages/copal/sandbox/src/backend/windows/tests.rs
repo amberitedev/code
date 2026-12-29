@@ -274,6 +274,10 @@ async fn a_sandbox_cannot_open_another_ones_processes() {
     let mut target = fixture.start(command).await;
     let thread = target.next();
     let grandchild = target.next();
+    assert!(
+        grandchild.parse::<u32>().is_ok(),
+        "start-child: {grandchild}"
+    );
     assert_eq!(target.next(), "holding");
     let process = target.child.id().unwrap();
 
@@ -621,10 +625,8 @@ fn act(
             }
             "start-child" => {
                 let child = Command::new(std::env::current_exe()?)
-                    .args(["--exact", INSIDE, "--nocapture"])
-                    .env(ACTIONS, "park")
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
+                    // It never runs. Not every Windows lets a sandbox open `NUL` to keep it quiet.
+                    .creation_flags(CREATE_SUSPENDED.0)
                     .spawn()?;
                 return Ok(child.id().to_string());
             }
