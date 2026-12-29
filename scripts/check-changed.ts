@@ -8,6 +8,7 @@
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
+import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 
 import { NodeServices } from '@effect/platform-node'
@@ -15,7 +16,7 @@ import * as Effect from 'effect/Effect'
 import { ChildProcess, CommandLine } from 'effect/process'
 import * as Stream from 'effect/Stream'
 
-import { runAll, summarize } from './check-steps.ts'
+import { heavyStepsAtOnce, runAll, summarize } from './check-steps.ts'
 import { sameCode } from './rust-source.ts'
 import { importedPackages, inputContents, submodules } from '@amberite/prewarm'
 
@@ -104,6 +105,8 @@ type Step = {
 	readonly name: string
 	readonly command: string
 	readonly args: ReadonlyArray<string>
+	/** Takes gigabytes, so only as many of these run at once as fit in memory. */
+	readonly heavy?: boolean
 	/** Added after `args`, over as many runs as it takes to keep each command line short. */
 	readonly files?: ReadonlyArray<string>
 	/** TypeScript's incremental state, which it reads and writes as `--tsBuildInfoFile`. */
@@ -138,6 +141,7 @@ for (const pack of PACKAGES) {
 		name: `typecheck ${pack.name}`,
 		command: 'vp',
 		args: ['run', '--filter', pack.name, 'typecheck'],
+		heavy: true,
 		// Where the package's typecheck script keeps it.
 		buildInfo: `${pack.folder}/node_modules/.cache/typecheck.tsbuildinfo`,
 	})
@@ -156,6 +160,7 @@ if (touched.some((file) => !/\.(?:rs|md)$|^Cargo\.lock$/.test(file))) {
 		name: 'unit tests',
 		command: 'vp',
 		args: ['test', 'run', '--project', 'unit', '--changed', base],
+		heavy: true,
 	})
 }
 const rust = matching(/\.rs$/)
@@ -200,6 +205,7 @@ else {
 			name: 'cargo check',
 			command: 'node',
 			args: ['scripts/dev-runner.ts', 'check', ...changedCrates],
+			heavy: true,
 		})
 		const tests = `node scripts/dev-runner.ts test ${changedCrates.join(' ') || '<crate>'}`
 		skipped.push(`clippy and rust tests (CI runs them; to test here: ${tests})`)
@@ -234,7 +240,9 @@ const run = Effect.fn('check.run')(
 			Effect.succeed({ ok: false, output: `${command}: ${error.message}` }),
 		),
 )
-// Every step runs at once; each one's output is printed whole when it finishes.
+// A step's output is printed whole when it finishes, or at the end if it failed, so the end of the log
+// says which test or type failed.
+const failures: string[] = []
 const runStep = Effect.fn('check.step')(function* (step: Step) {
 	// vp steps read only the checkout and its installed packages, which `checkout` covers. Cargo
 	// skips what it already checked.
@@ -252,17 +260,23 @@ const runStep = Effect.fn('check.step')(function* (step: Step) {
 		output += result.output
 	}
 	if (ok && step.buildInfo) shareBuildInfo(step.buildInfo, 'out')
-	console.log(`\n[check] ${step.name}\n${output.trimEnd()}`)
+	const report = `\n[check] ${step.name}\n${output.trimEnd()}`
+	if (ok) console.log(report)
+	else {
+		console.log(`\n[check] ${step.name} failed, its output is at the end`)
+		failures.push(report)
+	}
 	if (key) delete passed[step.name]
 	if (key && ok) passed[step.name] = key
 	return { name: step.name, ok, reused: false }
 })
-const results = await runAll(steps, runStep).pipe(
+const results = await runAll(steps, runStep, heavyStepsAtOnce(NodeOS.freemem())).pipe(
 	Effect.provide(NodeServices.layer),
 	Effect.runPromise,
 )
 // A file edited while the steps ran may have been read by one, so no pass is kept then.
 if (checkoutHash() === checkout) writePassed(passed)
+for (const failure of failures) console.log(failure)
 const report = summarize(results, failed, skipped)
 console.log(report.lines.join('\n'))
 process.exitCode = report.exitCode
@@ -311,7 +325,9 @@ function checkoutHash(): string {
 		hash.update(`${file}\0${blob}\0`)
 	const installed = NodePath.join(root, 'node_modules', '.pnpm', 'lock.yaml')
 	hash.update(NodeFS.existsSync(installed) ? NodeFS.readFileSync(installed) : 'none').update('\0')
-	hash.update(JSON.stringify(Object.entries(process.env).sort(([a], [b]) => (a < b ? -1 : 1))))
+	// How many jobs a build queue allowed this run changes no result.
+	const env = Object.entries(process.env).filter(([name]) => name !== 'CARGO_BUILD_JOBS')
+	hash.update(JSON.stringify(env.sort(([a], [b]) => (a < b ? -1 : 1))))
 	return hash.digest('hex')
 }
 
