@@ -318,7 +318,7 @@ jobs:
           if grep -v '^mcrun v' <<< "$mcrun" | grep ' (/' | grep -v '/packages/effect-rs/'; then echo '::error::mcrun depends on one of our crates other than rsfx; it has to stand alone'; exit 1; fi
           for manifest in packages/copal/*/Cargo.toml; do
             crate=copal-$(basename "$(dirname "$manifest")")
-            tree=$(cargo tree --locked -e normal,build,dev -p "$crate" --target all --prefix none -f '{p}')
+            tree=$(cargo tree --locked -e normal,build,dev -p "$crate" --all-features --target all --prefix none -f '{p}')
             if grep ' (/' <<< "$tree" | grep -v -e '/packages/effect-rs/' -e '/packages/copal/'; then echo "::error::$crate depends on one of our crates outside packages/copal; it has to stand alone"; exit 1; fi
           done
       # rustc keeps the session it started from beside the new one until the next build; drop it so
