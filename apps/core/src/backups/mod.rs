@@ -708,8 +708,8 @@ impl Backups {
 
     /// Act on each server whose schedule has come due (see [`Self::due`]): try a failed backup
     /// again, back the server up when it runs or ran since Core last looked, or record that
-    /// Core looked and found nothing new. A server that is starting, stopping, installing, or
-    /// busy with another backup operation is left for the next check.
+    /// Core looked and found nothing new. A server that is starting, loading its world,
+    /// stopping, installing, or busy with another backup operation is left for the next check.
     pub async fn queue_due(&self) -> Result<(), Error> {
         let servers: Vec<String> = sqlx::query_scalar("SELECT id FROM servers")
             .fetch_all(&self.db)
@@ -734,7 +734,12 @@ impl Backups {
                 continue;
             }
             let phase = self.servers.phase(&server_id);
-            if phase.is_some_and(|phase| phase != Phase::Running) {
+            // One whose world still loads cannot save it.
+            let ready = || {
+                let insight = self.servers.insight(&server_id);
+                insight.is_some_and(|insight| insight.ready)
+            };
+            if phase.is_some_and(|phase| phase != Phase::Running || !ready()) {
                 continue;
             }
             if let Some(failed) = due
