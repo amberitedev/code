@@ -6,12 +6,16 @@ import java.lang.instrument.ClassFileTransformer;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -31,6 +35,24 @@ final class SafeWriteTransformer implements ClassFileTransformer {
     private static final byte[][] KEEPS_DATA = {
         "idcounts".getBytes(StandardCharsets.UTF_8), "Could not save data {}".getBytes(StandardCharsets.UTF_8),
     };
+
+    /** Up to 1.20.2, and since. */
+    private static final List<String> OPENS = Arrays.asList(
+            "FileOutputStream.<init> ", "Files.newOutputStream BufferedOutputStream.<init> ");
+    private static final String COMPRESSES = "this(?,OutputStream)V";
+    /** Nothing a server saves goes through this one. */
+    private static final String WRITES_PLAIN = "DataOutputStream.<init> this(?,DataOutput)V";
+
+    /** From where it opens the file. The numbers of maps are not compressed up to 1.13. */
+    private static final List<String> SAVES = Arrays.asList(
+            "FileOutputStream.<init> ?(?,OutputStream)V Exception.printStackTrace",
+            "FileOutputStream.<init> ?(?,OutputStream)V Exception.printStackTrace ?(Throwable)V",
+            "FileOutputStream.<init> ?(?,OutputStream)V Logger.error",
+            "FileOutputStream.<init> ?(?,OutputStream)V Logger.error this(Z)V");
+    private static final List<String> SAVES_NUMBERS = Arrays.asList(
+            "FileOutputStream.<init> DataOutputStream.<init> ?(?,DataOutput)V "
+                    + "Exception.printStackTrace Short.shortValue",
+            "FileOutputStream.<init> DataOutputStream.<init> ?(?,DataOutput)V Logger.error");
 
     @Override
     public byte[] transform(
@@ -71,14 +93,23 @@ final class SafeWriteTransformer implements ClassFileTransformer {
 
     /** Puts a method with the same name around the one that opens a file and compresses data into it. */
     private static boolean wrap(ClassNode node, MethodNode method) {
-        String file = method.desc.endsWith(";" + FILE + ")V") ? FILE : PATH;
-        boolean isStatic = (method.access & Opcodes.ACC_STATIC) != 0;
-        if (!isStatic || !method.desc.matches("\\(L[^;]+;\\Q" + file + "\\E\\)V")) {
+        String calls = closed(Calls.of(node, method));
+        boolean opens = calls.contains("FileOutputStream.<init>") || calls.contains("Files.newOutputStream");
+        if (!opens || OPENS.contains(calls.replace(WRITES_PLAIN, ""))) {
             return false;
         }
-        String data = method.desc.substring(1, method.desc.length() - file.length() - 2);
-        if (!compresses(method, node.name, "(" + data + "Ljava/io/OutputStream;)V")) {
-            return false;
+        Type[] takes = Type.getArgumentTypes(method.desc);
+        boolean isStatic = (method.access & Opcodes.ACC_STATIC) != 0;
+        if (!isStatic
+                || !OPENS.contains(calls.replace(COMPRESSES, ""))
+                || takes.length != 2
+                || !method.desc.endsWith(")V")
+                || uses(method, 1) != 1) {
+            throw new IllegalStateException(method.name + method.desc + " calls " + calls);
+        }
+        String file = takes[1].getDescriptor();
+        if (!file.equals(FILE) && !file.equals(PATH)) {
+            throw new IllegalStateException(method.name + method.desc + " opens another file");
         }
         String[] exceptions = method.exceptions.toArray(new String[0]);
         MethodNode wrapper = new MethodNode(method.access, method.name, method.desc, method.signature, exceptions);
@@ -94,61 +125,72 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         return true;
     }
 
-    private static boolean compresses(MethodNode method, String owner, String desc) {
-        for (AbstractInsnNode instruction : method.instructions.toArray()) {
-            if (instruction instanceof MethodInsnNode
-                    && ((MethodInsnNode) instruction).owner.equals(owner)
-                    && ((MethodInsnNode) instruction).desc.equals(desc)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** Changes which file it opens, and puts that in place once everything is written. */
     private static boolean redirect(ClassNode node, MethodNode method) {
-        boolean changed = false;
-        AbstractInsnNode open = method.instructions.getFirst();
-        while ((open = find(open, "java/io/FileOutputStream", "<init>", "(" + FILE + ")V")) != null) {
-            AbstractInsnNode file = open.getPrevious();
-            if (file.getOpcode() != Opcodes.ALOAD) {
-                throw new IllegalStateException("it opens another file");
-            }
-            // Compressing closes the file. Up to 1.12 the numbers of maps are not compressed.
-            AbstractInsnNode written = find(open, null, null, "Ljava/io/OutputStream;)V");
-            if (written == null || written.getOpcode() != Opcodes.INVOKESTATIC) {
-                written = find(open, "java/io/DataOutputStream", "close", "()V");
-            }
-            if (written == null) {
-                throw new IllegalStateException("it never closes the file");
-            }
-            method.instructions.insertBefore(open, call(node, "start", "(" + FILE + ")" + FILE));
-            method.instructions.insert(written, call(node, "finish", "(" + FILE + ")V"));
-            method.instructions.insert(written, file.clone(null));
-            open = written;
-            changed = true;
+        String calls = Calls.of(node, method);
+        int opens = calls.indexOf("FileOutputStream.<init>");
+        if (opens < 0) {
+            return false;
         }
-        return changed;
+        String writes = closed(calls.substring(opens));
+        boolean compresses = SAVES.contains(writes);
+        if (!compresses && !SAVES_NUMBERS.contains(writes)) {
+            throw new IllegalStateException(method.name + method.desc + " calls " + writes);
+        }
+        MethodInsnNode open = next(method.instructions.getFirst(), "java/io/FileOutputStream", "<init>");
+        AbstractInsnNode file = open.getPrevious();
+        // Compressing closes the file.
+        MethodInsnNode written = compresses
+                ? next(open.getNext(), null, null)
+                : next(open, "java/io/DataOutputStream", "close");
+        if (!open.desc.equals("(" + FILE + ")V")
+                || file.getOpcode() != Opcodes.ALOAD
+                || !isStraight(open, written, ((VarInsnNode) file).var)) {
+            throw new IllegalStateException(method.name + method.desc + " opens another file");
+        }
+        method.instructions.insertBefore(open, call(node, "start", "(" + FILE + ")" + FILE));
+        method.instructions.insert(written, call(node, "finish", "(" + FILE + ")V"));
+        method.instructions.insert(written, file.clone(null));
+        return true;
     }
 
-    /** The first such call after {@code from}, up to where the next file is opened. */
-    private static AbstractInsnNode find(AbstractInsnNode from, String owner, String name, String desc) {
-        for (AbstractInsnNode next = from; next != null; next = next.getNext()) {
-            if (!(next instanceof MethodInsnNode) || next == from) {
-                continue;
-            }
-            MethodInsnNode call = (MethodInsnNode) next;
-            if ((owner == null || call.owner.equals(owner))
-                    && (name == null || call.name.equals(name))
-                    && call.desc.endsWith(desc)
-                    && !(owner == null && call.name.equals("<init>"))) {
-                return call;
-            }
-            if (call.owner.equals("java/io/FileOutputStream") && call.name.equals("<init>")) {
-                return null;
+    /** Without how they close what they opened, which differs per Java compiler. */
+    private static String closed(String calls) {
+        return (calls + " ").replaceAll("(\\w*OutputStream\\.close|Throwable\\.addSuppressed) ", "").trim();
+    }
+
+    /** Whether nothing between the two can skip the second, or change which file it is. */
+    private static boolean isStraight(AbstractInsnNode from, AbstractInsnNode to, int file) {
+        for (AbstractInsnNode next = from; next != to; next = next.getNext()) {
+            int opcode = next.getOpcode();
+            boolean leaves = next instanceof JumpInsnNode || opcode == Opcodes.ATHROW || opcode == Opcodes.RETURN;
+            if (leaves || opcode == Opcodes.ASTORE && ((VarInsnNode) next).var == file) {
+                return false;
             }
         }
-        return null;
+        return true;
+    }
+
+    private static int uses(MethodNode method, int variable) {
+        int uses = 0;
+        for (AbstractInsnNode instruction : method.instructions.toArray()) {
+            if (instruction instanceof VarInsnNode && ((VarInsnNode) instruction).var == variable) {
+                uses++;
+            }
+        }
+        return uses;
+    }
+
+    /** The first such call from there on, or any call at all. */
+    private static MethodInsnNode next(AbstractInsnNode from, String owner, String name) {
+        for (AbstractInsnNode next = from; next != null; next = next.getNext()) {
+            if (next instanceof MethodInsnNode
+                    && (owner == null || ((MethodInsnNode) next).owner.equals(owner))
+                    && (name == null || ((MethodInsnNode) next).name.equals(name))) {
+                return (MethodInsnNode) next;
+            }
+        }
+        throw new IllegalStateException("it never calls " + name);
     }
 
     private static MethodInsnNode call(ClassNode node, String name, String desc) {
