@@ -19,7 +19,6 @@ use super::super::engine_rpcs::{
     SwitchProjectVersion, SyncContentFiles, ToggleProject, UpdateProject,
     WatchContent, WatchContentGroups,
 };
-use super::super::shared::modrinth;
 use super::{
     Ended, FakeModrinth, client, config, failed, failure, list_until, mine,
     serve,
@@ -32,7 +31,7 @@ use crate::state::{
 };
 
 rsfx::import!({
-    ContentGroup, ContentRow, ContentSide, DownloadReason, ProjectType
+    ContentGroup, ContentRow, ContentSide, ContentType, DownloadReason, ProjectType
 } from "@amberite/contracts/engine");
 
 /// A client of an engine of `side` that lets its host in everywhere, with the instance `mine`,
@@ -283,7 +282,7 @@ async fn a_project_with_no_version_for_the_instance_has_no_compatible_one() {
         instance_id: "mine".into(),
         project_id: "p".into(),
         version_id: None,
-        content_type: modrinth(&modrinth_content_management::ContentType::Mod),
+        content_type: ContentType::Mod,
         selected: None,
     };
     let error = failure(client.call(install).await);
@@ -317,7 +316,7 @@ async fn an_install_that_fails_after_it_is_planned_says_so() {
         instance_id: "mine".into(),
         project_id: "p".into(),
         version_id: None,
-        content_type: modrinth(&modrinth_content_management::ContentType::Mod),
+        content_type: ContentType::Mod,
         selected: None,
     };
     let error = client.call(install).await.unwrap_err();

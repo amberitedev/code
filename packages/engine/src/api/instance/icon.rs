@@ -1,17 +1,19 @@
 use crate::ErrorKind;
 use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{EditInstance, Engine, IconConfig};
+use crate::state::{EditInstance, Engine};
 use crate::util::fetch::{sha1_async, write_atomic};
 use crate::util::io;
 use anyhow::{Context, bail};
 use bytes::Bytes;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, ImageReader, Rgba, RgbaImage};
-use modrinth_content_management::icons::ValidatedIconBackground;
+use shared::icons::{IconColors, icon_colors};
 use std::fs::File as StdFile;
 use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 const INSTANCE_ICON_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INSTANCE_ICON_MAX_DIMENSION: u32 = 512;
@@ -54,9 +56,6 @@ pub async fn edit_icon_image(
     image: Vec<u8>,
     config: Option<IconConfig>,
 ) -> crate::Result<()> {
-    if let Some(config) = &config {
-        validate_icon_config(config)?;
-    }
     let icon_path = cache_icon(Bytes::from(image), state).await?;
     apply_instance_icon(
         instance_id,
@@ -291,7 +290,8 @@ async fn cache_generated_icon_with_state(
     symbol_bytes: Vec<u8>,
     state: &Engine,
 ) -> crate::Result<String> {
-    let background = validate_icon_config(&config)?;
+    let background = icon_colors(&config.background)
+        .map_err(|error| ErrorKind::InputError(error.to_string()))?;
     let icon_bytes = tokio::task::spawn_blocking(move || {
         render_generated_icon(background, &symbol_bytes)
     })
@@ -460,22 +460,8 @@ fn validate_normalized_icon(normalized: Vec<u8>) -> crate::Result<Bytes> {
     Ok(Bytes::from(normalized))
 }
 
-fn validate_icon_config(
-    config: &IconConfig,
-) -> crate::Result<ValidatedIconBackground> {
-    config
-        .validate()
-        .map_err(|error| ErrorKind::InputError(error.to_string()).into())
-}
-
-pub(crate) fn validate_generated_icon_config(
-    config: &IconConfig,
-) -> crate::Result<()> {
-    validate_icon_config(config).map(drop)
-}
-
 fn render_generated_icon(
-    background: ValidatedIconBackground,
+    background: IconColors,
     symbol_bytes: &[u8],
 ) -> crate::Result<Vec<u8>> {
     if symbol_bytes.is_empty() || symbol_bytes.len() > MAX_SYMBOL_BYTES {
@@ -508,12 +494,12 @@ fn render_generated_icon(
             )
             .to_rgba8();
     let mut icon = match background {
-        ValidatedIconBackground::Color(color) => RgbaImage::from_pixel(
+        IconColors::Color(color) => RgbaImage::from_pixel(
             GENERATED_ICON_SIZE,
             GENERATED_ICON_SIZE,
             Rgba([color[0], color[1], color[2], 255]),
         ),
-        ValidatedIconBackground::LinearTopDownGradient {
+        IconColors::LinearTopDownGradient {
             top_color,
             bottom_color,
         } => RgbaImage::from_fn(
@@ -583,9 +569,7 @@ fn svg_not_supported_error() -> crate::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        GENERATED_ICON_SIZE, ValidatedIconBackground, render_generated_icon,
-    };
+    use super::{GENERATED_ICON_SIZE, IconColors, render_generated_icon};
     use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
     use std::io::Cursor;
 
@@ -600,7 +584,7 @@ mod tests {
     #[test]
     fn generated_icon_renders_background_and_symbol() {
         let bytes = render_generated_icon(
-            ValidatedIconBackground::Color([10, 20, 30]),
+            IconColors::Color([10, 20, 30]),
             &png(Rgba([200, 100, 50, 128])),
         )
         .unwrap();
@@ -619,18 +603,15 @@ mod tests {
     #[test]
     fn generated_icon_rejects_invalid_symbol_data() {
         assert!(
-            render_generated_icon(
-                ValidatedIconBackground::Color([0, 0, 0]),
-                b"not a png",
-            )
-            .is_err()
+            render_generated_icon(IconColors::Color([0, 0, 0]), b"not a png",)
+                .is_err()
         );
     }
 
     #[test]
     fn generated_icon_renders_linear_top_down_gradient() {
         let bytes = render_generated_icon(
-            ValidatedIconBackground::LinearTopDownGradient {
+            IconColors::LinearTopDownGradient {
                 top_color: [10, 20, 30],
                 bottom_color: [110, 120, 130],
             },

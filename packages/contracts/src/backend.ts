@@ -9,8 +9,7 @@ import * as Schema from 'effect/Schema'
 import * as Struct from 'effect/Struct'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
-import { IconConfig } from '@modrinth/content-management'
-
+import { IconConfig } from './icons'
 import { MAX_PROOFS, MAX_VERSION_FILES } from './limits'
 import { HeldVersion, Sha256 } from './store'
 import { StoreHost } from './tickets'

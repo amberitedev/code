@@ -6,6 +6,7 @@ use super::types::*;
 use super::*;
 use crate::self_hosted::pool::{PoolAccess, PoolFile};
 use crate::state::BackendSessionKind;
+use shared::content::content_type_name;
 use sharing::diff::CarriedFile;
 use sharing::install::ConfigUpdate;
 use sharing::shares::{Age, ReadShare};
@@ -231,7 +232,7 @@ pub(super) async fn shared_instance_install_preview_from_version(
         .into_keys()
         .map(|file| SharedInstanceExternalFilePreview {
             file_name: file.path,
-            file_type: file.content_type.as_str().to_string(),
+            file_type: content_type_name(&file.content_type).to_string(),
         })
         .collect::<Vec<_>>();
     let external_file_count = external_files.len();

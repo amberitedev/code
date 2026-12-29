@@ -2,7 +2,7 @@
 import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { IconConfig } from '@modrinth/content-management'
+import { IconConfig } from '../icons'
 import { InstanceFileRpcs, InstanceIconRpcs, InstanceUploadRpcs } from './files'
 import { InstanceLogRpcs } from './logs'
 import { InstanceProcessRpcs } from './processes'

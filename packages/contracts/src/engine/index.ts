@@ -17,16 +17,7 @@ import { InstallWorkflowRpcs, WorkflowRpcs } from './workflows'
 import { WorldRpcs } from './worlds'
 
 export { GameVersion, LoaderVersion, Manifest, VersionGroup } from '@minecraft/meta-manifest'
-export {
-	ContentType,
-	IconBackground,
-	IconConfig,
-	ResolutionPreferences,
-	ResolveContentPlan,
-	ResolvedContent,
-	SkippedContent,
-	SkippedReason,
-} from '@modrinth/content-management'
+export * from '../icons'
 export * from './content'
 export * from './events'
 export * from './files'

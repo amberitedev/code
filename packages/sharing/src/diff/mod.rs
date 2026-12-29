@@ -1,7 +1,7 @@
 //! The share diff: what one share content changes over another, named for people. The App's
 //! update preview (member's instance -> latest version), its publish preview and Core's push
 //! preview (latest version -> what a push sends now), and the version history (one version ->
-//! the next) all diff with [`share_diff`], built on modrinth-content-management's
+//! the next) all diff with [`share_diff`], built on `shared::content::diff`'s
 //! `diff_content_sets` and `diff_configuration`. Each side reads its own content into a
 //! [`ShareContent`] and names things through its own Modrinth client ([`Names`]).
 
@@ -10,12 +10,13 @@ mod model;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 
-use modrinth_content_management::{
+use shared::content::diff::{
     Change, CommonExternalFilePolicy, ConfigurationDiff,
     ContentSetConfiguration, ContentSetDiffEntry, ContentSetDiffKind,
     ContentSetDiffOptions, ContentSetSnapshot, ExternalFileKey,
     LoaderReference, diff_configuration, diff_content_sets,
 };
+use shared::content::{UnknownContentType, parse_content_type};
 
 use crate::install::{ModpackFile, split_content};
 use crate::rules::{CONFIG_FILE_TYPE, content_type};
@@ -66,7 +67,7 @@ impl ShareContent {
         files: impl IntoIterator<Item = CarriedFile<'a>>,
         modpack: Vec<ModpackFile<S>>,
         configuration: ContentSetConfiguration,
-    ) -> Result<Self, modrinth_content_management::Error> {
+    ) -> Result<Self, UnknownContentType> {
         let files = files.into_iter().collect::<Vec<_>>();
         let split = split_content(
             content,
@@ -84,7 +85,7 @@ impl ShareContent {
             }
             external_files.insert(
                 ExternalFileKey {
-                    content_type: file.file_type.parse()?,
+                    content_type: parse_content_type(file.file_type)?,
                     path: file.file_name.to_owned(),
                 },
                 file.sha1.map(str::to_owned),
@@ -575,7 +576,7 @@ fn loader_label(loader: &LoaderReference) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use modrinth_content_management::ContentType;
+    import!({ ContentType } from "@amberite/contracts/engine");
 
     struct Fixed;
 

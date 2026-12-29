@@ -18,7 +18,6 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     SharedInstanceInstallData,
 };
-use crate::rpc::shared::modrinth;
 
 rsfx::import!({
     CreateSharedInstance, InstallFailed, WorkflowName, WorkflowRun,
@@ -97,7 +96,7 @@ async fn share(
         payload.server_manager_name.clone(),
         payload.server_manager_icon_url.clone(),
         payload.instance_icon_url.clone(),
-        payload.instance_icon_config.as_ref().map(modrinth),
+        payload.instance_icon_config.clone(),
     )
     .await?;
     if payload.version.is_some_and(|shown| shown != data.version) {

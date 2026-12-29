@@ -1,13 +1,15 @@
 //! What the engine and the leaf crates both need: rules the TypeScript and Rust programs both run,
-//! the hashes that name shared files, safe relative paths, free disk space, and the Rust programs'
-//! error codes. A rule's module has a TypeScript twin in this folder, and both test suites run the
+//! the hashes that name shared files, safe relative paths, free disk space, content kinds with the
+//! version picker and the content comparer, icon colours, and the Rust programs' error codes. A rule's module has a TypeScript twin in this folder, and both test suites run the
 //! same file of cases from `cases/`.
 
 rsfx::import!({ Sha256 } from "@amberite/contracts/store");
 
+pub mod content;
 pub mod disk;
 mod error;
 mod hash;
+pub mod icons;
 pub mod safe_path;
 pub mod share_paths;
 

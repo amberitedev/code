@@ -29,8 +29,7 @@ use super::engine_rpcs::{
     WatchContentGroups, WatchContentGroupsError,
 };
 use super::shared::{
-    cause, die, fail, from_wire, modrinth, problem, to_engine_project_type,
-    to_wire,
+    cause, die, fail, from_wire, problem, to_engine_project_type, to_wire,
 };
 use super::{
     EngineRpcs, Handlers, input_reason, inside_instance, streams, unary,
@@ -38,7 +37,10 @@ use super::{
 use crate::util::{io::IOError, sandbox};
 use crate::{
     Engine, instance,
-    state::{self, ContentItem, ContentProblem, InstanceLink},
+    state::{
+        self, ContentItem, ContentProblem, InstanceLink,
+        instances::commands::no_preferences,
+    },
 };
 
 import!({
@@ -438,10 +440,10 @@ impl Handlers {
         let request = instance::InstallProjectWithDependenciesRequest {
             project_id,
             version_id,
-            content_type: modrinth(&content_type),
-            selected: selected.as_ref().map(modrinth).unwrap_or_default(),
+            content_type,
+            selected: selected.unwrap_or_else(no_preferences),
         };
-        let plan = instance::install_project_with_dependencies(
+        instance::install_project_with_dependencies(
             &self.engine,
             &instance_id,
             request,
@@ -452,8 +454,7 @@ impl Handlers {
                 .or_else(|| resolve_failure(&error))
                 .or_else(|| offline(&error))
                 .unwrap_or_else(|| other(&error))
-        })?;
-        Ok(modrinth(&plan))
+        })
     }
 
     async fn update_project(
@@ -902,7 +903,7 @@ fn resolve_failure<
 >(
     error: &crate::Error,
 ) -> Option<Failure<E>> {
-    use modrinth_content_management::Error as Resolve;
+    use shared::content::install::ResolveError as Resolve;
     Some(match error.downcast_ref::<Resolve>()? {
         Resolve::ProjectNotFound(_) => fail(ProjectNotFound {}),
         Resolve::VersionNotFound(_) => fail(VersionNotFound {}),
@@ -1088,7 +1089,7 @@ mod tests {
 
     #[test]
     fn the_resolver_names_what_it_did_not_find() {
-        use modrinth_content_management::Error as Resolve;
+        use shared::content::install::ResolveError as Resolve;
         let resolve = |error: Resolve| {
             let error = crate::Error::from(error);
             resolve_failure::<InstallProjectWithDependenciesError>(&error)

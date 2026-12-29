@@ -26,8 +26,7 @@ use super::engine_rpcs::{
     WatchInstances, WatchInstancesError,
 };
 use super::shared::{
-    loader, modrinth, release_channel, to_engine_loader,
-    to_engine_release_channel,
+    loader, release_channel, to_engine_loader, to_engine_release_channel,
 };
 
 pub(super) fn register(
@@ -183,7 +182,7 @@ pub(super) fn to_instance(
         install_stage: install_stage(instance.install_stage),
         name: instance.name,
         icon_path: instance.icon_path.filter(|_| local),
-        icon_config: metadata.icon_config.as_ref().map(modrinth),
+        icon_config: metadata.icon_config,
         game_version: content.game_version,
         protocol_version: content.protocol_version,
         loader: loader(content.loader),

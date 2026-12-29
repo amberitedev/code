@@ -1,8 +1,10 @@
 use crate::api::pack::import::ImportLauncherType;
 use crate::api::pack::install_from::CreatePackInstance;
-use crate::state::{IconConfig, InstanceLink, ModLoader, SharedInstanceRole};
+use crate::state::{InstanceLink, ModLoader, SharedInstanceRole};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 pub type InstallModpackPreview = CreatePackInstance;
 

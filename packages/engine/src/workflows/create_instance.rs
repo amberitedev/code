@@ -11,7 +11,7 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallProgressReporter,
 };
-use crate::rpc::shared::{modrinth, to_engine_loader};
+use crate::rpc::shared::to_engine_loader;
 use crate::{Engine, ErrorKind};
 
 rsfx::import!({
@@ -56,7 +56,7 @@ impl Kind for CreateInstance {
             loader: to_engine_loader(self.loader.clone()),
             loader_version: self.loader_version.clone(),
             icon_path: self.icon_path.clone(),
-            icon_config: self.icon_config.as_ref().map(modrinth),
+            icon_config: self.icon_config.clone(),
             link: link(self.link.clone()),
         };
         new_instance::make(

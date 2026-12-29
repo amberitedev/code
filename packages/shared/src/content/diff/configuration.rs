@@ -1,26 +1,20 @@
-use serde::{Deserialize, Serialize};
-
-use crate::diff::Change;
+use super::Change;
 
 /// The linked modpack, Minecraft version, and loader settings to compare.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentSetConfiguration {
     pub modpack_version_id: Option<String>,
     pub game_version: String,
     pub loader: LoaderReference,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoaderReference {
     pub name: String,
     pub version: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "type", content = "change", rename_all = "snake_case")]
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConfigurationDiff {
     Modpack(Change<String>),
     GameVersion(Change<String>),

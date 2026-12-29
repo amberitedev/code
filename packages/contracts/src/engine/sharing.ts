@@ -4,7 +4,7 @@ import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { BackendError, InstanceUser, RemovedFile } from '../backend'
-import { IconConfig } from '@modrinth/content-management'
+import { IconConfig } from '../icons'
 import { SharedInstanceAttachment } from './instances'
 import {
 	Forbidden,

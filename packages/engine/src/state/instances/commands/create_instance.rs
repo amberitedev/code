@@ -6,8 +6,8 @@ use crate::state::instances::{
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{
-    Engine, IconConfig, InstanceInstallStage, LauncherFeatureVersion,
-    ModLoader, ReleaseChannel,
+    Engine, InstanceInstallStage, LauncherFeatureVersion, ModLoader,
+    ReleaseChannel,
 };
 use crate::util::fetch;
 use crate::util::io;
@@ -17,6 +17,8 @@ use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 use tracing::{info, trace};
 use uuid::Uuid;
+
+rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreateInstance {

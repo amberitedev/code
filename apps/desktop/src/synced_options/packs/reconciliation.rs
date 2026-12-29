@@ -14,7 +14,6 @@ use engine::state::{
     ProjectType, SyncedOption, SyncedPackInfo,
 };
 use engine::util::fetch;
-use modrinth_content_management::ResolutionPreferences;
 use std::collections::BTreeMap;
 
 use super::super::options::{
@@ -329,7 +328,7 @@ async fn prepare_pack(
                 project_id: project.id.clone(),
                 version_id: Some(version.id.clone()),
                 content_type: pack.item.project_type.into(),
-                selected: ResolutionPreferences::default(),
+                selected: commands::no_preferences(),
             },
             state,
         )

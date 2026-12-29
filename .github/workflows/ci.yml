@@ -71,7 +71,6 @@ jobs:
               - packages/engine/**
               - packages/instances/**
               - packages/minecraft-meta-manifest/**
-              - packages/modrinth-content-management/**
               - packages/shared/**
               - packages/sharing/**
               - packages/sharing-storage/**

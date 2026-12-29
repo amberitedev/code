@@ -1,11 +1,13 @@
 use crate::ErrorKind;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
-    CreateInstance, EditInstance, Engine, IconConfig, InstanceLink,
-    InstanceMetadata, ModLoader,
+    CreateInstance, EditInstance, Engine, InstanceLink, InstanceMetadata,
+    ModLoader,
 };
 
 use std::future::Future;
+
+rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 #[allow(clippy::too_many_arguments)]
 pub fn create(
@@ -48,9 +50,6 @@ async fn create_inner(
     id: Option<String>,
     folder: Option<String>,
 ) -> crate::Result<InstanceMetadata> {
-    if let Some(icon_config) = &icon_config {
-        super::icon::validate_generated_icon_config(icon_config)?;
-    }
     let instance = crate::state::create_instance(
         CreateInstance {
             id,

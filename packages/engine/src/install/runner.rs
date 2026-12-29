@@ -25,8 +25,8 @@ use crate::state::content_store::validate_relative;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::instances::commands::resolve_icon_path;
 use crate::state::{
-    CachedEntry, ContentSourceKind, Engine, IconConfig, InstanceInstallStage,
-    InstanceLink, ModLoader, ProjectType,
+    CachedEntry, ContentSourceKind, Engine, InstanceInstallStage, InstanceLink,
+    ModLoader, ProjectType,
 };
 use crate::util::fetch::DownloadReason;
 use crate::util::sandbox;
@@ -38,6 +38,8 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
+
+rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
 /// What a new instance is made with, before its content installs.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -123,8 +125,7 @@ pub(crate) async fn shared_instance(
         .instance_icon_url
         .as_ref()
         .filter(|_| linked_icon.is_none())
-        .and(data.instance_icon_config.clone())
-        .filter(|config| config.validate().is_ok());
+        .and(data.instance_icon_config.clone());
     let (game_version, loader, loader_version, icon_path) =
         if let Some(modpack) = data.modpack.clone() {
             let preview = get_instance_from_pack(

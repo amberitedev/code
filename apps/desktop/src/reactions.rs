@@ -319,8 +319,10 @@ fn change_window(app: &AppHandle, change: WindowChange) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::data::{IconBackground, IconConfig, InstanceLink, ModLoader};
+    use engine::data::{InstanceLink, ModLoader};
     use engine::instance;
+
+    rsfx::import!({ IconBackground, IconConfig } from "@amberite/contracts/icons");
 
     fn game(uuid: u128) -> ProcessMetadata {
         ProcessMetadata {

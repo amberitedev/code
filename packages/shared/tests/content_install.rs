@@ -2,13 +2,13 @@
 mod tests {
     use std::collections::HashMap;
 
-    use async_trait::async_trait;
     use chrono::{DateTime, Utc};
-    use modrinth_content_management::{
-        ContentMetadataProvider, ContentType, Dependency, DependencyType,
-        Error, ResolutionPreferences, ResolveContentRequest, SkippedReason,
-        Version, VersionType, resolve_content,
+    use shared::content::install::{
+        ContentMetadataProvider, Dependency, DependencyType,
+        ResolveContentRequest, ResolveError, Version, VersionType,
+        resolve_content,
     };
+    rsfx::import!({ ContentType, ResolutionPreferences, SkippedReason } from "@amberite/contracts/engine");
 
     const QUILT_FABRIC_API_EXCEPTION_PROJECT_ID: &str = "P7dR8mSH";
 
@@ -18,19 +18,18 @@ mod tests {
         project_versions: HashMap<String, Vec<String>>,
     }
 
-    #[async_trait]
     impl ContentMetadataProvider for MemoryProvider {
         async fn get_version(
             &mut self,
             version_id: &str,
-        ) -> Result<Option<Version>, Error> {
+        ) -> Result<Option<Version>, ResolveError> {
             Ok(self.versions.get(version_id).cloned())
         }
 
         async fn get_project_versions(
             &mut self,
             project_id: &str,
-        ) -> Result<Vec<Version>, Error> {
+        ) -> Result<Vec<Version>, ResolveError> {
             Ok(self
                 .project_versions
                 .get(project_id)
@@ -113,12 +112,19 @@ mod tests {
         dependency(None, Some(version_id), DependencyType::Required)
     }
 
+    fn no_preferences() -> ResolutionPreferences {
+        ResolutionPreferences {
+            game_versions: vec![],
+            loaders: vec![],
+        }
+    }
+
     fn request(project_id: &str) -> ResolveContentRequest {
         ResolveContentRequest {
             project_id: project_id.to_string(),
             version_id: None,
             content_type: ContentType::Mod,
-            selected: ResolutionPreferences::default(),
+            selected: no_preferences(),
             target: ResolutionPreferences {
                 game_versions: vec!["1.20.1".to_string()],
                 loaders: vec!["fabric".to_string()],
@@ -640,9 +646,9 @@ mod tests {
             ResolveContentRequest {
                 project_id: "better-mc-fabric-bmc2".to_string(),
                 version_id: None,
-                content_type: ContentType::ModPack,
-                selected: ResolutionPreferences::default(),
-                target: ResolutionPreferences::default(),
+                content_type: ContentType::Modpack,
+                selected: no_preferences(),
+                target: no_preferences(),
                 existing_project_ids: Vec::new(),
                 update_channel: None,
             },
@@ -729,7 +735,7 @@ mod tests {
                 project_id: "DdAlVT8M".to_string(),
                 version_id: Some("pKFEfjEB".to_string()),
                 content_type: ContentType::Mod,
-                selected: ResolutionPreferences::default(),
+                selected: no_preferences(),
                 target: ResolutionPreferences {
                     game_versions: vec![
                         "1.21.1".to_string(),
@@ -766,10 +772,7 @@ mod tests {
                     == Some("YhZLrAFC")
         }));
         assert_eq!(plan.skipped.len(), 1);
-        assert_eq!(
-            plan.skipped[0].reason,
-            modrinth_content_management::SkippedReason::DuplicateProject
-        );
+        assert_eq!(plan.skipped[0].reason, SkippedReason::DuplicateProject);
         assert_eq!(plan.skipped[0].project_id, "LNytGWDc");
     }
 }

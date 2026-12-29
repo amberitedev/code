@@ -9,7 +9,7 @@ import * as Schema from 'effect/Schema'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 import { Workflow, WorkflowProxy } from 'effect/workflow'
 
-import { IconConfig } from '@modrinth/content-management'
+import { IconConfig } from '../icons'
 import {
 	ImportLauncherType,
 	InstallPhaseDetails,

@@ -5,18 +5,16 @@ use crate::state::{
 };
 use crate::util::fetch;
 use anyhow::bail;
-use modrinth_content_management::{
-    ContentType, ResolutionPreferences, ResolveContentPlan,
-};
 use std::path::Path;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+rsfx::import!({ ContentType, ResolutionPreferences, ResolveContentPlan } from "@amberite/contracts/engine");
+
+#[derive(Clone, Debug)]
 pub struct InstallProjectWithDependenciesRequest {
     pub project_id: String,
     pub version_id: Option<String>,
     pub content_type: ContentType,
-    #[serde(default)]
     pub selected: ResolutionPreferences,
 }
 

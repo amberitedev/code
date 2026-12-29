@@ -2,15 +2,11 @@
  * An instance's content: its mods, packs and plugins, and the modpack it follows. Answers are
  * Modrinth's app's own shapes, snake_case included, which Modrinth's UI reads.
  */
+import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
-import {
-	ContentType,
-	ResolutionPreferences,
-	ResolveContentPlan,
-} from '@modrinth/content-management'
 import * as Modrinth from '../modrinth'
 import { FileBusy, InvalidPath } from './files'
 import {
@@ -25,6 +21,56 @@ import {
 	Remote,
 	SessionEnded,
 } from './shared'
+
+/** What a project is installed as. */
+export const ContentType = Schema.Literals([
+	'mod',
+	'plugin',
+	'datapack',
+	'resourcepack',
+	'shader',
+	'modpack',
+])
+export type ContentType = typeof ContentType.Type
+
+const Names = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])))
+
+/** The versions to prefer when installing a project. An empty list leaves it to the instance. */
+export const ResolutionPreferences = Schema.Struct({ game_versions: Names, loaders: Names })
+export type ResolutionPreferences = typeof ResolutionPreferences.Type
+
+export const ResolvedContent = Schema.Struct({
+	project_id: Schema.String,
+	version_id: Schema.String,
+	dependent_on_version_id: Schema.NullOr(Schema.String),
+})
+export type ResolvedContent = typeof ResolvedContent.Type
+
+export const SkippedReason = Schema.Literals([
+	'already_installed',
+	'duplicate_project',
+	'conflicting_dependency',
+	'no_compatible_version',
+	'missing_version',
+	'quilt_fabric_api',
+])
+export type SkippedReason = typeof SkippedReason.Type
+
+export const SkippedContent = Schema.Struct({
+	project_id: Schema.String,
+	version_id: Schema.NullOr(Schema.String),
+	dependent_on_version_id: Schema.NullOr(Schema.String),
+	reason: SkippedReason,
+})
+export type SkippedContent = typeof SkippedContent.Type
+
+/** What installing a project installs: its version, the dependencies it needs, and those left out. */
+export const ResolveContentPlan = Schema.Struct({
+	primary: ResolvedContent,
+	dependencies: Schema.Array(ResolvedContent),
+	skipped: Schema.Array(SkippedContent),
+})
+export type ResolveContentPlan = typeof ResolveContentPlan.Type
 
 export const ContentSourceKind = Schema.Literals([
 	'local',
