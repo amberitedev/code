@@ -1,6 +1,5 @@
 use indexmap::IndexMap;
 use jiff::Timestamp;
-use rsfx::schema::Schema;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -12,7 +11,7 @@ use crate::{
     profile::{Processor, SidedDataEntry},
 };
 
-#[derive(Debug, Clone, Schema, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
     pub game_versions: Vec<GameVersion>,
@@ -20,26 +19,24 @@ pub struct Manifest {
     pub version_groups: Vec<VersionGroup>,
 }
 
-#[derive(Debug, Clone, Schema, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameVersion {
     pub id: String,
     pub stable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(optional_key)]
     pub version_group: Option<String>,
     pub loaders: Vec<LoaderVersion>,
 }
 
-#[derive(Debug, Clone, Schema, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoaderVersion {
     pub id: String,
-    #[schema(as = String)]
     pub url: Url,
     pub stable: bool,
 }
 
-#[derive(Debug, Clone, Schema, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionGroup {
     pub id: String,
     pub loaders: Vec<LoaderVersion>,

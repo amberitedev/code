@@ -1,7 +1,6 @@
 /**
  * The engine's contract: what the App and a Core both do to an instance, as one Effect RPC group.
- * Each part lives in `./engine/`, and `EngineRpcs` merges them. Types whose home is a Modrinth
- * crate come from that crate as a package, which `rsfx-codegen rust` writes.
+ * Each part lives in `./engine/`, and `EngineRpcs` merges them.
  */
 
 import { ContentRpcs } from './content'
@@ -16,7 +15,6 @@ import { StoreRpcs } from './store'
 import { InstallWorkflowRpcs, WorkflowRpcs } from './workflows'
 import { WorldRpcs } from './worlds'
 
-export { GameVersion, LoaderVersion, Manifest, VersionGroup } from '@minecraft/meta-manifest'
 export * from '../icons'
 export * from './content'
 export * from './events'

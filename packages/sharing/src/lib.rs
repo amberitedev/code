@@ -11,8 +11,6 @@
 //! - `history`: the versions an owner pushed, kept locally by the side that pushed them.
 //! - `crypto`: the pool's encryption.
 
-// This crate holds the Rust code of the backend's contract, which names a Modrinth crate's type, so
-// the first `import!` sits here, at the root.
 rsfx::import!({
     BackendError, BackendRpcs, ExternalFile, FaultKind, Paths
 } from "@amberite/contracts/backend");

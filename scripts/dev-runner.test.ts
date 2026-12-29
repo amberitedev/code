@@ -251,7 +251,7 @@ describe('dev runner stack', () => {
 			paths,
 			ports: portsForOffset(0),
 		})
-		expect(specs.map((spec) => spec.label)).toEqual(['backend', 'app-frontend', 'codegen'])
+		expect(specs.map((spec) => spec.label)).toEqual(['backend', 'app-frontend'])
 	})
 })
 

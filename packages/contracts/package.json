@@ -24,8 +24,7 @@
 		"./tickets": "./src/tickets.ts"
 	},
 	"scripts": {
-		"prepare": "rsfx-codegen rust",
-		"typecheck": "rsfx-codegen rust && effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
+		"typecheck": "effect-tsgo tsrs --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
 	},
 	"dependencies": {
 		"@rsfx/effect": "workspace:*",
@@ -33,7 +32,6 @@
 	},
 	"devDependencies": {
 		"@effect/vitest": "4.2.2",
-		"@rsfx/codegen": "workspace:*",
 		"@types/node": "^24",
 		"typescript": "^7.0.2"
 	}

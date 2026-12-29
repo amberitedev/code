@@ -167,10 +167,13 @@ its feature's folder when that feature first needs it.
 
 ## rsfx
 
-rsfx is how TypeScript and Rust meet. Rust imports TypeScript types with `rsfx::import!`, and
-TypeScript imports Rust types that have `#[derive(Schema)]`. When the port needs something from
-the Tauri platform that it lacks, add it to `@rsfx/platform-tauri` as Effect would build that
-service for any platform, never as an Amberite-only shortcut. Anything else rsfx lacks goes to ilai before it is built.
+rsfx is how TypeScript and Rust meet. Types go one way: a type that crosses the wire is
+written in `contracts`, and Rust imports it with `rsfx::import!`. rsfx can also write a Rust crate as
+a TypeScript package, which we do not use, so TypeScript installs and checks without Cargo.
+
+When the port needs something from the Tauri platform that rsfx lacks, add it to
+`@rsfx/platform-tauri` as Effect would build that service for any platform, never as an
+Amberite-only shortcut. Anything else rsfx lacks goes to ilai before it is built.
 
 ## Moving an area onto typed errors
 
