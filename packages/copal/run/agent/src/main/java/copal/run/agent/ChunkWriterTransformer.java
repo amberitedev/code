@@ -14,7 +14,8 @@ import org.objectweb.asm.tree.MethodNode;
 /**
  * Before 1.13 {@code save-all flush} writes chunks beside the thread that always does, and that is
  * how {@link Saving} pauses. When both go for the last chunk, that thread crashes: no chunk is saved
- * from then on, and the server never stops. Makes them take turns, as Paper does.
+ * from then on, and the server never stops. And a chunk that changed while it is being written is
+ * not saved again. Has them wait for each other.
  */
 final class ChunkWriterTransformer implements ClassFileTransformer {
     private static final String LOGGED = "ThreadedAnvilChunkStorage ({}): All chunks are saved";
@@ -24,6 +25,8 @@ final class ChunkWriterTransformer implements ClassFileTransformer {
     private static final String WRITES_ONE = "Map.isEmpty File.getName Logger.info"
             + " Map.keySet Set.iterator Iterator.next Set.add Map.remove this(?,?)V Logger.error"
             + " Set.remove Set.remove";
+    /** Keeps a chunk for later, unless that same chunk is being written: then it forgets it. */
+    private static final String KEEPS_ONE = "Set.contains Map.put ?()? ?(?)V";
     /** Looks once and not twice, so nobody can take the chunk in between. */
     private static final String SINCE_1_13 = "Map.entrySet Set.iterator Iterator.hasNext ";
 
@@ -62,12 +65,23 @@ final class ChunkWriterTransformer implements ClassFileTransformer {
         if (!Calls.of(node, writesOne).equals(WRITES_ONE)) {
             throw new IllegalStateException("it calls " + Calls.of(node, writesOne));
         }
-        // Nothing else may take the same lock, or the two could wait for each other.
+        MethodNode keepsOne = null;
         for (MethodNode method : node.methods) {
+            // Nothing else may take the same lock, or the two could wait for each other.
             if (isSynchronized(method) || locks(method)) {
                 throw new IllegalStateException(method.name + method.desc + " takes a lock");
             }
+            if (Calls.of(node, method).equals(KEEPS_ONE)) {
+                if (keepsOne != null) {
+                    throw new IllegalStateException("two methods keep a chunk");
+                }
+                keepsOne = method;
+            }
         }
+        if (keepsOne == null) {
+            throw new IllegalStateException("no method keeps a chunk");
+        }
+        keepsOne.access |= Opcodes.ACC_SYNCHRONIZED;
         writesOne.access |= Opcodes.ACC_SYNCHRONIZED;
         ClassWriter writer = new ClassWriter(reader, 0);
         node.accept(writer);
