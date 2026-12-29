@@ -217,12 +217,13 @@ pub fn write_server_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        // One that Minecraft made is its own, and open to Core already. One with another name may be
-        // a file of Core that a mod linked here.
         let metadata = file.metadata()?;
-        if metadata.uid() == nix::unistd::geteuid().as_raw()
-            && metadata.nlink() == 1
-        {
+        // A mod may have linked a file of Core here.
+        if metadata.nlink() > 1 {
+            return Err(io::Error::other("the file has another name too"));
+        }
+        // One that Minecraft made is its own, and open to Core already.
+        if metadata.uid() == nix::unistd::geteuid().as_raw() {
             file.set_permissions(std::fs::Permissions::from_mode(0o660))?;
         }
     }
@@ -349,6 +350,11 @@ mod tests {
         assert!(
             write_server_file(&dir.path().join("eula.txt"), b"eula=true\n")
                 .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
+        std::fs::hard_link(&target, dir.path().join("ops.json")).unwrap();
+        assert!(
+            write_server_file(&dir.path().join("ops.json"), b"[]\n").is_err()
         );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
     }
