@@ -29,7 +29,7 @@ async fn runs_a_game() {
         wait("in the menu", async || {
             let lines = output.read().await.unwrap();
             printed.extend(lines.iter().map(|line| format!("{line}\n")));
-            assert!(game.is_running(), "{printed}");
+            assert!(game.is_running().unwrap(), "{printed}");
             printed.contains("textures/atlas/")
         })
         .await;
@@ -47,7 +47,7 @@ async fn runs_a_game() {
         Err(RemoteError::Refused(_))
     ));
     game.stop().await.unwrap();
-    wait("stopped", async || !game.is_running()).await;
+    wait("stopped", async || !game.is_running().unwrap()).await;
     assert_eq!(
         Server::ended(&run_folder).await.unwrap(),
         Some(End::Stopped)
@@ -59,6 +59,6 @@ async fn runs_a_game() {
         .unwrap()
         .expect("still running");
     game.kill().await.unwrap();
-    wait("killed", async || !game.is_running()).await;
+    wait("killed", async || !game.is_running().unwrap()).await;
     assert_eq!(Server::ended(&run_folder).await.unwrap(), Some(End::Killed));
 }
