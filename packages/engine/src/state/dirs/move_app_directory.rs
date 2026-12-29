@@ -3,7 +3,8 @@
 //! 2. The old directory is walked. Folders and links are created at the
 //!    destination, and every file is added to a list. Rebuildable caches are
 //!    left out; `caches/icons` and `caches/game-locales` are kept because
-//!    instances and saved settings point at them. Files already at the
+//!    instances and saved settings point at them. Links in `instance-data`
+//!    are left out too: a game may have made them, to anywhere. Files already at the
 //!    destination on the first attempt are recorded as protected.
 //! 3. Files are copied in parallel, without syncing each one to disk. A copy
 //!    keeps its source's modification time, so an unprotected file already at
@@ -33,6 +34,7 @@ mod managed_content;
 use crate::state::content_store::{
     FileHashes, hash_file, normalize, relative_link, remove_instance_file,
 };
+use crate::state::dirs::INSTANCE_DATA_FOLDER_NAME;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{Instance, JavaVersion};
 use crate::util::content_hash::{copy_and_hash, hash_file_with_progress};
@@ -78,13 +80,14 @@ const PROTECTED_TARGETS_KEY: &str = "store_directory_move_protected";
 const PRESERVED_CACHE_ENTRIES: [&str; 2] = ["icons", "game-locales"];
 const COPY_PROGRESS_LIMIT: f64 = 0.99;
 
-const MOVED_APP_DIRECTORIES: [&str; 6] = [
+const MOVED_APP_DIRECTORIES: [&str; 7] = [
     "store",
     "profiles",
     "meta",
     "caches",
     "icons",
     "synced-options",
+    INSTANCE_DATA_FOLDER_NAME,
 ];
 async fn plan_tree(
     from: &Path,
@@ -357,6 +360,34 @@ async fn rebuildable_cache_entries(root: &Path) -> crate::Result<Vec<PathBuf>> {
     Ok(entries)
 }
 
+/// Every link in a folder, following none of them.
+async fn links_in(root: &Path) -> crate::Result<Vec<PathBuf>> {
+    let mut links = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let mut entries = match fs::read_dir(&path).await {
+            Ok(entries) => entries,
+            Err(error)
+                if path == root
+                    && error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                break;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        while let Some(entry) = entries.next_entry().await? {
+            // Of the entry itself, where `fs::metadata` would follow a link.
+            let kind = entry.file_type().await?;
+            if kind.is_symlink() {
+                links.push(entry.path());
+            } else if kind.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(links)
+}
+
 /// Copies keep the source's mtime, so for an unprotected target a match means
 /// an earlier attempt wrote this file.
 fn is_copied_file(
@@ -620,6 +651,8 @@ pub(crate) async fn move_app_directory(
         .map(|file| file.source.clone())
         .collect();
     skipped_paths.extend(rebuildable_cache_entries(&from).await?);
+    skipped_paths
+        .extend(links_in(&from.join(INSTANCE_DATA_FOLDER_NAME)).await?);
     let mut plan = MovePlan::default();
     for directory in MOVED_APP_DIRECTORIES {
         let source = from.join(directory);
@@ -846,7 +879,10 @@ pub(crate) async fn remove_migrated_tree(root: &Path) -> crate::Result<()> {
 // dont usually need tests but cant fk this one up
 #[cfg(test)]
 mod tests {
-    use super::{MovePlan, copy_planned, plan_tree};
+    use super::{
+        MovePlan, copy_planned, links_in, plan_tree, remove_migrated_tree,
+    };
+    use crate::state::tests::link_dir;
     use std::collections::HashSet;
     use std::fs;
     use std::path::Path;
@@ -866,12 +902,21 @@ mod tests {
         to: &Path,
         protected: Option<HashSet<std::path::PathBuf>>,
     ) -> crate::Result<u64> {
+        copy_tree_without(from, to, protected, &HashSet::new()).await
+    }
+
+    async fn copy_tree_without(
+        from: &Path,
+        to: &Path,
+        protected: Option<HashSet<std::path::PathBuf>>,
+        skipped: &HashSet<std::path::PathBuf>,
+    ) -> crate::Result<u64> {
         let mut plan = MovePlan::default();
         plan_tree(
             from,
             to,
             &[(from.to_path_buf(), to.to_path_buf())],
-            &HashSet::new(),
+            skipped,
             &mut plan,
         )
         .await?;
@@ -1030,6 +1075,31 @@ mod tests {
         copy_tree(&from, &to).await.unwrap();
 
         assert_eq!(fs::read(to.join("file.bin")).unwrap(), b"same");
+    }
+
+    #[tokio::test]
+    async fn a_link_that_a_game_made_is_not_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let from = root.path().join("instance-data");
+        let to = root.path().join("to");
+        let outside = root.path().join("outside");
+        fs::create_dir_all(from.join("instance-a/home")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(from.join("instance-a/home/saved.txt"), b"saved").unwrap();
+        fs::write(outside.join("file.txt"), b"private").unwrap();
+        link_dir(&outside, &from.join("instance-a").join("home").join("link"));
+
+        let links = links_in(&from).await.unwrap().into_iter().collect();
+        copy_tree_without(&from, &to, None, &links).await.unwrap();
+        remove_migrated_tree(&from).await.unwrap();
+
+        assert_eq!(
+            fs::read(to.join("instance-a/home/saved.txt")).unwrap(),
+            b"saved"
+        );
+        assert!(fs::symlink_metadata(to.join("instance-a/home/link")).is_err());
+        assert_eq!(fs::read(outside.join("file.txt")).unwrap(), b"private");
+        assert!(!from.exists());
     }
 
     #[cfg(unix)]
