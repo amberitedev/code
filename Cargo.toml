@@ -26,7 +26,6 @@ repository = "https://github.com/modrinth/code"
 [workspace.dependencies]
 anyhow = "1.0.104"
 ashpd = { version = "0.11.0", default-features = false, features = ["tokio"] }
-async-minecraft-ping = { path = "packages/async-minecraft-ping" }
 async-recursion = "1.2.0"
 async-trait = "0.1.92"
 async-tungstenite = { version = "0.35.0", default-features = false, features = ["futures-03-sink"] }
