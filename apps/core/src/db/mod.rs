@@ -106,6 +106,7 @@ mod tests {
                 "restarts",
                 "runs",
                 "servers",
+                "servers_to_remove",
                 "sessions",
                 "shared_players",
                 "used_tickets",

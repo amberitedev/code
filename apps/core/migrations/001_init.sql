@@ -51,6 +51,12 @@ CREATE TABLE servers (
     java_version INTEGER
 );
 
+-- The servers whose files must go: the user deleted them, or making them has not finished. At start
+-- Core removes these and no others, since a row can also be missing through a bug.
+CREATE TABLE servers_to_remove (
+    server_id TEXT PRIMARY KEY
+);
+
 -- The App instance a server follows. What version of the instance's share it runs is its engine
 -- instance's; this holds the App's names and the newest version pushed until it applies.
 CREATE TABLE follows (

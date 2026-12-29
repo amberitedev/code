@@ -586,11 +586,7 @@ async fn remove_server(
         .await
         .map_err(internal)?;
     }
-    sqlx::query("DELETE FROM servers WHERE id = ?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
+    server_rows::delete(&mut tx, id).await.map_err(internal)?;
     // Its players, if it had any, lose what it shared with them.
     crate::access::sync::owe(
         &mut tx,
