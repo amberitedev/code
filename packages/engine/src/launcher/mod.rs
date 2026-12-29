@@ -1220,7 +1220,7 @@ pub async fn launch_minecraft(
 
     let launcher_files_dir = state.directories.launcher_files_dir();
     let main_class_path = tokio::task::spawn_blocking(move || {
-        modrinth_sandbox::minecraft::create_launcher_jar(
+        copal_sandbox::minecraft::create_launcher_jar(
             &launcher_files_dir,
             "theseus",
             include_bytes!(concat!(env!("JAVA_JARS_DIR"), "/theseus.jar")),

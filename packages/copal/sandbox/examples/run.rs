@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use modrinth_sandbox::{SandboxArg, SandboxCommand, SandboxEnv, SandboxStdio};
+use copal_sandbox::{SandboxArg, SandboxCommand, SandboxEnv, SandboxStdio};
 use tracing::info;
 
 #[derive(Debug, clap::Parser)]
@@ -23,7 +23,7 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    if modrinth_sandbox::helper::run_default()? {
+    if copal_sandbox::helper::run_default()? {
         return Ok(());
     }
     let cli = <Cli as clap::Parser>::parse();

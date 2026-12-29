@@ -6,11 +6,11 @@ use crate::util::io::{IOError, OpenMode, open_no_follow};
 use crate::util::rpc::RpcServer;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
-use dashmap::{DashMap, DashSet};
-use futures::Stream;
-use modrinth_sandbox::{
+use copal_sandbox::{
     SandboxChild, SandboxEnv, SandboxExitStatus, minecraft::MinecraftCommand,
 };
+use dashmap::{DashMap, DashSet};
+use futures::Stream;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use rsfx::SubscriptionRef;
@@ -423,7 +423,7 @@ impl ProcessManager {
         .ok();
 
         let mut command =
-            modrinth_sandbox::minecraft::setup_minecraft_command(mc_command)
+            copal_sandbox::minecraft::setup_minecraft_command(mc_command)
                 .await
                 .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
         let synced_options_dir = state.directories.synced_options_dir();
