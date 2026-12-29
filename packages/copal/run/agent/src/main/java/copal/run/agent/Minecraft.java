@@ -154,17 +154,14 @@ final class Minecraft {
             return paper;
         }
         method.setAccessible(true);
+        MainThread main = mainThread();
         if (setPaperSender()) {
             // Bukkit has the main thread run it, and would wait forever if this already was that thread.
             return line -> method.invoke(server, line);
         }
         // Before 1.14 Minecraft runs it on the thread that asks, in the middle of a tick.
-        MainThread main;
-        try {
-            main = new MainThread(server);
-        } catch (NoSuchMethodException before18) {
+        if (main == null) {
             // Most commands get away with that. Saving everything crashes the server or skips chunks.
-            Saving.misfit(before18.getMessage());
             return line -> method.invoke(server, line);
         }
         return line -> {
@@ -174,6 +171,16 @@ final class Minecraft {
                 throw error.getCause();
             }
         };
+    }
+
+    /** Null before 1.8, which has no way to run something on it. Saving then goes over the console. */
+    private static MainThread mainThread() throws ReflectiveOperationException {
+        try {
+            return new MainThread(server);
+        } catch (NoSuchMethodException before18) {
+            Saving.useConsole(server);
+            return null;
+        }
     }
 
     /** The one method with this shape in the interfaces of the server. Null returns whatever. */

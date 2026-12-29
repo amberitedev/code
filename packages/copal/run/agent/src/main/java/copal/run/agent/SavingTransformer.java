@@ -3,6 +3,8 @@ package copal.run.agent;
 import java.lang.instrument.ClassFileTransformer;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
+import java.util.List;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -23,6 +25,8 @@ import org.objectweb.asm.tree.VarInsnNode;
  * {@code save-off} keeps Minecraft from writing blocks only. Every tick it still writes the entities
  * of chunks nobody is near (1.17+) and changed points of interest, such as beds (1.14+). Makes both
  * wait while {@link #PAUSED} is set. They stay in memory and are written on a later tick.
+ *
+ * <p>Before 1.9 {@code save-off} also keeps a server that stops from saving. Has it save anyway.
  */
 final class SavingTransformer implements ClassFileTransformer {
     /** A system property, because some mod loaders let Minecraft see none of our classes. */
@@ -32,6 +36,11 @@ final class SavingTransformer implements ClassFileTransformer {
     private static final String UNLOADS_CHUNKS = "chunk_unload";
     private static final byte[] UNLOADS_CHUNKS_BYTES = UNLOADS_CHUNKS.getBytes(StandardCharsets.UTF_8);
 
+    private static final byte[] ASKS_WHETHER_TO_SAVE = "ServerChunkCache: ".getBytes(StandardCharsets.UTF_8);
+
+    /** Whether a server that stops while {@code save-off} is on saves. Newer ones do by themselves. */
+    static volatile boolean lastSaveWorks;
+
     @Override
     public byte[] transform(
             ClassLoader loader, String name, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
@@ -39,11 +48,12 @@ final class SavingTransformer implements ClassFileTransformer {
             return null;
         }
         boolean entities = ServerTransformer.contains(bytes, KEEPS_ENTITIES);
-        if (!entities && !ServerTransformer.contains(bytes, UNLOADS_CHUNKS_BYTES)) {
+        boolean asks = ServerTransformer.contains(bytes, ASKS_WHETHER_TO_SAVE);
+        if (!entities && !asks && !ServerTransformer.contains(bytes, UNLOADS_CHUNKS_BYTES)) {
             return null;
         }
         try {
-            byte[] hooked = hook(bytes);
+            byte[] hooked = hook(bytes, asks);
             if (hooked == null && entities) {
                 Saving.misfit("nothing in " + name + " writes entities");
             }
@@ -54,7 +64,7 @@ final class SavingTransformer implements ClassFileTransformer {
         }
     }
 
-    private static byte[] hook(byte[] bytes) {
+    private static byte[] hook(byte[] bytes, boolean asks) {
         ClassReader reader = new ClassReader(bytes);
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
@@ -66,6 +76,10 @@ final class SavingTransformer implements ClassFileTransformer {
             } else if (ticksChunks(method)) {
                 method.instructions.insert(returnWhilePaused(savingIsOff(node, method)));
                 changed = true;
+            } else if (asks && saysWhetherToSave(node, method)) {
+                alsoWhenItStops(method);
+                lastSaveWorks = true;
+                changed = true;
             }
         }
         if (!changed) {
@@ -74,6 +88,45 @@ final class SavingTransformer implements ClassFileTransformer {
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    /** Only {@code return !this.world.savingIsOff}. */
+    private static boolean saysWhetherToSave(ClassNode node, MethodNode method) {
+        List<AbstractInsnNode> code = new ArrayList<>();
+        for (AbstractInsnNode instruction : method.instructions.toArray()) {
+            if (instruction.getOpcode() >= 0) {
+                code.add(instruction);
+            }
+        }
+        if (!method.desc.equals("()Z")
+                || code.size() != 8
+                || code.get(0).getOpcode() != Opcodes.ALOAD
+                || code.get(1).getOpcode() != Opcodes.GETFIELD
+                || code.get(2).getOpcode() != Opcodes.GETFIELD
+                || code.get(7).getOpcode() != Opcodes.IRETURN) {
+            return false;
+        }
+        FieldInsnNode world = (FieldInsnNode) code.get(1);
+        FieldInsnNode off = (FieldInsnNode) code.get(2);
+        boolean falseWhenOff = code.get(3).getOpcode() == Opcodes.IFNE
+                ? code.get(4).getOpcode() == Opcodes.ICONST_1 && code.get(6).getOpcode() == Opcodes.ICONST_0
+                : code.get(3).getOpcode() == Opcodes.IFEQ
+                        && code.get(4).getOpcode() == Opcodes.ICONST_0
+                        && code.get(6).getOpcode() == Opcodes.ICONST_1;
+        return falseWhenOff
+                && code.get(5).getOpcode() == Opcodes.GOTO
+                && world.owner.equals(node.name)
+                && world.desc.equals("L" + off.owner + ";")
+                && off.desc.equals("Z");
+    }
+
+    private static void alsoWhenItStops(MethodNode method) {
+        AbstractInsnNode end = method.instructions.getLast();
+        while (end.getOpcode() != Opcodes.IRETURN) {
+            end = end.getPrevious();
+        }
+        method.instructions.insertBefore(end, isSet(ServerTransformer.STOPPING));
+        method.instructions.insertBefore(end, new InsnNode(Opcodes.IOR));
     }
 
     /** Saving everything goes over a set of chunks in the same way, but until that set is empty. */
@@ -132,13 +185,18 @@ final class SavingTransformer implements ClassFileTransformer {
         throw new IllegalStateException("it does not ask whether saving is off");
     }
 
+    private static InsnList isSet(String property) {
+        InsnList list = new InsnList();
+        list.add(new LdcInsnNode(property));
+        list.add(new MethodInsnNode(
+                Opcodes.INVOKESTATIC, "java/lang/Boolean", "getBoolean", "(Ljava/lang/String;)Z", false));
+        return list;
+    }
+
     /** {@code onlyIf} leaves true or false on the stack, or is empty. */
     private static InsnList returnWhilePaused(InsnList onlyIf) {
         LabelNode goOn = new LabelNode();
-        InsnList list = new InsnList();
-        list.add(new LdcInsnNode(PAUSED));
-        list.add(new MethodInsnNode(
-                Opcodes.INVOKESTATIC, "java/lang/Boolean", "getBoolean", "(Ljava/lang/String;)Z", false));
+        InsnList list = isSet(PAUSED);
         list.add(new JumpInsnNode(Opcodes.IFEQ, goOn));
         if (onlyIf.size() > 0) {
             list.add(onlyIf);

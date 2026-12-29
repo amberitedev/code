@@ -9,7 +9,7 @@ use std::{
     fs,
     net::{Ipv4Addr, TcpListener},
     panic::resume_unwind,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
     time::{Duration, SystemTime},
@@ -77,41 +77,31 @@ servers! {
     neoforge_26_4_1 "neoforge-26.4.1"
 }
 
-/// It has no stats, and runs commands beside its main thread.
-mod vanilla_1_7_10 {
-    static ONE_AT_A_TIME: tokio::sync::Mutex<()> =
-        tokio::sync::Mutex::const_new(());
+/// They miss something that the tests above need. Before 1.8 a server has no stats, and runs commands
+/// beside its main thread.
+macro_rules! old_servers {
+    ($($module:ident $folder:literal: $($test:ident)*;)*) => {$(
+        mod $module {
+            static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    #[tokio::test]
-    async fn takes_no_commands_in_its_last_save() {
-        super::run(
-            "vanilla-1.7.10",
-            &ONE_AT_A_TIME,
-            super::takes_no_commands_in_its_last_save,
-        )
-        .await;
-    }
+            $(#[tokio::test]
+            async fn $test() {
+                super::run($folder, &ONE_AT_A_TIME, super::$test).await;
+            })*
+        }
+    )*};
+}
 
-    #[tokio::test]
-    async fn never_runs_beside_another() {
-        super::run(
-            "vanilla-1.7.10",
-            &ONE_AT_A_TIME,
-            super::never_runs_beside_another,
-        )
-        .await;
-    }
-
-    /// This happens before Minecraft loads, so it is the same for every server.
-    #[tokio::test]
-    async fn never_runs_without_a_record() {
-        super::run(
-            "vanilla-1.7.10",
-            &ONE_AT_A_TIME,
-            super::never_runs_without_a_record,
-        )
-        .await;
-    }
+old_servers! {
+    vanilla_1_6_4 "vanilla-1.6.4": writes_everything_before_a_pause stops_while_starting;
+    vanilla_1_7_10 "vanilla-1.7.10":
+        writes_everything_before_a_pause stops_while_starting takes_no_commands_in_its_last_save
+        never_runs_beside_another
+        // This happens before Minecraft loads, so it is the same for every server.
+        never_runs_without_a_record;
+    paper_1_7_10 "paper-1.7.10": writes_everything_before_a_pause stops_while_starting;
+    forge_1_7_10 "forge-1.7.10": writes_everything_before_a_pause stops_while_starting;
+    paper_1_8_8 "paper-1.8.8": writes_everything_before_a_pause stops_while_starting;
 }
 
 /// Runs `test`, and leaves no server behind when it fails.
@@ -334,6 +324,68 @@ async fn takes_commands_and_stops(name: &'static str) {
     assert_eq!(test.ended().await, End::Stopped);
     assert!(Server::find(&test.run_folder()).await.unwrap().is_none());
     assert!(test.folder.join("world/level.dat").is_file());
+}
+
+async fn writes_everything_before_a_pause(name: &'static str) {
+    let test = Test::new(name);
+    let world = test.folder.join("world");
+    if world.exists() {
+        fs::remove_dir_all(&world).unwrap();
+    }
+    let server = test.start(Duration::ZERO).await;
+    test.wait(&server, "take a connection", async |server| {
+        server.state().await.is_ok()
+    })
+    .await;
+    test.wait_until_ready(&server).await;
+    let mut events = server.events().await.unwrap();
+
+    // The chunks around the spawn of a new world, which nobody has saved yet. Their writer takes
+    // seconds, and a copy made before it is done misses some.
+    server.pause_saving(Duration::from_mins(1)).await.unwrap();
+    test.hear(&mut events, Event::SavingPaused).await;
+    let paused = test.regions();
+    assert!(chunks(&world) >= 600, "{name}: {} chunks", chunks(&world));
+    let_run(Duration::from_secs(5)).await;
+    assert_eq!(test.regions(), paused, "{name} saved during the pause");
+    server.resume_saving().await.unwrap();
+    test.hear(&mut events, Event::SavingResumed).await;
+
+    server.pause_saving(Duration::from_secs(1)).await.unwrap();
+    test.hear(&mut events, Event::SavingPaused).await;
+    test.hear(&mut events, Event::SavingResumed).await;
+    assert!(matches!(
+        server.resume_saving().await,
+        Err(RemoteError::Refused(_))
+    ));
+
+    // What was built since the pause has to survive the stop.
+    server.pause_saving(LIMIT * 2).await.unwrap();
+    let written = || world.join("level.dat").metadata().unwrap().modified();
+    let paused = written().unwrap();
+    let_run(Duration::from_secs(2)).await;
+    server.stop().await.unwrap();
+    test.wait(&server, "stop", async |server| {
+        !server.is_running().unwrap()
+    })
+    .await;
+    assert_eq!(server.exit_code(), Some(0));
+    assert_eq!(test.ended().await, End::Stopped);
+    assert!(written().unwrap() > paused, "{name} did not save");
+}
+
+/// How many chunks the files of a world's first dimension hold. Each starts with where its chunks
+/// are, and 0 for those it does not have.
+fn chunks(world: &Path) -> usize {
+    let regions = fs::read_dir(world.join("region")).unwrap();
+    let held = regions.map(|file| {
+        let file = fs::read(file.unwrap().path()).unwrap();
+        let places = file.get(..4096).unwrap_or_default().chunks(4);
+        places
+            .filter(|place| place.iter().any(|&byte| byte != 0))
+            .count()
+    });
+    held.sum()
 }
 
 async fn stops_while_starting(name: &'static str) {

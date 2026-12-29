@@ -2,6 +2,13 @@ package copal.run.agent;
 
 /** Keeps Minecraft from writing its world while a program copies it, and never for too long. */
 final class Saving {
+    /** How long writing the world may take where nothing else tells that it hangs. */
+    private static final long WRITES_MILLIS = 100_000;
+    /** A server that runs answers in its next tick. */
+    private static final long ANSWERS_MILLIS = 5_000;
+
+    /** Only before 1.8. */
+    private static OldConsole console;
     private static Thread resuming;
     /** Whose pause it is, as they named themselves. */
     private static String owner = "";
@@ -12,6 +19,18 @@ final class Saving {
     static void misfit(String reason) {
         misfit = reason;
         System.err.println("[copal-run] Saving cannot be paused in this Minecraft version: " + reason);
+    }
+
+    static synchronized void useConsole(Object server) {
+        if (!SavingTransformer.lastSaveWorks) {
+            misfit("stopping would save nothing during a pause");
+            return;
+        }
+        try {
+            console = new OldConsole(server);
+        } catch (NoSuchMethodException error) {
+            misfit(error.getMessage());
+        }
     }
 
     /**
@@ -26,12 +45,30 @@ final class Saving {
         }
         System.setProperty(SavingTransformer.PAUSED, "true");
         try {
-            Minecraft.run("save-off");
-            Minecraft.run("save-all flush");
+            if (console != null) {
+                console.type("save-off");
+            } else {
+                Minecraft.run("save-off");
+            }
+            if (ChunkWriter.exists()) {
+                // `flush` writes beside the chunk writer, so an older chunk could come last. Nothing
+                // older waits after this.
+                saveAll("save-all");
+                ChunkWriter.finish(WRITES_MILLIS);
+            }
+            saveAll("save-all flush");
+            // Spigot before 1.12 has its own `save-all`, which knows no `flush`.
+            if (ChunkWriter.exists()) {
+                ChunkWriter.finish(WRITES_MILLIS);
+            }
             // Points of interest have a writer of their own, which that does not wait for.
             Thread.sleep(1000);
         } catch (Throwable error) {
-            turnOn();
+            try {
+                turnOn();
+            } catch (Throwable another) {
+                error.addSuppressed(another);
+            }
             throw error;
         }
         resuming = Remote.thread("copal-run saving", () -> {
@@ -48,6 +85,14 @@ final class Saving {
         owner = name;
         Events.savingIs(true);
         return "";
+    }
+
+    private static void saveAll(String line) throws Throwable {
+        if (console != null) {
+            console.type(line, WRITES_MILLIS, "Saved the world", "Save complete.");
+        } else {
+            Minecraft.run(line);
+        }
     }
 
     /** Ends the pause of {@code name}, or anybody's when that is empty. */
@@ -72,7 +117,12 @@ final class Saving {
     private static String turnOn() throws Throwable {
         System.clearProperty(SavingTransformer.PAUSED);
         try {
-            return Minecraft.run("save-on");
+            if (console == null) {
+                return Minecraft.run("save-on");
+            }
+            // Without this answer it may be stopping, and have saved in the middle of the copy.
+            console.type("save-on", ANSWERS_MILLIS, "Turned on world auto-saving", "Enabled level saving..");
+            return "";
         } finally {
             Events.savingIs(false);
         }

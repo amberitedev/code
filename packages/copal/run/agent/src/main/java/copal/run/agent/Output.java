@@ -1,13 +1,18 @@
 package copal.run.agent;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * Starts the output over when it gets too big, and keeps the part before that. This works because
@@ -18,7 +23,56 @@ final class Output {
     /** Held while something is printed, and while the file starts over. */
     private static final Object PRINTING = new Object();
 
+    private static volatile Listener listener;
+
     private Output() {}
+
+    /** Listens for a line that this fits whole, from now until it is closed. One at a time. */
+    static Listener listen(Pattern line) {
+        Listener listens = new Listener(line);
+        listener = listens;
+        return listens;
+    }
+
+    static final class Listener implements AutoCloseable {
+        /** Longer lines are not listened to. */
+        private static final int LONGEST = 1000;
+        private static final Pattern COLOR = Pattern.compile("\u001b\\[[0-9;]*m");
+
+        private final Pattern wanted;
+        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+        private final CountDownLatch heard = new CountDownLatch(1);
+
+        private Listener(Pattern wanted) {
+            this.wanted = wanted;
+        }
+
+        /** Whether the line is printed within this time. */
+        boolean hears(long millis) throws InterruptedException {
+            return heard.await(millis, TimeUnit.MILLISECONDS);
+        }
+
+        private void print(byte[] bytes, int start, int length) {
+            for (int at = start; at < start + length; at++) {
+                if (bytes[at] != '\n') {
+                    if (line.size() <= LONGEST) {
+                        line.write(bytes[at]);
+                    }
+                    continue;
+                }
+                String text = COLOR.matcher(new String(line.toByteArray(), StandardCharsets.UTF_8)).replaceAll("");
+                line.reset();
+                if (wanted.matcher(text.trim()).matches()) {
+                    heard.countDown();
+                }
+            }
+        }
+
+        @Override
+        public void close() {
+            listener = null;
+        }
+    }
 
     static void keepSmall(File folder, long limit) throws IOException {
         System.setOut(new PrintStream(new Waiting(System.out), true, "UTF-8"));
@@ -75,11 +129,19 @@ final class Output {
             this.to = to;
         }
 
+        private static void tellListener(byte[] bytes, int start, int length) {
+            Listener listens = listener;
+            if (listens != null) {
+                listens.print(bytes, start, length);
+            }
+        }
+
         @Override
         public void write(int piece) {
             synchronized (PRINTING) {
                 to.write(piece);
                 to.flush();
+                tellListener(new byte[] {(byte) piece}, 0, 1);
             }
             Events.printed();
         }
@@ -89,6 +151,7 @@ final class Output {
             synchronized (PRINTING) {
                 to.write(bytes, start, length);
                 to.flush();
+                tellListener(bytes, start, length);
             }
             Events.printed();
         }
