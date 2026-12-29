@@ -11,6 +11,7 @@ mod end;
 mod files;
 mod java;
 mod output;
+pub mod ping;
 #[cfg(windows)]
 mod pipe;
 mod process;

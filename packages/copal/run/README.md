@@ -47,6 +47,7 @@ It is async, on [tokio](https://tokio.rs), and built with [rsfx](https://github.
 - **Java**: finds what is installed, and downloads what is missing from [Azul](https://www.azul.com).
 - **Nothing is forgotten.** A server saves and stops when no program has been connected for 10 minutes.
 - **Games too.** `Start::game` runs one, finds it again and closes it.
+- **Ping any server**, yours or not. `Ping` asks how it is doing as the server list in the game does: its message, version, players, and how long an answer takes. Servers older than 1.7 too.
 - **Your sandbox.** With `start_with` you start Java yourself, such as in a sandbox or as another user, and the rest works the same.
 - **Any version.** If Minecraft changes so much that commands no longer work, the server still runs and `state` says why. If only the stats no longer work, everything else does.
 
