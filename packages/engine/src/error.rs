@@ -397,7 +397,7 @@ pub fn error_code(error: &Error) -> &'static str {
     let permission_denied = error.chain().any(|cause| {
         // Transparent, so the chain does not have the error inside it.
         let io = match cause.downcast_ref() {
-            Some(mcrun::JavaError::Io(io)) => Some(io),
+            Some(copal_run::JavaError::Io(io)) => Some(io),
             _ => cause.downcast_ref::<std::io::Error>(),
         };
         io.is_some_and(|error| {
@@ -430,10 +430,10 @@ pub fn error_code(error: &Error) -> &'static str {
         "api_error"
     } else if error.is::<reqwest::Error>() || error.is::<NetError>() {
         "network_error"
-    } else if let Some(error) = error.downcast_ref::<mcrun::JavaError>() {
+    } else if let Some(error) = error.downcast_ref::<copal_run::JavaError>() {
         match error {
-            mcrun::JavaError::Download(_) => "network_error",
-            mcrun::JavaError::Io(_) => "filesystem_error",
+            copal_run::JavaError::Download(_) => "network_error",
+            copal_run::JavaError::Io(_) => "filesystem_error",
             _ => "java_error",
         }
     } else if error.is::<ZipError>() {
@@ -519,7 +519,7 @@ mod tests {
         let errors = kinds.into_iter().map(Error::new).chain([
             Error::new(ErrorKind::NotEnoughSpace { required: 1 })
                 .context(ErrorKind::DirectoryMoveFailed),
-            Error::new(mcrun::JavaError::NoJava(99)),
+            Error::new(copal_run::JavaError::NoJava(99)),
             Error::new(denied()).context(ErrorKind::DirectoryMoveFailed),
             Error::new(ErrorKind::DirectoryMoveFailed),
             Error::new(denied()),
@@ -545,7 +545,8 @@ mod tests {
     #[test]
     fn a_java_folder_that_cannot_be_written_is_a_permission_error() {
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let error = Error::new(mcrun::JavaError::Io(denied)).context("Java 21");
+        let error =
+            Error::new(copal_run::JavaError::Io(denied)).context("Java 21");
         assert_eq!(error_code(&error), "permission_denied");
     }
 }

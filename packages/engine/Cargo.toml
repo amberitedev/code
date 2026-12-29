@@ -17,6 +17,7 @@ cap-std = "3.4"
 chardetng = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 connect = { workspace = true }
+copal-run = { workspace = true }
 copal-sandbox = { workspace = true }
 dashmap = { workspace = true, features = ["serde"] }
 data-url = { workspace = true }
@@ -37,7 +38,6 @@ image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = { workspace = true }
 itertools = { workspace = true }
 json5 = { workspace = true }
-mcrun = { workspace = true }
 minecraft-meta-manifest = { workspace = true }
 modrinth-content-management = { workspace = true }
 notify = { workspace = true }

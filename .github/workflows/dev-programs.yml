@@ -21,7 +21,6 @@ on:
       - packages/async-minecraft-ping/**
       - packages/connect/**
       - packages/copal/**
-      - packages/mcrun/**
       - packages/contracts/**
       # rsfx, a submodule: a push that moves it changes this one path.
       - packages/effect-rs

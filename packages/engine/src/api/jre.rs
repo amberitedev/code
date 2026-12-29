@@ -1,10 +1,10 @@
-//! The Java that instances run on. mcrun finds, checks and installs it; which one runs each major
+//! The Java that instances run on. copal-run finds, checks and installs it; which one runs each major
 //! is kept here.
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use copal_run::{Java, JavaError};
 use dashmap::DashMap;
-use mcrun::{Java, JavaError};
 use sysinfo::{MemoryRefreshKind, RefreshKind};
 use tokio::sync::watch;
 
