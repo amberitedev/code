@@ -60,6 +60,14 @@ pub use util::fetch::{
 };
 pub use util::{disk_room, pack_hosts, server_files};
 
+/// What the App and a Core speak over the `connect` crate: the Core's API, an HTTP connection per
+/// stream.
+pub const CORE_PROTOCOL: connect::Protocol = connect::Protocol {
+    alpn: b"amberite/api/1",
+    server_name: "amberite-core",
+    reset_label: b"amberite connect reset",
+};
+
 /// Installs `ring` as the process-wide rustls crypto provider.
 ///
 /// Must be called before any TLS connection is made: reqwest is built with

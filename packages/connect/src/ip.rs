@@ -1,5 +1,5 @@
-//! Which IP addresses are on the public internet. One rule for the store's pull sources, the
-//! hosts the Core downloads from, and the Core's own public address.
+//! Which IP addresses are on the public internet. One rule for every address a program is
+//! told to reach, and for its own.
 
 use std::net::IpAddr;
 
@@ -47,8 +47,8 @@ pub fn is_public(ip: IpAddr) -> bool {
     }
 }
 
-/// Loopback, private network, and link-local addresses: this computer or its network. The Core's
-/// reachability diagnosis tells these apart from the shared range.
+/// Loopback, private network, and link-local addresses: this computer or its network, and not the
+/// [shared range](is_shared_range).
 pub fn is_private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {

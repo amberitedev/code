@@ -20,6 +20,7 @@ use std::{
 
 use color_eyre::eyre::{Result, WrapErr, bail, eyre};
 use engine::Engine;
+use futures::channel::mpsc;
 use tracing::{info, warn};
 use tracing_subscriber::{
     EnvFilter, layer::SubscriberExt, util::SubscriberInitExt,
@@ -230,6 +231,11 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     )?);
     match config.backend_url.clone() {
         Some(backend_url) => {
+            let (introductions, introduced) = mpsc::unbounded();
+            tokio::spawn({
+                let connect = Arc::clone(&connect);
+                async move { connect.follow(introduced).await }
+            });
             tokio::spawn(access::sync::run(Arc::new(access::sync::Sync {
                 db,
                 http,
@@ -242,7 +248,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
                 storage,
                 servers: Arc::clone(&state.servers),
                 network,
-                connect: Arc::clone(&connect),
+                introductions,
                 sessions: state.engine.sessions.clone(),
             })));
             tokio::spawn(

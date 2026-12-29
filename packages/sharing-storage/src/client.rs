@@ -18,7 +18,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use connect::{CoreAddress, tls};
+use connect::tls;
 use futures::{Stream, StreamExt, TryStreamExt, stream::BoxStream};
 use rsfx::http::http::{
     HeaderValue, Request, Response, StatusCode, header::USER_AGENT,
@@ -27,7 +27,7 @@ use rsfx::{
     http::HttpClient,
     http_api::{Body, ClientError, HttpApiClient, WithHeaders},
 };
-use shared::Hash;
+use shared::{CoreAddress, Hash};
 use tokio::io::AsyncReadExt;
 
 use crate::{

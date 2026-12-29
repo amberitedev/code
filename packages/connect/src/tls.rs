@@ -1,15 +1,14 @@
-//! TLS between Amberite programs, which know each other by certificate. Each makes its own
-//! certificate, so nothing else can vouch for it: its SHA-256 is its id. A dialer trusts only the
-//! certificate whose id it learned at pairing or from the backend. A listener takes any
-//! certificate and learns the dialer's id from it. The handshake signature is always checked, so
-//! the other side must hold that certificate's key. Every side uses ring, which avoids
-//! aws-lc-sys's CMake build on Windows.
+//! TLS between programs that know each other by certificate. Each makes its own certificate, so
+//! nothing else can vouch for it: its SHA-256 is its id. A dialer trusts only the certificate whose
+//! id it was told. A listener takes any certificate and learns the dialer's id from it. The
+//! handshake signature is always checked, so the other side must hold that certificate's key.
+//! Every side uses ring, which avoids aws-lc-sys's CMake build on Windows.
 
 use std::{fmt, str::FromStr, sync::Arc};
 
 use rustls::{
-    ClientConfig, DigitallySignedStruct, DistinguishedName, Error,
-    ServerConfig, SignatureScheme,
+    AlertDescription, CertificateError, ClientConfig, DigitallySignedStruct,
+    DistinguishedName, Error, ServerConfig, SignatureScheme,
     client::danger::{
         HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
     },
@@ -70,10 +69,10 @@ impl Identity {
         Self { certificate, key }
     }
 
-    /// A new identity, for a program that keeps none between runs.
-    pub fn generate() -> Result<Self, rcgen::Error> {
-        let made =
-            rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_string()])?;
+    /// A new identity, for a program that keeps none between runs. `name` is the certificate's,
+    /// which nobody checks.
+    pub fn generate(name: &str) -> Result<Self, rcgen::Error> {
+        let made = rcgen::generate_simple_self_signed(vec![name.to_owned()])?;
         Ok(Self {
             certificate: made.cert.der().to_vec(),
             key: made.signing_key.serialize_der(),
@@ -87,9 +86,9 @@ impl Identity {
     /// What this program signs its "I do not know this connection" answers with (QUIC's
     /// stateless reset). It comes from the key, so a program that restarted can tell a dialer
     /// its old connection is gone, and the dialer need not wait for silence to mean that.
-    pub(crate) fn reset_key(&self) -> ring::hmac::Key {
+    pub(crate) fn reset_key(&self, label: &[u8]) -> ring::hmac::Key {
         let mut seed = Sha256::new();
-        seed.update(b"amberite connect reset");
+        seed.update(label);
         seed.update(&self.key);
         ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &seed.finalize()[..])
     }
@@ -126,20 +125,16 @@ pub(crate) fn dialer_config(
 /// it learns who dialed.
 pub(crate) fn listener_config(
     identity: &Identity,
-    alpns: &[&[u8]],
+    alpn: &[u8],
 ) -> Result<ServerConfig, Error> {
     let provider = Arc::new(default_provider());
     let mut config = ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&TLS13])?
         .with_client_cert_verifier(Arc::new(AnyDialer { provider }))
         .with_single_cert(identity.chain(), identity.key())?;
-    config.alpn_protocols = alpns.iter().map(|alpn| alpn.to_vec()).collect();
+    config.alpn_protocols = vec![alpn.to_vec()];
     Ok(config)
 }
-
-/// The server name sent to a Core, and the name on every certificate. It is not checked: the
-/// certificate is matched by fingerprint.
-pub const SERVER_NAME: &str = "amberite-core";
 
 /// A certificate's SHA-256 from its 64 hex characters.
 pub fn parse_fingerprint(text: &str) -> Option<[u8; 32]> {
@@ -161,6 +156,11 @@ pub fn pinned_config(fingerprint: [u8; 32]) -> Result<ClientConfig, Error> {
         .with_no_client_auth())
 }
 
+/// The alert a dialer gives up with when the other side holds another certificate than the one
+/// [`Pinned`] accepts, and on nothing else.
+pub(crate) const WRONG_CERTIFICATE: AlertDescription =
+    AlertDescription::AccessDenied;
+
 #[derive(Debug)]
 struct Pinned {
     fingerprint: [u8; 32],
@@ -179,8 +179,8 @@ impl ServerCertVerifier for Pinned {
         if Sha256::digest(end_entity)[..] == self.fingerprint {
             Ok(ServerCertVerified::assertion())
         } else {
-            Err(Error::General(
-                "this is not the certificate pinned for this Core".into(),
+            Err(Error::InvalidCertificate(
+                CertificateError::ApplicationVerificationFailure,
             ))
         }
     }
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn only_the_pinned_certificate_is_accepted() {
-        let certificate = CertificateDer::from(b"the paired Core".to_vec());
+        let certificate = CertificateDer::from(b"the pinned one".to_vec());
         let pinned = Pinned {
             fingerprint: Sha256::digest(&certificate).into(),
             provider: Arc::new(default_provider()),
@@ -291,7 +291,7 @@ mod tests {
             pinned.verify_server_cert(
                 certificate,
                 &[],
-                &ServerName::try_from(SERVER_NAME).unwrap(),
+                &ServerName::try_from("peer").unwrap(),
                 &[],
                 UnixTime::now(),
             )

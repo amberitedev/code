@@ -1462,6 +1462,7 @@ dependencies = [
  "rand 0.10.3",
  "rcgen",
  "ring",
+ "rsfx",
  "rustls",
  "sha2 0.11.1",
  "socket2",

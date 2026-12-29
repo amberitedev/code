@@ -2,20 +2,22 @@
 //! connections.
 
 use std::{
-    fmt, io,
+    io,
     net::{IpAddr, SocketAddr},
+    pin::pin,
     sync::Arc,
     time::Duration,
 };
 
-use futures::{StreamExt, stream::FuturesUnordered};
+use futures::{Stream as Items, StreamExt, stream::FuturesUnordered};
 use quinn::{
     ClientConfig, EndpointConfig, ServerConfig, TokioRuntime, TransportConfig,
-    crypto::rustls::{HandshakeData, QuicClientConfig, QuicServerConfig},
+    crypto::rustls::{QuicClientConfig, QuicServerConfig},
     rustls::pki_types::CertificateDer,
 };
 
 use crate::{
+    DialError, Introduction,
     ip::is_public,
     socket::{Gate, Hold, Socket},
     stun,
@@ -38,53 +40,66 @@ const MAX_STREAMS: u32 = 64;
 /// One two-way stream of a connection.
 pub type Stream = tokio::io::Join<quinn::RecvStream, quinn::SendStream>;
 
-/// No candidate answered in time: there is no direct path, or the other side is off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NoPath;
-
-impl fmt::Display for NoPath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("no address answered")
-    }
+/// What the programs of one product connect with. Only programs with the same one can.
+#[derive(Debug, Clone, Copy)]
+pub struct Protocol {
+    /// What a connection speaks (its ALPN).
+    pub alpn: &'static [u8],
+    /// The server name a dialer sends. Nobody checks it: a certificate is known by its id.
+    pub server_name: &'static str,
+    /// Mixed into the key a program signs its resets with, apart from the key's other uses.
+    pub reset_label: &'static [u8],
 }
-
-impl std::error::Error for NoPath {}
 
 pub struct Endpoint {
     quinn: quinn::Endpoint,
     socket: Arc<Socket>,
     identity: Identity,
+    protocol: Protocol,
 }
 
 impl Endpoint {
     /// An endpoint that only dials. Call it inside a Tokio runtime.
-    pub fn dialer(bind: SocketAddr, identity: Identity) -> io::Result<Self> {
-        Self::new(Socket::bind(bind, None)?, identity, None)
+    pub fn dialer(
+        bind: SocketAddr,
+        identity: Identity,
+        protocol: Protocol,
+    ) -> io::Result<Self> {
+        Self::new(Socket::bind(bind, None)?, identity, protocol, None)
     }
 
-    /// An endpoint that takes connections speaking one of `alpns`, from the addresses `gate`
-    /// lets in. Call it inside a Tokio runtime.
+    /// An endpoint that takes connections from the addresses `gate` lets in. Call it inside a
+    /// Tokio runtime.
     pub fn listener(
         bind: SocketAddr,
         identity: Identity,
-        alpns: &[&[u8]],
+        protocol: Protocol,
         gate: Gate,
     ) -> io::Result<Self> {
         let crypto = QuicServerConfig::try_from(
-            tls::listener_config(&identity, alpns).map_err(io::Error::other)?,
+            tls::listener_config(&identity, protocol.alpn)
+                .map_err(io::Error::other)?,
         )
         .map_err(io::Error::other)?;
         let mut server = ServerConfig::with_crypto(Arc::new(crypto));
         server.transport_config(transport(false));
-        Self::new(Socket::bind(bind, Some(gate))?, identity, Some(server))
+        Self::new(
+            Socket::bind(bind, Some(gate))?,
+            identity,
+            protocol,
+            Some(server),
+        )
     }
 
     fn new(
         socket: Arc<Socket>,
         identity: Identity,
+        protocol: Protocol,
         server: Option<ServerConfig>,
     ) -> io::Result<Self> {
-        let mut config = EndpointConfig::new(Arc::new(identity.reset_key()));
+        let mut config = EndpointConfig::new(Arc::new(
+            identity.reset_key(protocol.reset_label),
+        ));
         // The socket tells QUIC from STUN and punches by the bit this would clear at random.
         config.grease_quic_bit(false);
         let quinn = quinn::Endpoint::new_with_abstract_socket(
@@ -97,6 +112,7 @@ impl Endpoint {
             quinn,
             socket,
             identity,
+            protocol,
         })
     }
 
@@ -169,20 +185,36 @@ impl Endpoint {
         });
     }
 
-    /// Connect to `peer` at whichever of `candidates` answers first, speaking `alpn`. Only the
-    /// program holding `peer`'s certificate can answer. Each attempt's packets also open this
-    /// side's router for the answer.
+    /// Let in everyone `introductions` brings, and answer each with where this endpoint might be
+    /// reached, the ports in `mapped` first. Runs until the introductions end.
+    pub async fn follow(
+        &self,
+        introductions: impl Items<Item = Introduction>,
+        mapped: impl Fn() -> Vec<u16>,
+    ) {
+        let mut introductions = pin!(introductions);
+        while let Some(introduction) = introductions.next().await {
+            let dialer = introduction.dialer;
+            self.expect(dialer.id, &dialer.candidates);
+            // Whoever carried the introduction may have gone.
+            let _ = introduction.answer.send(self.candidates(&mapped()).await);
+        }
+    }
+
+    /// Connect to `peer` at whichever of `candidates` answers first. Only the program holding
+    /// `peer`'s certificate can answer. Each attempt's packets also open this side's router for
+    /// the answer.
     pub async fn dial(
         &self,
         peer: PeerId,
         candidates: &[SocketAddr],
-        alpn: &[u8],
         within: Duration,
-    ) -> Result<Connection, NoPath> {
-        let crypto = tls::dialer_config(&self.identity, peer, alpn)
-            .ok()
-            .and_then(|config| QuicClientConfig::try_from(config).ok())
-            .ok_or(NoPath)?;
+    ) -> Result<Connection, DialError> {
+        let crypto =
+            tls::dialer_config(&self.identity, peer, self.protocol.alpn)
+                .map_err(|error| DialError::Handshake(error.to_string()))?;
+        let crypto = QuicClientConfig::try_from(crypto)
+            .map_err(|error| DialError::Handshake(error.to_string()))?;
         let mut config = ClientConfig::new(Arc::new(crypto));
         config.transport_config(transport(true));
         let mut attempts: FuturesUnordered<_> = candidates
@@ -191,28 +223,34 @@ impl Endpoint {
             // An IPv6 address on an IPv4 socket is refused here.
             .filter_map(|candidate| {
                 self.quinn
-                    .connect_with(config.clone(), *candidate, tls::SERVER_NAME)
+                    .connect_with(
+                        config.clone(),
+                        *candidate,
+                        self.protocol.server_name,
+                    )
                     .ok()
             })
             .collect();
-        let first = async {
-            while let Some(attempt) = attempts.next().await {
-                if let Ok(connection) = attempt {
-                    return Some(connection);
+        let mut late = pin!(tokio::time::sleep(within));
+        let mut failure = DialError::NoPath;
+        loop {
+            let attempt = tokio::select! {
+                biased;
+                attempt = attempts.next() => attempt,
+                () = &mut late => None,
+            };
+            match attempt {
+                Some(Ok(quinn)) => {
+                    return Ok(Connection {
+                        quinn,
+                        peer,
+                        _hold: None,
+                    });
                 }
+                Some(Err(error)) => failure = failure.or(error.into()),
+                None => return Err(failure),
             }
-            None
-        };
-        let quinn = tokio::time::timeout(within, first)
-            .await
-            .ok()
-            .flatten()
-            .ok_or(NoPath)?;
-        Ok(Connection {
-            quinn,
-            peer,
-            _hold: None,
-        })
+        }
     }
 
     /// Tell every connection this endpoint is going, and give the word a moment to leave.
@@ -332,21 +370,17 @@ impl Connection {
         SocketAddr::new(remote.ip().to_canonical(), remote.port())
     }
 
-    /// The protocol both sides agreed on.
-    pub fn alpn(&self) -> Option<Vec<u8>> {
-        self.quinn
-            .handshake_data()?
-            .downcast::<HandshakeData>()
-            .ok()?
-            .protocol
-    }
-
     pub fn is_open(&self) -> bool {
         self.quinn.close_reason().is_none()
     }
 
+    /// End the connection and every stream on it, for both sides.
+    pub fn close(&self) {
+        self.quinn.close(0u32.into(), b"");
+    }
+
     /// Open a stream. The other side sees it once something is written to it.
-    pub async fn open(&self) -> io::Result<Stream> {
+    pub async fn open(&self) -> Result<Stream, DialError> {
         let (send, receive) = self.quinn.open_bi().await?;
         Ok(tokio::io::join(receive, send))
     }

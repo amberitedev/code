@@ -12,7 +12,7 @@ packages/contracts        TypeScript. Effect schemas and RPC groups for every pr
 packages/shared           TypeScript and Rust. Anything shared, inside one language or between
                           the two
 packages/engine           Rust. What the App and a Core both do to an instance
-packages/connect          Rust leaf. Direct connections to a Core
+packages/connect          Rust leaf. Direct connections between two programs
 packages/sharing-storage  Rust leaf. A Core's storage for shares
 packages/sharing          Rust leaf. What a share is, and moving one to and from friends
 packages/(Modrinth's)     Rust leaves such as minecraft-meta-manifest

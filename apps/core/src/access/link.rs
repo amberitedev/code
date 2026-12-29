@@ -11,7 +11,8 @@
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use futures::{SinkExt, StreamExt};
+use connect::{Introduction, Offer};
+use futures::{SinkExt, StreamExt, channel::oneshot};
 use reqwest::{
     StatusCode,
     header::{CONNECTION, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE},
@@ -174,16 +175,21 @@ async fn serve(sync: &Sync, mut socket: WebSocketStream<reqwest::Upgraded>) {
                     debug!("the backend introduced a device with no usable id");
                     continue;
                 };
-                let dialer: Vec<_> = dialer
+                let candidates: Vec<_> = dialer
                     .candidates
                     .iter()
                     .filter_map(|candidate| candidate.parse().ok())
                     .collect();
+                let (answer, told) = oneshot::channel();
+                let introduction = Introduction {
+                    dialer: Offer { id, candidates },
+                    answer,
+                };
+                // Both fail only while Core stops.
+                let _ = sync.introductions.unbounded_send(introduction);
+                let Ok(candidates) = told.await else { break };
                 let answer = Introduced {
-                    candidates: sync
-                        .connect
-                        .introduce(id, &dialer)
-                        .await
+                    candidates: candidates
                         .iter()
                         .map(ToString::to_string)
                         .collect(),

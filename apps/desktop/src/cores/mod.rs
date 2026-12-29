@@ -15,23 +15,32 @@
 //! `SignInToCore`, which trades it with the Core for a session token and keeps the token in the
 //! OS keychain (see `sessions`).
 
+mod nearby;
 mod sessions;
 mod tunnel;
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use connect::{CoreAddress, PeerId, on_own_network};
+use connect::{
+    Answer, Connection, Connections, Dialer, Identity, Keep, PeerId,
+    ip::is_private,
+};
+use engine::CORE_PROTOCOL;
+use rsfx::Scope;
 use rsfx::http_api::{Body, ClientError};
 use rsfx::rpc::{CallOptions, Failure, RpcError, RpcServerBuilder};
 use rsfx::schema::JsonCodec;
+use shared::CoreAddress;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 
 use self::{
+    nearby::Nearby,
     sessions::{Key, Sessions},
-    tunnel::{Dialers, Tunnel, Unanswered},
+    tunnel::{Tunnel, Unanswered},
 };
 
 rsfx::import!({ CoreRpcs } from "@amberite/contracts/core-rpcs");
@@ -56,58 +65,69 @@ use core_rpcs::{SignIn, SignOut};
 
 /// Core's own limit on a device name.
 const MAX_DEVICE_NAME: usize = 64;
-/// How long a Core on this computer or its network may take to answer before the backend is
-/// asked for an introduction.
-const LOCAL_ANSWER: Duration = Duration::from_millis(2500);
 /// How long an introduced Core may take to answer: both routers have to let the other side in.
 const INTRODUCED_ANSWER: Duration = Duration::from_secs(10);
 
+/// A page keeps its socket for a while after its last use too, so this idle time starts after that
+/// one. An open call or stream counts as use, however quiet.
+const KEEP: Keep = Keep {
+    idle: Duration::from_secs(5 * 60),
+    rest: Duration::from_secs(5),
+};
+
 pub struct Cores {
     sessions: Sessions,
-    tunnels: Mutex<Vec<Arc<Tunnel>>>,
-    dialers: Arc<Dialers>,
+    /// The certificate each of an account's Cores was last named with.
+    known: Mutex<HashMap<Key, PeerId>>,
+    dialer: Arc<Dialer>,
+    nearby: Nearby,
+    connections: Arc<Connections<Nearby>>,
 }
 
 impl Cores {
     pub fn new() -> Self {
+        // Made new on every start: a Core knows a device by its session, not by this.
+        let identity = Identity::generate(CORE_PROTOCOL.server_name)
+            .expect("a certificate can always be made");
+        let dialer = Arc::new(Dialer::new(identity, CORE_PROTOCOL));
+        let nearby = Nearby::default();
         Self {
             sessions: Sessions::default(),
-            tunnels: Mutex::default(),
-            dialers: Arc::new(Dialers::new()),
+            known: Mutex::default(),
+            // Nothing closes this scope: the connections last as long as the App.
+            connections: Arc::new(Connections::make(
+                &Scope::new(),
+                Arc::clone(&dialer),
+                nearby.clone(),
+                KEEP,
+            )),
+            dialer,
+            nearby,
         }
     }
 
-    /// The tunnel to the Core `core` as `key`'s account, made on first use.
-    fn tunnel_to(&self, key: Key, core: PeerId) -> Arc<Tunnel> {
-        let mut tunnels = self.tunnels.lock().expect("not poisoned");
-        if let Some(tunnel) = tunnels
-            .iter()
-            .find(|tunnel| tunnel.key == key && tunnel.core == core)
-        {
-            return Arc::clone(tunnel);
+    /// `core` is what `key`'s account knows that Core as from now on.
+    fn know(&self, key: Key, core: PeerId) {
+        self.known.lock().expect("not poisoned").insert(key, core);
+    }
+
+    fn tunnel(&self, core: PeerId) -> Tunnel {
+        Tunnel {
+            core,
+            connections: Arc::clone(&self.connections),
         }
-        let tunnel =
-            Arc::new(Tunnel::new(key, core, Arc::clone(&self.dialers)));
-        tunnels.push(Arc::clone(&tunnel));
-        tunnel
     }
 
-    /// The account's tunnels to a Core, whichever certificate each was made for.
-    fn tunnels_of(&self, key: &Key) -> Vec<Arc<Tunnel>> {
-        self.tunnels
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .filter(|tunnel| tunnel.key == *key)
-            .cloned()
-            .collect()
+    /// The way to a Core of `key`'s account, once something named its certificate.
+    fn tunnel_of(&self, key: &Key) -> Option<Tunnel> {
+        let core = *self.known.lock().expect("not poisoned").get(key)?;
+        Some(self.tunnel(core))
     }
 
-    /// A tunnel of `key`'s, with its session at the Core.
-    async fn signed_in(&self, key: &Key) -> Option<(Arc<Tunnel>, String)> {
+    /// The way to `key`'s Core, with its session there.
+    async fn signed_in(&self, key: &Key) -> Option<(Tunnel, String)> {
         let token = self.sessions.token(key).await?;
-        let tunnel = self.tunnels_of(key).into_iter().next()?;
-        Some((tunnel, token))
+        Some((self.tunnel_of(key)?, token))
     }
 
     /// Connect to the Core unless a connection is open: where the backend's introduction says
@@ -119,45 +139,49 @@ impl Cores {
     ) -> Result<CoreRoute, Failure<CoreUnanswered>> {
         let core = fingerprint(&target.fingerprint)?;
         let core_id = target.core_id.clone();
-        let tunnel = self.tunnel_to(
+        self.know(
             Key {
                 account: target.account,
                 core_id: target.core_id,
             },
             core,
         );
-        let mut dialer = None;
-        if tunnel.reached().is_none() {
-            match target.introduced {
-                Some(candidates) => {
-                    let candidates: Vec<_> = candidates
-                        .iter()
-                        .filter_map(|candidate| candidate.parse().ok())
-                        .collect();
-                    tunnel.dial(&candidates, INTRODUCED_ANSWER).await;
-                }
-                None => {
-                    let own = CoreAddress::parse(&target.address)
-                        .ok()
-                        .map(CoreAddress::socket)
-                        .filter(|address| on_own_network(address.ip()));
-                    let answered = match own {
-                        Some(address) => {
-                            tunnel.dial_here(address, LOCAL_ANSWER).await
-                        }
-                        None => false,
-                    };
-                    // A Core that listens on loopback is only ever on this computer, so
-                    // there is nobody to be introduced to.
-                    let here = own.is_some_and(|own| own.ip().is_loopback());
-                    if !answered && !here {
-                        dialer = Some(self.dialer(&core_id).await?);
-                    }
-                }
+        let own = CoreAddress::parse(&target.address)
+            .ok()
+            .map(CoreAddress::socket);
+        self.nearby.found(core, own);
+        // A Core that listens on loopback is only ever on this computer, so there is nobody to
+        // be introduced to.
+        let here = own.is_some_and(|own| own.ip().is_loopback());
+        let introduce = target.introduced.is_none() && !here;
+        let connection = match target.introduced {
+            Some(candidates) => {
+                let candidates = candidates
+                    .iter()
+                    .filter_map(|candidate| candidate.parse().ok())
+                    .collect();
+                let answer = Answer {
+                    candidates,
+                    within: INTRODUCED_ANSWER,
+                };
+                self.connections.dial(core, answer).await
             }
+            None => self.connections.get(core).await,
         }
+        .inspect_err(|problem| {
+            tracing::debug!(%core, %problem, "could not connect to a Core");
+        })
+        .ok();
+        if let Some(connection) = &connection {
+            self.nearby.reached(core, connection.remote());
+        }
+        let dialer = if connection.is_none() && introduce {
+            Some(self.dialer(&core_id).await?)
+        } else {
+            None
+        };
         Ok(CoreRoute {
-            reached: tunnel.reached(),
+            reached: connection.as_deref().map(reached),
             dialer,
         })
     }
@@ -203,7 +227,8 @@ impl Cores {
             account: request.account.clone(),
             core_id: request.core_id.clone(),
         };
-        let tunnel = self.tunnel_to(key.clone(), core);
+        self.know(key.clone(), core);
+        let tunnel = self.tunnel(core);
         let client = tunnel
             .client(None)
             .await
@@ -228,15 +253,10 @@ impl Cores {
         Ok(signed.session)
     }
 
-    /// Ends the session there through the first of the account's tunnels to the Core that
-    /// answers, and forgets it either way.
+    /// Ends the session there if the Core answers, and forgets it either way.
     async fn sign_out(&self, key: Key) {
-        if let Some(token) = self.sessions.token(&key).await {
-            for tunnel in self.tunnels_of(&key) {
-                if end_session(&tunnel, &token).await {
-                    break;
-                }
-            }
+        if let Some((tunnel, token)) = self.signed_in(&key).await {
+            end_session(&tunnel, &token).await;
         }
         self.sessions.forget(&key).await;
     }
@@ -395,7 +415,7 @@ impl Cores {
         &self,
         core_id: &str,
     ) -> Result<CoreDialer, Failure<CoreUnanswered>> {
-        let endpoint = self.dialers.toward(false).await.map_err(|error| {
+        let offer = self.dialer.offer().await.map_err(|error| {
             Failure::Fail(CoreUnanswered {
                 core_id: core_id.into(),
                 detail: format!(
@@ -404,10 +424,9 @@ impl Cores {
             })
         })?;
         Ok(CoreDialer {
-            id: endpoint.id().to_string(),
-            candidates: endpoint
-                .candidates(&[])
-                .await
+            id: offer.id.to_string(),
+            candidates: offer
+                .candidates
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
@@ -470,6 +489,14 @@ pub fn handlers(
                 async move { cores.upload(request).await }
             }
         })
+}
+
+fn reached(connection: &Connection) -> Reached {
+    if is_private(connection.remote().ip()) {
+        Reached::Local
+    } else {
+        Reached::Internet
+    }
 }
 
 /// A certificate's SHA-256 as the WebView sent it. Only a bug sends another.
@@ -539,18 +566,17 @@ where
     }
 }
 
-/// End the session `token` on the Core. False when the Core did not answer.
-async fn end_session(tunnel: &Tunnel, token: &str) -> bool {
+/// End the session `token` on the Core, if it answers.
+async fn end_session(tunnel: &Tunnel, token: &str) {
     let Ok(client) = tunnel.client(None).await else {
-        return false;
+        return;
     };
     let options = CallOptions::default()
         .header("authorization", format!("Bearer {token}"));
     match client.call_with(SignOut, options).await {
-        Ok(()) | Err(RpcError::Failure(_)) => true,
+        Ok(()) | Err(RpcError::Failure(_)) => {}
         Err(problem) => {
             tracing::debug!(?problem, "could not end a Core session there");
-            false
         }
     }
 }

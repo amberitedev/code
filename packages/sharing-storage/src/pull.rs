@@ -3,8 +3,8 @@
 //! TLS pinned to that Core's certificate, no proxy and no redirect, so it cannot be turned into a
 //! general downloader.
 
-use connect::{CoreAddress, ip};
-use shared::Hash;
+use connect::ip;
+use shared::{CoreAddress, Hash};
 use tokio_util::io::StreamReader;
 use tracing::info;
 
