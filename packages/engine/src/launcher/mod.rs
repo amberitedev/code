@@ -23,9 +23,9 @@ use crate::util::rpc::RpcServerBuilder;
 use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
 use chrono::Utc;
-use minecraft_meta_manifest as d;
-use minecraft_meta_manifest::fabriclike::{LoaderVersion, Manifest};
-use minecraft_meta_manifest::minecraft::RuleAction;
+use copal_install::meta as d;
+use copal_install::meta::fabriclike::{LoaderVersion, Manifest};
+use copal_install::meta::minecraft::RuleAction;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use shared::Side;
@@ -131,7 +131,7 @@ macro_rules! processor_rules {
         $(indexmap::IndexMap::insert(
             $dest,
             String::from($name),
-            minecraft_meta_manifest::profile::SidedDataEntry {
+            copal_install::meta::profile::SidedDataEntry {
                 client: String::from($client),
                 server: String::from($server),
             },
@@ -267,7 +267,7 @@ fn loader_versions_for_game_version<'a>(
 ) -> Option<&'a [LoaderVersion]> {
     let version = manifest.game_versions.iter().find(|x| {
         x.id.replace(
-            minecraft_meta_manifest::profile::DUMMY_REPLACE_STRING,
+            copal_install::meta::profile::DUMMY_REPLACE_STRING,
             game_version,
         ) == game_version
     })?;

@@ -1,5 +1,5 @@
 //! Platform-related code
-use minecraft_meta_manifest::minecraft::{
+use copal_install::meta::minecraft::{
     OperatingSystem as Os, OperatingSystemRule as OsRule,
 };
 

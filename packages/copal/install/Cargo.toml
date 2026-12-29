@@ -7,6 +7,17 @@ description = "Get Minecraft, its loaders and Java ready to run."
 
 # Stands alone: of our crates it imports only rsfx and the rest of copal. CI checks it.
 [dependencies]
+derive_more = { workspace = true, features = ["debug", "deref", "display"] }
+hex = { workspace = true }
+indexmap = { workspace = true, features = ["serde"] }
+jiff = { workspace = true, features = ["serde"] }
+regex = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+url = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

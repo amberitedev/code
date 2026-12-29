@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use minecraft_meta_manifest::forgelike;
-use minecraft_meta_manifest::minecraft::{self, Library, VersionManifest};
-use minecraft_meta_manifest::profile::{ProfileMetadata, ServerProfile};
+use copal_install::meta::forgelike;
+use copal_install::meta::minecraft::{self, Library, VersionManifest};
+use copal_install::meta::profile::{ProfileMetadata, ServerProfile};
 use serde::Deserialize;
 
 use crate::remote::Remote;

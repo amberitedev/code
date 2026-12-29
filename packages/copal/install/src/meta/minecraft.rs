@@ -1,11 +1,10 @@
-use anyhow::Result;
 use derive_more::Display;
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::util::{Sha1, de_error};
+use crate::meta::util::Sha1;
 
 #[derive(
     Debug,
@@ -306,7 +305,9 @@ where
     let value = Option::<String>::deserialize(deserializer)?;
     match value.as_deref() {
         None | Some("") => Ok(None),
-        Some(value) => Url::parse(value).map(Some).map_err(de_error::<D>),
+        Some(value) => Url::parse(value)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
     }
 }
 

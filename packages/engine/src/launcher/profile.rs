@@ -1,6 +1,6 @@
 use indexmap::IndexMap;
-use minecraft_meta_manifest::minecraft::VersionManifest;
-use minecraft_meta_manifest::profile::{
+use copal_install::meta::minecraft::VersionManifest;
+use copal_install::meta::profile::{
     CURRENT_FABRIC_FORMAT_VERSION, CURRENT_FORGE_FORMAT_VERSION,
     CURRENT_NEOFORGE_FORMAT_VERSION, CURRENT_QUILT_FORMAT_VERSION,
     DUMMY_REPLACE_STRING, Processor, ProfileMetadata, ServerProfile,

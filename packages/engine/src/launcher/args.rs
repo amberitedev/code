@@ -12,7 +12,7 @@ use anyhow::Context;
 use copal_sandbox::minecraft::JVM_ARGUMENTS;
 use dunce::canonicalize;
 use itertools::Itertools;
-use minecraft_meta_manifest::{
+use copal_install::meta::{
     minecraft::{Argument, ArgumentValue, Library, VersionType},
     profile::SidedDataEntry,
     util::get_path_from_artifact,

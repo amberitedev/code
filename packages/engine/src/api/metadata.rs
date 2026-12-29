@@ -4,8 +4,8 @@ pub use crate::launcher::profile::{
 };
 use crate::state::CachedEntry;
 use crate::{Engine, ErrorKind};
-pub use minecraft_meta_manifest::fabriclike::Manifest;
-pub use minecraft_meta_manifest::minecraft::Catalog as VersionManifest;
+pub use copal_install::meta::fabriclike::Manifest;
+pub use copal_install::meta::minecraft::Catalog as VersionManifest;
 
 #[tracing::instrument(skip(state))]
 pub async fn get_minecraft_versions(

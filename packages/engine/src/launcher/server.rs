@@ -9,7 +9,7 @@ use std::pin::Pin;
 
 use anyhow::bail;
 use itertools::Itertools;
-use minecraft_meta_manifest::profile::{
+use copal_install::meta::profile::{
     Processor, SERVER_CLASSPATH_SEPARATOR, SERVER_JAR, SERVER_LIBRARY_DIRECTORY,
 };
 use shared::Side;
@@ -285,7 +285,7 @@ fn checked(version: &str) -> crate::Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use minecraft_meta_manifest::minecraft::VersionManifest;
+    use copal_install::meta::minecraft::VersionManifest;
 
     fn processor(sides: Option<&[&str]>) -> Processor {
         Processor {

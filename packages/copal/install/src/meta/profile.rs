@@ -2,7 +2,7 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::minecraft::{Argument, ArgumentType, Library, VersionType};
+use crate::meta::minecraft::{Argument, ArgumentType, Library, VersionType};
 
 /// Launch metadata combined with optional Forge-style installation metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -10,9 +10,9 @@ use crate::minecraft::{Argument, ArgumentType, Library, VersionType};
 pub struct ProfileMetadata {
     pub id: String,
     pub inherits_from: String,
-    #[serde(deserialize_with = "crate::util::deserialize_timestamp")]
+    #[serde(deserialize_with = "crate::meta::util::deserialize_timestamp")]
     pub release_time: Timestamp,
-    #[serde(deserialize_with = "crate::util::deserialize_timestamp")]
+    #[serde(deserialize_with = "crate::meta::util::deserialize_timestamp")]
     pub time: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_class: Option<String>,

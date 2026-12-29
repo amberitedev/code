@@ -6,7 +6,7 @@ use crate::state::{
 };
 use crate::{Engine, ErrorKind};
 use anyhow::bail;
-use minecraft_meta_manifest::minecraft::{AssetsIndex, LoggingConfiguration};
+use copal_install::meta::minecraft::{AssetsIndex, LoggingConfiguration};
 use serde::de::DeserializeOwned;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -269,7 +269,7 @@ impl References {
         for library in &version.libraries {
             self.file(
                 dirs.libraries_dir().join(
-                    minecraft_meta_manifest::util::get_path_from_artifact(
+                    copal_install::meta::util::get_path_from_artifact(
                         &library.name,
                     )?,
                 ),

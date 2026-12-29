@@ -69,7 +69,6 @@ jobs:
               - packages/effect-rs
               - packages/engine/**
               - packages/instances/**
-              - packages/minecraft-meta-manifest/**
               - packages/shared/**
               - packages/sharing/**
               - packages/sharing-storage/**

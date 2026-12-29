@@ -19,8 +19,8 @@ use crate::{
 };
 use anyhow::{Context, bail};
 use futures::prelude::*;
-use minecraft_meta_manifest::minecraft::{LoggingConfiguration, LoggingSide};
-use minecraft_meta_manifest::{
+use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
+use copal_install::meta::{
     self as d,
     fabriclike::LoaderVersion,
     minecraft::{Asset, AssetsIndex, Library, Version as GameVersion},

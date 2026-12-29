@@ -1,5 +1,5 @@
 use crate::util::platform::OperatingSystemExt;
-use minecraft_meta_manifest::{
+use copal_install::meta::{
     minecraft::{Library, OperatingSystem},
     util::{MavenCoordinate, Sha1},
 };

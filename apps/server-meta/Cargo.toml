@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 anyhow = { workspace = true }
-minecraft-meta-manifest = { workspace = true }
+copal-install = { workspace = true }
 reqwest = { workspace = true, features = ["blocking", "json", "rustls-no-provider"] }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 serde = { workspace = true, features = ["derive"] }

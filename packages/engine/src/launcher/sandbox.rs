@@ -15,7 +15,7 @@ use copal_sandbox::{
     api::{SandboxApiChild, SandboxApiLauncher, SandboxApiService},
     minecraft::{MinecraftCommand, MinecraftLoggingConfig},
 };
-use minecraft_meta_manifest::minecraft::{LoggingConfiguration, LoggingSide};
+use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
 use parking_lot::Mutex;
 use rsfx::sql_sqlite::SqliteClient;
 use tokio::sync::oneshot;
