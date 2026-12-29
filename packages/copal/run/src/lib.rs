@@ -18,5 +18,6 @@ mod server;
 pub use end::End;
 pub use java::{Java, JavaError};
 pub use output::Output;
+pub use process::CannotTell;
 pub use remote::{Event, Events, RemoteError, State, Stats};
-pub use server::{Launch, Server, Start, StartError};
+pub use server::{FindError, Launch, Server, Start, StartError};

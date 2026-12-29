@@ -17,7 +17,7 @@ use crate::{
     end::{JAVA_CRASH, LEFTOVERS, LOADED},
     files::{blocking, create_new, found, lock, read_plain, remove},
     output::OUTPUT,
-    process::Process,
+    process::{CannotTell, Process},
     remote::{Remote, most},
 };
 
@@ -37,6 +37,9 @@ const UTF_8: [&str; 5] = [
     "-Dsun.stderr.encoding=UTF-8",
 ];
 
+/// What the name of a note starts with that says: this start is recorded, so Minecraft may run.
+const RECORDED: &str = "recorded-";
+
 /// The server looks for our note five times a second, but may be busy loading.
 const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
 
@@ -49,6 +52,28 @@ pub enum StartError {
         .0.display()
     )]
     UnreadableFolder(PathBuf),
+    /// Whether the last one still runs, or the one that just started. That one does not: a Java that
+    /// nobody could write down ends itself.
+    #[error(transparent)]
+    CannotTell(#[from] CannotTell),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl From<FindError> for StartError {
+    fn from(error: FindError) -> Self {
+        match error {
+            FindError::CannotTell(error) => Self::CannotTell(error),
+            FindError::Io(error) => Self::Io(error),
+        }
+    }
+}
+
+/// Why nobody can say whether there is a server, or how it ended.
+#[derive(Debug, thiserror::Error)]
+pub enum FindError {
+    #[error(transparent)]
+    CannotTell(#[from] CannotTell),
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -148,9 +173,10 @@ impl Start {
             });
             match &mut server {
                 Ok(server) => server.child = started.map(Mutex::new),
-                // It has ended, and on Unix stays listed until somebody asks.
+                // Nobody could find it, and on Unix it stays listed until somebody asks.
                 Err(_) => {
                     if let Some(mut child) = started {
+                        let _ = child.kill();
                         child.wait()?;
                     }
                 }
@@ -161,7 +187,9 @@ impl Start {
     }
 
     /// Like [`start`](Self::start), but you start Java yourself: in a sandbox or as another user.
-    /// Return the process id of Java, not that of a program around it.
+    /// Return the process id of Java, not that of a program around it. Minecraft waits until we wrote
+    /// that down. Java ends itself when that takes longer than 30 seconds, so that no server ever runs
+    /// that nobody can find.
     ///
     /// Java needs to read and write the run folder and what is in it by then, such as
     /// `agent.properties`, which only you may read at first. `lock`, `process` and `agent.properties`
@@ -205,6 +233,8 @@ impl Start {
             remove(&run_folder.join(stale))?;
         }
         remove_notes(&run_folder)?;
+        // Java 1 may be slow, and read what is there for Java 2. So it is told this itself.
+        let id = secret()?;
         create_new(&run_folder.join("copal-run-agent.jar"))?
             .write_all(AGENT)?;
         let mut settings = String::new();
@@ -221,7 +251,7 @@ impl Start {
 
         let mut option = OsString::from("-javaagent:");
         option.push(run_folder.join("copal-run-agent.jar"));
-        option.push("=");
+        option.push(format!("={id} "));
         option.push(&run_folder);
         let mut crash = OsString::from("-XX:ErrorFile=");
         // Java puts its pid in the place of `%p`.
@@ -250,19 +280,21 @@ impl Start {
             run_folder: run_folder.clone(),
             output,
         })?;
-        let process = Process::running(pid).ok_or_else(|| {
-            io::Error::other(format!(
-                "Java, process {pid}, ended at once, or we may not look at it"
-            ))
+        // Whatever goes wrong from here on, Java ends itself without the note that comes last.
+        let process = Process::running(pid)?.ok_or_else(|| {
+            io::Error::other(format!("Java, process {pid}, ended at once"))
         })?;
         // Renamed into place, so a reader never sees half of it.
         let written = run_folder.join("process.new");
         let recorded = create_new(&written)
             .and_then(|mut file| file.write_all(process.to_text().as_bytes()))
-            .and_then(|()| fs::rename(&written, run_folder.join("process")));
+            .and_then(|()| fs::rename(&written, run_folder.join("process")))
+            .and_then(|()| {
+                create_new(&run_folder.join(format!("{RECORDED}{id}")))
+            });
         if let Err(error) = recorded {
-            // Nobody could ever find it again.
-            process.kill()?;
+            // Only to be done sooner.
+            let _ = process.kill();
             return Err(error.into());
         }
         Ok(Server::new(run_folder, process))
@@ -309,27 +341,29 @@ impl Server {
     }
 
     /// The server running in `run_folder`, if there is one.
-    pub async fn find(run_folder: &Path) -> io::Result<Option<Self>> {
+    pub async fn find(run_folder: &Path) -> Result<Option<Self>, FindError> {
         let run_folder = run_folder.to_owned();
         blocking(move || Self::find_now(&run_folder)).await
     }
 
-    fn find_now(run_folder: &Path) -> io::Result<Option<Self>> {
+    fn find_now(run_folder: &Path) -> Result<Option<Self>, FindError> {
         let recorded = found(read_plain(&run_folder.join("process")))?;
-        let recorded = recorded.and_then(|text| Process::from_text(&text));
-        Ok(recorded
-            .filter(Process::is_running)
-            .map(|process| Self::new(run_folder.to_owned(), process)))
+        match recorded.and_then(|text| Process::from_text(&text)) {
+            Some(process) if process.is_running()? => {
+                Ok(Some(Self::new(run_folder.to_owned(), process)))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// How the last server in `run_folder` ended, no matter which program started it. `None` while
     /// it runs, and when there never was one.
-    pub async fn ended(run_folder: &Path) -> io::Result<Option<End>> {
+    pub async fn ended(run_folder: &Path) -> Result<Option<End>, FindError> {
         let run_folder = run_folder.to_owned();
         blocking(move || Self::ended_now(&run_folder)).await
     }
 
-    fn ended_now(run_folder: &Path) -> io::Result<Option<End>> {
+    fn ended_now(run_folder: &Path) -> Result<Option<End>, FindError> {
         let recorded = || found(read_plain(&run_folder.join("process")));
         let before = recorded()?;
         if before.is_none() || Self::find_now(run_folder)?.is_some() {
@@ -349,10 +383,10 @@ impl Server {
         self.run_folder.join(OUTPUT)
     }
 
-    pub fn is_running(&self) -> bool {
+    pub fn is_running(&self) -> Result<bool, CannotTell> {
         // Only its parent knows the exact moment. While it ends, a Mac no longer lists it.
         match self.child().map(|mut child| child.try_wait()) {
-            Some(Ok(status)) => status.is_none(),
+            Some(Ok(status)) => Ok(status.is_none()),
             _ => self.process.is_running(),
         }
     }
@@ -466,18 +500,22 @@ impl Server {
         let process = self.process.clone();
         let token = blocking(move || {
             if !run_folder.join(LOADED).exists() {
-                return None;
+                return Ok(None);
             }
-            let settings = read_plain(&run_folder.join(SETTINGS)).ok()?;
+            let settings = found(read_plain(&run_folder.join(SETTINGS)))?;
             // After reading, or the token could be that of the next server in this folder.
-            if !process.is_running() {
-                return None;
+            if !process.is_running().map_err(io::Error::other)? {
+                return Ok(None);
             }
             let token =
                 |line: &str| line.strip_prefix("token=").map(str::to_owned);
-            settings.lines().find_map(token)
+            io::Result::Ok(
+                settings
+                    .as_deref()
+                    .and_then(|settings| settings.lines().find_map(token)),
+            )
         });
-        let token = token.await.ok_or(RemoteError::Unreachable)?;
+        let token = token.await?.ok_or(RemoteError::Unreachable)?;
         let invitation = Invitation::leave(&self.run_folder).await?;
         let answered = invitation.answered(&token);
         let stream = clock::timeout(CONNECTS_WITHIN, answered)
@@ -562,12 +600,16 @@ fn language_has(_path: &Path) -> bool {
     true
 }
 
-/// Notes of programs that crashed while they waited for an earlier run. One that stays does no harm,
+/// Notes for an earlier run. One that stays does no harm,
 /// and a mod can make one that cannot be removed.
 fn remove_notes(run_folder: &Path) -> io::Result<()> {
     for entry in fs::read_dir(run_folder)? {
         let name = entry?.file_name();
-        if name.as_encoded_bytes().starts_with(NOTE.as_bytes()) {
+        let name_bytes = name.as_encoded_bytes();
+        if [NOTE, RECORDED]
+            .iter()
+            .any(|note| name_bytes.starts_with(note.as_bytes()))
+        {
             let _ = fs::remove_file(run_folder.join(name));
         }
     }
@@ -655,7 +697,7 @@ mod tests {
     use crate::remote::tests::{answer, asked, connected, refuse};
 
     fn reached(remote: Remote) -> Server {
-        let us = Process::running(std::process::id()).unwrap();
+        let us = Process::running(std::process::id()).unwrap().unwrap();
         let mut server = Server::new(PathBuf::new(), us);
         server.remote = tokio::sync::Mutex::new(Some(Arc::new(remote)));
         server

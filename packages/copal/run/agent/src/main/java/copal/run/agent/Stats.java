@@ -39,10 +39,6 @@ final class Stats {
         Remote.thread("copal-run ticks", this::countTicks);
     }
 
-    boolean stopping() {
-        return main.stopping();
-    }
-
     private static Field findTickTimes(Object server) throws ReflectiveOperationException {
         List<Field> found = new ArrayList<>();
         for (Class<?> type = server.getClass(); type != null; type = type.getSuperclass()) {
@@ -77,7 +73,6 @@ final class Stats {
             try {
                 Thread.sleep(1000);
                 main.ask();
-                Minecraft.seeWhetherItStops();
                 long[] now = tickTimes();
                 long changed = 0;
                 for (int tick = 0; tick < TICKS; tick++) {

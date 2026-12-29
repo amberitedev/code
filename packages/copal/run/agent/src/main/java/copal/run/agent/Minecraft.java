@@ -20,7 +20,7 @@ final class Minecraft {
     private static Stats stats;
     private static String noStats;
     private static volatile String misfit;
-    private static volatile boolean stops;
+    private static volatile boolean ended;
 
     private static final Object RUNNING = new Object();
 
@@ -50,7 +50,7 @@ final class Minecraft {
      * never work.
      */
     static String state() {
-        if (End.asked || stops) {
+        if (End.asked || ended || stopping()) {
             return "stopping";
         }
         boolean ready = ready();
@@ -134,20 +134,13 @@ final class Minecraft {
         return stats.players();
     }
 
-    /** For {@link #state}, as somebody may stop it from inside the game. */
-    static void seeWhetherItStops() {
-        if (!stops && hasStats() && stopping()) {
-            stops = true;
-        }
+    static void ended() {
+        ended = true;
     }
 
-    static void stops() {
-        stops = true;
-    }
-
-    /** Whether it is saving its world for the last time. Only once {@link #ready}. */
+    /** Whether it is saving its world for the last time. */
     static boolean stopping() {
-        return stats != null && stats.stopping();
+        return Boolean.getBoolean(ServerTransformer.STOPPING);
     }
 
     /**

@@ -10,6 +10,8 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     panic::resume_unwind,
     path::PathBuf,
+    process::{Command, Stdio},
+    sync::mpsc,
     time::{Duration, SystemTime},
 };
 
@@ -47,6 +49,11 @@ macro_rules! servers {
             async fn tells_how_it_ended() {
                 super::run($folder, &ONE_AT_A_TIME, super::tells_how_it_ended).await;
             }
+
+            #[tokio::test]
+            async fn never_runs_without_a_record() {
+                super::run($folder, &ONE_AT_A_TIME, super::never_runs_without_a_record).await;
+            }
         }
     )*};
 }
@@ -75,6 +82,22 @@ servers! {
     neoforge_26_4_1 "neoforge-26.4.1"
 }
 
+/// It has no stats, and runs commands beside its main thread.
+mod vanilla_1_7_10 {
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> =
+        tokio::sync::Mutex::const_new(());
+
+    #[tokio::test]
+    async fn takes_no_commands_in_its_last_save() {
+        super::run(
+            "vanilla-1.7.10",
+            &ONE_AT_A_TIME,
+            super::takes_no_commands_in_its_last_save,
+        )
+        .await;
+    }
+}
+
 /// Runs `test`, and leaves no server behind when it fails.
 async fn run<T: Future<Output = ()> + 'static>(
     name: &'static str,
@@ -88,7 +111,10 @@ async fn run<T: Future<Output = ()> + 'static>(
     let run_folder = folder(name).join("run");
     if let Ok(Some(server)) = Server::find(&run_folder).await {
         let _ = server.kill().await;
-        until(Duration::from_secs(10), async || !server.is_running()).await;
+        until(Duration::from_secs(10), async || {
+            !server.is_running().unwrap()
+        })
+        .await;
     }
     if let Err(error) = result {
         resume_unwind(error.into_panic());
@@ -282,8 +308,10 @@ async fn takes_commands_and_stops(name: &'static str) {
         .unwrap();
     found.stop().await.unwrap();
     test.hear(&mut events, Event::State(State::Stopping)).await;
-    test.wait(&server, "stop", async |server| !server.is_running())
-        .await;
+    test.wait(&server, "stop", async |server| {
+        !server.is_running().unwrap()
+    })
+    .await;
     drop(player);
     test.keeps_the_token(&fs::read_to_string(server.output()).unwrap());
     assert_eq!(server.exit_code(), Some(0));
@@ -305,8 +333,10 @@ async fn stops_while_starting(name: &'static str) {
     let doing = server.stack_trace().await.unwrap();
     assert!(doing.contains("\tat "), "{name}: {doing}");
     server.stop().await.unwrap();
-    test.wait(&server, "stop", async |server| !server.is_running())
-        .await;
+    test.wait(&server, "stop", async |server| {
+        !server.is_running().unwrap()
+    })
+    .await;
     let output = fs::read_to_string(server.output()).unwrap();
     assert!(
         output.contains("Saving worlds") || output.contains("Saving chunks"),
@@ -325,7 +355,7 @@ async fn stops_when_nobody_is_connected(name: &'static str) {
     .await;
     test.wait_until_ready(&server).await;
     assert!(
-        !until(idle * 2, async || !server.is_running()).await,
+        !until(idle * 2, async || !server.is_running().unwrap()).await,
         "{name} stopped with somebody connected"
     );
     drop(server);
@@ -335,7 +365,7 @@ async fn stops_when_nobody_is_connected(name: &'static str) {
         .unwrap()
         .expect("still running");
     test.wait(&server, "stop by itself", async |server| {
-        !server.is_running()
+        !server.is_running().unwrap()
     })
     .await;
     let output = fs::read_to_string(server.output()).unwrap();
@@ -387,9 +417,85 @@ async fn tells_how_it_ended(name: &'static str) {
     })
     .await;
     server.kill().await.unwrap();
-    test.wait(&server, "stop", async |server| !server.is_running())
-        .await;
+    test.wait(&server, "stop", async |server| {
+        !server.is_running().unwrap()
+    })
+    .await;
     assert_eq!(test.ended().await, End::Killed, "{name}");
+}
+
+/// As when we crash right after we started Java, or may not look at it. The next start sees no server,
+/// so the two would share a world.
+async fn never_runs_without_a_record(name: &'static str) {
+    let test = Test::new(name);
+    let (sender, started) = mpsc::channel();
+    let start = test.launch(Duration::ZERO).start_with(move |launch| {
+        let java = Command::new(launch.java)
+            .args(launch.args)
+            .current_dir(launch.folder)
+            .stdin(Stdio::null())
+            .stdout(launch.output.try_clone()?)
+            .stderr(launch.output)
+            .spawn()?;
+        sender.send(java).unwrap();
+        Ok(i32::MAX as u32)
+    });
+    assert!(start.await.is_err());
+    let mut java = started.recv().unwrap();
+
+    let server = test.start(Duration::ZERO).await;
+    let ended = until(Duration::from_secs(60), async || {
+        java.try_wait().unwrap().is_some()
+    })
+    .await;
+    if !ended {
+        java.kill().unwrap();
+        java.wait().unwrap();
+        panic!("{name} runs, and nobody can find it");
+    }
+    test.wait_until_ready(&server).await;
+    server.stop().await.unwrap();
+    test.wait(&server, "stop", async |server| {
+        !server.is_running().unwrap()
+    })
+    .await;
+    assert_eq!(test.ended().await, End::Stopped, "{name}");
+}
+
+async fn takes_no_commands_in_its_last_save(name: &'static str) {
+    let test = Test::new(name);
+    let server = test.start(Duration::ZERO).await;
+    test.wait(&server, "take a connection", async |server| {
+        server.state().await.is_ok()
+    })
+    .await;
+    test.wait_until_ready(&server).await;
+    assert!(matches!(server.stats().await, Err(RemoteError::Refused(_))));
+    server.stop().await.unwrap();
+    let mut answers = Vec::new();
+    let gone = until(LIMIT, async || {
+        // Again and again, as its last save does not take long.
+        for _ in 0..1000 {
+            match server.run("list").await {
+                Err(RemoteError::Disconnected) => return true,
+                answer => answers.push(answer.is_ok()),
+            }
+        }
+        false
+    })
+    .await;
+    assert!(gone, "{name} did not stop");
+    let refused = answers.iter().position(|answered| !answered);
+    let refused = refused.expect("it says no while it saves");
+    assert!(!answers[refused..].contains(&true), "{name}: {answers:?}");
+    server.stop().await.unwrap_err();
+    test.wait(&server, "stop", async |server| {
+        !server.is_running().unwrap()
+    })
+    .await;
+    let output = fs::read_to_string(server.output()).unwrap();
+    assert!(!output.contains("The stop command failed"), "{output}");
+    assert_eq!(test.ended().await, End::Stopped, "{name}");
 }
 
 struct Test {
@@ -497,7 +603,7 @@ impl Test {
         let server = start.start().await.unwrap();
         assert_eq!(Server::ended(&self.run_folder()).await.unwrap(), None);
         self.wait(&server, "stop by itself", async |server| {
-            !server.is_running()
+            !server.is_running().unwrap()
         })
         .await;
         self.ended().await
@@ -552,7 +658,8 @@ impl Test {
                 "{}: {output}",
                 self.name
             );
-            is_done || !(what.starts_with("stop") || server.is_running())
+            is_done
+                || !(what.starts_with("stop") || server.is_running().unwrap())
         })
         .await;
         if !is_done {

@@ -6,17 +6,25 @@ import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.util.Properties;
 
-/** Loaded by Java before Minecraft. Its one argument is the run folder. */
+/** Loaded by Java before Minecraft. Told which start this is, and the run folder. */
 public final class Agent {
+    private static final String RECORDED = "recorded-";
+    private static final long RECORDED_WITHIN_NANOS = 30_000_000_000L;
+
     private Agent() {}
 
-    public static void premain(String runFolder, Instrumentation instrumentation) {
+    public static void premain(String told, Instrumentation instrumentation) {
+        int space = told.indexOf(' ');
+        File folder = new File(told.substring(space + 1));
+        if (!isRecorded(new File(folder, RECORDED + told.substring(0, space)))) {
+            System.err.println("[copal-run] Nobody wrote down that this Java runs, so it ends");
+            Runtime.getRuntime().halt(1);
+        }
         // Java refuses to start when this method throws, and Minecraft matters more than we do.
         try {
             // The output is a file. Paper would look for a terminal anyway, even while it shuts down,
             // and that can crash Java.
             System.setProperty("terminal.jline", "false");
-            File folder = new File(runFolder);
             Properties settings = new Properties();
             try (InputStream file = Files.newInputStream(new File(folder, "agent.properties").toPath())) {
                 settings.load(file);
@@ -34,5 +42,25 @@ public final class Agent {
         } catch (Throwable error) {
             System.err.println("[copal-run] Not connected to this server: " + error);
         }
+    }
+
+    /**
+     * The program that started us may have crashed before it wrote down which process we are. Then
+     * nobody can find this server, and the next start would run a second one on the same world. So
+     * Minecraft waits for the note that comes after that.
+     */
+    private static boolean isRecorded(File note) {
+        long started = System.nanoTime();
+        while (!note.exists()) {
+            if (System.nanoTime() - started > RECORDED_WITHIN_NANOS) {
+                return false;
+            }
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException stop) {
+                return false;
+            }
+        }
+        return true;
     }
 }
