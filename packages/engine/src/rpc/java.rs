@@ -118,7 +118,7 @@ fn install_failure<E>(version: u32, error: crate::Error) -> Failure<E>
 where
     E: From<JavaNotAvailable> + From<JavaDownloadFailed>,
 {
-    if let Some(mcrun::JavaError::NoJava(_)) = error.downcast_ref() {
+    if let Some(copal_run::JavaError::NoJava(_)) = error.downcast_ref() {
         fail(JavaNotAvailable { version })
     } else if crate::error_code(&error) == "network_error" {
         fail(JavaDownloadFailed {
@@ -141,7 +141,7 @@ mod tests {
     fn an_install_fails_as_the_call_declares() {
         use super::super::engine_rpcs::InstallJavaError as Error;
 
-        let none = crate::Error::from(mcrun::JavaError::NoJava(99))
+        let none = crate::Error::from(copal_run::JavaError::NoJava(99))
             .context("no package");
         assert!(matches!(
             install_failure::<Error>(99, none),
@@ -149,8 +149,9 @@ mod tests {
                 version: 99
             }))
         ));
-        let down =
-            crate::Error::from(mcrun::JavaError::Download("cut off".into()));
+        let down = crate::Error::from(copal_run::JavaError::Download(
+            "cut off".into(),
+        ));
         assert!(matches!(
             install_failure::<Error>(21, down),
             Failure::Fail(Error::JavaDownloadFailed(_))

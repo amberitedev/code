@@ -11,8 +11,8 @@ import * as NodePath from 'node:path'
 
 import { codeOnly } from './rust-source.ts'
 
-// mcrun's tests run real Minecraft servers, which announce nothing. All their waiting is in here.
-const WAITS_FOR_MINECRAFT = 'packages/mcrun/tests/waiting/mod.rs'
+// copal-run's tests run real Minecraft servers, which announce nothing. All their waiting is in here.
+const WAITS_FOR_MINECRAFT = 'packages/copal/run/tests/waiting/mod.rs'
 const QUARANTINE = /^\s*\/\/ quarantine: #\d+ \S/
 // `cfg(test)`, or `cfg(all(..., test, ...))`: compiled only into tests.
 const TEST_CFG =

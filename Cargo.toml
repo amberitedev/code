@@ -8,7 +8,6 @@ members = [
   "packages/copal/*",
   "packages/engine",
   "packages/instances",
-  "packages/mcrun",
   "packages/minecraft-meta-manifest",
   "packages/modrinth-content-management",
   "packages/modrinth-skin-rendering",
@@ -46,6 +45,7 @@ cidre = { version = "0.29.0", default-features = false, features = ["macos_15_0"
 clap = "4.6.7"
 color-eyre = "0.6.5"
 connect = { path = "packages/connect" }
+copal-run = { path = "packages/copal/run" }
 copal-sandbox = { path = "packages/copal/sandbox" }
 dashmap = "6.2.1"
 data-url = "0.3.2"
@@ -85,7 +85,6 @@ json5 = "1.3.3"
 keyring = "4.1.1"
 libc = "0.2.191"
 libseccomp = "0.4.0"
-mcrun = { path = "packages/mcrun" }
 minecraft-meta-manifest = { path = "packages/minecraft-meta-manifest" }
 modrinth-content-management = { path = "packages/modrinth-content-management" }
 modrinth-skin-rendering = { path = "packages/modrinth-skin-rendering" }
