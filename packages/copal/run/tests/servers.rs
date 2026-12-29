@@ -45,6 +45,12 @@ macro_rules! servers {
                 super::run($folder, &ONE_AT_A_TIME, super::stops_when_nobody_is_connected).await;
             }
 
+            #[cfg(target_os = "linux")]
+            #[tokio::test]
+            async fn a_cut_write_leaves_the_old_data() {
+                super::run($folder, &ONE_AT_A_TIME, super::a_cut_write_leaves_the_old_data).await;
+            }
+
             #[tokio::test]
             async fn tells_how_it_ended() {
                 super::run($folder, &ONE_AT_A_TIME, super::tells_how_it_ended).await;
@@ -413,6 +419,64 @@ fn chunks(world: &Path) -> usize {
     held.sum()
 }
 
+/// What a power cut does to a file that is being written, without the power cut.
+#[cfg(target_os = "linux")]
+async fn a_cut_write_leaves_the_old_data(name: &'static str) {
+    let test = Test::new(name);
+    let server = test.start(Duration::ZERO).await;
+    test.wait_until_ready(&server).await;
+    // Names that do not compress well.
+    let add = async |from: u32, to: u32| {
+        for number in from..to {
+            let name = number.wrapping_mul(2_654_435_761);
+            let add = format!("scoreboard objectives add x{name:08x} dummy");
+            server.run(&add).await.unwrap();
+        }
+        server.run("save-all flush").await.unwrap();
+        let_run(Duration::from_secs(2)).await;
+    };
+    add(0, 1).await;
+    let file = test.saved("scoreboard.dat");
+    let before = fs::read(&file).unwrap();
+
+    largest_file(server.pid(), 512);
+    add(1, 300).await;
+    largest_file(server.pid(), libc::RLIM_INFINITY);
+    assert!(before.len() < 512, "{name}: {}", before.len());
+    assert!(fs::read(&file).unwrap() == before, "{name} lost {file:?}");
+
+    add(300, 301).await;
+    assert!(fs::metadata(&file).unwrap().len() > 512, "{name}");
+    let folder = fs::read_dir(file.parent().unwrap()).unwrap();
+    for left in folder.map(|entry| entry.unwrap().path()) {
+        let left = left.to_string_lossy().into_owned();
+        assert!(!left.ends_with(".copal-run"), "{name} left {left}");
+    }
+    server.stop().await.unwrap();
+    test.wait(&server, "stop", async |server| !server.is_running())
+        .await;
+    assert_eq!(test.ended().await, End::Stopped);
+}
+
+/// Every longer write of that process fails halfway.
+#[cfg(target_os = "linux")]
+fn largest_file(pid: u32, bytes: libc::rlim_t) {
+    let limit = libc::rlimit {
+        rlim_cur: bytes,
+        rlim_max: libc::RLIM_INFINITY,
+    };
+    // SAFETY: `limit` lives longer than the call, and it asks for nothing back.
+    let set = unsafe {
+        libc::prlimit(
+            pid.cast_signed(),
+            libc::RLIMIT_FSIZE,
+            &raw const limit,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
+}
+
 async fn stops_while_starting(name: &'static str) {
     let test = Test::new(name);
     let server = test.start(Duration::ZERO).await;
@@ -703,6 +767,23 @@ impl Test {
         assert!(!found.is_empty());
         found.sort();
         found
+    }
+
+    /// Where that is differs per version.
+    #[cfg(target_os = "linux")]
+    fn saved(&self, name: &str) -> PathBuf {
+        let mut folders = vec![self.folder.join("world")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.file_name().is_some_and(|file| file == name) {
+                    return path;
+                }
+            }
+        }
+        panic!("{} never saved {name}", self.name);
     }
 
     fn run_folder(&self) -> PathBuf {

@@ -48,6 +48,7 @@ It is async, on [tokio](https://tokio.rs), and built with [rsfx](https://github.
 - **Nothing is forgotten.** A server saves and stops when no program has been connected for 10 minutes.
 - **Games too.** `Start::game` runs one, finds it again and closes it.
 - **Your sandbox.** With `start_with` you start Java yourself, such as in a sandbox or as another user, and the rest works the same.
+- **Saved data survives a power cut.** Minecraft writes what mods, maps, scores and raids save right over the old file, so a power cut in the middle loses it. The agent has it write a new file beside the old one, force that to the disk, and only then put it in its place. NeoForge does this by itself. If a version does not fit, it saves as it always did.
 - **Any version.** If Minecraft changes so much that commands no longer work, the server still runs and `state` says why. If only the stats no longer work, everything else does.
 
 ## How your program reaches a server
