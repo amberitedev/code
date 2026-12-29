@@ -1,0 +1,32 @@
+name: proof
+# Throwaway: does Minecraft itself stop a second server on the same world?
+on:
+  push:
+    branches: [proof/copal-run-lock]
+permissions:
+  contents: read
+jobs:
+  lock:
+    strategy:
+      fail-fast: false
+      matrix:
+        servers:
+          - vanilla-1.7.10 vanilla-1.8.9 vanilla-1.12.2 vanilla-1.13.2 vanilla-1.14.4 vanilla-1.15.2 paper-1.12.2 forge-1.12.2
+          - vanilla-1.16.5 vanilla-1.18.2 vanilla-1.20.1 vanilla-1.21.1 vanilla-26.4.1 paper-1.16.5 paper-1.21.1 paper-26.4.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+            25
+      - run: |
+          for s in ${{ matrix.servers }}; do bash proof/servers.sh "$RUNNER_TEMP/servers" $s || echo "could not get $s"; done
+          python3 proof/lock.py "$RUNNER_TEMP/servers" ${{ matrix.servers }}
