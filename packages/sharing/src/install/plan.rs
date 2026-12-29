@@ -1,7 +1,7 @@
 use shared::Side;
 
-use crate::sharing::rules::CONFIG_FILE_TYPE;
-use crate::sharing::versions::SharedVersion;
+use crate::rules::CONFIG_FILE_TYPE;
+use crate::versions::SharedVersion;
 use rsfx::import;
 
 import!({ ExternalFile } from "@amberite/contracts/backend");
@@ -148,11 +148,11 @@ pub fn install_plan<S>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sharing::install::config_update;
+    use crate::install::config_update;
     use shared::Hash;
     import!({ VersionContent, VersionManifest } from "@amberite/contracts/backend");
 
-    use crate::sharing::versions::removed_path;
+    use crate::versions::removed_path;
 
     fn manifest(file_type: &str, file_name: &str, sha256: u8) -> ExternalFile {
         ExternalFile {
@@ -181,7 +181,7 @@ mod tests {
                         removed_path("mods", "gone.jar").unwrap(),
                     ],
                     game_version: "1.21.1".into(),
-                    loader: crate::sharing::versions::loader("fabric").unwrap(),
+                    loader: crate::versions::loader("fabric").unwrap(),
                     loader_version: "0.16.0".into(),
                 },
                 version_hash: Hash([0; 32]).into(),

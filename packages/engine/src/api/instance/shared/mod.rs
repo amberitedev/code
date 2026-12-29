@@ -24,9 +24,9 @@ rsfx::import!({
 } from "@amberite/contracts/backend");
 rsfx::import!({ SHAREABLE_CONFIG_EXTENSIONS } from "@amberite/contracts/rules");
 pub(crate) const CONFIG_FILE_EXTENSIONS: &[&str] = SHAREABLE_CONFIG_EXTENSIONS;
-pub(crate) use crate::sharing::rules::CONFIG_FILE_TYPE;
-use crate::sharing::rules::ShareScope;
-use crate::sharing::versions::SharedVersion;
+pub(crate) use sharing::rules::CONFIG_FILE_TYPE;
+use sharing::rules::ShareScope;
+use sharing::versions::SharedVersion;
 pub(crate) const CONFIG_SYNC_ENABLED: bool = true;
 pub(crate) const CONFIG_DIRECTORY: &str = "config";
 

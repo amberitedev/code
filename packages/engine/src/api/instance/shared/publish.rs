@@ -5,11 +5,11 @@ use super::report::{PublishReport, PublishReportFile};
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool;
-use crate::sharing::diff::modpack_external_files;
-use crate::sharing::push;
-use crate::sharing::shares::{Age, ReadShare};
 use futures::{StreamExt, TryStreamExt};
 use sha2::{Digest, Sha256};
+use sharing::diff::modpack_external_files;
+use sharing::push;
+use sharing::shares::{Age, ReadShare};
 
 rsfx::import!({ MAX_SHARE_BYTES } from "@amberite/contracts/limits");
 rsfx::import!({ Share, ShareIcon } from "@amberite/contracts/backend");
@@ -212,7 +212,7 @@ pub async fn get_shared_instance_publish_preview(
     let diffs =
         shared_instance_publish_diffs(&metadata, version, &snapshot, state)
             .await?;
-    let shared = crate::sharing::versions::configs(version)
+    let shared = sharing::versions::configs(version)
         .map(|file| file.file_name.as_str())
         .collect::<HashSet<_>>();
     let mut files = snapshot.shared_files;
@@ -274,7 +274,7 @@ pub(super) async fn shared_instance_install_modpack(
     content: &VersionContent,
     state: &Engine,
 ) -> crate::Result<Option<crate::install::SharedInstanceInstallModpack>> {
-    let Some(modpack_id) = crate::sharing::versions::modpack_id(content) else {
+    let Some(modpack_id) = sharing::versions::modpack_id(content) else {
         return Ok(None);
     };
     let modpack_version = state.modrinth.version(modpack_id).await?.ok_or(
@@ -343,7 +343,7 @@ pub(super) async fn current_shared_content(
                 && entry.source_kind == ContentSourceKind::Local);
         if !include_entry
             || !entry.enabled
-            || !crate::sharing::rules::shares_content(entry.project_type.into())
+            || !sharing::rules::shares_content(entry.project_type.into())
             || (state.side == shared::Side::Server
                 && entry.client_requirement
                     == crate::state::ContentRequirement::Unsupported)
@@ -1266,9 +1266,9 @@ pub(super) async fn collect_shareable_files(
         shared::Side::Server => MAX_SERVER_LISTED,
     };
     let listed = tokio::task::spawn_blocking(move || {
-        crate::sharing::rules::list_shareable(
+        sharing::rules::list_shareable(
             share_scope(side),
-            &crate::sharing::rules::DiskFolder(&instance_path),
+            &sharing::rules::DiskFolder(&instance_path),
             &BTreeSet::default(),
             limit,
         )

@@ -2,7 +2,7 @@
 //! versions go, which are updated in place, which come, and which carried files are removed,
 //! rewritten or added. The App applies member updates and owner restores with it, and Core
 //! applies restores of a server's own share. Which content counts as current (what an update may
-//! replace, see [`crate::sharing::history::restore`]) and how each change is written stay with each side.
+//! replace, see [`crate::history::restore`]) and how each change is written stay with each side.
 
 use std::collections::HashMap;
 use std::hash::Hash;

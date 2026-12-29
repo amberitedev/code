@@ -35,11 +35,11 @@ use rsfx::schedule::{Options, Schedule};
 use shared::Hash;
 use sharing_storage::client::{StoreClient, StoreError};
 
-use crate::sharing::backend::BackendCallError;
-use crate::sharing::crypto;
-use crate::sharing::rules::ShareScope;
-use crate::sharing::shares::{Caller, ShareBackend, Unavailable};
-use crate::sharing::versions::{
+use crate::backend::BackendCallError;
+use crate::crypto;
+use crate::rules::ShareScope;
+use crate::shares::{Caller, ShareBackend, Unavailable};
+use crate::versions::{
     InvalidManifest, SharedVersion, check, configs, loader, loader_name,
     objects_of,
 };
@@ -540,7 +540,7 @@ async fn with_kept_configs(
         match path {
             Some(path) => files.push(PushFile {
                 file_name,
-                file_type: crate::sharing::rules::CONFIG_FILE_TYPE.to_owned(),
+                file_type: crate::rules::CONFIG_FILE_TYPE.to_owned(),
                 path,
             }),
             None => dropped.push(file_name),

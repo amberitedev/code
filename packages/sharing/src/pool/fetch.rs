@@ -7,8 +7,8 @@ use sharing_storage::client::{StoreClient, StoreError};
 use tokio::io::AsyncReadExt;
 
 use super::PoolFile;
-use crate::sharing::backend::Backend;
-use crate::sharing::crypto::{DecryptError, Decryptor};
+use crate::backend::Backend;
+use crate::crypto::{DecryptError, Decryptor};
 use crate::{FaultKind, StoreHost, backend_rpcs};
 
 const PIPE_SIZE: usize = 256 * 1024;

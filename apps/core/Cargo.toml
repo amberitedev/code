@@ -58,6 +58,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 # Free disk space, checked before backups and the store write.
 shared = { workspace = true }
+sharing = { workspace = true }
 # The shared file pool's store, run as `copal store`, and the ticket keys it shares with Core.
 sharing-storage = { workspace = true }
 # Listening on IPv6 next to IPv4.
@@ -83,6 +84,7 @@ zip = { workspace = true }
 
 [dev-dependencies]
 engine = { workspace = true, features = ["testing"] }
+sharing = { workspace = true, features = ["testing"] }
 sharing-storage = { workspace = true, features = ["testing"] }
 tower = { version = "0.5.2", features = ["util"] }
 

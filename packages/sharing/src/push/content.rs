@@ -6,12 +6,12 @@
 
 use std::collections::HashSet;
 
-use crate::sharing::install::ModpackFile;
+use crate::install::ModpackFile;
 use rsfx::import;
 
 import!({ RemovedFile } from "@amberite/contracts/backend");
 
-use crate::sharing::versions::removed_path;
+use crate::versions::removed_path;
 
 /// One content file members get from the owner's instance or server, as its side reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]

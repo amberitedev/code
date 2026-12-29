@@ -6,8 +6,8 @@ mod held;
 use rsfx::http::Bytes;
 use rsfx::import;
 
-use crate::sharing::backend::{Backend, BackendCallError};
-use crate::sharing::versions::SharedVersion;
+use crate::backend::{Backend, BackendCallError};
+use crate::versions::SharedVersion;
 
 import!({
     BackendError, BackendRpcs, InstanceVersion, Share, ShareIcon

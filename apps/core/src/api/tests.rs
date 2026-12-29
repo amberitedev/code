@@ -759,7 +759,7 @@ async fn the_cli_leaves_the_account_before_it_unpairs() {
         BackendError, BackendRpcs, CoreRemoved, Unavailable, UnavailableReason
     } from "@amberite/contracts/backend");
     use backend_rpcs::LeaveAccount;
-    use engine::sharing::backend::fake::FakeBackend;
+    use sharing::backend::fake::FakeBackend;
     rsfx::rpc::rpc_group!(struct Leave { LeaveAccount });
 
     // The backend is down for the first `LeaveAccount`, then has already removed the Core.
@@ -1211,7 +1211,7 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
         "externalFiles": [],
     })
     .to_string();
-    let fake = engine::sharing::backend::fake::FakeBackend::default();
+    let fake = sharing::backend::fake::FakeBackend::default();
     let answering = fake.clone();
     let latest = move |request: GetLatestShareVersion,
                        context: rsfx::rpc::RpcContext| {

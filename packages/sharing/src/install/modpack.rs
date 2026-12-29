@@ -1,9 +1,9 @@
-use crate::sharing::rules::{CONFIG_FILE_TYPE, content_folder, content_type};
+use crate::rules::{CONFIG_FILE_TYPE, content_folder, content_type};
 use rsfx::import;
 
 import!({ RemovedFile, VersionContent } from "@amberite/contracts/backend");
 
-use crate::sharing::versions::{RemovedFileRules, SharedVersion};
+use crate::versions::{RemovedFileRules, SharedVersion};
 
 /// A file a version's modpack places, as the caller read it from the modpack: an index entry or
 /// an override alike. `S` is how the caller gets its bytes, such as the index entry or the
@@ -132,7 +132,7 @@ mod tests {
     use shared::Hash;
     import!({ ExternalFile, VersionManifest } from "@amberite/contracts/backend");
 
-    use crate::sharing::versions::removed_path;
+    use crate::versions::removed_path;
 
     fn version(
         modrinth_ids: &[&str],
@@ -148,7 +148,7 @@ mod tests {
                     modpack_id: Some("pack".into()),
                     removed_files: removed,
                     game_version: "1.21.1".into(),
-                    loader: crate::sharing::versions::loader("fabric").unwrap(),
+                    loader: crate::versions::loader("fabric").unwrap(),
                     loader_version: "0.16.0".into(),
                 },
                 version_hash: Hash([0; 32]).into(),

@@ -17,8 +17,8 @@ use modrinth_content_management::{
     LoaderReference, diff_configuration, diff_content_sets,
 };
 
-use crate::sharing::install::{ModpackFile, split_content};
-use crate::sharing::rules::{CONFIG_FILE_TYPE, content_type};
+use crate::install::{ModpackFile, split_content};
+use crate::rules::{CONFIG_FILE_TYPE, content_type};
 use rsfx::import;
 
 import!({ ExternalFile, VersionContent } from "@amberite/contracts/backend");

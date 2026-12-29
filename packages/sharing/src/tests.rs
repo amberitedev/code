@@ -3,14 +3,14 @@
 //! RPCs it calls from a local fake backend.
 use std::path::Path;
 
-use crate::sharing::backend::fake::FakeBackend;
-use crate::sharing::backend::{Backend, BackendCallError};
-use crate::sharing::push::{
+use crate::backend::fake::FakeBackend;
+use crate::backend::{Backend, BackendCallError};
+use crate::push::{
     self, KeptConfigs, LocateConfig, PushError, PushFile, Target,
 };
-use crate::sharing::rules::ShareScope;
-use crate::sharing::shares::{Caller, ShareBackend, Unavailable, delete_share};
-use crate::sharing::versions::{SharedVersion, loader};
+use crate::rules::ShareScope;
+use crate::shares::{Caller, ShareBackend, Unavailable, delete_share};
+use crate::versions::{SharedVersion, loader};
 use rsfx::import;
 use rsfx::rpc::{RpcServer, rpc_group};
 use serde_json::json;

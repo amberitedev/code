@@ -20,12 +20,12 @@ use std::{
 };
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
-use engine::sharing::backend::{Backend, BackendCallError};
-use engine::sharing::shares::{Caller, ShareBackend};
 use engine::{BackendSession, BackendSessionKind, Sessions};
 use rsfx::Never;
 use rsfx::rpc::{Member, Rpc, Unary};
 use rsfx::schedule::{Options, Schedule};
+use sharing::backend::{Backend, BackendCallError};
+use sharing::shares::{Caller, ShareBackend};
 use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -512,7 +512,7 @@ impl Sync {
                     backend: self.backend(key).map_err(failure)?,
                     caller: Caller::Core,
                 };
-                engine::sharing::shares::delete_share(&shares, share_id)
+                sharing::shares::delete_share(&shares, share_id)
                     .await
                     .map_err(failure)
             }
@@ -611,8 +611,8 @@ impl Sync {
 
 #[cfg(test)]
 mod tests {
-    use engine::sharing::backend::fake::FakeBackend;
     use rsfx::rpc::rpc_group;
+    use sharing::backend::fake::FakeBackend;
 
     use super::*;
     use crate::db;

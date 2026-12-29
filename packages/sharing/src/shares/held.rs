@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{ReadShare, ShareBackend, Unavailable};
-use crate::sharing::backend::BackendCallError;
+use crate::backend::BackendCallError;
 
 rsfx::import!({ SharedInstanceSummary } from "@amberite/contracts/backend");
 

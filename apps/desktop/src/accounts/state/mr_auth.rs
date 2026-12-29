@@ -2,9 +2,9 @@ use crate::accounts::self_hosted::{client, set_sessions};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use engine::Sessions;
 use engine::self_hosted::accounts::api;
-use engine::sharing::backend::BackendCallError;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
+use sharing::backend::BackendCallError;
 
 rsfx::import!({ BackendError, BackendRpcs } from "@amberite/contracts/backend");
 
@@ -190,7 +190,7 @@ mod tests {
     use super::*;
     use crate::live::MainSocket;
     use backend_rpcs::RefreshSession;
-    use engine::sharing::backend::fake::FakeBackend;
+    use sharing::backend::fake::FakeBackend;
 
     rsfx::import!({ InvalidCredentials } from "@amberite/contracts/backend");
     rsfx::rpc::rpc_group!(struct Refresh { RefreshSession });

@@ -8,7 +8,7 @@ use super::publish::{
 };
 use super::*;
 use crate::modrinth::environment;
-use crate::sharing::shares::Age;
+use sharing::shares::Age;
 
 rsfx::import!({ Environment } from "@amberite/contracts/modrinth");
 

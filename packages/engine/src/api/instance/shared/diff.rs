@@ -6,7 +6,7 @@ use super::content::remote_shared_content;
 use super::publish::*;
 use super::types::*;
 use super::*;
-use crate::sharing::diff::{
+use sharing::diff::{
     DiffError, DiffOptions, Disabled, Names, ShareContent, VersionName,
     share_diff,
 };
@@ -239,7 +239,7 @@ pub(super) async fn shared_instance_publish_diffs(
     }
     // A push sends every config still shared as the instance has it, so one the owner edited or
     // deleted is a change to review, as on Core.
-    let shared = crate::sharing::versions::configs(version)
+    let shared = sharing::versions::configs(version)
         .cloned()
         .collect::<Vec<_>>();
     let current =
@@ -290,11 +290,11 @@ fn local_configuration(
 fn published_configuration(version: &SharedVersion) -> ContentSetConfiguration {
     let content = &version.manifest.content;
     ContentSetConfiguration {
-        modpack_version_id: crate::sharing::versions::modpack_id(content)
+        modpack_version_id: sharing::versions::modpack_id(content)
             .map(str::to_owned),
         game_version: content.game_version.clone(),
         loader: LoaderReference {
-            name: crate::sharing::versions::loader_name(content),
+            name: sharing::versions::loader_name(content),
             version: (!content.loader_version.is_empty())
                 .then(|| content.loader_version.clone()),
         },
@@ -307,7 +307,7 @@ pub(super) fn remote_configuration(
 ) -> ContentSetConfiguration {
     let (loader, loader_version) = instance_loader(content);
     ContentSetConfiguration {
-        modpack_version_id: crate::sharing::versions::modpack_id(content)
+        modpack_version_id: sharing::versions::modpack_id(content)
             .map(str::to_owned),
         game_version: content.game_version.clone(),
         loader: LoaderReference {
@@ -344,8 +344,7 @@ mod tests {
                     modpack_id: None,
                     removed_files: Vec::new(),
                     game_version: "1.21.1".into(),
-                    loader: crate::sharing::versions::loader("vanilla")
-                        .unwrap(),
+                    loader: sharing::versions::loader("vanilla").unwrap(),
                     loader_version: String::new(),
                 },
                 version_hash: Hash([0; 32]).into(),

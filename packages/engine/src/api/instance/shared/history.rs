@@ -1,5 +1,5 @@
 //! The owner's local history of a share: each version this App pushed, kept with its files in the
-//! App's content store (`crate::sharing::history`). The History tab reads it, and restoring a
+//! App's content store (`sharing::history`). The History tab reads it, and restoring a
 //! version reads only it, never the pool.
 
 use super::diff::*;
@@ -7,11 +7,11 @@ use super::install::shared_instance_install_data;
 use super::publish::*;
 use super::types::*;
 use super::*;
-use crate::sharing::history::{
+use sharing::history::{
     self, HistoryEntry, HistoryError, HistoryStore, SharedInstanceHistoryEntry,
     restore::Carried,
 };
-use crate::sharing::push::Pushed;
+use sharing::push::Pushed;
 use std::path::{Path, PathBuf};
 
 /// How many entries each share keeps: a number, or `all`. Unset keeps
@@ -79,7 +79,7 @@ fn history_error(error: HistoryError<crate::Error>) -> crate::Error {
 }
 
 /// Records a push of `share_id`, naming what it changed over the version before it
-/// (`crate::sharing::history::record_push`).
+/// (`sharing::history::record_push`).
 pub(super) async fn record_push(
     share_id: &str,
     pushed: &Pushed,
@@ -186,7 +186,7 @@ pub(crate) async fn restore_data(
 }
 
 /// Deletes `version` from the instance's share history. The newest entry is the last push, so it
-/// stays (`crate::sharing::history::delete_older`).
+/// stays (`sharing::history::delete_older`).
 #[tracing::instrument(skip(state))]
 pub async fn delete_shared_instance_version(
     state: &Engine,

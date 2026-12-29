@@ -1,9 +1,9 @@
 use engine::self_hosted::accounts::{api, enabled, origin};
-use engine::sharing::backend::Backend;
 use engine::{
     BackendSession, BackendSessionKind, ErrorKind, ModrinthSession, Sessions,
 };
 use reqwest::Url;
+use sharing::backend::Backend;
 
 use crate::accounts::state::ModrinthCredentials;
 
@@ -106,7 +106,7 @@ mod tests {
     #[tokio::test]
     async fn account_calls_go_to_the_backend_with_the_session() {
         use backend_rpcs::GetAccount;
-        use engine::sharing::backend::fake::FakeBackend;
+        use sharing::backend::fake::FakeBackend;
         rsfx::import!({ AccountState } from "@amberite/contracts/desktop");
         rsfx::rpc::rpc_group!(struct Account { GetAccount });
 
