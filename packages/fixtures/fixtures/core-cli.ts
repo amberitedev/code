@@ -1,4 +1,4 @@
-// A paired Core with a running server, a stopped one, and a backup: what the `copal` commands
+// A paired Core with a running server, a stopped one, and a backup: what the `core-cli` commands
 // have to show. Its data folder is `.data/cores/1`; run the commands on it with `CORE_DATA_DIR`.
 
 import { onCore, server, stack } from '@amberite/fixtures'

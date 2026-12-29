@@ -25,13 +25,13 @@ pub struct Config {
     /// `ACCOUNT_API_URL`. The Amberite backend. `None` until the hosted backend has an address;
     /// a Core without one serves its API but cannot pair or sync.
     pub backend_url: Option<String>,
-    /// `COPAL_UPDATE_URL`. The list of Copal releases, in the shape of GitHub's releases API.
+    /// `CORE_UPDATE_URL`. The list of the Core's releases, in the shape of GitHub's releases API.
     /// Releases are trusted by their signature, not by where they come from.
     pub update_url: String,
-    /// `COPAL_FORWARD_PORTS`. Ask the router to forward Core's port and each running server's.
+    /// `CORE_FORWARD_PORTS`. Ask the router to forward Core's port and each running server's.
     /// On by default; off leaves the router alone.
     pub forward_ports: bool,
-    /// `COPAL_CRASH_REPORTS`. Send Core's crashes to Amberite's Sentry. On by default.
+    /// `CORE_CRASH_REPORTS`. Send Core's crashes to Amberite's Sentry. On by default.
     pub crash_reports: bool,
 }
 
@@ -69,13 +69,13 @@ impl Config {
         if let Some(url) = env("ACCOUNT_API_URL") {
             config.backend_url = Some(url);
         }
-        if let Some(url) = env("COPAL_UPDATE_URL") {
+        if let Some(url) = env("CORE_UPDATE_URL") {
             config.update_url = url;
         }
-        if let Some(forward) = env("COPAL_FORWARD_PORTS") {
+        if let Some(forward) = env("CORE_FORWARD_PORTS") {
             config.forward_ports = is_on(&forward);
         }
-        if let Some(reports) = env("COPAL_CRASH_REPORTS") {
+        if let Some(reports) = env("CORE_CRASH_REPORTS") {
             config.crash_reports = is_on(&reports);
         }
         config.backend_url = config
@@ -138,17 +138,17 @@ pub fn data_dir() -> PathBuf {
         .map_or_else(default_data_dir, PathBuf::from)
 }
 
-/// Where a system service keeps its data on each OS. `copal setup` gives this folder to the
-/// `copal` account.
+/// Where a system service keeps its data on each OS. `core-cli setup` gives this folder to the
+/// `amberite-core` account.
 fn default_data_dir() -> PathBuf {
     if cfg!(windows) {
         std::env::var_os("ProgramData")
             .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
-            .join("Copal")
+            .join("amberite-core")
     } else if cfg!(target_os = "macos") {
-        PathBuf::from("/Library/Application Support/Copal")
+        PathBuf::from("/Library/Application Support/amberite-core")
     } else {
-        PathBuf::from("/var/lib/copal")
+        PathBuf::from("/var/lib/amberite-core")
     }
 }
 

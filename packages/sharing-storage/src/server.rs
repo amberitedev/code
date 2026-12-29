@@ -1,4 +1,4 @@
-//! The store's routes (`StoreApi`), which Copal forwards from its own port. Each takes a ticket.
+//! The store's routes (`StoreApi`), which the Core forwards from its own port. Each takes a ticket.
 
 use std::{
     io::{self, SeekFrom},

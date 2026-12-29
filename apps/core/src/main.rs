@@ -1,4 +1,4 @@
-//! Copal, Amberite's self-hosted Minecraft server manager.
+//! The Core, Amberite's self-hosted Minecraft server manager.
 
 // The engine's share and install futures nest deeper than the default allows.
 #![recursion_limit = "256"]

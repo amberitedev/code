@@ -1,4 +1,4 @@
-// A Core with a history, for trying every `copal` command: Friends SMP (Fabric, shared, four
+// A Core with a history, for trying every `core-cli` command: Friends SMP (Fabric, shared, four
 // backups, two older than 30 days), Minigames and Skyblock running, Creative stopped, Hardcore
 // crashed, Build Contest never started, and Old World deleted with its Java left unused. Events
 // are dated over the past seven weeks. Its data folder is `.data/cores/1`: set `CORE_DATA_DIR`.

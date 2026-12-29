@@ -1,9 +1,9 @@
-//! `copal run`: the launcher. It runs the active version from `versions/` as a child process and
+//! `core-cli run`: the launcher. It runs the active version from `versions/` as a child process and
 //! starts it again whenever it exits to update. A version that has not proven healthy is on
 //! trial: if it does not write its health marker within [`HEALTH_TIMEOUT`], the launcher stops
 //! it, puts the database back, and runs the previous version.
 //!
-//! The launcher is the binary `copal setup` put in place, or the one run by hand in
+//! The launcher is the binary `core-cli setup` put in place, or the one run by hand in
 //! development, and the updater never replaces it. So an old launcher starts every newer Core,
 //! and what it relies on never changes:
 //! - `versions/state.json`, as `versions::State` reads it;
@@ -145,7 +145,7 @@ fn start(paths: &Paths, service: bool) -> Result<(Child, Option<String>)> {
 }
 
 /// Hold the lock that makes this the only launcher on the data folder, for as long as it
-/// supervises. A second `copal run` would otherwise change the state and the database under a
+/// supervises. A second `core-cli run` would otherwise change the state and the database under a
 /// running Core. An account that may not open the data folder can change nothing there, so it
 /// goes on without the lock, and the Core it starts says what is wrong.
 fn lock(paths: &Paths) -> Result<Option<std::fs::File>> {
@@ -171,7 +171,7 @@ fn lock(paths: &Paths) -> Result<Option<std::fs::File>> {
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(std::fs::TryLockError::WouldBlock) => color_eyre::eyre::bail!(
-            "copal run is already running on {}",
+            "core-cli run is already running on {}",
             paths.root().display()
         ),
         Err(std::fs::TryLockError::Error(error)) => Err(error.into()),

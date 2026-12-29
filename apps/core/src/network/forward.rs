@@ -63,7 +63,7 @@ pub struct Report {
 pub struct Network {
     db: SqlitePool,
     api_port: u16,
-    /// `copal setup` opened the firewall.
+    /// `core-cli setup` opened the firewall.
     installed: bool,
     /// Why Core does not talk to the router, also in tests, which must not. `None` while on.
     off: Option<Off>,
@@ -183,7 +183,7 @@ impl Network {
         self.api_port
     }
 
-    /// Whether `copal setup` installed this Core.
+    /// Whether `core-cli setup` installed this Core.
     pub fn installed(&self) -> bool {
         self.installed
     }
@@ -614,16 +614,16 @@ impl Network {
         }
     }
 
-    /// `copal setup` opens the firewall for Core's port and the server ports, and Core never
+    /// `core-cli setup` opens the firewall for Core's port and the server ports, and Core never
     /// changes it, so after setup it is open as far as Core knows.
     fn firewall(&self) -> Firewall {
         if self.installed {
             Firewall::Open
         } else {
             Firewall::Unsure {
-                found: "Core runs without copal setup, which opens it".into(),
+                found: "Core runs without core-cli setup, which opens it".into(),
                 fix: vec![
-                    "Run copal doctor fix as admin. It opens the firewall for Core's port and the server ports."
+                    "Run core-cli doctor fix as admin. It opens the firewall for Core's port and the server ports."
                         .into(),
                 ],
             }

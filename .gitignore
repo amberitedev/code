@@ -98,8 +98,6 @@ apps/frontend/src/public/robots.txt
 .omc/
 
 
-# Worktree-local Core state
-/apps/core/.copal/
 references/
 
 # Vitest's local cache

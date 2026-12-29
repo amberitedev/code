@@ -1,14 +1,16 @@
-//! The data folder. Its layout is the isolation story: Core runs as the `copal` OS account and
-//! every server and custom Java runs as `copal-servers`, which may touch only what
-//! [`FOLDERS`] grants it. `copal setup` creates the folders with these permissions (see
-//! `daemon::folders`); nothing else may put a file Core trusts somewhere `copal-servers` can write.
+//! The data folder. Its layout is the isolation story: Core runs as the `amberite-core` OS account
+//! and every server and custom Java runs as `amberite-servers`, which may touch only what
+//! [`FOLDERS`] grants it. `core-cli setup` creates the folders with these permissions (see
+//! `daemon::folders`); nothing else may put a file Core trusts somewhere `amberite-servers` can
+//! write.
 //!
-//! The data folder itself is owned by `copal` and only listable by others. Besides the folders it
-//! holds `config.toml` and, on Linux and macOS, `copal.sock`, the local socket.
+//! The data folder itself is owned by `amberite-core` and only listable by others. Besides the
+//! folders it holds `config.toml` and, on Linux and macOS, `core.sock`, the local socket.
 
 use std::path::{Path, PathBuf};
 
-/// What the `copal-servers` account may do with a folder. The `copal` account owns every folder.
+/// What the `amberite-servers` account may do with a folder. The `amberite-core` account owns every
+/// folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServersAccess {
     None,
@@ -158,7 +160,7 @@ impl Paths {
         self.root.join("db").join("core.lock")
     }
 
-    /// What `copal setup` recorded. See `daemon::install::InstallRecord`.
+    /// What `core-cli setup` recorded. See `daemon::install::InstallRecord`.
     pub fn install_record(&self) -> PathBuf {
         self.root.join("db").join("install.toml")
     }
@@ -169,7 +171,7 @@ impl Paths {
         if cfg!(windows) {
             PathBuf::from(self.pipe_name(""))
         } else {
-            self.root.join("copal.sock")
+            self.root.join("core.sock")
         }
     }
 
@@ -189,7 +191,10 @@ impl Paths {
             .unwrap_or_else(|_| self.root.clone());
         let hash =
             Sha256::digest(root.to_string_lossy().to_lowercase().as_bytes());
-        format!(r"\\.\pipe\copal-{}{suffix}", hex::encode(&hash[..6]))
+        format!(
+            r"\\.\pipe\amberite-core-{}{suffix}",
+            hex::encode(&hash[..6])
+        )
     }
 
     /// Run state the shim writes for one server.
@@ -255,7 +260,7 @@ impl Paths {
         self.root.join("servers")
     }
 
-    /// One server's folder: the only place `copal-servers` can write.
+    /// One server's folder: the only place `amberite-servers` can write.
     pub fn server(&self, server_id: &str) -> PathBuf {
         self.servers().join(server_id)
     }

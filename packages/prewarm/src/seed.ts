@@ -26,7 +26,7 @@ const ONLY_WAIT_MS = 45 * 60_000
 // A checkout that built the App and Core compiled every crate they use, build-time ones such as
 // tauri-codegen included. One that only ran a crate's tests leaves those to compile.
 // Found in `deps`, which a copy brings: one that then only ran tests still has them all.
-const PROGRAMS = ['amberite_app', 'copal']
+const PROGRAMS = ['amberite_app', 'core_cli']
 const SEED_LOCK = 'seed.lock'
 
 /**

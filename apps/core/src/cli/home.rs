@@ -1,4 +1,4 @@
-//! `copal` typed alone: the commands. With `--json`, where this Core is on the way to being
+//! `core-cli` typed alone: the commands. With `--json`, where this Core is on the way to being
 //! used, and the one next step, for scripts.
 
 use crate::core_rpcs::{CheckHealth, GetPairing};
@@ -24,7 +24,7 @@ struct Home {
     version: Option<String>,
     /// Null when Core did not say.
     paired: Option<bool>,
-    /// The one next command. `copal setup` takes an admin.
+    /// The one next command. `core-cli setup` takes an admin.
     next: &'static str,
 }
 
@@ -39,9 +39,11 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
 async fn look(client: &Client) -> Home {
     let Ok(health) = client.call(CheckHealth {}).await else {
         let (state, next) = match service::state() {
-            service::State::NotRegistered => (Place::NotSetUp, "copal setup"),
+            service::State::NotRegistered => {
+                (Place::NotSetUp, "core-cli setup")
+            }
             service::State::Stopped | service::State::Running => {
-                (Place::NotRunning, "copal doctor")
+                (Place::NotRunning, "core-cli doctor")
             }
         };
         return Home {
@@ -57,20 +59,20 @@ async fn look(client: &Client) -> Home {
             state: Place::Running,
             version,
             paired: Some(true),
-            next: "copal status",
+            next: "core-cli status",
         },
         Ok(_) => Home {
             state: Place::NotPaired,
             version,
             paired: Some(false),
-            next: "copal login",
+            next: "core-cli login",
         },
         // It runs: health said so. What it would not say is whether it is paired.
         Err(_) => Home {
             state: Place::Running,
             version,
             paired: None,
-            next: "copal doctor",
+            next: "core-cli doctor",
         },
     }
 }

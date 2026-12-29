@@ -103,11 +103,11 @@ fn describe(error: &Value) -> String {
             }
         }
         .to_owned(),
-        "EulaNotAccepted" => "accept the Minecraft EULA (https://aka.ms/MinecraftEULA) first, in Amberite or with copal start <server> --accept-eula".to_owned(),
+        "EulaNotAccepted" => "accept the Minecraft EULA (https://aka.ms/MinecraftEULA) first, in Amberite or with core-cli start <server> --accept-eula".to_owned(),
         "NoPorts" => "Core is out of server ports".to_owned(),
         "PairingUnavailable" => match error["reason"].as_str() {
             Some("paired") => "This Core is already paired. To pair it with another account, remove it in Amberite under Settings, Cores, first.".to_owned(),
-            _ => "Core could not get a new code from Amberite yet. It keeps trying: run copal login in a minute. copal logs says why.".to_owned(),
+            _ => "Core could not get a new code from Amberite yet. It keeps trying: run core-cli login in a minute. core-cli logs says why.".to_owned(),
         },
         "InvalidName" => "a name has 1 to 64 characters".to_owned(),
         "FreshTicketNeeded" => "sign in again in Amberite to confirm this".to_owned(),

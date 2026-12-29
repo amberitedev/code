@@ -153,7 +153,7 @@ store_errors! {
     GetObjectError { TicketRefused, StoreBusy, EgressSpent, NotHeld, RangeNotSatisfiable, StoreFailed }
 }
 
-/// Reaches Cores' stores. Keep one for the life of the process (the App, Copal and the store
+/// Reaches Cores' stores. Keep one for the life of the process (the App, the Core and the store
 /// each hold one): it reuses a connection per Core and remembers which of a Core's addresses last
 /// connected.
 pub struct StoreClient {

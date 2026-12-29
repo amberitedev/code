@@ -1,7 +1,7 @@
 //! Pairing as the owner sees it on this machine, and removing this Core from its account. The App
-//! unpairs before it deletes the Core on the backend; `copal logout` has the Core leave the account
-//! itself first. A Core that was off when its owner removed it learns from the backend instead, at
-//! its next start (see `access::sync`).
+//! unpairs before it deletes the Core on the backend; `core-cli logout` has the Core leave the
+//! account itself first. A Core that was off when its owner removed it learns from the backend
+//! instead, at its next start (see `access::sync`).
 
 use std::time::{Duration, Instant};
 
@@ -147,7 +147,7 @@ async fn leave_account(state: &CoreState) -> Result<(), ApiError> {
 }
 
 /// Whether the backend took the Core in `db` off its account. `None` when there is nothing to
-/// leave: no backend, or not paired. `copal uninstall` calls this too, before it deletes the
+/// leave: no backend, or not paired. `core-cli uninstall` calls this too, before it deletes the
 /// key with the data folder.
 pub async fn leave(
     db: &SqlitePool,

@@ -1,4 +1,4 @@
-//! The shim process. `copal shim --data-dir <folder> <server>` lands here; see the parent module
+//! The shim process. `core-cli shim --data-dir <folder> <server>` lands here; see the parent module
 //! for what it does and why.
 
 use std::{
@@ -140,14 +140,14 @@ pub async fn main(data_dir: PathBuf, server_id: String) -> Result<()> {
     Ok(())
 }
 
-/// As `copal-servers` once Copal is installed; as the shim's own account in development.
+/// As `amberite-servers` once the Core is installed; as the shim's own account in development.
 fn run_as(paths: &Paths) -> Result<RunAs> {
     Ok(match InstallRecord::load(paths)? {
         None => RunAs::Shim,
         #[cfg(windows)]
         Some(record) => RunAs::Servers {
             password: record.servers_password.ok_or_else(|| {
-                eyre!("install.toml has no password for copal-servers")
+                eyre!("install.toml has no password for amberite-servers")
             })?,
         },
         #[cfg(unix)]
@@ -155,8 +155,8 @@ fn run_as(paths: &Paths) -> Result<RunAs> {
     })
 }
 
-/// The command socket: inside `sockets/`, which only `copal` can enter, or a pipe only `copal`
-/// may open.
+/// The command socket: inside `sockets/`, which only `amberite-core` can enter, or a pipe only
+/// `amberite-core` may open.
 fn listen(path: &Path) -> std::io::Result<Listener> {
     #[cfg(unix)]
     return Listener::bind(path, 0o600);

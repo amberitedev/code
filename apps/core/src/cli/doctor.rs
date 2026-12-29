@@ -1,4 +1,4 @@
-//! `copal doctor`: everything Core needs to work, checked now. Problems come first, each with
+//! `core-cli doctor`: everything Core needs to work, checked now. Problems come first, each with
 //! its fix, and `--fix` applies the ones a program can apply.
 //!
 //! Core checks what only it can see (pairing, the backend, the router, Java) and answers over
@@ -71,7 +71,7 @@ impl Group {
 enum Silent {
     /// Nothing answers on the local socket.
     Down,
-    /// Core answers only the user who set it up, and this is root: `sudo copal doctor`, which
+    /// Core answers only the user who set it up, and this is root: `sudo core-cli doctor`, which
     /// is how the firewall is read and repaired on Linux.
     Root,
     /// Core answers only the user who set it up, and this is someone else.
@@ -115,7 +115,7 @@ struct Check {
     #[serde(flatten)]
     check: DoctorCheck,
     group: Group,
-    /// `copal doctor fix` can repair it.
+    /// `core-cli doctor fix` can repair it.
     fixable: bool,
     #[serde(skip)]
     repair: Option<Repair>,
@@ -136,7 +136,7 @@ struct Report {
     fixed: Vec<String>,
 }
 
-/// `copal doctor`, and with `fix` `copal doctor fix`. It fails, and exits non-zero, when a
+/// `core-cli doctor`, and with `fix` `core-cli doctor fix`. It fails, and exits non-zero, when a
 /// check failed; warnings do not. `only` is the checks to repair, when this runs again as admin
 /// to apply them.
 pub async fn run(
@@ -150,7 +150,7 @@ pub async fn run(
     examine_and_fix(ui, client, fix, yes, verbose, only, |_| true).await
 }
 
-/// `copal network fix`: the repairs for the network alone.
+/// `core-cli network fix`: the repairs for the network alone.
 pub async fn fix_network(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     examine_and_fix(ui, client, true, yes, false, &[], |repair| {
         matches!(repair, Repair::OpenFirewall(_))
@@ -159,7 +159,7 @@ pub async fn fix_network(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
 }
 
 /// Look, then, with `fix`, repair what `scope` takes: every repair with `yes`, otherwise the
-/// ones picked from a list. A plain `copal doctor` only looks, and says what fixing would do.
+/// ones picked from a list. A plain `core-cli doctor` only looks, and says what fixing would do.
 async fn examine_and_fix(
     ui: &Ui,
     client: &Client,
@@ -172,7 +172,7 @@ async fn examine_and_fix(
     ui.begin();
     let admin = install::is_admin();
     if !only.is_empty() {
-        install::require_admin("copal doctor fix")?;
+        install::require_admin("core-cli doctor fix")?;
         return repair_only(ui, client, only).await;
     }
     // Repairs take an admin, which Windows asks for from a terminal.
@@ -305,7 +305,7 @@ async fn repair(
         .collect())
 }
 
-/// `copal doctor fix --only <check>`, as admin: apply those repairs and answer how each went.
+/// `core-cli doctor fix --only <check>`, as admin: apply those repairs and answer how each went.
 async fn repair_only(
     ui: &Ui,
     client: &Client,
@@ -388,7 +388,7 @@ fn tally(checks: &[Check], fix: bool, admin: bool) -> Tally {
         )
     } else if !left.is_empty() {
         format!(
-            "{totals}. {} the {left} with: copal doctor fix",
+            "{totals}. {} the {left} with: core-cli doctor fix",
             if fixes_here {
                 "Fix"
             } else {
@@ -503,9 +503,9 @@ fn checks(
     // Named for what it does, so `fix: Open it with` reads as one thing in plain output.
     let fix_with = |verb: &str| {
         if admin {
-            format!("{verb} it with: copal doctor fix")
+            format!("{verb} it with: core-cli doctor fix")
         } else {
-            admin_step(&format!("{verb} it with"), "copal doctor fix")
+            admin_step(&format!("{verb} it with"), "core-cli doctor fix")
         }
     };
     let wrap = |check: DoctorCheck, repair: Option<Repair>| Check {
@@ -531,7 +531,7 @@ fn checks(
             repair,
         )
     };
-    let set_up = admin_step("Set it up with", "copal setup");
+    let set_up = admin_step("Set it up with", "core-cli setup");
     let service_check = match (&core, service) {
         (Ok(_), _) if dev => own(
             "service",
@@ -571,11 +571,11 @@ fn checks(
             vec![as_admin(
                 "Stop the Amberite Core that runs by hand, then start its service with",
                 if cfg!(windows) {
-                    "sc start copal"
+                    "sc start amberite-core"
                 } else if cfg!(target_os = "macos") {
-                    "launchctl kickstart system/dev.amberite.copal"
+                    "launchctl kickstart system/dev.amberite.core"
                 } else {
-                    "systemctl start copal"
+                    "systemctl start amberite-core"
                 },
             )],
             None,
@@ -613,7 +613,7 @@ fn checks(
             "service",
             CheckState::Fail,
             format!("Amberite Core answered with an error: {why}"),
-            vec!["See why with: copal logs".into()],
+            vec!["See why with: core-cli logs".into()],
             None,
         ),
         (Err(_), service::State::Running) => own(
@@ -622,7 +622,7 @@ fn checks(
             "the service runs, but Amberite Core does not answer this user".into(),
             vec![
                 "Use the user account that set Amberite Core up.".into(),
-                as_admin("Read Amberite Core's log with", "copal logs"),
+                as_admin("Read Amberite Core's log with", "core-cli logs"),
             ],
             None,
         ),
@@ -673,7 +673,7 @@ fn checks(
             if admin {
                 vec![]
             } else {
-                vec![as_admin("Check the firewall with", "copal doctor")]
+                vec![as_admin("Check the firewall with", "core-cli doctor")]
             },
             None,
         ),
@@ -696,7 +696,7 @@ fn checks(
             let fix = match silent {
                 Silent::Root => {
                     vec![
-                        "Check the rest, without sudo, with: copal doctor"
+                        "Check the rest, without sudo, with: core-cli doctor"
                             .to_owned(),
                     ]
                 }
@@ -729,7 +729,7 @@ fn version(update: &UpdateStatus) -> DoctorCheck {
         Some(latest) if update.update_available => (
             CheckState::Warn,
             format!("{latest} is available (current {version})"),
-            vec!["Install it with: copal update".to_owned()],
+            vec!["Install it with: core-cli update".to_owned()],
         ),
         Some(_) => (CheckState::Ok, format!("{version}, up to date"), vec![]),
         None => (CheckState::Ok, version.clone(), vec![]),
@@ -803,7 +803,7 @@ async fn started(client: &Client) -> Result<(), String> {
         }
     }
     Err(
-        "the service started, but Amberite Core does not answer yet. See why with: copal logs"
+        "the service started, but Amberite Core does not answer yet. See why with: core-cli logs"
             .into(),
     )
 }
@@ -971,7 +971,7 @@ fn row(check: &DoctorCheck, drawn: bool) -> String {
 /// Log lines a full report ends with: the last warnings and errors.
 const REPORT_LOG_LINES: usize = 20;
 
-/// `copal doctor --verbose`: this computer, this Core, every check with its facts and fix, and
+/// `core-cli doctor --verbose`: this computer, this Core, every check with its facts and fix, and
 /// the log's last warnings and errors, as plain text to paste where someone helps.
 async fn full_report(client: &Client, found: &Found, summary: &str) -> String {
     let health = client.call(CheckHealth {}).await.ok();
@@ -1025,7 +1025,7 @@ async fn full_report(client: &Client, found: &Found, summary: &str) -> String {
     let system = [
         ("OS", os),
         ("Amberite Core", core),
-        ("copal", format!("v{}", crate::update::current())),
+        ("core-cli", format!("v{}", crate::update::current())),
         ("Runs", runs.to_owned()),
         (
             "Data folder",
@@ -1178,7 +1178,7 @@ mod tests {
             "1 problem:\n\
              fail firewall: the rule allows TCP but not UDP 16662\n    \
              Amberite Core needs  TCP 16662, UDP 16662 and the server ports 25565-25664\n    \
-             fix: Open it with: copal doctor fix\n\
+             fix: Open it with: core-cli doctor fix\n\
              This computer:\n\
              ok   service: running, and starts with this computer\n\
              ok   disk: plenty\n\
@@ -1221,7 +1221,7 @@ mod tests {
             report.starts_with(
                 "1 warning:\n\
                  warn version: 0.2.0 is available (current 0.1.0)\n    \
-                 fix: Install it with: copal update\n"
+                 fix: Install it with: core-cli update\n"
             ),
             "{report}"
         );
@@ -1255,7 +1255,7 @@ mod tests {
         ));
     }
 
-    /// `sudo copal doctor` is how the firewall is read on Linux, and Core does not answer
+    /// `sudo core-cli doctor` is how the firewall is read on Linux, and Core does not answer
     /// root: that is not the service failing.
     #[test]
     fn under_sudo_a_running_service_is_fine_and_the_firewall_is_what_gets_checked()
@@ -1329,7 +1329,7 @@ mod tests {
         let root = healthy(Err(Silent::Root), firewall::Rules::Open);
         assert_eq!(
             line(&root, false),
-            "3 ok, 6 skipped. Check the rest, without sudo, with: copal doctor"
+            "3 ok, 6 skipped. Check the rest, without sudo, with: core-cli doctor"
         );
         // A firewall nobody could read is not fine either.
         let unread = healthy(
@@ -1355,7 +1355,7 @@ mod tests {
         assert!(
             line(&broken, false)
                 .to_lowercase()
-                .ends_with("fix the firewall with: copal doctor fix")
+                .ends_with("fix the firewall with: core-cli doctor fix")
         );
         let refused = tally(&broken, true, false);
         assert!(refused.needs_admin);

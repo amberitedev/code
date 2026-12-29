@@ -18,7 +18,7 @@ use crate::{
 };
 
 fn parse(args: &str) -> Result<Cli, clap::Error> {
-    Cli::try_parse_from(std::iter::once("copal").chain(args.split(' ')))
+    Cli::try_parse_from(std::iter::once("core-cli").chain(args.split(' ')))
 }
 
 /// A test is no terminal: commands print nothing here and never ask.
@@ -70,7 +70,7 @@ fn only_the_essentials_are_offered() {
 
 #[test]
 fn arguments_parse_into_commands() {
-    assert!(Cli::try_parse_from(["copal"]).unwrap().command.is_none());
+    assert!(Cli::try_parse_from(["core-cli"]).unwrap().command.is_none());
     let cli = parse("--json update --yes --allow-downgrade").unwrap();
     assert!(cli.json);
     assert!(parse("status -j").unwrap().json);
@@ -334,7 +334,7 @@ async fn status_and_update_settings_round_trip() {
     assert_eq!(json(&status)["servers"], serde_json::json!([]));
     let home = super::home::run(&ui, &client).await.unwrap();
     assert_eq!(json(&home)["state"], "not_paired");
-    assert_eq!(json(&home)["next"], "copal login");
+    assert_eq!(json(&home)["next"], "core-cli login");
 }
 
 fn no_update_flags() -> UpdateArgs {
@@ -366,7 +366,7 @@ async fn show_code(db: &sqlx::SqlitePool, code: &str) {
 async fn pairing_shows_the_code_then_who_it_is_paired_with() {
     let (_dir, state, client) = core().await;
     let ui = ui();
-    // With no code yet, `copal login` wakes the pairing loop, played here, and shows what it
+    // With no code yet, `core-cli login` wakes the pairing loop, played here, and shows what it
     // gets. Outside a terminal it does not wait for the approval.
     let loop_state = Arc::clone(&state);
     let pairing_loop = tokio::spawn(async move {
@@ -443,7 +443,7 @@ async fn servers_are_listed_started_and_stopped_by_name() {
         .err()
         .unwrap();
     assert!(
-        error.to_string().contains("copal start <server>")
+        error.to_string().contains("core-cli start <server>")
             && error.to_string().contains("Off: Survival"),
         "{error}"
     );

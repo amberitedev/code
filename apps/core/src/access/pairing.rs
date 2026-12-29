@@ -4,8 +4,8 @@
 //! waits on a WebSocket that the backend wakes when the code is approved, asking `/core/auth/poll`
 //! for the answer each time it wakes. Where no socket opens, it polls instead. The owner enters the
 //! code in the App, which approves it with their account; from then on the key works. The App never talks to the Core during pairing. The code being shown is kept
-//! in the `pairing` table, so every copal process on one data folder shows the same code, and
-//! `copal login` reads it there, or drops it and wakes the loop for a fresh one.
+//! in the `pairing` table, so every core-cli process on one data folder shows the same code, and
+//! `core-cli login` reads it there, or drops it and wakes the loop for a fresh one.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -98,7 +98,7 @@ pub async fn drop_code(db: &SqlitePool) -> sqlx::Result<()> {
 }
 
 /// A sign-in waiting for approval: the code being shown and the key that works once it is
-/// approved. Shared through the database with any other copal process on this data directory.
+/// approved. Shared through the database with any other core-cli process on this data directory.
 #[derive(sqlx::FromRow)]
 struct Pending {
     code: String,
@@ -111,7 +111,7 @@ struct Pending {
 /// Show pairing codes until one is approved, then store the owner and key.
 pub async fn pair(state: &Pairing<'_>) {
     loop {
-        // Another copal process on this data folder may have finished pairing.
+        // Another core-cli process on this data folder may have finished pairing.
         if matches!(paired(state.db).await, Ok(true)) {
             return;
         }
@@ -124,7 +124,7 @@ pub async fn pair(state: &Pairing<'_>) {
                         "\nThis Core cannot sign in yet: {problem}\nRetrying in {} seconds.\n",
                         RETRY.as_secs()
                     );
-                    // Also in Core's log, which the owner reads with `copal logs`.
+                    // Also in Core's log, which the owner reads with `core-cli logs`.
                     warn!("no pairing code yet: {problem}");
                     tokio::time::sleep(RETRY).await;
                     continue;
@@ -179,7 +179,7 @@ pub async fn pair(state: &Pairing<'_>) {
                     () = state.new_code.notified() => {}
                 },
             }
-            // `copal login` dropped this code, or another copal process replaced it.
+            // `core-cli login` dropped this code, or another core-cli process replaced it.
             if pending.expires_at > now()
                 && current_code(state)
                     .await

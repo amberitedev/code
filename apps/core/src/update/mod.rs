@@ -1,4 +1,4 @@
-//! Updating Copal itself: releases on a channel, signed manifests, versions installed side by
+//! Updating the Core itself: releases on a channel, signed manifests, versions installed side by
 //! side, and the launcher that tries each new one.
 //!
 //! Applying an update downloads the new version into `versions/<version>/`, checks it against
@@ -62,15 +62,15 @@ pub fn current() -> Version {
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
     #[error(
-        "{0} is older than this Core ({1}). Downgrading needs copal update --allow-downgrade"
+        "{0} is older than this Core ({1}). Downgrading needs core-cli update --allow-downgrade"
     )]
     Downgrade(Version, Version),
-    #[error("only the copal CLI on this machine can downgrade Core")]
+    #[error("only core-cli on this machine can downgrade Core")]
     DowngradeRemote,
     #[error("Core {0} is already running")]
     UpToDate(Version),
     #[error(
-        "Core {0} was tried here and Core went back: it {1}. To try it again: copal update --retry"
+        "Core {0} was tried here and Core went back: it {1}. To try it again: core-cli update --retry"
     )]
     FailedBefore(Version, &'static str),
     #[error("there is no Core release on the {} channel", format!("{:?}", .0).to_lowercase())]
@@ -181,7 +181,7 @@ impl Updater {
         // Development builds can trust a local test key, to try updates against releases
         // built and signed on this machine. Release builds trust only the release key.
         #[cfg(debug_assertions)]
-        let public_key = std::env::var("COPAL_UPDATE_PUBLIC_KEY")
+        let public_key = std::env::var("CORE_UPDATE_PUBLIC_KEY")
             .unwrap_or_else(|_| release::PUBLIC_KEY.into());
         #[cfg(not(debug_assertions))]
         let public_key = release::PUBLIC_KEY.to_owned();
@@ -445,7 +445,7 @@ impl Updater {
     }
 
     /// The releases list, newest first, page by page until one has a release on `channel`.
-    /// The Modrinth App's releases share the list, so the newest Copal release can be past the
+    /// The Modrinth App's releases share the list, so the newest Core release can be past the
     /// first page.
     async fn releases(
         &self,

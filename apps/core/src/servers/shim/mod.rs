@@ -1,8 +1,9 @@
-//! The shim: `copal shim`, this binary in another mode. Core starts one per server run, fully
-//! detached, running as `copal`. The shim starts Java as `copal-servers` as its own child, writes
-//! Java's output to `console.log` (labeling the answer to Core's health check), passes Core's commands to Java's stdin over a socket only
-//! `copal` can open, and writes how Java ended to `status.json`. It outlives Core, so a Core that
-//! stops, crashes, or updates leaves the server running.
+//! The shim: `core-cli shim`, this binary in another mode. Core starts one per server run, fully
+//! detached, running as `amberite-core`. The shim starts Java as `amberite-servers` as its own
+//! child, writes Java's output to `console.log` (labeling the answer to Core's health check),
+//! passes Core's commands to Java's stdin over a socket only `amberite-core` can open, and writes
+//! how Java ended to `status.json`. It outlives Core, so a Core that stops, crashes, or updates
+//! leaves the server running.
 //!
 //! Its files, in `runs/<server>/` (see `daemon::paths`):
 //! - `lock`: held by the shim while it runs, so a server never runs twice.

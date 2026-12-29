@@ -451,7 +451,7 @@ pub fn sentence(text: &str) -> String {
 
 /// `text` with every command it names standing out, since a next step is the thing to find on
 /// a screen. A step is worded `... with: <command>`, so what follows `with: ` is one, whatever
-/// program it runs; elsewhere it is `copal` with its subcommand and flags. Each word is
+/// program it runs; elsewhere it is `core-cli` with its subcommand and flags. Each word is
 /// coloured by itself, so a command that is folded over two lines colours nothing between.
 /// `quiet` greys every other word.
 fn commands(text: &str, quiet: bool) -> String {
@@ -522,7 +522,7 @@ fn commands(text: &str, quiet: bool) -> String {
             line.split(' ').map(str::to_owned).collect();
         let mut index = 0;
         while index < words.len() {
-            let named = words[index] == "copal"
+            let named = words[index] == "core-cli"
                 && words.get(index + 1).is_some_and(|next| {
                     NAMES.contains(&bare(next).as_str())
                         || next.starts_with("--")
@@ -811,8 +811,8 @@ mod tests {
             "  -> forward the\n    port in the\n    router"
         );
         assert_eq!(
-            fold(r"in C:\ProgramData\Copal\servers", 16),
-            "in\n  C:\\ProgramData\n  \\Copal\\servers"
+            fold(r"in C:\ProgramData\Core\servers", 16),
+            "in\n  C:\\ProgramData\n  \\Core\\servers"
         );
     }
 }

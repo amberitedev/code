@@ -55,7 +55,7 @@ pub enum Phase {
     Running,
     /// Core sent `stop` and waits, with no time limit, for Java to exit.
     Stopping,
-    /// A shim Core cannot talk to, left running: another Copal version started it (its shim
+    /// A shim Core cannot talk to, left running: another Core version started it (its shim
     /// protocol, when known). Stopping it from the game console, then starting it, upgrades it.
     Unmanaged(Option<u32>),
     /// Held while its loader or pack installs (see [`Hold`]). It cannot start until that ends.
@@ -94,7 +94,7 @@ pub enum ServerError {
     #[error("Core is out of server ports")]
     NoPorts,
     #[error(
-        "accept the Minecraft EULA (https://aka.ms/MinecraftEULA) first, in Amberite or with copal start <server> --accept-eula"
+        "accept the Minecraft EULA (https://aka.ms/MinecraftEULA) first, in Amberite or with core-cli start <server> --accept-eula"
     )]
     Eula,
     #[error(transparent)]

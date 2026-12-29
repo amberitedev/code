@@ -21,7 +21,7 @@ describe('test builds', () => {
 	it('tests with the features the programs compile with, so no crate compiles twice', () => {
 		const features = (args: ReadonlyArray<string>) =>
 			args.flatMap((arg, index) => (args[index - 1] === '--features' ? [arg] : []))
-		const { cargoArgs } = testBuild(paths, {}, ['engine', 'copal'])
+		const { cargoArgs } = testBuild(paths, {}, ['engine', 'amberite-core'])
 		expect(features(cargoArgs)).toEqual([])
 	})
 })

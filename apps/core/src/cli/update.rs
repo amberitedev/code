@@ -1,4 +1,4 @@
-//! `copal update`: install a newer Core, go back to the one before, or change how it updates.
+//! `core-cli update`: install a newer Core, go back to the one before, or change how it updates.
 
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ use super::{
 };
 use crate::update::{launcher, versions::describe_failure};
 
-/// What `copal update check` exits with when a newer release is available, as rustup's does.
+/// What `core-cli update check` exits with when a newer release is available, as rustup's does.
 const UPDATE_AVAILABLE: u8 = 100;
 
 /// What cannot go with a change of settings, which installs nothing.
@@ -30,19 +30,19 @@ const SETTINGS_ONLY: [&str; 5] =
 
 #[derive(Debug, clap::Args)]
 pub struct UpdateArgs {
-    /// Only look for a newer release, without installing it. `copal update check`.
+    /// Only look for a newer release, without installing it. `core-cli update check`.
     #[arg(long, hide = true, conflicts_with_all = ["yes", "rollback"])]
     pub check: bool,
     /// Install without asking first.
     #[arg(short, long)]
     pub yes: bool,
-    /// Change the release channel. `copal update channel`.
+    /// Change the release channel. `core-cli update channel`.
     #[arg(long, hide = true, conflicts_with_all = SETTINGS_ONLY)]
     pub channel: Option<Channel>,
-    /// Turn automatic updates on or off. `copal update auto`.
+    /// Turn automatic updates on or off. `core-cli update auto`.
     #[arg(long, hide = true, conflicts_with_all = SETTINGS_ONLY)]
     pub auto: Option<Switch>,
-    /// Go back to the version before the last update. `copal update rollback`.
+    /// Go back to the version before the last update. `core-cli update rollback`.
     #[arg(long, hide = true, conflicts_with_all = ["retry", "allow_downgrade"])]
     pub rollback: bool,
     /// Install the newest release even when it was tried here and rolled back.
@@ -53,7 +53,7 @@ pub struct UpdateArgs {
     pub allow_downgrade: bool,
 }
 
-/// `copal update channel`: change it, or with no channel ask which, or outside a terminal say
+/// `core-cli update channel`: change it, or with no channel ask which, or outside a terminal say
 /// which it is.
 pub async fn set_channel(
     ui: &Ui,
@@ -91,7 +91,7 @@ pub async fn set_channel(
     change(ui, client, Some(channel), None).await
 }
 
-/// `copal update auto`: as `channel`, for updating by itself.
+/// `core-cli update auto`: as `channel`, for updating by itself.
 pub async fn set_auto(
     ui: &Ui,
     client: &Client,
@@ -115,7 +115,7 @@ pub async fn set_auto(
                 (
                     false,
                     "Off".to_owned(),
-                    "only copal update installs them".to_owned(),
+                    "only core-cli update installs them".to_owned(),
                 ),
             ];
             ui.select_from("Update by itself?", &items, status.auto_update)?
@@ -152,7 +152,7 @@ async fn save(
     client.call(GetUpdate {}).await
 }
 
-/// `copal update`.
+/// `core-cli update`.
 pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     ui.begin();
     if args.channel.is_some() || args.auto.is_some() {
@@ -196,7 +196,7 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     };
     if let Some(error) = &status.check_error {
         spinner.failed(format!("Could not check for updates: {error}"));
-        ui.outro("It tries again by itself. More in: copal logs");
+        ui.outro("It tries again by itself. More in: core-cli logs");
         return Ok(Done::failed(&status));
     }
     // A check reports only what is available; the overrides decide what an install takes.
@@ -237,7 +237,7 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     spinner.done(available);
     if args.check {
         ui.say(Mark::Info, super::ui::dim(settings(&status)));
-        ui.outro("Install it with: copal update");
+        ui.outro("Install it with: core-cli update");
         return Ok(Done {
             exit: UPDATE_AVAILABLE,
             ..Done::ok(&status)
@@ -246,7 +246,7 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     let latest = v(&latest);
     let question = format!("Install {latest} now? Servers keep running.");
     if !args.yes && !ui.confirm_expected(&question, "--yes")? {
-        ui.outro("Not installed. Install it later with: copal update");
+        ui.outro("Not installed. Install it later with: core-cli update");
         return Ok(Done::ok(&status));
     }
     let spinner = ui.spinner(format!("Installing {latest}"));
@@ -265,7 +265,7 @@ pub async fn run(ui: &Ui, client: &Client, args: UpdateArgs) -> Result<Done> {
     Ok(restarted(ui, client, spinner, restarting.version, "Updated to").await)
 }
 
-/// `copal update rollback`.
+/// `core-cli update rollback`.
 async fn roll_back(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     let status = client.call(GetUpdate {}).await?;
     let Some(previous) = &status.previous else {
@@ -326,7 +326,7 @@ pub(super) fn channel(status: &UpdateStatus) -> String {
     format!("{:?}", status.channel).to_lowercase()
 }
 
-/// What `copal status` says about updates, when there is something to say, and whether it is
+/// What `core-cli status` says about updates, when there is something to say, and whether it is
 /// a warning: a newer release, or one that was tried and rolled back.
 pub fn news(status: &UpdateStatus) -> Option<(bool, String)> {
     if status.update_available
@@ -334,7 +334,10 @@ pub fn news(status: &UpdateStatus) -> Option<(bool, String)> {
     {
         return Some((
             false,
-            format!("{} available. Install it with: copal update", v(latest)),
+            format!(
+                "{} available. Install it with: core-cli update",
+                v(latest)
+            ),
         ));
     }
     let failed = status.failed.as_deref()?;
@@ -352,7 +355,7 @@ pub fn news(status: &UpdateStatus) -> Option<(bool, String)> {
     Some((
         true,
         format!(
-            "{} was tried and rolled back: it {how}.\nStaying on {} until a newer release. Try again with: copal update --retry",
+            "{} was tried and rolled back: it {how}.\nStaying on {} until a newer release. Try again with: core-cli update --retry",
             v(failed),
             v(&status.version)
         ),
@@ -426,14 +429,14 @@ async fn restarted(
                 v(&requested),
                 v(running)
             ));
-            ui.outro("Nothing was lost. More in: copal logs");
+            ui.outro("Nothing was lost. More in: core-cli logs");
         }
         _ => {
             spinner.failed(format!(
                 "No answer after restarting into {}",
                 v(&requested)
             ));
-            ui.outro("Find out why with: copal doctor");
+            ui.outro("Find out why with: core-cli doctor");
         }
     }
     let restarted = Restarted {

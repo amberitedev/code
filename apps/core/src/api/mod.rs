@@ -516,7 +516,7 @@ pub fn router(state: Arc<CoreState>, rpc: &RpcServer) -> Result<Router> {
             }),
         )
         // The pool's store streams uploads and downloads of any size, with its own caps. It is a
-        // pass-through to the `copal store` process, which mounts its own Endpoints.
+        // pass-through to the `core-cli store` process, which mounts its own Endpoints.
         .route(
             "/store/{*rest}",
             any(move |request: axum::extract::Request| {

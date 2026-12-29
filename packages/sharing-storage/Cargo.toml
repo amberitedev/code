@@ -3,7 +3,7 @@ name = "sharing-storage"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
-description = "The shared file pool's store, run by Copal as `copal store`"
+description = "The shared file pool's store, run by the Core as `core-cli store`"
 repository.workspace = true
 
 [lib]
@@ -41,7 +41,7 @@ tempfile = { workspace = true }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 
 [features]
-# `keys::test_support` and `Keys::set`, for Copal's tests.
+# `keys::test_support` and `Keys::set`, for the Core's tests.
 testing = []
 
 [lints]

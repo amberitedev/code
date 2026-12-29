@@ -1,7 +1,7 @@
-//! `copal setup` and `copal uninstall`, each run once as admin. Setup creates the two
-//! accounts, the data folder with its permissions, the rights to start Java as `copal-servers`,
+//! `core-cli setup` and `core-cli uninstall`, each run once as admin. Setup creates the two
+//! accounts, the data folder with its permissions, the rights to start Java as `amberite-servers`,
 //! the firewall rules, and the service. Nothing runs as admin after that but
-//! `copal doctor fix`, which repairs the firewall rules and starts the service.
+//! `core-cli doctor fix`, which repairs the firewall rules and starts the service.
 
 #[cfg(unix)]
 use std::path::Path;
@@ -25,39 +25,40 @@ use crate::{
     network::firewall,
 };
 
-/// The helper `copal` runs through `sudo` to become `copal-servers`, and the only program the
-/// sudoers file allows. It prints its pid, which the program it runs keeps, so the shim knows
-/// which process is Java.
+/// The helper `amberite-core` runs through `sudo` to become `amberite-servers`, and the only
+/// program the sudoers file allows. It prints its pid, which the program it runs keeps, so the shim
+/// knows which process is Java.
 #[cfg(unix)]
-pub const HELPER: &str = "/usr/local/lib/copal/run-as-servers";
+pub const HELPER: &str = "/usr/local/lib/amberite-core/run-as-servers";
 
 #[cfg(unix)]
 const HELPER_SCRIPT: &str = "#!/bin/sh\n\
-# Installed by `copal setup`. sudoers lets the copal account run this, only as copal-servers.\n\
+# Installed by `core-cli setup`. sudoers lets the amberite-core account run this, only as
+# amberite-servers.\n\
 umask 007\n\
-echo \"copal-pid $$\" >&2\n\
+echo \"core-pid $$\" >&2\n\
 exec \"$@\"\n";
 
 #[cfg(unix)]
-const SUDOERS: &str = "/etc/sudoers.d/copal";
+const SUDOERS: &str = "/etc/sudoers.d/amberite-core";
 
-/// What setup recorded, in `db/install.toml`. Only `copal` and admins can read it.
+/// What setup recorded, in `db/install.toml`. Only `amberite-core` and admins can read it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstallRecord {
     /// The OS id of the account that ran setup: a uid on Linux and macOS, a SID on Windows.
     /// Recorded explicitly, so `sudo` or SSH cannot confuse who it is. Only this account and
-    /// `copal` may open the local socket.
+    /// `amberite-core` may open the local socket.
     pub owner: String,
     /// Core's port when setup opened the firewall, so uninstall closes the same rule.
     pub port: u16,
-    /// Windows: the password of `copal-servers`, which the shim needs to log on as it.
+    /// Windows: the password of `amberite-servers`, which the shim needs to log on as it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub servers_password: Option<String>,
 }
 
 impl InstallRecord {
     /// The record, or `None` when Core was never set up on this data folder. An account
-    /// that cannot read it is told so: only `copal` and admins may.
+    /// that cannot read it is told so: only `amberite-core` and admins may.
     pub fn load(paths: &Paths) -> Result<Option<Self>> {
         let path = paths.install_record();
         match std::fs::read_to_string(&path) {
@@ -74,7 +75,7 @@ impl InstallRecord {
             {
                 bail!(
                     "Core is set up on this machine and its data folder belongs to the {CORE} account. \
-                     Use the service, or the copal commands, instead of running Core yourself"
+                     Use the service, or the core-cli commands, instead of running Core yourself"
                 )
             }
             Err(error) => Err(error)
@@ -98,17 +99,17 @@ impl InstallRecord {
                 std::fs::Permissions::from_mode(0o600),
             )?;
         }
-        // Windows: `db/` lets only `copal` and admins in, and the file inherits that.
+        // Windows: `db/` lets only `amberite-core` and admins in, and the file inherits that.
         #[cfg(windows)]
         let _ = accounts;
         Ok(())
     }
 }
 
-/// `copal setup`, which the installer runs once. `owner` names the account that may use the
+/// `core-cli setup`, which the installer runs once. `owner` names the account that may use the
 /// CLI; by default the one that ran setup (through `sudo`, the one that ran `sudo`). Run again
-/// on a Core that runs, it changes nothing and points at `copal doctor`, which repairs; on one
-/// that does not, it runs in full but keeps the owner. With `add_path`, `copal` is put on PATH.
+/// on a Core that runs, it changes nothing and points at `core-cli doctor`, which repairs; on one
+/// that does not, it runs in full but keeps the owner. With `add_path`, `core-cli` is put on PATH.
 pub fn setup(
     ui: &Ui,
     owner: Option<&str>,
@@ -133,7 +134,7 @@ pub fn setup(
         let (exit, printed) = run_as_admin(ui, &args)?;
         return Ok(relay(ui, &printed, exit));
     }
-    require_admin("copal setup")?;
+    require_admin("core-cli setup")?;
     let config = Config::load()?;
     let paths = Paths::new(&config.data_dir);
     // A record that does not parse is one setup was stopped while writing: write it again. One
@@ -168,7 +169,7 @@ pub fn setup(
     {
         ui.say(Mark::Done, "Already set up on this computer");
         warn_owner();
-        ui.outro("Check it, and repair what is wrong, with: copal doctor");
+        ui.outro("Check it, and repair what is wrong, with: core-cli doctor");
         return Ok(Done::ok(&serde_json::json!({ "set_up": false })));
     }
     if !allow_downgrade {
@@ -195,7 +196,7 @@ pub fn setup(
             Err(error) => {
                 ui.say(
                     Mark::Warning,
-                    format!("PATH: copal was not added ({error:#})"),
+                    format!("PATH: core-cli was not added ({error:#})"),
                 );
                 false
             }
@@ -218,7 +219,7 @@ pub fn setup(
     };
     ui.say(
         Mark::Done,
-        format!("Owner: {owner} may use the copal command"),
+        format!("Owner: {owner} may use the core-cli command"),
     );
     #[cfg(unix)]
     {
@@ -271,11 +272,12 @@ pub fn setup(
     let exe = exe.display();
     ui.outro(match (cfg!(windows), on_path) {
         (true, true) => {
-            "Set up. Next, in a new terminal: copal login".to_owned()
+            "Set up. Next, in a new terminal: core-cli login".to_owned()
         }
         (true, false) => format!("Set up. Next: & \"{exe}\" login"),
         (false, true) => {
-            "Set up. Next, as yourself and without sudo: copal login".to_owned()
+            "Set up. Next, as yourself and without sudo: core-cli login"
+                .to_owned()
         }
         (false, false) => {
             format!(
@@ -286,16 +288,16 @@ pub fn setup(
     Ok(Done::ok(&serde_json::json!({ "set_up": true })))
 }
 
-/// What `copal uninstall` was asked to do.
+/// What `core-cli uninstall` was asked to do.
 pub struct Removal {
     pub remove_data: bool,
     pub keep_data: bool,
     pub yes: bool,
-    /// Take `copal` off PATH, as setup put it there.
+    /// Take `core-cli` off PATH, as setup put it there.
     pub path: bool,
 }
 
-/// `copal uninstall`. Refuses while a server runs, because its shim runs as an account this
+/// `core-cli uninstall`. Refuses while a server runs, because its shim runs as an account this
 /// removes. The data folder (worlds, backups, everything) stays unless `remove_data`; in a
 /// terminal, with neither flag, the person is asked.
 pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
@@ -303,7 +305,7 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
     refuse_data_dir_override("uninstall")?;
     let admin = is_admin();
     if !admin && !elevates(ui) {
-        require_admin("copal uninstall")?;
+        require_admin("core-cli uninstall")?;
     }
     let Removal {
         remove_data,
@@ -406,7 +408,7 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
             Ok(None) => {}
             Err(error) => ui.say(
                 Mark::Warning,
-                format!("PATH: copal was not removed ({error:#})"),
+                format!("PATH: core-cli was not removed ({error:#})"),
             ),
         }
     }
@@ -554,7 +556,7 @@ fn refuse_older_than_active(paths: &Paths) -> Result<()> {
             .is_ok_and(|active| active > current)
     {
         bail!(
-            "Amberite Core has updated itself to {}, newer than this copal ({current}), and may have changed its database past what {current} can open. Run setup with copal {} or newer, or pass --allow-downgrade to set up {current} anyway",
+            "Amberite Core has updated itself to {}, newer than this core-cli ({current}), and may have changed its database past what {current} can open. Run setup with core-cli {} or newer, or pass --allow-downgrade to set up {current} anyway",
             state.active,
             state.active
         );
@@ -566,12 +568,12 @@ fn refuse_older_than_active(paths: &Paths) -> Result<()> {
 fn refuse_data_dir_override(command: &str) -> Result<()> {
     if super::dev::active() {
         bail!(
-            "in a dev stack the dev runner runs Amberite Core, so copal {command} does not run here. Use core start and core stop"
+            "in a dev stack the dev runner runs Amberite Core, so core-cli {command} does not run here. Use core start and core stop"
         );
     }
     if std::env::var_os("CORE_DATA_DIR").is_some() {
         bail!(
-            "copal {command} always uses this machine's data folder. Unset CORE_DATA_DIR and run it again"
+            "core-cli {command} always uses this machine's data folder. Unset CORE_DATA_DIR and run it again"
         );
     }
     Ok(())
@@ -586,7 +588,7 @@ fn stop_core_with_no_servers(paths: &Paths, command: &str) -> Result<()> {
     if !running.is_empty() {
         let _ = service::start();
         bail!(
-            "these servers are still running: {}. Stop them first with copal stop --all{}, then run {command} again",
+            "these servers are still running: {}. Stop them first with core-cli stop --all{}, then run {command} again",
             running.join(", "),
             if cfg!(unix) { " (without sudo)" } else { "" }
         );
@@ -630,7 +632,9 @@ pub fn run_as_admin(ui: &Ui, args: &[String]) -> Result<(u8, String)> {
     #[cfg(windows)]
     {
         // The elevated child creates the file itself: see `redirect_output`.
-        let folder = tempfile::Builder::new().prefix("copal-").tempdir()?;
+        let folder = tempfile::Builder::new()
+            .prefix("amberite-core-")
+            .tempdir()?;
         let output = folder.path().join("output.txt");
         let mut line =
             vec!["--elevated-output".to_owned(), output.display().to_string()];
@@ -678,7 +682,7 @@ pub fn relay(ui: &Ui, printed: &str, exit: u8) -> Done {
 }
 
 /// A step that takes an admin, the command last so it can be copied: `Set it up with: sudo
-/// copal setup`, or on Windows the same step led by where to run it. `step` is the words
+/// core-cli setup`, or on Windows the same step led by where to run it. `step` is the words
 /// before the command, such as `Set it up with`.
 pub fn as_admin(step: &str, command: &str) -> String {
     if cfg!(windows) {
@@ -715,10 +719,10 @@ fn program_path() -> PathBuf {
     if cfg!(windows) {
         std::env::var_os("ProgramFiles")
             .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
-            .join("Copal")
-            .join("copal.exe")
+            .join("amberite-core")
+            .join("core-cli.exe")
     } else {
-        PathBuf::from("/usr/local/lib/copal/copal")
+        PathBuf::from("/usr/local/lib/amberite-core/core-cli")
     }
 }
 
@@ -730,7 +734,7 @@ fn install_binary() -> Result<PathBuf> {
     if dunce::canonicalize(&current).ok() != dunce::canonicalize(&target).ok() {
         let dir = target.parent().expect("the program has a folder");
         std::fs::create_dir_all(dir)?;
-        let staged = dir.join("copal.new");
+        let staged = dir.join("core-cli.new");
         std::fs::copy(&current, &staged)?;
         std::fs::rename(&staged, &target).wrap_err_with(|| {
             format!(
@@ -781,7 +785,7 @@ fn install_sudoers() -> Result<()> {
     Ok(())
 }
 
-/// `copal` on PATH: the program's folder on the system PATH on Windows, a link in
+/// `core-cli` on PATH: the program's folder on the system PATH on Windows, a link in
 /// /usr/local/bin on Linux and macOS. Each says what it did, ready to print.
 mod path {
     use std::path::Path;
@@ -792,14 +796,14 @@ mod path {
     const ENVIRONMENT: &str =
         r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
     #[cfg(unix)]
-    const LINK: &str = "/usr/local/bin/copal";
+    const LINK: &str = "/usr/local/bin/core-cli";
 
     /// What uninstall takes off PATH for `program`, to list before it does.
     pub fn shown(program: &Path) -> String {
         if cfg!(windows) {
             program.parent().unwrap_or(program).display().to_string()
         } else {
-            "/usr/local/bin/copal".to_owned()
+            "/usr/local/bin/core-cli".to_owned()
         }
     }
 
@@ -912,19 +916,19 @@ mod tests {
 
     #[test]
     fn path_gets_the_program_folder_once_and_loses_only_it() {
-        let dir = r"C:\Program Files\Copal";
+        let dir = r"C:\Program Files\amberite-core";
         assert_eq!(
             path::with_dir(r"C:\Windows;C:\Tools;", dir).as_deref(),
-            Some(r"C:\Windows;C:\Tools;C:\Program Files\Copal")
+            Some(r"C:\Windows;C:\Tools;C:\Program Files\amberite-core")
         );
         assert_eq!(path::with_dir("", dir).as_deref(), Some(dir));
         assert_eq!(
-            path::with_dir(r"C:\Windows;c:\program files\copal\", dir),
+            path::with_dir(r"C:\Windows;c:\program files\Amberite-Core\", dir),
             None
         );
         assert_eq!(
             path::without_dir(
-                r"C:\Windows;C:\Program Files\Copal;C:\Tools",
+                r"C:\Windows;C:\Program Files\amberite-core;C:\Tools",
                 dir
             )
             .as_deref(),

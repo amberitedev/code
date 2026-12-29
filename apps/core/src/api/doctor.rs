@@ -1,4 +1,4 @@
-//! `copal doctor`'s questions to the Core: pairing, the backend, the router, its ports, Java and
+//! `core-cli doctor`'s questions to the Core: pairing, the backend, the router, its ports, Java and
 //! the disk, each checked when asked. The CLI adds the service and the firewall, which it reads
 //! on the machine itself.
 
@@ -124,7 +124,7 @@ fn pairing_check(
             CheckState::Fail,
             "not paired with an Amberite account",
             vec![],
-            vec!["Log in with: copal login".into()],
+            vec!["Log in with: core-cli login".into()],
         ),
     }
 }
@@ -152,7 +152,7 @@ async fn backend(
                     "still connecting to Amberite",
                     vec![detail("Backend", host)],
                     vec![
-                        "Run copal doctor again in a minute. copal logs says why if it does not connect."
+                        "Run core-cli doctor again in a minute. core-cli logs says why if it does not connect."
                             .into(),
                     ],
                 );
@@ -177,7 +177,7 @@ async fn backend(
             vec![detail("Backend", host)],
             vec![
                 "Check this computer's internet connection.".into(),
-                "See why with: copal logs".into(),
+                "See why with: core-cli logs".into(),
             ],
         ),
     }
@@ -472,7 +472,7 @@ fn disk(root: &Path, space: std::io::Result<(u64, u64)>) -> DoctorCheck {
     let fix = if state == CheckState::Ok {
         vec![]
     } else {
-        vec!["See what takes the space with: copal storage".into()]
+        vec!["See what takes the space with: core-cli storage".into()]
     };
     check(
         "disk",

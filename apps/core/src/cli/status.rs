@@ -1,4 +1,4 @@
-//! `copal status`, and Core's debug log for `copal logs --debug`.
+//! `core-cli status`, and Core's debug log for `core-cli logs --debug`.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -21,11 +21,11 @@ use super::{
 };
 use crate::daemon::{config, paths::Paths};
 
-/// `copal status`.
+/// `core-cli status`.
 pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     #[derive(Serialize)]
     struct Status {
-        /// As `copal` alone says it.
+        /// As `core-cli` alone says it.
         state: Place,
         health: Health,
         update: UpdateStatus,
@@ -81,7 +81,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         ui.say(Mark::Up, lines.join("\n"));
     }
     if !pairing.paired {
-        ui.say(Mark::Warning, "Not logged in, so your App can't reach it. Log in with: copal login");
+        ui.say(Mark::Warning, "Not logged in, so your App can't reach it. Log in with: core-cli login");
     }
     if let Some(warning) = &machine.warning {
         ui.say(Mark::Warning, warning);
@@ -117,10 +117,10 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         } else if blocked {
             ui.outro(draw::hint(
                 "Something is blocked. See what with",
-                "copal network",
+                "core-cli network",
             ));
         } else if warned {
-            ui.outro(draw::hint("Find out more with", "copal doctor"));
+            ui.outro(draw::hint("Find out more with", "core-cli doctor"));
         } else {
             ui.outro(servers::next_step(&servers));
         }
@@ -313,7 +313,7 @@ fn account(pairing: &PairingStatus) -> Option<String> {
 /// Lines read each second while following: more than Core writes in a second.
 const FOLLOW_WINDOW: usize = 200;
 
-/// `copal logs`: the end of Core's log, from Core. When Core does not answer, which is when
+/// `core-cli logs`: the end of Core's log, from Core. When Core does not answer, which is when
 /// its log matters most, from the file itself, which an admin may read. With `since`, only the
 /// lines written in that while. With `follow`, new lines as they come, until Ctrl+C.
 pub async fn logs(
@@ -375,7 +375,7 @@ pub async fn logs(
                 {
                     stuck.next = crate::daemon::install::as_admin(
                         "Read its log with",
-                        "copal logs --debug",
+                        "core-cli logs --debug",
                     );
                 }
                 return Err(stuck.into());
@@ -523,7 +523,7 @@ fn coloured(line: &str) -> String {
 }
 
 /// A log line's time, the gap that lines its level up, its level, and its message, as Core
-/// writes them: `2026-01-02T03:04:05Z  INFO copal: started`.
+/// writes them: `2026-01-02T03:04:05Z  INFO core_cli: started`.
 fn parts(
     line: &str,
 ) -> Option<(chrono::DateTime<chrono::Utc>, &str, &str, &str)> {
@@ -564,10 +564,11 @@ mod tests {
     #[test]
     fn a_line_has_its_level_after_its_time_whatever_its_message_says() {
         let (_, gap, level, message) =
-            parts("2026-01-02T03:04:05Z  INFO copal: saw ERROR here").unwrap();
+            parts("2026-01-02T03:04:05Z  INFO core_cli: saw ERROR here")
+                .unwrap();
         assert_eq!(
             (gap, level, message),
-            (" ", "INFO", "copal: saw ERROR here")
+            (" ", "INFO", "core_cli: saw ERROR here")
         );
         assert!(parts("not a log line").is_none());
     }

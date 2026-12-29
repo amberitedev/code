@@ -1,5 +1,5 @@
 //! Which IP addresses are on the public internet. One rule for the store's pull sources, the
-//! hosts Copal downloads from, and Copal's own public address.
+//! hosts the Core downloads from, and the Core's own public address.
 
 use std::net::IpAddr;
 
@@ -47,7 +47,7 @@ pub fn is_public(ip: IpAddr) -> bool {
     }
 }
 
-/// Loopback, private network, and link-local addresses: this computer or its network. Copal's
+/// Loopback, private network, and link-local addresses: this computer or its network. The Core's
 /// reachability diagnosis tells these apart from the shared range.
 pub fn is_private(ip: IpAddr) -> bool {
     match ip {

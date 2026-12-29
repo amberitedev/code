@@ -1,5 +1,5 @@
-//! `copal network`: how players, friends and the App reach this computer, one route a line,
-//! each with one state, and the first thing blocked with its fix. `copal network fix` repairs
+//! `core-cli network`: how players, friends and the App reach this computer, one route a line,
+//! each with one state, and the first thing blocked with its fix. `core-cli network fix` repairs
 //! what can be repaired here: the firewall. The router Core asks by itself, every few minutes.
 
 use crate::core_rpcs::{GetDoctor, GetMachine};
@@ -87,7 +87,7 @@ struct Problem {
     /// What still works despite it.
     still: Option<String>,
     fix: Vec<String>,
-    /// `copal network fix` repairs it.
+    /// `core-cli network fix` repairs it.
     fixable: bool,
 }
 
@@ -101,7 +101,7 @@ struct Network {
     problem: Option<Problem>,
 }
 
-/// `copal network`.
+/// `core-cli network`.
 pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
     ui.begin();
     let spinner = ui.spinner("Asking the router and Amberite");
@@ -182,7 +182,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
         problem = Some(Problem {
             what: format!("This computer's firewall blocks Amberite: {found}"),
             still: None,
-            fix: vec!["Open it with: copal network fix".into()],
+            fix: vec!["Open it with: core-cli network fix".into()],
             fixable: true,
         });
     }
@@ -275,7 +275,7 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
             }
             None => ui.outro(draw::hint(
                 "Everything Core could check works. More detail:",
-                "copal doctor",
+                "core-cli doctor",
             )),
             Some(problem) => {
                 let mut lines = vec![problem.what.clone()];
@@ -287,12 +287,12 @@ pub async fn run(ui: &Ui, client: &Client) -> Result<Done> {
                 );
                 ui.say(Mark::Problem, lines.join("\n"));
                 let step = problem.fix.first().cloned().unwrap_or_else(|| {
-                    "See every check with: copal doctor".into()
+                    "See every check with: core-cli doctor".into()
                 });
-                ui.outro(match step.split_once(": copal ") {
+                ui.outro(match step.split_once(": core-cli ") {
                     Some((words, command)) => draw::hint(
                         &format!("{words}:"),
-                        &format!("copal {command}"),
+                        &format!("core-cli {command}"),
                     ),
                     None => step,
                 });
@@ -361,8 +361,8 @@ fn lower_first(text: &str) -> String {
     }
 }
 
-/// `copal network fix`: open the firewall, asking first. The router needs no command: Core asks
-/// it again by itself, and `copal network` says what to change where it refuses.
+/// `core-cli network fix`: open the firewall, asking first. The router needs no command: Core asks
+/// it again by itself, and `core-cli network` says what to change where it refuses.
 pub async fn fix(ui: &Ui, client: &Client, yes: bool) -> Result<Done> {
     doctor::fix_network(ui, client, yes).await
 }

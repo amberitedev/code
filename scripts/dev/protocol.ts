@@ -63,8 +63,8 @@ export const Status = Schema.Struct({
 			url: Schema.String,
 		}),
 	),
-	/** The `copal` program the Cores run, which the dev shell runs as its CLI. */
-	copal: Schema.optional(Schema.String),
+	/** The `core-cli` program the Cores run, which the dev shell runs as its CLI. */
+	coreCli: Schema.optional(Schema.String),
 	/** Where the ports came from, such as `primary checkout`. */
 	source: Schema.String,
 	urls: Schema.Struct({ app: Schema.String, backend: Schema.String }),

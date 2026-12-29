@@ -1,14 +1,14 @@
-//! The local API between Copal and its store, over the store's stdin and stdout, one JSON object
-//! a line. Only Copal, the parent, holds the pipes, so nothing else can call it and no token is
+//! The local API between the Core and its store, over the store's stdin and stdout, one JSON object
+//! a line. Only the Core, the parent, holds the pipes, so nothing else can call it and no token is
 //! needed.
 //!
 //! - The store's first line says where its HTTP listener is: `{"listening": <port>}`.
-//! - Copal calls with `{"id": n, "call": "status"}`, `{"id": n, "call": "drop", "roots": [version hash…]}`,
+//! - The Core calls with `{"id": n, "call": "status"}`, `{"id": n, "call": "drop", "roots": [version hash…]}`,
 //!   or `{"id": n, "call": "config", "cap": bytes, "egress_cap": bytes}`.
 //! - The store answers each with `{"id": n, "ok": …}` ([`Status`] for `status`, [`Dropped`] for
 //!   `drop`, `null` for `config`) or `{"id": n, "error": "…"}`.
 //!
-//! Copal's side is [`Client`]; the store's is [`serve`].
+//! The Core's side is [`Client`]; the store's is [`serve`].
 
 use std::{io, sync::Arc, time::Duration};
 
@@ -21,7 +21,7 @@ use tracing::warn;
 
 use crate::{HeldVersion, Store};
 
-/// How long a call may take before Copal gives up on it.
+/// How long a call may take before the Core gives up on it.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The store's caps, in bytes.
@@ -95,7 +95,7 @@ enum Outcome {
     Error(String),
 }
 
-/// Copal's end of the pipes to one running store. Calls go one at a time.
+/// The Core's end of the pipes to one running store. Calls go one at a time.
 pub struct Client<W, R> {
     pipes: tokio::sync::Mutex<Pipes<W, R>>,
 }
@@ -179,7 +179,7 @@ where
         })
         .await;
         if !matches!(written, Ok(Ok(()))) {
-            // Closing stdin asks the store to stop; Copal starts it again.
+            // Closing stdin asks the store to stop; the Core starts it again.
             pipes.stdin = None;
             return Err("the store did not take the call".into());
         }
@@ -210,7 +210,7 @@ where
     }
 }
 
-/// Say where the store listens, then answer Copal's calls in order until stdin closes.
+/// Say where the store listens, then answer the Core's calls in order until stdin closes.
 pub(crate) async fn serve(
     store: Arc<Store>,
     port: u16,
@@ -226,7 +226,7 @@ pub(crate) async fn serve(
                 outcome: answer(&store, call).await,
             },
             Err(error) => {
-                warn!(%error, "Copal sent a call the store cannot read");
+                warn!(%error, "the Core sent a call the store cannot read");
                 let Ok(Id { id }) = serde_json::from_str(&line) else {
                     continue;
                 };
@@ -263,7 +263,7 @@ async fn answer(store: &Store, call: Call) -> Outcome {
     match done {
         Ok(value) => Outcome::Ok(value),
         Err(error) => {
-            warn!(%error, "a call from Copal failed");
+            warn!(%error, "a call from the Core failed");
             Outcome::Error(error.to_string())
         }
     }
@@ -288,7 +288,7 @@ mod tests {
         server::tests::{done, fixture},
     };
 
-    /// A client talking to `store` over in-memory pipes, as Copal does to `copal store`.
+    /// A client talking to `store` over in-memory pipes, as the Core does to `core-cli store`.
     async fn connect(
         store: Arc<Store>,
     ) -> (

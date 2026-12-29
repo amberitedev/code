@@ -185,7 +185,7 @@ class Bench {
 			'scripts/dev-runner.ts',
 			'test',
 			'amberite-app',
-			'copal',
+			'amberite-core',
 		])
 		await this.worktree('prime', ['ui', 'fixtures'])
 	}

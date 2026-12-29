@@ -1,17 +1,17 @@
-name: Copal release
+name: Core release
 
-# On a copal-v<version> tag: build Copal for the four release targets, write one manifest with
+# On a core-v<version> tag: build the Core for the four release targets, write one manifest with
 # every binary's SHA-256, sign it with minisign, and publish the GitHub release Core updates from
 # (see apps/core/src/update/release.rs).
 #
 # The version picks the channel: 1.2.0 is stable, 1.2.0-beta.N beta, 1.2.0-alpha.N alpha.
-# COPAL_MINISIGN_KEY is an unencrypted minisign secret key (minisign -G -W); its public half is
-# PUBLIC_KEY in release.rs, and the release job refuses a key that does not match it.
+# The COPAL_MINISIGN_KEY secret is an unencrypted minisign secret key (minisign -G -W); its public
+# half is PUBLIC_KEY in release.rs, and the release job refuses a key that does not match it.
 
 on:
   push:
     tags:
-      - copal-v*
+      - core-v*
 
 permissions:
   contents: read
@@ -24,21 +24,21 @@ jobs:
         include:
           - target: windows-x64
             runner: windows-latest
-            binary: copal.exe
-            asset: copal-windows-x64.exe
+            binary: core-cli.exe
+            asset: core-cli-windows-x64.exe
           - target: macos-arm64
             runner: macos-latest
-            binary: copal
-            asset: copal-macos-arm64
+            binary: core-cli
+            asset: core-cli-macos-arm64
           # The oldest supported Ubuntu, so the binary runs on older glibc too.
           - target: linux-x64
             runner: ubuntu-22.04
-            binary: copal
-            asset: copal-linux-x64
+            binary: core-cli
+            asset: core-cli-linux-x64
           - target: linux-arm64
             runner: ubuntu-22.04-arm
-            binary: copal
-            asset: copal-linux-arm64
+            binary: core-cli
+            asset: core-cli-linux-arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -51,8 +51,8 @@ jobs:
       - name: Check the tag against the crate version
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#copal-v}"
-          crate="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "copal") | .version')"
+          version="${GITHUB_REF_NAME#core-v}"
+          crate="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "amberite-core") | .version')"
           if [ "$version" != "$crate" ]; then
             echo "::error::The tag is $version but apps/core/Cargo.toml says $crate"
             exit 1
@@ -61,13 +61,13 @@ jobs:
             *-beta | *-beta.* | *-alpha | *-alpha.*) ;;
             *-*) echo "::error::$version is on no channel. Use 1.2.0, 1.2.0-beta.N, or 1.2.0-alpha.N"; exit 1 ;;
           esac
-      # For the engine the restructure adds to Copal: its build script runs Gradle
+      # For the engine the restructure adds to the Core: its build script runs Gradle
       # and compiles in the settings from its .env.
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
           java-version: 17
-      - run: cargo build -p copal --release --locked
+      - run: cargo build -p amberite-core --release --locked
       - name: Stage the binary
         shell: bash
         run: |
@@ -100,15 +100,15 @@ jobs:
           python3 - <<'EOF'
           import hashlib, json, os
 
-          version = os.environ["VERSION"].removeprefix("copal-v")
+          version = os.environ["VERSION"].removeprefix("core-v")
           pre = version.partition("-")[2]
           channel = "stable" if not pre else pre.partition(".")[0]
           files = []
           for target, name in [
-              ("windows-x64", "copal-windows-x64.exe"),
-              ("macos-arm64", "copal-macos-arm64"),
-              ("linux-x64", "copal-linux-x64"),
-              ("linux-arm64", "copal-linux-arm64"),
+              ("windows-x64", "core-cli-windows-x64.exe"),
+              ("macos-arm64", "core-cli-macos-arm64"),
+              ("linux-x64", "core-cli-linux-x64"),
+              ("linux-arm64", "core-cli-linux-arm64"),
           ]:
               data = open(f"dist/{name}", "rb").read()
               files.append({
@@ -118,22 +118,22 @@ jobs:
                   "size": len(data),
               })
           manifest = {"version": version, "channel": channel, "files": files}
-          with open("dist/copal-manifest.json", "w") as out:
+          with open("dist/core-manifest.json", "w") as out:
               json.dump(manifest, out, indent=2)
           EOF
-          cat dist/copal-manifest.json
+          cat dist/core-manifest.json
       - name: Sign the manifest
         env:
-          COPAL_MINISIGN_KEY: ${{ secrets.COPAL_MINISIGN_KEY }}
+          CORE_MINISIGN_KEY: ${{ secrets.COPAL_MINISIGN_KEY }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q minisign
-          key="$RUNNER_TEMP/copal.key"
-          printf '%s\n' "$COPAL_MINISIGN_KEY" > "$key"
-          minisign -S -s "$key" -m dist/copal-manifest.json -t "copal ${GITHUB_REF_NAME#copal-v}"
+          key="$RUNNER_TEMP/core.key"
+          printf '%s\n' "$CORE_MINISIGN_KEY" > "$key"
+          minisign -S -s "$key" -m dist/core-manifest.json -t "amberite-core ${GITHUB_REF_NAME#core-v}"
           rm "$key"
           public="$(sed -n 's|^    "\(RW[A-Za-z0-9+/=]*\)";$|\1|p' apps/core/src/update/release.rs)"
-          minisign -V -P "$public" -m dist/copal-manifest.json
+          minisign -V -P "$public" -m dist/core-manifest.json
           installer="$(sed -n 's|^public_key="\(RW[A-Za-z0-9+/=]*\)"$|\1|p' apps/core/scripts/install.sh)"
           if [ "$installer" != "$public" ]; then
             echo "::error::apps/core/scripts/install.sh pins another key than release.rs"
@@ -143,13 +143,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#copal-v}"
+          version="${GITHUB_REF_NAME#core-v}"
           prerelease=""
           case "$version" in *-*) prerelease="--prerelease" ;; esac
-          # Never "latest": that marks the Modrinth App's newest release, which the App updates from.
+          # Never "latest": that marks the Modrinth App's newest release, which the App updates
+          # from.
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Copal $version" \
+            --title "Amberite Core $version" \
             --generate-notes \
             --verify-tag \
             --latest=false \

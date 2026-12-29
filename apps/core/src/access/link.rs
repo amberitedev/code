@@ -34,7 +34,7 @@ const PING: Duration = Duration::from_secs(30);
 /// How long opening the link may take.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The link as `copal doctor` reports it.
+/// The link as `core-cli doctor` reports it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Link {
     /// Not open yet since Core started or paired.

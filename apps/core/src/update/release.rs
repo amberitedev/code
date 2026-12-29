@@ -1,9 +1,9 @@
-//! Copal releases: which one a channel resolves to, and the signed manifest that says what is in
-//! it.
+//! The Core's releases: which one a channel resolves to, and the signed manifest that says what is
+//! in it.
 //!
-//! A release is a GitHub release tagged `copal-v<version>` holding one binary per target, the
+//! A release is a GitHub release tagged `core-v<version>` holding one binary per target, the
 //! manifest [`MANIFEST`] listing every binary's SHA-256, and its minisign signature
-//! [`SIGNATURE`]. The release workflow (`.github/workflows/copal-release.yml`) signs the manifest
+//! [`SIGNATURE`]. The release workflow (`.github/workflows/core-release.yml`) signs the manifest
 //! with the key whose public half is [`PUBLIC_KEY`]. Every other release in the repository, such
 //! as the Modrinth App's, is ignored.
 
@@ -18,12 +18,12 @@ rsfx::import!({ UpdateChannel } from "@amberite/contracts/settings");
 pub const PUBLIC_KEY: &str =
     "RWQqPj5ql/C7RJ/2nm3MHZkzq7zGJNkPz82ttxT3HnQokqfiRH2Uqzjb";
 
-/// Tags of Copal releases start with this.
-const TAG_PREFIX: &str = "copal-v";
-pub const MANIFEST: &str = "copal-manifest.json";
-pub const SIGNATURE: &str = "copal-manifest.json.minisig";
+/// Tags of the Core's releases start with this.
+const TAG_PREFIX: &str = "core-v";
+pub const MANIFEST: &str = "core-manifest.json";
+pub const SIGNATURE: &str = "core-manifest.json.minisig";
 
-/// This build's target as release files name it, `None` on a platform Copal is not released
+/// This build's target as release files name it, `None` on a platform the Core is not released
 /// for.
 pub const TARGET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
     Some("windows-x64")
@@ -112,8 +112,8 @@ pub struct Asset {
 }
 
 impl Release {
-    /// The Copal version this release is, `None` for any other release.
-    fn copal_version(&self) -> Option<Version> {
+    /// The Core version this release is, `None` for any other release.
+    fn core_version(&self) -> Option<Version> {
         if self.draft {
             return None;
         }
@@ -129,14 +129,14 @@ impl Release {
     }
 }
 
-/// The newest Copal release `channel` gets, newer or not than the running version.
+/// The newest Core release `channel` gets, newer or not than the running version.
 pub fn resolve(
     releases: &[Release],
     channel: Channel,
 ) -> Option<(Version, &Release)> {
     releases
         .iter()
-        .filter_map(|release| Some((release.copal_version()?, release)))
+        .filter_map(|release| Some((release.core_version()?, release)))
         .filter(|(version, _)| {
             channel_of(version).is_some_and(|of| of <= channel)
         })
@@ -246,14 +246,14 @@ mod tests {
     use super::*;
 
     /// Signed with `minisign -S` by a test key, the way the release workflow signs.
-    const SIGNED: &str = r#"{"version":"0.2.0","channel":"stable","files":[{"target":"windows-x64","name":"copal-windows-x64.exe","sha256":"0000000000000000000000000000000000000000000000000000000000000001","size":1},{"target":"macos-arm64","name":"copal-macos-arm64","sha256":"0000000000000000000000000000000000000000000000000000000000000002","size":2},{"target":"linux-x64","name":"copal-linux-x64","sha256":"0000000000000000000000000000000000000000000000000000000000000003","size":3},{"target":"linux-arm64","name":"copal-linux-arm64","sha256":"0000000000000000000000000000000000000000000000000000000000000004","size":4}]}"#;
+    const SIGNED: &str = r#"{"version":"0.2.0","channel":"stable","files":[{"target":"windows-x64","name":"core-cli-windows-x64.exe","sha256":"0000000000000000000000000000000000000000000000000000000000000001","size":1},{"target":"macos-arm64","name":"core-cli-macos-arm64","sha256":"0000000000000000000000000000000000000000000000000000000000000002","size":2},{"target":"linux-x64","name":"core-cli-linux-x64","sha256":"0000000000000000000000000000000000000000000000000000000000000003","size":3},{"target":"linux-arm64","name":"core-cli-linux-arm64","sha256":"0000000000000000000000000000000000000000000000000000000000000004","size":4}]}"#;
     const SIGNED_SIGNATURE: &str = "untrusted comment: signature from minisign secret key
-RUR8qp1Hpo5PbVqzaf0xb+0mJ6fDM7IcWlp+3ax+A1Y6cIZtHnVonyzxptUEwk+6hsUHqBZsQ+0EAp4KBMdOTQFderqn+hoMqAI=
-trusted comment: copal 0.2.0 test manifest
-mINo/gYrYpZyaxCbxH2qcY0JDcSIxwE8hmuhaSlbetKaT2+5+icaNVkLEbo2lc1QAJ/XV0iNIK9wQrlRoiRjDQ==
+RUQRfIEjgur5c+RUBP0OK5pi8OxHpP0GCfYLeK/QdEw2OwyC24c2HDB8Z3hF9B/PI99yIf5AJJd+43RPyDLymP8E3PO7ImQ/iA8=
+trusted comment: amberite-core 0.2.0 test manifest
+6W32AF6WHQQnxdPYMhExdNCRtX8OXtYfZW48yhYRydCwSYvUGzJXWvFWWBS44WHMYfnjOjA2d++D5Pi1H4DSDg==
 ";
     const TEST_KEY: &str =
-        "RWR8qp1Hpo5PbTJ+emVLiU6eLbGCz2C+0TOjxxoojaSw94gDx/8rBwhN";
+        "RWQRfIEjgur5c5kWLAS9w9pq5VklZKmcNwiXRpRKPvX1bvO9mMTHinnW";
 
     fn version(text: &str) -> Version {
         Version::parse(text).unwrap()
@@ -329,18 +329,18 @@ mINo/gYrYpZyaxCbxH2qcY0JDcSIxwE8hmuhaSlbetKaT2+5+icaNVkLEbo2lc1QAJ/XV0iNIK9wQrlR
     }
 
     #[test]
-    fn channels_resolve_to_copal_releases_only() {
+    fn channels_resolve_to_core_releases_only() {
         let releases = [
             release("v0.21.10"),
             release("v9.0.0"),
-            release("copal-v0.2.0"),
-            release("copal-v0.3.0-beta.1"),
-            release("copal-v0.4.0-alpha.2"),
-            release("copal-v0.5.0-rc.1"),
-            release("copal-vbroken"),
+            release("core-v0.2.0"),
+            release("core-v0.3.0-beta.1"),
+            release("core-v0.4.0-alpha.2"),
+            release("core-v0.5.0-rc.1"),
+            release("core-vbroken"),
             Release {
                 draft: true,
-                ..release("copal-v1.0.0")
+                ..release("core-v1.0.0")
             },
         ];
         let picked = |channel| {
@@ -367,8 +367,7 @@ mINo/gYrYpZyaxCbxH2qcY0JDcSIxwE8hmuhaSlbetKaT2+5+icaNVkLEbo2lc1QAJ/XV0iNIK9wQrlR
 
     #[test]
     fn a_newer_stable_release_beats_an_older_beta() {
-        let releases =
-            [release("copal-v0.3.0-beta.1"), release("copal-v0.3.0")];
+        let releases = [release("core-v0.3.0-beta.1"), release("core-v0.3.0")];
         let (version, _) = resolve(&releases, Channel::Beta).unwrap();
         assert_eq!(version, self::version("0.3.0"));
     }

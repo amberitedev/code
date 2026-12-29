@@ -1,4 +1,4 @@
-//! Free disk space, which the store checks before every upload and Copal before every backup,
+//! Free disk space, which the store checks before every upload and the Core before every backup,
 //! download and unpack.
 
 use std::{io, path::Path};

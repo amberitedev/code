@@ -3,7 +3,7 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
-/// Where a Core serves its API: `https://ip:port`, as Copal reports it. Nothing else is a Core
+/// Where a Core serves its API: `https://ip:port`, as the Core reports it. Nothing else is a Core
 /// address: no host name, user, path or query, so a ticket or session never leaves over plain
 /// HTTP or to a name someone else resolves. A missing port is 443, because the backend stores a
 /// port-443 address without it (`URL.origin` drops the default port).

@@ -1,7 +1,7 @@
 //! The local socket: how the CLI on this machine reaches Core. A Unix socket on Linux and macOS,
 //! a named pipe on Windows. The OS tells who connects, so there is no token to steal, and
-//! browsers cannot reach it. Only `copal` and the owner recorded at install get in, and a request
-//! that arrives this way is the owner's. The same Axum router serves it and HTTPS.
+//! browsers cannot reach it. Only `amberite-core` and the owner recorded at install get in, and a
+//! request that arrives this way is the owner's. The same Axum router serves it and HTTPS.
 //!
 //! [`Listener`] is also what a shim listens on for Core's commands.
 
@@ -33,7 +33,7 @@ pub async fn serve(paths: &Paths, owner: &str, router: Router) -> Result<()> {
     let mut listener = {
         let owner: u32 =
             owner.parse().wrap_err("the recorded owner is not a uid")?;
-        // Anyone may connect; `accept` drops everyone but `copal` and the owner.
+        // Anyone may connect; `accept` drops everyone but `amberite-core` and the owner.
         let listener = Listener::bind(&path, 0o666)?;
         let me = nix::unistd::geteuid().as_raw();
         listener.allow(move |uid| peer_allowed(uid, me, owner))
@@ -64,7 +64,7 @@ pub async fn serve(paths: &Paths, owner: &str, router: Router) -> Result<()> {
     }
 }
 
-/// Whether a Unix peer may use the local socket: `copal` itself, or the owner.
+/// Whether a Unix peer may use the local socket: `amberite-core` itself, or the owner.
 #[cfg_attr(windows, allow(dead_code))]
 fn peer_allowed(peer: u32, core: u32, owner: u32) -> bool {
     peer == core || peer == owner
@@ -196,7 +196,7 @@ mod tests {
     fn only_core_and_the_owner_may_use_the_socket() {
         assert!(peer_allowed(990, 990, 1000));
         assert!(peer_allowed(1000, 990, 1000));
-        // copal-servers, or any other account on the machine.
+        // amberite-servers, or any other account on the machine.
         assert!(!peer_allowed(991, 990, 1000));
         assert!(!peer_allowed(0, 990, 1000));
     }
@@ -223,7 +223,7 @@ mod tests {
     #[tokio::test]
     async fn the_pipe_refuses_an_account_its_dacl_leaves_out() {
         let name = std::path::PathBuf::from(format!(
-            r"\\.\pipe\copal-test-{}",
+            r"\\.\pipe\amberite-core-test-{}",
             uuid::Uuid::new_v4()
         ));
         // Only SYSTEM may open it; the test runs as someone else.

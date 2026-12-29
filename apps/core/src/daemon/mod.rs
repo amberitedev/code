@@ -1,4 +1,4 @@
-//! Startup and shutdown of the Core process. `copal run` lands here, in the foreground or under
+//! Startup and shutdown of the Core process. `core-cli run` lands here, in the foreground or under
 //! the service manager.
 
 pub mod accounts;
@@ -40,11 +40,11 @@ rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 
 /// Every request the Core makes, to the backend and to Modrinth, names it with this.
 pub(crate) const USER_AGENT: &str =
-    concat!("copal/", env!("CARGO_PKG_VERSION"));
+    concat!("amberite-core/", env!("CARGO_PKG_VERSION"));
 
 const CRASH_REPORTS_DSN: &str = "https://960d83957aef3243d9406cbeb3542214@o4511631054733312.ingest.de.sentry.io/4512543945326672";
 
-/// `copal run`: the launcher (see `update::launcher`), which runs Core as its child. `service`
+/// `core-cli run`: the launcher (see `update::launcher`), which runs Core as its child. `service`
 /// is set by the Windows service manager, which starts Core that way.
 pub fn run(service: bool) -> Result<()> {
     if service {
@@ -52,7 +52,7 @@ pub fn run(service: bool) -> Result<()> {
         return service::dispatch();
         #[cfg(not(windows))]
         bail!(
-            "--service is for the Windows service manager; systemd and launchd use copal run"
+            "--service is for the Windows service manager; systemd and launchd use core-cli run"
         );
     }
     let paths = Paths::new(config::data_dir());
@@ -73,7 +73,7 @@ pub enum Exit {
     Restart,
 }
 
-/// `copal core`: Core itself, as the launcher runs it. It stops when its stdin closes, which is
+/// `core-cli core`: Core itself, as the launcher runs it. It stops when its stdin closes, which is
 /// how the launcher stops it, or on Ctrl+C.
 pub fn core() -> Result<()> {
     // A thread of its own: a blocking read must not hold the runtime open at exit.
@@ -101,7 +101,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     if config.crash_reports {
         engine::crash_reports::start(
             CRASH_REPORTS_DSN,
-            concat!("copal@", env!("CARGO_PKG_VERSION")),
+            concat!("amberite-core@", env!("CARGO_PKG_VERSION")),
         );
     }
     let paths = Paths::new(&config.data_dir);
@@ -112,16 +112,18 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     let owner = match record {
         Some(record) => {
             let accounts = Accounts::find()?.ok_or_else(|| {
-                eyre!("the copal accounts are missing. Run copal setup again")
+                eyre!(
+                    "the Core's accounts are missing. Run core-cli setup again"
+                )
             })?;
             if !accounts.is_current()? {
                 bail!(
                     "Core is installed here, so it runs as the {} account. {}",
                     accounts::CORE,
                     if cfg!(windows) {
-                        "Start the copal service instead"
+                        "Start the amberite-core service instead"
                     } else {
-                        "Start the copal service, or run: sudo -u copal copal run"
+                        "Start the amberite-core service, or run: sudo -u amberite-core core-cli run"
                     }
                 );
             }
@@ -131,7 +133,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         None => accounts::current_id()?,
     };
     folders::create(&paths, None)?;
-    logging(&paths, "copal");
+    logging(&paths, "core");
     let _lock = lock(&paths)?;
     engine::install_crypto_provider();
 
@@ -248,7 +250,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
             );
         }
         None => warn!(
-            "no backend is set (ACCOUNT_API_URL), so this Core cannot pair and only the copal CLI can use it"
+            "no backend is set (ACCOUNT_API_URL), so this Core cannot pair and only core-cli can use it"
         ),
     }
 
@@ -381,7 +383,7 @@ fn logging(paths: &Paths, prefix: &str) {
     let _ = tracing_subscriber::registry()
         .with(
             EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("copal=info")),
+                .unwrap_or_else(|_| EnvFilter::new("core_cli=info")),
         )
         .with(tracing_subscriber::fmt::layer())
         .with(file.map(|file| {

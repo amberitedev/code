@@ -92,7 +92,8 @@ export function parseCargoTimings(html: string): CargoTimings | undefined {
 				}
 			}
 		}
-		// Cargo repeats the crate's name before a binary's or test's target (` copal "bin"`).
+		// Cargo repeats the crate's name before a binary's or test's target (` amberite-core
+		// "bin"`).
 		const label = typeof unit.target === 'string' ? unit.target.trim() : ''
 		const target = label.startsWith(`${unit.name} `) ? label.slice(unit.name.length + 1) : label
 		return [{ name: unit.name, target, seconds: round(unit.duration), phases }]

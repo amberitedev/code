@@ -743,7 +743,7 @@ function openTabs(runtime: Status, name?: string): void {
 }
 
 /**
- * `shell`: a terminal whose `copal` is this stack's, beside its first Core. It is PowerShell,
+ * `shell`: a terminal whose `core-cli` is this stack's, beside its first Core. It is PowerShell,
  * which every Windows has, with the dev commands of `scripts/dev-shell.ps1`.
  */
 async function openShell(paths: WorktreePaths): Promise<void> {
@@ -756,7 +756,7 @@ async function openShell(paths: WorktreePaths): Promise<void> {
 	}
 	const args = ['-NoLogo', '-NoExit', '-File', script, paths.worktree]
 	await openWindow(paths, {
-		title: 'copal dev',
+		title: 'core-cli dev',
 		// Quoted whole for `start` and Windows Terminal, which split on spaces and cmd's `&|<>^`.
 		windows: [powershell, '-ExecutionPolicy', 'Bypass', ...args].map((arg) => `"${arg}"`).join(' '),
 		posix: [powershell, ...args].map(posixQuote).join(' '),
@@ -981,7 +981,7 @@ export function createStackSpecs(input: {
 	const coreDir = NodePath.join(input.paths.worktree, 'apps', 'core')
 	const cores = input.corePorts.slice(0, input.shape.cores).map((port, index) => ({
 		args: ['run'],
-		program: programFile('copal'),
+		program: programFile('core-cli'),
 		cwd: coreDir,
 		env: {
 			...input.env,
@@ -1671,7 +1671,7 @@ async function rebuild(paths: WorktreePaths): Promise<void> {
 
 /**
  * `approve [code] [--as <account>]`: approves a Core's sign-in code as that account, as a person
- * does in the App, for `copal login` on a stack whose App is not open. Without a code it takes
+ * does in the App, for `core-cli login` on a stack whose App is not open. Without a code it takes
  * the one the first Core shows; the account defaults to the stack's first App.
  */
 async function approve(paths: WorktreePaths, args: ReadonlyArray<string>): Promise<void> {

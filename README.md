@@ -1,7 +1,7 @@
 # Amberite
 
 Amberite is a Minecraft launcher for modding and sharing, with self-hosted servers. Run the Rust
-server (Core, shipped as Copal) on any machine and manage it from the desktop App. Sharing is not
+server (the Core) on any machine and manage it from the desktop App. Sharing is not
 tied to a Core and works for everyone.
 
 ## Running it
