@@ -80,7 +80,9 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 use crate::path_access::PathPermission;
 
-use super::appcontainer::{is_access_denied, is_grant_listed, revoke_grant};
+use super::appcontainer::{
+    apply_grant, is_access_denied, is_grant_listed, revoke_grant,
+};
 
 const REGISTRY_BASE: &str = r"Software\MinecraftSandbox";
 const GRANT_VALUE: &str = "Grant";
@@ -443,11 +445,24 @@ impl PreparedInstance<'_> {
         });
         let id = self.id;
         self.ledger.instance_mut(id)?.grants.retain(|grant| {
-            if kept.iter().any(|other| other.same_target(grant)) {
+            let other = kept.iter().find(|other| other.same_target(grant));
+            if other.is_some_and(|other| {
+                permission_strength(other.permission)
+                    >= permission_strength(grant.permission)
+            }) {
                 return false;
             }
             let was_listed = is_grant_listed(grant).unwrap_or(true);
-            revoke_grant(grant).is_err() && was_listed
+            let is_left = revoke_grant(grant).is_err() && was_listed;
+            if let Some(other) = other
+                && let Err(err) = apply_grant(other)
+            {
+                tracing::error!(
+                    "unable to keep another sandbox's access to {:?}: {err:#}",
+                    other.path
+                );
+            }
+            is_left
         });
         self.ledger.state.instances.retain(|instance| {
             instance.id != id || !instance.grants.is_empty()

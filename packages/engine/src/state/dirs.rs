@@ -11,6 +11,8 @@ pub const CACHES_FOLDER_NAME: &str = "caches";
 pub const INSTANCES_FOLDER_NAME: &str = "profiles";
 pub const INSTANCE_DATA_FOLDER_NAME: &str = "instance-data";
 pub const METADATA_FOLDER_NAME: &str = "meta";
+/// Has to sort after `profiles`. Its files can be hard links in there, and Windows leaves such a file
+/// with the access of the folder that the sandbox was given last.
 pub const SYNCED_OPTIONS_FOLDER_NAME: &str = "synced-options";
 pub const STORE_FOLDER_NAME: &str = "store";
 

@@ -348,6 +348,7 @@ fn spawn(
             .filter_map(|key| Grant::from_registry_key(&identity_text, key)),
     );
 
+    let own_grants = instance_grants.clone();
     let locked_acl_ledger = acl_ledger
         .lock()
         .context("locking AppContainer ACL ledger")?;
@@ -398,6 +399,13 @@ fn spawn(
         if grant.kind == GrantKind::RegistryKey {
             tracing::warn!(
                 "unable to grant sandbox access to registry key {path:?}: {err:#}"
+            );
+            continue;
+        }
+        // What only another running sandbox uses never stops this one, or asks for an administrator
+        if !own_grants.iter().any(|own| own.same_target(grant)) {
+            tracing::warn!(
+                "unable to keep another sandbox's access to {path:?}: {err:#}"
             );
             continue;
         }
@@ -1392,7 +1400,7 @@ fn set_registry_acl(app_container: &PSID, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn apply_grant(grant: &Grant) -> Result<()> {
+pub(super) fn apply_grant(grant: &Grant) -> Result<()> {
     let sid = Sid::parse(&grant.sid)?;
     let path = Path::new(&grant.path);
     match grant.kind {

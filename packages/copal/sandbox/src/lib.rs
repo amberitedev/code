@@ -163,8 +163,8 @@ pub struct SandboxCommand {
     pub read_only_paths: Vec<PathBuf>,
     /// Read-only host paths that hold nothing private, such as the Java runtime and
     /// the game's own files. On Windows every sandbox with the same
-    /// [`app_container_name`] can then read them, which saves giving and taking access
-    /// to thousands of files each time another one starts.
+    /// [`app_container_name`] can then read them, which saves taking access back
+    /// from thousands of files each time another one starts.
     ///
     /// [`app_container_name`]: Self::app_container_name
     pub shared_read_only_paths: Vec<PathBuf>,

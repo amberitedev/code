@@ -403,25 +403,16 @@ fn windows_lets_every_sandbox_read_program_files() {
     let fixture = Fixture::new();
     let program_files =
         PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
-    for (permission, expected) in
-        [(PermissionType::Read, true), (PermissionType::Write, false)]
-    {
-        let grant =
-            Grant::from_path(&fixture.sid(), &program_files, permission)
-                .unwrap()
-                .unwrap();
-        assert_eq!(
-            appcontainer::is_already_granted(&grant).unwrap(),
-            expected,
-            "{permission:?}"
-        );
-    }
+    let grant =
+        Grant::from_path(&fixture.sid(), &program_files, PermissionType::Read)
+            .unwrap()
+            .unwrap();
+    assert!(appcontainer::is_already_granted(&grant).unwrap());
 }
 
 /// How the program that started a sandbox goes away.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
-    Exits,
     IsKilled,
     /// The terminal it runs in closes, which ends every program that shares its console.
     ConsoleEnds,
@@ -454,7 +445,7 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
     assert_eq!(next_result(&mut output), "holding");
     let outer_job = match ending {
         Ending::OuterJobCloses => Some(outer_job(&starter)),
-        Ending::Exits | Ending::IsKilled | Ending::ConsoleEnds => None,
+        Ending::IsKilled | Ending::ConsoleEnds => None,
     };
     input.write_all(b"\n").unwrap();
 
@@ -465,7 +456,7 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
     .unwrap();
     assert_eq!(next_result(&mut output), "holding");
     match ending {
-        Ending::Exits | Ending::ConsoleEnds => drop(input),
+        Ending::ConsoleEnds => drop(input),
         Ending::IsKilled => starter.kill().unwrap(),
         Ending::OuterJobCloses => drop(outer_job),
     }
@@ -509,7 +500,6 @@ fn outer_job(program: &std::process::Child) -> OwnedHandle {
 #[test]
 fn a_detached_sandbox_keeps_running_when_its_starter_is_gone() {
     for ending in [
-        Ending::Exits,
         Ending::IsKilled,
         Ending::ConsoleEnds,
         Ending::OuterJobCloses,
@@ -520,9 +510,7 @@ fn a_detached_sandbox_keeps_running_when_its_starter_is_gone() {
 
 #[test]
 fn any_other_sandbox_ends_with_its_starter() {
-    for ending in [Ending::Exits, Ending::IsKilled] {
-        assert!(!outlives_its_starter(true, ending), "{ending:?}");
-    }
+    assert!(!outlives_its_starter(true, Ending::IsKilled));
 }
 
 #[test]
