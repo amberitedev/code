@@ -10,12 +10,12 @@ use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
     DirectoryInfo, Engine, JavaVersion, SandboxMode, SandboxSettings,
 };
-use minecraft_meta_manifest::minecraft::{LoggingConfiguration, LoggingSide};
-use modrinth_sandbox::{
+use copal_sandbox::{
     PathRule, SandboxStdio,
     api::{SandboxApiChild, SandboxApiLauncher, SandboxApiService},
     minecraft::{MinecraftCommand, MinecraftLoggingConfig},
 };
+use minecraft_meta_manifest::minecraft::{LoggingConfiguration, LoggingSide};
 use parking_lot::Mutex;
 use rsfx::sql_sqlite::SqliteClient;
 use tokio::sync::oneshot;
@@ -151,7 +151,7 @@ pub(super) fn granted_paths(settings: &SandboxSettings) -> GrantedPaths {
 pub(super) fn select_env(
     state: &Engine,
     sandboxed: bool,
-) -> crate::Result<modrinth_sandbox::SandboxEnv> {
+) -> crate::Result<copal_sandbox::SandboxEnv> {
     if !sandboxed {
         return Ok(state.sandbox_env_noop.clone());
     }

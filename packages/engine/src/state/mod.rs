@@ -3,7 +3,7 @@ use crate::access::BoxFuture;
 use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
 use crate::feeds::Feeds;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
-use modrinth_sandbox::SandboxEnv;
+use copal_sandbox::SandboxEnv;
 use shared::Side;
 use std::path::PathBuf;
 use std::sync::Arc;

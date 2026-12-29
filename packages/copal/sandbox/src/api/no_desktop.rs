@@ -1,4 +1,4 @@
-//! Amberite: stands in for `desktop` in a build without `os-sandbox`. No sandboxed game can
+//! Stands in for `desktop` in a build without `os-sandbox`. No sandboxed game can
 //! run in such a build, so nothing calls these.
 
 use std::path::PathBuf;

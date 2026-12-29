@@ -9,6 +9,7 @@ use crate::{
 };
 
 use anyhow::Context;
+use copal_sandbox::minecraft::JVM_ARGUMENTS;
 use dunce::canonicalize;
 use itertools::Itertools;
 use minecraft_meta_manifest::{
@@ -16,7 +17,6 @@ use minecraft_meta_manifest::{
     profile::SidedDataEntry,
     util::get_path_from_artifact,
 };
-use modrinth_sandbox::minecraft::JVM_ARGUMENTS;
 use shared::Side;
 use std::io::{BufRead, BufReader, ErrorKind};
 

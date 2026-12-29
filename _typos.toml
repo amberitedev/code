@@ -6,7 +6,7 @@ extend-exclude = [
   # contains payment card IDs like `IY1VMST1MOXS` which are flagged
   "apps/labrinth/src/queue/payouts/mod.rs",
   # Obfuscated Minecraft class and method mappings
-  "packages/modrinth-sandbox/agent/src/main/resources/com/modrinth/sandboxagent/*.csv",
+  "packages/copal/sandbox/agent/src/main/resources/com/modrinth/sandboxagent/*.csv",
   # rsfx, a submodule with its own rules
   "packages/effect-rs/",
   # ticket public keys, which are base64

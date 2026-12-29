@@ -4,9 +4,95 @@ version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "Run a program that reaches only what it is given."
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+
+[package.metadata.cargo-shear]
+# `#[implement]` expands to `::windows_core::...` paths that cargo-shear can't see
+ignored = ["windows-core"]
 
 # Stands alone: of our crates it imports only rsfx and the rest of copal. CI checks it.
 [dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+async_zip = { workspace = true, features = [
+  "bzip2",
+  "chrono",
+  "deflate",
+  "deflate64",
+  "tokio-fs",
+  "zstd",
+] }
+bitflags = { workspace = true, features = ["serde"] }
+derive_more = { workspace = true, features = ["debug"] }
+enum_dispatch = { workspace = true }
+futures = { workspace = true }
+hex = { workspace = true }
+httparse = { workspace = true }
+indexmap = { workspace = true }
+infer = { workspace = true }
+libc = { workspace = true }
+open = { workspace = true, optional = true }
+parking_lot = { workspace = true }
+rand = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha1 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync"] }
+tracing = { workspace = true }
+url = { workspace = true }
+urlencoding = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
+zbus = { workspace = true, optional = true }
+
+[dev-dependencies]
+clap = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["full"] }
+tracing-subscriber = { workspace = true, features = ["chrono", "env-filter"] }
+
+[build-dependencies]
+dunce = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { workspace = true, optional = true }
+directories = { workspace = true }
+fuser = { workspace = true, optional = true }
+libseccomp = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { workspace = true, optional = true }
+dispatch2 = { workspace = true, optional = true }
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true }
+objc2-foundation = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+scopeguard = { workspace = true }
+serde_json = { workspace = true }
+windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common"] }
+windows-core = { workspace = true }
+winreg = { workspace = true }
+
+[target."cfg(unix)".dependencies]
+rustix = { workspace = true }
+
+[features]
+# The OS sandboxes and the desktop dialogs they serve. A build without it has no D-Bus, FUSE,
+# seccomp or AppKit.
+os-sandbox = [
+  "dep:ashpd",
+  "dep:block2",
+  "dep:dispatch2",
+  "dep:fuser",
+  "dep:libseccomp",
+  "dep:objc2",
+  "dep:objc2-app-kit",
+  "dep:objc2-foundation",
+  "dep:open",
+  "dep:zbus",
+]
 
 [lints]
 workspace = true

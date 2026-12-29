@@ -29,7 +29,6 @@ on:
       - packages/instances/**
       - packages/minecraft-meta-manifest/**
       - packages/modrinth-content-management/**
-      - packages/modrinth-sandbox/**
       - packages/modrinth-skin-rendering/**
       - packages/shared/**
       - packages/sharing/**

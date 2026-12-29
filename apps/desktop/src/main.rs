@@ -174,7 +174,7 @@ fn place_behind_foreground(win: &tauri::Window) {
 // if Tauri app is called with arguments, then those arguments will be treated as commands
 // ie: deep links or filepaths for .mrpacks
 fn main() {
-    match modrinth_sandbox::helper::run_default() {
+    match copal_sandbox::helper::run_default() {
         Ok(true) => return,
         Ok(false) => {}
         Err(error) => {
