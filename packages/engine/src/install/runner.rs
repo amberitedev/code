@@ -29,7 +29,7 @@ use crate::state::{
     ModLoader, ProjectType,
 };
 use crate::util::fetch::DownloadReason;
-use crate::util::sandbox;
+use crate::util::server_files;
 use crate::workflows::RunProgress;
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
@@ -632,10 +632,10 @@ pub(crate) async fn without_server_files(
     let metadata = instance_metadata(instance_id, state).await?;
     let folder = open_folder(&instance_dir(state, &metadata)).await?;
     Ok(tokio::task::spawn_blocking(move || {
-        let level = folder.level_name();
+        let level = server_files::level_name(&folder);
         paths.retain(|path| {
-            !sandbox::is_player_list(path)
-                && !(sandbox::is_server_owned(path, &level)
+            !server_files::is_player_list(path)
+                && !(server_files::is_server_owned(path, &level)
                     && folder.exists(path))
         });
         paths

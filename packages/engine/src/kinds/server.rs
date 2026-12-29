@@ -3,10 +3,8 @@
 use futures::future::BoxFuture;
 
 use super::{BadPath, FileGuard, Kind, Refusal};
-use crate::{
-    Engine,
-    sandbox::{self, Folder},
-};
+use crate::{Engine, server_files};
+use copal_files::Folder;
 
 pub(super) struct Server;
 
@@ -15,9 +13,9 @@ impl Kind for Server {
         false
     }
 
-    /// A path names the same file on every OS ([`sandbox::clean`]).
+    /// A path names the same file on every OS ([`copal_files::clean`]).
     fn file_path(&self, path: &str) -> Result<Option<String>, BadPath> {
-        sandbox::from_api(path).map_err(|_| BadPath)
+        copal_files::from_api(path).map_err(|_| BadPath)
     }
 
     fn file_guard<'a>(
@@ -26,7 +24,7 @@ impl Kind for Server {
         _instance_id: &'a str,
         folder: &'a Folder,
     ) -> BoxFuture<'a, crate::Result<Box<dyn FileGuard>>> {
-        let level = folder.level_name();
+        let level = server_files::level_name(folder);
         Box::pin(
             async move { Ok(Box::new(Owned { level }) as Box<dyn FileGuard>) },
         )
@@ -37,7 +35,7 @@ impl Kind for Server {
     }
 }
 
-/// A server's own files ([`sandbox::is_server_owned`]) are never replaced by an upload, unpacking
+/// A server's own files ([`server_files::is_server_owned`]) are never replaced by an upload, unpacking
 /// or a zip; an explicit edit may change them.
 struct Owned {
     level: String,
@@ -49,6 +47,6 @@ impl FileGuard for Owned {
     }
 
     fn keeps(&self, folder: &Folder, path: &str) -> bool {
-        sandbox::is_server_owned(path, &self.level) && folder.exists(path)
+        server_files::is_server_owned(path, &self.level) && folder.exists(path)
     }
 }

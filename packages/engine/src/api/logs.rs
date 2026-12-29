@@ -5,7 +5,8 @@ use std::time::SystemTime;
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
 
-use crate::{Engine, ErrorKind, sandbox::Folder, util::io::IOError};
+use crate::{Engine, ErrorKind, util::io::IOError};
+use copal_files::Folder;
 use shared::Side;
 
 pub use crate::util::redactions::CensoredString;
@@ -40,7 +41,7 @@ pub enum LogProblem {
 fn log_io(error: std::io::Error, path: &std::path::Path) -> crate::Error {
     let problem = if error.kind() == std::io::ErrorKind::NotFound {
         Some(LogProblem::Missing)
-    } else if crate::sandbox::is_held_elsewhere(&error) {
+    } else if copal_files::is_held_elsewhere(&error) {
         Some(LogProblem::InUse)
     } else {
         None

@@ -44,11 +44,8 @@ use tokio::sync::{Notify, broadcast};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use engine::{
-    archive,
-    sandbox::{self, Folder},
-    util::io::sync_dir,
-};
+use copal_files::{Folder, archive};
+use engine::{disk_room::LIMITS, server_files, util::io::sync_dir};
 
 use crate::{
     access::{activity, now},
@@ -914,7 +911,7 @@ fn report(
 
 /// The world folders of a server folder, by name.
 fn worlds(folder: &Folder) -> [String; 3] {
-    let level = folder.level_name();
+    let level = server_files::level_name(folder);
     [
         level.clone(),
         format!("{level}_nether"),
@@ -944,7 +941,7 @@ impl Manifest {
         };
         let worlds_ok = self.worlds.len() <= 3
             && self.worlds.iter().enumerate().all(|(n, world)| {
-                sandbox::clean(world).is_ok_and(|clean| clean == *world)
+                copal_files::clean(world).is_ok_and(|clean| clean == *world)
                     && [
                         level.clone(),
                         format!("{level}_nether"),
@@ -963,8 +960,10 @@ impl Manifest {
         }
         // Each root once, none inside another, compared without case as Windows and macOS do:
         // a root swapped twice would overwrite its own rollback copy.
-        let roots: Vec<String> =
-            self.roots().map(|root| sandbox::fold_case(root)).collect();
+        let roots: Vec<String> = self
+            .roots()
+            .map(|root| copal_files::fold_case(root))
+            .collect();
         let overlap = roots.iter().enumerate().any(|(n, a)| {
             roots.iter().skip(n + 1).any(|b| {
                 a == b
@@ -1049,7 +1048,7 @@ fn files(folder: &Folder) -> Result<Listing, Error> {
 
 /// Refuse a path a restore would refuse.
 fn restorable(path: &str) -> Result<(), Error> {
-    match sandbox::clean(path) {
+    match copal_files::clean(path) {
         Ok(clean) if clean == path => Ok(()),
         _ => Err(Error::Conflict(format!(
             "{path} has a name a backup cannot hold; rename it and back up again."
@@ -1059,10 +1058,10 @@ fn restorable(path: &str) -> Result<(), Error> {
 
 /// Refuse more entries, files and folders, than a restore unpacks (the manifest is one more).
 fn check_count(files: usize) -> Result<(), Error> {
-    if files + 1 > archive::MAX_ENTRIES {
+    if files + 1 > LIMITS.max_entries {
         return Err(Error::Conflict(format!(
             "The worlds hold more than {} files, more than a backup can restore.",
-            archive::MAX_ENTRIES - 1
+            LIMITS.max_entries - 1
         )));
     }
     Ok(())
@@ -1092,7 +1091,7 @@ fn walk(
         }
         restorable(&path)?;
         if kind.is_dir() {
-            let child = sandbox::open_child(dir, &name, &path)?;
+            let child = copal_files::open_child(dir, &name, &path)?;
             folders.push(path.clone());
             walk(&child, &path, files, folders)?;
         } else if kind.is_file() {
@@ -1262,9 +1261,9 @@ fn restore(
     zip: &Path,
 ) -> Result<(), Error> {
     let mut archive = zip::ZipArchive::new(std::fs::File::open(zip)?)?;
-    let entries = archive::entries(&mut archive).map_err(|error| {
-        io::Error::new(io::ErrorKind::InvalidData, error.to_string())
-    })?;
+    let entries = archive::entries(&mut archive, LIMITS.max_entries).map_err(
+        |error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()),
+    )?;
     let manifest: Manifest = {
         let mut text = String::new();
         archive

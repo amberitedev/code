@@ -191,6 +191,7 @@ dependencies = [
  "color-eyre",
  "connect",
  "console",
+ "copal-files",
  "crab_nat",
  "dunce",
  "engine",
@@ -1534,6 +1535,19 @@ dependencies = [
 [[package]]
 name = "copal-files"
 version = "0.0.0"
+dependencies = [
+ "cap-fs-ext",
+ "cap-std",
+ "hex",
+ "nix 0.30.1",
+ "rustix",
+ "sha1 0.11.0",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid 1.28.0",
+ "windows 0.61.3",
+ "zip",
+]
 
 [[package]]
 name = "copal-install"
@@ -2416,11 +2430,11 @@ dependencies = [
  "async-recursion",
  "async-walkdir",
  "bytes",
- "cap-fs-ext",
  "cap-std",
  "chardetng",
  "chrono",
  "connect",
+ "copal-files",
  "copal-run",
  "copal-sandbox",
  "dashmap",

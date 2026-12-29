@@ -4,9 +4,10 @@ use futures::future::BoxFuture;
 
 use super::{BadPath, FileGuard, Kind, Refusal};
 use crate::{
-    Engine, api::instance::ManagedPaths, sandbox::Folder,
+    Engine, api::instance::ManagedPaths,
     state::content_store::validate_relative,
 };
+use copal_files::Folder;
 
 pub(super) struct Client;
 

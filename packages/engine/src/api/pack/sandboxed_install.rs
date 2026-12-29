@@ -2,7 +2,7 @@
 //! (`server_split`) and places them through the folder sandbox, after staging every download
 //! through its pack client, so a download that fails leaves the server as it was. The pack is kept,
 //! so repair and a client-only file turned on can read it again. An update overwrites the files the
-//! pack placed, edited or not, and never a file the server owns (`sandbox::is_server_owned`). It
+//! pack placed, edited or not, and never a file the server owns (`server_files::is_server_owned`). It
 //! only adds to `server.properties` what the server has not set.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -25,10 +25,14 @@ use crate::state::instances::adapters::sqlite::content_rows::{
 };
 use crate::state::instances::commands::names_client_only;
 use crate::state::{CachedEntry, InstanceLink, InstanceMetadata, ModLoader};
-use crate::util::archive::{self, ArchiveError, NoRoom};
+use crate::util::disk_room::{self, LIMITS, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
 use crate::util::pack_hosts;
-use crate::util::sandbox::{self, Folder, PathError};
+use crate::util::server_files;
+use copal_files::{
+    Folder, PathError,
+    archive::{self, ArchiveError},
+};
 
 rsfx::import!({ Environment, SideSupport } from "@amberite/contracts/modrinth");
 
@@ -52,7 +56,7 @@ const MAX_INSPECTED_JAR: u64 = 128 * 1024 * 1024;
 #[derive(Debug, thiserror::Error)]
 pub enum PackError {
     #[error(transparent)]
-    Archive(#[from] ArchiveError),
+    Archive(ArchiveError),
     #[error("this is not a Modrinth pack: {0}")]
     NotAPack(String),
     #[error("the pack lists a file {0} that is refused")]
@@ -65,6 +69,17 @@ pub enum PackError {
     Collision(String, String),
     #[error(transparent)]
     NoRoom(#[from] NoRoom),
+}
+
+impl From<ArchiveError> for PackError {
+    fn from(error: ArchiveError) -> Self {
+        match error {
+            ArchiveError::NoRoom { what, needed, room } => {
+                Self::NoRoom(NoRoom { what, needed, room })
+            }
+            error => Self::Archive(error),
+        }
+    }
 }
 
 /// Read and check a pack's index.
@@ -169,7 +184,7 @@ struct Split {
 /// `config/a.toml` as one file (see `Folder::case_insensitive`), exact otherwise.
 fn fold(path: &str, case_insensitive: bool) -> String {
     if case_insensitive {
-        sandbox::fold_case(path)
+        copal_files::fold_case(path)
     } else {
         path.to_owned()
     }
@@ -200,7 +215,7 @@ impl Candidate {
 
 /// Every file of a pack, with what the index and, for jars of `overrides/`, their metadata say
 /// about their sides. `loader` is the server's, whose jar metadata is read first. Every override
-/// is inflated to hash it, all of them drawing on `room` (see `archive::room`): a pack whose
+/// is inflated to hash it, all of them drawing on `room` (see `disk_room::room`): a pack whose
 /// overrides do not fit on the disk could not be installed anyway.
 fn server_candidates<R: Read + Seek>(
     index: &PackFormat,
@@ -214,7 +229,7 @@ fn server_candidates<R: Read + Seek>(
             PackError::NotAPack(format!("{} has no SHA-1", file.path))
         })?;
         candidates.push(Candidate {
-            path: sandbox::clean(file.path.as_str())?,
+            path: copal_files::clean(file.path.as_str())?,
             wanted: Wanted {
                 sha1: sha1.to_ascii_lowercase(),
                 source: Source::Download(n),
@@ -229,7 +244,7 @@ fn server_candidates<R: Read + Seek>(
             downloads: file.downloads.clone(),
         });
     }
-    let entries = archive::entries(archive)?;
+    let entries = archive::entries(archive, LIMITS.max_entries)?;
     for (prefix, env) in [
         ("overrides/", None),
         ("server-overrides/", Some(SideSupport::Required)),
@@ -239,8 +254,13 @@ fn server_candidates<R: Read + Seek>(
             else {
                 continue;
             };
-            let (sha1, size) =
-                archive::entry_sha1(archive, n, entry, &mut room)?;
+            let (sha1, size) = archive::entry_sha1(
+                archive,
+                n,
+                entry,
+                LIMITS.max_ratio,
+                &mut room,
+            )?;
             let jar_client_only = env.is_none()
                 && path.ends_with(".jar")
                 && jar_names_client_only(archive, n, size, loader);
@@ -388,7 +408,7 @@ enum Step {
 }
 
 /// The most a set of steps writes, refused before anything is written unless it fits in `room`
-/// (see `archive::room`): one check for the whole install. A download is written twice, staged
+/// (see `disk_room::room`): one check for the whole install. A download is written twice, staged
 /// and then placed, so it counts twice. Download sizes are the index's word, so for them this is
 /// an estimate; each download is cut off once it no longer fits.
 fn check_room(steps: &[Step], room: u64) -> Result<u64, PackError> {
@@ -439,13 +459,17 @@ fn plan(
         if let Some(row) = row.filter(|row| row.relative_path != *path) {
             steps.push(Step::Forget(row.relative_path.clone()));
         }
-        if sandbox::is_server_owned(path, level_name) {
-            if sandbox::fold_case(path) == sandbox::fold_case(PROPERTIES) {
+        if server_files::is_server_owned(path, level_name) {
+            if copal_files::fold_case(path)
+                == copal_files::fold_case(PROPERTIES)
+            {
                 // One it would download is left out: none of its settings were looked at.
                 if let Source::Override(entry) = want.source {
                     steps.push(Step::FillProperties { entry });
                 }
-            } else if !sandbox::is_player_list(path) && sha1(path).is_none() {
+            } else if !server_files::is_player_list(path)
+                && sha1(path).is_none()
+            {
                 steps.push(Step::Place {
                     path: path.clone(),
                     wanted: want.clone(),
@@ -692,7 +716,7 @@ async fn install_kept_pack(
                 &rows,
                 &wanted,
                 &|path| folder.sha1(path).ok().flatten(),
-                &folder.level_name(),
+                &server_files::level_name(&folder),
                 case_insensitive,
                 kind,
             )
@@ -700,7 +724,7 @@ async fn install_kept_pack(
         .await?
     };
     // What is replaced is still counted, so an update asks for a little more than it needs.
-    check_room(&steps, archive::room(&instance_dir(state, metadata))?)?;
+    check_room(&steps, disk_room::room(&instance_dir(state, metadata))?)?;
     let staging = pack_staging(state, id);
     let result = async {
         let staged = stage_downloads(state, &staging, &index, &steps).await?;
@@ -726,7 +750,7 @@ async fn read_kept_pack(
     if !path.exists() {
         return Err(crate::state::ContentProblem::NoPack.into());
     }
-    let room = archive::room(&instance_dir(state, metadata))?;
+    let room = disk_room::room(&instance_dir(state, metadata))?;
     let loader = metadata.applied_content_set.loader;
     let (index, candidates) = tokio::task::spawn_blocking(move || {
         let mut archive = zip::ZipArchive::new(std::fs::File::open(&path)?)
@@ -851,7 +875,7 @@ async fn fetch_index_file(
             .into());
         }
     };
-    let room = archive::room(path.parent().unwrap_or(path))?;
+    let room = disk_room::room(path.parent().unwrap_or(path))?;
     let mut last = None;
     for url in &file.downloads {
         match fetch_pack_file(client, url, path, hash, room).await {
@@ -921,9 +945,9 @@ async fn apply_steps(
                     .await?
             }
             Step::Drop(row) => {
-                let server_owned = sandbox::is_server_owned(
+                let server_owned = server_files::is_server_owned(
                     &row.relative_path,
-                    &folder.level_name(),
+                    &server_files::level_name(folder),
                 );
                 // The owner may have turned the file off, as `plan` reads it too.
                 let mut on_disk = None;
@@ -1021,7 +1045,7 @@ async fn fill_properties(
             file.read_to_end(&mut ours)?;
         }
         let key = |line: &[u8]| {
-            sandbox::property_key(&String::from_utf8_lossy(line))
+            server_files::property_key(&String::from_utf8_lossy(line))
                 .map(str::to_owned)
         };
         let is_plain = |key: &str| {
@@ -1137,7 +1161,7 @@ pub(crate) async fn place_turned_on(
     NoRoom::check(
         path,
         want.size,
-        archive::room(&instance_dir(state, metadata))?,
+        disk_room::room(&instance_dir(state, metadata))?,
     )
     .map_err(PackError::from)?;
     let staging = pack_staging(state, id);

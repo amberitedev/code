@@ -9,8 +9,9 @@ use crate::state::{
     CachedEntry, InstanceInstallStage, ModLoader, ProjectType,
     file_hash_cache_key,
 };
-use crate::util::sandbox::Folder;
+use crate::util::server_files;
 use chrono::Utc;
+use copal_files::Folder;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use uuid::Uuid;
@@ -812,7 +813,7 @@ impl ServerAddon {
 /// Every addon file in the folders a server with `loader` reads: plugins on Paper, mods on a
 /// modded server, and datapacks in its world on all of them.
 fn scan_server_addons(folder: &Folder, loader: ModLoader) -> Vec<ServerAddon> {
-    let datapacks = format!("{}/datapacks", folder.level_name());
+    let datapacks = format!("{}/datapacks", server_files::level_name(folder));
     let folders = match loader {
         ModLoader::Paper => vec![ProjectType::Plugin.get_folder(), &datapacks],
         ModLoader::Vanilla => vec![datapacks.as_str()],

@@ -34,7 +34,7 @@ use super::shared::{
 use super::{
     EngineRpcs, Handlers, input_reason, inside_instance, streams, unary,
 };
-use crate::util::{io::IOError, sandbox};
+use crate::util::io::IOError;
 use crate::{
     Engine, instance,
     state::{
@@ -143,7 +143,7 @@ fn busy<E: From<FileBusy>>(
             }
         })
     })?;
-    sandbox::is_held_elsewhere(held).then(|| {
+    copal_files::is_held_elsewhere(held).then(|| {
         fail(FileBusy {
             path: path.to_owned(),
             cause: cause(held),

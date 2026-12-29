@@ -8,7 +8,8 @@ mod server;
 
 use futures::future::BoxFuture;
 
-use crate::{Engine, sandbox::Folder};
+use crate::Engine;
+use copal_files::Folder;
 
 rsfx::import!({ InstanceKind, NotForThisKind } from "@amberite/contracts/engine");
 

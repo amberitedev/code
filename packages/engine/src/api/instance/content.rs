@@ -22,7 +22,7 @@ use crate::state::{
     InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
     InstanceMetadata, LinkedModpackInfo, ProjectType,
 };
-use crate::util::sandbox::{self, Folder};
+use copal_files::Folder;
 
 rsfx::import!({ Dependency } from "@amberite/contracts/modrinth");
 rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
@@ -197,7 +197,7 @@ fn refused(message: impl Into<String>) -> crate::Error {
 
 /// The enabled path of the addon at `path`, which must be directly in a content folder.
 fn addon_path(path: &str) -> crate::Result<String> {
-    let path = sandbox::clean(path.trim_end_matches(".disabled"))
+    let path = copal_files::clean(path.trim_end_matches(".disabled"))
         .map_err(|_| crate::Error::from(ContentProblem::BadPath))?;
     server_addon_type(&path)
         .map(|_| path.clone())
