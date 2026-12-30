@@ -1,13 +1,10 @@
 //! Logic for launching Minecraft
 use crate::data::ModLoader;
-use crate::feeds::LoadingBarType;
-use crate::feeds::{emit_loading, init_loading};
 use crate::install::{
     InstallJavaStep, InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
 use crate::instance::{LaunchCredentials, QuickPlayType};
-use crate::launcher::io::IOError;
 use crate::launcher::quick_play_version::{
     QuickPlayServerVersion, QuickPlayVersion,
 };
@@ -23,16 +20,17 @@ use anyhow::{Context, bail};
 use chrono::Utc;
 use copal_install::download::Existing;
 use copal_install::game::Install;
-use copal_install::meta::fabriclike::{LoaderVersion, Manifest};
-use copal_install::version::ResolvedVersion as VersionInfo;
-use copal_install::{library, meta as d, processor};
+use copal_install::loaders::{self, PickedLoader};
+use copal_install::meta::fabriclike::Manifest;
+use copal_install::processor::Steps;
+use copal_install::version::ResolvedVersion;
+use copal_install::{library, meta as d};
 use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use shared::Side;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::process::Command;
 
 mod args;
 pub(crate) mod hooks;
@@ -44,36 +42,16 @@ mod downloads;
 pub mod quick_play_version;
 pub mod server;
 
-fn install_side(side: Side) -> copal_install::Side {
+pub(crate) fn install_side(side: Side) -> copal_install::Side {
     match side {
         Side::Client => copal_install::Side::Client,
         Side::Server => copal_install::Side::Server,
     }
 }
 
-macro_rules! processor_rules {
-    ($dest:expr; $($name:literal : client => $client:expr, server => $server:expr;)+) => {
-        $(indexmap::IndexMap::insert(
-            $dest,
-            String::from($name),
-            copal_install::meta::profile::SidedDataEntry {
-                client: String::from($client),
-                server: String::from($server),
-            },
-        );)+
-    }
-}
-
-pub fn get_recommended_java_major_version(version_info: &VersionInfo) -> u32 {
-    version_info
-        .java_version
-        .as_ref()
-        .map_or(8, |it| it.major_version)
-}
-
 pub async fn get_java_version_from_launch_context(
     context: &InstanceLaunchContext,
-    version_info: &VersionInfo,
+    version_info: &ResolvedVersion,
     pool: &SqliteClient,
 ) -> crate::Result<Option<JavaVersion>> {
     if let Some(java) = context.launch_overrides.java_path.as_ref() {
@@ -85,127 +63,55 @@ pub async fn get_java_version_from_launch_context(
         }
     }
 
-    let key = get_recommended_java_major_version(version_info);
+    let key = version_info.java_major();
 
     let java_version = JavaVersion::get(key, pool).await?;
 
     Ok(java_version)
 }
 
+/// The version of `loader` that `loader_version` means for `game_version`: `latest` when it is
+/// `None`.
 pub async fn get_loader_version_from_profile(
     state: &crate::Engine,
     game_version: &str,
     loader: ModLoader,
     loader_version: Option<&str>,
     side: Side,
-) -> crate::Result<Option<LoaderVersion>> {
+) -> crate::Result<Option<PickedLoader>> {
     // Paper is not on launcher-meta: a Paper server runs vanilla's version info.
-    if matches!(loader, ModLoader::Vanilla | ModLoader::Paper) {
+    if loader.on_launcher_meta().is_none() {
         return Ok(None);
     }
-
-    let version = loader_version.unwrap_or("latest");
-
-    let filter = |it: &LoaderVersion| match version {
-        "latest" => true,
-        "stable" => it.stable,
-        id => it.id == *id,
+    let wanted = loader_version.unwrap_or("latest");
+    let pick = |manifest: &Manifest| {
+        loaders::pick(
+            manifest,
+            &state.directories.game_folders(),
+            game_version,
+            wanted,
+            install_side(side),
+        )
     };
-
     let versions =
         crate::api::metadata::get_loader_versions(state, loader.as_meta_str())
             .await?;
-
-    if let Some(loaders) =
-        loader_versions_for_game_version(&versions, game_version)
-    {
-        let resolved =
-            loaders
-                .iter()
-                .find(|x| filter(x))
-                .or(if version == "stable" {
-                    loaders.first()
-                } else {
-                    None
-                });
-
-        if let Some(resolved) = resolved {
-            return Ok(Some(resolved.clone()));
-        }
+    let picked = pick(&versions);
+    if picked.is_some() || wanted.is_empty() {
+        return Ok(picked);
     }
 
-    if concrete_loader_version_id(version).is_none() {
-        return Ok(None);
-    }
-
-    Ok(installed_loader_version(
-        &state.directories,
-        game_version,
-        version,
-        side,
-    ))
-}
-
-fn installed_loader_version(
-    directories: &DirectoryInfo,
-    game_version: &str,
-    loader_version: &str,
-    side: Side,
-) -> Option<LoaderVersion> {
-    let loader_version = concrete_loader_version_id(loader_version)?;
-    let version_id = format!("{game_version}-{loader_version}");
-    if !directories
-        .version_info_file(&version_id, true, side)
-        .is_file()
-    {
-        return None;
-    }
-
-    tracing::info!(
-        game_version,
-        loader_version,
-        "Using an installed loader version that is no longer listed by the meta server"
-    );
-
-    Some(LoaderVersion {
-        id: loader_version.to_string(),
-        url: url::Url::parse("modrinth-local:installed")
-            .expect("valid local loader URL"),
-        stable: false,
-    })
-}
-
-pub(super) fn is_locally_installed_loader(loader: &LoaderVersion) -> bool {
-    loader.url.scheme() == "modrinth-local"
-}
-
-fn concrete_loader_version_id(loader_version: &str) -> Option<&str> {
-    match loader_version {
-        "" | "latest" | "stable" => None,
-        id => Some(id),
-    }
-}
-
-fn loader_versions_for_game_version<'a>(
-    manifest: &'a Manifest,
-    game_version: &str,
-) -> Option<&'a [LoaderVersion]> {
-    let version = manifest.game_versions.iter().find(|x| {
-        x.id.replace(
-            copal_install::meta::profile::DUMMY_REPLACE_STRING,
-            game_version,
-        ) == game_version
-    })?;
-
-    if let Some(version_group) = &version.version_group {
-        manifest
-            .version_groups
-            .iter()
-            .find(|group| group.id == *version_group)
-            .map(|group| group.loaders.as_slice())
-    } else {
-        Some(version.loaders.as_slice())
-    }
+    // The saved list may be older than the loader version, or than the game version.
+    let key = loaders::loader_manifest_metadata(loader.as_meta_str()).cache_key;
+    let refreshed = crate::state::CachedEntry::get_loader_manifest(
+        &key,
+        Some(crate::state::CacheBehaviour::Bypass),
+        &state.pool,
+        &state.api_semaphore,
+        &state.sessions,
+    )
+    .await?;
+    Ok(refreshed.and_then(|refreshed| pick(&refreshed.manifest)))
 }
 
 pub(crate) async fn resolve_java_for_launch(
@@ -238,20 +144,16 @@ pub(crate) async fn resolve_java_for_launch(
         .await?;
     }
 
-    let version_info = download::download_version_info(
+    let version_info = download::version_info(
         state,
         context.instance.kind.side(),
         version,
         loader_version.as_ref(),
-        None,
-        None,
+        Existing::Keep,
     )
     .await?;
 
-    let key = version_info
-        .java_version
-        .as_ref()
-        .map_or(8, |it| it.major_version);
+    let key = version_info.java_major();
     let (java_path, set_java) = if let Some(java_version) =
         get_java_version_from_launch_context(
             context,
@@ -294,7 +196,7 @@ pub async fn resolve_minecraft_manifest(
     // Version not found in cache — force a manifest refresh in case it was
     // released after the cache was populated.
     let refreshed = crate::state::CachedEntry::get_minecraft_manifest(
-        Some(crate::state::CacheBehaviour::MustRevalidate),
+        Some(crate::state::CacheBehaviour::Bypass),
         &state.pool,
         &state.api_semaphore,
         &state.sessions,
@@ -326,7 +228,7 @@ fn get_instance_full_path(
 pub fn install_minecraft_with_reporter(
     context: &InstanceLaunchContext,
     repairing: bool,
-    reporter: Option<InstallProgressReporter>,
+    reporter: InstallProgressReporter,
     state: &Engine,
 ) -> impl Future<Output = crate::Result<()>> + Send {
     Box::pin(install_minecraft_inner(context, repairing, reporter, state))
@@ -335,33 +237,10 @@ pub fn install_minecraft_with_reporter(
 async fn install_minecraft_inner(
     context: &InstanceLaunchContext,
     repairing: bool,
-    reporter: Option<InstallProgressReporter>,
+    reporter: InstallProgressReporter,
     state: &Engine,
 ) -> crate::Result<()> {
     let instance = &context.instance;
-    let content_set = &context.applied_content_set;
-    let phase_details = InstallPhaseDetails::Minecraft {
-        game_version: content_set.game_version.clone(),
-        loader: content_set.loader,
-    };
-    let loading_bar = if reporter.is_none() {
-        Some(
-            init_loading(
-                &state.feeds,
-                LoadingBarType::MinecraftDownload {
-                    // If we are downloading minecraft for a profile, provide its name and uuid
-                    instance_name: instance.name.clone(),
-                    instance_id: instance.id.clone(),
-                },
-                100.0,
-                "Downloading Minecraft",
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
-
     let _runtime_lease = state.content_store.runtime_cache_lock.read().await;
     let previous_install_stage = instance.install_stage;
 
@@ -373,373 +252,8 @@ async fn install_minecraft_inner(
     .await?;
     crate::changes::instance(&state.pool, &instance.id);
 
-    let result = Box::pin(async {
-		let instance_path =
-			get_instance_full_path(&instance.path, &state.directories)?;
-		if let Some(reporter) = &reporter {
-			reporter
-				.update(
-					InstallPhaseId::ResolvingMinecraft,
-					None,
-					phase_details.clone(),
-				)
-				.await?;
-		}
-		let (minecraft, version_index) =
-			resolve_minecraft_manifest(&content_set.game_version, state)
-				.await?;
-		let version = &minecraft.versions[version_index];
-		let minecraft_updated = version_index
-			<= minecraft
-				.versions
-				.iter()
-				.position(|x| x.id == "22w16a")
-				.unwrap_or(0);
-
-		if content_set.loader != ModLoader::Vanilla
-			&& let Some(reporter) = &reporter
-		{
-			reporter
-				.update(
-					InstallPhaseId::ResolvingLoader,
-					None,
-					phase_details.clone(),
-				)
-				.await?;
-		}
-
-    let mut loader_version = get_loader_version_from_profile(
-        state,
-        &content_set.game_version,
-        content_set.loader,
-        content_set.loader_version.as_deref(),
-        instance.kind.side())
-    .await?;
-
-    // If no loader version is selected, try to select the stable version!
-    if !matches!(content_set.loader, ModLoader::Vanilla | ModLoader::Paper)
-        && loader_version.is_none()
-    {
-        loader_version = get_loader_version_from_profile(
-            state,
-            &content_set.game_version,
-            content_set.loader,
-            Some("stable"),
-            instance.kind.side())
-        .await?;
-
-			crate::state::instances::commands::set_applied_content_set_loader_version(
-            &instance.id,
-            loader_version.as_ref().map(|x| x.id.as_str()),
-            &state.pool,
-        )
-        .await?;
-		}
-
-		let version_jar = loader_version
-			.as_ref()
-			.map_or(version.id.to_string(), |it| {
-				format!("{}-{}", version.id, it.id)
-			});
-
-		// Download version info (5)
-		let mut version_info = download::download_version_info(
-			state,
-			instance.kind.side(),
-			version,
-			loader_version.as_ref(),
-			Some(repairing),
-			loading_bar.as_ref(),
-		)
-		.await?;
-
-    let key = version_info
-        .java_version
-        .as_ref()
-        .map_or(8, |it| it.major_version);
-    if let Some(reporter) = &reporter {
-        reporter
-            .update(
-                InstallPhaseId::PreparingJava,
-                Some(InstallProgress {
-                    current: 0,
-                    total: 4,
-                    secondary: None,
-                }),
-                InstallPhaseDetails::Java {
-                    major_version: key,
-                    step: InstallJavaStep::Resolving,
-                },
-            )
-            .await?;
-    }
-    let (java_version, set_java) = if let Some(java_version) =
-        get_java_version_from_launch_context(
-            context,
-            &version_info,
-            &state.pool,
-        )
-        .await?
-    {
-        (std::path::PathBuf::from(java_version.path), false)
-    } else {
-        let path = if let Some(reporter) = &reporter {
-            crate::api::jre::auto_install_java_with_reporter(
-                state,
-                key,
-                reporter.clone())
-            .await?
-        } else {
-            crate::api::jre::auto_install_java_with_loading(state, key, true).await?
-        };
-
-			(path, true)
-		};
-
-		// Test jre version
-		if let Some(reporter) = &reporter {
-			reporter
-				.update(
-					InstallPhaseId::PreparingJava,
-					Some(InstallProgress {
-						current: 4,
-						total: 4,
-						secondary: None,
-					}),
-					InstallPhaseDetails::Java {
-						major_version: key,
-						step: InstallJavaStep::Validating,
-					},
-				)
-				.await?;
-		}
-		let java_version =
-			crate::api::jre::check_jre(java_version.clone()).await?;
-
-		if set_java {
-			java_version.upsert(&state.pool).await?;
-		}
-
-    // Download minecraft (5-90)
-    if let Some(reporter) = &reporter {
-        reporter
-            .update(
-                InstallPhaseId::DownloadingMinecraft,
-                None,
-                phase_details.clone(),
-            )
-            .await?;
-    }
-    let folders = state.directories.game_folders();
-    let existing = if repairing {
-        Existing::Replace
-    } else {
-        Existing::Keep
-    };
-    Box::pin(download::download_minecraft(
-        state,
-        instance.kind.side(),
-        Install {
-            folders: &folders,
-            version: &version_info,
-            java_arch: &java_version.architecture,
-            minecraft_updated,
-            existing,
-        },
-        &version.id,
-        reporter.as_ref(),
-        &phase_details,
-    ))
-    .await?;
-    if instance.kind.is_server() && content_set.loader == ModLoader::Paper {
-        let build = copal_install::paper::install(
-            state,
-            &folders,
-            &version.id,
-            content_set
-                .loader_version
-                .as_deref()
-                .filter(|build| !matches!(*build, "latest" | "stable")),
-            existing,
-        )
-        .await?;
-        crate::state::instances::commands::set_applied_content_set_loader_version(
-            &instance.id,
-            Some(build.as_str()),
-            &state.pool,
-        )
-        .await?;
-    }
-
-    let client_path = state
-        .directories
-        .version_dir(&version_jar)
-        .join(format!("{version_jar}.jar"));
-    let server_jar = folders.server_jar(&version.id);
-    if let Some(processors) = &version_info.processors {
-        let libraries_dir = state.directories.libraries_dir();
-
-        if let Some(ref mut data) = version_info.data {
-            processor_rules! {
-                data;
-                "SIDE":
-                    client => "client",
-                    server => "server";
-                "MINECRAFT_JAR" :
-                    client => client_path.to_string_lossy(),
-                    server => server_jar.to_string_lossy();
-                "MINECRAFT_VERSION":
-                    client => content_set.game_version.clone(),
-                    server => content_set.game_version.clone();
-                "ROOT":
-                    client => instance_path.to_string_lossy(),
-                    server => instance_path.to_string_lossy();
-                "LIBRARY_DIR":
-                    client => libraries_dir.to_string_lossy(),
-                    server => libraries_dir.to_string_lossy();
-            }
-
-				if let Some(loading_bar) = &loading_bar {
-					emit_loading(
-						loading_bar,
-						0.0,
-						Some("Running forge processors"),
-					)?;
-				}
-				let total_length = processors.len();
-				if let Some(reporter) = &reporter {
-					reporter
-						.update(
-							InstallPhaseId::RunningLoaderProcessors,
-							Some(InstallProgress {
-								current: 0,
-								total: total_length as u64,
-								secondary: None,
-							}),
-							phase_details.clone(),
-						)
-						.await?;
-				}
-
-            // Forge processors (90-100)
-            for (index, processor) in processors.iter().enumerate() {
-                if !processor::runs_on(processor, install_side(instance.kind.side())) {
-                    if let Some(reporter) = &reporter {
-                        reporter
-                            .update(
-                                InstallPhaseId::RunningLoaderProcessors,
-                                Some(InstallProgress {
-                                    current: (index + 1) as u64,
-                                    total: total_length as u64,
-                                    secondary: None,
-                                }),
-                                phase_details.clone(),
-                            )
-                            .await?;
-                    }
-                    continue;
-                }
-
-					let cp = {
-						let mut cp = processor.classpath.clone();
-						cp.push(processor.jar.clone());
-						cp
-					};
-
-                let child = Command::new(&java_version.path)
-                    .arg("-cp")
-                    .arg(library::class_path_of(
-                        &libraries_dir,
-                        &cp,
-                        &java_version.architecture,
-                    )?)
-                    .arg(
-                        processor::main_class(library::path_of(
-                            &libraries_dir,
-                            &processor.jar,
-                            false,
-                        )?
-                        .into())
-                        .await?
-                        .ok_or(ErrorKind::LauncherError(format!(
-                            "could not find processor main class for {}",
-                            processor.jar
-                        )))?,
-                    )
-                    .args(processor::arguments(
-                        &libraries_dir,
-                        &processor.args,
-                        data,
-                        install_side(instance.kind.side()),
-                    )?)
-                    .output()
-                    .await
-                    .map_err(|e| IOError::with_path(e, &java_version.path))
-                    .context(ErrorKind::LauncherError(
-                        "error running processor".to_string(),
-                    ))?;
-
-					if !child.status.success() {
-						bail!(ErrorKind::LauncherError(format!(
-							"processor error: {}",
-							String::from_utf8_lossy(&child.stderr)
-						)));
-					}
-
-					if let Some(loading_bar) = &loading_bar {
-						emit_loading(
-							loading_bar,
-							30.0 / total_length as f64,
-							Some(&format!(
-								"Running forge processor {index}/{total_length}"
-							)),
-						)?;
-					}
-					if let Some(reporter) = &reporter {
-						reporter
-							.update(
-								InstallPhaseId::RunningLoaderProcessors,
-								Some(InstallProgress {
-									current: (index + 1) as u64,
-									total: total_length as u64,
-									secondary: None,
-								}),
-								phase_details.clone(),
-							)
-							.await?;
-					}
-				}
-			}
-		}
-
-    let protocol_version = read_protocol_version_from_jar(match instance.kind.side() {
-        Side::Client => client_path,
-        Side::Server => server_jar,
-    })
-    .await?;
-
-		crate::state::instances::commands::set_applied_content_set_protocol_version(
-        &instance.id,
-        protocol_version,
-        &state.pool,
-    )
-    .await?;
-	if reporter.is_none() {
-		crate::state::instances::commands::set_instance_install_stage(
-			&instance.id,
-			InstanceInstallStage::Installed,
-			&state.pool,
-		)
-		.await?;
-		crate::changes::instance(&state.pool, &instance.id);
-	}
-    if let Some(loading_bar) = &loading_bar {
-        emit_loading(loading_bar, 1.0, Some("Finished installing"))?;
-    }
-
-		Ok::<(), crate::Error>(())
-	})
-	.await;
+    let result =
+        Box::pin(install_files(context, repairing, &reporter, state)).await;
 
     if result.is_err() {
         if let Err(error) =
@@ -762,10 +276,198 @@ async fn install_minecraft_inner(
     result
 }
 
+async fn install_files(
+    context: &InstanceLaunchContext,
+    repairing: bool,
+    reporter: &InstallProgressReporter,
+    state: &Engine,
+) -> crate::Result<()> {
+    let instance = &context.instance;
+    let content_set = &context.applied_content_set;
+    let side = instance.kind.side();
+    let existing = if repairing {
+        Existing::Replace
+    } else {
+        Existing::Keep
+    };
+    let details = InstallPhaseDetails::Minecraft {
+        game_version: content_set.game_version.clone(),
+        loader: content_set.loader,
+    };
+    let instance_path =
+        get_instance_full_path(&instance.path, &state.directories)?;
+
+    reporter.show(InstallPhaseId::ResolvingMinecraft, None, details.clone());
+    let (minecraft, version_index) =
+        resolve_minecraft_manifest(&content_set.game_version, state).await?;
+    let version = &minecraft.versions[version_index];
+
+    if content_set.loader != ModLoader::Vanilla {
+        reporter.show(InstallPhaseId::ResolvingLoader, None, details.clone());
+    }
+    let mut loader_version = get_loader_version_from_profile(
+        state,
+        &content_set.game_version,
+        content_set.loader,
+        content_set.loader_version.as_deref(),
+        side,
+    )
+    .await?;
+    // If no loader version is selected, try to select the stable version!
+    if content_set.loader.on_launcher_meta().is_some()
+        && loader_version.is_none()
+    {
+        loader_version = get_loader_version_from_profile(
+            state,
+            &content_set.game_version,
+            content_set.loader,
+            Some("stable"),
+            side,
+        )
+        .await?;
+        crate::state::instances::commands::set_applied_content_set_loader_version(
+            &instance.id,
+            loader_version.as_ref().map(|loader| loader.id.as_str()),
+            &state.pool,
+        )
+        .await?;
+    }
+
+    let version_info = download::version_info(
+        state,
+        side,
+        version,
+        loader_version.as_ref(),
+        existing,
+    )
+    .await?;
+    let java = install_java(context, &version_info, reporter, state).await?;
+
+    reporter.show(InstallPhaseId::DownloadingMinecraft, None, details.clone());
+    let folders = state.directories.game_folders();
+    Box::pin(download::download_minecraft(
+        state,
+        side,
+        Install {
+            folders: &folders,
+            version: &version_info,
+            java_arch: &java.architecture,
+            minecraft_updated: minecraft.is_since(version_index, "22w16a"),
+            existing,
+        },
+        &version.id,
+        reporter,
+        &details,
+    ))
+    .await?;
+    if side == Side::Server && content_set.loader == ModLoader::Paper {
+        let build = copal_install::paper::install(
+            state,
+            &folders,
+            &version.id,
+            content_set
+                .loader_version
+                .as_deref()
+                .filter(|build| !matches!(*build, "latest" | "stable")),
+            existing,
+        )
+        .await?;
+        crate::state::instances::commands::set_applied_content_set_loader_version(
+            &instance.id,
+            Some(build.as_str()),
+            &state.pool,
+        )
+        .await?;
+    }
+
+    Steps {
+        folders: &folders,
+        version: &version_info,
+        game_version: &version.id,
+        side: install_side(side),
+        instance: &instance_path,
+        java: Path::new(&java.path),
+        java_arch: &java.architecture,
+    }
+    .run(&|done, total| {
+        reporter.show(
+            InstallPhaseId::RunningLoaderProcessors,
+            Some(InstallProgress {
+                current: done as u64,
+                total: total as u64,
+                secondary: None,
+            }),
+            details.clone(),
+        );
+    })
+    .await?;
+
+    let protocol_version = read_protocol_version_from_jar(match side {
+        Side::Client => folders.client_jar(&version_info.id),
+        Side::Server => folders.server_jar(&version.id),
+    })
+    .await?;
+    crate::state::instances::commands::set_applied_content_set_protocol_version(
+        &instance.id,
+        protocol_version,
+        &state.pool,
+    )
+    .await
+}
+
+/// The Java `version_info` runs on: the instance's own, or the managed one, installed when missing.
+async fn install_java(
+    context: &InstanceLaunchContext,
+    version_info: &ResolvedVersion,
+    reporter: &InstallProgressReporter,
+    state: &Engine,
+) -> crate::Result<JavaVersion> {
+    let key = version_info.java_major();
+    let show = |current: u64, step: InstallJavaStep| {
+        reporter.show(
+            InstallPhaseId::PreparingJava,
+            Some(InstallProgress {
+                current,
+                total: 4,
+                secondary: None,
+            }),
+            InstallPhaseDetails::Java {
+                major_version: key,
+                step,
+            },
+        );
+    };
+    show(0, InstallJavaStep::Resolving);
+    let known = get_java_version_from_launch_context(
+        context,
+        version_info,
+        &state.pool,
+    )
+    .await?;
+    let is_known = known.is_some();
+    let path = match known {
+        Some(java) => PathBuf::from(java.path),
+        None => {
+            crate::api::jre::auto_install_java_with_reporter(
+                state,
+                key,
+                reporter.clone(),
+            )
+            .await?
+        }
+    };
+    show(4, InstallJavaStep::Validating);
+    let java = crate::api::jre::check_jre(path).await?;
+    if !is_known {
+        java.upsert(&state.pool).await?;
+    }
+    Ok(java)
+}
+
 pub async fn install_minecraft_for_instance_id_with_reporter(
     instance_id: &str,
     repairing: bool,
-    reporter: Option<InstallProgressReporter>,
+    reporter: InstallProgressReporter,
     state: &Engine,
 ) -> crate::Result<()> {
     let context =
@@ -830,18 +532,17 @@ pub(crate) async fn refresh_installed_version_info(
         )) {
             continue;
         }
-        if let Err(error) = download::download_version_info(
+        if let Err(error) = download::version_info(
             state,
             side,
             version,
             loader.as_ref(),
-            Some(true),
-            None,
+            Existing::Replace,
         )
         .await
         {
             tracing::warn!(
-                "Failed to refresh version info for {}: {error}",
+                "Failed to refresh version info for {}: {error:#}",
                 version.id
             );
         }
@@ -965,12 +666,7 @@ pub async fn launch_minecraft(
             .await
             .context("resolving Minecraft version")?;
     let version = &minecraft.versions[version_index];
-    let minecraft_updated = version_index
-        <= minecraft
-            .versions
-            .iter()
-            .position(|x| x.id == "22w16a")
-            .unwrap_or(0);
+    let minecraft_updated = minecraft.is_since(version_index, "22w16a");
 
     let loader_version = get_loader_version_from_profile(
         state,
@@ -994,35 +690,27 @@ pub async fn launch_minecraft(
             format!("{}-{}", version.id, it.id)
         });
 
-    let mut version_info = download::download_version_info(
+    let mut version_info = download::version_info(
         state,
         instance.kind.side(),
         version,
         loader_version.as_ref(),
-        None,
-        None,
+        Existing::Keep,
     )
     .await
     .context("loading version info")?;
-    if version_info.logging.is_none() {
-        let requires_logging_info = version_index
-            <= minecraft
-                .versions
-                .iter()
-                .position(|x| x.id == "13w39a")
-                .unwrap_or(0);
-        if requires_logging_info {
-            version_info = download::download_version_info(
-                state,
-                instance.kind.side(),
-                version,
-                loader_version.as_ref(),
-                Some(true),
-                None,
-            )
-            .await
-            .context("reloading version info with logging config")?;
-        }
+    if version_info.logging.is_none()
+        && minecraft.is_since(version_index, "13w39a")
+    {
+        version_info = download::version_info(
+            state,
+            instance.kind.side(),
+            version,
+            loader_version.as_ref(),
+            Existing::Replace,
+        )
+        .await
+        .context("reloading version info with logging config")?;
     }
 
     let java_version = get_java_version_from_launch_context(

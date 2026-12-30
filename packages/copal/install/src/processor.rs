@@ -6,12 +6,115 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use zip::ZipArchive;
 
-use crate::library::path_of;
+use crate::folders::Folders;
+use crate::library::{class_path_of, path_of};
 use crate::meta::profile::{Processor, SidedDataEntry};
+use crate::version::ResolvedVersion;
 use crate::{InstallError, Side};
 
+/// The steps that finish installing `version`, once its files are downloaded.
+pub struct Steps<'a> {
+    pub folders: &'a Folders,
+    pub version: &'a ResolvedVersion,
+    pub game_version: &'a str,
+    pub side: Side,
+    /// The folder the game or the server runs in.
+    pub instance: &'a Path,
+    pub java: &'a Path,
+    pub java_arch: &'a str,
+}
+
+impl Steps<'_> {
+    /// Runs them one after the other. `progress` gets how many are done and how many there are; a
+    /// version without steps never calls it. The step that runs when the future is dropped goes on:
+    /// stopped halfway, it could leave half a library that other instances start with.
+    pub async fn run(
+        &self,
+        progress: &(dyn Fn(usize, usize) + Send + Sync),
+    ) -> Result<(), InstallError> {
+        let (Some(steps), Some(data)) =
+            (&self.version.processors, &self.version.data)
+        else {
+            return Ok(());
+        };
+        if steps.is_empty() {
+            return Ok(());
+        }
+        let data = self.with_places(data.clone());
+        progress(0, steps.len());
+        for (index, step) in steps.iter().enumerate() {
+            if runs_on(step, self.side) {
+                self.run_step(step, &data).await?;
+            }
+            progress(index + 1, steps.len());
+        }
+        Ok(())
+    }
+
+    /// Adds the values the installer itself would know.
+    fn with_places(
+        &self,
+        mut data: IndexMap<String, SidedDataEntry>,
+    ) -> IndexMap<String, SidedDataEntry> {
+        let (side, jar) = match self.side {
+            Side::Client => {
+                ("client", self.folders.client_jar(&self.version.id))
+            }
+            Side::Server => {
+                ("server", self.folders.server_jar(self.game_version))
+            }
+        };
+        for (key, value) in [
+            ("SIDE", side.into()),
+            ("MINECRAFT_JAR", jar.to_string_lossy()),
+            ("MINECRAFT_VERSION", self.game_version.into()),
+            ("ROOT", self.instance.to_string_lossy()),
+            ("LIBRARY_DIR", self.folders.libraries().to_string_lossy()),
+        ] {
+            let entry = SidedDataEntry {
+                client: value.to_string(),
+                server: value.to_string(),
+            };
+            data.insert(key.to_owned(), entry);
+        }
+        data
+    }
+
+    async fn run_step(
+        &self,
+        step: &Processor,
+        data: &IndexMap<String, SidedDataEntry>,
+    ) -> Result<(), InstallError> {
+        let libraries = self.folders.libraries();
+        let mut class_path = step.classpath.clone();
+        class_path.push(step.jar.clone());
+        let jar = path_of(&libraries, &step.jar, false)?;
+        let main = main_class(jar.into())
+            .await?
+            .ok_or_else(|| InstallError::NoMainClass(step.jar.clone()))?;
+        let ended = tokio::process::Command::new(self.java)
+            .arg("-cp")
+            .arg(class_path_of(&libraries, &class_path, self.java_arch)?)
+            .arg(main)
+            .args(arguments(&libraries, &step.args, data, self.side)?)
+            .output()
+            .await
+            .map_err(|source| InstallError::Java {
+                java: self.java.to_owned(),
+                source,
+            })?;
+        if !ended.status.success() {
+            return Err(InstallError::StepFailed {
+                jar: step.jar.clone(),
+                output: String::from_utf8_lossy(&ended.stderr).into_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
 /// Whether `step` runs on `side`. A step that names no side runs on both.
-pub fn runs_on(step: &Processor, side: Side) -> bool {
+fn runs_on(step: &Processor, side: Side) -> bool {
     let name = match side {
         Side::Client => "client",
         Side::Server => "server",
@@ -21,7 +124,7 @@ pub fn runs_on(step: &Processor, side: Side) -> bool {
         .is_none_or(|sides| sides.iter().any(|side| side == name))
 }
 
-pub fn arguments(
+fn arguments(
     libraries_path: &Path,
     arguments: &[impl AsRef<str>],
     data: &IndexMap<String, SidedDataEntry>,
@@ -86,7 +189,7 @@ pub fn arguments(
 }
 
 /// The class that runs the step in the jar at `path`, if its manifest names one.
-pub async fn main_class(path: PathBuf) -> Result<Option<String>, InstallError> {
+async fn main_class(path: PathBuf) -> Result<Option<String>, InstallError> {
     tokio::task::spawn_blocking(move || {
         read_main_class(&path)
             .map_err(|source| InstallError::Processor { path, source })

@@ -963,7 +963,7 @@ async fn install_shared_instance_base(
         crate::launcher::install_minecraft_with_reporter(
             &context,
             false,
-            Some(InstallProgressReporter::run(report.clone())),
+            InstallProgressReporter::run(report.clone()),
             state,
         )
         .await?;

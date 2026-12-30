@@ -33,7 +33,6 @@ hex = { workspace = true }
 hickory-resolver = { workspace = true }
 httpdate = { workspace = true }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
-indexmap = { workspace = true }
 itertools = { workspace = true }
 json5 = { workspace = true }
 notify = { workspace = true }

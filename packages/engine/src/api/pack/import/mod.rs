@@ -645,7 +645,7 @@ pub(crate) async fn finish_import(
     crate::launcher::install_minecraft_for_instance_id_with_reporter(
         instance_id,
         false,
-        Some(reporter),
+        reporter,
         state,
     )
     .await?;

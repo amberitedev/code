@@ -63,6 +63,24 @@ pub enum InstallError {
     NoPaperJar { build: String, game_version: String },
     #[error("{0} was installed without a server profile")]
     NoServerProfile(String),
+    #[error("could not get the server profile of loader version {loader}")]
+    ServerProfile {
+        loader: String,
+        source: Box<InstallError>,
+    },
+    #[error(
+        "loader version {loader} for Minecraft {game_version} is no longer available"
+    )]
+    NoLongerListed {
+        loader: String,
+        game_version: String,
+    },
+    #[error("the install step {0} does not name what it runs")]
+    NoMainClass(String),
+    #[error("could not start {}", java.display())]
+    Java { java: PathBuf, source: io::Error },
+    #[error("the install step {jar} failed: {output}")]
+    StepFailed { jar: String, output: String },
     #[error("an install step was stopped")]
     Stopped(#[from] tokio::task::JoinError),
 }

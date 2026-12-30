@@ -2,9 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use futures::{StreamExt, future, stream};
+use futures::{StreamExt, TryStreamExt, stream};
 use url::Url;
 use zip::result::ZipError;
 
@@ -299,28 +299,28 @@ impl Install<'_> {
     }
 }
 
-/// Runs every job. When one fails no more start, and those that started finish first.
+/// Runs every job, until one fails.
 async fn run(
     downloads: &impl Downloads,
     mut jobs: Vec<Job>,
     existing: Existing,
     progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<(), InstallError> {
-    // Some versions list a library twice.
+    // Some versions list a library twice. A known address wins over a guess.
+    jobs.sort_by_key(|job| matches!(job.to, Target::Guess(_)));
     let mut files = HashSet::new();
+    let mut natives = HashSet::new();
     jobs.retain(|job| match &job.to {
         Target::File(path)
         | Target::Guess(path)
         | Target::Asset { path, .. } => files.insert(path.clone()),
-        Target::Natives(_) => true,
+        Target::Natives(_) => natives.insert(job.source.url.clone()),
     });
     let total = jobs.iter().map(|job| job.bytes).sum();
     let done = AtomicU64::new(0);
-    let failed = AtomicBool::new(false);
     progress(0, total);
 
-    let mut running = stream::iter(jobs)
-        .take_while(|_| future::ready(!failed.load(Ordering::Relaxed)))
+    stream::iter(jobs)
         .map(|job| {
             let done = &done;
             async move {
@@ -340,15 +340,9 @@ async fn run(
                 Ok::<_, InstallError>(())
             }
         })
-        .buffer_unordered(AT_ONCE);
-    let mut result = Ok(());
-    while let Some(job) = running.next().await {
-        if job.is_err() && result.is_ok() {
-            failed.store(true, Ordering::Relaxed);
-            result = job;
-        }
-    }
-    result
+        .buffer_unordered(AT_ONCE)
+        .try_collect()
+        .await
 }
 
 async fn finish(

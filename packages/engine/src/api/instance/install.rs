@@ -1,5 +1,6 @@
 use crate::state::{Engine, InstanceLaunchContext, JavaVersion};
 use anyhow::Context;
+use copal_install::download::Existing;
 use copal_install::version::ResolvedVersion;
 
 async fn resolve_launch_version_info(
@@ -30,13 +31,12 @@ async fn resolve_launch_version_info(
         context.instance.kind.side(),
     )
     .await?;
-    let version_info = crate::launcher::download::download_version_info(
+    let version_info = crate::launcher::download::version_info(
         state,
         context.instance.kind.side(),
         version,
         loader_version.as_ref(),
-        None,
-        None,
+        Existing::Keep,
     )
     .await?;
 
@@ -65,7 +65,5 @@ pub async fn get_recommended_java_version(
     let (_, version_info) =
         resolve_launch_version_info(state, instance_id).await?;
 
-    Ok(crate::launcher::get_recommended_java_major_version(
-        &version_info,
-    ))
+    Ok(version_info.java_major())
 }

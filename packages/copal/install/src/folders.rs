@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::Side;
 use crate::meta::util::Sha1;
 
 /// The folder that holds Minecraft, its libraries and its assets, once for every instance.
@@ -19,6 +20,21 @@ impl Folders {
 
     pub fn version(&self, version: &str) -> PathBuf {
         self.0.join("versions").join(version)
+    }
+
+    /// The version info of `version`, once it is loaded. A server's holds what its loader adds for
+    /// servers, so the two sides never share a loader's.
+    pub fn version_info(
+        &self,
+        version: &str,
+        has_loader: bool,
+        side: Side,
+    ) -> PathBuf {
+        let name = match side {
+            Side::Server if has_loader => format!("{version}-server.json"),
+            _ => format!("{version}.json"),
+        };
+        self.version(version).join(name)
     }
 
     pub fn client_jar(&self, version: &str) -> PathBuf {

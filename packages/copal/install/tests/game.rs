@@ -12,8 +12,10 @@ use copal_install::download::{
 };
 use copal_install::folders::Folders;
 use copal_install::game::Install;
-use copal_install::version::ResolvedVersion;
-use copal_install::{paper, server};
+use copal_install::loaders::PickedLoader;
+use copal_install::meta::minecraft::Version;
+use copal_install::version::{ResolvedVersion, VersionInfo};
+use copal_install::{Side, paper, server};
 use serde_json::json;
 use tempfile::TempPath;
 
@@ -116,6 +118,7 @@ fn version(assets: &str) -> ResolvedVersion {
         "downloads": {"client": file(CLIENT, 6), "server": file(SERVER, 6)},
         "id": "1.0",
         "libraries": [
+            {"name": "org:library:1", "url": "https://maven.test/"},
             {"name": "org:library:1", "downloads": {"artifact": file(LIBRARY, 7)}},
             {"name": "org:library:1", "downloads": {"artifact": file(LIBRARY, 7)}},
             {"name": "org:guess:1", "url": "https://maven.test/"},
@@ -256,7 +259,7 @@ async fn a_download_never_takes_the_place_of_a_file_made_meanwhile() {
 }
 
 #[tokio::test]
-async fn a_failed_download_leaves_nothing_behind() {
+async fn a_failed_download_fails_the_install() {
     let folder = tempfile::tempdir().unwrap();
     let folders = Folders::new(folder.path());
     let version = version("1");
@@ -271,11 +274,6 @@ async fn a_failed_download_leaves_nothing_behind() {
         InstallError::Download(DownloadError::NoAnswer { url, .. }) if url == CLIENT
     ));
     assert!(!folders.client_jar("1.0").exists());
-    assert!(
-        !files_in(folder.path())
-            .iter()
-            .any(|file| file.contains(".tmp"))
-    );
 }
 
 /// Has no room left for the library whose address is a guess.
@@ -408,4 +406,158 @@ async fn a_paper_build_that_is_not_there_is_named() {
         server::paper_arguments(&folders, "1.0", "../9"),
         Err(InstallError::NotAVersion(_))
     ));
+}
+
+const GAME: &str = "https://mojang.test/1.0.json";
+const FORGE: &str = "https://meta.test/forge/v0/versions/9.json";
+const FORGE_SERVER: &str = "https://servers.test/forge/v0/versions/9.json";
+
+/// The version info of Minecraft 1.0, of Forge 9, and of a server on it.
+fn version_files() -> Files {
+    let forge = json!({
+        "id": "forge-9",
+        "inheritsFrom": "1.0",
+        "releaseTime": "2023-06-12T00:00:00Z",
+        "time": "2023-06-12T00:00:00Z",
+        "mainClass": "ForgeMain",
+        "libraries": [{"name": "org:forge:9"}],
+        "type": "release",
+    });
+    let server = json!({
+        "arguments": ["-p", "forge.jar"],
+        "libraries": [{"name": "org:forge-server:9"}],
+        "processors": [],
+    });
+    let files = [
+        (GAME, serde_json::to_vec(&version("1")).unwrap()),
+        (FORGE, forge.to_string().into_bytes()),
+        (FORGE_SERVER, server.to_string().into_bytes()),
+    ];
+    Files {
+        files: HashMap::from(files),
+        asked: Mutex::default(),
+    }
+}
+
+fn game_version() -> Version {
+    serde_json::from_value(json!({
+        "id": "1.0",
+        "type": "release",
+        "url": GAME,
+        "time": "2023-06-12T00:00:00Z",
+        "releaseTime": "2023-06-12T00:00:00Z",
+        "sha1": "0".repeat(40),
+        "complianceLevel": 1,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn version_info_is_downloaded_once_for_each_side() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let game = game_version();
+    let files = version_files();
+    let forge = PickedLoader {
+        id: "9".to_owned(),
+        url: Some(FORGE.parse().unwrap()),
+    };
+    let info = |side| VersionInfo {
+        folders: &folders,
+        game: &game,
+        loader: Some(&forge),
+        side,
+        server_profiles: "https://servers.test/",
+    };
+
+    let client = info(Side::Client);
+    let loaded = client.load(&files, Existing::Keep).await.unwrap();
+    assert_eq!(loaded.id.to_string(), "1.0-9");
+    assert_eq!(loaded.main_class, "ForgeMain");
+    assert_eq!(loaded.server_arguments, None);
+    assert_eq!(files.asked(), [FORGE, GAME]);
+
+    let server = info(Side::Server);
+    server.load(&files, Existing::Keep).await.unwrap();
+    assert_eq!(files.asked(), [FORGE, GAME, FORGE_SERVER]);
+    let again = server.load(&files, Existing::Keep).await.unwrap();
+    assert_eq!(again.server_arguments.unwrap(), ["-p", "forge.jar"]);
+    assert!(files.asked().is_empty());
+    assert_eq!(
+        files_in(folder.path()),
+        [
+            "versions/1.0-9/1.0-9-server.json",
+            "versions/1.0-9/1.0-9.json"
+        ]
+    );
+
+    server.load(&files, Existing::Replace).await.unwrap();
+    assert_eq!(files.asked(), [FORGE, GAME, FORGE_SERVER]);
+}
+
+#[tokio::test]
+async fn a_loader_that_is_no_longer_listed_starts_from_what_is_installed() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let game = game_version();
+    let files = version_files();
+    let forge = PickedLoader {
+        id: "9".to_owned(),
+        url: Some(FORGE.parse().unwrap()),
+    };
+    let info = |loader| VersionInfo {
+        folders: &folders,
+        game: &game,
+        loader: Some(loader),
+        side: Side::Client,
+        server_profiles: "",
+    };
+    let gone = PickedLoader {
+        url: None,
+        ..forge.clone()
+    };
+
+    let error = info(&gone).load(&files, Existing::Keep).await.unwrap_err();
+    assert!(matches!(error, InstallError::NoLongerListed { .. }));
+
+    info(&forge).load(&files, Existing::Keep).await.unwrap();
+    files.asked();
+    // Not even a repair can download it again.
+    let loaded = info(&gone).load(&files, Existing::Replace).await.unwrap();
+    assert_eq!(loaded.main_class, "ForgeMain");
+    assert!(files.asked().is_empty());
+}
+
+/// A folder of server profiles, such as `meta/` while someone works on them.
+#[tokio::test]
+async fn server_profiles_can_be_in_a_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path().join("app"));
+    let game = game_version();
+    let files = version_files();
+    let profiles = format!("{}/", folder.path().display());
+    let path = folder.path().join("forge/v0/versions/9.json");
+    let forge = PickedLoader {
+        id: "9".to_owned(),
+        url: Some(FORGE.parse().unwrap()),
+    };
+    let info = VersionInfo {
+        folders: &folders,
+        game: &game,
+        loader: Some(&forge),
+        side: Side::Server,
+        server_profiles: &profiles,
+    };
+
+    let error = info.load(&files, Existing::Keep).await.unwrap_err();
+    assert!(matches!(
+        error,
+        InstallError::ServerProfile { loader, .. } if loader == "9"
+    ));
+    assert!(!info.path().exists());
+
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, &files.files[FORGE_SERVER]).unwrap();
+    let loaded = info.load(&files, Existing::Keep).await.unwrap();
+    assert_eq!(loaded.server_arguments.unwrap(), ["-p", "forge.jar"]);
 }

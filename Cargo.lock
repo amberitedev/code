@@ -2503,7 +2503,6 @@ dependencies = [
  "hickory-resolver",
  "httpdate",
  "image",
- "indexmap 2.14.2",
  "itertools 0.15.0",
  "json5",
  "nix 0.30.1",

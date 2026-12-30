@@ -120,13 +120,11 @@ impl DirectoryInfo {
         has_loader: bool,
         side: Side,
     ) -> PathBuf {
-        let server = if has_loader && side == Side::Server {
-            "-server"
-        } else {
-            ""
-        };
-        self.version_dir(version)
-            .join(format!("{version}{server}.json"))
+        self.game_folders().version_info(
+            version,
+            has_loader,
+            crate::launcher::install_side(side),
+        )
     }
 
     /// Get the Minecraft libraries metadata directory

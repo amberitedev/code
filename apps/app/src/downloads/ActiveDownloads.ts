@@ -37,7 +37,6 @@ const SHOWN_ELSEWHERE: ReadonlySet<LoadingBar['kind']['_tag']> = new Set([
 	'JavaDownload',
 	'PackFileDownload',
 	'PackDownload',
-	'MinecraftDownload',
 	'CopyInstance',
 	'SharedInstancePublish',
 ])
