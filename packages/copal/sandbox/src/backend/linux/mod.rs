@@ -105,12 +105,17 @@ pub fn open_pipe() -> anyhow::Result<(OwnedFd, OwnedFd)> {
 pub async fn ensure_valid_command(
     command: &crate::SandboxCommand,
 ) -> Result<()> {
+    anyhow::ensure!(
+        command.rules.internet == command.rules.this_computer,
+        "Linux can't allow a sandbox the internet and this computer apart from each other"
+    );
     for path in command
         .ensure_dirs_exist
         .iter()
         .chain(&command.read_only_paths)
         .chain(&command.shared_read_only_paths)
         .chain(&command.read_write_paths)
+        .chain(&command.rules.folders)
         .chain(std::iter::once(&command.executable))
         .chain(command.working_directory.iter())
     {

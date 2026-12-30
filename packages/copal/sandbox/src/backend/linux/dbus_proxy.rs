@@ -17,6 +17,7 @@ pub struct DbusProxy {
 impl DbusProxy {
     pub fn start(
         program: PathBuf,
+        portals: &[String],
         mut arguments: Vec<SandboxArg>,
         socket_path: PathBuf,
         working_directory: PathBuf,
@@ -35,7 +36,9 @@ impl DbusProxy {
         arguments
             .push(format!("--fd={}", keep_alive_write_fd.as_raw_fd()).into());
         arguments.push("--filter".into());
-        arguments.extend(dbus_proxy_rules().into_iter().map(SandboxArg::from));
+        arguments.extend(
+            dbus_proxy_rules(portals).into_iter().map(SandboxArg::from),
+        );
 
         pass_fds.push(keep_alive_write_fd);
 
@@ -94,34 +97,8 @@ impl Drop for DbusProxy {
     }
 }
 
-/// Portals that can be used by the sandboxed process. Others aren't allowed because they
-/// could be used to escape the sandbox or bypass its restrictions:
-///
-/// - Open files or run programs outside of the sandbox: Background, DynamicLauncher,
-///   Email, OpenURI, Print, Wallpaper
-/// - Access files without being checked by [`PathRules`](crate::path_access::PathRules): FileChooser, Trash
-/// - Control or record the desktop: Clipboard, InputCapture, RemoteDesktop, ScreenCast,
-///   Screenshot
-/// - Access devices or credentials: Usb, experimental.Credential
-const ALLOWED_DESKTOP_PORTALS: &[&str] = &[
-    "Account",
-    "Camera",
-    "GameMode",
-    "GlobalShortcuts",
-    "Inhibit",
-    "Location",
-    "MemoryMonitor",
-    "NetworkMonitor",
-    "Notification",
-    "PowerProfileMonitor",
-    "ProxyResolver",
-    "Realtime",
-    "Secret",
-    "Settings",
-];
-
 /// Creates arguments for xdg-dbus-proxy which allow access to specific services.
-fn dbus_proxy_rules() -> Vec<String> {
+fn dbus_proxy_rules(portals: &[String]) -> Vec<String> {
     /// Allows calling specific methods, receiving specific signals, and reading the
     /// properties of an object.
     fn allow(
@@ -197,7 +174,7 @@ fn dbus_proxy_rules() -> Vec<String> {
         &["org.mpris.MediaPlayer2.Player.Seeked"],
     );
 
-    let desktop_portals = ALLOWED_DESKTOP_PORTALS
+    let desktop_portals = portals
         .iter()
         .map(|portal| format!("org.freedesktop.portal.{portal}.*"))
         .collect::<Vec<_>>();

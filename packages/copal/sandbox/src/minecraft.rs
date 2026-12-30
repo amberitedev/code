@@ -13,10 +13,7 @@ use sha1::{Digest, Sha1};
 
 use crate::{
     LocalPrograms, PathPermission, PathRule, SandboxChild, SandboxCommand,
-    SandboxStdio,
-    api::SandboxApiChild,
-    default_path_rules::{hard_path_rules, soft_path_rules},
-    path_access::PathRules,
+    SandboxRules, SandboxStdio, api::SandboxApiChild, path_access::PathRules,
     util::SandboxArg,
 };
 
@@ -63,30 +60,19 @@ pub struct MinecraftCommand {
     /// [`assets_path`]: Self::assets_path
     pub launcher_files_dir: Option<PathBuf>,
     /// Extra host paths that can be read by the sandboxed application.
-    /// Ignored if blocked by [`MinecraftCommand::path_rules`]
+    /// Ignored if blocked by [`MinecraftCommand::rules`]
     pub read_only_paths: Vec<PathBuf>,
     /// Extra host paths that hold nothing private, such as the game's libraries. See
     /// [`SandboxCommand::shared_read_only_paths`].
     pub shared_read_only_paths: Vec<PathBuf>,
     /// Extra host paths that can be read and written by the sandboxed application.
-    /// Ignored if blocked by [`MinecraftCommand::path_rules`].
+    /// Ignored if blocked by [`MinecraftCommand::rules`].
     /// If there is a read-only path rule then this will become a read only path
     pub read_write_paths: Vec<PathBuf>,
-    /// Rules for which host paths can be exposed to the sandbox.
-    ///
-    /// [`read_only_paths`] and [`read_write_paths`] can be inside of a soft blocked
-    /// path, but can't be hard blocked or contain a blocked path. A read-write path
-    /// may be downgraded into a read-only path if a rule blocks writing
-    ///
-    /// [`read_only_paths`]: Self::read_only_paths
-    /// [`read_write_paths`]: Self::read_write_paths
-    pub path_rules: Vec<PathRule>,
-    /// Whether the sandboxed process can access the network.
-    pub allow_network: bool,
+    /// What the game may do besides that. Its environment and paths can still be added to.
+    pub rules: SandboxRules,
     /// Programs on this computer that the game may connect to, besides the sandbox API.
     pub local_programs: LocalPrograms,
-    /// See [`SandboxCommand::allow_localhost`].
-    pub allow_localhost: bool,
     /// JVM arguments which do not contain sandbox-managed paths.
     ///
     /// Classpath, Java agent, native-library, and logging arguments are generated
@@ -124,10 +110,8 @@ impl Default for MinecraftCommand {
             read_only_paths: Vec::new(),
             shared_read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
-            path_rules: Vec::new(),
-            allow_network: true,
+            rules: SandboxRules::game(),
             local_programs: LocalPrograms::default(),
-            allow_localhost: false,
             jvm_args: Vec::new(),
             main_class: SandboxArg::default(),
             main_class_args: Vec::new(),
@@ -170,120 +154,6 @@ pub const JVM_ARGUMENTS: &[&str] = &[
     USER_HOME_JVM_ARGUMENT,
     LOGGING_CONFIG_JVM_ARGUMENT,
     JAVA_AGENT_JVM_ARGUMENT,
-];
-
-/// Used by the illuminate mod (https://github.com/creeperkatze/mc-mods/blob/main/illuminate/)
-const SIGNALRGB_REGISTRY_KEY: &str =
-    r"Software\WhirlwindFX\SignalRgb\effects\selected";
-
-#[cfg(windows)]
-const MINECRAFT_PASSTHROUGH_ENVIRONMENT: &[&str] = &[
-    "COMPUTERNAME",
-    "HOME",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "HOSTNAME",
-    "NUMBER_OF_PROCESSORS",
-    "OS",
-    "PROCESSOR_ARCHITECTURE",
-    "PROCESSOR_IDENTIFIER",
-    "PROCESSOR_LEVEL",
-    "PROCESSOR_REVISION",
-    "PROGRAMDATA",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "PROGRAMW6432",
-    "PUBLIC",
-    "SYSTEMDRIVE",
-    "SYSTEMROOT",
-    "USERDOMAIN",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "ALLUSERSPROFILE",
-    "PATH",
-    "PATHEXT",
-    "COMMONPROGRAMFILES",
-    "COMSPEC",
-    "DRIVERDATA",
-    "PROCESSOR_ARCHITECTURE",
-    "PROCESSOR_IDENTIFIER",
-    "PROCESSOR_LEVEL",
-    "SESSIONNAME",
-    "USERNAME",
-    "USERPROFILE",
-    "WINDIR",
-    "TEMP",
-];
-
-#[cfg(target_os = "macos")]
-const MINECRAFT_PASSTHROUGH_ENVIRONMENT: &[&str] = &[
-    "PATH",
-    "LANG",
-    "LANGUAGE",
-    "LC_ALL",
-    "LC_ADDRESS",
-    "LC_COLLATE",
-    "LC_CTYPE",
-    "LC_IDENTIFICATION",
-    "LC_MEASUREMENT",
-    "LC_MESSAGES",
-    "LC_MONETARY",
-    "LC_NAME",
-    "LC_NUMERIC",
-    "LC_PAPER",
-    "LC_TELEPHONE",
-    "LC_TIME",
-];
-
-#[cfg(target_os = "linux")]
-const MINECRAFT_PASSTHROUGH_ENVIRONMENT: &[&str] = &[
-    "PATH",
-    "LANG",
-    "LANGUAGE",
-    "LC_ALL",
-    "LC_ADDRESS",
-    "LC_COLLATE",
-    "LC_CTYPE",
-    "LC_IDENTIFICATION",
-    "LC_MEASUREMENT",
-    "LC_MESSAGES",
-    "LC_MONETARY",
-    "LC_NAME",
-    "LC_NUMERIC",
-    "LC_PAPER",
-    "LC_TELEPHONE",
-    "LC_TIME",
-    "GDMSESSION",
-    "DESKTOP_SESSION",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-    "XDG_RUNTIME_DIR",
-    "XAUTHORITY",
-    "XDG_SESSION_TYPE",
-    "PIPEWIRE_REMOTE",
-    "PULSE_SERVER",
-    "TZ",
-    "DRI_PRIME",
-    "MESA_LOADER_DRIVER_OVERRIDE",
-    "MESA_VK_DEVICE_SELECT",
-    "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE",
-    "LIBGL_ALWAYS_SOFTWARE",
-    "__GLX_VENDOR_LIBRARY_NAME",
-    "__NV_PRIME_RENDER_OFFLOAD",
-    "__NV_PRIME_RENDER_OFFLOAD_PROVIDER",
-    "__VK_LAYER_NV_optimus",
-    "__GL_THREADED_OPTIMIZATIONS",
-    "VK_DRIVER_FILES",
-    "VK_ICD_FILENAMES",
-    "VK_LAYER_PATH",
-    "VK_LOADER_DRIVERS_SELECT",
-    "VK_LOADER_DRIVERS_DISABLE",
-    "FREETYPE_PROPERTIES",
-    "ALSOFT_DRIVERS",
-    "SDL_AUDIODRIVER",
-    "GLFW_IM_MODULE",
-    "XMODIFIERS",
-    "SDL_IM_MODULE",
 ];
 
 /// Environment variables which are set to a folder in
@@ -434,6 +304,7 @@ pub async fn setup_minecraft_command(
             .into(),
         );
 
+        child.set_requests(minecraft.rules.requests.clone());
         let address = local_programs.allow(child.get_address());
         args.extend(
             child.get_jvm_arguments(address).into_iter().map(Into::into),
@@ -469,28 +340,25 @@ pub async fn setup_minecraft_command(
         minecraft.private_dir.clone(),
     ];
 
-    // Hard blocks have to be last, so that nothing else takes precedence over them
-    let mut path_rules = soft_path_rules();
-    path_rules.extend(minecraft.path_rules);
-    path_rules.extend(hard_path_rules());
+    let mut rules = minecraft.rules;
     if let Some(launcher_files_dir) = minecraft.launcher_files_dir {
         let rule = PathRule::HardBlockWrite(launcher_files_dir);
         // Check built-in read_write_paths (not minecraft.read_write_paths).
         // Downgrading these to read-only would break the game, so we
         // error instead
-        let rules = PathRules::new([rule.clone()]);
+        let launcher_files = PathRules::new([rule.clone()]);
         for path in &read_write_paths {
             ensure!(
                 !matches!(
-                    rules.calculate_bind_permission(path),
+                    launcher_files.calculate_bind_permission(path),
                     Ok(PathPermission::ReadOnly)
                 ),
                 "launcher_files_dir must not overlap with {path:?}, since the game can write to it"
             );
         }
-        path_rules.push(rule);
+        rules.never.push(rule);
     }
-    let resolved_rules = PathRules::new(path_rules.clone());
+    let resolved_rules = PathRules::new(rules.path_rules());
     shared_read_only_paths.extend(minecraft.shared_read_only_paths);
     let mut read_only_paths = Vec::new();
     for path in minecraft.read_only_paths {
@@ -509,7 +377,6 @@ pub async fn setup_minecraft_command(
             Err(err) => tracing::warn!("ignoring read-write path: {err:#}"),
         }
     }
-    read_write_paths.extend(signalrgb_effects_dir());
 
     let mut on_start: Vec<Box<dyn FnOnce(&mut SandboxChild) + Send + Sync>> =
         Vec::new();
@@ -545,17 +412,10 @@ pub async fn setup_minecraft_command(
         shared_read_only_paths,
         read_write_paths,
         private_dir: minecraft.private_dir,
-        path_rules,
-        registry_read_keys: vec![SIGNALRGB_REGISTRY_KEY.to_owned()],
+        rules,
         working_directory: Some(instance_path),
-        passthrough_environment: MINECRAFT_PASSTHROUGH_ENVIRONMENT
-            .iter()
-            .map(|s| SandboxArg::from(*s))
-            .collect(),
         extra_environment,
-        allow_network: minecraft.allow_network,
         local_programs,
-        allow_localhost: minecraft.allow_localhost,
         is_jvm: true,
         die_with_parent: true,
         stdin: minecraft.stdin,
@@ -700,19 +560,4 @@ fn replace_path_placeholder(argument: &str, path: &Path) -> OsString {
     result.push(path);
     result.push(suffix);
     result
-}
-
-/// Used by the illuminate mod (https://github.com/creeperkatze/mc-mods/blob/main/illuminate/)
-fn signalrgb_effects_dir() -> Option<PathBuf> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let home = std::env::home_dir()?;
-    [
-        home.join("Documents"),
-        home.join("OneDrive").join("Documents"),
-    ]
-    .into_iter()
-    .map(|documents| documents.join("WhirlwindFX").join("Effects"))
-    .find(|effects| effects.is_dir())
 }

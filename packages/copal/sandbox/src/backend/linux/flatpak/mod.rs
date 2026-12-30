@@ -18,7 +18,7 @@ use tracing::{error, warn};
 use zbus::Fd;
 
 use crate::{
-    SandboxCommand, SandboxExitStatus, SandboxStdio,
+    SandboxCommand, SandboxExitStatus, SandboxRules, SandboxStdio,
     backend::{
         Backend, SandboxChild, SandboxChildOp, SandboxEnv, SandboxHandle,
         SandboxHandleOp,
@@ -83,6 +83,19 @@ async fn spawn(
     env: &FlatpakEnv,
     mut command: SandboxCommand,
 ) -> Result<crate::SandboxChild> {
+    let SandboxRules {
+        paths: _,
+        never: _,
+        folders: _,
+        registry_keys: _,
+        environment: _,
+        internet,
+        // The same as `internet`, or the command isn't valid
+        this_computer: _,
+        desktop,
+        portals,
+        requests: _,
+    } = command.rules.clone();
     let mut envs = command
         .take_environment()
         .into_iter()
@@ -194,7 +207,7 @@ async fn spawn(
         | SpawnFlags::SANDBOX
         | SpawnFlags::WATCH_BUS
         | SpawnFlags::EMPTY_APP;
-    if !command.allow_network {
+    if !internet {
         flags |= SpawnFlags::NO_NETWORK;
     }
 
@@ -256,13 +269,19 @@ async fn spawn(
         .try_collect::<Vec<_>>()
         .await?;
 
-    let dbus_proxy = match start_dbus_proxy(env).await {
-        Ok((dbus_proxy, socket_fd, address)) => {
+    let dbus_proxy = if desktop {
+        Some(start_dbus_proxy(env, portals).await)
+    } else {
+        None
+    };
+    let dbus_proxy = match dbus_proxy {
+        None => None,
+        Some(Ok((dbus_proxy, socket_fd, address))) => {
             sandbox_expose_fd_ro.push(socket_fd);
             envs.insert("DBUS_SESSION_BUS_ADDRESS".into(), address);
             Some(dbus_proxy)
         }
-        Err(err) => {
+        Some(Err(err)) => {
             warn!(
                 "Unable to start dbus proxy, some functionality may be broken: {err:#}"
             );
@@ -273,7 +292,7 @@ async fn spawn(
     let options = SpawnOptions {
         // SESSION_BUS must not be used, since it allows using the Flatpak portal to
         // spawn processes with all of the launcher's permissions
-        sandbox_flags: Some(
+        sandbox_flags: desktop.then_some(
             SandboxFlags::SHARE_DISPLAY
                 | SandboxFlags::SHARE_SOUND
                 | SandboxFlags::SHARE_GPU
@@ -372,6 +391,7 @@ async fn spawn(
 /// Returns the proxy, a file descriptor for exposing its socket, and its address.
 async fn start_dbus_proxy(
     env: &FlatpakEnv,
+    portals: Vec<String>,
 ) -> Result<(DbusProxy, zbus::OwnedFd, String)> {
     let xdg_dbus_proxy = find_command("xdg-dbus-proxy")
         .await
@@ -401,6 +421,7 @@ async fn start_dbus_proxy(
 
         let dbus_proxy = DbusProxy::start(
             xdg_dbus_proxy,
+            &portals,
             Vec::new(),
             socket_path,
             cache_dir,

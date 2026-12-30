@@ -1,7 +1,13 @@
 use std::os::windows::ffi::OsStrExt;
 
 use anyhow::{Result, anyhow};
-use windows::Win32::UI::Shell::SHELLEXECUTEINFOW;
+use windows::Win32::{
+    System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+        CoUninitialize,
+    },
+    UI::Shell::SHELLEXECUTEINFOW,
+};
 
 use crate::{SandboxArg, helper::MakeHelper};
 
@@ -34,6 +40,15 @@ pub fn spawn(
     sei.lpParameters = windows::core::PCWSTR::from_raw(command_line.as_ptr());
     sei.nShow = windows::Win32::UI::WindowsAndMessaging::SW_HIDE.0;
 
+    // The shell can hand this to an extension that needs COM.
+    let com = unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+    };
+    scopeguard::defer! {
+        if com.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+    }
     unsafe {
         windows::Win32::UI::Shell::ShellExecuteExW(&mut sei)?;
     }

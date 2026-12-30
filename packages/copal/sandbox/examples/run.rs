@@ -40,7 +40,8 @@ async fn main() -> Result<()> {
     command.read_only_paths = cli.read;
     command.read_write_paths = cli.write;
     command.working_directory = cli.cwd;
-    command.allow_network = true;
+    command.rules.internet = true;
+    command.rules.this_computer = true;
     command.die_with_parent = true;
     command.stdin = SandboxStdio::Null;
     command.stdout = SandboxStdio::Pipe;

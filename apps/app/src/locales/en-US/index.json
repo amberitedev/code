@@ -3203,6 +3203,18 @@
   "app.settings.sandbox.settings-title": {
     "message": "Sandbox settings"
   },
+  "app.settings.sandbox.this-computer": {
+    "message": "Connect to other programs on this PC"
+  },
+  "app.settings.sandbox.this-computer.allow": {
+    "message": "Allow"
+  },
+  "app.settings.sandbox.this-computer.description": {
+    "message": "Some mods talk to programs such as OBS. Windows asks an administrator once, for all your instances."
+  },
+  "app.settings.sandbox.this-computer.refused": {
+    "message": "Windows did not allow it. Everything else still works, and you can try again."
+  },
   "app.settings.sandbox.title": {
     "message": "Sandbox instances"
   },

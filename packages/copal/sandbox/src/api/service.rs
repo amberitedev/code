@@ -27,7 +27,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    ExposedPath, PathPermission, SandboxHandle,
+    ExposedPath, PathPermission, Requests, SandboxHandle,
     api::desktop::{OpenFileDialogArgs, OpenFileDialogFilter},
 };
 
@@ -41,14 +41,31 @@ const UPSTREAM_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// macOS's sandbox handles file dialogs without any intervention.
-const ALLOW_OPEN_FILE_DIALOG: bool = cfg!(not(target_os = "macos"));
+const SHOWS_FILE_DIALOGS: bool = cfg!(not(target_os = "macos"));
 
 /// This is only necessary on Linux X11.
 /// On Windows, the drag_intercept.rs code intercepts the drop, grants access, and forwards it.
 /// On macOS, the OS grants access before sending the drop
 /// On Wayland, the game receives a FD which it can use with the xdg document portal to
 /// receive access to the file through FUSE.
-const ALLOW_REQUEST_ACCESS: bool = cfg!(not(any(windows, target_os = "macos")));
+const EXPOSES_DROPPED_FILES: bool =
+    cfg!(not(any(windows, target_os = "macos")));
+
+fn shows_file_dialogs(requests: &Requests) -> bool {
+    SHOWS_FILE_DIALOGS && requests.choose_files
+}
+
+fn exposes_dropped_files(requests: &Requests) -> bool {
+    EXPOSES_DROPPED_FILES && requests.dropped_files
+}
+
+/// The link is already parsed, so its scheme, and the host of a website, are in lower case.
+fn is_link_allowed(requests: &Requests, url: &Url) -> bool {
+    requests
+        .links
+        .iter()
+        .any(|start| url.as_str().starts_with(start.as_str()))
+}
 
 #[derive(Default)]
 struct DiscoveredEndpoints {
@@ -99,6 +116,14 @@ impl SandboxApiChild {
     /// Arguments which make the game use the sandbox api, when running it with the
     /// sandbox agent. `address` is the one it has inside of the sandbox.
     pub fn get_jvm_arguments(&self, address: SocketAddr) -> Vec<String> {
+        let requests = self
+            .0
+            .inner
+            .lock()
+            .children_by_secret
+            .get(&self.0.secret)
+            .map(|child| child.requests.clone())
+            .unwrap_or_default();
         let mut args = vec![
             format!("-Dmodrinth.sandboxagent.secret={}", self.0.secret),
             format!("-Dmodrinth.sandboxagent.address={address}"),
@@ -106,8 +131,8 @@ impl SandboxApiChild {
             "-Dmodrinth.sandboxagent.transform.openuri=true".to_owned(),
         ];
         for (transform, allowed) in [
-            ("dragdrop", ALLOW_REQUEST_ACCESS),
-            ("filedialog", ALLOW_OPEN_FILE_DIALOG),
+            ("dragdrop", exposes_dropped_files(&requests)),
+            ("filedialog", shows_file_dialogs(&requests)),
         ] {
             if allowed {
                 args.push(format!(
@@ -133,6 +158,20 @@ impl SandboxApiChild {
             "-Dminecraft.api.auth.host=https://authserver.mojang.com".to_owned(),
         ]);
         args
+    }
+
+    /// What the game can ask for, which is nothing until this is called. Its JVM arguments depend on
+    /// it.
+    pub fn set_requests(&self, requests: Requests) {
+        if let Some(child) = self
+            .0
+            .inner
+            .lock()
+            .children_by_secret
+            .get_mut(&self.0.secret)
+        {
+            child.requests = Arc::new(requests);
+        }
     }
 
     pub fn set_sandbox_handle(&self, sandbox_handle: crate::SandboxHandle) {
@@ -172,6 +211,7 @@ pub struct SandboxApiService {
 #[derive(Default, Clone, Debug)]
 struct ServiceChildState {
     handle: Option<SandboxHandle>,
+    requests: Arc<Requests>,
     disallow_request_access: Arc<AtomicBool>,
 }
 
@@ -433,6 +473,10 @@ impl SandboxApiService {
         } else {
             None
         };
+        let requests = child_state
+            .as_ref()
+            .map(|child_state| Arc::clone(&child_state.requests))
+            .unwrap_or_default();
 
         if let Some(realms_path) = path.strip_prefix("/sandboxrealms/") {
             if let Ok(mut url) = Url::parse(&format!(
@@ -461,7 +505,7 @@ impl SandboxApiService {
                 status.write(stream).await;
             }
             "/sandboxapi/request-access" => {
-                if !ALLOW_REQUEST_ACCESS {
+                if !exposes_dropped_files(&requests) {
                     RequestStatus::Forbidden.write(stream).await;
                     return;
                 }
@@ -481,7 +525,7 @@ impl SandboxApiService {
                 };
             }
             "/sandboxapi/open-file-dialog" => {
-                if !ALLOW_OPEN_FILE_DIALOG {
+                if !shows_file_dialogs(&requests) {
                     RequestStatus::Forbidden.write(stream).await;
                     return;
                 }
@@ -999,29 +1043,14 @@ impl SandboxApiService {
             return RequestStatus::BadRequest;
         };
 
-        if matches!(url.scheme(), "http" | "https" | "steam" | "signalrgb") {
-            if url.scheme() == "steam" {
-                let allowed = match url.host_str() {
-                    Some("forceinputappid") => true,
-                    Some("open" | "close") => url.path() == "/keyboard",
-                    _ => false,
-                };
-                if !allowed {
-                    return RequestStatus::Forbidden;
-                }
-            }
-            if url.scheme() == "signalrgb"
-                && !(url.host_str() == Some("effect")
-                    && url.path().starts_with("/apply/"))
-            {
-                return RequestStatus::Forbidden;
-            }
+        let is_allowed = child_state
+            .as_ref()
+            .is_some_and(|child| is_link_allowed(&child.requests, &url));
+        if !is_allowed {
+            return RequestStatus::Forbidden;
+        }
 
-            let sandbox_handle =
-                child_state.and_then(|child_state| child_state.handle);
-            tokio::task::spawn(super::desktop::open_url(url, sandbox_handle));
-            RequestStatus::OK
-        } else if url.scheme() == "file" && url.host_str().is_none() {
+        if url.scheme() == "file" {
             let Ok(path) = url.to_file_path() else {
                 return RequestStatus::BadRequest;
             };
@@ -1050,7 +1079,10 @@ impl SandboxApiService {
             // If the path doesn't exist, do nothing. This prevents enumeration of existing files
             RequestStatus::OK
         } else {
-            RequestStatus::Forbidden
+            let sandbox_handle =
+                child_state.and_then(|child_state| child_state.handle);
+            tokio::task::spawn(super::desktop::open_url(url, sandbox_handle));
+            RequestStatus::OK
         }
     }
 
@@ -1446,5 +1478,41 @@ impl RequestStatus {
             }
         };
         write_response(&mut stream, response.as_bytes()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SandboxRules;
+
+    #[test]
+    fn a_game_opens_only_the_links_in_its_rules() {
+        let rules = SandboxRules::game();
+        let is_allowed = |link: &str| {
+            is_link_allowed(&rules.requests, &Url::parse(link).unwrap())
+        };
+        for link in [
+            "https://modrinth.com/mod/sodium",
+            "HTTP://example.com",
+            "steam://open/keyboard",
+            "steam://forceinputappid/480",
+            "signalrgb://effect/apply/Rain",
+            "file:///home/me/instance/resourcepacks",
+        ] {
+            assert!(is_allowed(link), "{link}");
+        }
+        for link in [
+            "steam://run/480",
+            "steam://user@open/keyboard",
+            "signalrgb://effect/install/Rain",
+            "file://server/share/program.exe",
+            "ms-settings:privacy",
+            "javascript:alert(1)",
+        ] {
+            assert!(!is_allowed(link), "{link}");
+        }
+        let link = Url::parse("https://modrinth.com").unwrap();
+        assert!(!is_link_allowed(&SandboxRules::server().requests, &link));
     }
 }

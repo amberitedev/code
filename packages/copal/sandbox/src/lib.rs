@@ -14,16 +14,17 @@
 
 pub mod api;
 mod backend;
-mod default_path_rules;
+mod default_rules;
 mod error;
 pub mod helper;
 mod local_programs;
 pub mod minecraft;
 mod path_access;
+mod rules;
 mod util;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     io::{PipeReader, PipeWriter},
     path::{Path, PathBuf},
     sync::Arc,
@@ -36,6 +37,7 @@ pub use backend::SandboxExitStatus;
 pub use error::SandboxError;
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};
+pub use rules::{Requests, SandboxRules};
 pub use util::SandboxArg;
 
 use crate::{
@@ -137,6 +139,28 @@ impl SandboxEnv {
     pub async fn spawn(&self, command: SandboxCommand) -> Result<SandboxChild> {
         self.imp.spawn(command).await
     }
+
+    /// Whether [`SandboxRules::this_computer`] works yet for sandboxes with this
+    /// [`app_container_name`](SandboxCommand::app_container_name). Only Windows needs a permission.
+    pub fn this_computer_is_allowed(&self, name: &str) -> Result<bool> {
+        self.imp.this_computer_is_allowed(name.as_ref())
+    }
+
+    /// Asks for that permission, once for all sandboxes with this name. Windows shows a prompt for an
+    /// administrator. Until someone says yes, sandboxes start without it.
+    ///
+    /// # Errors
+    ///
+    /// [`SandboxError::ElevationRefused`] when they say no. Remember that, and don't ask each time.
+    pub async fn allow_this_computer(
+        &self,
+        name: &str,
+        description: &str,
+    ) -> Result<()> {
+        self.imp
+            .allow_this_computer(name.as_ref(), description.as_ref())
+            .await
+    }
 }
 
 /// Configuration for launching a sandboxed process using [`SandboxEnv::spawn`].
@@ -175,36 +199,16 @@ pub struct SandboxCommand {
     /// (Windows only) Directory for the program's own home, app data and temporary
     /// files. Created if missing, and has to be this sandbox's alone.
     pub private_dir: PathBuf,
-    /// Rules for which host paths can be exposed to the sandbox.
-    ///
-    /// [`read_only_paths`] and [`read_write_paths`] can be inside of a soft blocked
-    /// path, but can't be hard blocked or contain a blocked path. A read-write path
-    /// may be downgraded into a read-only path if a rule blocks writing
-    ///
-    /// [`read_only_paths`]: Self::read_only_paths
-    /// [`read_write_paths`]: Self::read_write_paths
-    pub path_rules: Vec<PathRule>,
-    /// (Windows only) Registry keys inside of `HKEY_CURRENT_USER` which can be
-    /// read in the sandbox.
-    ///
-    /// Keys which don't exist are ignored.
-    pub registry_read_keys: Vec<String>,
+    /// What it may do besides that.
+    pub rules: SandboxRules,
     /// What directory the executable is ran from.
     pub working_directory: Option<PathBuf>,
-    /// Names of environment variables copied from the host when present.
-    pub passthrough_environment: BTreeSet<SandboxArg>,
     /// Environment variables explicitly set in the sandbox.
     ///
     /// These take precedence over passthrough variables with the same name.
     pub extra_environment: BTreeMap<SandboxArg, SandboxArg>,
-    /// Allow access to the host network namespace.
-    pub allow_network: bool,
     /// Programs on this computer that the sandbox may connect to.
     pub local_programs: LocalPrograms,
-    /// (Windows only) Whether the sandbox may connect to every program on this computer. Other
-    /// sandboxes with the same `app_container_name`, and [`SandboxCommand::local_programs`], need no
-    /// permission. This does, from an administrator, once. See [`SandboxCommand::may_elevate`].
-    pub allow_localhost: bool,
     /// Whether the program to run is a Java virtual machine.
     ///
     /// If set, performs some extra platform-specific setup to get the JVM to
@@ -223,9 +227,8 @@ pub struct SandboxCommand {
     /// Processes with a different label can't open each other or each other's paths. Upper and lower
     /// case are the same label.
     pub label: SandboxArg,
-    /// (Windows only) Whether an administrator may be asked for what only they can
-    /// allow: [`SandboxCommand::allow_localhost`], and reading a shared folder that belongs to an
-    /// administrator. Windows then shows a prompt. After a no, every start that needs it fails with
+    /// (Windows only) Whether an administrator may be asked to let the sandbox read a shared folder
+    /// that belongs to an administrator. Windows then shows a prompt. After a no, every start that needs it fails with
     /// [`SandboxError::ElevationRefused`] until this program restarts.
     pub may_elevate: bool,
     /// (Windows only) Stable, machine-facing identifier for the [AppContainer]
@@ -261,14 +264,10 @@ impl Default for SandboxCommand {
             shared_read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
             private_dir: PathBuf::new(),
-            path_rules: Vec::new(),
-            registry_read_keys: Vec::new(),
+            rules: SandboxRules::default(),
             working_directory: None,
-            passthrough_environment: BTreeSet::new(),
             extra_environment: BTreeMap::new(),
-            allow_network: false,
             local_programs: LocalPrograms::default(),
-            allow_localhost: false,
             is_jvm: false,
             die_with_parent: false,
             stdin: SandboxStdio::Null,
@@ -416,13 +415,13 @@ pub struct SandboxHandle {
 impl SandboxHandle {
     /// Gives the sandbox access to a host path, such as a file selected by the user.
     ///
-    /// The sandbox may only be given read access if [`SandboxCommand::path_rules`]
+    /// The sandbox may only be given read access if [`SandboxCommand::rules`]
     /// blocks writing to the path. On Windows, if the path doesn't exist and it can
     /// be written to, this creates an empty file.
     ///
     /// # Errors
     ///
-    /// Errors if the path is blocked by [`SandboxCommand::path_rules`], or if the
+    /// Errors if the path is blocked by [`SandboxCommand::rules`], or if the
     /// backend can't expose paths after the sandbox has started.
     pub fn expose_path(
         &self,

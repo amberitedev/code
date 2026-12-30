@@ -1,5 +1,6 @@
 use std::{
     ffi::{CString, OsString},
+    fmt::Write as _,
     os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     sync::Arc,
@@ -10,7 +11,8 @@ use async_trait::async_trait;
 use derive_more::Debug;
 
 use crate::{
-    ExposedPath, SandboxCommand, SandboxExitStatus,
+    ExposedPath, LocalPrograms, SandboxCommand, SandboxExitStatus,
+    SandboxRules,
     backend::{
         Backend, SandboxChild, SandboxChildOp, SandboxEnv, SandboxHandleOp,
         pathset::ReadWritePathSet,
@@ -58,6 +60,18 @@ fn spawn(
     env: &MacosEnv,
     mut command: SandboxCommand,
 ) -> Result<crate::SandboxChild> {
+    let SandboxRules {
+        paths: _,
+        never: _,
+        folders: _,
+        registry_keys: _,
+        environment: _,
+        internet,
+        this_computer,
+        desktop,
+        portals: _,
+        requests: _,
+    } = command.rules;
     let resolved_executable = resolve_path(&command.executable)?;
 
     let temp_root = confstr(libc::_CS_DARWIN_USER_TEMP_DIR)
@@ -88,9 +102,14 @@ fn spawn(
         std::env::var_os("HOME").context("`HOME` not set in environment")?;
     let mut sandbox_profile = SandboxProfile::new(home);
 
-    if command.allow_network {
-        sandbox_profile.push(NETWORK);
+    if desktop {
+        sandbox_profile.push(DESKTOP);
     }
+    sandbox_profile.push(&network(
+        internet,
+        this_computer,
+        &command.local_programs,
+    ));
 
     if command.is_jvm {
         sandbox_profile.push("(allow file-write* file-read* (prefix ");
@@ -318,7 +337,7 @@ static BASE_PROFILE: &str = r#"
 (deny nvram*)
 (deny process-info*)
 (deny file-link)
-(allow hid-control process-fork)
+(allow process-fork)
 (allow signal (target same-sandbox))
 (allow process-info-pidinfo)
 (allow
@@ -331,8 +350,6 @@ static BASE_PROFILE: &str = r#"
   (target self))
 (allow sysctl-write (sysctl-name "kern.tcsm_enable"))
 
-(system-graphics)
-
 ; Allow any symlink to be resolved
 (allow file-read-metadata)
 
@@ -344,8 +361,6 @@ static BASE_PROFILE: &str = r#"
   (literal "/private/etc/ssl/cert.pem")
   (literal "/private/etc/ssl/openssl.cnf")
   (literal "/private/var/run/resolv.conf")
-  (subpath (home "/Library/Audio"))
-  (subpath "/Library/Audio/Plug-Ins")
   (literal (home "/.CFUserTextEncoding")))
 (allow file-read* process-exec
   (subpath "/bin")
@@ -358,9 +373,38 @@ static BASE_PROFILE: &str = r#"
 (allow user-preference-read
   (preference-domain
     "com.apple.MobileAsset"
-    "com.apple.HIToolbox"
     "kcfpreferencesanyapplication"
-    "net.java.openjdk.java"
+    "net.java.openjdk.java"))
+
+(allow mach-lookup
+  ; Core
+  (global-name "com.apple.CoreServices.coreservicesd")
+  (global-name "com.apple.coreservices.appleevents")
+  (global-name "com.apple.coreservices.launchservicesd")
+  (global-name "com.apple.coreservices.quarantine-resolver")
+  (global-name "com.apple.DiskArbitration.diskarbitrationd")
+  (global-name "com.apple.pbs.fetch_services")
+  (global-name "com.apple.spindump")
+  (global-name "com.apple.mobileassetd")
+  (global-name "com.apple.mobileassetd.v2")
+  (global-name "com.apple.distributed_notifications@1v3")
+  (global-name "com.apple.distributed_notifications@Uv3")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.uiintelligencesupport.agent")
+  (global-name "com.apple.pluginkit.pkd"))
+"#;
+
+static DESKTOP: &str = r#"
+(allow hid-control)
+(system-graphics)
+
+(allow file-read*
+  (subpath (home "/Library/Audio"))
+  (subpath "/Library/Audio/Plug-Ins"))
+
+(allow user-preference-read
+  (preference-domain
+    "com.apple.HIToolbox"
     ; Text-to-speech
     "com.apple.accessibility"
     "com.apple.universalaccess"
@@ -371,22 +415,7 @@ static BASE_PROFILE: &str = r#"
     "com.apple.speech.voice.prefs"))
 
 (allow mach-lookup
-  ; Core
-  (global-name "com.apple.CoreServices.coreservicesd")
-  (global-name "com.apple.coreservices.appleevents")
-  (global-name "com.apple.coreservices.launchservicesd")
-  (global-name "com.apple.coreservices.quarantine-resolver")
-  (global-name "com.apple.DiskArbitration.diskarbitrationd")
   (global-name "com.apple.pasteboard.1")
-  (global-name "com.apple.pbs.fetch_services")
-  (global-name "com.apple.spindump")
-  (global-name "com.apple.mobileassetd")
-  (global-name "com.apple.mobileassetd.v2")
-  (global-name "com.apple.distributed_notifications@1v3")
-  (global-name "com.apple.distributed_notifications@Uv3")
-  (global-name "com.apple.SystemConfiguration.configd")
-  (global-name "com.apple.uiintelligencesupport.agent")
-  (global-name "com.apple.pluginkit.pkd")
   ; TCCD (Popup for microphone, webcam, etc.)
   (global-name "com.apple.tccd")
   (global-name "com.apple.tccd.system")
@@ -438,7 +467,42 @@ static PROTECT: &str = r#"
 (deny file-read-xattr file-write-xattr (xattr-prefix "com.apple.security.private."))
 "#;
 
-static NETWORK: &str = r#"
+fn network(
+    internet: bool,
+    this_computer: bool,
+    local_programs: &LocalPrograms,
+) -> String {
+    let mut profile = String::new();
+    if internet {
+        profile.push_str(INTERNET);
+    }
+    if this_computer {
+        profile.push_str(THIS_COMPUTER);
+        return profile;
+    }
+    // The last rule that matches a connection counts.
+    profile.push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
+    let programs = &local_programs.programs;
+    if !programs.is_empty() {
+        profile.push_str("(system-network)\n");
+    }
+    for program in programs {
+        let port = program.real.port();
+        _ = writeln!(
+            profile,
+            "(allow network-outbound (remote ip \"localhost:{port}\"))"
+        );
+    }
+    profile
+}
+
+static THIS_COMPUTER: &str = r#"
+(system-network)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+"#;
+
+static INTERNET: &str = r#"
 (system-network)
 (allow network-outbound (literal "/private/var/run/mDNSResponder"))
 (allow network-outbound (remote ip))

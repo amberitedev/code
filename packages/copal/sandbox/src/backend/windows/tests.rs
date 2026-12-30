@@ -2,15 +2,14 @@
 
 use std::{
     ffi::OsStr,
-    io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    io::{BufReader, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -55,84 +54,14 @@ use super::{
     sid::{Sid, wide},
 };
 use crate::{
-    LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv, SandboxStdio,
+    LocalPrograms, SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio,
+    backend::tests::{
+        ACTIONS, DENIED, Fixture, INSIDE, OK, action, next_result, read, write,
+    },
 };
 
-/// The test that a sandbox runs. Outside of one it does nothing.
-const INSIDE: &str = "backend::windows::tests::inside";
-const ACTIONS: &str = "COPAL_SANDBOX_TEST_ACTIONS";
-const OK: &str = "ok";
-const DENIED: &str = "permission denied";
-
-/// Tests change the permissions of the same folders above theirs, so they take turns.
-static TURN: Mutex<()> = Mutex::new(());
-
-/// One identity with its folders, taken back when dropped.
-struct Fixture {
-    identity: String,
-    dir: tempfile::TempDir,
-    _turn: MutexGuard<'static, ()>,
-}
-
+/// What Windows knows about a [`Fixture`].
 impl Fixture {
-    fn new() -> Self {
-        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-        Self {
-            identity: format!("CopalSandboxTest.{}", uuid::Uuid::now_v7()),
-            dir: tempfile::tempdir().unwrap(),
-            _turn: turn,
-        }
-    }
-
-    /// A folder with a file in it.
-    fn folder(&self, name: &str) -> PathBuf {
-        let folder = self.dir.path().join(name);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("file.txt"), name).unwrap();
-        folder
-    }
-
-    fn command(
-        &self,
-        label: &'static str,
-        actions: &[String],
-    ) -> SandboxCommand {
-        SandboxCommand {
-            executable: std::env::current_exe().unwrap(),
-            args: ["--exact", INSIDE, "--nocapture", "--test-threads=1"]
-                .map(Into::into)
-                .into(),
-            extra_environment: [(ACTIONS.into(), actions.join("\n").into())]
-                .into(),
-            passthrough_environment: ["SystemRoot".into()].into(),
-            private_dir: self.dir.path().join("private").join(label),
-            label: label.into(),
-            // Never show an administrator prompt from a test.
-            may_elevate: false,
-            app_container_name: self.identity.clone().into(),
-            app_container_description: "copal-sandbox test".into(),
-            die_with_parent: true,
-            stdin: SandboxStdio::Pipe,
-            stdout: SandboxStdio::Pipe,
-            stderr: SandboxStdio::Inherit,
-            ..Default::default()
-        }
-    }
-
-    async fn start(&self, command: SandboxCommand) -> Running {
-        let mut child = SandboxEnv::new()
-            .await
-            .unwrap()
-            .spawn(command)
-            .await
-            .unwrap();
-        Running {
-            results: BufReader::new(child.stdout.take().unwrap()),
-            stdin: child.stdin.take(),
-            child,
-        }
-    }
-
     fn sid(&self) -> String {
         appcontainer::create_app_container(
             self.identity.as_ref(),
@@ -142,10 +71,9 @@ impl Fixture {
         .to_text()
         .unwrap()
     }
-}
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
+    /// Takes back what its sandboxes were given.
+    pub(in crate::backend) fn take_back(&self) {
         let sid = self.sid();
         let ledger = AppliedAclLedger::open(&sid).unwrap();
         for grant in ledger
@@ -164,51 +92,6 @@ impl Drop for Fixture {
             DeleteAppContainerProfile(PCWSTR(wide(&self.identity).as_ptr()))
         };
     }
-}
-
-struct Running {
-    child: SandboxChild,
-    stdin: Option<PipeWriter>,
-    results: BufReader<PipeReader>,
-}
-
-impl Running {
-    /// What the next action did.
-    fn next(&mut self) -> String {
-        next_result(&mut self.results)
-    }
-
-    /// Ends one that holds, by closing its input.
-    async fn finish(mut self) {
-        drop(self.stdin.take());
-        self.child.wait().await.unwrap();
-    }
-}
-
-/// The test harness prints lines of its own around ours.
-fn next_result(output: &mut impl BufRead) -> String {
-    let mut seen = String::new();
-    loop {
-        let mut line = String::new();
-        let length = output.read_line(&mut line).unwrap();
-        assert_ne!(length, 0, "the sandbox ended without a result: {seen}");
-        if let Some((_, result)) = line.split_once("result:") {
-            return result.trim_end().to_owned();
-        }
-        seen.push_str(&line);
-    }
-}
-
-fn action(name: &str, argument: impl std::fmt::Display) -> String {
-    format!("{name} {argument}")
-}
-
-fn read(path: &Path) -> String {
-    action("read", path.join("file.txt").display())
-}
-
-fn write(path: &Path) -> String {
-    action("write", path.join("file.txt").display())
 }
 
 #[tokio::test]
@@ -332,18 +215,43 @@ async fn a_sandbox_cannot_take_another_ones_label() {
     owner.finish().await;
 }
 
+/// Changes a setting of the whole computer. Without an administrator it fails, and never asks for one.
+#[cfg_attr(windows, ignore = "needs an administrator")]
+#[tokio::test]
+async fn an_administrator_can_let_sandboxes_reach_this_computer() {
+    let fixture = Fixture::new();
+    fixture.sid();
+    let sid =
+        appcontainer::app_container_sid(fixture.identity.as_ref()).unwrap();
+    let env = SandboxEnv::new().await.unwrap();
+    assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
+    appcontainer::reaches_this_computer(&sid.as_psid(), true).unwrap();
+    assert!(env.this_computer_is_allowed(&fixture.identity).unwrap());
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for internet in [true, false] {
+        let mut command = fixture.command("a", &[action("connect", port)]);
+        command.rules.internet = internet;
+        command.rules.this_computer = true;
+        let mut sandbox = fixture.start(command).await;
+        assert_eq!(sandbox.next(), OK, "with the internet: {internet}");
+        sandbox.finish().await;
+    }
+}
+
 #[tokio::test]
 async fn a_game_can_join_a_server_on_the_same_computer() {
     let fixture = Fixture::new();
     let mut command =
         fixture.command("server", &["listen".into(), "hold".into()]);
-    command.allow_network = true;
+    command.rules.internet = true;
     let mut server = fixture.start(command).await;
     let port = server.next();
     assert_eq!(server.next(), "holding");
 
     let mut command = fixture.command("game", &[action("connect", port)]);
-    command.allow_network = true;
+    command.rules.internet = true;
     let mut game = fixture.start(command).await;
     assert_eq!(game.next(), OK);
     game.finish().await;
@@ -513,6 +421,10 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     command.shared_read_only_paths.push(java);
     command.read_write_paths.push(folder);
     command.local_programs = local_programs;
+    // Nobody gave the permission for this, so it starts without it.
+    command.rules.this_computer = true;
+    let env = SandboxEnv::new().await.unwrap();
+    assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
     let mut sandbox = fixture.start(command).await;
 
     // Outside of a sandbox a program can be first, but gets nothing and does not keep the game out.
@@ -707,61 +619,29 @@ fn any_other_sandbox_ends_with_its_starter() {
     assert!(!outlives_its_starter(true, Ending::IsKilled));
 }
 
-#[test]
-fn inside() {
-    let Ok(actions) = std::env::var(ACTIONS) else {
-        return;
-    };
-    // Dropped at the end, so what an action made is there for as long as this runs.
-    let mut kept = Vec::<Box<dyn std::any::Any>>::new();
-    for action in actions.lines() {
-        let result = match act(action, &mut kept) {
-            Ok(result) => result,
-            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-                DENIED.to_owned()
-            }
-            Err(err) => format!("error: {err}"),
-        };
-        println!("\nresult:{result}");
-        if action == "hold" {
-            _ = std::io::stdin().read(&mut [0]);
-        }
-        if action == "park" {
-            loop {
-                std::thread::park();
-            }
-        }
-    }
-}
-
-fn act(
-    action: &str,
-    kept: &mut Vec<Box<dyn std::any::Any>>,
-) -> std::io::Result<String> {
+/// What only a sandbox on Windows is asked to do.
+pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
     let (name, argument) = action.split_once(' ').unwrap_or((action, ""));
     let number = || argument.parse::<u32>().unwrap();
     unsafe {
         match name {
-            "read" => _ = std::fs::read(argument)?,
-            "write" => std::fs::write(argument, "written")?,
+            "read-registry" => {
+                RegKey::predef(HKEY_CURRENT_USER)
+                    .open_subkey(argument)?
+                    .get_value::<String, _>("value")?;
+            }
             "write-in" => {
                 let file = PathBuf::from(std::env::var_os(argument).unwrap())
                     .join("file.txt");
                 std::fs::write(&file, "written")?;
                 return Ok(file.display().to_string());
             }
-            "hold" | "park" => return Ok("holding".into()),
             "listen" => {
                 let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
                 let port = listener.local_addr()?.port();
-                kept.push(Box::new(listener));
+                // It listens for as long as the sandbox runs.
+                std::mem::forget(listener);
                 return Ok(port.to_string());
-            }
-            "connect" => {
-                _ = TcpStream::connect((
-                    Ipv4Addr::LOCALHOST,
-                    argument.parse().unwrap(),
-                ))?;
             }
             "open-pipe" => {
                 std::fs::File::open(format!(r"\\.\pipe\{argument}-in"))?;
@@ -844,7 +724,10 @@ fn start_sandbox(
                         .map(Into::into)
                         .into(),
                     extra_environment: [(ACTIONS.into(), "park".into())].into(),
-                    passthrough_environment: ["SystemRoot".into()].into(),
+                    rules: SandboxRules {
+                        environment: ["SystemRoot".into()].into(),
+                        ..Default::default()
+                    },
                     private_dir: dir.join("private"),
                     label: "server".into(),
                     may_elevate: false,

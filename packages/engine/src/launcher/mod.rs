@@ -38,6 +38,7 @@ mod args;
 pub(crate) mod hooks;
 
 mod sandbox;
+pub(crate) use sandbox::SANDBOX_NAME;
 
 pub mod download;
 mod downloads;
@@ -863,6 +864,18 @@ pub async fn launch_minecraft(
         .sync_content_files(&instance.id)
         .await
         .context("syncing instance content files")?;
+    // Before the locks, as it can wait for a person.
+    if sandbox_settings.allow_network
+        && wrapper.is_none()
+        && sandbox::should_sandbox(
+            sandbox_settings,
+            &content_set.id,
+            &state.pool,
+        )
+        .await?
+    {
+        state.hooks().before_sandboxed_launch(state).await;
+    }
     state.instance_locks.content(&instance.id, async {
         let current =
 			crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(

@@ -15,7 +15,7 @@ use libseccomp::{
 use uuid::Uuid;
 
 use crate::{
-    ExposedPath,
+    ExposedPath, SandboxRules,
     backend::{
         Backend, SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
         SandboxExitStatus, SandboxHandle, SandboxHandleOp,
@@ -78,7 +78,18 @@ impl SandboxEnv for BubblewrapEnv {
     }
 }
 
-const DEV_BINDS: &[&str] = &[
+const SYSTEM_DEVICES: &[&str] = &[
+    // System info
+    "/dev/disk/by-uuid",
+    "/dev/dm",
+    "/dev/loop",
+    "/dev/mapper",
+    "/dev/ram",
+    // NT Sync Primitives (Wine)
+    "/dev/ntsync",
+];
+
+const DESKTOP_DEVICES: &[&str] = &[
     // Graphics
     "/dev/dri",
     "/dev/udmabuf",
@@ -89,14 +100,6 @@ const DEV_BINDS: &[&str] = &[
     // Graphics (adreno)
     "/dev/kgsl-3d0",
     "/dev/ion",
-    // System info
-    "/dev/disk/by-uuid",
-    "/dev/dm",
-    "/dev/loop",
-    "/dev/mapper",
-    "/dev/ram",
-    // NT Sync Primitives (Wine)
-    "/dev/ntsync",
     // Raw ALSA
     "/dev/snd",
     // AMD Compute
@@ -348,6 +351,19 @@ fn spawn(
     env: &BubblewrapEnv,
     mut command: SandboxCommand,
 ) -> Result<crate::SandboxChild> {
+    let SandboxRules {
+        paths: _,
+        never: _,
+        folders: _,
+        registry_keys: _,
+        environment: _,
+        internet,
+        // The same as `internet`, or the command isn't valid
+        this_computer: _,
+        desktop,
+        portals,
+        requests: _,
+    } = command.rules.clone();
     let mut builder = BubblewrapCommandBuilder::default();
 
     let Some(directories) = directories::BaseDirs::new() else {
@@ -377,7 +393,7 @@ fn spawn(
 
     // Namespaces
     builder.push("--unshare-all");
-    if command.allow_network {
+    if internet {
         builder.push("--share-net");
     }
 
@@ -413,20 +429,16 @@ fn spawn(
     }
 
     // Binds
-    for dev_bind in DEV_BINDS {
-        builder.bind_if_exists(BindBehaviour::Device, Path::new(*dev_bind));
+    for device in SYSTEM_DEVICES {
+        builder.bind_if_exists(BindBehaviour::Device, Path::new(*device));
     }
-    if let Ok(read_dir) = std::fs::read_dir("/dev") {
-        for entry in read_dir {
-            let Ok(entry) = entry else {
-                break;
-            };
-            let path = entry.path();
-            let Some(file_name) = path.file_name() else {
-                continue;
-            };
-            if file_name.as_encoded_bytes().starts_with(b"nvidia") {
-                builder.bind_if_exists(BindBehaviour::Device, &path);
+    if desktop {
+        for device in DESKTOP_DEVICES {
+            builder.bind_if_exists(BindBehaviour::Device, Path::new(*device));
+        }
+        for entry in std::fs::read_dir("/dev").into_iter().flatten().flatten() {
+            if entry.file_name().as_encoded_bytes().starts_with(b"nvidia") {
+                builder.bind_if_exists(BindBehaviour::Device, &entry.path());
             }
         }
     }
@@ -456,33 +468,14 @@ fn spawn(
     // Bind files in xdg runtime dir
     builder.create_dir(xdg_runtime_dir.to_path_buf(), 0o700);
 
-    let wayland_display_path = xdg_runtime_dir.join(
-        std::env::var_os("WAYLAND_DISPLAY")
-            .as_deref()
-            .unwrap_or(OsStr::new("wayland-0")),
-    );
-    builder.bind_if_exists(BindBehaviour::FollowRead, &wayland_display_path);
-
-    let pipewire_path = xdg_runtime_dir.join("pipewire-0");
-    builder.bind_if_exists(BindBehaviour::FollowRead, &pipewire_path);
-
-    // Set up flatpak document portal
-    let document_portal_path = xdg_runtime_dir.join("doc");
-    let document_portal_path_by_app = document_portal_path
-        .join("by-app")
-        .join(FAKE_FLATPAK_APP_NAME);
-    _ = std::fs::create_dir_all(&document_portal_path_by_app);
-
-    builder.push("--bind");
-    builder.push(document_portal_path_by_app);
-    builder.push("/run/flatpak/doc");
-
-    builder.push("--symlink");
-    builder.push("/run/flatpak/doc");
-    builder.push(document_portal_path);
-
-    let pulse_path = xdg_runtime_dir.join("pulse");
-    builder.create_dir(pulse_path.clone(), 0o700);
+    if desktop {
+        bind_desktop(
+            &mut builder,
+            &directories,
+            xdg_runtime_dir,
+            &mut environment,
+        );
+    }
 
     // Bind our file-sharing
     if file_sharing.is_some() {
@@ -491,63 +484,6 @@ fn spawn(
         builder.bind_if_exists(
             BindBehaviour::NoFollowWrite,
             &file_sharing_mountpoint,
-        );
-    }
-
-    if let Some(pulse_server) = std::env::var_os("PULSE_SERVER") {
-        if let Some(pulse_server_path) =
-            pulse_server.as_encoded_bytes().strip_prefix(b"unix:")
-        {
-            let pulse_server_path = unsafe {
-                OsStr::from_encoded_bytes_unchecked(pulse_server_path)
-            };
-            builder.bind_if_exists(
-                BindBehaviour::FollowRead,
-                Path::new(pulse_server_path),
-            );
-        }
-    } else {
-        let pulse_server_path = pulse_path.join("native");
-        builder.bind_if_exists(BindBehaviour::FollowRead, &pulse_server_path);
-
-        let mut pulse_server = OsString::from("unix:");
-        pulse_server.push(pulse_server_path);
-        environment.insert("PULSE_SERVER".into(), pulse_server.into());
-    }
-
-    // Bind a bunch of pulse audio stuff
-    let pulse_config_dir = directories.config_dir().join("pulse");
-    builder.bind_if_exists(BindBehaviour::FollowRead, &pulse_config_dir);
-    let pulse_home_config_dir = directories.home_dir().join(".pulse");
-    builder.bind_if_exists(BindBehaviour::FollowRead, &pulse_home_config_dir);
-    let asound_home_config_dir = directories.home_dir().join(".asoundrc");
-    builder.bind_if_exists(BindBehaviour::FollowRead, &asound_home_config_dir);
-
-    builder.bind_if_exists(BindBehaviour::FollowWrite, Path::new("/run/pulse"));
-
-    if let Some(pulse_clientconfig) = std::env::var_os("PULSE_CLIENTCONFIG") {
-        builder.bind_if_exists(
-            BindBehaviour::FollowRead,
-            Path::new(&pulse_clientconfig),
-        );
-    }
-
-    // Bind X11 sockets/xauthority
-    let display_index = std::env::var_os("DISPLAY")
-        .and_then(parse_x11_display_index)
-        .unwrap_or(0);
-
-    builder.bind_if_exists(
-        BindBehaviour::FollowRead,
-        Path::new(&format!("/tmp/.X11-unix/X{display_index}")),
-    );
-    if let Some(xauthority) = std::env::var_os("XAUTHORITY") {
-        builder
-            .bind_if_exists(BindBehaviour::FollowRead, Path::new(&xauthority));
-    } else {
-        builder.bind_if_exists(
-            BindBehaviour::FollowRead,
-            &directories.home_dir().join(".Xauthority"),
         );
     }
 
@@ -623,10 +559,11 @@ instance-id={instance_id}
     arguments.push(format!("{}", bwrapinfo_fd.as_raw_fd()).into());
 
     // Set up xdg-dbus-proxy
-    let dbus_proxy_result =
-        start_dbus_proxy(env, xdg_runtime_dir, &flatpak_info);
-    let dbus_proxy = match dbus_proxy_result {
-        Ok(dbus_proxy) => {
+    let dbus_proxy = match desktop.then(|| {
+        start_dbus_proxy(env, xdg_runtime_dir, &flatpak_info, &portals)
+    }) {
+        None => None,
+        Some(Ok(dbus_proxy)) => {
             arguments.push("--bind".into());
             arguments.push(dbus_proxy.socket_path().to_path_buf().into());
             let mapped_bus_dir = xdg_runtime_dir.join("bus");
@@ -643,7 +580,7 @@ instance-id={instance_id}
 
             Some(dbus_proxy)
         }
-        Err(err) => {
+        Some(Err(err)) => {
             tracing::warn!(
                 "Unable to start dbus proxy, some functionality may be broken: {err}"
             );
@@ -699,6 +636,99 @@ instance-id={instance_id}
     }
 
     Ok(child)
+}
+
+/// The sockets and settings of the display, the sound server and dropped files.
+fn bind_desktop(
+    builder: &mut BubblewrapCommandBuilder,
+    directories: &directories::BaseDirs,
+    xdg_runtime_dir: &Path,
+    environment: &mut BTreeMap<SandboxArg, SandboxArg>,
+) {
+    let wayland_display_path = xdg_runtime_dir.join(
+        std::env::var_os("WAYLAND_DISPLAY")
+            .as_deref()
+            .unwrap_or(OsStr::new("wayland-0")),
+    );
+    builder.bind_if_exists(BindBehaviour::FollowRead, &wayland_display_path);
+
+    let pipewire_path = xdg_runtime_dir.join("pipewire-0");
+    builder.bind_if_exists(BindBehaviour::FollowRead, &pipewire_path);
+
+    // Set up flatpak document portal
+    let document_portal_path = xdg_runtime_dir.join("doc");
+    let document_portal_path_by_app = document_portal_path
+        .join("by-app")
+        .join(FAKE_FLATPAK_APP_NAME);
+    _ = std::fs::create_dir_all(&document_portal_path_by_app);
+
+    builder.push("--bind");
+    builder.push(document_portal_path_by_app);
+    builder.push("/run/flatpak/doc");
+
+    builder.push("--symlink");
+    builder.push("/run/flatpak/doc");
+    builder.push(document_portal_path);
+
+    let pulse_path = xdg_runtime_dir.join("pulse");
+    builder.create_dir(pulse_path.clone(), 0o700);
+
+    if let Some(pulse_server) = std::env::var_os("PULSE_SERVER") {
+        if let Some(pulse_server_path) =
+            pulse_server.as_encoded_bytes().strip_prefix(b"unix:")
+        {
+            let pulse_server_path = unsafe {
+                OsStr::from_encoded_bytes_unchecked(pulse_server_path)
+            };
+            builder.bind_if_exists(
+                BindBehaviour::FollowRead,
+                Path::new(pulse_server_path),
+            );
+        }
+    } else {
+        let pulse_server_path = pulse_path.join("native");
+        builder.bind_if_exists(BindBehaviour::FollowRead, &pulse_server_path);
+
+        let mut pulse_server = OsString::from("unix:");
+        pulse_server.push(pulse_server_path);
+        environment.insert("PULSE_SERVER".into(), pulse_server.into());
+    }
+
+    // Bind a bunch of pulse audio stuff
+    let pulse_config_dir = directories.config_dir().join("pulse");
+    builder.bind_if_exists(BindBehaviour::FollowRead, &pulse_config_dir);
+    let pulse_home_config_dir = directories.home_dir().join(".pulse");
+    builder.bind_if_exists(BindBehaviour::FollowRead, &pulse_home_config_dir);
+    let asound_home_config_dir = directories.home_dir().join(".asoundrc");
+    builder.bind_if_exists(BindBehaviour::FollowRead, &asound_home_config_dir);
+
+    builder.bind_if_exists(BindBehaviour::FollowWrite, Path::new("/run/pulse"));
+
+    if let Some(pulse_clientconfig) = std::env::var_os("PULSE_CLIENTCONFIG") {
+        builder.bind_if_exists(
+            BindBehaviour::FollowRead,
+            Path::new(&pulse_clientconfig),
+        );
+    }
+
+    // Bind X11 sockets/xauthority
+    let display_index = std::env::var_os("DISPLAY")
+        .and_then(parse_x11_display_index)
+        .unwrap_or(0);
+
+    builder.bind_if_exists(
+        BindBehaviour::FollowRead,
+        Path::new(&format!("/tmp/.X11-unix/X{display_index}")),
+    );
+    if let Some(xauthority) = std::env::var_os("XAUTHORITY") {
+        builder
+            .bind_if_exists(BindBehaviour::FollowRead, Path::new(&xauthority));
+    } else {
+        builder.bind_if_exists(
+            BindBehaviour::FollowRead,
+            &directories.home_dir().join(".Xauthority"),
+        );
+    }
 }
 
 /// Parse `:{display}.{screen}` into the display index
@@ -807,6 +837,7 @@ fn start_dbus_proxy(
     env: &BubblewrapEnv,
     runtime_dir: &Path,
     flatpak_info: &CStr,
+    portals: &[String],
 ) -> Result<DbusProxy> {
     let mut builder = BubblewrapCommandBuilder::default();
 
@@ -849,6 +880,7 @@ fn start_dbus_proxy(
 
     DbusProxy::start(
         env.bwrap.clone(),
+        portals,
         arguments,
         socket_path,
         runtime_dir.to_path_buf(),

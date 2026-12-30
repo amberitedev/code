@@ -7,7 +7,11 @@ import { Checkbox } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { SandboxSettingsFormEvents, SandboxSettingsFormNoDeps } from './SandboxSettingsForm.ts'
+import {
+	AllowThisComputer,
+	SandboxSettingsFormEvents,
+	SandboxSettingsFormNoDeps,
+} from './SandboxSettingsForm.ts'
 
 const settings = {
 	mode: 'always',
@@ -17,9 +21,15 @@ const settings = {
 	extraPaths: ['C:/Shared'],
 } as const
 
-const scene = Effect.map(HtmlScene.make(SandboxSettingsFormNoDeps, { settings }), (scene) =>
-	scene.shared(I18n, englishIntl).loaded('unavailable', null).expectMount(FocusInputOnClick({})),
-)
+const sceneOf = (props: { readonly instance?: boolean }) =>
+	Effect.map(HtmlScene.make(SandboxSettingsFormNoDeps, { settings, ...props }), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('unavailable', null)
+			.loaded('needsAllowing', true)
+			.expectMount(FocusInputOnClick({})),
+	)
+const scene = sceneOf({})
 
 const acknowledge = { _tag: 'Toggled', checked: true } as const
 const disable = HtmlLocator.role('button', { name: 'Disable sandbox' })
@@ -39,6 +49,22 @@ it.effect('turns the sandbox off only once every risk is acknowledged', () =>
 			.click(disable)
 			.emitted(SandboxSettingsFormEvents.Changed({ settings: { ...settings, mode: 'never' } })),
 	),
+)
+
+// Its App settings are off when only this instance is sandboxed.
+it.effect('an instance says when Windows did not allow this PC, and can ask again', () =>
+	Effect.map(sceneOf({ instance: true }), (s) => {
+		const allow = HtmlLocator.role('button', { name: 'Allow' })
+		return s
+			.click(allow)
+			.expect(allow)
+			.toBeDisabled()
+			.resolve(AllowThisComputer, false)
+			.expect(Locator.text(/^Windows did not allow it/))
+			.toExist()
+			.expect(allow)
+			.toBeDisabled(false)
+	}),
 )
 
 it.effect('adds a typed folder', () =>

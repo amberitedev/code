@@ -15,8 +15,14 @@ pub struct LocalPrograms {
 #[derive(Clone, Debug)]
 pub(crate) struct LocalProgram {
     #[cfg_attr(
-        not(windows),
-        expect(dead_code, reason = "a sandbox connects to it directly there")
+        any(
+            target_os = "linux",
+            all(target_os = "macos", not(feature = "os-sandbox"))
+        ),
+        expect(
+            dead_code,
+            reason = "Linux has the network or not, and macOS needs its backend"
+        )
     )]
     pub(crate) real: SocketAddr,
     pub(crate) inside: SocketAddr,
@@ -25,18 +31,19 @@ pub(crate) struct LocalProgram {
 impl LocalPrograms {
     /// Adds one, and returns the address it has inside of the sandbox.
     pub fn allow(&mut self, program: SocketAddr) -> SocketAddr {
-        if !cfg!(windows) {
-            return program;
-        }
-        // One of its own for every sandbox, so that each can listen on the same ports.
-        let ip = self.programs.first().map_or_else(
-            || {
-                let part = || rand::rng().random_range(1..=254);
-                IpAddr::V4(Ipv4Addr::new(127, part(), part(), part()))
-            },
-            |first| first.inside.ip(),
-        );
-        let inside = SocketAddr::new(ip, program.port());
+        let inside = if cfg!(windows) {
+            // One of its own for every sandbox, so that each can listen on the same ports.
+            let ip = self.programs.first().map_or_else(
+                || {
+                    let part = || rand::rng().random_range(1..=254);
+                    IpAddr::V4(Ipv4Addr::new(127, part(), part(), part()))
+                },
+                |first| first.inside.ip(),
+            );
+            SocketAddr::new(ip, program.port())
+        } else {
+            program
+        };
         self.programs.push(LocalProgram {
             real: program,
             inside,

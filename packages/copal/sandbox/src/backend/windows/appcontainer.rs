@@ -79,13 +79,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    SandboxCommand, SandboxError, SandboxExitStatus,
+    SandboxCommand, SandboxError, SandboxExitStatus, SandboxRules,
     backend::{
         Backend, ExposedPath, SandboxChild, SandboxChildOp, SandboxEnv,
         SandboxHandle, SandboxHandleOp,
         pathset::{PathSet, ReadWritePathSet},
     },
-    default_path_rules::get_known_folder,
+    default_rules::get_known_folder,
     helper::MakeHelper,
     minecraft::{JAVA_AGENT_JVM_ARGUMENT, create_sandbox_agent},
     path_access::{PathPermission, PathRules},
@@ -140,12 +140,46 @@ impl SandboxEnv for AppContainerEnv {
         })
         .await?
     }
+
+    fn this_computer_is_allowed(&self, name: &OsStr) -> Result<bool> {
+        reaches_this_computer(&app_container_sid(name)?.as_psid(), false)
+    }
+
+    async fn allow_this_computer(
+        &self,
+        name: &OsStr,
+        description: &OsStr,
+    ) -> Result<()> {
+        let identity = create_app_container(name, description)?;
+        let changes = ElevatedChanges {
+            identity: identity.to_text()?,
+            allow_localhost: true,
+            apply: Vec::new(),
+        };
+        let make_helper = self.make_helper;
+        tokio::task::spawn_blocking(move || run_elevated(make_helper, &changes))
+            .await?
+    }
 }
 
 fn spawn(
     env: &AppContainerEnv,
     mut command: SandboxCommand,
 ) -> Result<crate::SandboxChild> {
+    let SandboxRules {
+        paths: _,
+        never: _,
+        folders: _,
+        registry_keys,
+        environment: _,
+        internet,
+        // Belongs to the identity: `allow_this_computer`
+        this_computer: _,
+        // Every AppContainer has these
+        desktop: _,
+        portals: _,
+        requests: _,
+    } = command.rules.clone();
     ensure!(
         !command.app_container_name.as_os_str().is_empty(),
         "a sandbox needs the name of its launcher"
@@ -220,7 +254,7 @@ fn spawn(
 
     let mut owned_capabilities: Vec<OwnedCapability> = Vec::new();
 
-    if command.allow_network {
+    if internet {
         owned_capabilities
             .push(OwnedCapability::new(WinCapabilityInternetClientSid)?);
         owned_capabilities
@@ -359,8 +393,7 @@ fn spawn(
     }
 
     instance_grants.extend(
-        command
-            .registry_read_keys
+        registry_keys
             .iter()
             .filter_map(|key| Grant::from_registry_key(&identity_text, key)),
     );
@@ -514,30 +547,14 @@ fn spawn(
         );
     }
 
-    if command.allow_localhost
-        && let Err(err) = try_set_network_isolation(&identity.as_psid())
-    {
-        if !is_access_denied(&err) {
-            return Err(err)
-                .context("configuring AppContainer network isolation");
-        }
-        info!("lacking permission to allow localhost access, elevating");
-        to_elevate.allow_localhost = true;
-    }
-
-    if to_elevate.allow_localhost || !to_elevate.apply.is_empty() {
-        if command.may_elevate {
-            elevate(env.make_helper, &to_elevate)?;
-        } else if let Some(grant) = to_elevate.apply.first() {
+    if let Some(grant) = to_elevate.apply.first() {
+        if !command.may_elevate {
             return Err(SandboxError::ElevationNeeded(strip_verbatim_prefix(
                 Path::new(&grant.path),
             ))
             .into());
-        } else {
-            tracing::warn!(
-                "starting a sandbox without what an administrator has to allow: {to_elevate:?}"
-            );
         }
+        elevate(env.make_helper, &to_elevate)?;
     }
 
     prepared
@@ -913,32 +930,51 @@ pub(super) fn create_app_container(
     name: &OsStr,
     description: &OsStr,
 ) -> Result<Sid> {
-    let name = wide(name);
+    let wide_name = wide(name);
     let description = wide(description);
     let created = unsafe {
         CreateAppContainerProfile(
-            PCWSTR(name.as_ptr()),
-            PCWSTR(name.as_ptr()),
+            PCWSTR(wide_name.as_ptr()),
+            PCWSTR(wide_name.as_ptr()),
             PCWSTR(description.as_ptr()),
             None,
         )
     };
-    let sid = match created {
+    match created {
         Err(err)
             if err.code() == HRESULT::from_win32(ERROR_ALREADY_EXISTS.0) =>
-        unsafe {
-            DeriveAppContainerSidFromAppContainerName(PCWSTR(name.as_ptr()))
-        },
-        created => created,
+        {
+            app_container_sid(name)
+        }
+        created => {
+            let sid = created.context("creating the AppContainer identity")?;
+            scopeguard::defer! {
+                unsafe { FreeSid(sid) };
+            }
+            unsafe { Sid::copy_from(sid) }
+        }
     }
-    .context("creating the AppContainer identity")?;
+}
+
+/// The identity with this name, whether it exists yet or not.
+pub(super) fn app_container_sid(name: &OsStr) -> Result<Sid> {
+    let name = wide(name);
+    let sid = unsafe {
+        DeriveAppContainerSidFromAppContainerName(PCWSTR(name.as_ptr()))
+    }
+    .context("finding the AppContainer identity")?;
     scopeguard::defer! {
         unsafe { FreeSid(sid) };
     }
     unsafe { Sid::copy_from(sid) }
 }
 
-fn try_set_network_isolation(app_container: &PSID) -> Result<()> {
+/// Whether the sandbox may connect to every program on this computer. `allow` lets it, which only an
+/// administrator can.
+pub(super) fn reaches_this_computer(
+    app_container: &PSID,
+    allow: bool,
+) -> Result<bool> {
     let mut current_count: u32 = 0;
     let mut current_containers: *mut SID_AND_ATTRIBUTES = std::ptr::null_mut();
 
@@ -974,11 +1010,13 @@ fn try_set_network_isolation(app_container: &PSID) -> Result<()> {
         let sid_and_attributes =
             unsafe { current_containers.offset(index as isize).read() };
         if unsafe { EqualSid(sid_and_attributes.Sid, *app_container) }.is_ok() {
-            // Already allowed
-            return Ok(());
+            return Ok(true);
         }
 
         new_containers.push(sid_and_attributes);
+    }
+    if !allow {
+        return Ok(false);
     }
     new_containers.push(SID_AND_ATTRIBUTES {
         Sid: *app_container,
@@ -995,7 +1033,7 @@ fn try_set_network_isolation(app_container: &PSID) -> Result<()> {
         .into());
     }
 
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn is_access_denied(err: &anyhow::Error) -> bool {
@@ -1721,7 +1759,7 @@ pub fn run_helper(
         .and_then(|()| {
             if changes.allow_localhost {
                 let identity = Sid::parse(&changes.identity)?;
-                try_set_network_isolation(&identity.as_psid())?;
+                reaches_this_computer(&identity.as_psid(), true)?;
             }
             Ok(())
         });
