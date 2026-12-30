@@ -8,6 +8,7 @@ use anyhow::bail;
 use copal_install::meta::minecraft::{AssetsIndex, LoggingConfiguration};
 use copal_install::version::ResolvedVersion as VersionInfo;
 use serde::de::DeserializeOwned;
+use shared::Side;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -250,7 +251,11 @@ impl References {
     ) -> crate::Result<()> {
         let owner = &context.instance.id;
         let content = &context.applied_content_set;
-        let version_id = if content.loader == ModLoader::Vanilla {
+        let side = context.instance.kind.side();
+        // Paper has no version info of its own.
+        let has_loader =
+            !matches!(content.loader, ModLoader::Vanilla | ModLoader::Paper);
+        let version_id = if !has_loader {
             content.game_version.clone()
         } else {
             let loader = content
@@ -263,11 +268,8 @@ impl References {
             format!("{}-{loader}", content.game_version)
         };
         let version_dir = dirs.version_dir(&version_id);
-        let version: VersionInfo = read_json(&dirs.version_info_file(
-            &version_id,
-            content.loader != ModLoader::Vanilla,
-            context.instance.kind.side(),
-        ))?;
+        let version: VersionInfo =
+            read_json(&dirs.version_info_file(&version_id, has_loader, side))?;
         self.tree(&version_dir, owner);
         self.tree(&dirs.version_natives_dir(&version_id), owner);
         for library in &version.libraries {
@@ -288,6 +290,13 @@ impl References {
             // Loader installers can generate libraries that the version metadata does not list.
             // Keep the whole library directory so cleanup does not remove those dependencies.
             self.tree(&dirs.libraries_dir(), owner);
+        }
+        if side == Side::Server {
+            // Every loader's server runs the plain version's `server.jar`.
+            self.tree(&dirs.version_dir(&content.game_version), owner);
+            // The Core picks a server's Java and runs it, and neither shows here.
+            self.tree(&dirs.java_versions_dir(), owner);
+            return Ok(());
         }
         if let Some(logging) = &version.logging {
             for LoggingConfiguration::Log4j2Xml { file, .. } in logging.values()
@@ -451,5 +460,75 @@ mod tests {
             .map(|file| &file.path)
             .collect();
         assert_eq!(unused, [&libraries.join(".tmpAbC123")]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_keeps_only_the_files_it_runs_on() {
+        crate::install_crypto_provider();
+        let info = |id: &str| {
+            serde_json::json!({
+                "assetIndex": {"id": "17", "sha1": "0".repeat(40), "size": 1, "totalSize": 1, "url": "https://piston-meta.mojang.com/17.json"},
+                "assets": "17", "downloads": {}, "id": id,
+                "libraries": [{"name": "org.ow2.asm:asm:9.5"}],
+                "mainClass": "Main", "minimumLauncherVersion": 21,
+                "releaseTime": "2023-06-12T00:00:00Z",
+                "time": "2023-06-12T00:00:00Z", "type": "release",
+            })
+            .to_string()
+        };
+        let plain = "versions/1.21.1/1.21.1.json";
+        let fabric = "versions/1.21.1-0.16.9/1.21.1-0.16.9-server.json";
+        for (loader, version, unused) in [
+            ("vanilla", None, vec![fabric]),
+            ("paper", Some("130"), vec![fabric]),
+            ("fabric", Some("0.16.9"), vec![]),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let engine =
+                crate::state::tests::engine(folder.path().into()).await;
+            crate::state::tests::add_server(&engine, "server", "server", 1)
+                .await;
+            sqlx::query(
+                "UPDATE instance_content_sets SET loader = ?, loader_version = ?",
+            )
+            .bind(loader)
+            .bind(version)
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+            for (path, content) in [
+                (plain, info("1.21.1")),
+                (fabric, info("1.21.1-0.16.9")),
+                ("versions/1.21.1/server.jar", String::new()),
+                ("versions/1.20.1/server.jar", String::new()),
+                ("libraries/org/ow2/asm/asm/9.5/asm-9.5.jar", String::new()),
+                ("libraries/org/ow2/asm/asm/9.4/asm-9.4.jar", String::new()),
+                ("java_versions/java-21/bin/java", String::new()),
+            ] {
+                let path = engine.directories.metadata_dir().join(path);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, content).unwrap();
+            }
+
+            let storage = RuntimeStorage::read(&engine).await.unwrap();
+            let found: HashSet<_> = storage
+                .files
+                .iter()
+                .filter(|file| file.references == 0)
+                .map(|file| {
+                    let path = file.path.strip_prefix(&storage.root).unwrap();
+                    path.to_string_lossy().replace('\\', "/")
+                })
+                .collect();
+            let expected = unused
+                .into_iter()
+                .chain([
+                    "versions/1.20.1/server.jar",
+                    "libraries/org/ow2/asm/asm/9.4/asm-9.4.jar",
+                ])
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(found, expected, "{loader}");
+        }
     }
 }

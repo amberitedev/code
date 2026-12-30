@@ -116,6 +116,36 @@ impl Modrinth {
         Ok(self.versions(&[id]).await?.into_iter().next())
     }
 
+    /// Which of the files with these SHA-512s Modrinth has right now, never from the store.
+    pub(crate) async fn published_files(
+        &self,
+        sha512: &[String],
+    ) -> crate::Result<Vec<String>> {
+        let mut published = Vec::new();
+        for hashes in sha512.chunks(IDS_PER_CALL) {
+            let versions = self
+                .api
+                .versions
+                .get_versions_from_hashes(
+                    versions::GetVersionsFromHashesPayload {
+                        hashes: hashes.to_vec(),
+                        algorithm: HashAlgorithm::Sha512,
+                    },
+                )
+                .await?;
+            published.extend(versions.into_iter().filter_map(
+                |(hash, version)| {
+                    version
+                        .files
+                        .iter()
+                        .any(|file| file.hashes.get("sha512") == Some(&hash))
+                        .then_some(hash)
+                },
+            ));
+        }
+        Ok(published)
+    }
+
     /// `getVersions`.
     pub async fn versions(&self, ids: &[&str]) -> crate::Result<Vec<Version>> {
         self.found(

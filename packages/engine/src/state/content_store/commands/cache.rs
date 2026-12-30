@@ -162,11 +162,49 @@ impl ContentStore {
         .await
     }
 
+    /// Let cleanup delete the unused last copies that Modrinth has too. It asks only when space has
+    /// to be freed.
+    async fn release_downloadable(
+        &self,
+        state: &Engine,
+        purge_unused: bool,
+    ) -> crate::Result<()> {
+        let last_copies = catalog::unused_last_copies(&self.pool).await?;
+        if last_copies.is_empty() {
+            return Ok(());
+        }
+        if !purge_unused {
+            let unused = catalog::cleanup_candidates(&self.pool)
+                .await?
+                .iter()
+                .chain(&last_copies)
+                .map(|stored_file| stored_file.size as u64)
+                .sum::<u64>();
+            if unused <= self.cache_limit().await? {
+                return Ok(());
+            }
+        }
+        let hashes = last_copies
+            .into_iter()
+            .map(|stored_file| stored_file.sha512)
+            .collect::<Vec<_>>();
+        for sha512 in state.modrinth.published_files(&hashes).await? {
+            self.release(catalog::LAST_COPY, &sha512).await?;
+        }
+        Ok(())
+    }
+
     pub async fn cleanup(
         &self,
         state: &Engine,
         purge_unused: bool,
     ) -> crate::Result<u64> {
+        if let Err(error) = self.release_downloadable(state, purge_unused).await
+        {
+            tracing::debug!(
+                "Unused files that are not from Modrinth are kept: {error}"
+            );
+        }
         let _exclusive = self.cleanup_lock.try_write().map_err(|_| ErrorKind::ContentStoreError("the shared store is busy; try cleanup again after content operations finish".into()))?;
         let _runtime_exclusive = self.runtime_cache_lock.try_write()
 			.map_err(|_| ErrorKind::ContentStoreError("game or Java files are in use; try cleanup again after the operation finishes".into()))?;

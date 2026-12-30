@@ -33,7 +33,7 @@ pub(crate) async fn set_file_storage(
 ) -> crate::Result<()> {
     sqlx::query!("INSERT INTO store_instance_files (file_id, blob_sha512, materialization_kind) VALUES (?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET blob_sha512 = excluded.blob_sha512, materialization_kind = excluded.materialization_kind", file_id, sha512, storage_kind as _)
 		.execute(&mut *tx).await?;
-    Ok(())
+    super::retain_last_copy(tx, sha512).await
 }
 
 pub(crate) async fn remove_file_storage(
