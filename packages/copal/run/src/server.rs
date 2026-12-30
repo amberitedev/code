@@ -469,8 +469,9 @@ impl Server {
     }
 
     /// Lets the server save again. [`RemoteError::Refused`] when it already did: then the world may
-    /// have changed while you copied it, and the copy may not load. Also when somebody else has
-    /// paused it since. A [`Server`] that you found again and did not pause yourself ends any pause.
+    /// have changed while you copied it, and the copy may not load. Also when somebody typed `save-on`
+    /// or paused it since, but Paper 1.7.10 does not tell the first. A [`Server`] that you found again
+    /// and did not pause yourself ends any pause.
     pub async fn resume_saving(&self) -> Result<(), RemoteError> {
         let remote = self.remote().await?;
         let name = self.pauses_as.lock().await;

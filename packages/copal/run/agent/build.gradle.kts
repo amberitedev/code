@@ -12,7 +12,7 @@ dependencies {
     implementation("org.ow2.asm:asm-tree:9.9")
 }
 
-// Minecraft 1.8 to 1.16 runs on Java 8.
+// Minecraft 1.7 to 1.16 runs on Java 8.
 tasks.withType<JavaCompile>().configureEach {
     options.release = 8
     options.compilerArgs.addAll(listOf("-Xlint:all,-options", "-Werror"))

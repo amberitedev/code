@@ -2,6 +2,14 @@ package copal.run.agent;
 
 /** Keeps Minecraft from writing its world while a program copies it, and never for too long. */
 final class Saving {
+    /** How long writing the world may take where nothing else tells that it hangs. */
+    private static final long WRITES_MILLIS = 100_000;
+    /** A server that runs answers in its next tick. */
+    private static final long ANSWERS_MILLIS = 5_000;
+    private static final String ALREADY_ON = "Saving is already turned on";
+
+    /** Only before 1.8. */
+    private static OldConsole console;
     private static Thread resuming;
     /** Whose pause it is, as they named themselves. */
     private static String owner = "";
@@ -14,6 +22,14 @@ final class Saving {
         System.err.println("[copal-run] Saving cannot be paused in this Minecraft version: " + reason);
     }
 
+    static synchronized void useConsole(Object server) {
+        try {
+            console = new OldConsole(server);
+        } catch (NoSuchMethodException error) {
+            misfit(error.getMessage());
+        }
+    }
+
     /**
      * Returns once everything is on disk. Saving goes on by itself this many milliseconds later.
      */
@@ -24,14 +40,42 @@ final class Saving {
         if (misfit != null) {
             throw new IllegalStateException("Saving cannot be paused in this Minecraft version: " + misfit);
         }
+        if (console != null) {
+            console.failIfBehind();
+        }
         System.setProperty(SavingTransformer.PAUSED, "true");
+        if (console == null) {
+            System.setProperty(SavingTransformer.BUKKIT_WAITS, "true");
+        }
         try {
-            Minecraft.run("save-off");
-            Minecraft.run("save-all flush");
+            // Its answer comes after a save that Bukkit was in the middle of.
+            saveOff();
+            if (SavingTransformer.lastSaveWorks) {
+                // Minecraft forgets a change to a chunk that is being written right now.
+                ChunkWriter.finish(WRITES_MILLIS);
+                // `flush` writes beside the chunk writer, so an older chunk could come last. Nothing
+                // older waits after this.
+                saveAll("save-all");
+                ChunkWriter.finish(WRITES_MILLIS);
+            }
+            saveAll(ChunkWriter.flushHangs() ? "save-all" : "save-all flush");
+            if (console != null) {
+                System.setProperty(SavingTransformer.BUKKIT_WAITS, "true");
+                saveOff();
+            }
+            // Not every `flush` waits: Spigot 1.7 has its own `save-all`, which knows none.
+            ChunkWriter.finish(WRITES_MILLIS);
+            if ((console != null || ChunkWriter.exists()) && !SavingTransformer.lastSaveWorks) {
+                throw new IllegalStateException("A server that stops during a pause would save nothing");
+            }
             // Points of interest have a writer of their own, which that does not wait for.
             Thread.sleep(1000);
         } catch (Throwable error) {
-            turnOn();
+            try {
+                turnOn();
+            } catch (Throwable another) {
+                error.addSuppressed(another);
+            }
             throw error;
         }
         resuming = Remote.thread("copal-run saving", () -> {
@@ -48,6 +92,27 @@ final class Saving {
         owner = name;
         Events.savingIs(true);
         return "";
+    }
+
+    private static void saveOff() throws Throwable {
+        if (console != null) {
+            console.type(
+                    "save-off",
+                    WRITES_MILLIS,
+                    "Turned off world auto-saving",
+                    "Saving is already turned off.",
+                    "Disabled level saving..");
+        } else {
+            Minecraft.run("save-off");
+        }
+    }
+
+    private static void saveAll(String line) throws Throwable {
+        if (console != null) {
+            console.type(line, WRITES_MILLIS, "Saved the world", "Save complete.");
+        } else {
+            Minecraft.run(line);
+        }
     }
 
     /** Ends the pause of {@code name}, or anybody's when that is empty. */
@@ -70,9 +135,22 @@ final class Saving {
     }
 
     private static String turnOn() throws Throwable {
+        System.clearProperty(SavingTransformer.BUKKIT_WAITS);
         System.clearProperty(SavingTransformer.PAUSED);
         try {
-            return Minecraft.run("save-on");
+            // Without its answer the server may be stopping, and have saved in the middle of the copy.
+            String answer = console == null
+                    ? Minecraft.run("save-on")
+                    : console.type(
+                            "save-on",
+                            ANSWERS_MILLIS,
+                            "Turned on world auto-saving",
+                            ALREADY_ON + ".",
+                            "Enabled level saving..");
+            if (answer.contains(ALREADY_ON)) {
+                throw new IllegalStateException("Somebody else turned saving on during the pause");
+            }
+            return answer;
         } finally {
             Events.savingIs(false);
         }

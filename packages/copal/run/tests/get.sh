@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads servers for tests/servers.rs on Linux and macOS, and a game for tests/game.rs on Linux:
-#   tests/get.sh <folder> vanilla-1.21.11 paper-1.21.1 fabric-1.21.1 neoforge-21.1 game-1.21.1
+#   tests/get.sh <folder> vanilla-1.21.11 paper-1.21.1 fabric-1.21.1 neoforge-21.1 forge-1.7.10 game-1.21.1
 # Running them means that you accept https://aka.ms/MinecraftEULA. Finds Java in the JAVA_HOME_21_X64
 # and such that actions/setup-java sets.
 set -euo pipefail
@@ -63,6 +63,14 @@ for name in "$@"; do
     get -o installer.jar "https://maven.neoforged.net/releases/net/neoforged/neoforge/$full/neoforge-$full-installer.jar"
     "$(java_for 21)" -jar installer.jar --installServer >installer.txt
     launch 21 -Xmx1G "@libraries/net/neoforged/neoforge/$full/unix_args.txt" nogui
+  elif [ "$kind" = forge ]; then
+    # Up to 1.12.2, which starts from one jar.
+    full=$version-$(get https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json |
+      jq -er --arg id "$version-recommended" '.promos[$id]')
+    [ "$version" != 1.7.10 ] || full=$full-$version
+    get -o installer.jar "https://maven.minecraftforge.net/net/minecraftforge/forge/$full/forge-$full-installer.jar"
+    "$(java_for 8)" -jar installer.jar --installServer >installer.txt
+    launch 8 -Xmx1G -jar "$(ls forge-"$full"*.jar)" nogui
   else
     json=$(details "$version")
     case $kind in
@@ -82,7 +90,8 @@ for name in "$@"; do
       game "$json"
     else
       get -o server.jar "$url"
-      launch "$(jq -r .javaVersion.majorVersion <<<"$json")" -Xmx1G -jar server.jar nogui
+      # Mojang does not say it for the oldest.
+      launch "$(jq -r ".javaVersion.majorVersion // 8" <<<"$json")" -Xmx1G -jar server.jar nogui
     fi
   fi
   popd >/dev/null

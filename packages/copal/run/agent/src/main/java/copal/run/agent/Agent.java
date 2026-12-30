@@ -41,8 +41,10 @@ public final class Agent {
             if (game) {
                 Minecraft.isGame();
             } else {
+                System.setIn(new NoInput());
                 instrumentation.addTransformer(new ServerTransformer());
                 instrumentation.addTransformer(new SavingTransformer());
+                instrumentation.addTransformer(new ChunkWriter());
                 Remote.thread("copal-run restart script", Minecraft::forgetRestartScript);
             }
             Output.keepSmall(folder, Long.parseLong(settings.getProperty("output-limit")));
