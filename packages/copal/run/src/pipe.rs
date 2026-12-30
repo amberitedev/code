@@ -101,12 +101,17 @@ impl Pipe {
         })
     }
 
-    /// Waits until somebody has opened both, for as long as nobody comes. Dropping what this gives ends
-    /// it for them too. It is an error when they open only half of it, such as a scanner that looks what
-    /// is there. Nobody can use this pipe any more then, so listen again.
+    /// Waits until somebody has opened both, for as long as nobody does. Who opens only half of it, such
+    /// as a scanner that looks what is there, is thrown out. Dropping what this gives ends it for them
+    /// too, but the name can stay taken for a moment.
     pub async fn opened(self) -> io::Result<impl AsyncRead + AsyncWrite> {
-        self.to_them.connect().await?;
-        timeout(SECOND_HALF, self.from_them.connect()).await??;
+        loop {
+            self.to_them.connect().await?;
+            match timeout(SECOND_HALF, self.from_them.connect()).await {
+                Ok(opened) => break opened?,
+                Err(_) => self.to_them.disconnect()?,
+            }
+        }
         Ok(tokio::io::join(self.from_them, self.to_them))
     }
 }
@@ -168,6 +173,7 @@ mod tests {
     use std::{
         fs::File,
         io::{Read, Write},
+        pin::pin,
     };
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -211,14 +217,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn opening_half_of_it_does_not_keep_us_waiting() {
+    async fn who_opens_half_of_it_is_thrown_out() {
         let name = format!("copal-run-test-half-{}", std::process::id());
-        let pipe = Pipe::listen(&name, SANDBOX).unwrap();
-        drop(File::open(format!(r"\\.\pipe\{name}-in")).unwrap());
-        let Err(error) = pipe.opened().await else {
-            panic!("nobody opened the other half");
+        let mut opened = pin!(Pipe::listen(&name, SANDBOX).unwrap().opened());
+        let half = |end| {
+            File::options()
+                .read(end == "in")
+                .write(end == "out")
+                .open(format!(r"\\.\pipe\{name}-{end}"))
         };
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let _stays = half("in").unwrap();
+        assert!(timeout(SECOND_HALF * 2, &mut opened).await.is_err());
+
+        tokio::time::resume();
+        let _both = (half("in").unwrap(), half("out").unwrap());
+        opened.await.unwrap();
     }
 
     #[tokio::test]
