@@ -36,7 +36,6 @@ const ROW: AccountRow &
 	session_id: 'warm',
 	session_created: '2026-01-01T00:00:00.000Z',
 	expires: '9999-01-01T00:00:00.000Z',
-	refresh_expires: '9999-01-01T00:00:00.000Z',
 	blacklisted: 0,
 	locked: 0,
 	owner_id: 'warm',

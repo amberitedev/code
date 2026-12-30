@@ -99,7 +99,6 @@ mod tests {
     fn credentials() -> ModrinthCredentials {
         ModrinthCredentials {
             session: "imported-session".into(),
-            expires: chrono::Utc::now() + chrono::Duration::days(1),
             user_id: "imported-user".into(),
             active: true,
         }
@@ -151,7 +150,7 @@ mod tests {
         let live = crate::live::account::LiveAccount::default();
         live.connecting("imported-user");
         assert!(live.account().get().is_none(), "nothing is known yet");
-        live.refresh(&engine.sessions).await.unwrap();
+        live.refresh(&engine.sessions).await.unwrap().unwrap();
 
         let friends = live.friends().get().unwrap();
         assert!(friends.user_id.is_some() && friends.friends.is_empty());

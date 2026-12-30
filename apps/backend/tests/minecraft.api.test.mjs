@@ -170,41 +170,52 @@ NodeTest.test('a renamed Minecraft account renames the username, and a freed nam
 	}),
 )
 
-NodeTest.test('sessions rotate once, are revoked by their owner, and are swept when dead', () =>
-	withBackend('minecraft-sessions', async ({ backend, call, signIn }) => {
+NodeTest.test('a session lasts 60 days from its last use, until its owner ends it', () =>
+	withBackend('minecraft-sessions', async ({ backend, signIn }) => {
 		const steve = await signIn(player('Steve'))
 		const alex = await signIn(player('Alex'))
-		const rotations = await Promise.allSettled([
-			steve.call('RefreshSession'),
-			steve.call('RefreshSession'),
-		])
-		NodeAssert.deepEqual(
-			rotations.map(({ value, reason }) => value?.userId ?? reason._tag).sort(),
-			['InvalidCredentials', steve.id].sort(),
-		)
-		await refused(steve.call('GetCurrentUser'), 'InvalidCredentials')
-		const fresh = { token: rotations.find(({ value }) => value).value.session }
-		const [{ id }] = await call('ListSessions', undefined, fresh)
-		// Another account's session is not theirs to end: nothing happens.
-		await alex.call('DeleteSession', { id })
-		await call('GetCurrentUser', undefined, fresh)
-		await call('DeleteSession', { id }, fresh)
-		await refused(call('GetCurrentUser', undefined, fresh), 'InvalidCredentials')
-
-		const insert = (id, refreshExpires) =>
+		const endsIn = (days) =>
 			backend.db
 				.prepare(
-					"INSERT INTO sessions SELECT ?1, ?1, user_id, created, last_login, '2020-01-01', ?2, user_agent, ip, minecraft_id FROM sessions WHERE user_id = ?3 LIMIT 1",
+					"UPDATE sessions SET expires = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?) WHERE user_id = ? RETURNING expires",
 				)
-				.bind(id, refreshExpires, alex.id)
-				.run()
-		await insert('dead', '2020-01-01')
-		await insert('refreshable', '2099-01-01')
+				.bind(`${days} days`, steve.id)
+				.first('expires')
+		const [{ id }] = await steve.call('ListSessions')
+		for (const days of [52, 1]) {
+			await endsIn(days)
+			await steve.call('GetCurrentUser')
+			const left = await backend.db
+				.prepare('SELECT julianday(expires) - julianday() AS days FROM sessions WHERE id = ?')
+				.bind(id)
+				.first('days')
+			NodeAssert.equal(Math.round(left), 60)
+		}
+		const recent = await endsIn(54)
+		await steve.call('GetCurrentUser')
+		const [{ expires }] = await steve.call('ListSessions')
+		NodeAssert.equal(expires, recent, 'a use soon after another writes nothing')
+		await endsIn(-1)
+		await refused(steve.call('GetCurrentUser'), 'InvalidCredentials')
+
+		// Another account's session is not theirs to end: nothing happens.
+		await endsIn(60)
+		await alex.call('DeleteSession', { id })
+		await steve.call('GetCurrentUser')
+		await steve.call('DeleteSession', { id })
+		await refused(steve.call('GetCurrentUser'), 'InvalidCredentials')
+
+		await backend.db
+			.prepare(
+				"INSERT INTO sessions SELECT 'dead', 'dead', user_id, created, last_login, '2020-01-01', user_agent, ip, minecraft_id FROM sessions WHERE user_id = ?",
+			)
+			.bind(alex.id)
+			.run()
 		await signIn(player('Steve'))
-		const { results } = await backend.db
-			.prepare("SELECT id FROM sessions WHERE id IN ('dead', 'refreshable')")
-			.all()
-		NodeAssert.deepEqual(results, [{ id: 'refreshable' }])
+		NodeAssert.equal(
+			await backend.db.prepare("SELECT id FROM sessions WHERE id = 'dead'").first(),
+			null,
+		)
 
 		// A locked account cannot sign in through any of its Minecraft accounts.
 		await backend.db

@@ -69,7 +69,7 @@ export async function startBackend(name, bindings = {}, outboundService) {
 	async function session(user) {
 		await db
 			.prepare(
-				'INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip) VALUES (?,?,?,?,?,?,?,?,?)',
+				'INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,user_agent,ip) VALUES (?,?,?,?,?,?,?,?)',
 			)
 			.bind(
 				user,
@@ -77,7 +77,6 @@ export async function startBackend(name, bindings = {}, outboundService) {
 				user,
 				'2026-01-01',
 				'2026-01-01',
-				'2099-01-01',
 				'2099-01-01',
 				'test',
 				'127.0.0.1',

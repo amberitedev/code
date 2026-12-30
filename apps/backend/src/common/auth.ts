@@ -14,13 +14,15 @@ import {
 	type UserLock,
 	type UserSession,
 } from '@amberite/contracts/backend'
+import * as Cause from 'effect/Cause'
 import type * as Digest from 'effect/crypto/Digest'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import type { Headers } from 'effect/http'
 
 import { digest, randomId } from './crypto'
-import { Bindings, CallerIp, first, Origin } from './services'
+import { idList } from './json'
+import { all, Bindings, CallerIp, first, Origin } from './services'
 import type { Env, UserRow } from './types'
 import { inIso, nowIso } from '../common/time'
 
@@ -36,7 +38,6 @@ export interface SessionRow {
 	created: string
 	last_login: string
 	expires: string
-	refresh_expires: string
 	user_agent: string
 	ip: string
 }
@@ -56,26 +57,51 @@ export interface AccountRow extends UserRow {
 	session_id: string
 	session_created: string
 	expires: string
-	refresh_expires: string
 	blacklisted: number
 }
 
+const DAY = 86_400_000
+
+/** How long a session lasts after its account last used it. */
+const SESSION_LASTS = 60 * DAY
+
+/** A use moves the end of a session with less left than this: at most once a week. */
+export const MOVES_UNDER = SESSION_LASTS - 7 * DAY
+
+/**
+ * Moves the end of the sessions `ids` that did not end yet, and answers which those are, or `null`
+ * when the database took no write. That must not end a session that is in use.
+ */
+export const keepSessions = Effect.fn('common.auth.keepSessions')(
+	function* (ids: readonly string[]) {
+		const expires = yield* inIso(SESSION_LASTS)
+		const kept = yield* all<{
+			id: string
+		}>`UPDATE sessions SET expires = ${expires} WHERE id IN (SELECT value FROM json_each(${idList(ids)})) AND expires > ${yield* nowIso} RETURNING id`
+		return { expires, ids: kept.map(({ id }) => id) }
+	},
+	Effect.catchCause((cause) =>
+		Effect.as(Effect.logError('Could not keep sessions', Cause.squash(cause)), null),
+	),
+)
+
 /**
  * The account a session token belongs to, read with its session and locks in one statement, since
- * every signed-in call pays for it. `refresh` accepts a session past its expiry but not its
- * refresh expiry.
+ * every signed-in call pays for it. It counts as a use of the session.
  */
-export const accountFor = Effect.fn('common.auth.accountFor')(function* (
-	token: string,
-	refresh = false,
-) {
+export const accountFor = Effect.fn('common.auth.accountFor')(function* (token: string) {
 	if (!token.startsWith('mra_')) return yield* invalidCredentials()
 	const row = yield* first<
 		AccountRow & { locked: number }
-	>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, s.refresh_expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* digest(token)}`
-	if (!row || (refresh ? row.refresh_expires : row.expires) <= (yield* nowIso))
-		return yield* invalidCredentials()
+	>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* digest(token)}`
+	if (!row || row.expires <= (yield* nowIso)) return yield* invalidCredentials()
 	if (row.locked) return yield* accountLocked()
+	if (row.expires < (yield* inIso(MOVES_UNDER))) {
+		const kept = yield* keepSessions([row.session_id])
+		// It was ended meanwhile.
+		if (kept && !kept.ids.length) return yield* invalidCredentials()
+		if (kept) return { ...row, expires: kept.expires }
+	}
 	return row
 })
 
@@ -182,18 +208,17 @@ export function sessionDetails(row: SessionRow, current = false): UserSession {
 		created: row.created,
 		lastLogin: row.last_login,
 		expires: row.expires,
-		refreshExpires: row.refresh_expires,
 		userAgent: row.user_agent,
 		ip: row.ip,
 		current,
 	}
 }
 
-/** A new session row for `userId`, described by the call's headers, and its token. */
-const newSession = Effect.fn('common.auth.newSession')(function* (
+/** A new session for `userId`, signed in with `minecraftId`, and the statement that saves it. */
+export const newSessionFor = Effect.fn('common.auth.newSessionFor')(function* (
 	headers: Headers.Headers,
 	userId: string,
-	refreshExpires?: string,
+	minecraftId: string | null,
 ) {
 	const token = `mra_${yield* randomId(60)}`
 	const now = yield* nowIso
@@ -203,39 +228,15 @@ const newSession = Effect.fn('common.auth.newSession')(function* (
 		user_id: userId,
 		created: now,
 		last_login: now,
-		expires: yield* inIso(14 * 86400000),
-		refresh_expires: refreshExpires ?? (yield* inIso(60 * 86400000)),
+		expires: yield* inIso(SESSION_LASTS),
 		user_agent: headers['user-agent'] ?? 'Unknown',
 		ip: (yield* CallerIp) ?? '127.0.0.1',
 	}
-	return { row, token }
-})
-
-/** A new session for `userId`, signed in with `minecraftId`, and the statement that saves it. */
-export const newSessionFor = Effect.fn('common.auth.newSessionFor')(function* (
-	headers: Headers.Headers,
-	userId: string,
-	minecraftId: string | null,
-) {
-	const { row, token } = yield* newSession(headers, userId)
 	const sql = yield* D1Client
 	return {
 		session: { ...sessionDetails(row), session: token } satisfies AuthSession,
-		insert: sql`INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip,minecraft_id) VALUES (${row.id},${row.token_hash},${row.user_id},${row.created},${row.last_login},${row.expires},${row.refresh_expires},${row.user_agent},${row.ip},${minecraftId})`,
+		insert: sql`INSERT INTO sessions (id,token_hash,user_id,created,last_login,expires,user_agent,ip,minecraft_id) VALUES (${row.id},${row.token_hash},${row.user_id},${row.created},${row.last_login},${row.expires},${row.user_agent},${row.ip},${minecraftId})`,
 	}
-})
-
-/** A session that replaces `account`'s, keeping its refresh expiry. */
-export const rotateSession = Effect.fn('common.auth.rotateSession')(function* (
-	headers: Headers.Headers,
-	account: AccountRow,
-) {
-	const { row, token } = yield* newSession(headers, account.id, account.refresh_expires)
-	// Replacing the old row in one statement makes rotation atomic and rejects replays.
-	const claimed =
-		yield* first`UPDATE sessions SET id = ${row.id}, token_hash = ${row.token_hash}, created = ${row.created}, last_login = ${row.last_login}, expires = ${row.expires}, user_agent = ${row.user_agent}, ip = ${row.ip} WHERE id = ${account.session_id} AND refresh_expires > ${row.created} RETURNING id`
-	if (!claimed) return yield* invalidCredentials()
-	return { ...sessionDetails(row), session: token } satisfies AuthSession
 })
 
 // `username` and a Minecraft account's `name` ignore case by their column. Saying so again in a query

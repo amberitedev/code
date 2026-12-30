@@ -65,9 +65,10 @@ repository:
 The port retains Labrinth's AGPL-3.0 license. See `LICENSE.txt` and those source files for the original
 implementation. It does not contain Modrinth production users, credentials, or private sharing code.
 
-The account calls keep Labrinth's user, session and friend behavior. Sessions use `mra_`
-tokens, expire after 14 days, and can rotate within a fixed 60-day refresh window. D1 stores token
-hashes.
+The account calls keep Labrinth's user and friend behavior. A session keeps its `mra_` token and ends
+60 days after its last use. A call or an open main socket is a use, and moves the end only once it is
+a week behind, so most uses write nothing. Unlike Labrinth, it never swaps the token: an App that missed
+the answer would be signed out. D1 stores token hashes.
 
 People sign in with Minecraft, and there is no password, email or recovery. Mojang refuses its
 usual ownership check from Workers, so the App sends a `MinecraftProof` and `accounts/proof.ts`

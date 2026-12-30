@@ -88,10 +88,7 @@ async fn open_session(
     backend_url: &str,
     secret: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if crate::accounts::mr_auth::get_credentials(state, presence)
-        .await?
-        .is_some()
-    {
+    if state.sessions.backend().is_some() {
         return Ok(());
     }
     rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");

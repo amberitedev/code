@@ -82,14 +82,6 @@ async fn start_engine(
         );
         accounts::self_hosted::bind_origin(state.accounts(), &state.sessions)
             .await?;
-        // Refreshes an expired session, or signs out when the backend says it ended.
-        if let Err(error) =
-            accounts::mr_auth::get_credentials(&state, &presence).await
-        {
-            tracing::warn!(
-                "Could not refresh the signed-in account: {error:#}"
-            );
-        }
         reactions::start(&state, Arc::clone(&presence), app.clone(), paths);
         #[cfg(debug_assertions)]
         dev::sign_in(&state, &presence).await;

@@ -1970,7 +1970,6 @@ mod persistence_tests {
         let steve = credentials(Uuid::new_v4(), "Steve", true).await;
         let amberite = ModrinthCredentials {
             session: "amberite-session".into(),
-            expires: Utc::now() + Duration::days(1),
             user_id: "user".into(),
             active: true,
         };

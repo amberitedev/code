@@ -11,15 +11,15 @@ use chrono::Utc;
 use engine::changes::ShareChange;
 use futures::{SinkExt, StreamExt};
 use rand::RngExt;
-use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, HeaderValue, USER_AGENT};
+use sharing::backend::BackendCallError;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 
 rsfx::import!({
-    MainClientMessage, MainServerMessage, Paths
+    BackendError, MainClientMessage, MainServerMessage, Paths
 } from "@amberite/contracts/backend");
 
 pub(super) type WriteSocket =
@@ -93,8 +93,7 @@ impl MainSocket {
         let sessions = &state.sessions;
 
         let credentials =
-            ModrinthCredentials::get_and_refresh(state.accounts(), sessions)
-                .await?;
+            ModrinthCredentials::get_active(state.accounts()).await?;
 
         // Friends live only on our backend, so without one there is no socket.
         if let Some(credentials) = credentials
@@ -268,26 +267,26 @@ impl MainSocket {
                     });
                 }
                 Err(e) => {
-                    // The session ended somewhere else, such as by unlinking the Minecraft
-                    // account it signed in with.
-                    let refused = matches!(
-                        &e,
-                        tungstenite::Error::Http(answer)
-                            if answer.status() == StatusCode::UNAUTHORIZED
+                    tracing::error!("Error connecting to main socket: {e:?}");
+                    let read = self.live.refresh(sessions).await;
+                    // Such as by unlinking the Minecraft account it signed in with.
+                    let ended = matches!(
+                        &read,
+                        Ok(Err(BackendCallError::Refused(
+                            BackendError::InvalidCredentials(_)
+                        )))
                     );
-                    if refused
+                    if ended
                         && credentials
-                            .renew(state.accounts(), sessions)
+                            .ended(state.accounts(), sessions)
                             .await?
                             .is_none()
                     {
                         self.live.forget();
                         return Ok(());
                     }
-                    tracing::error!("Error connecting to main socket: {e:?}");
-                    let read = self.live.refresh(sessions).await;
                     self.live.connected(false);
-                    return read;
+                    return Ok(read??);
                 }
             }
         } else {

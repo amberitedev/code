@@ -16,8 +16,8 @@ const ROWS = {
 	],
 	sessions: [
 		'',
-		"'crowd' || i, printf('%064x', i), 'crowd' || i, $now, $now, '2099-01-01', '2099-01-01', 'test', '127.0.0.1'",
-		'id,token_hash,user_id,created,last_login,expires,refresh_expires,user_agent,ip',
+		"'crowd' || i, printf('%064x', i), 'crowd' || i, $now, $now, '2099-01-01', 'test', '127.0.0.1'",
+		'id,token_hash,user_id,created,last_login,expires,user_agent,ip',
 	],
 	// Rings, so everyone has the same number of friends whatever the size of the crowd.
 	friends: [

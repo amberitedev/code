@@ -63,8 +63,7 @@ const signIn = Effect.fn('accounts.minecraft.signIn')(function* (
 	const { session, insert } = yield* newSessionFor(headers, userId, proven.id)
 	const sql = yield* D1Client
 	yield* sql.batch([
-		// An expired session may still be refreshable, so it stays until its refresh expires.
-		sql`DELETE FROM sessions WHERE refresh_expires <= ${yield* nowIso}`,
+		sql`DELETE FROM sessions WHERE expires <= ${yield* nowIso}`,
 		...(linked
 			? [
 					sql`UPDATE minecraft_accounts SET name = ${proven.name}, named = ${proven.named} WHERE id = ${proven.id} AND named <= ${proven.named}`,

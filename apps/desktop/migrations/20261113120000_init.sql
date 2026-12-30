@@ -98,7 +98,6 @@ CREATE TABLE modrinth_users (
     id TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT FALSE,
     session_id TEXT NOT NULL,
-    expires INTEGER NOT NULL,
 
     PRIMARY KEY (id)
 );

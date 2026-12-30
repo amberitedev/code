@@ -24,8 +24,6 @@ pub struct AccountDb {
     /// The first encrypts, and any of them may decrypt.
     ciphers: Vec<XChaCha20Poly1305>,
     unreadable: Once,
-    /// The backend takes a session once, so only one renewal runs at a time.
-    pub(super) renewing: tokio::sync::Mutex<()>,
 }
 
 impl AccountDb {
@@ -52,7 +50,6 @@ impl AccountDb {
                 .map(|key| XChaCha20Poly1305::new(key.into()))
                 .collect(),
             unreadable: Once::new(),
-            renewing: tokio::sync::Mutex::default(),
         }
     }
 

@@ -425,8 +425,6 @@ export const UserSession = Schema.Struct({
 	created: Schema.String,
 	lastLogin: Schema.String,
 	expires: Schema.String,
-	/** Until when `RefreshSession` can rotate it. */
-	refreshExpires: Schema.String,
 	userAgent: Schema.String,
 	ip: Schema.String,
 	/** It is the session making the request. */
@@ -1175,11 +1173,6 @@ export const PublicRpcs = RpcGroup.make(
 	Rpc.make('PollSignIn', {
 		success: SignInStatus,
 		error: Schema.Union([InvalidCredentials, CodeExpired, AccountLocked]),
-	}),
-	/** Sent with a session past its expiry but not its refresh expiry. */
-	Rpc.make('RefreshSession', {
-		success: AuthSession,
-		error: Schema.Union([InvalidCredentials, AccountLocked]),
 	}),
 	Rpc.make('RequestSignInCode', {
 		payload: NewSignInCode,
