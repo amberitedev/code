@@ -92,6 +92,8 @@ impl Games {
         if let Some(java) = JavaVersion::get(major, &self.pool).await? {
             return Ok(java);
         }
+        // Until it is kept, a clean-up would take the new one for unused.
+        let _installing = self.store.runtime_cache_lock.read().await;
         let java = self.install_java(major, progress).await?;
         self.keep_java(&java).await?;
         Ok(java)
@@ -160,11 +162,11 @@ impl Games {
             ),
             JavaProgress::Hidden | JavaProgress::Install(_) => None,
         };
-        progress.step(major, 1, InstallJavaStep::FetchingMetadata);
 
         let folder = self.directories.java_versions_dir();
         let (mut retries, mut shown) = (0, 0.0);
         loop {
+            progress.step(major, 1, InstallJavaStep::FetchingMetadata);
             let mut last = 0;
             let downloaded = |current: u64, total: u64| {
                 let done = total > 0 && current >= total;
@@ -209,8 +211,12 @@ impl Games {
 }
 
 fn move_bar(bar: &LoadingBarId, percent: f64, done: bool) {
-    let message = done.then_some("Extracting java");
-    if let Err(error) = emit_loading(bar, percent, message) {
+    let message = if done {
+        "Extracting java"
+    } else {
+        "Downloading java version"
+    };
+    if let Err(error) = emit_loading(bar, percent, Some(message)) {
         tracing::debug!("The loading bar of Java is gone: {error:#}");
     }
 }

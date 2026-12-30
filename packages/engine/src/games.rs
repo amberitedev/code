@@ -171,6 +171,7 @@ impl Games {
         game: &Game,
         existing: Existing,
     ) -> crate::Result<ResolvedVersion> {
+        let _installing = self.store.runtime_cache_lock.read().await;
         let server_profiles = std::env::var("AMBERITE_SERVER_META_URL");
         let info = VersionInfo {
             folders: &self.directories.game_folders(),
@@ -215,7 +216,12 @@ impl Games {
             else {
                 continue;
             };
-            if !refreshed.insert((game.id(), side)) {
+            let file = self.directories.version_info_file(
+                &game.id(),
+                game.loader.is_some(),
+                side,
+            );
+            if !refreshed.insert(file) {
                 continue;
             }
             if let Err(error) = self.info(&game, Existing::Replace).await {
