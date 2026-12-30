@@ -44,7 +44,7 @@ impl Core {
         call: RpcContext,
     ) -> Result<(), Failure<FollowInstanceError>> {
         let caller = self.on_server(&call, &id).await?;
-        let decided = self.servers.generation(&id);
+        let stops = self.servers.owner_stops(&id);
         if self.servers.engine_installing(&id) {
             return Err(busy(&id, ServerError::Installing));
         }
@@ -81,11 +81,7 @@ impl Core {
         .await
         .map_err(die)?;
         // A Stop pressed while this read the version came last, so it stays off.
-        let stopped = self.servers.generation(&id) != decided
-            && !matches!(
-                self.servers.phase(&id),
-                Some(Phase::Starting | Phase::Running)
-            );
+        let stopped = self.servers.owner_stops(&id) != stops;
         if stopped {
             self.servers.take_start_after(&id).await.map_err(die)?;
         }

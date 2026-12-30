@@ -186,6 +186,8 @@ pub struct Servers {
     retries: Mutex<HashMap<String, (String, u64)>>,
     /// How many owner actions each server has seen. Only taken while `live` is held.
     owner_actions: Mutex<HashMap<String, u64>>,
+    /// How often the owner stopped or killed each server.
+    owner_stops: Mutex<HashMap<String, u64>>,
     /// Sent on every change to `live`, `retries` and `copying`. See [`Servers::changes`].
     changed: notify::Sender<()>,
     usage: Mutex<usage::Usage>,
@@ -262,6 +264,7 @@ impl Servers {
             gave_up: Mutex::default(),
             retries: Mutex::default(),
             owner_actions: Mutex::default(),
+            owner_stops: Mutex::default(),
             changed: notify::channel(()).0,
             usage: Mutex::default(),
             recorder,
@@ -506,6 +509,17 @@ impl Servers {
         .bind(id)
         .fetch_one(&self.db)
         .await
+    }
+
+    pub(crate) fn owner_stops(&self, id: &str) -> u64 {
+        let stops = self.owner_stops.lock().expect("not poisoned");
+        stops.get(id).copied().unwrap_or(0)
+    }
+
+    /// Counted before `start_after` is cleared, so what sets that sees one of the two.
+    fn owner_stopped(&self, id: &str) {
+        let mut stops = self.owner_stops.lock().expect("not poisoned");
+        *stops.entry(id.into()).or_default() += 1;
     }
 
     /// Whether the server was to start again after its update, which it no longer is.
@@ -804,6 +818,7 @@ impl Servers {
     /// waiting to start again after a crash, an update or for a restart stays stopped. Refused
     /// while a backup copies it.
     pub async fn stop(&self, id: &str) -> Result<(), ServerError> {
+        self.owner_stopped(id);
         self.restarting().remove(id);
         let update = self.take_start_after(id).await;
         let stopped = self.stop_inner(id, matches!(update, Ok(true))).await;
@@ -873,6 +888,7 @@ impl Servers {
     /// Kill the server's Java now. A server waiting to start again after a crash, an update or for
     /// a restart stays stopped.
     pub async fn kill(&self, id: &str) -> Result<(), ServerError> {
+        self.owner_stopped(id);
         self.restarting().remove(id);
         let update = self.take_start_after(id).await;
         let cancelled = self.owner_acted(id) || matches!(update, Ok(true));

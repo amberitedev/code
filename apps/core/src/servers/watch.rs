@@ -587,6 +587,10 @@ impl Servers {
         }
     }
 
+    pub(crate) fn pretend_stopping(&self, id: &str) {
+        self.live().insert(id.into(), Phase::Stopping);
+    }
+
     pub(crate) fn pretend_ended(&self, id: &str) {
         PRETENDED.lock().unwrap().remove(id);
         self.live().remove(id);

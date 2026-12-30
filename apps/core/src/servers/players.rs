@@ -28,6 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use copal_run::RemoteError;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -528,42 +529,38 @@ impl Servers {
     }
 
     /// Runs a command the owner gives. Whom they ban or make an operator with it, Core no longer
-    /// takes back, unless the command fails.
+    /// takes back.
     pub async fn owner_command(
         &self,
         id: &str,
         command: &str,
     ) -> Result<String, ServerError> {
-        let decided = self.owner_decides(id, command).await?;
-        let answer = self.command(id, command, None).await;
-        if answer.is_err() {
-            for (list, account) in decided {
-                self.now_unconfirmed(id, list, &account).await?;
-            }
-        }
-        answer
-    }
-
-    async fn owner_decides(
-        &self,
-        id: &str,
-        command: &str,
-    ) -> Result<Vec<(List, Account)>, ServerError> {
         let mut words = command.trim_start_matches('/').split_whitespace();
-        let decides = match words.next() {
-            Some("ban" | "minecraft:ban") => List::Bans,
-            Some("op" | "minecraft:op") => List::Ops,
-            _ => return Ok(Vec::new()),
+        let on = match words.next() {
+            Some("ban" | "minecraft:ban") => Some(List::Bans),
+            Some("op" | "minecraft:op") => Some(List::Ops),
+            _ => None,
         };
         let name = words.next().unwrap_or_default();
         let mut decided = self.unconfirmed(id).await?;
         decided.retain(|(list, account)| {
-            *list == decides && account.name.eq_ignore_ascii_case(name)
+            Some(*list) == on && account.name.eq_ignore_ascii_case(name)
         });
+        if decided.is_empty() {
+            return self.command(id, command, None).await;
+        }
+        // Core may be taking it back right now, and would undo this too.
+        let _lists = self.lists.lock().await;
+        let answer = match self.command(id, command, Some(ANSWERS_WITHIN)).await
+        {
+            // A frozen game does it once it goes on.
+            Err(ServerError::Minecraft(RemoteError::TimedOut)) => String::new(),
+            answer => answer?,
+        };
         for (list, account) in &decided {
             self.settled(id, *list, account).await?;
         }
-        Ok(decided)
+        Ok(answer)
     }
 
     async fn take_back_from_game(
@@ -577,15 +574,6 @@ impl Servers {
             List::Ops => "deop",
             List::Bans | List::Whitelist => "pardon",
         };
-        // The owner may have decided meanwhile.
-        if !self
-            .unconfirmed(id)
-            .await?
-            .iter()
-            .any(|(on, known)| *on == list && known.id == account.id)
-        {
-            return Ok(());
-        }
         // It does what it is told in order: with this answered, nothing comes any more.
         if let Some(command) = about(command, &account.name, "")
             && self.tell_running(id, &command).await?.is_none()
@@ -636,23 +624,6 @@ impl Servers {
                 Some((list, Account { id, name }))
             })
             .collect())
-    }
-
-    /// Whether the game puts `account` on `list` is not known, also by a Core that stops meanwhile.
-    async fn now_unconfirmed(
-        &self,
-        id: &str,
-        list: List,
-        account: &Account,
-    ) -> Result<(), ServerError> {
-        sqlx::query("INSERT OR REPLACE INTO unconfirmed VALUES (?, ?, ?, ?)")
-            .bind(id)
-            .bind(list.json())
-            .bind(&account.id)
-            .bind(&account.name)
-            .execute(&self.db)
-            .await?;
-        Ok(())
     }
 
     /// Whether the game put `account` on `list` is known.
@@ -1248,7 +1219,16 @@ impl Servers {
                 files.is(entry, &account) || entry.is_called(&account.name)
             });
         if is_new {
-            self.now_unconfirmed(id, *list, &account).await?;
+            // First, so a Core that stops meanwhile still knows.
+            sqlx::query(
+                "INSERT OR REPLACE INTO unconfirmed VALUES (?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(list.json())
+            .bind(&account.id)
+            .bind(&account.name)
+            .execute(&self.db)
+            .await?;
         }
         let told = self.tell_running(id, &command).await;
         if let Ok(None) = told {
@@ -1421,8 +1401,6 @@ async fn profile(path: &str) -> Result<Option<Account>, LookupFailed> {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::Ordering;
-
-    use copal_run::RemoteError;
 
     use super::*;
     use crate::{daemon::paths::Paths, db, servers::watch::Minecraft};
@@ -1811,7 +1789,7 @@ mod tests {
         }
 
         fn does(&self, line: &str) {
-            let mut words = line.splitn(3, ' ');
+            let mut words = line.trim_start_matches('/').splitn(3, ' ');
             let (command, name) = (words.next().unwrap(), words.next());
             let (list, adds) = match command {
                 "ban" => (List::Bans, true),
@@ -1887,12 +1865,10 @@ mod tests {
         };
         let game = Freezes::start(&servers, &id).await;
         servers.ban(&id, &vandal, None).await.unwrap_err();
-        servers.owner_command(&id, "ban Vandal").await.unwrap_err();
-        assert_eq!(servers.unconfirmed(&id).await.unwrap().len(), 1);
+        servers.owner_command(&id, "/ban vandal").await.unwrap();
         game.goes_on();
-        servers.owner_command(&id, "ban Vandal").await.unwrap();
         servers.check_players(&id).await;
-        assert_eq!(names(&files, List::Bans), ["Griefer", "Vandal"]);
+        assert_eq!(names(&files, List::Bans), ["Griefer", "vandal"]);
 
         let game = Freezes::start(&servers, &id).await;
         let made = servers.set_operator(&id, &friend.id, true).await;

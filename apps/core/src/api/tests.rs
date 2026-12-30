@@ -1360,6 +1360,30 @@ async fn a_version_that_failed_is_refused_a_second_and_applies_on_a_retry() {
     assert_eq!(stub::left(&core.server), 0);
 }
 
+#[tokio::test]
+async fn a_push_while_the_server_stops_for_another_starts_it_again() {
+    let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
+    let core = core_with_backend(Some(&share_versions(version).await)).await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    core.state.servers.pretend_running(&core.server);
+    core.state.servers.pretend_stopping(&core.server);
+    for _ in 0..2 {
+        owner
+            .call(FollowInstance {
+                restart: true,
+                ..follow_instance(&core, "share")
+            })
+            .await
+            .unwrap();
+        let starts = core.count("SELECT start_after FROM follows").await;
+        assert_eq!(starts, 1);
+    }
+    let stopped = core.state.servers.stop(&core.server).await;
+    assert!(stopped.is_err(), "no Java runs");
+    let starts = core.count("SELECT start_after FROM follows").await;
+    assert_eq!(starts, 0);
+}
+
 rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
 use engine_rpcs::{ApplyShareResume, WatchInstances, WatchWorkflows};
 

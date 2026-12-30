@@ -741,9 +741,14 @@ pub async fn stop(
         // Core only takes this for one that was to start again, after an update or a crash.
         match power(client, server, PowerAction::Stop).await {
             Ok(()) => off.push(format!("{name} is off, and now stays off.")),
-            Err(error) if !is_busy(&error) => return Err(error),
-            Err(_) if every => {}
-            Err(_) => off.push(format!("{name} is already stopped.")),
+            Err(error) if is_busy(&error) => {
+                if !every {
+                    off.push(format!("{name} is already stopped."));
+                }
+            }
+            // The ones that run still have to stop.
+            Err(error) if every => off.push(format!("{name}: {error}")),
+            Err(error) => return Err(error),
         }
     }
     if chosen.is_empty() {
