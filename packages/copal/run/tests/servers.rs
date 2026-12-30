@@ -460,8 +460,10 @@ async fn a_cut_write_leaves_the_old_data(name: &'static str) {
         assert!(!left.ends_with(".copal-run"), "{name} left {left}");
     }
     server.stop().await.unwrap();
-    test.wait(&server, "stop", async |server| !server.is_running().unwrap())
-        .await;
+    test.wait(&server, "stop", async |server| {
+        !server.is_running().unwrap()
+    })
+    .await;
     assert_eq!(test.ended().await, End::Stopped);
 }
 
@@ -804,7 +806,14 @@ impl Test {
         if old {
             ping = ping.protocol_before_1_7(78);
         }
-        let status = ping.send().await.unwrap();
+        // Minecraft only counts its players from the first tick on.
+        let mut answer = None;
+        until(Duration::from_secs(10), async || {
+            answer = Some(ping.send().await.unwrap());
+            answer.as_ref().unwrap().players.is_some()
+        })
+        .await;
+        let status = answer.unwrap();
         let players = status.players.as_ref().unwrap();
         assert_eq!((players.online, players.max), (0, 20), "{}", self.name);
         assert!(status.description.is_some(), "{}", self.name);
