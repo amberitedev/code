@@ -894,6 +894,13 @@ impl Servers {
         line: &str,
         within: Option<Duration>,
     ) -> Result<String, ServerError> {
+        #[cfg(test)]
+        {
+            let game = watch::PRETENDED.lock().unwrap().get(id).cloned();
+            if let Some(game) = game {
+                return Ok(game.told(line)?);
+            }
+        }
         let java = self.minecraft(id)?;
         let answer = match within {
             Some(within) => java.run_within(line, within).await,

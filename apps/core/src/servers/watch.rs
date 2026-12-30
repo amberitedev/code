@@ -156,7 +156,9 @@ impl Servers {
     /// Run `run_id` ended and is recorded: let go of the server and start it again after a crash,
     /// unless it was to stop. `generation` is its owner-action count from when it still ran.
     async fn ended(&self, id: &str, run_id: &str, generation: u64) {
-        if self.let_go(id) != Some(Phase::Stopping) {
+        let phase = self.let_go(id);
+        self.check_players(id).await;
+        if phase != Some(Phase::Stopping) {
             self.after_crash(id, run_id, generation).await;
         }
     }
@@ -550,6 +552,18 @@ impl Servers {
     }
 }
 
+/// Stands in for Minecraft in tests.
+#[cfg(test)]
+pub(super) trait Minecraft: Send + Sync {
+    fn told(&self, line: &str) -> Result<String, RemoteError>;
+}
+
+/// The one of each server that has one.
+#[cfg(test)]
+pub(super) static PRETENDED: std::sync::Mutex<
+    std::collections::BTreeMap<String, Arc<dyn Minecraft>>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 #[cfg(test)]
 impl Servers {
     /// Pretend a new run of the server started, as far as Core's own records go. It has no Java,
@@ -563,17 +577,23 @@ impl Servers {
     }
 
     pub(crate) fn pretend_ended(&self, id: &str) {
+        PRETENDED.lock().unwrap().remove(id);
         self.live().remove(id);
         self.watched().remove(id);
         let _ = self.events.send(Lifecycle::Ended(id.into()));
     }
 
-    pub(super) fn pretend_frozen(&self, id: &str) {
+    pub(super) fn pretend_frozen(&self, id: &str, frozen: bool) {
         if let Some(watched) = self.watched().get_mut(id) {
-            watched.insight.frozen = true;
+            watched.insight.frozen = frozen;
             // Nobody follows this run, so nobody finds it well again.
             watched.run = u64::MAX;
         }
+    }
+
+    /// Has `game` answer the commands of a pretended run.
+    pub(super) fn pretend_game(&self, id: &str, game: Arc<dyn Minecraft>) {
+        PRETENDED.lock().unwrap().insert(id.to_owned(), game);
     }
 
     pub(super) fn pretend_online(&self, id: &str, name: &str) {
