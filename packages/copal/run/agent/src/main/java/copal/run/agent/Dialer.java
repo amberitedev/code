@@ -101,7 +101,7 @@ final class Dialer {
             OutputStream out = socket.getOutputStream();
             Proof.prove(in, out, ByteBuffer.allocate(2).putShort((short) port).array(), token);
             socket.setSoTimeout(0);
-            new Connection(in, out, socket, remote).serve();
+            new Connection(in, out, socket, remote, token).serve();
         }
     }
 
@@ -110,7 +110,7 @@ final class Dialer {
         try (Pipe pipe = new Pipe(name)) {
             DataInputStream in = new DataInputStream(pipe.in);
             Proof.prove(in, pipe.out, name.getBytes(StandardCharsets.UTF_8), token);
-            new Connection(in, pipe.out, pipe.out, remote).serve();
+            new Connection(in, pipe.out, pipe.out, remote, token).serve();
         }
     }
 }
