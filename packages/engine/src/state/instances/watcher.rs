@@ -37,7 +37,7 @@ pub struct FileWatcher {
 struct Watching {
     folder: PathBuf,
     side: Side,
-    /// The folder above, which tells when the instance's own is put in place again.
+    /// The folder above, only while the instance's own is gone: it tells when that is back.
     above: Option<WatchStream>,
     own: Option<WatchStream>,
     inside: HashMap<&'static str, WatchStream>,
@@ -55,12 +55,9 @@ type Told = Option<rsfx::file_system::Result<WatchEvent>>;
 impl Watching {
     async fn start(folder: PathBuf, side: Side) -> Self {
         let mut watching = Self {
-            above: match folder.parent() {
-                Some(above) => open(above, false).await,
-                None => None,
-            },
             folder,
             side,
+            above: None,
             own: None,
             inside: HashMap::new(),
         };
@@ -72,6 +69,17 @@ impl Watching {
     async fn open_own(&mut self) {
         // First, so a folder made while the others are opened is seen.
         self.own = open(&self.folder, false).await;
+        self.above = None;
+        if self.own.is_none()
+            && let Some(above) = self.folder.parent()
+        {
+            self.above = open(above, false).await;
+            // It may have come back just before.
+            self.own = open(&self.folder, false).await;
+            if self.own.is_some() {
+                self.above = None;
+            }
+        }
         self.inside.clear();
         for name in watched_subpaths(self.side) {
             self.open_inside(name).await;
@@ -154,6 +162,10 @@ impl Watching {
                     changes.note_all(&self.folder);
                 }
             }
+            Source::Own if path.as_os_str().is_empty() => {
+                self.open_own().await;
+                changes.note_all(&self.folder);
+            }
             Source::Own => {
                 match (self.watched_name(&path), kind) {
                     (Some(name), Kind::Created) => self.open_inside(name).await,
@@ -211,7 +223,7 @@ pub(crate) struct Changes {
     worlds: bool,
     screenshots: bool,
     crashed: bool,
-    /// Worlds whose `level.dat` changed, or that went.
+    /// Worlds whose `level.dat` changed or went.
     touched_worlds: BTreeSet<String>,
     /// The names in the instance's folder that changed or hold a change, except content.
     names: BTreeSet<String>,
@@ -244,7 +256,6 @@ impl Changes {
     fn note(&mut self, path: &Path, kind: Kind) {
         let mut names = path.iter();
         let Some(first) = names.next() else {
-            self.list = true;
             return;
         };
         if content_folders(self.side).any(|folder| first == folder) {
@@ -263,8 +274,9 @@ impl Changes {
             let is_level = path.file_name() == Some(OsStr::new("level.dat"));
             let is_gone = kind == Kind::Removed && names.next().is_none();
             self.worlds |= world.is_none() || is_level || is_gone;
+            // Not one that is gone as a whole: it may only be moved away for a moment.
             if let Some(world) = world
-                && (is_level || is_gone)
+                && is_level
             {
                 self.touched_worlds
                     .insert(world.to_string_lossy().into_owned());
@@ -320,14 +332,11 @@ impl Changes {
         } else if self.list {
             changes::content(pool, id);
         }
-        match self.names.is_empty() {
-            true => changes::files(pool, id),
-            false => changes::paths(
-                pool,
-                &engine.feeds,
-                id,
-                self.names.into_iter().collect(),
-            ),
+        if self.names.is_empty() {
+            changes::files(pool, id);
+        } else {
+            let names = self.names.into_iter().collect();
+            changes::paths(pool, &engine.feeds, id, names);
         }
     }
 }
@@ -431,7 +440,15 @@ pub(crate) async fn watch_instances_init(
     };
 
     for instance in instances {
+        // One made since the list was read is watched already, and one removed since is not to be.
+        if watcher.watching.has(&instance.id) {
+            continue;
+        }
         watch_instance_folder(&instance, watcher, dirs).await;
+        let row = instance_rows::get_instance_by_id(&instance.id, pool).await;
+        if matches!(row, Ok(None)) {
+            unwatch_instance_folder(&instance, watcher).await;
+        }
     }
 }
 
@@ -674,16 +691,19 @@ mod tests {
     /// As an update does that moves files in as one step, and a restore.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_folder_that_went_and_came_back_is_still_watched() {
-        /// Follows the watches until `source` told that `name` was made.
-        async fn until(watching: &mut Watching, source: Source, name: &str) {
+        /// Follows the watches until `source` told `event`.
+        async fn until(
+            watching: &mut Watching,
+            source: Source,
+            event: WatchEvent,
+        ) {
             let mut changes =
                 Changes::new("a".into(), Side::Client, PathBuf::new());
             let found = async {
                 loop {
                     let (from, told) = watching.next().await;
                     let is_it = from == source
-                        && matches!(&told, Some(Ok(WatchEvent::Create(path)))
-                            if path == Path::new(name));
+                        && matches!(&told, Some(Ok(told)) if *told == event);
                     watching.follow(from, told, &mut changes).await;
                     if is_it {
                         return;
@@ -692,7 +712,16 @@ mod tests {
             };
             tokio::time::timeout(Duration::from_secs(60), found)
                 .await
-                .unwrap_or_else(|_| panic!("{source:?} did not tell {name}"));
+                .unwrap_or_else(|_| {
+                    panic!("{source:?} did not tell {event:?}")
+                });
+        }
+
+        /// Whether a new file in `mods` is told.
+        async fn is_watched(watching: &mut Watching, file: String) {
+            write(&watching.folder.join("mods").join(&file));
+            let made = WatchEvent::Create(file.into());
+            until(watching, Source::Inside("mods"), made).await;
         }
 
         let tmp = tempfile::tempdir().unwrap();
@@ -700,22 +729,28 @@ mod tests {
         let mods = folder.join("mods");
         write(&mods.join("old.jar"));
         let mut watching = Watching::start(folder.clone(), Side::Client).await;
+        let gone = || WatchEvent::Remove(PathBuf::new());
         for round in 0..3 {
             let new = tmp.path().join("new");
             write(&new.join("new.jar"));
             std::fs::rename(&mods, tmp.path().join(round.to_string())).unwrap();
             std::fs::rename(&new, &mods).unwrap();
-            until(&mut watching, Source::Own, "mods").await;
-            let file = format!("moved {round}.jar");
-            write(&mods.join(&file));
-            until(&mut watching, Source::Inside("mods"), &file).await;
+            let made = WatchEvent::Create("mods".into());
+            until(&mut watching, Source::Own, made).await;
+            is_watched(&mut watching, format!("moved {round}.jar")).await;
 
+            // Back before anyone looked, and then only later.
             std::fs::remove_dir_all(&folder).unwrap();
             write(&mods.join("restored.jar"));
-            until(&mut watching, Source::Above, "Survival").await;
-            let file = format!("restored {round}.jar");
-            write(&mods.join(&file));
-            until(&mut watching, Source::Inside("mods"), &file).await;
+            until(&mut watching, Source::Own, gone()).await;
+            is_watched(&mut watching, format!("restored {round}.jar")).await;
+
+            std::fs::remove_dir_all(&folder).unwrap();
+            until(&mut watching, Source::Own, gone()).await;
+            write(&mods.join("later.jar"));
+            let made = WatchEvent::Create("Survival".into());
+            until(&mut watching, Source::Above, made).await;
+            is_watched(&mut watching, format!("later {round}.jar")).await;
         }
     }
 
