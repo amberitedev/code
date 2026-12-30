@@ -456,42 +456,80 @@ pub async fn finish(file: &mut tokio::fs::File) -> std::io::Result<()> {
     file.sync_all().await
 }
 
-/// Waits until `files`, which are in `root`, and their names are on disk.
-pub fn sync_files(root: &Path, files: &[PathBuf]) -> std::io::Result<()> {
+/// Waits until everything at each of `paths` is on disk, and their names up to `root`. For one that
+/// is gone, that is its folder. Goes on past what fails, and returns the first error.
+pub fn sync_files(root: &Path, paths: &[PathBuf]) -> std::io::Result<()> {
+    let mut result = Ok(());
     let mut folders = BTreeSet::new();
-    for file in files {
-        sync_file(file)?;
-        let above = file.ancestors().skip(1);
+    for path in paths {
+        result = result.and(unless_gone(sync_tree(path)));
+        folders.extend(path.parent());
+        let above = path.ancestors().skip(1);
         folders.extend(above.take_while(|folder| folder.starts_with(root)));
     }
-    folders.into_iter().try_for_each(sync_dir)
+    for folder in folders {
+        result = result.and(unless_gone(sync_dir(folder)));
+    }
+    result
 }
 
-/// Waits until everything at `path` is on disk.
-pub fn sync_tree(path: &Path) -> std::io::Result<()> {
-    if !std::fs::symlink_metadata(path)?.is_dir() {
-        return sync_file(path);
+fn unless_gone(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        result => result,
     }
-    for entry in std::fs::read_dir(path)? {
-        sync_tree(&entry?.path())?;
-    }
-    sync_dir(path)
 }
 
-fn sync_file(path: &Path) -> std::io::Result<()> {
-    // Windows syncs only a file opened for writing, which a read-only one cannot be.
-    if cfg!(windows)
-        && std::fs::symlink_metadata(path)?.permissions().readonly()
-    {
+fn sync_tree(path: &Path) -> std::io::Result<()> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    let mut result = Ok(());
+    if metadata.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            result = result.and(unless_gone(sync_tree(&entry?.path())));
+        }
+    } else if !metadata.is_file() {
+        // A link may lead out of the folder, or nowhere.
         return Ok(());
     }
-    patient(&path.to_string_lossy(), || {
-        std::fs::File::options()
-            .read(true)
-            .write(cfg!(windows))
-            .open(path)?
-            .sync_all()
-    })
+    result.and(patient(&path.to_string_lossy(), || flush_path(path)))
+}
+
+/// Puts one file or folder on disk:
+///
+/// - Linux and other Unix: `fsync`, the same as `sync_all`.
+/// - macOS: `fsync`, as `sync_all` is a slow `F_FULLFSYNC` that flushes the
+///   drive's cache. Issue that once after every path is flushed.
+/// - Windows: `sync_all` (`FlushFileBuffers`) on files. Directories can't be
+///   flushed there and are skipped.
+pub(crate) fn flush_path(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let file = std::fs::File::open(path)?;
+        rustix::fs::fsync(&file)?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let metadata = std::fs::metadata(path)?;
+        if metadata.is_dir() {
+            return Ok(());
+        }
+        let permissions = metadata.permissions();
+        if permissions.readonly() {
+            let mut writable = permissions.clone();
+            #[allow(clippy::permissions_set_readonly_false)]
+            writable.set_readonly(false);
+            std::fs::set_permissions(path, writable)?;
+        }
+        let result = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.sync_all());
+        if permissions.readonly() {
+            std::fs::set_permissions(path, permissions)?;
+        }
+        result
+    }
 }
 
 pub async fn copy(
