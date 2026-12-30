@@ -11,6 +11,8 @@ mod end;
 mod files;
 mod java;
 mod output;
+#[cfg(windows)]
+mod pipe;
 mod process;
 mod remote;
 mod server;
@@ -18,6 +20,8 @@ mod server;
 pub use end::End;
 pub use java::{Java, JavaError};
 pub use output::Output;
+#[cfg(windows)]
+pub use pipe::Pipe;
 pub use process::CannotTell;
 pub use remote::{Event, Events, RemoteError, State, Stats};
 pub use server::{FindError, Launch, Server, Start, StartError};
