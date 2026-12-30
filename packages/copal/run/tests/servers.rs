@@ -49,11 +49,6 @@ macro_rules! servers {
             async fn tells_how_it_ended() {
                 super::run($folder, &ONE_AT_A_TIME, super::tells_how_it_ended).await;
             }
-
-            #[tokio::test]
-            async fn never_runs_without_a_record() {
-                super::run($folder, &ONE_AT_A_TIME, super::never_runs_without_a_record).await;
-            }
         }
     )*};
 }
@@ -93,6 +88,17 @@ mod vanilla_1_7_10 {
             "vanilla-1.7.10",
             &ONE_AT_A_TIME,
             super::takes_no_commands_in_its_last_save,
+        )
+        .await;
+    }
+
+    /// This happens before Minecraft loads, so it is the same for every server.
+    #[tokio::test]
+    async fn never_runs_without_a_record() {
+        super::run(
+            "vanilla-1.7.10",
+            &ONE_AT_A_TIME,
+            super::never_runs_without_a_record,
         )
         .await;
     }
@@ -428,14 +434,16 @@ async fn tells_how_it_ended(name: &'static str) {
 /// so the two would share a world.
 async fn never_runs_without_a_record(name: &'static str) {
     let test = Test::new(name);
+    let printed = test.folder.join("unrecorded.log");
+    let output = fs::File::create(&printed).unwrap();
     let (sender, started) = mpsc::channel();
     let start = test.launch(Duration::ZERO).start_with(move |launch| {
         let java = Command::new(launch.java)
             .args(launch.args)
             .current_dir(launch.folder)
             .stdin(Stdio::null())
-            .stdout(launch.output.try_clone()?)
-            .stderr(launch.output)
+            .stdout(output.try_clone()?)
+            .stderr(output)
             .spawn()?;
         sender.send(java).unwrap();
         Ok(i32::MAX as u32)
@@ -451,8 +459,11 @@ async fn never_runs_without_a_record(name: &'static str) {
     if !ended {
         java.kill().unwrap();
         java.wait().unwrap();
-        panic!("{name} runs, and nobody can find it");
     }
+    // Two that both run Minecraft fight over the port, so one of them ends anyway.
+    let printed = fs::read_to_string(printed).unwrap();
+    assert!(printed.contains("Nobody wrote down"), "{name}: {printed}");
+    assert!(!printed.contains("minecraft server"), "{name}: {printed}");
     test.wait_until_ready(&server).await;
     server.stop().await.unwrap();
     test.wait(&server, "stop", async |server| {
@@ -472,23 +483,27 @@ async fn takes_no_commands_in_its_last_save(name: &'static str) {
     test.wait_until_ready(&server).await;
     assert!(matches!(server.stats().await, Err(RemoteError::Refused(_))));
     server.stop().await.unwrap();
-    let mut answers = Vec::new();
-    let gone = until(LIMIT, async || {
-        // Again and again, as its last save does not take long.
-        for _ in 0..1000 {
+    let mut refused = false;
+    // Without a break, as its last save does not take long.
+    let ends = async {
+        loop {
             match server.run("list").await {
-                Err(RemoteError::Disconnected) => return true,
-                answer => answers.push(answer.is_ok()),
+                Ok(_) => assert!(!refused, "{name} took a command again"),
+                Err(RemoteError::Refused(_)) if !refused => {
+                    refused = true;
+                    // It may be gone before it answers.
+                    let _ = server.stop().await;
+                }
+                Err(RemoteError::Refused(_)) => {}
+                Err(RemoteError::Disconnected | RemoteError::Unreachable) => {
+                    return;
+                }
+                Err(error) => panic!("{name}: {error}"),
             }
         }
-        false
-    })
-    .await;
-    assert!(gone, "{name} did not stop");
-    let refused = answers.iter().position(|answered| !answered);
-    let refused = refused.expect("it says no while it saves");
-    assert!(!answers[refused..].contains(&true), "{name}: {answers:?}");
-    server.stop().await.unwrap_err();
+    };
+    clock::timeout(LIMIT, ends).await.expect("it stops");
+    assert!(refused, "{name} says no while it saves");
     test.wait(&server, "stop", async |server| {
         !server.is_running().unwrap()
     })

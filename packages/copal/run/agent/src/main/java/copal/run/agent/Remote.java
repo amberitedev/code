@@ -69,13 +69,14 @@ final class Remote {
                 return;
             }
         } catch (Throwable error) {
-            // Asked twice. Exiting now would get in the way of the last save.
-            if (stops || Minecraft.stopping()) {
-                return;
+            if (!stops && !Minecraft.stopping()) {
+                System.err.println("[copal-run] The stop command failed, exiting instead: " + error);
             }
-            System.err.println("[copal-run] The stop command failed, exiting instead: " + error);
         }
-        System.exit(0);
+        // Asked twice, or it stops by itself. Exiting would get in the way of the last save.
+        if (!stops && !Minecraft.stopping()) {
+            System.exit(0);
+        }
     }
 
     synchronized void count(int change) {
