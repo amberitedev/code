@@ -315,20 +315,22 @@ impl Modrinth {
     }
 
     /// What the store already holds of [`updates`](Self::updates), without asking Modrinth.
-    pub fn stored_updates(
+    pub async fn stored_updates(
         &self,
         files: &[FileUpdates],
-    ) -> HashMap<String, Vec<Version>> {
+    ) -> crate::Result<HashMap<String, Vec<Version>>> {
         let store = self.persistence.make::<FileUpdates>(STORE, time_to_live);
-        files
+        let exits = store.get_many(files).await?;
+        Ok(files
             .iter()
-            .filter_map(|file| match store.get(file)? {
+            .zip(exits)
+            .filter_map(|(file, exit)| match exit? {
                 Exit::Success { value } if !value.is_empty() => {
                     Some((file.hash.clone(), value))
                 }
                 _ => None,
             })
-            .collect()
+            .collect())
     }
 
     /// The successes of `keys`, in order. A key Modrinth has nothing for is left out.
@@ -363,7 +365,9 @@ impl Modrinth {
         }
         if self.fresh {
             let store = self.persistence.make::<K>(STORE, time_to_live);
-            keys.iter().for_each(|key| store.remove(key));
+            for key in &keys {
+                store.remove(key).await?;
+            }
         }
         let failure = Mutex::new(None);
         // Boxed: callers nest several of these, and unboxed they overflow a worker's stack.
@@ -690,7 +694,8 @@ mod tests {
         .unwrap();
         for case in cases {
             let page = BackingPersistence::memory();
-            page.make(STORE).set(&case.key, case.stored.clone(), None);
+            let stored = case.stored.clone();
+            page.make(STORE).set(&case.key, stored, None).await.unwrap();
             let modrinth = Modrinth::new(page, Sessions::new(None), None);
             let found = modrinth.project(&case.lookup).await.unwrap();
             assert_eq!(found.is_some(), case.stored["_tag"] == "Success");
@@ -703,8 +708,10 @@ mod tests {
             Persistence::new(rust.clone())
                 .make(STORE, time_to_live)
                 .set(&request, &exit)
+                .await
                 .unwrap();
-            assert_eq!(rust.make(STORE).get(&case.key), Some(case.stored));
+            let written = rust.make(STORE).get(&case.key).await.unwrap();
+            assert_eq!(written, Some(case.stored));
         }
     }
 }

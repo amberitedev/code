@@ -49,12 +49,12 @@ async fn modrinth_host(
 }
 
 /// Modrinth already answered that `key` has no such thing.
-fn not_found(page: &BackingPersistence, key: &str, tag: &str) {
-    page.make("modrinth").set(
-        key,
-        json!({"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {"_tag": tag}}]}),
-        None,
-    );
+async fn not_found(page: &BackingPersistence, key: &str, tag: &str) {
+    let cause = json!([{ "_tag": "Fail", "error": { "_tag": tag } }]);
+    page.make("modrinth")
+        .set(key, json!({ "_tag": "Failure", "cause": cause }), None)
+        .await
+        .unwrap();
 }
 
 fn toggle(path: &str) -> ToggleProject {
@@ -248,7 +248,7 @@ async fn a_frozen_file_keeps_its_version() {
 async fn a_version_modrinth_does_not_have_is_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let (_, client, page) = modrinth_host(dir.path(), Side::Client).await;
-    not_found(&page, "GetVersion:v", "VersionNotFound");
+    not_found(&page, "GetVersion:v", "VersionNotFound").await;
 
     let version = AddProjectFromVersion {
         instance_id: "mine".into(),
@@ -270,11 +270,14 @@ async fn a_project_with_no_version_for_the_instance_has_no_compatible_one() {
         "featured": false, "date_published": "2020-01-01T00:00:00Z", "downloads": 0,
         "loaders": ["forge"], "game_versions": ["1.12.2"], "dependencies": [], "files": [],
     });
-    page.make("modrinth").set(
-        "GetProjectVersions:p",
-        json!({"_tag": "Success", "value": [version]}),
-        None,
-    );
+    page.make("modrinth")
+        .set(
+            "GetProjectVersions:p",
+            json!({"_tag": "Success", "value": [version]}),
+            None,
+        )
+        .await
+        .unwrap();
 
     let install = InstallProjectWithDependencies {
         instance_id: "mine".into(),
@@ -303,11 +306,10 @@ async fn an_install_that_fails_after_it_is_planned_says_so() {
         ("GetProjectVersions:p", json!([version])),
         ("GetVersion:v", version.clone()),
     ] {
-        page.make("modrinth").set(
-            key,
-            json!({"_tag": "Success", "value": value}),
-            None,
-        );
+        page.make("modrinth")
+            .set(key, json!({"_tag": "Success", "value": value}), None)
+            .await
+            .unwrap();
     }
 
     let install = InstallProjectWithDependencies {
@@ -333,8 +335,8 @@ async fn a_linked_modpack_modrinth_no_longer_has_is_not_found() {
         ..Default::default()
     };
     crate::instance::edit(&engine, "mine", link).await.unwrap();
-    not_found(&page, "GetProject:p", "ProjectNotFound");
-    not_found(&page, "GetVersion:v", "VersionNotFound");
+    not_found(&page, "GetProject:p", "ProjectNotFound").await;
+    not_found(&page, "GetVersion:v", "VersionNotFound").await;
 
     let modpack = GetLinkedModpack {
         instance_id: "mine".into(),
