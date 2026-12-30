@@ -125,9 +125,7 @@ impl Workflows {
         engine: &Engine,
         payload: &K,
     ) -> crate::Result<()> {
-        let execution_id = self.engine.execution_id(payload);
-        let started = self.engine.payload::<K>(&execution_id).await?.is_some();
-        if K::MAKES_INSTANCE && !started {
+        if K::MAKES_INSTANCE {
             let id = payload.instance_id();
             let taken = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
                 id,
@@ -141,9 +139,10 @@ impl Workflows {
                 .into());
             }
         }
-        if !started && self.runs.paused(payload.instance_id()) {
+        if self.runs.paused(payload.instance_id()) {
             return Err(crate::ErrorKind::InstallPaused.into());
         }
+        let execution_id = self.engine.execution_id(payload);
         self.runs.begin(payload.row(&execution_id));
         Ok(())
     }
