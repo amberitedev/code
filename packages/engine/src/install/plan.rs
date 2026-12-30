@@ -81,16 +81,15 @@ pub(crate) enum FileChange {
     },
     /// Adds to the server's `server.properties` what only the one at `entry` of the pack sets.
     FillProperties { entry: usize },
-    /// Deletes what the pack no longer has, at `path`, while it is still as `row` says.
-    Remove { path: String, row: TrackedFile },
+    /// Deletes a file the pack no longer has, on or off, while it is still as its row says.
+    Remove(TrackedFile),
 }
 
 impl FileChange {
     pub(crate) fn path(&self) -> &str {
         match self {
-            Self::Add { path, .. }
-            | Self::Write { path, .. }
-            | Self::Remove { path, .. } => path,
+            Self::Add { path, .. } | Self::Write { path, .. } => path,
+            Self::Remove(row) => &row.relative_path,
             Self::FillProperties { .. } => PROPERTIES,
         }
     }
@@ -99,7 +98,7 @@ impl FileChange {
     pub(crate) fn writes(&self) -> Option<&WantedFile> {
         match self {
             Self::Add { file, .. } | Self::Write { file, .. } => Some(file),
-            Self::FillProperties { .. } | Self::Remove { .. } => None,
+            Self::FillProperties { .. } | Self::Remove(_) => None,
         }
     }
 }
@@ -177,12 +176,22 @@ impl Current {
             }
         }
         let brought = current.worlds_in(wanted);
-        for path in &paths {
-            let in_world = current.world_of(path, &brought).is_some();
-            for path in [path.clone(), turned_off(path)] {
-                let sha1 = (!in_world)
-                    .then(|| folder.sha1(&path).ok().flatten())
-                    .flatten();
+        for file in &paths {
+            let in_world = current.world_of(file, &brought).is_some();
+            for path in [file.clone(), turned_off(file)] {
+                let hashed = if in_world {
+                    Ok(None)
+                } else {
+                    folder.sha1(&path)
+                };
+                let sha1 = match hashed {
+                    // Forgotten, an old mod would stay beside the new one. A wanted file is
+                    // written over.
+                    Err(error) if !wanted.files.contains_key(file) => {
+                        return Err(error);
+                    }
+                    sha1 => sha1.ok().flatten(),
+                };
                 let found = match sha1 {
                     Some(sha1) => OnDisk::File {
                         sha1,
@@ -193,7 +202,11 @@ impl Current {
                     None if is_there(&path) => OnDisk::Other,
                     None => continue,
                 };
+                let is_file = matches!(found, OnDisk::File { .. });
                 current.disk.insert(current.key(&path), found);
+                if is_file {
+                    break;
+                }
             }
         }
         Ok(current)
@@ -345,12 +358,8 @@ pub(crate) fn plan(current: &Current, wanted: &Wanted) -> Plan {
             server_files::is_server_owned(path, &current.level_name)
                 || current.world_of(path, &brought).is_some();
         let left = match current.file(path).filter(|_| !is_servers) {
-            Some((off, sha1, _)) if sha1 == row.sha1 => {
-                let path = if off { turned_off(path) } else { path.clone() };
-                plan.files.push(FileChange::Remove {
-                    path,
-                    row: row.clone(),
-                });
+            Some((_, sha1, _)) if sha1 == row.sha1 => {
+                plan.files.push(FileChange::Remove(row.clone()));
                 None
             }
             Some((_, sha1, size)) => Some(theirs(row, sha1.to_owned(), size)),
@@ -540,15 +549,11 @@ mod tests {
                 ("mods/mine.jar", "x1"),
             ],
         );
-        let remove = |path: &str, row: &TrackedFile| FileChange::Remove {
-            path: path.into(),
-            row: row.clone(),
-        };
         assert_eq!(
             plan.files,
             [
-                remove("config/gone.toml", &rows[1]),
-                remove("config/off.toml.disabled", &rows[2]),
+                FileChange::Remove(rows[1].clone()),
+                FileChange::Remove(rows[2].clone()),
             ]
         );
         let owners =
@@ -573,6 +578,24 @@ mod tests {
         );
         assert_eq!(plan.files, [add("eula.txt", "b1")]);
         assert!(plan.rows.is_empty());
+    }
+
+    #[test]
+    fn a_dropped_file_that_is_the_servers_or_in_a_world_is_only_forgotten() {
+        let files = [
+            ("eula.txt", "b1"),
+            ("lobby/datapacks/a.zip", "a1"),
+            ("world/datapacks/b.zip", "b1"),
+        ];
+        let rows = files.map(|(path, sha1)| row(path, KIND, sha1));
+        let mut on_disk = files.to_vec();
+        on_disk.push(("lobby/level.dat", "mine"));
+        let plan = run(&rows, &[], &on_disk);
+        assert!(plan.files.is_empty());
+        assert_eq!(
+            rows_of(&plan),
+            (vec![], files.iter().map(|(path, _)| *path).collect())
+        );
     }
 
     #[test]
@@ -634,10 +657,7 @@ mod tests {
         assert_eq!(
             two.files,
             [
-                FileChange::Remove {
-                    path: "Config/A.toml".into(),
-                    row: rows[0].clone(),
-                },
+                FileChange::Remove(rows[0].clone()),
                 write("config/a.toml", "a1"),
             ]
         );

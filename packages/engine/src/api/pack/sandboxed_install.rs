@@ -766,8 +766,8 @@ async fn fetch_index_file(
     }))
 }
 
-/// Carry out a plan, recording every file as it is placed. A file the plan removes is hashed again
-/// right before that, so one edited meanwhile is kept as the owner's.
+/// Carry out a plan, recording every file as it is placed. The downloads took a while, so a file
+/// the plan removes is looked at again right before that: one edited meanwhile is the owner's.
 async fn apply(
     state: &Engine,
     metadata: &InstanceMetadata,
@@ -801,20 +801,32 @@ async fn apply(
                 fill_properties(folder, &archive_path, entry).await?;
                 PROPERTIES.to_owned()
             }
-            FileChange::Remove { path, row } => {
-                match on_disk_now(folder, &path).await? {
-                    Some((sha1, _)) if sha1 == row.sha1 => {
+            FileChange::Remove(row) => {
+                let path = &row.relative_path;
+                // Someone may have made a world around it, or turned it on or off.
+                let is_servers = server_files::is_server_owned(
+                    path,
+                    &server_files::level_name(folder),
+                ) || worlds.world_of(path).is_some();
+                for path in [path.clone(), turned_off(path)] {
+                    if is_servers {
+                        break;
+                    }
+                    let Some((sha1, size)) = on_disk_now(folder, &path).await?
+                    else {
+                        continue;
+                    };
+                    if sha1 == row.sha1 {
                         let folder = Arc::clone(folder);
                         tokio::task::spawn_blocking(move || {
                             folder.remove(&path)
                         })
                         .await??;
-                    }
-                    Some((sha1, size)) => {
+                    } else {
                         let theirs = plan::theirs(&row, sha1, size);
                         rows.insert(row.relative_path.clone(), Some(theirs));
                     }
-                    None => {}
+                    break;
                 }
                 row.relative_path
             }
