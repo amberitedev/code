@@ -52,6 +52,16 @@ pub(in crate::state::content_store) async fn cleanup_candidates(
 	).fetch_all(pool).await?)
 }
 
+/// The files kept only as a [`LAST_COPY`](super::LAST_COPY).
+pub(in crate::state::content_store) async fn unused_last_copies(
+    pool: &SqliteClient,
+) -> crate::Result<Vec<StoredFileMetadata>> {
+    Ok(sqlx::query_as!(
+		StoredFileMetadata,
+		r#"SELECT sha512, size, status AS "status: _", modified_as, last_used_at, sources FROM store_blobs WHERE EXISTS (SELECT 1 FROM store_retained_refs WHERE blob_sha512 = store_blobs.sha512 AND owner_kind = 'last_copy') AND NOT EXISTS (SELECT 1 FROM store_retained_refs WHERE blob_sha512 = store_blobs.sha512 AND owner_kind <> 'last_copy') AND NOT EXISTS (SELECT 1 FROM store_instance_files WHERE blob_sha512 = store_blobs.sha512)"#
+	).fetch_all(pool).await?)
+}
+
 pub(in crate::state::content_store) async fn save_file(
     pool: &SqliteClient,
     stored_file: &StoredFileMetadata,

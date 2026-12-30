@@ -245,6 +245,8 @@ impl ContentStore {
                         &file_status.sha512,
                     )
                     .await?;
+                    catalog::retain_last_copy(&mut *tx, &file_status.sha512)
+                        .await?;
                 }
                 catalog::save_file_change(
                     &mut *tx,

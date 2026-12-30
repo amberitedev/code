@@ -11,7 +11,7 @@ use std::sync::Arc;
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::RemoveInstance;
 use super::super::engine_rpcs::{
-    AddProjectFromVersion, CreateContentGroup, DeleteContentGroup,
+    AddProjectFromVersion, CleanStore, CreateContentGroup, DeleteContentGroup,
     GetLinkedModpack, InstallProjectWithDependencies, ListInstallCandidates,
     ListInstanceProjects, ListPackExportCandidates, OrderContentGroups,
     RefreshContentUpdates, RemoveProject, RenameContentGroup, RepairContent,
@@ -469,6 +469,63 @@ async fn a_servers_data_pack_is_switched_off_and_on_and_removed() {
     assert_eq!(on_disk(), [true, false]);
     client.call(remove(path)).await.unwrap();
     assert_eq!(on_disk(), [false, false]);
+}
+
+#[tokio::test]
+async fn clean_up_keeps_the_last_copy_of_a_mod_modrinth_does_not_have() {
+    use sha2::Digest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let [private, public] = ["private", "public"]
+        .map(|content| hex::encode(sha2::Sha512::digest(content)));
+    let modrinth = FakeModrinth::default();
+    modrinth.answer("/v2/version_files", 500, "{}");
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(modrinth.serve().await);
+    let engine = super::engine_with_mine(config, Side::Client).await;
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    let mods = mine(dir.path()).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    for name in ["private", "public"] {
+        std::fs::write(mods.join(name).with_extension("jar"), name).unwrap();
+    }
+    let sync = SyncContentFiles {
+        instance_id: "mine".into(),
+    };
+    client.call(sync).await.unwrap();
+    for path in ["mods/private.jar", "mods/public.jar"] {
+        client.call(remove(path)).await.unwrap();
+    }
+    let kept = async || {
+        let mut kept = Vec::new();
+        for sha512 in [&private, &public] {
+            let found = engine.content_store.lookup(Some(sha512), None).await;
+            kept.push(found.unwrap().is_some());
+        }
+        kept
+    };
+
+    client.call(CleanStore {}).await.unwrap();
+    assert_eq!(kept().await, [true, true], "Modrinth could not be asked");
+
+    let version = json!({
+        "id": "v", "project_id": "p", "author_id": "a", "name": "Public",
+        "version_number": "1.0.0", "version_type": "release", "status": "listed",
+        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+        "files": [{
+            "url": "https://cdn.modrinth.com/data/p/versions/v/public.jar",
+            "filename": "public.jar", "primary": true, "size": 6,
+            "hashes": {"sha1": "0".repeat(40), "sha512": public.clone()},
+        }],
+    });
+    modrinth.answer(
+        "/v2/version_files",
+        200,
+        json!({ public.clone(): version }),
+    );
+    client.call(CleanStore {}).await.unwrap();
+    assert_eq!(kept().await, [true, false]);
 }
 
 #[tokio::test]
