@@ -1351,9 +1351,12 @@ async fn install_shared_instance_downloads(
             &bytes,
         )
         .await?;
-        worlds.move_in(state).await?;
+        // A server's data packs go in its world. A player's worlds wait until nothing else is left.
+        if worlds.side() == shared::Side::Server {
+            worlds.move_in(state).await?;
+        }
     }
-    Ok(())
+    worlds.move_in(state).await
 }
 
 async fn install_shared_instance_mod(

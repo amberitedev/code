@@ -15,7 +15,7 @@ use crate::{
     Engine,
     install::{
         InstallPhaseDetails, InstallPhaseId, InstallProgress,
-        InstallProgressReporter,
+        InstallProgressReporter, new_worlds::NewWorlds,
     },
     util::{
         fetch::{self, IoSemaphore},
@@ -389,6 +389,8 @@ pub async fn recache_icon(
     }
 }
 
+/// Copies an instance's files into another. Its worlds gather in `worlds`, for the caller to move in
+/// once the install is done.
 pub(crate) fn copy_dotminecraft_with_reporter<'a>(
     state: &'a crate::Engine,
     instance_id: &'a str,
@@ -396,6 +398,7 @@ pub(crate) fn copy_dotminecraft_with_reporter<'a>(
     io_semaphore: &'a IoSemaphore,
     reporter: InstallProgressReporter,
     details: InstallPhaseDetails,
+    worlds: &'a NewWorlds,
 ) -> impl Future<Output = crate::Result<()>> + Send + 'a {
     Box::pin(copy_dotminecraft_with_reporter_inner(
         state,
@@ -404,6 +407,7 @@ pub(crate) fn copy_dotminecraft_with_reporter<'a>(
         io_semaphore,
         reporter,
         details,
+        worlds,
     ))
 }
 
@@ -414,6 +418,7 @@ async fn copy_dotminecraft_with_reporter_inner(
     io_semaphore: &IoSemaphore,
     reporter: InstallProgressReporter,
     details: InstallPhaseDetails,
+    worlds: &NewWorlds,
 ) -> crate::Result<()> {
     let _lease = state.content_store.lease().await;
     let dotminecraft = tokio::fs::canonicalize(&dotminecraft).await?;
@@ -568,7 +573,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                     },
                 )
                 .await?;
-        } else {
+        } else if let Some(relative) = worlds.target(&relative)? {
             let target_instance = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(instance_id, &state.pool).await?
 				.ok_or(ErrorKind::InputError("unknown destination instance".to_string()))?;
             let target = state
@@ -622,6 +627,7 @@ pub(crate) async fn finish_import(
     reporter: InstallProgressReporter,
     details: InstallPhaseDetails,
 ) -> crate::Result<()> {
+    let worlds = NewWorlds::of(state, instance_id).await?;
     copy_dotminecraft_with_reporter(
         state,
         instance_id,
@@ -629,12 +635,12 @@ pub(crate) async fn finish_import(
         &state.io_semaphore,
         reporter.clone(),
         details,
+        &worlds,
     )
     .await?;
 
     state.games.install_for(instance_id, &reporter).await?;
-
-    Ok(())
+    worlds.move_in(state).await
 }
 
 /// Lists descendant files without following symlinks or recursing on the stack.
