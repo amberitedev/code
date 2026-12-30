@@ -650,8 +650,7 @@ impl Servers {
     }
 
     /// Ask a running server to save and stop. It finishes loading its world first.
-    async fn ask_to_stop(&self, id: &str) -> Result<(), ServerError> {
-        let java = self.minecraft(id)?;
+    async fn ask_to_stop(&self, java: &Server) -> Result<(), ServerError> {
         let deadline = Instant::now() + REACHABLE_WITHIN;
         let mut maybe_heard = false;
         loop {
@@ -669,7 +668,7 @@ impl Servers {
                 Err(error) => Err(error),
             };
             match asked {
-                Err(_) if !java::may_run(&java) => return Ok(()),
+                Err(_) if !java::may_run(java) => return Ok(()),
                 // It has only just started, or stands still for a moment.
                 Err(
                     RemoteError::Unreachable
@@ -739,6 +738,14 @@ impl Servers {
         if !cancelled && self.is_copying(id) {
             return Err(ServerError::BackingUp);
         }
+        let java = match self.minecraft(id) {
+            Err(ServerError::NotRunning | ServerError::Installing)
+                if cancelled =>
+            {
+                return Ok(());
+            }
+            java => java?,
+        };
         // Before asking, which can take a while: one that crashes meanwhile was to stop.
         let claimed = match self.live().get_mut(id) {
             Some(phase) if *phase == Phase::Running => {
@@ -747,13 +754,7 @@ impl Servers {
             }
             _ => false,
         };
-        let run = self.run_of(id);
-        match self.ask_to_stop(id).await {
-            Err(ServerError::NotRunning | ServerError::Installing)
-                if cancelled =>
-            {
-                Ok(())
-            }
+        match self.ask_to_stop(&java).await {
             Err(error) => {
                 if claimed {
                     self.set_phase(id, Phase::Running);
@@ -762,7 +763,7 @@ impl Servers {
             }
             Ok(()) => {
                 // Another stop that failed meanwhile may have taken this back.
-                if self.run_of(id) == run {
+                if self.java(id).is_some_and(|now| Arc::ptr_eq(&now, &java)) {
                     self.set_phase(id, Phase::Stopping);
                 }
                 Ok(())
@@ -885,7 +886,11 @@ impl Servers {
             *phase = Phase::Stopping;
         }
         self.restarting().insert(id.into());
-        if let Err(error) = self.ask_to_stop(id).await {
+        let asked = match self.minecraft(id) {
+            Ok(java) => self.ask_to_stop(&java).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = asked {
             self.restarting().remove(id);
             self.set_phase(id, Phase::Running);
             return Err(error);

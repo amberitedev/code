@@ -163,26 +163,34 @@ impl Servers {
 
     /// The server no longer runs. Returns where it was in its run.
     fn let_go(&self, id: &str) -> Option<Phase> {
-        let phase = self.live().remove(id);
+        // Under the lock a start takes, or this could let go of the next run.
+        let mut live = self.live();
         self.watched().remove(id);
         let _ = self.events.send(Lifecycle::Ended(id.into()));
-        phase
+        live.remove(id)
     }
 
     /// Core could not tell whether the server runs, and looks until it can.
     pub(super) async fn look_again(self: Arc<Self>, id: String) {
-        let found = loop {
+        loop {
             tokio::time::sleep(EVERY).await;
-            if let Ok(found) = Server::find(&self.paths.minecraft(&id)).await {
-                break found;
+            let Ok(found) = Server::find(&self.paths.minecraft(&id)).await
+            else {
+                continue;
+            };
+            let runs = found.is_some();
+            let recorded = self.found(&id, found).await;
+            if let Err(error) = &recorded {
+                warn!(server = %id, %error, "could not record whether the server runs");
             }
-        };
-        let runs = found.is_some();
-        if let Err(error) = self.found(&id, found).await {
-            warn!(server = %id, %error, "could not record whether the server runs");
-        }
-        if !runs {
-            self.let_go(&id);
+            if !runs {
+                self.let_go(&id);
+                return;
+            }
+            // Without its record nobody watches it yet, and it could not be stopped.
+            if recorded.is_ok() {
+                return;
+            }
         }
     }
 
