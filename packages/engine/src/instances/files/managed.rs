@@ -1,52 +1,15 @@
+//! The content of an instance that the Files tab leaves alone, and writing around it.
+
+use super::Files;
+use crate::ErrorKind;
 use crate::state::content_store;
 use crate::state::content_store::{content_file_path, validate_relative};
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
-use crate::{Engine, ErrorKind};
 use anyhow::bail;
+use rsfx::sql_sqlite::SqliteClient;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tokio::fs;
-
-fn normalized(path: &str) -> &str {
-    path.trim_start_matches('/')
-}
-
-async fn local_destination(
-    state: &Engine,
-    instance_path: &str,
-    path: &str,
-) -> crate::Result<PathBuf> {
-    let destination = state
-        .content_store
-        .instance_path(instance_path, path)
-        .await?;
-    if let Ok(metadata) = fs::symlink_metadata(&destination).await
-        && metadata.file_type().is_symlink()
-    {
-        bail!(ErrorKind::InputError(
-            "Files cannot access a symbolic link or its target".to_string()
-        ));
-    }
-    Ok(destination)
-}
-
-/// The files the content store placed in an instance's folder, as paths relative to it.
-pub async fn store_file_paths(
-    state: &Engine,
-    instance_id: &str,
-) -> crate::Result<HashSet<String>> {
-    let bound = content_store::instance_storage(&state.pool, instance_id)
-        .await?
-        .into_iter()
-        .map(|binding| binding.file_id)
-        .collect::<HashSet<_>>();
-    Ok(content_rows::get_instance_files(instance_id, &state.pool)
-        .await?
-        .iter()
-        .filter(|file| bound.contains(&file.id))
-        .map(content_file_path)
-        .collect())
-}
 
 /// Lowercased paths of an instance's managed content, and every directory
 /// containing it, which the Files tab must not write.
@@ -57,11 +20,11 @@ pub(crate) struct ManagedPaths {
 
 impl ManagedPaths {
     pub(crate) async fn load(
-        state: &Engine,
         instance_id: &str,
+        pool: &SqliteClient,
     ) -> crate::Result<Self> {
         let bindings =
-            content_store::instance_storage(&state.pool, instance_id).await?;
+            content_store::instance_storage(pool, instance_id).await?;
         let bound = bindings
             .iter()
             .map(|binding| binding.file_id.as_str())
@@ -70,9 +33,7 @@ impl ManagedPaths {
             files: HashSet::new(),
             directories: HashSet::new(),
         };
-        for file in
-            content_rows::get_instance_files(instance_id, &state.pool).await?
-        {
+        for file in content_rows::get_instance_files(instance_id, pool).await? {
             if !bound.contains(file.id.as_str()) {
                 continue;
             }
@@ -115,33 +76,31 @@ impl ManagedPaths {
 /// Writes many files into one instance, checking each against managed content
 /// loaded once rather than per file.
 pub(crate) struct InstanceFileWriter {
+    files: Files,
     instance_id: String,
     instance_path: String,
     managed: ManagedPaths,
 }
 
 impl InstanceFileWriter {
-    pub(crate) async fn new(
-        state: &Engine,
-        instance_id: &str,
-    ) -> crate::Result<Self> {
+    async fn new(files: &Files, instance_id: &str) -> crate::Result<Self> {
         let instance =
-            instance_rows::get_instance_by_id(instance_id, &state.pool)
+            instance_rows::get_instance_by_id(instance_id, &files.pool)
                 .await?
                 .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
         Ok(Self {
+            files: files.clone(),
             instance_id: instance_id.to_string(),
             instance_path: instance.path,
-            managed: ManagedPaths::load(state, instance_id).await?,
+            managed: ManagedPaths::load(instance_id, &files.pool).await?,
         })
     }
 
     pub(crate) async fn destination(
         &self,
-        state: &Engine,
         path: &str,
     ) -> crate::Result<PathBuf> {
-        let path = normalized(path);
+        let path = path.trim_start_matches('/');
         if path.is_empty() {
             bail!(ErrorKind::InputError(
                 "the instance directory cannot be changed in the Files tab"
@@ -150,7 +109,15 @@ impl InstanceFileWriter {
         }
         validate_relative(path)?;
         self.managed.ensure_writable(path)?;
-        local_destination(state, &self.instance_path, path).await
+        let destination = self.files.path(&self.instance_path, path).await?;
+        if let Ok(metadata) = fs::symlink_metadata(&destination).await
+            && metadata.file_type().is_symlink()
+        {
+            bail!(ErrorKind::InputError(
+                "Files cannot access a symbolic link or its target".to_string()
+            ));
+        }
+        Ok(destination)
     }
 
     /// Streams `reader` into an instance file, replacing any file already
@@ -159,14 +126,13 @@ impl InstanceFileWriter {
     /// into place.
     pub(crate) async fn write_from_reader(
         &self,
-        state: &Engine,
         path: &str,
         reader: impl tokio::io::AsyncRead + Unpin,
         expected_size: u64,
     ) -> crate::Result<()> {
         use tokio::io::AsyncReadExt;
 
-        let destination = self.destination(state, path).await?;
+        let destination = self.destination(path).await?;
         let parent = destination.parent().ok_or(ErrorKind::InputError(
             "invalid file destination".to_string(),
         ))?;
@@ -189,53 +155,72 @@ impl InstanceFileWriter {
         file.sync_all().await?;
         drop(file);
 
-        state
-            .instance_locks
-            .content(&self.instance_id, async {
-                state
-                    .content_store
-                    .with_files(async {
-                        self.destination(state, path).await?;
-                        tokio::task::spawn_blocking(move || {
-                            temporary
-                                .persist(destination)
-                                .map_err(|error| error.error)
-                        })
-                        .await??;
-                        Ok(())
-                    })
-                    .await
+        let place = self.files.store_files.with_permit(Box::pin(async {
+            self.destination(path).await?;
+            tokio::task::spawn_blocking(move || {
+                temporary.persist(destination).map_err(|error| error.error)
             })
-            .await
+            .await??;
+            Ok(())
+        }));
+        self.files.locks.content(&self.instance_id, place).await
     }
 }
 
-/// Refuses a save into the App's own store or instance directories, or over a symbolic link.
-pub async fn check_save_destination(
-    state: &Engine,
-    destination: &Path,
-) -> crate::Result<()> {
-    let parent = destination.parent().ok_or(ErrorKind::InputError(
-        "invalid save destination".to_string(),
-    ))?;
-    let canonical_parent = fs::canonicalize(parent).await?;
-    let store = fs::canonicalize(state.directories.store_dir()).await?;
-    let profiles = fs::canonicalize(state.directories.instances_dir()).await?;
-    if canonical_parent.starts_with(&store)
-        || canonical_parent.starts_with(&profiles)
-    {
-        bail!(ErrorKind::InputError(
-            "save a copy outside the store and instance directories"
-                .to_string(),
-        ));
+impl Files {
+    pub(crate) async fn writer(
+        &self,
+        instance_id: &str,
+    ) -> crate::Result<InstanceFileWriter> {
+        InstanceFileWriter::new(self, instance_id).await
     }
-    if fs::symlink_metadata(destination)
-        .await
-        .is_ok_and(|metadata| metadata.file_type().is_symlink())
-    {
-        bail!(ErrorKind::InputError(
-            "cannot save over a symbolic link".to_string()
-        ));
+
+    /// The files the content store placed in an instance's folder, as paths relative to it.
+    pub async fn store_paths(
+        &self,
+        instance_id: &str,
+    ) -> crate::Result<HashSet<String>> {
+        let bound = content_store::instance_storage(&self.pool, instance_id)
+            .await?
+            .into_iter()
+            .map(|binding| binding.file_id)
+            .collect::<HashSet<_>>();
+        Ok(content_rows::get_instance_files(instance_id, &self.pool)
+            .await?
+            .iter()
+            .filter(|file| bound.contains(&file.id))
+            .map(content_file_path)
+            .collect())
     }
-    Ok(())
+
+    /// Refuses a save into the App's own store or instance directories, or over a symbolic link.
+    pub async fn check_save_destination(
+        &self,
+        destination: &Path,
+    ) -> crate::Result<()> {
+        let parent = destination.parent().ok_or(ErrorKind::InputError(
+            "invalid save destination".to_string(),
+        ))?;
+        let canonical_parent = fs::canonicalize(parent).await?;
+        let store = fs::canonicalize(self.directories.store_dir()).await?;
+        let profiles =
+            fs::canonicalize(self.directories.instances_dir()).await?;
+        if canonical_parent.starts_with(&store)
+            || canonical_parent.starts_with(&profiles)
+        {
+            bail!(ErrorKind::InputError(
+                "save a copy outside the store and instance directories"
+                    .to_string(),
+            ));
+        }
+        if fs::symlink_metadata(destination)
+            .await
+            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            bail!(ErrorKind::InputError(
+                "cannot save over a symbolic link".to_string()
+            ));
+        }
+        Ok(())
+    }
 }

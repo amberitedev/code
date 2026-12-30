@@ -22,6 +22,7 @@ pub mod crash_reports;
 
 pub mod changes;
 mod error;
+mod failure;
 pub mod feeds;
 pub mod install;
 pub mod instances;

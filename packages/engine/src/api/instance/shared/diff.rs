@@ -157,9 +157,7 @@ async fn configs_on_disk<'a>(
     if files.is_empty() {
         return Ok(Vec::new());
     }
-    let writer =
-        crate::api::instance::InstanceFileWriter::new(state, instance_id)
-            .await?;
+    let writer = state.files.writer(instance_id).await?;
     let writer = &writer;
     // Boxed as Send first: a stream of borrowing closures makes the Tauri command's future fail
     // the higher-ranked Send check.
@@ -169,7 +167,6 @@ async fn configs_on_disk<'a>(
             Box::pin(async move {
                 crate::install::instance_has_shared_file(
                     writer,
-                    state,
                     &file.file_name,
                     file.file_size,
                     Some(&file.sha1),

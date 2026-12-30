@@ -3,11 +3,10 @@
 use futures::future::BoxFuture;
 
 use super::{BadPath, FileGuard, Kind, Refusal};
-use crate::{
-    Engine, api::instance::ManagedPaths,
-    state::content_store::validate_relative,
-};
+use crate::instances::files::ManagedPaths;
+use crate::state::content_store::validate_relative;
 use copal_files::Folder;
+use rsfx::sql_sqlite::SqliteClient;
 
 pub(super) struct Client;
 
@@ -29,12 +28,12 @@ impl Kind for Client {
 
     fn file_guard<'a>(
         &'a self,
-        engine: &'a Engine,
+        pool: &'a SqliteClient,
         instance_id: &'a str,
         _folder: &'a Folder,
     ) -> BoxFuture<'a, crate::Result<Box<dyn FileGuard>>> {
         Box::pin(async move {
-            let managed = ManagedPaths::load(engine, instance_id).await?;
+            let managed = ManagedPaths::load(instance_id, pool).await?;
             Ok(Box::new(Content(managed)) as Box<dyn FileGuard>)
         })
     }

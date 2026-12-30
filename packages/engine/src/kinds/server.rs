@@ -3,8 +3,9 @@
 use futures::future::BoxFuture;
 
 use super::{BadPath, FileGuard, Kind, Refusal};
-use crate::{Engine, server_files};
+use crate::server_files;
 use copal_files::Folder;
+use rsfx::sql_sqlite::SqliteClient;
 
 pub(super) struct Server;
 
@@ -20,7 +21,7 @@ impl Kind for Server {
 
     fn file_guard<'a>(
         &'a self,
-        _engine: &'a Engine,
+        _pool: &'a SqliteClient,
         _instance_id: &'a str,
         folder: &'a Folder,
     ) -> BoxFuture<'a, crate::Result<Box<dyn FileGuard>>> {

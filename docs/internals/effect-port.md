@@ -178,7 +178,7 @@ Amberite-only shortcut. Anything else rsfx lacks goes to ilai before it is built
 ## Moving an area onto typed errors
 
 Engine calls move one area at a time, the Files tab first (`contracts/src/engine/files.ts`,
-`engine/src/rpc/files`), then worlds, instances, the store, uploads and the icon. Copy them.
+`engine/src/instances/files.rs`), then worlds, instances, the store, uploads and the icon. Copy them.
 
 - **Errors are per call, never a shared bag.** A call's `error` is a union of the access errors
   (`SessionEnded`, `Forbidden`, `InstanceNotFound`) and only what that call can fail with. Errors

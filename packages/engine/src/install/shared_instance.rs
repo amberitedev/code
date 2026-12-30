@@ -12,6 +12,7 @@ use crate::api::instance::{
     shared_modpack_files,
 };
 use crate::api::pack::install_from::CreatePackLocation;
+use crate::instances::files::InstanceFileWriter;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
     ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink, ProjectType,
@@ -456,13 +457,10 @@ async fn remove_left_configs(
     if data.removed_config_files.is_empty() {
         return Ok(());
     }
-    let writer =
-        crate::api::instance::InstanceFileWriter::new(state, instance_id)
-            .await?;
+    let writer = state.files.writer(instance_id).await?;
     for file in &data.removed_config_files {
         let unedited = instance_has_shared_file(
             &writer,
-            state,
             &file.file_name,
             file.file_size,
             Some(&file.sha1),
@@ -470,7 +468,7 @@ async fn remove_left_configs(
         .await
         .unwrap_or(false);
         if unedited {
-            let path = writer.destination(state, &file.file_name).await?;
+            let path = writer.destination(&file.file_name).await?;
             match tokio::fs::remove_file(&path).await {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(error.into());
@@ -1241,9 +1239,7 @@ async fn install_shared_instance_downloads(
     if shared_files.is_empty() {
         return Ok(());
     }
-    let writer =
-        crate::api::instance::InstanceFileWriter::new(state, instance_id)
-            .await?;
+    let writer = state.files.writer(instance_id).await?;
     report_shared_instance_installs(
         futures::stream::iter(
             shared_files
@@ -1494,7 +1490,7 @@ async fn download_shared_instance_external_file(
 /// Shared files can be large, so they are streamed to
 /// disk rather than held in memory.
 async fn install_shared_instance_file(
-    writer: &crate::api::instance::InstanceFileWriter,
+    writer: &InstanceFileWriter,
     file: &SharedInstanceExternalFileData,
     state: &Engine,
     downloaded: &DownloadedBytes,
@@ -1511,7 +1507,6 @@ async fn install_shared_instance_file(
     }
     if instance_has_shared_file(
         writer,
-        state,
         &file.file_name,
         file.file_size,
         file.sha1.as_deref(),
@@ -1525,7 +1520,7 @@ async fn install_shared_instance_file(
         let reader = tokio::fs::File::open(path).await?;
         downloaded.add(file.file_size);
         return writer
-            .write_from_reader(state, &file.file_name, reader, file.file_size)
+            .write_from_reader(&file.file_name, reader, file.file_size)
             .await;
     }
     if let Some(pool) = &file.pool {
@@ -1535,7 +1530,6 @@ async fn install_shared_instance_file(
             &|bytes| downloaded.add(bytes),
             |reader| {
                 writer.write_from_reader(
-                    state,
                     &file.file_name,
                     reader,
                     file.file_size,
@@ -1571,15 +1565,14 @@ async fn install_shared_instance_file(
         }),
     );
     writer
-        .write_from_reader(state, &file.file_name, reader, file.file_size)
+        .write_from_reader(&file.file_name, reader, file.file_size)
         .await
 }
 
 /// Whether the instance already has this exact shared file, so the download
 /// can be skipped. Without a hash from the server it is treated as changed.
 pub(crate) async fn instance_has_shared_file(
-    writer: &crate::api::instance::InstanceFileWriter,
-    state: &Engine,
+    writer: &InstanceFileWriter,
     file_name: &str,
     file_size: u64,
     sha1: Option<&str>,
@@ -1587,7 +1580,7 @@ pub(crate) async fn instance_has_shared_file(
     let Some(expected_sha1) = sha1 else {
         return Ok(false);
     };
-    let path = writer.destination(state, file_name).await?;
+    let path = writer.destination(file_name).await?;
     let is_same_size =
         tokio::fs::symlink_metadata(&path)
             .await

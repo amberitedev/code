@@ -1,6 +1,8 @@
 use crate::ErrorKind;
 use crate::api::pack::sandboxed_install::kept_pack;
-use crate::state::content_store::{file_path_on_disk, is_content_path};
+use crate::state::content_store::{
+    ContentStore, file_path_on_disk, is_content_path,
+};
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::ContentEntryRow;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
@@ -10,6 +12,7 @@ use crate::state::{
     ProjectType,
 };
 use crate::util::fetch::IoSemaphore;
+use crate::workflows::Runs;
 use anyhow::{Context, bail};
 use async_walkdir::WalkDir;
 use chrono::Utc;
@@ -17,6 +20,7 @@ use futures::StreamExt;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const SHARED_INSTANCE_ROLLBACK_FILE: &str = "rollback.json";
 const SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR: &str = "instance";
@@ -343,24 +347,42 @@ impl From<String> for Placed {
     }
 }
 
-/// Puts what a user just `placed` in the backups of the instance's unfinished installs, so undoing
-/// one keeps it. For a caller that holds the instance's content lock.
-pub(crate) async fn keep_in_backups(
-    state: &Engine,
-    instance_id: &str,
-    instance_path: &Path,
-    placed: &[Placed],
-) -> crate::Result<()> {
-    if placed.is_empty() {
-        return Ok(());
-    }
-    for run in state.workflows.runs.for_instance(instance_id) {
-        let staging = instance_update_backup_dir(&run, &state.directories);
-        if instance_update_backup_is_complete(&staging).await? {
-            keep_in_backup(&staging, instance_path, placed, state).await?;
+/// The backups of unfinished installs, which take what a user places meanwhile, so undoing an
+/// install keeps it.
+#[derive(Clone)]
+pub(crate) struct UpdateBackups {
+    pub(crate) runs: Runs,
+    pub(crate) directories: DirectoryInfo,
+    pub(crate) store: Arc<ContentStore>,
+    pub(crate) io_semaphore: Arc<IoSemaphore>,
+}
+
+impl UpdateBackups {
+    /// For a caller that holds the instance's content lock.
+    pub(crate) async fn keep(
+        &self,
+        instance_id: &str,
+        instance_path: &Path,
+        placed: &[Placed],
+    ) -> crate::Result<()> {
+        if placed.is_empty() {
+            return Ok(());
         }
+        for run in self.runs.for_instance(instance_id) {
+            let staging = instance_update_backup_dir(&run, &self.directories);
+            if instance_update_backup_is_complete(&staging).await? {
+                keep_in_backup(
+                    &staging,
+                    instance_path,
+                    placed,
+                    &self.store,
+                    &self.io_semaphore,
+                )
+                .await?;
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// The backup can be restored after every step, as a full disk or a crash can end this at any.
@@ -368,7 +390,8 @@ async fn keep_in_backup(
     staging_dir: &Path,
     instance_path: &Path,
     placed: &[Placed],
-    state: &Engine,
+    store: &ContentStore,
+    io_semaphore: &IoSemaphore,
 ) -> crate::Result<()> {
     let rollback_file = staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE);
     let mut snapshot = serde_json::from_slice::<SharedInstanceUpdateRollback>(
@@ -428,13 +451,8 @@ async fn keep_in_backup(
         match content {
             Held::Path(path) => source.clone_from(path),
             Held::Stored(sha512) => {
-                if let Some(stored) =
-                    state.content_store.lookup(Some(sha512), None).await?
-                {
-                    state
-                        .content_store
-                        .create_instance_file(&stored, &target)
-                        .await?;
+                if let Some(stored) = store.lookup(Some(sha512), None).await? {
+                    store.create_instance_file(&stored, &target).await?;
                     continue;
                 }
             }
@@ -443,7 +461,7 @@ async fn keep_in_backup(
             &source,
             &target,
             &std::collections::HashSet::new(),
-            &state.io_semaphore,
+            io_semaphore,
         )
         .await?;
     }
@@ -1201,9 +1219,15 @@ mod tests {
             std::fs::write(mods.join(name), "uploaded since").unwrap();
             let instance = engine.directories.instances_dir().join("changed");
             let uploaded = [format!("mods/{name}").into()];
-            keep_in_backup(&backup, &instance, &uploaded, &engine)
-                .await
-                .unwrap();
+            keep_in_backup(
+                &backup,
+                &instance,
+                &uploaded,
+                &engine.content_store,
+                &engine.io_semaphore,
+            )
+            .await
+            .unwrap();
             std::fs::write(mods.join(name), "half an update").unwrap();
             restore_instance_update(&backup, &metadata, &engine)
                 .await
@@ -1216,9 +1240,15 @@ mod tests {
                 path: "mods/renamed.jar".into(),
                 moved_from: Some(format!("mods/{name}")),
             }];
-            keep_in_backup(&backup, &instance, &moved, &engine)
-                .await
-                .unwrap();
+            keep_in_backup(
+                &backup,
+                &instance,
+                &moved,
+                &engine.content_store,
+                &engine.io_semaphore,
+            )
+            .await
+            .unwrap();
             std::fs::write(&renamed, "half an update").unwrap();
             restore_instance_update(&backup, &metadata, &engine)
                 .await
@@ -1254,9 +1284,15 @@ mod tests {
             path: "mods/renamed.jar".into(),
             moved_from: Some("mods/a.jar".into()),
         }];
-        keep_in_backup(&backup, &instance, &moved, &engine)
-            .await
-            .unwrap();
+        keep_in_backup(
+            &backup,
+            &instance,
+            &moved,
+            &engine.content_store,
+            &engine.io_semaphore,
+        )
+        .await
+        .unwrap();
         restore_instance_update(&backup, &metadata, &engine)
             .await
             .unwrap();

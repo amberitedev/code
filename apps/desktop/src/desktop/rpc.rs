@@ -324,7 +324,10 @@ pub fn handlers(
                 job(started, move |report, _| async move {
                     let desktop = host.ready().await?;
                     let path = PathBuf::from(path);
-                    engine::instance::check_save_destination(&desktop, &path)
+                    desktop
+                        .engine()
+                        .files
+                        .check_save_destination(&path)
                         .await
                         .map_err(|error| JobFailed {
                             detail: format!("{error:#}"),
