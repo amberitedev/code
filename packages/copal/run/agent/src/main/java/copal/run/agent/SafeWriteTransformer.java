@@ -18,6 +18,7 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -25,6 +26,8 @@ import org.objectweb.asm.tree.VarInsnNode;
 /**
  * Minecraft writes what mods, maps, scores and raids save right over the old file, so a power cut in
  * the middle loses it. Has it go through {@link SafeWrite} instead. NeoForge does that by itself.
+ * Players and the settings of the world do get a new file first, but up to 1.15 that is not forced
+ * to the disk before it replaces the old one.
  */
 final class SafeWriteTransformer implements ClassFileTransformer {
     private static final String COPIED = "copal$";
@@ -37,6 +40,10 @@ final class SafeWriteTransformer implements ClassFileTransformer {
     private static final byte[][] KEEPS_DATA = {
         "idcounts".getBytes(StandardCharsets.UTF_8), "Could not save data {}".getBytes(StandardCharsets.UTF_8),
     };
+
+    /** The new files of the settings and of a player. Up to 1.15 one class writes both. */
+    private static final String NEW_SETTINGS = "level.dat_new";
+    private static final String NEW_PLAYER = ".dat.tmp";
 
     /** Up to 1.20.2, and since. */
     private static final List<String> OPENS = Arrays.asList(
@@ -58,6 +65,14 @@ final class SafeWriteTransformer implements ClassFileTransformer {
                     + "Exception.printStackTrace ?(Throwable)V Short.shortValue",
             "FileOutputStream.<init> DataOutputStream.<init> ?(?,DataOutput)V Logger.error");
 
+    /** Writes a new file, and then puts it in the place of the old one. */
+    private static final String REPLACES =
+            "FileOutputStream.<init> ?(?,OutputStream)V File.exists File.delete File.renameTo ";
+    private static final String LOCKS = "FileOutputStream.<init> DataOutputStream.<init> DataOutputStream.writeLong ";
+    /** Bukkit gives a new world an id, once. */
+    private static final String NAMES =
+            "FileOutputStream.<init> DataOutputStream.<init> UUID.getMostSignificantBits DataOutputStream.writeLong ";
+
     @Override
     public byte[] transform(
             ClassLoader loader, String name, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
@@ -65,25 +80,34 @@ final class SafeWriteTransformer implements ClassFileTransformer {
             return null;
         }
         boolean writes = ServerTransformer.contains(bytes, WRITES_DATA);
-        if (!writes && !ServerTransformer.contains(bytes, KEEPS_DATA[0]) && !ServerTransformer.contains(bytes, KEEPS_DATA[1])) {
+        boolean replaces = ServerTransformer.contains(bytes, NEW_SETTINGS.getBytes(StandardCharsets.UTF_8));
+        if (!writes
+                && !replaces
+                && !ServerTransformer.contains(bytes, KEEPS_DATA[0])
+                && !ServerTransformer.contains(bytes, KEEPS_DATA[1])) {
             return null;
         }
         // It saves as it always did then.
         try {
-            return hook(bytes, writes);
+            return hook(bytes, writes, replaces);
         } catch (Throwable error) {
             System.err.println("[copal-run] A power cut can damage saved data, could not change " + name + ": " + error);
             return null;
         }
     }
 
-    private static byte[] hook(byte[] bytes, boolean writes) throws IOException {
+    private static byte[] hook(byte[] bytes, boolean writes, boolean replaces) throws IOException {
         ClassReader reader = new ClassReader(bytes);
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
+        if (replaces && node.methods.stream().noneMatch(method -> names(method, NEW_PLAYER))) {
+            throw new IllegalStateException("the players are elsewhere");
+        }
         boolean changed = false;
         for (MethodNode method : new ArrayList<>(node.methods)) {
-            changed |= writes ? wrap(node, method) : redirect(node, method);
+            changed |= writes
+                    ? wrap(node, method)
+                    : replaces ? force(node, method) : redirect(node, method);
         }
         if (!changed) {
             return null;
@@ -150,17 +174,13 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         if (!compresses && !SAVES_NUMBERS.contains(writes)) {
             throw new IllegalStateException(method.name + method.desc + " calls " + writes);
         }
-        MethodInsnNode open = next(method.instructions.getFirst(), "java/io/FileOutputStream", "<init>");
+        MethodInsnNode open = opens(method);
         AbstractInsnNode file = open.getPrevious();
         // Compressing closes the file.
         MethodInsnNode written = compresses
                 ? next(open.getNext(), null, null)
                 : next(open, "java/io/DataOutputStream", "close");
-        if (!open.desc.equals("(" + FILE + ")V")
-                || file.getOpcode() != Opcodes.ALOAD
-                || !isStraight(open, written, ((VarInsnNode) file).var)) {
-            throw new IllegalStateException(method.name + method.desc + " opens another file");
-        }
+        requireStraight(method, open, written);
         int started = method.maxLocals;
         method.instructions.insertBefore(open, call(node, "start", "(" + FILE + ")" + FILE));
         method.instructions.insertBefore(open, new InsnNode(Opcodes.DUP));
@@ -169,6 +189,39 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         method.instructions.insert(written, file.clone(null));
         method.instructions.insert(written, new VarInsnNode(Opcodes.ALOAD, started));
         return true;
+    }
+
+    /** Forces the new file to the disk before it replaces the old one. */
+    private static boolean force(ClassNode node, MethodNode method) {
+        String calls = Calls.of(node, method) + " ";
+        int opens = calls.indexOf("FileOutputStream.<init>");
+        boolean replaces = names(method, NEW_SETTINGS) || names(method, NEW_PLAYER);
+        if (!replaces && (opens < 0 || calls.startsWith(LOCKS, opens) || calls.startsWith(NAMES, opens))) {
+            return false;
+        }
+        if (!replaces
+                || opens < 0
+                || !calls.startsWith(REPLACES, opens)
+                || calls.lastIndexOf("FileOutputStream.<init>") != opens) {
+            throw new IllegalStateException(method.name + method.desc + " calls " + calls);
+        }
+        MethodInsnNode open = opens(method);
+        // Compressing closes the file.
+        MethodInsnNode written = next(open.getNext(), null, null);
+        requireStraight(method, open, written);
+        method.instructions.insert(written, call(node, "finish", "(" + FILE + FILE + ")V"));
+        method.instructions.insert(written, open.getPrevious().clone(null));
+        method.instructions.insert(written, open.getPrevious().clone(null));
+        return true;
+    }
+
+    private static boolean names(MethodNode method, String file) {
+        return Arrays.stream(method.instructions.toArray())
+                .anyMatch(next -> next instanceof LdcInsnNode && file.equals(((LdcInsnNode) next).cst));
+    }
+
+    private static MethodInsnNode opens(MethodNode method) {
+        return next(method.instructions.getFirst(), "java/io/FileOutputStream", "<init>");
     }
 
     /** Without how they close what they opened, which differs per Java compiler. */
@@ -192,6 +245,16 @@ final class SafeWriteTransformer implements ClassFileTransformer {
             }
         }
         return false;
+    }
+
+    /** The file is in a variable that still has it when everything is written. */
+    private static void requireStraight(MethodNode method, MethodInsnNode open, MethodInsnNode written) {
+        AbstractInsnNode file = open.getPrevious();
+        if (!open.desc.equals("(" + FILE + ")V")
+                || file.getOpcode() != Opcodes.ALOAD
+                || !isStraight(open, written, ((VarInsnNode) file).var)) {
+            throw new IllegalStateException(method.name + method.desc + " opens another file");
+        }
     }
 
     /**
