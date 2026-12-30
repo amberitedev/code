@@ -1,6 +1,7 @@
 //! Real sandboxes, started from this test program, that say what Windows let them do.
 
 use std::{
+    ffi::OsStr,
     io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     os::windows::{
@@ -14,9 +15,7 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{
-            CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
-        },
+        Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WIN32_ERROR},
         Security::{
             Isolation::DeleteAppContainerProfile, SECURITY_CAPABILITIES,
             SID_AND_ATTRIBUTES,
@@ -33,9 +32,11 @@ use windows::{
             SystemServices::SE_GROUP_ENABLED,
             Threading::{
                 CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW,
-                EXTENDED_STARTUPINFO_PRESENT, INFINITE, OpenProcess,
-                OpenThread, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-                PROCESS_DUP_HANDLE, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE,
+                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+                OpenProcess, OpenThread,
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                PROCESS_DUP_HANDLE, PROCESS_INFORMATION,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
                 PROCESS_TERMINATE, PROCESS_VM_READ, STARTUPINFOEXW,
                 STARTUPINFOW, THREAD_GET_CONTEXT, TerminateProcess,
                 WaitForSingleObject,
@@ -393,6 +394,102 @@ async fn a_start_that_fails_takes_its_access_back() {
     assert_eq!(prepared.old_effective(), []);
 }
 
+fn run(program: &str, args: &[&OsStr]) {
+    let done = Command::new(program).args(args).output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
+/// Runs the Java of this computer, which building the agent needs too.
+#[tokio::test]
+async fn java_finds_its_files_below_a_folder_of_an_administrator() {
+    let fixture = Fixture::new();
+    let closed = fixture.folder(r"Own\Closed");
+    let user = std::env::var("USERNAME").unwrap();
+    // On GitHub it has permissions of its own, which would stay
+    run("icacls", &[closed.as_os_str(), "/reset".as_ref()]);
+    // As in a folder that an administrator made, the user can do all but change its permissions
+    run(
+        "icacls",
+        &[
+            closed.as_os_str(),
+            "/inheritance:r".as_ref(),
+            "/grant:r".as_ref(),
+            "*S-1-3-4:M".as_ref(),
+            format!("{user}:(OI)(CI)(IO)F").as_ref(),
+        ],
+    );
+    let folder = fixture.folder(r"Own\Closed\Game").canonicalize().unwrap();
+    let folder = appcontainer::strip_verbatim_prefix(&folder);
+    let outside = fixture.folder("outside");
+    for (link, to) in [
+        (folder.join("link"), &outside),
+        (closed.join("link"), &folder),
+    ] {
+        run(
+            "cmd",
+            &[
+                "/C".as_ref(),
+                "mklink".as_ref(),
+                "/J".as_ref(),
+                link.as_ref(),
+                to.as_ref(),
+            ],
+        );
+    }
+    let program = folder.join("Paths.java");
+    std::fs::write(&program, include_str!("tests/Paths.java")).unwrap();
+
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let mut command = fixture.command("a", &[]);
+    command.is_jvm = true;
+    command.executable = java.join("bin").join("java.exe");
+    command.args = vec![program.into(), folder.clone().into()];
+    command.shared_read_only_paths.push(java);
+    command.read_write_paths.push(folder.clone());
+    let mut sandbox = fixture.start(command).await;
+
+    let real = folder.join("file.txt");
+    assert_eq!(sandbox.next(), real.display().to_string());
+    assert_eq!(sandbox.next(), "AccessDeniedException");
+    assert_eq!(sandbox.next(), "NoSuchFileException");
+    assert_eq!(sandbox.next(), "true", "a temporary file");
+    assert_eq!(sandbox.next(), "true", "free space");
+    assert_eq!(sandbox.next(), "0", "free space of a missing file");
+    assert_eq!(sandbox.next(), "true", "writing a zip");
+    assert_eq!(sandbox.next(), "false", "writing to Java itself");
+    for what in ["a link in", "another file in", "the names in"] {
+        assert_eq!(sandbox.next(), "AccessDeniedException", "{what} Closed");
+    }
+    sandbox.finish().await;
+}
+
+#[tokio::test]
+async fn no_sandbox_is_let_into_the_top_folders() {
+    let fixture = Fixture::new();
+    let mut command = fixture.command("a", &["hold".into()]);
+    command.read_write_paths.push(fixture.folder("a"));
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), "holding");
+
+    let ledger = AppliedAclLedger::open(&fixture.sid()).unwrap();
+    let given = ledger
+        .lock()
+        .unwrap()
+        .prepare(Vec::new())
+        .unwrap()
+        .old_effective()
+        .iter()
+        .map(|grant| PathBuf::from(&grant.path))
+        .collect::<Vec<_>>();
+    let users = PathBuf::from(std::env::var_os("PUBLIC").unwrap());
+    let users = users.parent().unwrap().canonicalize().unwrap();
+    assert!(!given.is_empty());
+    for path in given {
+        assert!(path.parent().is_some() && path != users, "{path:?}");
+    }
+    sandbox.finish().await;
+}
+
 /// Or a Java installed there would need an administrator.
 #[test]
 fn windows_lets_every_sandbox_read_program_files() {
@@ -447,7 +544,13 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
 
     let process = next_result(&mut output).parse().unwrap();
     let process = unsafe {
-        OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, process)
+        OpenProcess(
+            PROCESS_SYNCHRONIZE
+                | PROCESS_TERMINATE
+                | PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            process,
+        )
     }
     .unwrap();
     assert_eq!(next_result(&mut output), "holding");
@@ -456,21 +559,23 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
         Ending::IsKilled => starter.kill().unwrap(),
         Ending::OuterJobCloses => drop(outer_job),
     }
-    starter.wait().unwrap();
+    let ended = starter.wait().unwrap();
+    if matches!(ending, Ending::ConsoleEnds) {
+        assert!(!ended.success(), "the console did not end it: {ended}");
+    }
 
+    // Only one that still runs can end with a code of ours.
+    const OURS: u32 = 77;
     unsafe {
-        let survived = if die_with_parent {
-            // Returns once Windows has ended it.
-            WaitForSingleObject(process, INFINITE) != WAIT_OBJECT_0
-        } else {
-            WaitForSingleObject(process, 0) == WAIT_TIMEOUT
-        };
-        if survived {
-            TerminateProcess(process, 0).unwrap();
-            WaitForSingleObject(process, INFINITE);
+        if !die_with_parent {
+            _ = TerminateProcess(process, OURS);
         }
+        // Returns once Windows has ended it.
+        assert_eq!(WaitForSingleObject(process, INFINITE), WAIT_OBJECT_0);
+        let mut code = 0;
+        GetExitCodeProcess(process, &mut code).unwrap();
         CloseHandle(process).unwrap();
-        survived
+        code == OURS
     }
 }
 

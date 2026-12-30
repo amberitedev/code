@@ -1029,10 +1029,10 @@ pub async fn launch_minecraft(
 
     let mut runtime_lease = state.content_store.runtime_cache_lock.read().await;
 
-    let instance_path =
-        get_instance_full_path(&instance.path, &state.directories)
-            .context("resolving instance path")?;
-    let assets_path = state.directories.assets_dir();
+    let directories = state.directories.resolved();
+    let instance_path = get_instance_full_path(&instance.path, &directories)
+        .context("resolving instance path")?;
+    let assets_path = directories.assets_dir();
 
     let (minecraft, version_index) =
         resolve_minecraft_manifest(&content_set.game_version, state)
@@ -1119,8 +1119,7 @@ pub async fn launch_minecraft(
             .await
             .context(format!("checking Java at {}", java_version.path))?;
 
-    let client_path = state
-        .directories
+    let client_path = directories
         .version_dir(&version_jar)
         .join(format!("{version_jar}.jar"));
 
@@ -1174,7 +1173,7 @@ pub async fn launch_minecraft(
     }
     let _runtime_lease = runtime_lease;
 
-    let natives_dir = state.directories.version_natives_dir(&version_jar);
+    let natives_dir = directories.version_natives_dir(&version_jar);
     if !natives_dir.exists() {
         io::create_dir_all(&natives_dir).await?;
     }
@@ -1218,7 +1217,7 @@ pub async fn launch_minecraft(
         address.resolve().await?;
     }
 
-    let launcher_files_dir = state.directories.launcher_files_dir();
+    let launcher_files_dir = directories.launcher_files_dir();
     let main_class_path = tokio::task::spawn_blocking(move || {
         copal_sandbox::minecraft::create_launcher_jar(
             &launcher_files_dir,
@@ -1235,7 +1234,7 @@ pub async fn launch_minecraft(
 
     let rpc_server = RpcServerBuilder::new().launch().await?;
 
-    let libraries_dir = state.directories.libraries_dir();
+    let libraries_dir = directories.libraries_dir();
     let mut classpath = vec![client_path];
     classpath.extend(args::get_class_paths(
         &libraries_dir,
@@ -1334,7 +1333,7 @@ pub async fn launch_minecraft(
             sandbox_session,
             sandbox::CommandInput {
                 instance_id: &instance.id,
-                directories: &state.directories,
+                directories: &directories,
                 java: &java_version,
                 version_info: &version_info,
                 version_jar: &version_jar,

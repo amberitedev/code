@@ -11,8 +11,14 @@ import com.modrinth.sandboxagent.transformation.*;
 import com.modrinth.sandboxagent.transformer.TransformerMap;
 
 public class SandboxAgent {
+	private static boolean isStarted;
+
+	// Runs twice when both the launcher and the sandbox itself pass the agent to Java
 	public static void premain(String agentArgs, Instrumentation inst) {
-		instrument(inst);
+		if (!isStarted) {
+			isStarted = true;
+			instrument(inst);
+		}
 	}
 
 	private static void instrument(Instrumentation inst) {
@@ -45,7 +51,16 @@ public class SandboxAgent {
             AuthTransformation.register(transformerMap, minecraftVersionInfo);
         }
 
+        boolean hasClosedFolders = System.getProperty(ClosedFolderTransformation.CLOSED_FOLDERS) != null;
+        if (hasClosedFolders) {
+            ClosedFolderTransformation.register(transformerMap);
+        }
+
 		inst.addTransformer(transformerMap, true);
+
+        if (hasClosedFolders) {
+            ClosedFolderTransformation.retransform(inst);
+        }
 
         if (transformOpenUri) {
             // ProcessBuilder might have been loaded before our transformer was added

@@ -216,8 +216,8 @@ pub struct SandboxCommand {
     /// case are the same label.
     pub label: SandboxArg,
     /// (Windows only) Whether an administrator may be asked for what only they can
-    /// allow: localhost access, and listing folders like `C:\`. Windows then shows a
-    /// prompt. After a no, every start that needs it fails with
+    /// allow: localhost access, and reading a shared folder that belongs to an
+    /// administrator. Windows then shows a prompt. After a no, every start that needs it fails with
     /// [`SandboxError::ElevationRefused`] until this program restarts.
     pub may_elevate: bool,
     /// (Windows only) Stable, machine-facing identifier for the [AppContainer]

@@ -48,6 +48,22 @@ impl DirectoryInfo {
         })
     }
 
+    /// The same folders, with every link on the way to them resolved. A sandbox on Windows can't follow
+    /// one. Links inside of them stay.
+    pub fn resolved(&self) -> Self {
+        let resolve = |path: PathBuf| match dunce::canonicalize(&path) {
+            // Windows spells a network drive as `\\?\UNC\`, which Java does not understand
+            Ok(real) if !real.to_string_lossy().starts_with(r"\\?\") => real,
+            _ => path,
+        };
+        Self {
+            config_dir: resolve(self.config_dir.clone()),
+            instances_dir: resolve(self.instances_dir.clone()),
+            logs_dir: self.logs_dir.clone(),
+            metadata_dir: Some(resolve(self.metadata_dir())),
+        }
+    }
+
     pub fn store_dir(&self) -> PathBuf {
         self.config_dir.join(STORE_FOLDER_NAME)
     }
