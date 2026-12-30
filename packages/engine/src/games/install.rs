@@ -1,0 +1,247 @@
+//! Installing the Minecraft an instance runs on, with its loader.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use anyhow::Context;
+use copal_install::download::Existing;
+use copal_install::game::Install;
+use copal_install::processor::Steps;
+use shared::Side;
+
+use super::java::JavaProgress;
+use super::{Game, Games, install_side};
+use crate::install::{
+    InstallPhaseDetails, InstallPhaseId, InstallProgress,
+    InstallProgressReporter,
+};
+use crate::launcher::read_protocol_version_from_jar;
+use crate::state::instances::commands;
+use crate::state::{InstanceInstallStage, InstanceLaunchContext, ModLoader};
+use crate::util::io;
+
+const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
+
+impl Games {
+    /// Installs what the instance runs on. `repairing` replaces the files that are already there.
+    ///
+    /// Boxed, so that callers do not carry its size.
+    pub(crate) fn install(
+        &self,
+        context: &InstanceLaunchContext,
+        repairing: bool,
+        reporter: &InstallProgressReporter,
+    ) -> impl Future<Output = crate::Result<()>> + Send {
+        Box::pin(self.install_or_restore_stage(context, repairing, reporter))
+    }
+
+    /// [`Self::install`] for the instance `id`.
+    pub(crate) async fn install_for(
+        &self,
+        id: &str,
+        reporter: &InstallProgressReporter,
+    ) -> crate::Result<()> {
+        let context = commands::get_instance_launch_context(id, &self.pool)
+            .await?
+            .with_context(|| {
+                format!("tried to install a nonexistent instance {id}")
+            })?;
+        self.install(&context, false, reporter).await
+    }
+
+    async fn install_or_restore_stage(
+        &self,
+        context: &InstanceLaunchContext,
+        repairing: bool,
+        reporter: &InstallProgressReporter,
+    ) -> crate::Result<()> {
+        let instance = &context.instance;
+        let _installing = self.store.runtime_cache_lock.read().await;
+        self.set_stage(&instance.id, InstanceInstallStage::MinecraftInstalling)
+            .await?;
+        let result =
+            Box::pin(self.install_files(context, repairing, reporter)).await;
+        if result.is_err()
+            && let Err(error) =
+                self.set_stage(&instance.id, instance.install_stage).await
+        {
+            tracing::error!(
+                "Failed to restore install stage for instance {}: {error:#}",
+                instance.id
+            );
+        }
+        result
+    }
+
+    async fn set_stage(
+        &self,
+        id: &str,
+        stage: InstanceInstallStage,
+    ) -> crate::Result<()> {
+        commands::set_instance_install_stage(id, stage, &self.pool).await?;
+        crate::changes::instance(&self.pool, id);
+        Ok(())
+    }
+
+    async fn install_files(
+        &self,
+        context: &InstanceLaunchContext,
+        repairing: bool,
+        reporter: &InstallProgressReporter,
+    ) -> crate::Result<()> {
+        let id = &context.instance.id;
+        let content = &context.applied_content_set;
+        let side = context.instance.kind.side();
+        let existing = if repairing {
+            Existing::Replace
+        } else {
+            Existing::Keep
+        };
+        let details = InstallPhaseDetails::Minecraft {
+            game_version: content.game_version.clone(),
+            loader: content.loader,
+        };
+        let show = |phase, progress: Option<(u64, u64)>| {
+            let progress = progress.map(|(current, total)| InstallProgress {
+                current,
+                total,
+                secondary: None,
+            });
+            reporter.show(phase, progress, details.clone());
+        };
+        let instance = io::canonicalize(
+            self.directories
+                .instances_dir()
+                .join(&context.instance.path),
+        )?;
+
+        // One after the other, so a failure names the one that failed.
+        show(InstallPhaseId::ResolvingMinecraft, None);
+        let (catalog, index) = self.minecraft(&content.game_version).await?;
+        if content.loader != ModLoader::Vanilla {
+            show(InstallPhaseId::ResolvingLoader, None);
+        }
+        let loader = self.loader_of(content, side).await?;
+        let mut game = Game {
+            catalog,
+            index,
+            loader,
+            side,
+        };
+        if game.loader.is_none() && content.loader.on_launcher_meta().is_some()
+        {
+            game.loader = self
+                .loader(
+                    &content.game_version,
+                    content.loader,
+                    Some("stable"),
+                    side,
+                )
+                .await?;
+            let version = game.loader.as_ref().map(|loader| loader.id.as_str());
+            commands::set_applied_content_set_loader_version(
+                id, version, &self.pool,
+            )
+            .await?;
+        }
+
+        let info = self.info(&game, existing).await?;
+        let progress = JavaProgress::Install(reporter);
+        let java = self.java_for(context, info.java_major(), progress).await?;
+
+        tracing::info!("Downloading Minecraft {}", info.id);
+        show(InstallPhaseId::DownloadingMinecraft, None);
+        let folders = self.directories.game_folders();
+        let install = Install {
+            folders: &folders,
+            version: &info,
+            java_arch: &java.architecture,
+            minecraft_updated: game.is_since("22w16a"),
+            existing,
+        };
+        let game_version = &game.version().id;
+        let progress = in_steps(|current, total| {
+            show(InstallPhaseId::DownloadingMinecraft, Some((current, total)));
+        });
+        let downloaded = match side {
+            Side::Client => {
+                Box::pin(install.game(&self.downloads, &progress)).await
+            }
+            Side::Server => {
+                let downloads = &self.downloads;
+                Box::pin(install.server(game_version, downloads, &progress))
+                    .await
+            }
+        };
+        downloaded
+            .with_context(|| format!("downloading Minecraft {}", info.id))?;
+        if side == Side::Server && content.loader == ModLoader::Paper {
+            let wanted = content.loader_version.as_deref();
+            let build = copal_install::paper::install(
+                &self.downloads,
+                &folders,
+                game_version,
+                wanted.filter(|build| !matches!(*build, "latest" | "stable")),
+                existing,
+            )
+            .await?;
+            commands::set_applied_content_set_loader_version(
+                id,
+                Some(&build),
+                &self.pool,
+            )
+            .await?;
+        }
+
+        let steps = Steps {
+            folders: &folders,
+            version: &info,
+            game_version,
+            side: install_side(side),
+            instance: &instance,
+            java: Path::new(&java.path),
+            java_arch: &java.architecture,
+        };
+        steps
+            .run(&|done, total| {
+                show(
+                    InstallPhaseId::RunningLoaderProcessors,
+                    Some((done as u64, total as u64)),
+                );
+            })
+            .await?;
+
+        let jar: PathBuf = match side {
+            Side::Client => folders.client_jar(&info.id),
+            Side::Server => folders.server_jar(game_version),
+        };
+        let protocol = read_protocol_version_from_jar(jar).await?;
+        commands::set_applied_content_set_protocol_version(
+            id, protocol, &self.pool,
+        )
+        .await
+    }
+}
+
+/// Passes on the first and the last bytes of a download, and what is worth showing in between.
+fn in_steps(
+    show: impl Fn(u64, u64) + Send + Sync,
+) -> impl Fn(u64, u64) + Send + Sync {
+    let shown = AtomicU64::new(0);
+    move |current, total| {
+        if total == 0 {
+            return;
+        }
+        let step = (total / 200).max(PROGRESS_STEP_BYTES);
+        let moved = shown
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+                (current == 0 || current >= total || current >= last + step)
+                    .then_some(current)
+            })
+            .is_ok();
+        if moved {
+            show(current, total);
+        }
+    }
+}

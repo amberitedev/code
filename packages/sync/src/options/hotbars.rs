@@ -51,11 +51,10 @@ pub(super) async fn hotbar_family(
     metadata: &InstanceMetadata,
     state: &SyncedOptions,
 ) -> engine::Result<HotbarFamily> {
-    let (manifest, version_index) = engine::resolve_minecraft_manifest(
-        &metadata.applied_content_set.game_version,
-        state,
-    )
-    .await?;
+    let (manifest, version_index) = state
+        .games
+        .minecraft(&metadata.applied_content_set.game_version)
+        .await?;
     let cutoff = manifest
         .versions
         .iter()

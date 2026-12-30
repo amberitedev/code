@@ -383,7 +383,7 @@ async fn java(state: &CoreState) -> Result<DoctorCheck, ApiError> {
         ));
     }
     // The Java check's own result, so the rest of the report still shows.
-    let installed = match engine::jre::get_java_versions(&state.engine).await {
+    let installed = match state.engine.games.java_versions().await {
         Ok(installed) => installed,
         Err(error) => {
             return Ok(check(

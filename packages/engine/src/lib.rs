@@ -24,6 +24,7 @@ pub mod changes;
 mod error;
 mod failure;
 pub mod feeds;
+pub mod games;
 pub mod install;
 pub mod instances;
 mod kinds;
@@ -44,10 +45,8 @@ pub use feeds::{
     emit_loading, emit_warning, init_loading,
 };
 pub use instances::diagnostics::{SavedMinecraftAccount, SavedSecrets};
+pub use launcher::read_game_version_metadata_from_jar;
 pub use launcher::server;
-pub use launcher::{
-    read_game_version_metadata_from_jar, resolve_minecraft_manifest,
-};
 pub use self_hosted::accounts::AccountEndpoints;
 pub use state::INSTANCES_FOLDER_NAME;
 pub use state::{

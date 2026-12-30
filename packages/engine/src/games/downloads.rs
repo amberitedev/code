@@ -12,10 +12,16 @@ use tokio::fs::File;
 use tokio::io::{BufReader, copy_buf};
 use tokio_util::io::InspectReader;
 
-use crate::util::fetch::fetch_file;
-use crate::{Engine, ErrorKind};
+use crate::ErrorKind;
+use crate::state::Sessions;
+use crate::util::fetch::{FetchSemaphore, fetch_file};
 
-impl Downloads for Engine {
+pub(crate) struct LimitedDownloads {
+    pub semaphore: FetchSemaphore,
+    pub sessions: Sessions,
+}
+
+impl Downloads for LimitedDownloads {
     async fn fetch(
         &self,
         source: &Source,
@@ -29,7 +35,7 @@ impl Downloads for Engine {
 }
 
 async fn fetch(
-    engine: &Engine,
+    downloads: &LimitedDownloads,
     source: &Source,
     folder: &Path,
     progress: &(dyn Fn(u64) + Send + Sync),
@@ -59,8 +65,8 @@ async fn fetch(
         sha1.as_deref(),
         None,
         None,
-        &engine.fetch_semaphore,
-        &engine.sessions,
+        &downloads.semaphore,
+        &downloads.sessions,
         Some(&mut received),
         folder,
     )
@@ -124,11 +130,13 @@ fn download_error(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use copal_install::meta::util::Sha1;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::sync::Semaphore;
 
     use super::*;
-    use crate::state::tests::engine;
 
     const BODY: &[u8] = b"paper";
 
@@ -166,7 +174,10 @@ mod tests {
     async fn a_download_is_checked_or_says_what_went_wrong() {
         crate::install_crypto_provider();
         let dir = tempfile::tempdir().unwrap();
-        let engine = engine(dir.path().join("app")).await;
+        let downloads = LimitedDownloads {
+            semaphore: FetchSemaphore(Arc::new(Semaphore::new(1))),
+            sessions: Sessions::new(None),
+        };
         let folder = dir.path().join("files");
         std::fs::create_dir(&folder).unwrap();
         let url = serve().await;
@@ -176,7 +187,7 @@ mod tests {
                 hash,
                 max_bytes,
             };
-            engine.fetch(&source, &folder, &|_| ()).await
+            downloads.fetch(&source, &folder, &|_| ()).await
         };
         let sha256 = Hash::Sha256(Sha256::digest(BODY).into());
 

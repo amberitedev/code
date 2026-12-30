@@ -4,7 +4,6 @@ use rsfx::rpc::{RpcContext, RpcServerBuilder};
 
 use super::engine_rpcs::GetLoaderManifest;
 use super::{EngineError, EngineRpcs, Handlers, failed, unary};
-use crate::metadata;
 use crate::saved::Freshness;
 
 import!({ GameVersion, LoaderVersion, Manifest, VersionGroup } from "@amberite/contracts/engine");
@@ -23,13 +22,13 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<Manifest, EngineError> {
         self.host(&call).await?;
-        let manifest = metadata::get_loader_versions(
-            &self.engine,
-            &loader,
-            Freshness::Any,
-        )
-        .await
-        .map_err(failed)?;
+        let manifest = self
+            .engine
+            .games
+            .versions
+            .loader(&loader, Freshness::Any)
+            .await
+            .map_err(failed)?;
         Ok(to_manifest(manifest))
     }
 }

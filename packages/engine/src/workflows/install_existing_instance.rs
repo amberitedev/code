@@ -107,13 +107,14 @@ async fn install(
                 )
                 .await?
                 .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-            crate::launcher::install_minecraft_with_reporter(
-                &context,
-                payload.force,
-                InstallProgressReporter::run(progress),
-                engine,
-            )
-            .await
+            engine
+                .games
+                .install(
+                    &context,
+                    payload.force,
+                    &InstallProgressReporter::run(progress),
+                )
+                .await
         })
         .await
 }

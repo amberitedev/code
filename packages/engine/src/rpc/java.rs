@@ -9,6 +9,7 @@ use super::engine_rpcs::{
 };
 use super::shared::{cause, die, fail};
 use super::{EngineRpcs, Handlers, unary};
+use crate::games::JavaProgress;
 use crate::{jre, state};
 
 import!({
@@ -39,7 +40,10 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<Vec<JavaVersion>, Failure<GetJavaVersionsError>> {
         self.on_host(&call).await?;
-        let versions = jre::get_java_versions(&self.engine)
+        let versions = self
+            .engine
+            .games
+            .java_versions()
             .await
             .map_err(|error| die(format!("{error:#}")))?;
         let mut versions: Vec<_> = versions
@@ -62,7 +66,9 @@ impl Handlers {
             architecture: java.architecture,
             path: java.path,
         };
-        jre::set_java_version(&self.engine, java)
+        self.engine
+            .games
+            .keep_java(&java)
             .await
             .map_err(|error| die(format!("{error:#}")))
     }
@@ -73,7 +79,10 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<Vec<JavaVersion>, Failure<FindJavaInstallsError>> {
         self.on_host(&call).await?;
-        let installs = jre::find_filtered_jres(&self.engine, version)
+        let installs = self
+            .engine
+            .games
+            .find_java(version)
             .await
             .map_err(|error| die(format!("{error:#}")))?;
         Ok(installs.into_iter().map(java_version).collect())
@@ -85,10 +94,13 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<String, Failure<InstallJavaError>> {
         self.on_host(&call).await?;
-        let path = jre::auto_install_java(&self.engine, version)
+        let java = self
+            .engine
+            .games
+            .install_java(version, JavaProgress::LoadingBar)
             .await
             .map_err(|error| install_failure(version, error))?;
-        Ok(path.to_string_lossy().into_owned())
+        Ok(java.path)
     }
 
     async fn get_system_memory(

@@ -1157,7 +1157,7 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
         }],
     }))
     .unwrap();
-    engine.game_versions.save_minecraft(catalog).await;
+    engine.games.versions.save_minecraft(catalog).await;
 
     let packs = [
         (

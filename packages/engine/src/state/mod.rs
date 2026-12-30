@@ -2,6 +2,7 @@
 use crate::access::BoxFuture;
 use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
+use crate::games::{Games, LimitedDownloads};
 use crate::install::recovery::UpdateBackups;
 use crate::instances::content::{Content, FileHashes};
 use crate::instances::content_groups::ContentGroups;
@@ -273,7 +274,7 @@ pub struct Engine {
 
     pub modrinth: crate::modrinth::Modrinth,
 
-    pub(crate) game_versions: GameVersions,
+    pub games: Games,
 
     /// The client for the files a server's pack downloads (`pack_hosts`).
     pub(crate) pack_client: reqwest::Client,
@@ -387,8 +388,21 @@ impl Engine {
         );
         let saved =
             Persistence::new(BackingPersistence::sql(pool.clone()).await?);
-        let game_versions =
-            GameVersions::new(&saved, api_semaphore.clone(), sessions.clone());
+        let games = Games {
+            pool: pool.clone(),
+            directories: directories.clone(),
+            store: Arc::clone(&content_store),
+            feeds: feeds.clone(),
+            downloads: LimitedDownloads {
+                semaphore: fetch_semaphore.clone(),
+                sessions: sessions.clone(),
+            },
+            versions: GameVersions::new(
+                &saved,
+                api_semaphore.clone(),
+                sessions.clone(),
+            ),
+        };
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let uploads = Uploads::new(&directories);
@@ -484,7 +498,7 @@ impl Engine {
                 feeds,
                 sessions,
                 modrinth,
-                game_versions,
+                games,
                 pack_client,
                 hooks,
                 sandbox_env,
@@ -552,9 +566,7 @@ impl Engine {
             if let Err(error) = refresh_all_instances(&state).await {
                 tracing::error!("Failed to refresh instances: {error}");
             }
-            if let Err(error) =
-                crate::launcher::refresh_installed_version_info(&state).await
-            {
+            if let Err(error) = state.games.refresh_infos().await {
                 tracing::error!("Failed to refresh version info: {error}");
             }
         });

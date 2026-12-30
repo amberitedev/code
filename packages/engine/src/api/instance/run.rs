@@ -173,8 +173,7 @@ pub async fn launch(
         let full_path = full_path
             .as_ref()
             .expect("hooked launches always resolve their instance path");
-        let java_version =
-            crate::launcher::resolve_java_for_launch(&context, state).await?;
+        let java_version = state.games.java_to_launch(&context).await?;
 
         Some(crate::launcher::hooks::HookEnvironment::from_current_env(
             &env_args,
