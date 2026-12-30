@@ -292,11 +292,13 @@ impl Default for SandboxCommand {
 /// [`stdin`]: SandboxCommand::stdin
 /// [`stdout`]: SandboxCommand::stdout
 /// [`stderr`]: SandboxCommand::stderr
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug)]
 pub enum SandboxStdio {
     Null,
     Inherit,
     Pipe,
+    /// The sandbox uses it as it was opened, whether or not its rules give it that file.
+    File(std::fs::File),
 }
 
 /// Handle to a child process created by [`SandboxEnv::spawn`].
@@ -325,6 +327,10 @@ pub struct SandboxChild {
 }
 
 impl SandboxChild {
+    /// The process id, until it has ended. In Bubblewrap it is that of the first process inside, whose
+    /// end is the end of the whole sandbox. In a Flatpak only the portal that started it knows it.
+    ///
+    /// On Unix, except in a Flatpak, it leads a process group.
     pub fn id(&self) -> Option<u32> {
         SandboxChildOp::id(&self.imp)
     }

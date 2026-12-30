@@ -50,6 +50,8 @@ async fn spawn(mut command: SandboxCommand) -> Result<crate::SandboxChild> {
     let mut builder = tokio::process::Command::new(&command.executable);
     builder.args(command.args.iter().map(|arg| arg.as_os_str()));
     builder.env_clear();
+    #[cfg(unix)]
+    builder.process_group(0);
     builder.envs(
         environment
             .iter()
@@ -92,6 +94,7 @@ fn input_stdio(mode: SandboxStdio) -> Result<(Stdio, Option<PipeWriter>)> {
                 std::io::pipe().context("creating unsandboxed stdin pipe")?;
             Ok((reader.into(), Some(writer)))
         }
+        SandboxStdio::File(file) => Ok((file.into(), None)),
     }
 }
 
@@ -104,6 +107,7 @@ fn output_stdio(mode: SandboxStdio) -> Result<(Stdio, Option<PipeReader>)> {
                 std::io::pipe().context("creating unsandboxed output pipe")?;
             Ok((writer.into(), Some(reader)))
         }
+        SandboxStdio::File(file) => Ok((file.into(), None)),
     }
 }
 

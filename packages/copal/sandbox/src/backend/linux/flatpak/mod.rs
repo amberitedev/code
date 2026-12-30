@@ -151,6 +151,7 @@ async fn spawn(
                     std::io::pipe().context("creating child stdin pipe")?;
                 (OwnedFd::from(read).into(), Some(write))
             }
+            SandboxStdio::File(file) => (OwnedFd::from(file).into(), None),
         };
 
         fds.insert(libc::STDIN_FILENO as u32, fd);
@@ -174,6 +175,7 @@ async fn spawn(
                     std::io::pipe().context("creating child stdout pipe")?;
                 (OwnedFd::from(write).into(), Some(read))
             }
+            SandboxStdio::File(file) => (OwnedFd::from(file).into(), None),
         };
 
         fds.insert(libc::STDOUT_FILENO as u32, fd);
@@ -197,6 +199,7 @@ async fn spawn(
                     std::io::pipe().context("creating child stderr pipe")?;
                 (OwnedFd::from(write).into(), Some(read))
             }
+            SandboxStdio::File(file) => (OwnedFd::from(file).into(), None),
         };
 
         fds.insert(libc::STDERR_FILENO as u32, fd);

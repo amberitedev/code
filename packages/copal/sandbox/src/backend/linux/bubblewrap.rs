@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     ffi::{CStr, CString, OsStr, OsString},
+    io::Read,
     os::fd::{AsRawFd, OwnedFd},
     path::{Path, PathBuf},
     sync::Arc,
@@ -554,9 +555,10 @@ instance-id={instance_id}
 
     // Set up $XDG_RUNTIME_DIR/.flatpak/{instance_id}/bwrapinfo.json
     let bwrapinfo = instance_dir.join("bwrapinfo.json");
-    let bwrapinfo_fd: OwnedFd = std::fs::File::create(bwrapinfo)?.into();
+    let (mut info_read, info_write) = std::io::pipe()?;
+    let info_write = OwnedFd::from(info_write);
     arguments.push("--info-fd".into());
-    arguments.push(format!("{}", bwrapinfo_fd.as_raw_fd()).into());
+    arguments.push(format!("{}", info_write.as_raw_fd()).into());
 
     // Set up xdg-dbus-proxy
     let dbus_proxy = match desktop.then(|| {
@@ -607,12 +609,19 @@ instance-id={instance_id}
         command.stdout,
         command.stderr,
         command.working_directory,
-        vec![flatpak_info_fd1, flatpak_info_fd2, bwrapinfo_fd, seccomp_fd],
+        vec![flatpak_info_fd1, flatpak_info_fd2, info_write, seccomp_fd],
         env.dev_null,
         false,
         command.die_with_parent,
     )
     .context("spawning child")?;
+
+    // Ends once Bubblewrap has made the sandbox, or could not.
+    let mut info = Vec::new();
+    info_read.read_to_end(&mut info)?;
+    std::fs::write(bwrapinfo, &info)?;
+    let BubblewrapInfo { child_pid } = serde_json::from_slice(&info)
+        .context("Bubblewrap did not make a sandbox")?;
 
     let mut child = crate::SandboxChild {
         stdin: pipes.stdin,
@@ -620,6 +629,7 @@ instance-id={instance_id}
         stderr: pipes.stderr,
         imp: SandboxChild::Bubblewrap(BubblewrapChild {
             child,
+            inside: child_pid,
             instance_dir,
             _dbus_proxy: dbus_proxy,
         }),
@@ -753,9 +763,18 @@ fn parse_x11_display_index(display: OsString) -> Option<u32> {
     Some(index)
 }
 
+/// What `--info-fd` tells.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct BubblewrapInfo {
+    child_pid: libc::pid_t,
+}
+
 #[derive(Debug)]
 pub(crate) struct BubblewrapChild {
+    /// Bubblewrap itself, which waits for the one inside and ends like it.
     child: UnixChild,
+    inside: libc::pid_t,
     instance_dir: PathBuf,
     _dbus_proxy: Option<DbusProxy>,
 }
@@ -769,7 +788,7 @@ impl Drop for BubblewrapChild {
 #[async_trait]
 impl SandboxChildOp for BubblewrapChild {
     fn id(&self) -> Option<u32> {
-        self.child.id()
+        self.child.id().map(|_| self.inside as u32)
     }
 
     fn try_wait(&mut self) -> Result<Option<SandboxExitStatus>> {
@@ -781,6 +800,10 @@ impl SandboxChildOp for BubblewrapChild {
     }
 
     async fn kill(&mut self) -> Result<()> {
+        // Without `die_with_parent` it outlives Bubblewrap. It only gets a new id once Bubblewrap ended.
+        if self.child.try_wait()?.is_none() {
+            unsafe { libc::kill(self.inside, libc::SIGKILL) };
+        }
         self.child.kill().await
     }
 }
