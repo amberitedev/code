@@ -265,7 +265,7 @@ async fn end(
     }
     let (open, kept) = on(open, |open| {
         match open.phase {
-            Phase::Planning => open.apply()?,
+            Phase::Planning => open.apply(false)?,
             Phase::Placed => {}
             Phase::Ended
             | Phase::Taking
@@ -357,8 +357,7 @@ impl Transaction {
         .1
     }
 
-    /// Remove a file, a link, or a folder with everything in it once the changes are applied. Nothing
-    /// there is an error.
+    /// Remove a file, a link, or a folder with everything in it. Nothing there is an error.
     pub async fn remove(&mut self, path: &str) -> Result<(), TxError> {
         let path = path.to_owned();
         on(self.open().await, move |open| open.remove(&path))
@@ -408,8 +407,7 @@ impl Transaction {
                     "the changes are applied already",
                 ));
             }
-            open.plan.id_given = true;
-            open.apply()?;
+            open.apply(true)?;
             Ok(open.id)
         })
         .await

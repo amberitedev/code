@@ -15,13 +15,14 @@
 //! any of the moves nobody waited for, and lose the rest.
 
 use std::{
+    collections::HashMap,
     io::{self, Read},
     sync::Arc,
 };
 
 use super::{
     HOME, TxError, TxId,
-    disk::{Disk, Lock, There, Touched, patient},
+    disk::{Contents, Disk, Lock, There, Touched, patient},
     plan::{Item, Origin, Plan, Spot, depth},
 };
 use crate::{PlatformError, SystemErrorTag, clean};
@@ -264,7 +265,7 @@ impl Open {
                 .write(&open.slot(slot), reader)
                 .map_err(io_error(METHOD, &path))?;
             if there != There::Nothing {
-                open.plan.remove(&path, spot, there);
+                open.plan.remove(&path, spot, there, HashMap::new());
             }
             open.plan.items.push(Item {
                 slot,
@@ -282,8 +283,41 @@ impl Open {
         if there == There::Nothing {
             return Err(missing(METHOD, &path));
         }
-        self.plan.remove(&path, spot, there);
+        let insides = self
+            .insides(&path, &spot, &there)
+            .map_err(io_error(METHOD, &path))?;
+        self.plan.remove(&path, spot, there, insides);
         Ok(())
+    }
+
+    /// What is in each folder that goes for good when `path` does, by where it was.
+    fn insides(
+        &self,
+        path: &str,
+        spot: &Spot,
+        there: &There,
+    ) -> io::Result<HashMap<String, Contents>> {
+        let itself = match spot {
+            Spot::Disk(on_disk) if *there == There::Directory => Some(on_disk),
+            _ => None,
+        };
+        self.plan
+            .items
+            .iter()
+            .filter_map(|item| match (&item.origin, &item.place) {
+                (
+                    Origin::Disk {
+                        path: from,
+                        was: There::Directory,
+                        ..
+                    },
+                    Some(place),
+                ) if self.plan.within(place, path) => Some(from),
+                _ => None,
+            })
+            .chain(itself)
+            .map(|from| Ok((from.clone(), self.disk.contents(from)?)))
+            .collect()
     }
 
     pub fn rename(&mut self, from: &str, to: &str) -> Result<(), TxError> {
@@ -330,53 +364,49 @@ fn missing(method: &'static str, path: &str) -> TxError {
 /// Changing the folder. Every step can be cut short and done again from what is on disk.
 impl Open {
     /// Put every change in place, or none.
-    pub fn apply(&mut self) -> Result<(), TxError> {
+    /// `id_given` is whether the host gets the id.
+    pub fn apply(&mut self, id_given: bool) -> Result<(), TxError> {
         const METHOD: &str = "apply";
         // Nothing moves while another program would stop a later file from moving.
-        for (_, path, _) in self.plan.takes() {
+        for (_, path) in self.plan.takes() {
             self.disk
                 .check_movable(path)
                 .map_err(io_error(METHOD, path))?;
         }
+        self.plan.id_given = id_given;
         let journal = serde_json::to_vec(&self.plan)
             .map_err(|error| bad_argument(METHOD, error.to_string()))?;
         let part = format!("{}/journal", self.home());
+        let mut touched = Touched::default();
         self.disk
             .write(&part, &mut journal.as_slice())
             .and_then(|_| {
-                let mut touched = Touched::default();
-                self.disk.rename(
-                    &part,
-                    &self.journal(Phase::Taking),
-                    &mut touched,
-                )?;
-                self.disk.sync(touched)
+                let taking = self.journal(Phase::Taking);
+                self.disk.rename(&part, &taking, &mut touched)
             })
             .map_err(io_error(METHOD, &self.home()))?;
         self.phase = Phase::Taking;
-        self.move_all().or_else(|error| {
+        self.move_all(touched).or_else(|error| {
             // A conflict or a second failure says more about how the folder is left.
             self.go_back().map_err(TxError::unfinished)?;
             Err(error)
         })
     }
 
-    fn move_all(&mut self) -> Result<(), TxError> {
+    fn move_all(&mut self, journal: Touched) -> Result<(), TxError> {
         const METHOD: &str = "apply";
+        self.disk
+            .sync(journal)
+            .map_err(io_error(METHOD, &self.home()))?;
         let mut touched = Touched::default();
-        for (slot, path, was) in self.plan.takes() {
-            let slot = self.slot(slot);
+        for (item, path) in self.plan.takes() {
             self.disk
-                .rename(path, &slot, &mut touched)
+                .rename(path, &self.slot(item.slot), &mut touched)
                 .map_err(io_error(METHOD, path))?;
-            // Someone changed it since it was planned, and it is about to go for good.
-            if let Some(was) = was
-                && self.disk.look(&slot).map_err(io_error(METHOD, path))?
-                    != *was
+            if let Some(path) =
+                self.edited(item).map_err(io_error(METHOD, path))?
             {
-                return Err(TxError::Conflict {
-                    path: path.to_owned(),
-                });
+                return Err(TxError::Conflict { path });
             }
         }
         self.enter(Phase::Placing, touched)
@@ -399,6 +429,45 @@ impl Open {
         }
         self.enter(Phase::Placed, touched)
             .map_err(io_error(METHOD, &self.home()))
+    }
+
+    /// What someone changed since it was planned, of an item in its slot that goes for good.
+    fn edited(&self, item: &Item) -> io::Result<Option<String>> {
+        let (Origin::Disk { path, was, inside }, None) =
+            (&item.origin, &item.place)
+        else {
+            return Ok(None);
+        };
+        let slot = self.slot(item.slot);
+        if self.disk.look(&slot)? != *was {
+            return Ok(Some(path.clone()));
+        }
+        let Some(before) = inside else {
+            return Ok(None);
+        };
+        let now = self.disk.contents(&slot)?;
+        // What this transaction took out of it is in slots of its own by now.
+        let taken: Vec<_> = self
+            .plan
+            .takes()
+            .into_iter()
+            .filter(|(_, taken)| {
+                self.plan.within(taken, path) && depth(taken) > depth(path)
+            })
+            .collect();
+        Ok(before
+            .keys()
+            .chain(now.keys())
+            .filter(|inner| before.get(*inner) != now.get(*inner))
+            .map(|inner| {
+                let inner = inner.to_string_lossy().replace('\\', "/");
+                format!("{path}/{inner}")
+            })
+            .find(|changed| {
+                !taken
+                    .iter()
+                    .any(|(_, taken)| self.plan.within(changed, taken))
+            }))
     }
 
     /// Before a move at another depth than the last one's, wait for those so far.
@@ -481,9 +550,9 @@ impl Open {
         }
         if self.phase == Phase::Taking {
             let mut touched = Touched::default();
-            for (slot, path, _) in self.plan.takes().into_iter().rev() {
+            for (item, path) in self.plan.takes().into_iter().rev() {
                 if !self
-                    .put_back(&self.slot(slot), path, &mut touched)
+                    .put_back(&self.slot(item.slot), path, &mut touched)
                     .map_err(io_error("goBack", path))?
                 {
                     conflict.get_or_insert_with(|| path.to_owned());
@@ -561,7 +630,9 @@ impl Open {
         touched: &mut Touched,
     ) -> io::Result<()> {
         self.disk.touch(path, touched)?;
-        self.disk.touch(slot, touched)
+        self.disk.touch(slot, touched)?;
+        // `keep` may have moved it to the top of the folder.
+        self.disk.touch(HOME, touched)
     }
 
     /// Move what was at `path` from its slot back there. `false` when something else is there now:
@@ -614,7 +685,7 @@ impl Open {
                     }
                     Err(error)
                         if error.kind() == io::ErrorKind::AlreadyExists => {}
-                    Err(error) if beside == path => {
+                    Err(error) if beside == path && short != path => {
                         tracing::debug!("{kept} cannot be used: {error}");
                         break;
                     }
@@ -682,18 +753,22 @@ impl Open {
             else {
                 continue;
             };
+            // The process that wrote it may have died before this name was on disk.
+            disk.sync_dir(&open.home())
+                .map_err(io_error(METHOD, &path))?;
             let mut text = Vec::new();
             file.read_to_end(&mut text)
                 .map_err(io_error(METHOD, &path))?;
             // Programs that write in the folder can write this too, so its paths are checked again.
             let plan = serde_json::from_slice::<Plan>(&text)
                 .map_err(io::Error::other)
-                .and_then(|plan| {
+                .and_then(|mut plan| {
+                    plan.case_insensitive = open.plan.case_insensitive;
                     let ours = |path: &str| {
                         clean(path).is_ok_and(|clean| clean == path)
                             && !plan.within(path, HOME)
                     };
-                    let good = plan.takes().iter().all(|(_, p, _)| ours(p))
+                    let good = plan.takes().iter().all(|(_, p)| ours(p))
                         && plan.places().iter().all(|(_, p, _)| ours(p));
                     good.then_some(plan).ok_or_else(|| {
                         io::Error::other("it names a path it may not")

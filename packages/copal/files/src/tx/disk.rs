@@ -2,12 +2,14 @@
 //! any of them. A rename here never replaces anything.
 
 use std::{
+    collections::BTreeMap,
     io::{self, Read},
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
-use cap_fs_ext::OpenOptionsFollowExt;
-use cap_std::fs::{Dir, OpenOptions};
+use cap_fs_ext::{DirExt, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, Metadata, OpenOptions};
 use sha2::{Digest, Sha256};
 
 use super::HOME;
@@ -36,6 +38,26 @@ pub(super) enum There {
     /// A link or a file is where a folder above it should be.
     Blocked,
 }
+
+impl From<&Metadata> for There {
+    fn from(found: &Metadata) -> Self {
+        if found.is_symlink() {
+            Self::Other
+        } else if found.is_file() {
+            Self::File {
+                size: found.len(),
+                modified: found.modified().ok().map(|time| time.into_std()),
+            }
+        } else if found.is_dir() {
+            Self::Directory
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Everything in a folder, by its path from there.
+pub(super) type Contents = BTreeMap<PathBuf, There>;
 
 /// Do `work`, again for a moment while another program holds what is at `path`.
 pub(super) fn patient<T>(
@@ -75,13 +97,7 @@ impl Disk {
 
     pub fn look(&self, path: &str) -> io::Result<There> {
         match patient(path, || self.folder.metadata(path)) {
-            Ok(found) if found.is_symlink() => Ok(There::Other),
-            Ok(found) if found.is_file() => Ok(There::File {
-                size: found.len(),
-                modified: found.modified().ok().map(|time| time.into_std()),
-            }),
-            Ok(found) if found.is_dir() => Ok(There::Directory),
-            Ok(_) => Ok(There::Other),
+            Ok(found) => Ok((&found).into()),
             Err(error) => match error.kind() {
                 io::ErrorKind::NotFound => Ok(There::Nothing),
                 io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory => {
@@ -90,6 +106,34 @@ impl Disk {
                 _ => Err(error),
             },
         }
+    }
+
+    pub fn contents(&self, path: &str) -> io::Result<Contents> {
+        fn walk(dir: &Dir, at: &Path, found: &mut Contents) -> io::Result<()> {
+            for entry in dir.entries()? {
+                let name = entry?.file_name();
+                let there = match dir.symlink_metadata(&name) {
+                    Ok(there) => There::from(&there),
+                    // It went away since the folder was listed.
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                let path = at.join(&name);
+                if there == There::Directory {
+                    walk(&dir.open_dir_nofollow(&name)?, &path, found)?;
+                }
+                found.insert(path, there);
+            }
+            Ok(())
+        }
+        patient(path, || {
+            let mut found = Contents::new();
+            let dir = self.folder.open_dir(Some(path))?;
+            walk(&dir, Path::new(""), &mut found)?;
+            Ok(found)
+        })
     }
 
     /// The SHA-256 of the plain file at `path`.

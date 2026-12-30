@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io,
     path::Path,
     sync::{Arc, Mutex},
@@ -8,7 +8,11 @@ use std::{
 use cap_std::fs::Dir;
 use proptest::prelude::*;
 
-use super::*;
+use super::{
+    disk::There,
+    plan::{Plan, Spot},
+    *,
+};
 
 type Hook = Box<dyn FnMut(&str, &str) + Send>;
 type DirId = (u64, u64);
@@ -110,12 +114,14 @@ impl Power {
     /// What moved out of a removed folder has to be on disk before: losing only that move would
     /// lose the file.
     pub fn removed(&self, path: &str) {
-        let meter = self.0.lock().unwrap();
+        let mut meter = self.0.lock().unwrap();
         let moved = meter
             .unsynced
             .iter()
             .find(|(from, ..)| moved_with(from, path, "").is_some());
         assert_eq!(moved, None, "{path} is removed too early");
+        // Where an empty folder or a journal was before it went does not matter.
+        meter.unsynced.retain(|(_, to, _)| to != path);
     }
 
     /// Lose renames that no sync waited for, as a power cut may: those whose bit in `lost` is set.
@@ -143,7 +149,8 @@ impl Power {
             };
             let (from, to) = (now(&renamed.0), now(&renamed.1));
             assert!(!from.exists(), "{renamed:?} was not synced in time");
-            std::fs::rename(to, from).unwrap();
+            std::fs::rename(to, from)
+                .unwrap_or_else(|error| panic!("{renamed:?}: {error}"));
         }
     }
 
@@ -468,32 +475,48 @@ async fn everything_is_on_disk_before_what_relies_on_it() {
 #[cfg(not(windows))]
 #[tokio::test]
 async fn a_power_cut_after_a_crash_leaves_the_folder_wholly_old_or_new() {
-    for lost in [u32::MAX, 0x5555_5555] {
+    for (lost, stores) in [u32::MAX, 0x5555_5555]
+        .into_iter()
+        .flat_map(|lost| [(lost, false), (lost, true)])
+    {
         for first in 0.. {
             let mut finished = false;
             for second in 0.. {
                 let dir = tempfile::tempdir().unwrap();
                 lay(dir.path(), &old());
                 let power = Power::for_changes(first);
-                if let Ok(fs) = builder(dir.path(), &power).make().await {
+                let stored = Stored::default();
+                let logged = |power: &Power| {
+                    builder(dir.path(), power).verify_commit(verify(&stored))
+                };
+                if let Ok(fs) = logged(&power).make().await {
                     let _ = fs
                         .with_transaction(async |tx| {
                             change(tx).await?;
-                            tx.apply().await?;
-                            Err::<(), _>(TxError::Conflict { path: "x".into() })
+                            let id = tx.apply().await?;
+                            if stores {
+                                stored.lock().unwrap().push(id);
+                                return Ok(());
+                            }
+                            Err(TxError::Conflict { path: "x".into() })
                         })
                         .await;
                 }
                 finished = !power.went_out();
                 let again = Power::for_changes(second);
                 again.inherit(&power);
-                let _ = builder(dir.path(), &again).make().await;
+                let _ = logged(&again).make().await;
                 again.lose_unsynced(dir.path(), lost);
-                fs(dir.path()).await;
+                logged(&Power::default()).make().await.unwrap();
+                let end = if stored.lock().unwrap().is_empty() {
+                    old()
+                } else {
+                    new()
+                };
                 assert_eq!(
                     tree(dir.path()),
-                    old(),
-                    "{lost:x}, {first}, {second}"
+                    end,
+                    "{lost:x}, {stores}, {first}, {second}"
                 );
                 if !again.went_out() {
                     break;
@@ -745,6 +768,53 @@ async fn an_edit_after_a_change_was_planned_is_kept() {
     }
 }
 
+#[tokio::test]
+async fn an_edit_in_a_folder_that_goes_is_kept() {
+    let edits: [(&str, fn(&Path)); 3] = [
+        ("config/a.toml", |config| {
+            std::fs::write(config.join("a.toml"), "edited").unwrap();
+        }),
+        ("config/deep/new.toml", |config| {
+            std::fs::write(config.join("deep/new.toml"), "new").unwrap();
+        }),
+        ("config/b.toml", |config| {
+            std::fs::remove_file(config.join("b.toml")).unwrap();
+        }),
+    ];
+    for (changed, edit) in edits {
+        let dir = tempfile::tempdir().unwrap();
+        let mut before = old();
+        before.insert("config/deep".into(), None);
+        before.insert("config/deep/c.toml".into(), Some("c".into()));
+        lay(dir.path(), &before);
+        let fs = fs(dir.path()).await;
+        // What the transaction itself takes out of the folder is no edit.
+        let removing = async |tx: &mut Transaction| {
+            tx.rename("config/deep/c.toml", "c.toml").await?;
+            tx.remove("config").await
+        };
+        let mut expected = Tree::new();
+        let conflict = fs
+            .with_transaction(async |tx| {
+                removing(tx).await?;
+                edit(&dir.path().join("config"));
+                expected = theirs(dir.path());
+                Ok(())
+            })
+            .await;
+        assert!(
+            matches!(&conflict, Err(TxError::Conflict { path }) if path == changed),
+            "{changed}: {conflict:?}"
+        );
+        assert_eq!(tree(dir.path()), expected);
+
+        fs.with_transaction(removing).await.unwrap();
+        expected.retain(|path, _| !path.starts_with("config"));
+        expected.insert("c.toml".into(), Some("c".into()));
+        assert_eq!(tree(dir.path()), expected);
+    }
+}
+
 /// Going back checks that a file is still ours, then moves it: an edit in between is kept too, also
 /// when the power goes out right after.
 #[tokio::test]
@@ -909,20 +979,28 @@ async fn a_planted_link_is_never_followed() {
 
 #[tokio::test]
 async fn a_journal_that_names_a_path_outside_is_refused() {
-    for path in ["../outside", "mods/../../outside", ".copal-tx/lock"] {
+    let mut refused =
+        vec!["../outside", "mods/../../outside", ".copal-tx/lock"];
+    // The same file as the last one here.
+    if cfg!(windows) {
+        refused.push(".COPAL-TX/lock");
+    }
+    for path in refused {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join(HOME).join(TxId::new().to_string());
         std::fs::create_dir_all(&home).unwrap();
-        let plan = format!(
-            r#"{{"items":[{{"slot":1,"origin":{{"Disk":{{"path":"{path}","again":null}}}},"place":null}}],"slots":1,"case_insensitive":false}}"#
-        );
-        std::fs::write(home.join("taking"), plan).unwrap();
+        let mut plan = Plan::new(false);
+        let spot = Spot::Disk(path.to_owned());
+        plan.remove(path, spot, There::Other, HashMap::new());
+        let journal = serde_json::to_vec(&plan).unwrap();
+        std::fs::write(home.join("taking"), journal).unwrap();
         std::fs::write(home.join("1"), "planted").unwrap();
         let refused = builder(dir.path(), &Power::default()).make().await;
-        assert_eq!(
-            refused.err().as_ref().and_then(platform_tag),
-            Some(SystemErrorTag::InvalidData),
-            "{path}"
+        let error = refused.err().unwrap();
+        assert_eq!(platform_tag(&error), Some(SystemErrorTag::InvalidData));
+        assert!(
+            error.to_string().contains("it names a path it may not"),
+            "{path}: {error}"
         );
     }
 }

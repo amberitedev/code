@@ -2,11 +2,11 @@
 //! each file moves at most twice: out of where it was, then into where it ends. So the order of the
 //! changes no longer matters once planned, and after a crash the folder shows how far it got.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use super::disk::There;
+use super::disk::{Contents, There};
 use crate::fold_case;
 
 /// One file or folder of the transaction.
@@ -27,6 +27,9 @@ pub(super) enum Origin {
         /// What was there when the change was planned. Going back does not need it.
         #[serde(skip)]
         was: There,
+        /// What was in it when it was planned to go for good. Only for a folder.
+        #[serde(skip)]
+        inside: Option<Contents>,
     },
     /// The transaction wrote it.
     Staged { sha256: String },
@@ -48,7 +51,8 @@ pub(super) enum Spot {
 pub(super) struct Plan {
     pub items: Vec<Item>,
     pub slots: usize,
-    /// Whether `a` and `A` are one file here.
+    /// Whether `a` and `A` are one file here. Asked again after a crash.
+    #[serde(skip)]
     pub case_insensitive: bool,
     /// Whether the host was given the id, so only its log knows how this ends.
     pub id_given: bool,
@@ -129,21 +133,36 @@ impl Plan {
     }
 
     /// Take away `was`, which `find` found at `spot` for `path`, and everything inside it.
-    pub fn remove(&mut self, path: &str, spot: Spot, was: There) {
+    /// `insides` is what is in the folders that go for good with it.
+    pub fn remove(
+        &mut self,
+        path: &str,
+        spot: Spot,
+        was: There,
+        mut insides: HashMap<String, Contents>,
+    ) {
         for index in 0..self.items.len() {
             let gone = self.items[index]
                 .place
                 .as_deref()
                 .is_some_and(|place| self.within(place, path));
             if gone {
-                self.items[index].place = None;
+                let item = &mut self.items[index];
+                item.place = None;
+                if let Origin::Disk { path, inside, .. } = &mut item.origin {
+                    *inside = insides.remove(path);
+                }
             }
         }
         if let Spot::Disk(path) = spot {
             let slot = self.new_slot();
             self.items.push(Item {
                 slot,
-                origin: Origin::Disk { path, was },
+                origin: Origin::Disk {
+                    inside: insides.remove(&path),
+                    path,
+                    was,
+                },
                 place: None,
             });
         }
@@ -168,28 +187,27 @@ impl Plan {
             let slot = self.new_slot();
             self.items.push(Item {
                 slot,
-                origin: Origin::Disk { path, was },
+                origin: Origin::Disk {
+                    path,
+                    was,
+                    inside: None,
+                },
                 place: Some(to.to_owned()),
             });
         }
     }
 
-    /// What was in the folder, with its slot: what is inside a folder before the folder. With what
-    /// it was when it goes away for good.
-    pub fn takes(&self) -> Vec<(usize, &str, Option<&There>)> {
+    /// What was in the folder, with its slot: what is inside a folder before the folder.
+    pub fn takes(&self) -> Vec<(&Item, &str)> {
         let mut takes: Vec<_> = self
             .items
             .iter()
             .filter_map(|item| match &item.origin {
-                Origin::Disk { path, was } => Some((
-                    item.slot,
-                    path.as_str(),
-                    item.place.is_none().then_some(was),
-                )),
+                Origin::Disk { path, .. } => Some((item, path.as_str())),
                 Origin::Staged { .. } | Origin::Directory => None,
             })
             .collect();
-        takes.sort_by_key(|(_, path, _)| Reverse(depth(path)));
+        takes.sort_by_key(|(_, path)| Reverse(depth(path)));
         takes
     }
 
