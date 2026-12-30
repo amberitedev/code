@@ -13,6 +13,7 @@ use crate::api::instance::{
     shared_modpack_files,
 };
 use crate::api::pack::install_from::CreatePackLocation;
+use crate::api::pack::install_mrpack::remove_file;
 use crate::instances::files::InstanceFileWriter;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
@@ -466,12 +467,7 @@ async fn remove_left_configs(
         .unwrap_or(false);
         if unedited {
             let path = writer.destination(&file.file_name).await?;
-            match tokio::fs::remove_file(&path).await {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(error.into());
-                }
-                _ => {}
-            }
+            remove_file(&path)?;
         }
     }
     Ok(())
@@ -1351,9 +1347,12 @@ async fn install_shared_instance_downloads(
             &bytes,
         )
         .await?;
-        worlds.move_in(state).await?;
+        // A server's data packs go in its world. A player's worlds wait until nothing else is left.
+        if worlds.side() == shared::Side::Server {
+            worlds.move_in(state).await?;
+        }
     }
-    Ok(())
+    worlds.move_in(state).await
 }
 
 async fn install_shared_instance_mod(

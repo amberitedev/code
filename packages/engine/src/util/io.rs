@@ -330,41 +330,35 @@ pub async fn read_no_follow(
 }
 
 /// Writes a file whole: into a temporary file beside it, renamed over it once its bytes are on
-/// disk, so a power cut leaves the old file or the new one.
+/// disk, so a power cut leaves the old file or the new one. The rename is on this task: another
+/// thread would still replace the file after a cancel, while the undo puts it back.
 pub async fn write(
     path: impl AsRef<std::path::Path>,
     data: impl AsRef<[u8]>,
 ) -> Result<(), IOError> {
-    let path = path.as_ref().to_owned();
-    let data = data.as_ref().to_owned();
-    spawn_blocking(move || {
-        let cloned_path = path.clone();
-        sync_write(data, path).map_err(|e| IOError::IOPathError {
-            source: e,
-            path: cloned_path.to_string_lossy().to_string(),
-        })
-    })
-    .await
-    .map_err(|_| std::io::Error::other("background task failed"))??;
-
-    Ok(())
-}
-
-fn sync_write(
-    data: impl AsRef<[u8]>,
-    path: impl AsRef<Path>,
-) -> Result<(), std::io::Error> {
     let path = path.as_ref();
+    let failed = |error| IOError::with_path(error, path);
+    let stopped = |_| std::io::Error::other("background task failed");
     let parent = path.parent().ok_or_else(|| {
-        std::io::Error::other(
+        failed(std::io::Error::other(
             "could not get parent directory for temporary file",
-        )
+        ))
     })?;
-    let mut tempfile = NamedTempFile::new_in(parent)?;
-    tempfile.write_all(data.as_ref())?;
-    tempfile.as_file().sync_all()?;
-    tempfile.into_temp_path().persist(path)?;
-    sync_dir(parent)
+
+    let (folder, data) = (parent.to_owned(), data.as_ref().to_owned());
+    let written = spawn_blocking(move || {
+        let mut file = NamedTempFile::new_in(folder)?;
+        file.write_all(&data)?;
+        file.as_file().sync_all()?;
+        std::io::Result::Ok(file.into_temp_path())
+    });
+    let written = written.await.map_err(stopped)?.map_err(failed)?;
+    written.persist(path).map_err(|error| failed(error.error))?;
+    let folder = parent.to_owned();
+    spawn_blocking(move || sync_dir(&folder))
+        .await
+        .map_err(stopped)?
+        .map_err(failed)
 }
 
 /// Waits until the names in a folder are on disk: files made in it, renamed into it or removed.
@@ -560,6 +554,31 @@ pub fn format_bytes(bytes: u64) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_write_does_not_replace_the_file_later() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("options.txt");
+        std::fs::write(&path, "mine").unwrap();
+        // One thread for blocking work: the write waits for it until it is cancelled, and the last
+        // call waits for what the write left behind.
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (release, held) = std::sync::mpsc::channel::<()>();
+                spawn_blocking(move || held.recv());
+                let mut cancelled = Box::pin(write(&path, "pack"));
+                assert!(futures::poll!(&mut cancelled).is_pending());
+                drop(cancelled);
+                drop(release);
+                spawn_blocking(|| ()).await.unwrap();
+            });
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
 
     #[tokio::test]
     async fn a_file_whose_last_write_failed_is_not_finished() {

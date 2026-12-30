@@ -1,6 +1,7 @@
-//! The worlds a modpack or a share brings. One is placed only where the instance has none by that
-//! name, and whole: its files gather in a folder beside the worlds and move in together, last. A
-//! world that is there is someone's: no install writes to it, removes it or puts back a copy of it.
+//! The worlds a modpack, a share, a copy or an import brings. One is placed only where the instance
+//! has none by that name, and whole: its files gather in a folder beside the worlds and move in
+//! together, last. A world that is there is someone's: no install writes to it, removes it or puts
+//! back a copy of it.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -61,6 +62,30 @@ pub(crate) fn saved_world(path: &str) -> Option<&str> {
     }
     let name = inside.split('/').next()?;
     Some(&path[..saves.len() + 1 + name.len()])
+}
+
+/// Whether the player's instance at `root` has a world, or anything else in `saves`. While its first
+/// install has not ended that is someone else's: the install's own worlds are still gathering.
+pub(crate) async fn has_worlds(root: &Path) -> std::io::Result<bool> {
+    let mut saves = match tokio::fs::read_dir(root.join("saves")).await {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        saves => saves?,
+    };
+    while let Some(entry) = saves.next_entry().await? {
+        let name = entry.file_name();
+        // Such as `.DS_Store`. A folder can be a world, whatever its name is.
+        let is_hidden_file = name.to_string_lossy().starts_with('.')
+            && entry.file_type().await.is_ok_and(|kind| kind.is_file());
+        if name != GATHERING && !is_hidden_file {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Deletes the worlds still gathering in the player's instance at `root`.
+pub(crate) fn forget_gathered(root: &Path) -> std::io::Result<()> {
+    Folder::open(root)?.remove(&format!("saves/{GATHERING}"))
 }
 
 /// The folder beside `world` that new worlds gather in.
@@ -203,18 +228,17 @@ impl NewWorlds {
     }
 
     async fn move_in_gathered(&self) -> crate::Result<()> {
-        let new = std::mem::take(&mut self.seen().gathered);
+        let mut new = std::mem::take(&mut self.seen().gathered);
+        new.retain(|_, world| self.folder.exists(&gathered(world)));
+        // Or a power cut could leave a world with empty files.
         for world in new.values() {
-            let gathered = gathered(world);
-            if !self.folder.exists(&gathered) {
-                continue;
-            }
-            // Or a power cut could leave the world with empty files.
-            let path = self.root.join(&gathered);
+            let path = self.root.join(gathered(world));
             tokio::task::spawn_blocking(move || sync(&path)).await??;
-            // On this task: after a cancel another thread would still move it, while the undo is
-            // deleting it.
-            self.move_in_one(world, &gathered)?;
+        }
+        // Without waiting in between, so a cancel comes before all of them or after. And on this
+        // task: another thread would still move one after a cancel, while the undo is deleting it.
+        for world in new.values() {
+            self.move_in_one(world, &gathered(world))?;
         }
         Ok(())
     }
@@ -233,10 +257,18 @@ impl NewWorlds {
 
 /// Waits until everything at `path` is on disk.
 fn sync(path: &Path) -> std::io::Result<()> {
-    if !std::fs::symlink_metadata(path)?.is_dir() {
-        // Windows syncs only a file opened for writing.
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_dir() {
+        // Windows syncs only a file opened for writing, which a read-only one cannot be.
+        if cfg!(windows) && metadata.permissions().readonly() {
+            return Ok(());
+        }
         return patient(&path.to_string_lossy(), || {
-            std::fs::File::options().write(true).open(path)?.sync_all()
+            std::fs::File::options()
+                .read(true)
+                .write(cfg!(windows))
+                .open(path)?
+                .sync_all()
         });
     }
     for entry in std::fs::read_dir(path)? {
@@ -306,6 +338,26 @@ mod tests {
         assert_eq!(instance.read("saves/Lobby/old.txt"), None);
         let saves = std::fs::read_dir(instance.0.path().join("saves")).unwrap();
         assert_eq!(saves.count(), 1, "nothing is left beside the world");
+    }
+
+    /// A copy of a world keeps the marks of its files, such as those of a `.git` folder.
+    #[tokio::test]
+    async fn a_world_with_a_read_only_file_is_gathered_again_and_moved_in() {
+        const LEVEL: &str = "saves/Lobby/level.dat";
+        let instance = Instance::new();
+        let mut last = None;
+        for _ in 0..2 {
+            let worlds = instance.worlds(None);
+            instance.place(&worlds, LEVEL, "whole");
+            let path = instance.0.path().join(gathered("saves/Lobby"));
+            let file = path.join("level.dat");
+            let mut access = std::fs::metadata(&file).unwrap().permissions();
+            access.set_readonly(true);
+            std::fs::set_permissions(&file, access).unwrap();
+            last = Some(worlds);
+        }
+        last.unwrap().move_in_gathered().await.unwrap();
+        assert_eq!(instance.read(LEVEL).as_deref(), Some("whole"));
     }
 
     #[tokio::test]

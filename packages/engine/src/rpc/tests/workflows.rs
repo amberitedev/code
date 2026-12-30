@@ -15,7 +15,8 @@ use super::super::engine_rpcs::{
     CreateSharedInstanceDiscard, ImportInstanceDiscard,
     InstallExistingInstanceDiscard, InstallExistingInstanceResume,
     InstallPackToExistingInstanceDiscard, InstallPackToExistingInstanceResume,
-    MoveInstanceFile, SyncContentFiles, WatchWorkflows, WriteInstanceFile,
+    MoveInstanceFile, SyncContentFiles, WatchWarnings, WatchWorkflows,
+    WriteInstanceFile,
 };
 use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
@@ -631,6 +632,48 @@ async fn a_modpack_from_a_file_is_named_after_it_and_a_cancel_deletes_it() {
 }
 
 #[tokio::test]
+async fn a_cancel_keeps_a_new_instance_that_someone_put_a_world_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let mut warnings = client.stream(WatchWarnings);
+    // The first poll sends the request; a call answered after it means the stream subscribed.
+    assert!(futures::poll!(warnings.next()).is_pending());
+    let id = "local:mine";
+    stub::installs(id, [Install::Fail]);
+    let execution_id = client
+        .call(CreateInstanceDiscard(create(id, None)))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let saves = engine.directories.instances_dir().join("Fresh/saves");
+    for world in ["Mine", ".amberite-installing/New"] {
+        std::fs::create_dir_all(saves.join(world)).unwrap();
+        std::fs::write(saves.join(world).join("level.dat"), "x").unwrap();
+    }
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(saves.join("Mine/level.dat").exists());
+    assert_eq!(std::fs::read_dir(&saves).unwrap().count(), 1);
+    assert_eq!(
+        stage(&engine, id).await,
+        crate::state::InstanceInstallStage::NotInstalled
+    );
+    let warning =
+        tokio::time::timeout(Duration::from_secs(10), warnings.next())
+            .await
+            .expect("the user is told");
+    assert!(warning.unwrap().unwrap().message.contains("Fresh"));
+}
+
+#[tokio::test]
 async fn a_server_projects_instance_is_linked_as_it_is_made() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
@@ -862,6 +905,130 @@ async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
     watch_until(&client, gone(&execution_id)).await;
     assert!(!exists(&engine, "local:copy").await);
     assert!(exists(&engine, "local:source").await);
+}
+
+/// The vanilla instance `local:played`, and its world's folder.
+async fn played_instance(engine: &Engine) -> std::path::PathBuf {
+    add_instance(engine, "local:played", "played").await;
+    let vanilla = crate::state::EditInstance {
+        content_set_patch: Some(crate::state::AppliedContentSetPatch {
+            loader: Some(crate::state::ModLoader::Vanilla),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let edit = engine.instances.apply_edit("local:played", vanilla);
+    edit.await.unwrap();
+    let world = engine.directories.instances_dir().join("played/saves/Mine");
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), "played").unwrap();
+    world
+}
+
+/// Or a cancel would take them for worlds someone else put there, and keep the copy.
+#[tokio::test]
+async fn a_copy_that_did_not_finish_has_no_worlds_yet() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let api = FakeModrinth::default().serve().await;
+    minecraft_never_downloads(&engine, &api).await;
+    let world = played_instance(&engine).await;
+
+    let copy = CopyInstance {
+        instance_id: "local:unfinished".into(),
+        source_instance_id: "local:played".into(),
+        name: "Unfinished".into(),
+    };
+    let execution_id = client.call(CopyInstanceDiscard(copy)).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let saves = engine.directories.instances_dir().join("Unfinished/saves");
+    assert!(saves.join(".amberite-installing/Mine/level.dat").exists());
+    assert!(!saves.join("Mine").exists());
+    std::fs::write(saves.join(".DS_Store"), "macOS").unwrap();
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:unfinished").await);
+    assert!(world.join("level.dat").exists());
+}
+
+/// A script plays the Java that Minecraft's installer checks.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_finished_copy_has_its_worlds() {
+    use sha1::Digest;
+
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let files = FakeModrinth::default();
+    let api = files.serve().await;
+    played_instance(&engine).await;
+
+    // Another process writes it: a test that starts a program meanwhile would hold it open.
+    let java = dir.path().join("java");
+    let script = r#"#!/bin/sh
+printf '%s\n' 'java.specification.version = 1.8' 'java.version = 1.8.0' 'os.arch = amd64' >&2
+"#;
+    let written = Command::new("sh")
+        .args(["-c", r#"printf %s "$1" > "$0" && chmod +x "$0""#])
+        .args([java.as_os_str(), script.as_ref()])
+        .status();
+    assert!(written.unwrap().success());
+    let java = crate::state::JavaVersion {
+        parsed_version: 8,
+        version: "1.8.0".into(),
+        architecture: "amd64".into(),
+        path: java.to_string_lossy().into_owned(),
+    };
+    java.upsert(&engine.pool).await.unwrap();
+
+    let file = |name: &str, bytes: Vec<u8>| {
+        let file = serde_json::json!({
+            "id": "1", "sha1": hex::encode(sha1::Sha1::digest(&bytes)),
+            "size": bytes.len(), "totalSize": 0, "url": format!("{api}{name}"),
+        });
+        files.answer_bytes(&format!("/v2/{name}"), 200, bytes);
+        file
+    };
+    let jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let version = serde_json::json!({
+        "assetIndex": file("index", br#"{"objects":{}}"#.to_vec()),
+        "assets": "1",
+        "downloads": {
+            "client": file("client", jar.finish().unwrap().into_inner()),
+        },
+        "id": "1.21.1", "libraries": [], "mainClass": "Main",
+        "minimumLauncherVersion": 1, "type": "release",
+        "time": "2026-01-01T00:00:00Z", "releaseTime": "2026-01-01T00:00:00Z",
+    });
+    files.answer("/v2/version", 200, version);
+    minecraft_at(&engine, format!("{api}version")).await;
+
+    let copy = CopyInstance {
+        instance_id: "local:copied".into(),
+        source_instance_id: "local:played".into(),
+        name: "Copied".into(),
+    };
+    let execution_id = client.call(CopyInstanceDiscard(copy)).await.unwrap();
+    let ended = |rows: &BTreeMap<String, WorkflowRun>| {
+        gone(&execution_id)(rows) || failed_with(rows, &execution_id).is_some()
+    };
+    let rows = watch_until(&client, ended).await;
+    assert_eq!(failed_with(&rows, &execution_id), None);
+    let saves = engine.directories.instances_dir().join("Copied/saves");
+    let level = std::fs::read_to_string(saves.join("Mine/level.dat"));
+    assert_eq!(level.unwrap(), "played");
+    assert!(!saves.join(".amberite-installing").exists());
 }
 
 async fn stage(
@@ -1158,6 +1325,25 @@ fn pack_with(overrides: &[(&str, &str)]) -> Vec<u8> {
     pack.finish().unwrap().into_inner()
 }
 
+/// Installs of Minecraft 1.21.1 fail: `api` has no file for it.
+async fn minecraft_never_downloads(engine: &Engine, api: &str) {
+    minecraft_at(engine, format!("{api}none")).await;
+}
+
+/// The only Minecraft is 1.21.1, whose version info is at `url`.
+async fn minecraft_at(engine: &Engine, url: String) {
+    let catalog = serde_json::from_value(serde_json::json!({
+        "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
+        "versions": [{
+            "id": "1.21.1", "type": "release", "url": url,
+            "time": "2026-01-01T00:00:00Z", "releaseTime": "2026-01-01T00:00:00Z",
+            "sha1": "0".repeat(40), "complianceLevel": 1,
+        }],
+    }))
+    .unwrap();
+    engine.games.versions.save_minecraft(catalog).await;
+}
+
 /// The update stops at Minecraft, after it removed the old pack and placed the new one's files.
 #[tokio::test]
 async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
@@ -1171,16 +1357,7 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
     config.modrinth_api = Some(api.clone());
     let engine = Engine::new(config).await.unwrap();
     let client = serve(Arc::clone(&engine), Arc::new(Host));
-    let catalog = serde_json::from_value(serde_json::json!({
-        "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
-        "versions": [{
-            "id": "1.21.1", "type": "release", "url": format!("{api}none"),
-            "time": "2026-01-01T00:00:00Z", "releaseTime": "2026-01-01T00:00:00Z",
-            "sha1": "0".repeat(40), "complianceLevel": 1,
-        }],
-    }))
-    .unwrap();
-    engine.games.versions.save_minecraft(catalog).await;
+    minecraft_never_downloads(&engine, &api).await;
 
     let packs = [
         (

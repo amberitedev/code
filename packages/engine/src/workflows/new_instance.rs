@@ -1,15 +1,20 @@
-//! The steps every install that makes an instance starts with. Cancelling deletes the instance.
+//! The steps every install that makes an instance starts with. Cancelling deletes the instance,
+//! unless someone put a world in it.
 
 use std::future::ready;
+use std::path::Path;
 use std::sync::Arc;
 
 use rsfx::workflow::WorkflowInstance;
 
 use super::{Kind, Steps};
 use crate::Engine;
+use crate::feeds::emit_warning;
+use crate::install::new_worlds::{forget_gathered, has_worlds};
 use crate::install::runner::NewInstance;
-use crate::state::InstanceInstallStage;
 use crate::state::instances::adapters::sqlite::instance_rows;
+use crate::state::instances::commands::set_instance_install_stage;
+use crate::state::{Instance, InstanceInstallStage};
 use crate::util::io;
 
 rsfx::import!({ InstallFailed } from "@amberite/contracts/engine");
@@ -87,7 +92,8 @@ async fn delete(engine: Arc<Engine>, instance_id: String, folder: String) {
     .await;
 }
 
-/// Deletes the instance, and its folder whether or not its row is left.
+/// Deletes the instance, and its folder whether or not its row is left. One with a world of someone's
+/// stays, not installed.
 async fn remove(
     engine: &Engine,
     instance_id: &str,
@@ -95,6 +101,14 @@ async fn remove(
 ) -> crate::Result<()> {
     #[cfg(any(test, feature = "testing"))]
     super::stub::removal(instance_id)?;
+    if let Some(instance) =
+        instance_rows::get_instance_by_id(instance_id, &engine.pool).await?
+    {
+        let root = engine.directories.instances_dir().join(&instance.path);
+        if has_worlds(&root).await? {
+            return keep(engine, &instance, &root).await;
+        }
+    }
     crate::api::instance::remove(engine, instance_id).await?;
     let full = engine.directories.instances_dir().join(folder);
     if full.exists()
@@ -105,4 +119,29 @@ async fn remove(
         io::remove_dir_all(&full).await?;
     }
     Ok(())
+}
+
+async fn keep(
+    engine: &Engine,
+    instance: &Instance,
+    root: &Path,
+) -> crate::Result<()> {
+    if let Err(error) = forget_gathered(root) {
+        tracing::warn!("Could not delete unfinished worlds: {error}");
+    }
+    set_instance_install_stage(
+        &instance.id,
+        InstanceInstallStage::NotInstalled,
+        &engine.pool,
+    )
+    .await?;
+    crate::changes::instance(&engine.pool, &instance.id);
+    let name = &instance.name;
+    emit_warning(
+        &engine.feeds,
+        &format!(
+            "{name} was not deleted, because it has a world that its installation did not put there. Mods may be missing, so move that world to another instance before you play it. Then you can delete {name}."
+        ),
+    )
+    .await
 }

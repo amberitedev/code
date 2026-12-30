@@ -118,8 +118,8 @@ impl Workflows {
     }
 
     /// Lists a new run before it is called, so a cancel right after finds it. A run that makes
-    /// its instance must take a free id: cancelling the run deletes the instance. No run starts
-    /// while an earlier one on its instance failed and waits.
+    /// its instance must take a free id: cancelling the run deletes the instance, unless it has
+    /// a world. No run starts while an earlier one on its instance failed and waits.
     pub(crate) async fn begin<K: Kind>(
         &self,
         engine: &Engine,
@@ -162,7 +162,8 @@ pub(crate) trait Kind:
 {
     const NAME: WorkflowName;
 
-    /// A run that makes its instance takes a free id, and cancelling it deletes the instance.
+    /// A run that makes its instance takes a free id, and cancelling it deletes the instance,
+    /// unless it has a world.
     const MAKES_INSTANCE: bool = true;
 
     fn key(&self) -> String;

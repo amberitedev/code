@@ -654,6 +654,21 @@ pub(super) fn name_on_disk(path: &str) -> String {
     }
 }
 
+/// [`restore_instance_update`] for a step that a cancel can stop. It goes on without the step, and
+/// holds the instance's content lock to its end, so the undo waits for it. Stopped halfway, it would
+/// leave a delete running over the files that the undo puts back.
+pub(crate) async fn restore_to_its_end(
+    staging_dir: PathBuf,
+    metadata: &InstanceMetadata,
+    state: &Arc<Engine>,
+) -> crate::Result<()> {
+    let (metadata, state) = (metadata.clone(), Arc::clone(state));
+    tokio::spawn(async move {
+        restore_instance_update(&staging_dir, &metadata, &state).await
+    })
+    .await?
+}
+
 /// Puts the instance back as `metadata` and the backup in `staging_dir` hold it.
 pub(crate) async fn restore_instance_update(
     staging_dir: &Path,
@@ -1268,6 +1283,34 @@ mod tests {
             assert_eq!(read, "uploaded since", "{name}");
             std::fs::remove_file(renamed).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn a_cancel_waits_for_the_restore_that_a_retry_started() {
+        crate::install_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        let id = "local:retried";
+        let metadata = stored_mod(&engine, id).await;
+        let mods = engine.directories.instances_dir().join("changed/mods");
+        std::fs::write(mods.join("a.jar"), "mine").unwrap();
+        let scope = Some(vec!["mods".into()]);
+        let backup =
+            prepare_instance_update_backup("run", &metadata, scope, &engine)
+                .await
+                .unwrap();
+        std::fs::write(mods.join("a.jar"), "half an update").unwrap();
+
+        // The cancel drops the retry while its restore waits for the lock.
+        let retry = Box::pin(restore_to_its_end(backup, &metadata, &engine));
+        let cancelled = async move {
+            assert!(futures::poll!(retry).is_pending());
+            tokio::task::yield_now().await;
+        };
+        engine.instance_locks.content(id, cancelled).await;
+        engine.instance_locks.content(id, async {}).await;
+        let read = std::fs::read_to_string(mods.join("a.jar"));
+        assert_eq!(read.unwrap(), "mine");
     }
 
     /// The backup has no copy of it: a restore takes it from the store.

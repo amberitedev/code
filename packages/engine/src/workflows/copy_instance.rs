@@ -7,6 +7,7 @@ use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, new_instance};
+use crate::install::new_worlds::NewWorlds;
 use crate::install::runner::NewInstance;
 use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
@@ -120,6 +121,7 @@ async fn copy(
                 &payload.source_instance_id,
             )
             .await?;
+            let worlds = NewWorlds::of(engine, id).await?;
             crate::api::pack::import::copy_dotminecraft_with_reporter(
                 engine,
                 id,
@@ -127,6 +129,7 @@ async fn copy(
                 &engine.io_semaphore,
                 InstallProgressReporter::run(progress.clone()),
                 Details::Empty,
+                &worlds,
             )
             .await?;
             let context =
@@ -144,6 +147,7 @@ async fn copy(
                     &InstallProgressReporter::run(progress),
                 )
                 .await?;
+            worlds.move_in(engine).await?;
             crate::changes::instance(&engine.pool, id);
             Ok(())
         })
