@@ -32,7 +32,8 @@ pub fn start(
         engine.clone(),
         Arc::clone(&presence),
     ));
-    crate::synced_options::start_synced_options(engine);
+    sync::start_synced_options(engine.synced_options());
+    tauri::async_runtime::spawn(catch_up(engine.clone()));
     tauri::async_runtime::spawn(follow_games(
         engine.downgrade(),
         presence,
@@ -53,6 +54,26 @@ pub fn start(
             }
         }
     }));
+}
+
+/// What instances changed while the App was closed.
+async fn catch_up(engine: Desktop) {
+    if let Ok(instances) =
+        engine::state::instances::load_instance_rows(engine.pool()).await
+    {
+        for instance in instances {
+            if let Err(error) =
+                crate::screenshots::reconcile_screenshots(&engine, &instance.id)
+                    .await
+            {
+                tracing::warn!(
+                    "Failed to reconcile screenshots for {} at startup: {error}",
+                    instance.id
+                );
+            }
+        }
+    }
+    sync::catch_up(engine.synced_options()).await;
 }
 
 async fn follow_games(
@@ -216,9 +237,9 @@ async fn created(engine: &Desktop, instance_id: &str) {
 
 async fn removed(engine: &Desktop, instance_id: &str) {
     engine.forget_instance(instance_id);
-    if let Err(error) = crate::synced_options::remove_generated_instance_files(
+    if let Err(error) = sync::remove_generated_instance_files(
         instance_id,
-        engine,
+        engine.synced_options(),
     )
     .await
     {
@@ -229,12 +250,11 @@ async fn removed(engine: &Desktop, instance_id: &str) {
 }
 
 async fn reconcile_synced_options(engine: &Desktop, instance_id: &str) {
-    if let Err(error) =
-        crate::synced_options::reconcile_instance_synced_options(
-            engine,
-            instance_id,
-        )
-        .await
+    if let Err(error) = sync::reconcile_instance_synced_options(
+        engine.synced_options(),
+        instance_id,
+    )
+    .await
     {
         tracing::warn!(
             "Synced options could not catch up with {instance_id}: {error}"
@@ -266,13 +286,13 @@ async fn paths_changed(engine: &Desktop, instance_id: &str, paths: &[String]) {
         }
     }
     if packs {
-        crate::synced_options::queue_synced_pack_reconciliation(
-            engine,
+        sync::queue_synced_pack_reconciliation(
+            engine.synced_options(),
             instance_id,
         );
     }
     if locales {
-        crate::synced_options::queue_game_locale_index(engine);
+        sync::queue_game_locale_index(engine.synced_options());
     }
     if screenshots
         && let Err(error) =
@@ -283,8 +303,8 @@ async fn paths_changed(engine: &Desktop, instance_id: &str, paths: &[String]) {
         );
     }
     for file_name in option_files {
-        if let Err(error) = crate::synced_options::reconcile_synced_option_file(
-            engine,
+        if let Err(error) = sync::reconcile_synced_option_file(
+            engine.synced_options(),
             instance_id,
             file_name,
         )
@@ -403,12 +423,10 @@ mod tests {
                 .has_created_instance
         };
         let synced = async || {
-            crate::synced_options::state::all_instance_synced_options(
-                engine.db(),
-            )
-            .await
-            .unwrap()
-            .contains_key(&id)
+            sync::state::all_instance_synced_options(engine.db())
+                .await
+                .unwrap()
+                .contains_key(&id)
         };
         assert!(!onboarding().await);
         instances.follow(&engine, &list().await).await;
@@ -443,7 +461,7 @@ mod tests {
         assert_eq!(groups().await[&id], [favorites]);
 
         let generated =
-            crate::synced_options::get_synced_options_folder(&engine)
+            sync::get_synced_options_folder(engine.synced_options())
                 .await
                 .unwrap()
                 .join("servers/generated")

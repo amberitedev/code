@@ -51,14 +51,14 @@ pub async fn launch(
     engine::instance::launch(engine.engine(), instance_id, request, async || {
         crate::skins::minecraft_skins::flush_pending_skin_change(engine).await?;
         if let Err(error) =
-            crate::synced_options::reconcile_synced_packs(engine, instance_id).await
+            sync::reconcile_synced_packs(engine.synced_options(), instance_id).await
         {
             tracing::warn!(
                 "Failed to reconcile synced packs before launching {instance_id}: {error}"
             );
         }
-        if let Err(error) = crate::synced_options::sync_game_options_before_launch(
-            engine,
+        if let Err(error) = sync::sync_game_options_before_launch(
+            engine.synced_options(),
             instance_id,
         )
         .await
@@ -67,8 +67,8 @@ pub async fn launch(
                 "Failed to reconcile game options before launching {instance_id}: {error}"
             );
         }
-        crate::synced_options::apply_game_options_launcher_overrides(
-            engine,
+        sync::apply_game_options_launcher_overrides(
+            engine.synced_options(),
             instance_id,
             force_fullscreen,
         )

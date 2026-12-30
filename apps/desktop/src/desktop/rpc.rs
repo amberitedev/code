@@ -445,7 +445,7 @@ async fn app_folder(
         }
         AppFolder::DatabaseBackups => crate::db_backup::app_db_backup_dir()?,
         AppFolder::SyncedOptions => {
-            crate::synced_options::get_synced_options_folder(desktop).await?
+            sync::get_synced_options_folder(desktop.synced_options()).await?
         }
     })
 }

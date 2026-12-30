@@ -14,7 +14,6 @@ async-tungstenite = { workspace = true, features = ["tokio-runtime", "tokio-rust
 base64 = { workspace = true }
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 bytes = { workspace = true }
-chardetng = { workspace = true }
 chrono = { workspace = true }
 # Reaching a paired Core with no port forwarded (`cores`).
 connect = { workspace = true }
@@ -23,7 +22,6 @@ dashmap = { workspace = true }
 data-url = { workspace = true }
 dirs = { workspace = true }
 discord-rich-presence = { workspace = true }
-encoding_rs = { workspace = true }
 engine = { workspace = true }
 futures = { workspace = true, features = ["alloc", "async-await"] }
 heck = { workspace = true }
@@ -33,13 +31,10 @@ hyper-util = { workspace = true, features = ["tokio"] }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 itertools = { workspace = true }
 keyring = { workspace = true }
-minecraft-meta-manifest = { workspace = true }
 modrinth-skin-rendering = { workspace = true, features = ["serde"] }
 native-dialog = { workspace = true }
 os_info = { version = "3.15.0", default-features = false }
 p256 = { workspace = true, features = ["ecdsa"] }
-parking_lot = { workspace = true }
-phf = { workspace = true }
 png = { workspace = true }
 quartz_nbt = { workspace = true, features = ["serde"] }
 rand = { workspace = true }
@@ -51,11 +46,11 @@ rsfx-platform-tauri = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-sha1_smol = { workspace = true }
 sha2 = { workspace = true }
 shared = { workspace = true }
 sharing = { workspace = true }
 sqlx = { workspace = true, features = ["macros", "runtime-tokio", "sqlite"] }
+sync = { workspace = true }
 tauri-plugin-deep-link = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-opener = { workspace = true }

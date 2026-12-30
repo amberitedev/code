@@ -53,8 +53,8 @@ mod tests {
         create(&desktop).await;
         let mut screenshots = Box::pin(watch_screenshots(&desktop));
         screenshots.next().await.unwrap().unwrap();
-        crate::synced_options::set_global_synced_option(
-            &desktop,
+        sync::set_global_synced_option(
+            desktop.synced_options(),
             engine::data::InstanceSyncedOption::Screenshots,
             false,
             None,
