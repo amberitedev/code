@@ -164,7 +164,7 @@ mod platform {
         run_as_servers(command, "end Java")
     }
 
-    /// `amberite-servers` may read what is in its own run folder.
+    /// `amberite-servers` may list its own run folder.
     pub fn create_run_folder(path: &Path, run_as: &RunAs) -> io::Result<()> {
         fs::create_dir_all(path)?;
         match run_as {
@@ -194,9 +194,11 @@ mod platform {
     }
 
     fn spawn(launch: Launch) -> io::Result<u32> {
+        for file in fs::read_dir(&launch.agent_folder)? {
+            fs::set_permissions(file?.path(), Permissions::from_mode(0o640))?;
+        }
         for (path, mode) in [
-            (launch.run_folder.join("copal-run-agent.jar"), 0o640),
-            (launch.settings, 0o640),
+            (launch.agent_folder, 0o2750),
             // Sticky, so Java can add files but not replace the output.
             (launch.java_folder, 0o3770),
             // It starts over when it gets too big.
@@ -320,7 +322,7 @@ mod platform {
         std::fs::create_dir_all(path)?;
         match run_as {
             RunAs::Core => Ok(()),
-            RunAs::Servers { .. } => folders::show(path),
+            RunAs::Servers { .. } => folders::close_run_folder(path),
         }
     }
 
@@ -417,8 +419,7 @@ mod platform {
                 }
             }
             RunAs::Servers { password } => {
-                folders::show(&launch.agent)?;
-                folders::show(&launch.settings)?;
+                folders::show_agent_folder(&launch.agent_folder)?;
                 folders::open_java_folder(&launch.java_folder)?;
                 folders::open_output(&Output::file(&launch.run_folder))?;
                 let token = logon(SERVERS, password)?;

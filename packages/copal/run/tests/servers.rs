@@ -872,7 +872,7 @@ impl Test {
 
     /// People share these texts when they ask for help.
     fn keeps_the_token(&self, text: &str) {
-        let settings = self.run_folder().join("agent.properties");
+        let settings = self.run_folder().join("agent/agent.properties");
         let settings = fs::read_to_string(settings).unwrap();
         let token = settings.lines().next().unwrap();
         let token = token.strip_prefix("token=").unwrap();

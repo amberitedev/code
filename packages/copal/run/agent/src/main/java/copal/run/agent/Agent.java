@@ -6,7 +6,7 @@ import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.util.Properties;
 
-/** Loaded by Java before Minecraft. Told which start this is, and the run folder, which it only reads. */
+/** Loaded by Java before Minecraft. Told which start this is, and the run folder. */
 public final class Agent {
     private static final String RECORDED = "recorded-";
     private static final long RECORDED_WITHIN_NANOS = 30_000_000_000L;
@@ -16,8 +16,10 @@ public final class Agent {
     public static void premain(String told, Instrumentation instrumentation) {
         int comma = told.indexOf(',');
         String start = told.substring(0, comma);
-        File folder = new File(told.substring(comma + 1));
-        File writes = new File(folder, "java");
+        File runFolder = new File(told.substring(comma + 1));
+        // A sandbox may close the rest of it to us.
+        File folder = new File(runFolder, "agent");
+        File writes = new File(runFolder, "java");
         File recorded = new File(folder, RECORDED + start);
         if (!isRecorded(recorded)) {
             System.err.println("[copal-run] Nobody wrote down that this Java runs, so it ends");

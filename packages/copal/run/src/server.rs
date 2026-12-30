@@ -23,6 +23,9 @@ use crate::{
 #[cfg(windows)]
 use crate::{dial::over_pipe, pipe::is_one_sandbox};
 
+/// In the run folder, with what Java reads from us. It may not change that.
+const AGENT_FOLDER: &str = "agent";
+
 /// What the agent has to know. With the token in it, and not in Java's arguments, which every program
 /// can see and which crash reports have in them.
 const SETTINGS: &str = "agent.properties";
@@ -214,11 +217,11 @@ impl Start {
     /// that down. Java ends itself when that takes longer than 30 seconds, so that no server ever runs
     /// that nobody can find.
     ///
-    /// Java needs to write in [`java_folder`](Launch::java_folder) and to what is in there by then. The
-    /// rest of the run folder it only needs to list, and to read [`agent`](Launch::agent) and
-    /// [`settings`](Launch::settings) there. Give it no more: a mod that may write there chooses what
-    /// [`Server::kill`] ends, and on Windows one that may read a file can keep us from using it. In the
-    /// server's own folder it needs to be allowed to lock a file.
+    /// Java needs to write in [`java_folder`](Launch::java_folder) and to what is in there by then, and
+    /// to read [`agent_folder`](Launch::agent_folder) and what is in there, also what we add later. Give
+    /// it nothing else of the run folder: a mod that may write there chooses what [`Server::kill`] ends,
+    /// and one that may read our lock can hold it. In the server's own folder it needs to be allowed to
+    /// lock a file.
     ///
     /// On Unix it also needs a process group of its own for [`Server::kill`]. To end it
     /// you need to be allowed to, which takes more than a normal user when it runs as another one.
@@ -233,7 +236,9 @@ impl Start {
 
     /// Held until the process is recorded, so two starts at once cannot both see nothing running.
     async fn lock(&mut self) -> Result<File, StartError> {
-        tokio::fs::create_dir_all(self.run_folder.join(JAVA_FOLDER)).await?;
+        for folder in [AGENT_FOLDER, JAVA_FOLDER] {
+            tokio::fs::create_dir_all(self.run_folder.join(folder)).await?;
+        }
         self.run_folder = std::path::absolute(&self.run_folder)?;
         if !java_can_read(&self.run_folder) {
             return Err(StartError::UnreadableFolder(self.run_folder.clone()));
@@ -256,12 +261,13 @@ impl Start {
         spawn: impl FnOnce(Launch) -> io::Result<u32>,
     ) -> Result<Server, StartError> {
         let run_folder = self.run_folder;
+        let agent_folder = run_folder.join(AGENT_FOLDER);
         let java_folder = run_folder.join(JAVA_FOLDER);
         if Server::find_now(&run_folder)?.is_some() {
             return Err(StartError::AlreadyRunning);
         }
         // First, so that a server nobody could find no longer notes here how it ended.
-        remove_notes(&run_folder)?;
+        remove_notes(&agent_folder)?;
         // Then nobody takes the rest for a server that ended.
         remove(&run_folder.join("process"))?;
         for stale in LEFTOVERS {
@@ -269,7 +275,7 @@ impl Start {
         }
         // Java 1 may be slow, and read what is there for Java 2. So it is told this itself.
         let id = secret()?;
-        let agent = run_folder.join("copal-run-agent.jar");
+        let agent = agent_folder.join("copal-run-agent.jar");
         create_new(&agent)?.write_all(AGENT)?;
         let mut settings = String::new();
         let _ = write!(
@@ -286,8 +292,7 @@ impl Start {
             is_one_sandbox(sandbox)?;
             let _ = writeln!(settings, "sandbox={sandbox}");
         }
-        let settings_file = run_folder.join(SETTINGS);
-        write_private(&settings_file, &settings)?;
+        write_private(&agent_folder.join(SETTINGS), &settings)?;
 
         let mut option = OsString::from("-javaagent:");
         option.push(&agent);
@@ -317,9 +322,8 @@ impl Start {
             args,
             folder: self.folder,
             run_folder: run_folder.clone(),
+            agent_folder: agent_folder.clone(),
             java_folder,
-            agent,
-            settings: settings_file,
             output,
         })?;
         // Whatever goes wrong from here on, Java ends itself without the note that comes last.
@@ -336,7 +340,7 @@ impl Start {
             })
             .and_then(|()| fs::rename(&written, run_folder.join("process")))
             .and_then(|()| {
-                create_new(&run_folder.join(format!("{RECORDED}{id}")))
+                create_new(&agent_folder.join(format!("{RECORDED}{id}")))
             });
         if let Err(error) = recorded {
             // Only to be done sooner.
@@ -354,15 +358,12 @@ pub struct Launch {
     pub args: Vec<OsString>,
     /// Where to run it.
     pub folder: PathBuf,
-    /// Where it finds what we tell it. It has to list this.
     pub run_folder: PathBuf,
-    /// Where it writes about itself, in the run folder.
+    /// In the run folder, with what it reads from us. One file in there only you may read at first, as
+    /// it has a secret that lets anybody run commands on the server.
+    pub agent_folder: PathBuf,
+    /// In the run folder too, where it writes about itself.
     pub java_folder: PathBuf,
-    /// In the run folder too. It has to read this.
-    pub agent: PathBuf,
-    /// And this, which only you may read at first. It has a secret that lets anybody run commands on
-    /// the server.
-    pub settings: PathBuf,
     /// For both its output and its errors. Open for appending, which it has to stay: the agent
     /// empties it when it gets too big.
     pub output: File,
@@ -556,7 +557,9 @@ impl Server {
             if !run_folder.join(JAVA_FOLDER).join(LOADED).exists() {
                 return Ok(None);
             }
-            let settings = found(read_plain(&run_folder.join(SETTINGS)))?;
+            let settings = found(read_plain(
+                &run_folder.join(AGENT_FOLDER).join(SETTINGS),
+            ))?;
             // After reading, or the token could be that of the next server in this folder.
             if !process.is_running().map_err(io::Error::other)? {
                 return Ok(None);
@@ -567,14 +570,14 @@ impl Server {
         let setting =
             |name| settings.lines().find_map(|line| line.strip_prefix(name));
         let token = setting("token=").ok_or(RemoteError::Unreachable)?;
+        let agent_folder = self.run_folder.join(AGENT_FOLDER);
         let connects = async {
             #[cfg(windows)]
             if let Some(sandbox) = setting("sandbox=") {
-                let stream =
-                    over_pipe(&self.run_folder, sandbox, token).await?;
+                let stream = over_pipe(&agent_folder, sandbox, token).await?;
                 return Ok(Remote::over(stream));
             }
-            let invitation = Invitation::leave(&self.run_folder).await?;
+            let invitation = Invitation::leave(&agent_folder).await?;
             io::Result::Ok(Remote::over(invitation.answered(token).await?))
         };
         Ok(clock::timeout(CONNECTS_WITHIN, connects)
@@ -659,15 +662,15 @@ fn language_has(_path: &Path) -> bool {
 }
 
 /// Notes for an earlier run. One that stays does no harm.
-fn remove_notes(run_folder: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(run_folder)? {
+fn remove_notes(agent_folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(agent_folder)? {
         let name = entry?.file_name();
         let name_bytes = name.as_encoded_bytes();
         if [NOTE, RECORDED]
             .iter()
             .any(|note| name_bytes.starts_with(note.as_bytes()))
         {
-            let _ = fs::remove_file(run_folder.join(name));
+            let _ = fs::remove_file(agent_folder.join(name));
         }
     }
     Ok(())
@@ -822,7 +825,8 @@ mod tests {
                 .await;
             let launch = asked.recv().await.unwrap();
             // Every program can see these.
-            let settings = fs::read_to_string(run_folder.join(SETTINGS));
+            let settings =
+                fs::read_to_string(launch.agent_folder.join(SETTINGS));
             let settings = settings.unwrap();
             let token = settings.lines().next().unwrap();
             let token = token.strip_prefix("token=").unwrap();
@@ -840,7 +844,7 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// Java may run as another user, so what a mod leaves in the run folder must not make us write to
+    /// Java may run as another user, so what a mod leaves in its folder must not make us write to
     /// a file that only we may.
     #[cfg(unix)]
     #[tokio::test]
