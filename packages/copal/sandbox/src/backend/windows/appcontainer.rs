@@ -205,6 +205,11 @@ fn spawn(
     // Such as `C:\Users`
     let users_folder = get_known_folder(&FOLDERID_UserProfiles)
         .context("finding the folder with all users")?;
+    let users_folder = strip_verbatim_prefix(
+        &users_folder
+            .canonicalize()
+            .with_context(|| format!("resolving {users_folder:?}"))?,
+    );
     if command.is_jvm {
         // The program can change this copy, but only for itself
         let agent = create_sandbox_agent(&private_dir)
@@ -363,7 +368,11 @@ fn spawn(
             Grant::from_path(&identity_text, &path, PermissionType::Traverse)
                 .with_context(|| {
                     anyhow!("creating traverse grant for {path:?}")
-                })?,
+                })?
+                // It could be a link to one
+                .filter(|grant| {
+                    !is_closed(Path::new(&grant.path), &users_folder)
+                }),
         );
     }
 

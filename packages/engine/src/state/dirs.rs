@@ -49,7 +49,7 @@ impl DirectoryInfo {
     }
 
     /// The same folders, with every link on the way to them resolved. A sandbox on Windows can't follow
-    /// one.
+    /// one. Links inside of them stay.
     pub fn resolved(&self) -> Self {
         let resolve = |path: PathBuf| match dunce::canonicalize(&path) {
             // Windows spells a network drive as `\\?\UNC\`, which Java does not understand

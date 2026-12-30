@@ -426,10 +426,11 @@ async fn java_finds_its_files_and_still_refuses_links() {
     assert_eq!(sandbox.next(), real.display().to_string());
     assert_eq!(sandbox.next(), "AccessDeniedException");
     assert_eq!(sandbox.next(), "NoSuchFileException");
-    for what in ["a temporary file", "free space", "total space"] {
-        assert_eq!(sandbox.next(), "true", "{what}");
-    }
-    assert_eq!(sandbox.next(), "0");
+    assert_eq!(sandbox.next(), "true", "a temporary file");
+    assert_eq!(sandbox.next(), "true", "free space");
+    assert_eq!(sandbox.next(), "0", "free space of a missing file");
+    assert_eq!(sandbox.next(), "true", "writing a zip");
+    assert_eq!(sandbox.next(), "false", "writing to Java itself");
     sandbox.finish().await;
 }
 

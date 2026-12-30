@@ -565,7 +565,7 @@ pub(crate) fn create_sandbox_agent(dir: &Path) -> Result<PathBuf> {
 }
 
 /// Writes a JAR that's used to launch the game, unless it already exists, and returns
-/// its path. The directory must not be writable by the game.
+/// its path. A game that can write to the directory must be the only one that uses it.
 ///
 /// This also attempts to remove other versions of the JAR that haven't been used
 /// recently.

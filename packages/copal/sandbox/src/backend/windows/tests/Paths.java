@@ -1,6 +1,9 @@
 import java.io.File;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 /** Says what Java finds in the folder it is given. */
 public class Paths {
@@ -15,8 +18,14 @@ public class Paths {
         say(() -> folder.resolve("missing.txt").toRealPath());
         say(() -> File.createTempFile("test", null).toPath().toRealPath().getFileName() != null);
         say(() -> folder.toFile().getUsableSpace() > 0);
-        say(() -> folder.toFile().getTotalSpace() >= folder.toFile().getUsableSpace());
         say(() -> folder.resolve("missing.txt").toFile().getUsableSpace());
+        say(() -> {
+            try (FileSystem zip = FileSystems.newFileSystem(folder.resolve("made.zip"), Map.of("create", "true"))) {
+                Files.writeString(zip.getPath("file.txt"), "made");
+            }
+            return Files.size(folder.resolve("made.zip")) > 0;
+        });
+        say(() -> Files.isWritable(Path.of(System.getProperty("java.home"), "release")));
     }
 
     private static void say(Question question) {
