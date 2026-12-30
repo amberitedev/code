@@ -627,6 +627,10 @@ pub(crate) async fn move_app_directory(
         .map(|file| file.source.clone())
         .collect();
     skipped_paths.extend(rebuildable_cache_entries(&from).await?);
+    skipped_paths.extend(
+        copal_library::REBUILT
+            .map(|name| from.join("store/content").join(name)),
+    );
     let mut plan = MovePlan::default();
     for directory in MOVED_APP_DIRECTORIES {
         let source = from.join(directory);

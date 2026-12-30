@@ -122,8 +122,6 @@ const page = (
 							unusedCacheBytes: 1 * GIB,
 							estimatedSavedBytes: 4 * GIB,
 							privateCopyBytes: 0,
-							objectCount: 1200,
-							damagedObjects: 0,
 							cacheLimitBytes: 5 * GIB,
 						}),
 					...over.engine,

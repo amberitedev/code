@@ -9,14 +9,12 @@ export const StoreUsage = Schema.Struct({
 	uniqueBytes: Num.u64,
 	/** Files more than one instance links to. */
 	sharedBytes: Num.u64,
-	/** Files no instance uses, which cleanup deletes. */
+	/** Files that nothing uses and that can be downloaded again, which cleanup deletes. */
 	unusedCacheBytes: Num.u64,
 	/** What linking saves over a copy in every instance. */
 	estimatedSavedBytes: Num.u64,
 	/** Files copied into an instance because they could not be linked. */
 	privateCopyBytes: Num.u64,
-	objectCount: Num.u64,
-	damagedObjects: Num.u64,
 	/** How much unused files may take before cleanup deletes the oldest. */
 	cacheLimitBytes: Num.u64,
 })

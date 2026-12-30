@@ -570,10 +570,7 @@ async fn export_content(
                 if file.missing
                     || !state
                         .content_store
-                        .instance_file_matches(
-                            path,
-                            &stored_file.metadata.sha512,
-                        )
+                        .instance_file_matches(path, &stored_file.sha512)
                         .await?
                 {
                     bail!(ErrorKind::InputError(format!(

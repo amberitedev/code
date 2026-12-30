@@ -1,10 +1,8 @@
-use super::{
-    InstanceFileStorage, StoredFileMetadata,
-    adapters::verified_files::VerifiedFiles,
-};
+use super::{InstanceFileStorage, adapters::verified_files::VerifiedFiles};
 use crate::ErrorKind;
 use crate::state::DirectoryInfo;
 use anyhow::bail;
+use copal_library::{Library, Stored};
 use fs4::tokio::AsyncFileExt;
 use rsfx::Semaphore;
 use rsfx::sql_sqlite::SqliteClient;
@@ -15,14 +13,18 @@ use std::sync::Arc;
 use tokio::fs::{self, File};
 use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock};
 pub struct ContentStore {
-    pub(crate) root: PathBuf,
-    pub(crate) staging: PathBuf,
+    /// The files, each kept once. Who uses them is in the engine's own database, in the same
+    /// transactions as what uses them, and the library hears it before anything is deleted.
+    pub(super) library: Library,
     pub(crate) profiles: PathBuf,
     pub(crate) pool: SqliteClient,
     pub(super) cleanup_lock: Arc<RwLock<()>>,
+    /// Held by a clean-up, so that another waits for it. The engine starts one by itself.
+    pub(super) cleaning: Mutex<()>,
+    /// Held while the library is told who uses what, so that an older list never comes last.
+    pub(super) settling: Mutex<()>,
     pub(crate) runtime_cache_lock: RwLock<()>,
     pub(super) download_locks: [Mutex<()>; 64],
-    pub(super) publish_locks: [Mutex<()>; 64],
     /// Held by content changes and launches, one at a time.
     pub(crate) files_lock: Semaphore,
     pub(super) verified_files: VerifiedFiles,
@@ -66,17 +68,26 @@ impl ContentStore {
         process_lock: File,
     ) -> crate::Result<Self> {
         fs::create_dir_all(dirs.content_store_dir()).await?;
-        fs::create_dir_all(dirs.store_staging_dir()).await?;
         fs::create_dir_all(dirs.instances_dir()).await?;
+        let root = dunce::canonicalize(dirs.content_store_dir())?;
+        // Where the files were before the library kept them, some perhaps nowhere else.
+        let (before, files) = (root.join("objects"), root.join("files"));
+        if fs::try_exists(&before).await? {
+            if fs::try_exists(&files).await? {
+                tracing::warn!(path = %before.display(), "The files in here are not used any more");
+            } else {
+                fs::rename(before, files).await?;
+            }
+        }
         Ok(Self {
-            root: fs::canonicalize(dirs.content_store_dir()).await?,
-            staging: fs::canonicalize(dirs.store_staging_dir()).await?,
+            library: Library::open(&root).await?,
             profiles: fs::canonicalize(dirs.instances_dir()).await?,
             pool,
             cleanup_lock: Arc::new(RwLock::new(())),
+            cleaning: Mutex::new(()),
+            settling: Mutex::new(()),
             runtime_cache_lock: RwLock::new(()),
             download_locks: std::array::from_fn(|_| Mutex::new(())),
-            publish_locks: std::array::from_fn(|_| Mutex::new(())),
             files_lock: Semaphore::new(1),
             verified_files: VerifiedFiles::default(),
             _process_lock: process_lock,
@@ -88,32 +99,29 @@ impl ContentStore {
     }
 
     pub(super) fn download_lock(&self, key: &str) -> &Mutex<()> {
-        Self::key_lock(&self.download_locks, key)
-    }
-
-    pub(super) fn publish_lock(&self, sha512: &str) -> &Mutex<()> {
-        Self::key_lock(&self.publish_locks, sha512)
-    }
-
-    fn key_lock<'a>(locks: &'a [Mutex<()>], key: &str) -> &'a Mutex<()> {
         let mut hasher = DefaultHasher::new();
         key.hash(&mut hasher);
-        &locks[hasher.finish() as usize % locks.len()]
+        &self.download_locks
+            [hasher.finish() as usize % self.download_locks.len()]
     }
 }
 
+/// A file in the store. While one is held, cleanup deletes nothing.
 #[derive(Clone, Debug)]
 pub struct StoredFileHandle {
-    pub metadata: StoredFileMetadata,
-    pub path: PathBuf,
+    pub sha512: String,
+    pub(super) stored: Stored,
     pub(super) _guard: Arc<OwnedRwLockReadGuard<()>>,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct StoredFileRecord {
-    pub metadata: StoredFileMetadata,
-    pub path: PathBuf,
-    pub(super) _guard: Arc<OwnedRwLockReadGuard<()>>,
+impl StoredFileHandle {
+    pub fn path(&self) -> &Path {
+        &self.stored.path
+    }
+
+    pub fn size(&self) -> u64 {
+        self.stored.size
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -136,7 +144,7 @@ impl ReadableContent {
     pub fn path(&self) -> &Path {
         match self {
             Self::Local(path) => path,
-            Self::Stored(stored_file) => &stored_file.path,
+            Self::Stored(stored_file) => stored_file.path(),
         }
     }
 }

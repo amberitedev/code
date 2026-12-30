@@ -16,6 +16,7 @@ chrono = { workspace = true, features = ["serde"] }
 connect = { workspace = true }
 copal-files = { workspace = true }
 copal-install = { workspace = true }
+copal-library = { workspace = true }
 copal-run = { workspace = true }
 copal-sandbox = { workspace = true }
 dashmap = { workspace = true, features = ["serde"] }

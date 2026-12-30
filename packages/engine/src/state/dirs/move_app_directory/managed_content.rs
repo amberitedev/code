@@ -16,7 +16,6 @@ const CHECKPOINT_KEY: &str = "store_directory_move_storage";
 pub(super) struct ManagedContentMove {
     pub source: PathBuf,
     destination: PathBuf,
-    stored_path: PathBuf,
     binding: MovedFileBinding,
 }
 
@@ -48,15 +47,6 @@ pub(super) async fn prepare(
                 ))?;
             let relative_path = content_file_path(file);
             validate_relative(&relative_path)?;
-            let Some(stored) =
-                content_store::find_file(pool, &binding.blob_sha512).await?
-            else {
-                bail!(ErrorKind::InputError(
-                    "managed content has no stored file record".to_string()
-                ));
-            };
-            let stored_path =
-                content_store::object_relative_path(&stored.sha512)?;
             moves.push(ManagedContentMove {
                 source: from
                     .join("profiles")
@@ -66,7 +56,6 @@ pub(super) async fn prepare(
                     .join("profiles")
                     .join(&instance.path)
                     .join(relative_path),
-                stored_path: to.join("store/content").join(stored_path),
                 binding: MovedFileBinding {
                     file_id: binding.file_id,
                     sha512: binding.blob_sha512,
@@ -89,7 +78,6 @@ pub(super) async fn checkpoint(
     for mut file in files {
         validate_parent_directories(from, &file.source).await?;
         validate_parent_directories(to, &file.destination).await?;
-        validate_parent_directories(to, &file.stored_path).await?;
         let metadata = match fs::symlink_metadata(&file.source).await {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

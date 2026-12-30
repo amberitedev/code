@@ -1,16 +1,14 @@
 use crate::ErrorKind;
 use crate::state::Sessions;
 use crate::state::content_store::adapters::downloads;
-use crate::state::content_store::adapters::filesystem;
-use crate::state::content_store::adapters::sqlite as catalog;
 use crate::state::content_store::{
-    ContentStore, GetFileResult, StoredFileHandle, StoredFileMetadata,
-    StoredFileStatus, validate_digest,
+    ContentStore, GetFileResult, StoredFileHandle,
 };
-use crate::util::content_hash::{hash_file, temporary_file};
-use crate::util::fetch::{self, DownloadMeta, FetchProgressFn, FetchSemaphore};
-use anyhow::{Context, bail};
-use sha2::{Digest, Sha512};
+use crate::util::content_hash::{FileHashes, hash_file, temporary_file};
+use crate::util::fetch::{DownloadMeta, FetchProgressFn, FetchSemaphore};
+use anyhow::bail;
+use copal_library::{LibraryError, Sha512};
+use std::io::Cursor;
 use std::path::Path;
 use tokio::fs::File;
 
@@ -30,16 +28,16 @@ impl ContentStore {
                 "content download is missing a SHA-512 hash".into(),
             )
         })?;
-        validate_digest(sha512, 128)?;
+        let expected: Sha512 = sha512.parse()?;
         let _acquisition = self.download_lock(sha512).lock().await;
-        if let Some(stored_file) = self.lookup(Some(sha512), size).await? {
+        if let Some(stored_file) = self.lookup_checked(sha512).await? {
             return Ok(GetFileResult {
                 stored_file,
                 reused: true,
             });
         }
         let download = downloads::download(
-            &self.staging,
+            &self.library.staging(),
             sessions,
             mirrors,
             download_meta,
@@ -47,38 +45,28 @@ impl ContentStore {
             progress,
         )
         .await?;
-        if sha512 != download.sha512 {
-            bail!(ErrorKind::ContentStoreError(format!(
-                "downloaded content SHA-512 mismatch: expected {sha512}, got {}",
-                download.sha512,
-            )));
-        }
         if let Some(expected_size) = size
             && expected_size != download.size
         {
             tracing::warn!(
                 expected_size,
                 actual_size = download.size,
-                sha512 = %download.sha512,
-                "Downloaded content matches SHA-512 but differs from the declared size; using its actual size"
+                %sha512,
+                "Downloaded content differs from the declared size"
             );
         }
-        let sources = mirrors
-            .iter()
-            .filter_map(|source| {
-                let url = url::Url::parse(source).ok()?;
-                (url.scheme() == "https"
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none())
-                .then(|| source.to_string())
-            })
-            .collect::<Vec<_>>();
-        let stored_file = self
-            .save_staged_file(download.into_staged()?, &sources)
-            .await?;
+        let guard = self.lease().await;
+        // Kept, so it is a plain file from here on. The library deletes what it does not take in.
+        let staged = download.into_temporary()?.keep()?;
+        let name = staged
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| {
+                ErrorKind::ContentStoreError("invalid staging path".into())
+            })?;
+        let stored = self.library.take(name, Some(expected)).await?;
         Ok(GetFileResult {
-            stored_file,
+            stored_file: Self::handle(stored, guard),
             reused: false,
         })
     }
@@ -91,99 +79,67 @@ impl ContentStore {
             return Ok(stored_file);
         }
         let hashes = hash_file(source).await?;
-        if let Some(stored_file) =
-            self.lookup(Some(&hashes.sha512), Some(hashes.size)).await?
-        {
+        if let Some(stored_file) = self.lookup_checked(&hashes.sha512).await? {
             return Ok(stored_file);
         }
-        let staged = self.stage_file(source).await?;
-        self.save_staged_file(staged, &[]).await
+        self.add_file(source, &hashes).await
     }
 
-    pub(in crate::state::content_store) async fn save_staged_file(
+    /// Like [`store_file`](Self::store_file), but reads the store's copy when there is one, and
+    /// repairs it when it is damaged.
+    pub(crate) async fn import_file(
         &self,
-        staged: fetch::StagedDownload,
-        sources: &[String],
+        source: &Path,
     ) -> crate::Result<StoredFileHandle> {
-        if staged.path.parent() != Some(self.staging.as_path()) {
-            bail!(ErrorKind::ContentStoreError(
-                "content was not staged in the shared store".into()
-            ));
-        }
-        let fetch::StagedDownload {
-            path: temporary,
-            size,
-            sha512: hash,
-        } = staged;
+        self.add_file(source, &hash_file(source).await?).await
+    }
+
+    async fn add_file(
+        &self,
+        source: &Path,
+        hashes: &FileHashes,
+    ) -> crate::Result<StoredFileHandle> {
+        self.require_staging_space(hashes.size)?;
+        let file = File::open(source).await?.into_std().await;
         let guard = self.lease().await;
-        let _publication = self.publish_lock(&hash).lock().await;
-        if let Some(existing) = self
-            .lookup_with_guard(Some(&hash), Some(size), guard.clone())
-            .await?
-        {
-            return Ok(existing);
+        match self.library.add(file, Some(hashes.sha512.parse()?)).await {
+            Ok(stored) => Ok(Self::handle(stored, guard)),
+            Err(LibraryError::WrongContent { .. }) => {
+                bail!(ErrorKind::ContentStoreError(
+                    "content changed while it was being imported; try again after closing the instance"
+                        .into(),
+                ))
+            }
+            Err(error) => Err(error.into()),
         }
-        let destination = self
-            .root
-            .join(crate::state::content_store::object_relative_path(&hash)?);
-        filesystem::publish_staged_file(
-            &self.root,
-            &destination,
-            temporary,
-            &hash,
-        )
-        .await?;
-        let stored_file = StoredFileMetadata {
-            sha512: hash,
-            size: size.try_into().context(ErrorKind::ContentStoreError(
-                "content file is too large".into(),
-            ))?,
-            status: StoredFileStatus::Ready,
-            modified_as: filesystem::modified_at_ns(&destination).await?,
-            last_used_at: chrono::Utc::now().timestamp(),
-            sources: catalog::encode_sources(sources)?,
-        };
-        catalog::save_file(&self.pool, &stored_file).await?;
-        Ok(StoredFileHandle {
-            metadata: stored_file,
-            path: destination,
-            _guard: guard,
-        })
     }
 
     pub async fn store_bytes(
         &self,
-        bytes: &[u8],
+        bytes: impl AsRef<[u8]> + Send + 'static,
     ) -> crate::Result<StoredFileHandle> {
-        let (mut file, temporary) = self.temporary().await?;
-        filesystem::write_staged_bytes(&mut file, bytes).await?;
-        drop(file);
-        self.save_staged_file(
-            fetch::StagedDownload {
-                path: temporary,
-                size: bytes.len() as u64,
-                sha512: crate::util::content_hash::encode_hex(
-                    Sha512::digest(bytes).as_slice(),
-                ),
-            },
-            &[],
-        )
-        .await
+        let guard = self.lease().await;
+        let stored = self.library.add(Cursor::new(bytes), None).await?;
+        Ok(Self::handle(stored, guard))
     }
 
+    /// A file next to the store, for what is on its way in.
     pub(crate) async fn temporary(
         &self,
     ) -> crate::Result<(File, tempfile::TempPath)> {
-        temporary_file(Some(&self.staging)).await
-    }
-    pub fn require_staging_space(&self, size: u64) -> crate::Result<()> {
-        filesystem::require_staging_space(&self.staging, size)
+        temporary_file(Some(&self.library.staging())).await
     }
 
-    pub(in crate::state::content_store) async fn stage_file(
-        &self,
-        source: &Path,
-    ) -> crate::Result<fetch::StagedDownload> {
-        filesystem::stage_file(&self.staging, source).await
+    pub fn require_staging_space(&self, size: u64) -> crate::Result<()> {
+        if fs4::available_space(self.library.staging())?
+            < size.saturating_add(64 * 1024 * 1024)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "there is not enough space to import this file into the shared content store",
+            )
+            .into());
+        }
+        Ok(())
     }
 }

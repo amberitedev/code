@@ -1,11 +1,13 @@
-use crate::state::content_store::adapters::filesystem;
 use crate::state::content_store::adapters::sqlite as catalog;
-use crate::state::content_store::{
-    ContentStore, FileStorageKind, StoreUsage, StoredFileStatus,
-};
+use crate::state::content_store::{ContentStore, StoreUsage};
+use crate::state::runtime_cache::RuntimeStorage;
 use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
-use std::collections::{HashMap, HashSet};
+use copal_library::Sha512;
+use std::collections::HashSet;
+
+/// The one owner the library knows: everything the engine's database says is used.
+const OWNER: &str = "engine";
 
 impl ContentStore {
     pub async fn retain(
@@ -55,88 +57,38 @@ impl ContentStore {
         Ok(())
     }
     pub async fn usage(&self, state: &Engine) -> crate::Result<StoreUsage> {
-        let _lease = self.lease().await;
+        self.settle().await?;
+        let unused = self.library.unused().await?;
+        let downloadable =
+            downloadable(state, unused.iter().map(|(sha512, _)| *sha512)).await;
+        let unused_bytes = unused
+            .iter()
+            .filter(|(sha512, _)| downloadable.contains(sha512))
+            .map(|(_, size)| size)
+            .sum::<u64>();
         let _runtime_lease = self.runtime_cache_lock.read().await;
-        let runtime =
-            crate::state::runtime_cache::RuntimeStorage::read(state).await?;
-        let stored_files = catalog::stored_files(&self.pool).await?;
-        let referenced_hashes = catalog::referenced_files(&self.pool)
-            .await?
-            .into_iter()
-            .collect::<HashSet<_>>();
-        let instance_file_bindings =
-            catalog::installed_storage(&self.pool).await?;
-        let installed = instance_file_bindings
-            .iter()
-            .map(|binding| binding.blob_sha512.as_str())
-            .collect::<HashSet<_>>();
-        let logical_bytes = instance_file_bindings
-            .iter()
-            .map(|binding| binding.size.max(0) as u64)
-            .sum::<u64>();
-        let private_copy_bytes = instance_file_bindings
-            .iter()
-            .filter(|binding| {
-                binding.materialization_kind == FileStorageKind::Copy
-            })
-            .map(|binding| binding.size.max(0) as u64)
-            .sum::<u64>();
-        let referenced_unique = stored_files
-            .iter()
-            .filter(|stored_file| {
-                installed.contains(stored_file.sha512.as_str())
-            })
-            .map(|stored_file| stored_file.size as u64)
-            .sum::<u64>();
-        let mut shared_placements = HashMap::new();
-        for binding in &instance_file_bindings {
-            if binding.materialization_kind == FileStorageKind::Reflink
-                || binding.materialization_kind == FileStorageKind::Hardlink
-            {
-                *shared_placements
-                    .entry(binding.blob_sha512.as_str())
-                    .or_insert(0usize) += 1;
-            }
-        }
+        let runtime = RuntimeStorage::read(state).await?;
         Ok(StoreUsage {
-            unique_bytes: stored_files
-                .iter()
-                .map(|stored_file| stored_file.size as u64)
-                .sum::<u64>()
+            unique_bytes: self.library.usage().await?.bytes
                 + runtime.total_bytes(),
-            shared_bytes: stored_files
-                .iter()
-                .filter(|stored_file| {
-                    shared_placements
-                        .get(stored_file.sha512.as_str())
-                        .copied()
-                        .unwrap_or(0)
-                        > 1
-                })
-                .map(|stored_file| stored_file.size as u64)
-                .sum::<u64>()
-                + runtime.shared_bytes(),
-            unused_cache_bytes: stored_files
-                .iter()
-                .filter(|stored_file| {
-                    !referenced_hashes.contains(&stored_file.sha512)
-                })
-                .map(|stored_file| stored_file.size as u64)
-                .sum::<u64>()
-                + runtime.unused_bytes(),
-            estimated_saved_bytes: logical_bytes.saturating_sub(
-                referenced_unique.saturating_add(private_copy_bytes),
-            ) + runtime.saved_bytes(),
-            private_copy_bytes,
-            object_count: stored_files.len(),
-            damaged_objects: stored_files
-                .iter()
-                .filter(|stored_file| {
-                    stored_file.status == StoredFileStatus::Quarantined
-                })
-                .count(),
+            shared_bytes: runtime.shared_bytes(),
+            unused_cache_bytes: unused_bytes + runtime.unused_bytes(),
+            estimated_saved_bytes: runtime.saved_bytes(),
+            private_copy_bytes: catalog::copied_bytes(&self.pool).await?,
             cache_limit_bytes: self.cache_limit().await?,
         })
+    }
+
+    /// Tells the library which files are used. What is recorded after that, only a lease protects.
+    async fn settle(&self) -> crate::Result<()> {
+        let _settling = self.settling.lock().await;
+        let used = catalog::referenced_files(&self.pool)
+            .await?
+            .iter()
+            .map(|sha512| sha512.parse())
+            .collect::<Result<HashSet<Sha512>, _>>()?;
+        self.library.replace(OWNER, &used).await?;
+        Ok(())
     }
 
     async fn cache_limit(&self) -> crate::Result<u64> {
@@ -162,107 +114,68 @@ impl ContentStore {
         .await
     }
 
-    /// Let cleanup delete the unused last copies that Modrinth has too. It asks only when space has
-    /// to be freed.
-    async fn release_downloadable(
-        &self,
-        state: &Engine,
-        purge_unused: bool,
-    ) -> crate::Result<()> {
-        let last_copies = catalog::unused_last_copies(&self.pool).await?;
-        if last_copies.is_empty() {
-            return Ok(());
-        }
-        if !purge_unused {
-            let unused = catalog::cleanup_candidates(&self.pool)
-                .await?
-                .iter()
-                .chain(&last_copies)
-                .map(|stored_file| stored_file.size as u64)
-                .sum::<u64>();
-            if unused <= self.cache_limit().await? {
-                return Ok(());
-            }
-        }
-        let hashes = last_copies
-            .into_iter()
-            .map(|stored_file| stored_file.sha512)
-            .collect::<Vec<_>>();
-        for sha512 in state.modrinth.published_files(&hashes).await? {
-            self.release(catalog::LAST_COPY, &sha512).await?;
-        }
-        Ok(())
-    }
-
+    /// Deletes files that nothing uses until the rest is within the limit, or all of them with
+    /// `purge_unused`. A file of the store may be the last copy there is, so it only goes when
+    /// Modrinth has it.
     pub async fn cleanup(
         &self,
         state: &Engine,
         purge_unused: bool,
     ) -> crate::Result<u64> {
-        if let Err(error) = self.release_downloadable(state, purge_unused).await
-        {
-            tracing::debug!(
-                "Unused files that are not from Modrinth are kept: {error}"
-            );
-        }
-        let _exclusive = self.cleanup_lock.try_write().map_err(|_| ErrorKind::ContentStoreError("the shared store is busy; try cleanup again after content operations finish".into()))?;
-        let _runtime_exclusive = self.runtime_cache_lock.try_write()
-			.map_err(|_| ErrorKind::ContentStoreError("game or Java files are in use; try cleanup again after the operation finishes".into()))?;
-        let runtime =
-            crate::state::runtime_cache::RuntimeStorage::read(state).await?;
-        let candidates = catalog::cleanup_candidates(&self.pool).await?;
-        let mut unused = candidates
-            .iter()
-            .map(|stored_file| stored_file.size as u64)
-            .sum::<u64>()
-            + runtime.unused_bytes();
+        let _cleaning = self.cleaning.lock().await;
         let limit = if purge_unused {
             0
         } else {
             self.cache_limit().await?
         };
-        let mut reclaimed = 0;
-        for stored_file in candidates {
-            if unused <= limit
-                && stored_file.status != StoredFileStatus::Deleting
-            {
-                continue;
-            }
-            if !purge_unused
-                && chrono::Utc::now()
-                    .timestamp()
-                    .saturating_sub(stored_file.last_used_at)
-                    < 60
-            {
-                continue;
-            }
-            catalog::set_file_status(
-                &self.pool,
-                &stored_file.sha512,
-                StoredFileStatus::Deleting,
-            )
+        let unused_runtime = {
+            let _runtime_lease = self.runtime_cache_lock.read().await;
+            RuntimeStorage::read(state).await?.unused_bytes()
+        };
+        self.settle().await?;
+        let mut exclusive = None;
+        let mut ready = Ok(());
+        let collected = self
+            .library
+            .collect(limit.saturating_sub(unused_runtime), async |unused| {
+                let downloadable = downloadable(state, unused).await;
+                exclusive = self.cleanup_lock.try_write().ok();
+                ready = if exclusive.is_some() {
+                    // Again, as a file may have found a use while Modrinth was asked.
+                    self.settle().await
+                } else {
+                    Err(ErrorKind::ContentStoreError("the shared store is busy; try cleanup again after content operations finish".into()).into())
+                };
+                if ready.is_err() {
+                    return HashSet::new();
+                }
+                downloadable
+            })
             .await?;
-            let path = self.path(&stored_file)?;
-            self.validate_object_parent(&path).await?;
-            filesystem::remove_unused_file(&path).await?;
-            catalog::delete_file(&self.pool, &stored_file.sha512).await?;
-            unused = unused.saturating_sub(stored_file.size as u64);
-            reclaimed += stored_file.size as u64;
-        }
-        if self.any_instance_running(&state.process_manager).await? {
+        drop(exclusive);
+        ready?;
+        let mut reclaimed = collected.bytes;
+        if unused_runtime <= limit
+            || self.any_instance_running(&state.process_manager).await?
+        {
             return Ok(reclaimed);
         }
         // A run may still need the runtime, and its backup holds what it replaced.
         if !state.workflows.engine.runs().get().is_empty() {
             return Ok(reclaimed);
         }
-        let mut unused_runtime = runtime
+        let Ok(_runtime_exclusive) = self.runtime_cache_lock.try_write() else {
+            return Ok(reclaimed);
+        };
+        let runtime = RuntimeStorage::read(state).await?;
+        let mut unused = runtime.unused_bytes();
+        let mut unused_files = runtime
             .files
             .into_iter()
             .filter(|file| file.references == 0)
             .collect::<Vec<_>>();
-        unused_runtime.sort_by_key(|file| file.last_used_at);
-        for file in unused_runtime {
+        unused_files.sort_by_key(|file| file.last_used_at);
+        for file in unused_files {
             if !purge_unused
                 && (unused <= limit
                     || chrono::Utc::now()
@@ -282,28 +195,26 @@ impl ContentStore {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[tokio::test(flavor = "multi_thread")]
-    async fn retained_content_survives_cleanup_until_released() {
-        crate::install_crypto_provider();
-        let dir = tempfile::tempdir().unwrap();
-        let engine = crate::state::tests::engine(dir.path().into()).await;
-        let store = &engine.content_store;
-
-        let stored = store.store_bytes(b"a pushed config").await.unwrap();
-        let sha512 = stored.metadata.sha512.clone();
-        assert_eq!(std::fs::read(&stored.path).unwrap(), b"a pushed config");
-        drop(stored);
-        store
-            .retain("share_history", "1", std::slice::from_ref(&sha512))
-            .await
-            .unwrap();
-        store.cleanup(&engine, true).await.unwrap();
-        assert!(store.lookup(Some(&sha512), None).await.unwrap().is_some());
-
-        store.release("share_history", "1").await.unwrap();
-        store.cleanup(&engine, true).await.unwrap();
-        assert!(store.lookup(Some(&sha512), None).await.unwrap().is_none());
+/// Those of `files` that Modrinth has. None when it cannot be asked.
+async fn downloadable(
+    state: &Engine,
+    files: impl IntoIterator<Item = Sha512>,
+) -> HashSet<Sha512> {
+    let files = files
+        .into_iter()
+        .map(|sha512| sha512.to_string())
+        .collect::<Vec<_>>();
+    if files.is_empty() {
+        return HashSet::new();
+    }
+    match state.modrinth.published_files(&files).await {
+        Ok(published) => published
+            .iter()
+            .filter_map(|sha512| sha512.parse().ok())
+            .collect(),
+        Err(error) => {
+            tracing::debug!("Unused files are kept: {error}");
+            HashSet::new()
+        }
     }
 }

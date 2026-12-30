@@ -1167,11 +1167,17 @@ async fn an_edit_while_going_back_is_kept() {
 /// A change that could not be undone is still reported when going back is cut short after it.
 #[tokio::test]
 async fn an_edit_is_reported_however_often_going_back_is_cut_short() {
+    // The edit is in the way of taking a new file back, or of putting an old one back.
+    edit_while_going_back(false).await;
+    edit_while_going_back(true).await;
+}
+
+async fn edit_while_going_back(removed: bool) {
+    let edited = if removed { "a" } else { "new" };
     let mut late = 0;
     for count in 0.. {
         let dir = tempfile::tempdir().unwrap();
-        let [a, new] = ["a", "new"].map(|name| dir.path().join(name));
-        std::fs::write(&a, "old").unwrap();
+        std::fs::write(dir.path().join("a"), "old").unwrap();
         let power = Power::default();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let hearing = |power: &Power| {
@@ -1184,10 +1190,14 @@ async fn an_edit_is_reported_however_often_going_back_is_cut_short() {
         let fs = hearing(&power).make().await.unwrap();
         let first = fs
             .with_transaction(async |tx| {
-                tx.write_file("a", text("ours")).await?;
-                tx.write_file("new", text("ours")).await?;
+                if removed {
+                    tx.remove("a").await?;
+                } else {
+                    tx.write_file("a", text("ours")).await?;
+                    tx.write_file("new", text("ours")).await?;
+                }
                 tx.apply().await?;
-                std::fs::write(&new, "mine").unwrap();
+                std::fs::write(dir.path().join(edited), "mine").unwrap();
                 power.0.lock().unwrap().left = Some(count);
                 Err::<(), _>(TxError::Conflict {
                     path: "x".into(),
@@ -1206,15 +1216,19 @@ async fn an_edit_is_reported_however_often_going_back_is_cut_short() {
                         .any(|journal| home.join(journal).exists())
                 });
         let second = hearing(&Power::default()).make().await;
-        assert!(heard.lock().unwrap().iter().any(|p| p == "new"), "{count}");
-        let told = |result: Option<TxError>| matches!(result, Some(TxError::Conflict { path, undone: false }) if path == "new");
+        assert!(heard.lock().unwrap().iter().any(|p| p == edited), "{count}");
+        let told = |result: Option<TxError>| matches!(result, Some(TxError::Conflict { path, undone: false }) if path == edited);
         if unended {
             late += 1;
             assert!(told(second.err()), "{count}");
         } else if !power.went_out() {
             assert!(told(first.err()), "{count}");
         }
-        let expected = tree_of(&[("a", Some("old")), ("new", Some("mine"))]);
+        let expected = if removed {
+            tree_of(&[("a", Some("mine")), ("a.old", Some("old"))])
+        } else {
+            tree_of(&[("a", Some("old")), ("new", Some("mine"))])
+        };
         assert_eq!(tree(dir.path()), expected, "{count}");
         if !power.went_out() {
             break;

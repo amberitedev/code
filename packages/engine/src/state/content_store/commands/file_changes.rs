@@ -104,7 +104,7 @@ impl ContentStore {
                     self.store_file(&source).await?
                 };
                 if let Some(binding) = &binding
-                    && previous.metadata.sha512 != binding.blob_sha512
+                    && previous.sha512 != binding.blob_sha512
                 {
                     bail!(ErrorKind::ContentStoreError(
                         "the content file was changed outside the app; preserve or re-import it before continuing"
@@ -113,7 +113,7 @@ impl ContentStore {
                 }
                 let file_status = FileState {
                     relative_path: source_relative.clone(),
-                    sha512: previous.metadata.sha512.clone(),
+                    sha512: previous.sha512.clone(),
                     present: true,
                     storage_kind: Some(
                         binding
@@ -130,35 +130,26 @@ impl ContentStore {
                     "A managed content file was replaced by a directory".into(),
                 ));
             }
-        } else if let Some(binding) = &binding {
-            self.get_file_record(&binding.blob_sha512)
-                .await?
-                .ok_or_else(|| {
-                    ErrorKind::ContentStoreError(
-                        "managed content is missing from the catalog".into(),
-                    )
-                })?;
-            Some(FileState {
+        } else {
+            binding.as_ref().map(|binding| FileState {
                 relative_path: source_relative.clone(),
                 sha512: binding.blob_sha512.clone(),
                 present: false,
                 storage_kind: Some(binding.storage_kind),
             })
-        } else {
-            None
         };
         let after = stored_file.map(|stored_file| {
             let storage_kind = before
                 .as_ref()
                 .filter(|previous| {
                     previous.present
-                        && previous.sha512 == stored_file.metadata.sha512
+                        && previous.sha512 == stored_file.sha512
                         && previous.relative_path != target_relative
                 })
                 .and_then(|previous| previous.storage_kind);
             FileState {
                 relative_path: target_relative,
-                sha512: stored_file.metadata.sha512.clone(),
+                sha512: stored_file.sha512.clone(),
                 present: true,
                 storage_kind,
             }
@@ -245,8 +236,6 @@ impl ContentStore {
                         &file_status.sha512,
                     )
                     .await?;
-                    catalog::retain_last_copy(&mut *tx, &file_status.sha512)
-                        .await?;
                 }
                 catalog::save_file_change(
                     &mut *tx,

@@ -33,7 +33,7 @@ pub(crate) async fn set_file_storage(
 ) -> crate::Result<()> {
     sqlx::query!("INSERT INTO store_instance_files (file_id, blob_sha512, materialization_kind) VALUES (?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET blob_sha512 = excluded.blob_sha512, materialization_kind = excluded.materialization_kind", file_id, sha512, storage_kind as _)
 		.execute(&mut *tx).await?;
-    super::retain_last_copy(tx, sha512).await
+    Ok(())
 }
 
 pub(crate) async fn remove_file_storage(
@@ -49,22 +49,10 @@ pub(crate) async fn remove_file_storage(
     Ok(())
 }
 
-pub(in crate::state::content_store) struct InstalledStorage {
-    pub(in crate::state::content_store) blob_sha512: String,
-    pub(in crate::state::content_store) materialization_kind: FileStorageKind,
-    pub(in crate::state::content_store) size: i64,
-}
-
-pub(in crate::state::content_store) async fn installed_storage(
+/// What the copies in instances take.
+pub(in crate::state::content_store) async fn copied_bytes(
     pool: &SqliteClient,
-) -> crate::Result<Vec<InstalledStorage>> {
-    let rows = sqlx::query!(r#"SELECT binding.blob_sha512, binding.materialization_kind AS "materialization_kind: FileStorageKind", file.size FROM store_instance_files binding INNER JOIN instance_files file ON file.id = binding.file_id WHERE file.missing = 0"#).fetch_all(pool).await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| InstalledStorage {
-            blob_sha512: row.blob_sha512,
-            materialization_kind: row.materialization_kind,
-            size: row.size,
-        })
-        .collect())
+) -> crate::Result<u64> {
+    let bytes = sqlx::query_scalar!(r#"SELECT COALESCE(SUM(file.size), 0) AS "bytes!: i64" FROM store_instance_files binding INNER JOIN instance_files file ON file.id = binding.file_id WHERE file.missing = 0"#).fetch_one(pool).await?;
+    Ok(bytes.cast_unsigned())
 }

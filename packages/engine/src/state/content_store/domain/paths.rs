@@ -17,11 +17,6 @@ pub(crate) fn validate_digest(hash: &str, length: usize) -> crate::Result<()> {
     Ok(())
 }
 
-pub(crate) fn object_relative_path(sha512: &str) -> crate::Result<String> {
-    validate_digest(sha512, 128)?;
-    Ok(format!("objects/{}/{}", &sha512[..2], sha512))
-}
-
 pub fn validate_relative(path: &str) -> crate::Result<()> {
     if path.is_empty()
         || path.contains('\\')

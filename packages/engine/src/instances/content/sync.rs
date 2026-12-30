@@ -392,7 +392,7 @@ impl Content {
                 InstanceFileStatus::Missing => false,
                 InstanceFileStatus::Healthy => !matches!(
                     self.content_store
-                        .file_content_with_binding(file, binding.clone())
+                        .file_content_with_binding(binding.clone())
                         .await?,
                     FileContent::Stored { .. }
                 ),

@@ -12,12 +12,12 @@ use super::super::EngineRpcs;
 use super::super::engine_rpcs::RemoveInstance;
 use super::super::engine_rpcs::{
     AddProjectFromVersion, CleanStore, CreateContentGroup, DeleteContentGroup,
-    GetLinkedModpack, InstallProjectWithDependencies, ListInstallCandidates,
-    ListInstanceProjects, ListPackExportCandidates, OrderContentGroups,
-    RefreshContentUpdates, RemoveProject, RenameContentGroup, RepairContent,
-    SetContentGroup, SetProjectLocked, SetSide, SetSidesUnlocked,
-    SwitchProjectVersion, SyncContentFiles, ToggleProject, UpdateProject,
-    WatchContent, WatchContentGroups,
+    GetLinkedModpack, GetStoreUsage, InstallProjectWithDependencies,
+    ListInstallCandidates, ListInstanceProjects, ListPackExportCandidates,
+    OrderContentGroups, RefreshContentUpdates, RemoveProject,
+    RenameContentGroup, RepairContent, SetContentGroup, SetProjectLocked,
+    SetSide, SetSidesUnlocked, SwitchProjectVersion, SyncContentFiles,
+    ToggleProject, UpdateProject, WatchContent, WatchContentGroups,
 };
 use super::{
     Ended, FakeModrinth, client, config, failed, failure, list_until, mine,
@@ -475,13 +475,46 @@ async fn a_servers_data_pack_is_switched_off_and_on_and_removed() {
     assert_eq!(on_disk(), [false, false]);
 }
 
+/// Modrinth has a file with this content, and nothing else.
+fn published(modrinth: &FakeModrinth, content: &str) {
+    let version = json!({
+        "id": "v", "project_id": "p", "author_id": "a", "name": "Public",
+        "version_number": "1.0.0", "version_type": "release", "status": "listed",
+        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+        "files": [{
+            "url": "https://cdn.modrinth.com/data/p/versions/v/public.jar",
+            "filename": "public.jar", "primary": true, "size": content.len(),
+            "hashes": {"sha1": "0".repeat(40), "sha512": sha512(content)},
+        }],
+    });
+    modrinth.answer(
+        "/v2/version_files",
+        200,
+        json!({ sha512(content): version }),
+    );
+}
+
+fn sha512(content: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha512::digest(content))
+}
+
+async fn stored<const N: usize>(
+    engine: &Engine,
+    contents: [&str; N],
+) -> [bool; N] {
+    let mut stored = [false; N];
+    for (stored, content) in stored.iter_mut().zip(contents) {
+        let found = engine.content_store.lookup(&sha512(content)).await;
+        *stored = found.unwrap().is_some();
+    }
+    stored
+}
+
 #[tokio::test]
 async fn clean_up_keeps_the_last_copy_of_a_mod_modrinth_does_not_have() {
-    use sha2::Digest;
-
     let dir = tempfile::tempdir().unwrap();
-    let [private, public] = ["private", "public"]
-        .map(|content| hex::encode(sha2::Sha512::digest(content)));
     let modrinth = FakeModrinth::default();
     modrinth.answer("/v2/version_files", 500, "{}");
     let mut config = config(dir.path().to_path_buf()).await;
@@ -490,58 +523,91 @@ async fn clean_up_keeps_the_last_copy_of_a_mod_modrinth_does_not_have() {
     let client = serve(Arc::clone(&engine), Arc::new(super::Host));
     let mods = mine(dir.path()).join("mods");
     std::fs::create_dir_all(&mods).unwrap();
-    for name in ["private", "public"] {
+    for name in ["private", "public", "used"] {
         std::fs::write(mods.join(name).with_extension("jar"), name).unwrap();
     }
     let sync = SyncContentFiles {
         instance_id: "mine".into(),
     };
     client.call(sync).await.unwrap();
-    // As if a pack had downloaded it from there.
-    sqlx::query("DELETE FROM store_retained_refs WHERE owner_id = ?")
-        .bind(&private)
-        .execute(&engine.content_store.pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE store_blobs SET sources = ? WHERE sha512 = ?")
-        .bind(r#"["https://github.com/a/b/releases/download/1/private.jar"]"#)
-        .bind(&private)
-        .execute(&engine.content_store.pool)
-        .await
-        .unwrap();
+    // The store has a file from the first change to it on.
+    for path in ["mods/used.jar", "mods/used.jar"] {
+        client.call(toggle(path)).await.unwrap();
+    }
     for path in ["mods/private.jar", "mods/public.jar"] {
         client.call(remove(path)).await.unwrap();
     }
-    let kept = async || {
-        let mut kept = Vec::new();
-        for sha512 in [&private, &public] {
-            let found = engine.content_store.lookup(Some(sha512), None).await;
-            kept.push(found.unwrap().is_some());
-        }
-        kept
+    let unused = async || {
+        let usage = client.call(GetStoreUsage {}).await.unwrap();
+        usage.unused_cache_bytes
     };
+    let all = ["private", "public", "used"];
 
+    assert_eq!(unused().await, 0);
     client.call(CleanStore {}).await.unwrap();
-    assert_eq!(kept().await, [true, true], "Modrinth could not be asked");
-
-    let version = json!({
-        "id": "v", "project_id": "p", "author_id": "a", "name": "Public",
-        "version_number": "1.0.0", "version_type": "release", "status": "listed",
-        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
-        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
-        "files": [{
-            "url": "https://cdn.modrinth.com/data/p/versions/v/public.jar",
-            "filename": "public.jar", "primary": true, "size": 6,
-            "hashes": {"sha1": "0".repeat(40), "sha512": public.clone()},
-        }],
-    });
-    modrinth.answer(
-        "/v2/version_files",
-        200,
-        json!({ public.clone(): version }),
+    assert_eq!(
+        stored(&engine, all).await,
+        [true; 3],
+        "Modrinth could not be asked"
     );
+
+    published(&modrinth, "public");
+    assert_eq!(unused().await, 6);
+    assert_eq!(client.call(CleanStore {}).await.unwrap().0, 6);
+    assert_eq!(stored(&engine, all).await, [true, false, true]);
+
+    published(&modrinth, "used");
     client.call(CleanStore {}).await.unwrap();
-    assert_eq!(kept().await, [true, false]);
+    assert_eq!(stored(&engine, all).await, [true, false, true]);
+}
+
+#[tokio::test]
+async fn retained_files_stay_until_they_are_released() {
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    published(&modrinth, "pushed");
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(modrinth.serve().await);
+    let engine = Engine::new(config).await.unwrap();
+    let store = &engine.content_store;
+    let pushed = store.store_bytes("pushed").await.unwrap().sha512;
+    store.retain("share_history", "1", &[pushed]).await.unwrap();
+
+    store.cleanup(&engine, true).await.unwrap();
+    assert_eq!(stored(&engine, ["pushed"]).await, [true]);
+    store.release("share_history", "1").await.unwrap();
+    store.cleanup(&engine, true).await.unwrap();
+    assert_eq!(stored(&engine, ["pushed"]).await, [false]);
+}
+
+#[tokio::test]
+async fn the_files_of_a_store_from_before_the_library_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    for content in ["private", "public"] {
+        let sha512 = sha512(content);
+        let object = dir
+            .path()
+            .join("store/content/objects")
+            .join(&sha512[..2])
+            .join(&sha512);
+        std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+        std::fs::write(&object, content).unwrap();
+        let mut permissions = std::fs::metadata(&object).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&object, permissions).unwrap();
+    }
+    let modrinth = FakeModrinth::default();
+    published(&modrinth, "public");
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(modrinth.serve().await);
+    let engine = Engine::new(config).await.unwrap();
+    assert_eq!(stored(&engine, ["private", "public"]).await, [true, true]);
+
+    engine.content_store.cleanup(&engine, true).await.unwrap();
+    assert_eq!(stored(&engine, ["private", "public"]).await, [true, false]);
+    let kept = engine.content_store.lookup(&sha512("private")).await;
+    let kept = kept.unwrap().unwrap();
+    assert_eq!(std::fs::read(kept.path()).unwrap(), b"private");
 }
 
 #[tokio::test]

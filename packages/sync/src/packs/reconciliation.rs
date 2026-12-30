@@ -167,7 +167,7 @@ async fn owns_file(
         .instance_file_matches(
             &instance_dir(metadata, state)
                 .join(engine::state::content_store::content_file_path(&file)),
-            &stored_file.metadata.sha512,
+            &stored_file.sha512,
         )
         .await
 }
@@ -313,7 +313,7 @@ async fn prepare_pack(
     } else {
         read_stored_file(pack, state).await?
     };
-    let bytes = bytes::Bytes::from(tokio::fs::read(&stored_file.path).await?);
+    let bytes = bytes::Bytes::from(tokio::fs::read(stored_file.path()).await?);
     let project_type = pack.item.project_type;
     tokio::task::spawn_blocking(move || {
         super::operations::validate_pack(&bytes, project_type)
@@ -579,8 +579,8 @@ async fn apply_pack(
             prepared.owned_previous = false;
         }
     }
-    let size = stored_file.metadata.size as u64;
-    let sha1 = engine::util::fetch::sha1_file_async(&stored_file.path)
+    let size = stored_file.size();
+    let sha1 = engine::util::fetch::sha1_file_async(stored_file.path())
         .await?
         .1;
     let path = state

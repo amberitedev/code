@@ -1,157 +1,68 @@
 use crate::ErrorKind;
-use crate::state::content_store::adapters::filesystem;
-use crate::state::content_store::adapters::filesystem::{
-    symlink_metadata_if_exists, validate_parent_directories,
-};
+use crate::state::InstanceFile;
+use crate::state::content_store::adapters::filesystem::validate_parent_directories;
 use crate::state::content_store::adapters::sqlite as catalog;
 use crate::state::content_store::{
     ContentStore, FileContent, InstanceFileStorage, ReadableContent,
-    StoredFileHandle, StoredFileMetadata, StoredFileRecord, StoredFileStatus,
-    content_file_path, hash_file_with_progress, validate_digest,
+    StoredFileHandle, content_file_path, validate_digest,
     validate_instance_path, validate_relative,
 };
-use crate::state::{InstanceFile, file_modified_at_ns};
 use anyhow::bail;
-use itertools::Itertools;
+use copal_library::Stored;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::OwnedRwLockReadGuard;
 impl ContentStore {
-    pub(in crate::state::content_store) fn path(
-        &self,
-        stored_file: &StoredFileMetadata,
-    ) -> crate::Result<PathBuf> {
-        Ok(self
-            .root
-            .join(crate::state::content_store::object_relative_path(
-                &stored_file.sha512,
-            )?))
+    pub(in crate::state::content_store) fn handle(
+        stored: Stored,
+        guard: Arc<OwnedRwLockReadGuard<()>>,
+    ) -> StoredFileHandle {
+        StoredFileHandle {
+            sha512: stored.sha512.to_string(),
+            stored,
+            _guard: guard,
+        }
     }
 
     pub async fn lookup(
         &self,
-        sha512: Option<&str>,
-        size: Option<u64>,
+        sha512: &str,
     ) -> crate::Result<Option<StoredFileHandle>> {
-        if let Some(hash) = sha512 {
-            validate_digest(hash, 128)?;
-        }
+        let sha512 = sha512.parse()?;
         let guard = self.lease().await;
-        self.lookup_with_guard(sha512, size, guard).await
+        let stored = self.library.get(sha512).await?;
+        Ok(stored.map(|stored| Self::handle(stored, guard)))
     }
 
-    pub(in crate::state::content_store) async fn lookup_with_guard(
+    /// Like [`lookup`](Self::lookup), but reads the whole file first: a damaged one is not there.
+    /// For whoever is about to delete another copy of it.
+    pub(crate) async fn lookup_checked(
         &self,
-        sha512: Option<&str>,
-        size: Option<u64>,
-        guard: Arc<OwnedRwLockReadGuard<()>>,
+        sha512: &str,
     ) -> crate::Result<Option<StoredFileHandle>> {
-        let Some(sha512) = sha512 else {
-            return Ok(None);
-        };
-        let Some(stored_file) = catalog::find_file(&self.pool, sha512).await?
-        else {
-            return Ok(None);
-        };
-        if !self.is_healthy(&stored_file, false).await? {
-            return Ok(None);
-        }
-        if let Some(expected_size) = size
-            && expected_size != stored_file.size as u64
-        {
-            tracing::warn!(
-                expected_size,
-                actual_size = stored_file.size,
-                sha512 = %stored_file.sha512,
-                "Cached content matches SHA-512 but differs from the declared size; using its actual size"
-            );
-        }
-        catalog::mark_file_used(&self.pool, &stored_file.sha512).await?;
-        Ok(Some(StoredFileHandle {
-            path: self.path(&stored_file)?,
-            metadata: stored_file,
-            _guard: guard,
-        }))
+        let sha512 = sha512.parse()?;
+        let guard = self.lease().await;
+        let stored = self.library.get_checked(sha512).await?;
+        Ok(stored.map(|stored| Self::handle(stored, guard)))
     }
 
-    pub(crate) async fn is_healthy(
-        &self,
-        stored_file: &StoredFileMetadata,
-        verify: bool,
-    ) -> crate::Result<bool> {
-        self.is_healthy_with_progress(stored_file, verify, &|_| {})
-            .await
-    }
-
-    pub(crate) async fn is_healthy_with_progress(
-        &self,
-        stored_file: &StoredFileMetadata,
-        verify: bool,
-        on_read: &(dyn Fn(u64) + Send + Sync),
-    ) -> crate::Result<bool> {
-        if stored_file.status != StoredFileStatus::Ready && !verify {
-            return Ok(false);
-        }
-        let path = self.path(stored_file)?;
-        self.validate_object_parent(&path).await?;
-        let Some(metadata) = symlink_metadata_if_exists(&path).await? else {
-            return self.quarantine(stored_file).await;
-        };
-        if !metadata.is_file() {
-            return self.quarantine(stored_file).await;
-        }
-        let modified_at_ns = file_modified_at_ns(&metadata)? as i64;
-        if !verify
-            && metadata.len() == stored_file.size as u64
-            && modified_at_ns == stored_file.modified_as
-        {
-            return Ok(true);
-        }
-        let hashes = hash_file_with_progress(&path, on_read).await?;
-        if hashes.sha512 != stored_file.sha512
-            || hashes.size != stored_file.size as u64
-        {
-            return self.quarantine(stored_file).await;
-        }
-        let mut verified = stored_file.clone();
-        verified.modified_as = modified_at_ns;
-        catalog::save_file(&self.pool, &verified).await?;
-        Ok(true)
-    }
-
+    /// The stored file that `path` is itself.
     pub(crate) async fn find_file_by_path(
         &self,
         path: &Path,
     ) -> crate::Result<Option<StoredFileHandle>> {
-        let Some(canonical) = filesystem::canonical_path(path).await? else {
-            return Ok(None);
-        };
-        let Ok(relative) = canonical.strip_prefix(&self.root) else {
-            return Ok(None);
-        };
-        let Some((objects, prefix, hash)) =
-            relative.components().collect_tuple()
+        let Some(sha512) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| validate_digest(name, 128).is_ok())
         else {
             return Ok(None);
         };
-        if objects.as_os_str() != "objects" {
-            return Ok(None);
-        }
-        let Some(hash) = hash.as_os_str().to_str() else {
+        let Some(stored_file) = self.lookup(sha512).await? else {
             return Ok(None);
         };
-        if validate_digest(prefix.as_os_str().to_str().unwrap_or_default(), 2)
-            .is_err()
-            || validate_digest(hash, 128).is_err()
-            || !hash
-                .starts_with(prefix.as_os_str().to_str().unwrap_or_default())
-        {
-            return Ok(None);
-        }
-        let Some(stored_file) = self.lookup(Some(hash), None).await? else {
-            return Ok(None);
-        };
-        Ok((stored_file.path == canonical).then_some(stored_file))
+        let same = dunce::canonicalize(path)? == stored_file.path();
+        Ok(same.then_some(stored_file))
     }
 
     pub async fn file_content(
@@ -162,17 +73,14 @@ impl ContentStore {
         else {
             return Ok(FileContent::Unmanaged);
         };
-        self.file_content_with_binding(file, binding).await
+        self.file_content_with_binding(binding).await
     }
 
     pub(crate) async fn file_content_with_binding(
         &self,
-        file: &InstanceFile,
         binding: InstanceFileStorage,
     ) -> crate::Result<FileContent> {
-        let stored_file = self
-            .lookup(Some(&binding.blob_sha512), Some(file.size))
-            .await?;
+        let stored_file = self.lookup(&binding.blob_sha512).await?;
         Ok(match stored_file {
             Some(stored_file) => FileContent::Stored {
                 storage: binding,
@@ -203,7 +111,7 @@ impl ContentStore {
         let relative_path = content_file_path(file);
         validate_relative(&relative_path)?;
         let path = self.instance_path(instance_path, &relative_path).await?;
-        if !filesystem::is_regular_file(&path, false).await? {
+        if !tokio::fs::symlink_metadata(&path).await?.is_file() {
             bail!(ErrorKind::ContentStoreError(
                 "only regular content files can be read".into()
             ));
@@ -224,43 +132,5 @@ impl ContentStore {
         let destination = base.join(relative_path);
         validate_parent_directories(&self.profiles, &destination).await?;
         Ok(destination)
-    }
-
-    pub(crate) async fn get_file_record(
-        &self,
-        sha512: &str,
-    ) -> crate::Result<Option<StoredFileRecord>> {
-        let guard = self.lease().await;
-        let Some(stored_file) = catalog::find_file(&self.pool, sha512).await?
-        else {
-            return Ok(None);
-        };
-        let path = self.path(&stored_file)?;
-        self.validate_object_parent(&path).await?;
-        Ok(Some(StoredFileRecord {
-            metadata: stored_file,
-            path,
-            _guard: guard,
-        }))
-    }
-
-    pub(in crate::state::content_store) async fn validate_object_parent(
-        &self,
-        path: &Path,
-    ) -> crate::Result<()> {
-        validate_parent_directories(&self.root, path).await
-    }
-
-    async fn quarantine(
-        &self,
-        stored_file: &StoredFileMetadata,
-    ) -> crate::Result<bool> {
-        catalog::set_file_status(
-            &self.pool,
-            &stored_file.sha512,
-            StoredFileStatus::Quarantined,
-        )
-        .await?;
-        Ok(false)
     }
 }

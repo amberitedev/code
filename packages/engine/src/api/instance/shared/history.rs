@@ -44,16 +44,16 @@ impl HistoryStore for AppHistory<'_> {
     }
 
     async fn store_file(&self, path: &Path) -> crate::Result<String> {
-        Ok(self.0.content_store.store_file(path).await?.metadata.sha512)
+        Ok(self.0.content_store.store_file(path).await?.sha512)
     }
 
     async fn blob_path(&self, blob: &str) -> crate::Result<Option<PathBuf>> {
         Ok(self
             .0
             .content_store
-            .lookup(Some(blob), None)
+            .lookup(blob)
             .await?
-            .map(|stored| stored.path))
+            .map(|stored| stored.path().to_owned()))
     }
 
     async fn retain(&self, owner: &str, blobs: &[String]) -> crate::Result<()> {

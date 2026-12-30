@@ -329,27 +329,16 @@ CREATE TABLE instance_content_group_memberships (
 	FOREIGN KEY (group_id) REFERENCES instance_content_groups(id) ON DELETE CASCADE
 );
 
-CREATE TABLE store_blobs (
-	sha512 TEXT PRIMARY KEY NOT NULL,
-	size INTEGER NOT NULL CHECK (size >= 0),
-	status TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('ready', 'quarantined', 'deleting')),
-	modified_as INTEGER NOT NULL,
-	created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-	last_used_at INTEGER NOT NULL DEFAULT (unixepoch()),
-	verified_at INTEGER NOT NULL DEFAULT (unixepoch()),
-	sources TEXT NOT NULL DEFAULT '[]'
-);
-
 CREATE TABLE store_instance_files (
 	file_id TEXT PRIMARY KEY NOT NULL REFERENCES instance_files(id) ON DELETE CASCADE,
-	blob_sha512 TEXT NOT NULL REFERENCES store_blobs(sha512) ON DELETE RESTRICT,
+	blob_sha512 TEXT NOT NULL,
 	materialization_kind TEXT NOT NULL CHECK (materialization_kind IN ('reflink', 'hardlink', 'copy'))
 );
 
 CREATE TABLE store_retained_refs (
 	owner_kind TEXT NOT NULL,
 	owner_id TEXT NOT NULL,
-	blob_sha512 TEXT NOT NULL REFERENCES store_blobs(sha512) ON DELETE RESTRICT,
+	blob_sha512 TEXT NOT NULL,
 	PRIMARY KEY (owner_kind, owner_id, blob_sha512)
 );
 

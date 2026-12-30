@@ -32,7 +32,6 @@ pub const TABLES: &[&str] = &[
     "processes",
     "share_history",
     "shared_instance_applied_files",
-    "store_blobs",
     "store_instance_files",
     "store_operations",
     "store_retained_refs",
