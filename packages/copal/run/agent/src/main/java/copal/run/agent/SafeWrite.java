@@ -1,10 +1,10 @@
 package copal.run.agent;
 
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -42,6 +42,10 @@ final class SafeWrite {
     /** It is written and closed. */
     static void finish(Path written, Path file) throws IOException {
         boolean inPlace = written.equals(file);
+        // Another save of this file can have taken it. An empty one would replace good data.
+        if (!inPlace && written.toFile().length() == 0) {
+            throw new IOException(written + " is gone");
+        }
         try {
             // Without this, a power cut can leave the new name with nothing in it.
             force(written.toFile());
@@ -72,11 +76,7 @@ final class SafeWrite {
             finish(written.toPath(), file.toPath());
             return;
         }
-        try {
-            force(file);
-        } catch (IOException refused) {
-            // Then it is as safe as Minecraft makes it.
-        }
+        tryToForce(file);
     }
 
     /**
@@ -97,25 +97,32 @@ final class SafeWrite {
         }
     }
 
+    private static void tryToForce(File file) {
+        try {
+            force(file);
+        } catch (IOException refused) {
+            // Then it is as safe as Minecraft makes it.
+        }
+    }
+
+    /** Makes the file when it is not there. */
     private static void force(File file) throws IOException {
         try (FileOutputStream written = new FileOutputStream(file, true)) {
             written.getFD().sync();
         }
     }
 
+    /** As Minecraft would, and with as much room on the disk. */
     private static void overwrite(File written, File file) throws IOException {
-        try (InputStream in = new FileInputStream(written);
-                OutputStream out = new FileOutputStream(file)) {
-            byte[] buffer = new byte[8192];
-            for (int length; (length = in.read(buffer)) > 0; ) {
-                out.write(buffer, 0, length);
-            }
+        byte[] saved = new byte[(int) written.length()];
+        try (DataInputStream in = new DataInputStream(new FileInputStream(written))) {
+            in.readFully(saved);
         }
-        try {
-            force(file);
-            Files.delete(written.toPath());
-        } catch (IOException left) {
-            // The next save removes it.
+        // The next save tries again when somebody holds it.
+        written.delete();
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(saved);
         }
+        tryToForce(file);
     }
 }

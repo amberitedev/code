@@ -111,7 +111,7 @@ final class SafeWriteTransformer implements ClassFileTransformer {
                 || !OPENS.contains(calls.replace(COMPRESSES, ""))
                 || takes.length != 2
                 || !method.desc.endsWith(")V")
-                || appends(method)
+                || opensAnotherWay(node)
                 || uses(method, 1) != 1) {
             throw new IllegalStateException(method.name + method.desc + " calls " + calls);
         }
@@ -174,13 +174,19 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         return (calls + " ").replaceAll("(\\w*OutputStream\\.close|Throwable\\.addSuppressed) ", "").trim();
     }
 
-    /** Whether it could keep what is in the file, which a new file does not have. */
-    private static boolean appends(MethodNode method) {
-        for (AbstractInsnNode next : method.instructions.toArray()) {
-            if (next instanceof FieldInsnNode && ((FieldInsnNode) next).name.equals("APPEND")
-                    || next instanceof MethodInsnNode && ((MethodInsnNode) next).owner.equals("java/io/FileOutputStream")
-                            && ((MethodInsnNode) next).desc.contains("Z")) {
-                return true;
+    /**
+     * Whether it could keep what is in the file, which a new one does not have, or takes no file that is
+     * there already. Minecraft has its options in a constant, so this looks at the whole class.
+     */
+    private static boolean opensAnotherWay(ClassNode node) {
+        for (MethodNode method : node.methods) {
+            for (AbstractInsnNode next : method.instructions.toArray()) {
+                if (next instanceof FieldInsnNode && ((FieldInsnNode) next).name.matches("APPEND|CREATE_NEW")
+                        || next instanceof MethodInsnNode
+                                && ((MethodInsnNode) next).owner.equals("java/io/FileOutputStream")
+                                && ((MethodInsnNode) next).desc.contains("Z")) {
+                    return true;
+                }
             }
         }
         return false;
