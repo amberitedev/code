@@ -110,6 +110,7 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         if (!isStatic
                 || !OPENS.contains(calls.replace(COMPRESSES, ""))
                 || takes.length != 2
+                || takes[0].getSort() != Type.OBJECT
                 || !method.desc.endsWith(")V")
                 || opensAnotherWay(node)
                 || uses(method, 1) != 1) {
