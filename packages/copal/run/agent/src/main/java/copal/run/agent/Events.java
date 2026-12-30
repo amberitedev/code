@@ -1,5 +1,6 @@
 package copal.run.agent;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -25,13 +26,10 @@ final class Events {
     private static final Map<Integer, byte[]> latest = new TreeMap<>();
     private static final Set<Connection> connections = new HashSet<>();
 
-    /** A flag and no more, so that printing never waits for us. */
-    private static volatile boolean printed;
-
     private Events() {}
 
-    static void start() {
-        Remote.thread("copal-run events", Events::look);
+    static void start(File output) {
+        Remote.thread("copal-run events", () -> look(output));
     }
 
     static synchronized void tell(Connection connection) {
@@ -41,11 +39,6 @@ final class Events {
 
     static synchronized void forget(Connection connection) {
         connections.remove(connection);
-    }
-
-    /** There is something new in the output. Its file has it, so nothing is lost or sent twice. */
-    static void printed() {
-        printed = true;
     }
 
     static void savingIs(boolean paused) {
@@ -67,13 +60,16 @@ final class Events {
         }
     }
 
-    private static void look() {
+    private static void look(File output) {
         boolean failed = false;
+        long before = 0;
         for (int looks = 0; ; looks++) {
             try {
                 Thread.sleep(LOOK_MILLIS);
-                if (printed) {
-                    printed = false;
+                // Not when something goes through System.out, as Paper 26.4 has a way around that.
+                long now = output.length();
+                if (now != before) {
+                    before = now;
                     set(PRINTED, "");
                 }
                 state();

@@ -20,10 +20,14 @@ final class Output {
 
     private Output() {}
 
+    static File file(File folder) {
+        return new File(folder, "output.log");
+    }
+
     static void keepSmall(File folder, long limit) throws IOException {
         System.setOut(new PrintStream(new Waiting(System.out), true, "UTF-8"));
         System.setErr(new PrintStream(new Waiting(System.err), true, "UTF-8"));
-        File current = new File(folder, "output.log");
+        File current = file(folder);
         File earlier = new File(folder, "output.earlier.log");
         Remote.thread("copal-run output", () -> {
             boolean failed = false;
@@ -81,7 +85,6 @@ final class Output {
                 to.write(piece);
                 to.flush();
             }
-            Events.printed();
         }
 
         @Override
@@ -90,7 +93,6 @@ final class Output {
                 to.write(bytes, start, length);
                 to.flush();
             }
-            Events.printed();
         }
     }
 }
