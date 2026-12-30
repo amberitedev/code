@@ -791,6 +791,7 @@ fn collect_files(
 mod tests {
     use super::*;
     use crate::state::tests::{add_instance, add_server, engine};
+    use crate::state::{EditInstance, ServerConfigPatch};
     use std::collections::BTreeMap;
 
     fn read_zip(path: &Path) -> BTreeMap<String, String> {
@@ -888,6 +889,43 @@ mod tests {
                 "{name}: {contents}"
             );
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_servers_export_hides_secrets_in_its_java_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = engine(dir.path().join("app")).await;
+        add_server(&state, "server", "server", 25565).await;
+        let flags = ["-Xmx2G", "-Dkey=arg-secret"].map(str::to_owned);
+        let server = ServerConfigPatch {
+            java_args: Some(Some(flags.into())),
+            ..Default::default()
+        };
+        let change = EditInstance {
+            server: Some(server),
+            ..Default::default()
+        };
+        state.instances.edit("server", change).await.unwrap();
+        let folder = state.directories.instances_dir().join("server");
+        write(folder.join("logs/latest.log"), "Done\n");
+
+        let path = dir.path().join("export.zip");
+        let saved = state
+            .diagnostics
+            .export_instance(
+                "server",
+                InstanceContentSnapshot::load(&state, "server"),
+                path.clone(),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert!(saved);
+
+        let instance = &read_zip(&path)["instance.json"];
+        assert!(instance.contains("-Xmx2G"), "{instance}");
+        assert!(!instance.contains("arg-secret"), "{instance}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
