@@ -431,6 +431,7 @@ fn spawn(
         // Such as `D:\Games`, made by an installer. It stays closed, and the Java agent does without it
         if grant.permission == PermissionType::Traverse {
             if !is_already_granted(grant).unwrap_or(false) {
+                info!("only an administrator could open up {path:?}");
                 closed_folders.push(strip_verbatim_prefix(&path));
             }
             continue;

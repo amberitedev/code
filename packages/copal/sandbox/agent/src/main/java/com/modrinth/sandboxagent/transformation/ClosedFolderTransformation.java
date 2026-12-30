@@ -35,16 +35,19 @@ public class ClosedFolderTransformation {
     /** What NTFS, ReFS, FAT32 and exFAT all allow. */
     private static final int LONGEST_NAME = 255;
     /** What this Java still has to be changed in. Another version could have other code there. */
-    private static final Set<String> UNCHANGED = new HashSet<>(Arrays.asList("getRealPath", "checkAccess", "getSpace"));
+    private static final Set<String> UNCHANGED = new HashSet<>(Arrays.asList("getRealPath", "getNameMax", "checkAccess", "getSpace"));
 
     public static void register(TransformerMap transformerMap) {
         transformerMap.registerMethod(LINK_SUPPORT, "getRealPath", "(Lsun/nio/fs/WindowsPath;Z)Ljava/lang/String;",
                 (it, isStatic) -> isChanged("getRealPath", isStatic && transformRealPath(it)));
         transformerMap.registerMethod(PROVIDER, "checkAccess", "(Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V",
                 (it, isStatic) -> isChanged("checkAccess", transformCheckAccess(it)));
-        // Java 8 has no such method, and does not ask the drive before it makes a temporary file
         transformerMap.registerMethod(FILE_SYSTEM, "getNameMax", "(Ljava/lang/String;)I",
-                (it, isStatic) -> transformNameMax(it));
+                (it, isStatic) -> isChanged("getNameMax", transformNameMax(it)));
+        // Java 8 has no such method, and does not ask the drive before it makes a temporary file
+        if (System.getProperty("java.version").startsWith("1.")) {
+            UNCHANGED.remove("getNameMax");
+        }
         transformerMap.registerMethod(FILE_SYSTEM, "getSpace", "(Ljava/io/File;I)J",
                 (it, isStatic) -> isChanged("getSpace", !isStatic && transformSpace(it)));
     }

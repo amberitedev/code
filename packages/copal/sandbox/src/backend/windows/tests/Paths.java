@@ -14,7 +14,8 @@ public class Paths {
 
     public static void main(String[] args) {
         Path folder = Path.of(args[0]);
-        say(() -> folder.resolve("FILE.txt").toRealPath());
+        Path closed = folder.getParent();
+        say(() -> Path.of(closed.toString().toUpperCase(), "Game", "FILE.txt").toRealPath());
         say(() -> folder.resolve("link").resolve("file.txt").toRealPath());
         say(() -> folder.resolve("missing.txt").toRealPath());
         say(() -> File.createTempFile("test", null).toPath().toRealPath().getFileName() != null);
@@ -27,7 +28,6 @@ public class Paths {
             return Files.size(folder.resolve("made.zip")) > 0;
         });
         say(() -> Files.isWritable(Path.of(System.getProperty("java.home"), "release")));
-        Path closed = folder.getParent();
         say(() -> closed.resolve("link").resolve("file.txt").toRealPath());
         say(() -> Files.readString(closed.resolve("file.txt")));
         say(() -> {
