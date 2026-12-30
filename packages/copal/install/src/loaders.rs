@@ -117,32 +117,6 @@ pub fn loader_manifest_metadata(loader: &str) -> LoaderManifestMetadata {
     }
 }
 
-/// Returns loader manifest metadata from a versioned cache key.
-pub fn loader_manifest_metadata_from_cache_key(
-    cache_key: &str,
-) -> LoaderManifestMetadata {
-    if let Some((loader, format_version)) =
-        cache_key.rsplit_once("-v").and_then(|(loader, version)| {
-            version
-                .parse::<usize>()
-                .ok()
-                .map(|version| (loader, version))
-        })
-    {
-        let cache_key = format!("{loader}-v{format_version}");
-        let path = format!("{loader}/v{format_version}/manifest.json");
-
-        LoaderManifestMetadata {
-            loader: loader.to_string(),
-            format_version,
-            cache_key,
-            path,
-        }
-    } else {
-        loader_manifest_metadata(cache_key)
-    }
-}
-
 fn current_loader_manifest_format_version(loader: &str) -> usize {
     match loader {
         "fabric" => CURRENT_FABRIC_FORMAT_VERSION,

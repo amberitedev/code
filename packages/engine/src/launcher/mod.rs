@@ -1,4 +1,5 @@
 //! Logic for launching Minecraft
+use crate::api::metadata::{get_loader_versions, get_minecraft_versions};
 use crate::data::ModLoader;
 use crate::install::{
     InstallJavaStep, InstallPhaseDetails, InstallPhaseId, InstallProgress,
@@ -8,6 +9,7 @@ use crate::instance::{LaunchCredentials, QuickPlayType};
 use crate::launcher::quick_play_version::{
     QuickPlayServerVersion, QuickPlayVersion,
 };
+use crate::saved::Freshness;
 use crate::server_address::{ServerAddress, parse_server_address};
 use crate::state::{
     DirectoryInfo, InstanceInstallStage, InstanceLaunchContext, InstanceLink,
@@ -94,7 +96,7 @@ pub async fn get_loader_version_from_profile(
         )
     };
     let versions =
-        crate::api::metadata::get_loader_versions(state, loader.as_meta_str())
+        get_loader_versions(state, loader.as_meta_str(), Freshness::Any)
             .await?;
     let picked = pick(&versions);
     if picked.is_some() || wanted.is_empty() {
@@ -102,16 +104,10 @@ pub async fn get_loader_version_from_profile(
     }
 
     // The saved list may be older than the loader version, or than the game version.
-    let key = loaders::loader_manifest_metadata(loader.as_meta_str()).cache_key;
-    let refreshed = crate::state::CachedEntry::get_loader_manifest(
-        &key,
-        Some(crate::state::CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-    Ok(refreshed.and_then(|refreshed| pick(&refreshed.manifest)))
+    let refreshed =
+        get_loader_versions(state, loader.as_meta_str(), Freshness::New)
+            .await?;
+    Ok(pick(&refreshed))
 }
 
 pub(crate) async fn resolve_java_for_launch(
@@ -183,7 +179,7 @@ pub async fn resolve_minecraft_manifest(
     game_version: &str,
     state: &Engine,
 ) -> crate::Result<(d::minecraft::Catalog, usize)> {
-    let minecraft = crate::api::metadata::get_minecraft_versions(state).await?;
+    let minecraft = get_minecraft_versions(state, Freshness::Any).await?;
 
     if let Some(idx) = minecraft
         .versions
@@ -195,14 +191,7 @@ pub async fn resolve_minecraft_manifest(
 
     // Version not found in cache — force a manifest refresh in case it was
     // released after the cache was populated.
-    let refreshed = crate::state::CachedEntry::get_minecraft_manifest(
-        Some(crate::state::CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::NoValueFor("minecraft versions".to_string()))?;
+    let refreshed = get_minecraft_versions(state, Freshness::New).await?;
 
     let idx = refreshed
         .versions
@@ -486,14 +475,7 @@ pub async fn install_minecraft_for_instance_id_with_reporter(
 pub(crate) async fn refresh_installed_version_info(
     state: &Engine,
 ) -> crate::Result<()> {
-    let catalog = crate::state::CachedEntry::get_minecraft_manifest(
-        Some(crate::state::CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or_else(|| ErrorKind::NoValueFor("minecraft versions".to_string()))?;
+    let catalog = get_minecraft_versions(state, Freshness::Fresh).await?;
 
     let mut refreshed = std::collections::HashSet::new();
     for metadata in

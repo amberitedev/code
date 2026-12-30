@@ -1,5 +1,6 @@
 //! Theseus state management system
 use crate::access::BoxFuture;
+use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::install::recovery::UpdateBackups;
 use crate::instances::content::Content;
@@ -21,6 +22,7 @@ use tokio::sync::Semaphore;
 
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
+use rsfx::persistence::{BackingPersistence, Persistence};
 use rsfx::sql_sqlite::SqliteClient;
 
 rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
@@ -271,6 +273,8 @@ pub struct Engine {
 
     pub modrinth: crate::modrinth::Modrinth,
 
+    pub(crate) game_versions: GameVersions,
+
     /// The client for the files a server's pack downloads (`pack_hosts`).
     pub(crate) pack_client: reqwest::Client,
 
@@ -381,6 +385,10 @@ impl Engine {
             sessions.clone(),
             modrinth_api.as_deref(),
         );
+        let saved =
+            Persistence::new(BackingPersistence::sql(pool.clone()).await?);
+        let game_versions =
+            GameVersions::new(&saved, api_semaphore.clone(), sessions.clone());
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let uploads = Uploads::new(&directories);
@@ -473,6 +481,7 @@ impl Engine {
                 feeds,
                 sessions,
                 modrinth,
+                game_versions,
                 pack_client,
                 hooks,
                 sandbox_env,

@@ -1,13 +1,11 @@
 //! The engine's install facts: which file each hash is, which Modrinth version each file is,
-//! what a modpack version holds, and the launcher metadata an offline launch needs. Modrinth's
-//! own data lives in [`Modrinth`](crate::modrinth::Modrinth)'s store instead.
+//! and what a modpack version holds. Modrinth's own data lives in [`Modrinth`](crate::modrinth::Modrinth)'s store instead.
 use crate::ErrorKind;
 use crate::state::{EmbeddedContentMetadata, ProjectType, Sessions};
-use crate::util::fetch::{FetchSemaphore, fetch_json};
+use crate::util::fetch::FetchSemaphore;
 use anyhow::{Context, bail};
 use chrono::Utc;
 use dashmap::DashSet;
-use reqwest::Method;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -15,16 +13,12 @@ use std::fmt::Display;
 use std::hash::Hash;
 use std::path::Path;
 
-const DEFAULT_ID: &str = "0";
-
 const EXPIRED_CACHE_RETENTION_SECS: i64 = 7 * 24 * 60 * 60;
 
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CacheValueType {
     File,
-    LoaderManifest,
-    MinecraftManifest,
     FileHash,
     ModpackFiles,
     EmbeddedContentMetadata,
@@ -34,8 +28,6 @@ impl CacheValueType {
     pub fn as_str(&self) -> &'static str {
         match self {
             CacheValueType::File => "file",
-            CacheValueType::LoaderManifest => "loader_manifest",
-            CacheValueType::MinecraftManifest => "minecraft_manifest",
             CacheValueType::FileHash => "file_hash",
             CacheValueType::ModpackFiles => "modpack_files",
             CacheValueType::EmbeddedContentMetadata => {
@@ -46,8 +38,6 @@ impl CacheValueType {
 
     pub fn from_string(val: &str) -> CacheValueType {
         match val {
-            "loader_manifest" => CacheValueType::LoaderManifest,
-            "minecraft_manifest" => CacheValueType::MinecraftManifest,
             "file_hash" => CacheValueType::FileHash,
             "modpack_files" => CacheValueType::ModpackFiles,
             "embedded_content_metadata" => {
@@ -67,7 +57,6 @@ impl CacheValueType {
             | CacheValueType::EmbeddedContentMetadata => {
                 100 * 365 * 24 * 60 * 60 // 100 years (effectively never)
             }
-            _ => 30 * 60, // 30 minutes
         }
     }
 
@@ -137,8 +126,6 @@ pub struct CachedEmbeddedContentMetadata {
 #[allow(clippy::large_enum_variant)]
 pub enum CacheValue {
     File(CachedFile),
-    LoaderManifest(CachedLoaderManifest),
-    MinecraftManifest(copal_install::meta::minecraft::Catalog),
     FileHash(CachedFileHash),
     ModpackFiles(CachedModpackFiles),
     EmbeddedContentMetadata(CachedEmbeddedContentMetadata),
@@ -255,12 +242,6 @@ fn file_hash_path_from_cache_key(key: &str) -> Option<&str> {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct CachedLoaderManifest {
-    pub loader: String,
-    pub manifest: copal_install::meta::fabriclike::Manifest,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CachedFile {
     pub hash: String,
     pub project_id: String,
@@ -281,10 +262,6 @@ impl CacheValue {
     pub fn get_type(&self) -> CacheValueType {
         match self {
             CacheValue::File(_) => CacheValueType::File,
-            CacheValue::LoaderManifest(_) => CacheValueType::LoaderManifest,
-            CacheValue::MinecraftManifest(_) => {
-                CacheValueType::MinecraftManifest
-            }
             CacheValue::FileHash(_) => CacheValueType::FileHash,
             CacheValue::ModpackFiles(_) => CacheValueType::ModpackFiles,
             CacheValue::EmbeddedContentMetadata(_) => {
@@ -296,8 +273,6 @@ impl CacheValue {
     fn get_key(&self) -> String {
         match self {
             CacheValue::File(file) => file.hash.clone(),
-            CacheValue::LoaderManifest(loader) => loader.loader.clone(),
-            CacheValue::MinecraftManifest(_) => DEFAULT_ID.to_string(),
             CacheValue::FileHash(hash) => file_hash_cache_key(
                 hash.size,
                 hash.modified_at_ns,
@@ -322,10 +297,6 @@ impl CacheValue {
     fn to_json_value(&self) -> crate::Result<serde_json::Value> {
         let value = match self {
             CacheValue::File(file) => serde_json::to_value(file),
-            CacheValue::LoaderManifest(loader) => serde_json::to_value(loader),
-            CacheValue::MinecraftManifest(manifest) => {
-                serde_json::to_value(manifest)
-            }
             CacheValue::FileHash(hash) => serde_json::to_value(hash),
             CacheValue::ModpackFiles(files) => serde_json::to_value(files),
             CacheValue::EmbeddedContentMetadata(metadata) => {
@@ -422,44 +393,10 @@ macro_rules! impl_cache_methods {
     }
 }
 
-macro_rules! impl_cache_method_singular {
-    ($(($variant:ident, $type:ty)),*) => {
-        impl CachedEntry {
-            $(
-                paste::paste! {
-                    #[tracing::instrument(skip(pool, fetch_semaphore, sessions))]
-                    pub async fn [<get_ $variant:snake>] (
-                        cache_behaviour: Option<CacheBehaviour>,
-                        pool: &SqliteClient,
-                        fetch_semaphore: &FetchSemaphore,
-                        sessions: &Sessions,
-                    ) -> crate::Result<Option<$type>>
-                    {
-                        let entry =
-                            CachedEntry::get(CacheValueType::$variant, DEFAULT_ID, cache_behaviour, pool, fetch_semaphore, sessions).await?;
-
-                        if let Some(CacheValue::$variant(value)) = entry.map(|x| x.data).flatten() {
-                            Ok(Some(value))
-                        } else {
-                            Ok(None)
-                        }
-                    }
-                }
-            )*
-        }
-    }
-}
-
 impl_cache_methods!(
     (File, CachedFile),
-    (LoaderManifest, CachedLoaderManifest),
     (EmbeddedContentMetadata, CachedEmbeddedContentMetadata)
 );
-
-impl_cache_method_singular!((
-    MinecraftManifest,
-    copal_install::meta::minecraft::Catalog
-));
 
 impl CachedEntry {
     #[tracing::instrument(skip(pool, fetch_semaphore, sessions))]
@@ -729,27 +666,6 @@ impl CachedEntry {
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Vec<(Self, bool)>> {
-        macro_rules! fetch_original_value {
-            ($type:ident, $api_url:expr, $url_suffix:expr, $uri_path:expr, $cache_variant:path) => {{
-                vec![(
-                    $cache_variant(
-                        fetch_json(
-                            Method::GET,
-                            &*format!("{}{}", $api_url, $url_suffix),
-                            None,
-                            None,
-                            $uri_path,
-                            &fetch_semaphore,
-                            sessions,
-                        )
-                        .await?,
-                    )
-                    .get_entry(),
-                    true,
-                )]
-            }};
-        }
-
         Ok(match type_ {
             CacheValueType::File => {
                 let hashes =
@@ -793,68 +709,6 @@ impl CachedEntry {
                 }
 
                 vals
-            }
-            CacheValueType::LoaderManifest => {
-                let fetch_urls = keys
-                    .iter()
-                    .map(|x| {
-                        let metadata =
-                            copal_install::loaders::loader_manifest_metadata_from_cache_key(
-                                &x.key().to_string(),
-                            );
-
-                        (
-                            metadata.cache_key,
-                            metadata.loader,
-                            format!(
-                                "{}{}",
-                                env!("MODRINTH_LAUNCHER_META_URL"),
-                                metadata.path,
-                            ),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-
-                futures::future::try_join_all(fetch_urls.iter().map(
-                    |(_, _, url)| {
-                        fetch_json(
-                            Method::GET,
-                            url,
-                            None,
-                            None,
-                            None,
-                            fetch_semaphore,
-                            sessions,
-                        )
-                    },
-                ))
-                .await?
-                .into_iter()
-                .enumerate()
-                .map(|(index, metadata)| {
-                    let mut entry =
-                        CacheValue::LoaderManifest(CachedLoaderManifest {
-                            loader: fetch_urls[index].1.to_string(),
-                            manifest: metadata,
-                        })
-                        .get_entry();
-                    entry.id.clone_from(&fetch_urls[index].0);
-
-                    (entry, true)
-                })
-                .collect()
-            }
-            CacheValueType::MinecraftManifest => {
-                fetch_original_value!(
-                    MinecraftManifest,
-                    env!("MODRINTH_LAUNCHER_META_URL"),
-                    format!(
-                        "minecraft/v{}/manifest.json",
-                        copal_install::meta::minecraft::CURRENT_FORMAT_VERSION
-                    ),
-                    None,
-                    CacheValue::MinecraftManifest
-                )
             }
             CacheValueType::FileHash => {
                 let instances_dir =
@@ -949,12 +803,6 @@ impl CachedEntry {
 
         let value = match type_ {
             CacheValueType::File => CacheValue::File(parse(data, id, "file")?),
-            CacheValueType::LoaderManifest => {
-                CacheValue::LoaderManifest(parse(data, id, "loader_manifest")?)
-            }
-            CacheValueType::MinecraftManifest => CacheValue::MinecraftManifest(
-                parse(data, id, "minecraft_manifest")?,
-            ),
             CacheValueType::FileHash => {
                 CacheValue::FileHash(parse(data, id, "file_hash")?)
             }
@@ -1020,12 +868,7 @@ impl CachedEntry {
     /// Deletes per-item API entries that expired more than [`EXPIRED_CACHE_RETENTION_SECS`] ago.
     ///
     /// Recently expired entries stay so they can still be served offline or while revalidating.
-    ///
-    /// Only types keyed per item are purged, since they grow without bound as projects are
-    /// browsed. Singleton types (manifests, categories, loaders, game versions, report types,
-    /// donation platforms) hold a fixed handful of rows, so purging them frees nothing and
-    /// drops their offline fallback. `ModpackFiles` and `EmbeddedContentMetadata` are
-    /// effectively permanent by design and are left alone.
+    /// `ModpackFiles` and `EmbeddedContentMetadata` are permanent by design and are left alone.
     pub(crate) async fn purge_long_expired(
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<u64> {
@@ -1043,12 +886,7 @@ impl CachedEntry {
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<u64> {
         Self::purge_expired_before(
-            &[
-                CacheValueType::File,
-                CacheValueType::FileHash,
-                CacheValueType::LoaderManifest,
-                CacheValueType::MinecraftManifest,
-            ],
+            &[CacheValueType::File, CacheValueType::FileHash],
             i64::MAX,
             exec,
         )

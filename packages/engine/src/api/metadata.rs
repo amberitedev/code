@@ -1,40 +1,162 @@
-use crate::state::CachedEntry;
-use crate::{Engine, ErrorKind};
+use std::time::Duration;
+
 use copal_install::loaders::loader_manifest_metadata;
 pub use copal_install::meta::fabriclike::Manifest;
+use copal_install::meta::minecraft::CURRENT_FORMAT_VERSION;
 pub use copal_install::meta::minecraft::Catalog as VersionManifest;
+use reqwest::Method;
+use rsfx::Never;
+use rsfx::persistence::{Persistable, Persistence, PrimaryKey};
+use serde::de::DeserializeOwned;
 
-#[tracing::instrument(skip(state))]
-pub async fn get_minecraft_versions(
-    state: &Engine,
-) -> crate::Result<VersionManifest> {
-    let minecraft_versions = CachedEntry::get_minecraft_manifest(
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::NoValueFor("minecraft versions".to_string()))?;
+use crate::saved::{Dated, Freshness, Saved};
+use crate::state::Sessions;
+use crate::util::fetch::{FetchSemaphore, fetch_json};
+use crate::{Engine, ErrorKind};
 
-    Ok(minecraft_versions)
+const FRESH_FOR: Duration = Duration::from_secs(30 * 60);
+
+/// Which versions of Minecraft and of each mod loader there are. Never deleted, because a game
+/// needs them to start offline.
+pub(crate) struct GameVersions {
+    minecraft: Saved<MinecraftVersions, VersionManifest>,
+    loaders: Saved<LoaderVersions, Manifest>,
 }
 
-// #[tracing::instrument]
-pub async fn get_loader_versions(
+impl GameVersions {
+    pub fn new(
+        persistence: &Persistence,
+        semaphore: FetchSemaphore,
+        sessions: Sessions,
+    ) -> Self {
+        Self {
+            minecraft: list(
+                persistence,
+                "minecraft_versions",
+                semaphore.clone(),
+                sessions.clone(),
+            ),
+            loaders: list(persistence, "loader_versions", semaphore, sessions),
+        }
+    }
+
+    /// Forgets them all, so they are downloaded again.
+    pub async fn clear(&self) -> crate::Result<()> {
+        self.minecraft.clear().await?;
+        self.loaders.clear().await
+    }
+}
+
+/// A list on launcher-meta, at its `path`.
+trait List: PrimaryKey {
+    fn path(&self) -> String;
+}
+
+#[derive(Clone)]
+struct MinecraftVersions;
+
+impl PrimaryKey for MinecraftVersions {
+    fn primary_key(&self) -> String {
+        format!("v{CURRENT_FORMAT_VERSION}")
+    }
+}
+
+impl Persistable for MinecraftVersions {
+    type Success = Dated<VersionManifest>;
+    type Error = Never;
+}
+
+impl List for MinecraftVersions {
+    fn path(&self) -> String {
+        format!("minecraft/v{CURRENT_FORMAT_VERSION}/manifest.json")
+    }
+}
+
+#[derive(Clone)]
+struct LoaderVersions {
+    loader: String,
+}
+
+impl PrimaryKey for LoaderVersions {
+    fn primary_key(&self) -> String {
+        loader_manifest_metadata(&self.loader).cache_key
+    }
+}
+
+impl Persistable for LoaderVersions {
+    type Success = Dated<Manifest>;
+    type Error = Never;
+}
+
+impl List for LoaderVersions {
+    fn path(&self) -> String {
+        loader_manifest_metadata(&self.loader).path
+    }
+}
+
+fn list<K, T>(
+    persistence: &Persistence,
+    store_id: &str,
+    semaphore: FetchSemaphore,
+    sessions: Sessions,
+) -> Saved<K, T>
+where
+    K: List
+        + Persistable<Success = Dated<T>, Error = Never>
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+    T: Clone + serde::Serialize + DeserializeOwned + Send + Sync + 'static,
+{
+    Saved::new(persistence, store_id, FRESH_FOR, None, move |lists| {
+        let (semaphore, sessions) = (semaphore.clone(), sessions.clone());
+        async move {
+            futures::future::try_join_all(lists.iter().map(async |list: &K| {
+                let url = format!(
+                    "{}{}",
+                    env!("MODRINTH_LAUNCHER_META_URL"),
+                    list.path()
+                );
+                fetch_json(
+                    Method::GET,
+                    &url,
+                    None,
+                    None,
+                    None,
+                    &semaphore,
+                    &sessions,
+                )
+                .await
+            }))
+            .await
+        }
+    })
+}
+
+#[tracing::instrument(skip(state))]
+pub(crate) async fn get_minecraft_versions(
+    state: &Engine,
+    freshness: Freshness,
+) -> crate::Result<VersionManifest> {
+    let versions = &state.game_versions.minecraft;
+    let found = versions.get(vec![MinecraftVersions], freshness).await?;
+    found.into_iter().next().flatten().ok_or_else(|| {
+        ErrorKind::NoValueFor("minecraft versions".to_string()).into()
+    })
+}
+
+pub(crate) async fn get_loader_versions(
     state: &Engine,
     loader: &str,
+    freshness: Freshness,
 ) -> crate::Result<Manifest> {
-    let cache_key = loader_manifest_metadata(loader).cache_key;
-    let loaders = CachedEntry::get_loader_manifest(
-        &cache_key,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .ok_or(ErrorKind::NoValueFor(format!("{loader} loader versions")))?;
-
-    Ok(loaders.manifest)
+    let key = LoaderVersions {
+        loader: loader.to_string(),
+    };
+    let versions = &state.game_versions.loaders;
+    let found = versions.get(vec![key], freshness).await?;
+    found.into_iter().next().flatten().ok_or_else(|| {
+        ErrorKind::NoValueFor(format!("{loader} loader versions")).into()
+    })
 }

@@ -30,6 +30,7 @@ mod kinds;
 mod launcher;
 pub mod modrinth;
 pub mod rpc;
+mod saved;
 
 pub mod self_hosted;
 pub mod state;
