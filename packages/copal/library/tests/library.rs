@@ -73,7 +73,11 @@ async fn cleaning_up_keeps_what_is_used_and_what_is_nowhere_else() {
     let owned = add(&library, b"owned").await.sha512;
     library.retain("instance", &[owned]).await.unwrap();
     let private = add(&library, b"private").await.sha512;
-    let unused = add(&library, b"unused").await.sha512;
+    let Stored {
+        sha512: unused,
+        path: unused_path,
+        ..
+    } = add(&library, b"unused").await;
     let held = add(&library, b"held").await;
 
     let downloadable = [owned, unused, held.sha512];
@@ -82,7 +86,7 @@ async fn cleaning_up_keeps_what_is_used_and_what_is_nowhere_else() {
         Collected { files: 1, bytes: 6 }
     );
     assert!(!has(&library, unused).await);
-    assert!(!root.path().join("files").join(unused.to_string()).exists());
+    assert!(!unused_path.exists());
     for kept in [owned, private, held.sha512] {
         assert!(has(&library, kept).await);
     }
@@ -116,6 +120,13 @@ async fn cleaning_up_starts_with_the_longest_unused_and_stops_at_the_limit() {
         .unwrap();
     assert_eq!(collected, Collected { files: 1, bytes: 4 });
     assert!(!has(&library, second).await);
+
+    // One that cannot be deleted leaves the others their room.
+    let others = library
+        .collect(4, async |_| HashSet::from([third]))
+        .await
+        .unwrap();
+    assert_eq!(others, Collected::default());
     assert!(has(&library, first).await && has(&library, third).await);
 }
 

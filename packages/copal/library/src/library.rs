@@ -181,12 +181,16 @@ impl Library {
         content: impl Read + Send + 'static,
         expected: Option<Sha512>,
     ) -> Result<Stored, LibraryError> {
-        let staged = format!("{STAGING}/{}", uuid::Uuid::new_v4().simple());
-        let folder = Arc::clone(&self.folder);
-        let path = staged.clone();
-        let (size, sha512) =
-            blocking(move || write_checked(&folder, &path, content, expected))
-                .await?;
+        let staged = Staged {
+            folder: Arc::clone(&self.folder),
+            path: format!("{STAGING}/{}", uuid::Uuid::new_v4().simple()),
+        };
+        let (staged, size, sha512) = blocking(move || {
+            let (size, sha512) =
+                write_checked(&staged.folder, &staged.path, content, expected)?;
+            Ok::<_, LibraryError>((staged, size, sha512))
+        })
+        .await?;
 
         let turn = Arc::clone(&self.turn).lock_owned().await;
         // The row goes first. A crash after it leaves a row without a file, which counts as not
@@ -194,13 +198,10 @@ impl Library {
         self.sql
             .with_transaction(async |tx| save(tx, sha512, size).await)
             .await?;
-        let folder = Arc::clone(&self.folder);
         let turn = blocking(move || {
-            let path = path_of(sha512);
-            if holds(&folder, &path, sha512) {
-                folder.remove(&staged)?;
-            } else {
-                folder.rename(&staged, &path)?;
+            let (folder, path) = (&staged.folder, path_of(sha512));
+            if !holds(folder, &path, sha512) {
+                folder.rename(&staged.path, &path)?;
                 folder.sync_beside(&path)?;
             }
             Ok::<_, io::Error>(turn)
@@ -213,7 +214,7 @@ impl Library {
     }
 
     /// Write a copy of `stored` to `path` in `folder`, over what is there. When the library's copy
-    /// is damaged, what is there stays.
+    /// is damaged, what is there stays. `path` is one that [`copal_files::clean`] returned.
     pub async fn place(
         &self,
         stored: &Stored,
@@ -274,7 +275,8 @@ impl Library {
         Ok(())
     }
 
-    /// Make `files` all that `owner` uses. With none, the owner is gone.
+    /// Make `files` all that `owner` uses. With none, the owner is gone. Hold the [`Stored`] of
+    /// those that are new until this is done.
     pub async fn replace(
         &self,
         owner: &str,
@@ -304,7 +306,9 @@ impl Library {
             .await
     }
 
-    /// Everyone who uses a file, to let go of those a crash left behind.
+    /// Everyone who uses a file, to let go of those a crash left behind. Do that, and
+    /// [`replace`](Self::replace) what the others use, before anything else: later, an owner may be
+    /// one whose own record is still to come, and a library that lost its database has no owners.
     pub async fn owners(&self) -> Result<Vec<String>, LibraryError> {
         let owners = sqlx::query_scalar(
             "SELECT DISTINCT owner FROM refs ORDER BY owner",
@@ -331,12 +335,12 @@ impl Library {
         })
     }
 
-    /// Delete files without an owner, the longest unused first, until at most `keep_bytes` of them
-    /// are left.
+    /// Delete files without an owner, the longest unused first, until at most `keep_bytes` of those
+    /// that can be deleted are left.
     ///
     /// The library's copy may be the last one there is, so only files that `can_download` returns
-    /// are deleted. It is asked once, and only when there is something to delete. When it cannot
-    /// find out, it returns none.
+    /// are deleted. It is asked once, and only when there may be something to delete. When it
+    /// cannot find out, it returns none.
     pub async fn collect(
         &self,
         keep_bytes: u64,
@@ -350,26 +354,28 @@ impl Library {
         .fetch_all(&self.sql)
         .await
         .map_err(SqlError::from)?;
-        let unused = unused
+        let mut unused = unused
             .into_iter()
             .map(|(sha512, size)| {
                 Ok((sha512.parse::<Sha512>()?, size.cast_unsigned()))
             })
             .collect::<Result<Vec<_>, LibraryError>>()?;
-        let mut left: u64 = unused.iter().map(|(_, size)| size).sum();
+        let bytes = |files: &[(Sha512, u64)]| -> u64 {
+            files.iter().map(|(_, size)| size).sum()
+        };
         let mut collected = Collected::default();
-        if left <= keep_bytes {
+        if bytes(&unused) <= keep_bytes {
             return Ok(collected);
         }
         let asked = unused.iter().map(|(sha512, _)| *sha512).collect();
         let downloadable = can_download(asked).await;
+        unused.retain(|(sha512, _)| downloadable.contains(sha512));
+        let mut left = bytes(&unused);
         for (sha512, size) in unused {
             if left <= keep_bytes {
                 break;
             }
-            if downloadable.contains(&sha512)
-                && self.delete_unused(sha512).await?
-            {
+            if self.delete_unused(sha512).await? {
                 left -= size;
                 collected.files += 1;
                 collected.bytes += size;
@@ -445,6 +451,18 @@ impl Library {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&sha512)
             .is_some_and(|held| held.strong_count() > 0)
+    }
+}
+
+/// A file on its way in, which goes away again when it gets no further.
+struct Staged {
+    folder: Arc<Folder>,
+    path: String,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = self.folder.remove(&self.path);
     }
 }
 
