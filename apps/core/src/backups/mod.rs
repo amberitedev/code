@@ -51,7 +51,9 @@ use engine::{disk_room::LIMITS, server_files, util::io::sync_dir};
 use crate::{
     access::{activity, now},
     daemon::paths::Paths,
-    servers::{Phase, ServerError, Servers, players, properties},
+    servers::{
+        Phase, RESUMES_WITHIN, ServerError, Servers, players, properties,
+    },
     util::{if_present, write_json},
 };
 use records::{Kind, OpKind, OpState, Operation};
@@ -64,8 +66,6 @@ const SETTINGS: [&str; 1] = ["server.properties"];
 const PAUSE: Duration = Duration::from_secs(600);
 /// How long writing the whole world may take before a hot backup fails.
 const SAVES_WITHIN: Duration = Duration::from_secs(120);
-/// How long a server that froze during its backup holds the next one up. It saves again by itself.
-const RESUMES_WITHIN: Duration = Duration::from_secs(10);
 /// What a backup holds, inside it.
 const MANIFEST: &str = "core-backup.json";
 /// A restore's journal, in its folder.
@@ -609,20 +609,20 @@ impl Backups {
         };
         let resumed =
             tokio::time::timeout(RESUMES_WITHIN, server.resume_saving()).await;
-        match resumed {
-            // It saved during the copy: its pause was over, or it stopped or crashed.
-            Ok(Err(error)) if result.is_ok() => {
-                std::fs::remove_file(destination)?;
-                Err(Error::Conflict(format!(
-                    "The server may have saved while its world was copied, so no backup was made; try again. ({error})"
-                )))
-            }
+        let doubt = match resumed {
+            Ok(Ok(())) => return result,
+            // Its pause was over, or it stopped or crashed.
+            Ok(Err(error)) => error.to_string(),
             Err(_) => {
                 warn!(server = %server_id, "could not turn saving back on; the server will");
-                result
+                "it does not answer".to_owned()
             }
-            Ok(_) => result,
-        }
+        };
+        result?;
+        std::fs::remove_file(destination)?;
+        Err(Error::Conflict(format!(
+            "The server may have saved while its world was copied, so no backup was made; try again. ({doubt})"
+        )))
     }
 
     /// Replace the server's worlds and settings with a backup's. Holds the server so it cannot

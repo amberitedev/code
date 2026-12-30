@@ -19,7 +19,7 @@ pub mod server_rows;
 pub mod usage;
 mod watch;
 
-pub use watch::Insight;
+pub use watch::{Insight, RESUMES_WITHIN};
 
 use std::{
     collections::{HashMap, HashSet},

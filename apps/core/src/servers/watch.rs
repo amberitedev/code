@@ -30,6 +30,8 @@ const EVERY: Duration = Duration::from_secs(1);
 const CHECK_PLAYERS_EVERY: Duration = Duration::from_secs(10);
 /// How long a server may do nothing before it counts as frozen. Making a big world takes long too.
 const FROZEN_AFTER: Duration = Duration::from_secs(180);
+/// How long a server that runs takes to turn saving back on.
+pub const RESUMES_WITHIN: Duration = Duration::from_secs(10);
 /// The most players Core tracks. A mod can claim any number.
 const MAX_PLAYERS: usize = 1000;
 
@@ -426,6 +428,11 @@ impl Servers {
         java: Arc<Server>,
         earlier: bool,
     ) {
+        if earlier {
+            // An earlier Core may have stopped in the middle of a backup.
+            let resumes = java.resume_saving();
+            let _ = tokio::time::timeout(RESUMES_WITHIN, resumes).await;
+        }
         // Whoever is online on a server that ran before this Core has joined already.
         let mut known = !earlier;
         let mut ready = false;
