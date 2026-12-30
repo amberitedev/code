@@ -32,8 +32,7 @@ use std::{
 
 use color_eyre::eyre::Result;
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
-use copal_files::Folder;
-use copal_run::{End, Output, RemoteError, Server, State};
+use copal_run::{End, FindError, Output, RemoteError, Server, State};
 use engine::Engine;
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch as notify};
@@ -99,6 +98,12 @@ pub enum ServerError {
 
 impl From<sqlx::Error> for ServerError {
     fn from(error: sqlx::Error) -> Self {
+        Self::Other(error.into())
+    }
+}
+
+impl From<FindError> for ServerError {
+    fn from(error: FindError) -> Self {
         Self::Other(error.into())
     }
 }
@@ -654,7 +659,7 @@ impl Servers {
                 Err(error) => Err(error),
             };
             match asked {
-                Err(_) if !java.is_running() => return Ok(()),
+                Err(_) if !java::may_run(&java) => return Ok(()),
                 // It has only just started, or stands still for a moment.
                 Err(
                     RemoteError::Unreachable
@@ -773,7 +778,7 @@ impl Servers {
             None => java.run(line).await,
         };
         match answer {
-            Err(RemoteError::Unreachable) if java.is_running() => {
+            Err(RemoteError::Unreachable) if java::may_run(&java) => {
                 Err(ServerError::Starting)
             }
             Err(RemoteError::Refused(_))
@@ -782,7 +787,7 @@ impl Servers {
                 Err(ServerError::Starting)
             }
             // Such as after `stop`, which can end the server before its answer is out.
-            Err(RemoteError::Disconnected) if !java.is_running() => {
+            Err(RemoteError::Disconnected) if !java::may_run(&java) => {
                 Ok(String::new())
             }
             answer => Ok(answer?),
@@ -1041,7 +1046,8 @@ pub async fn running(paths: &Paths) -> io::Result<Vec<String>> {
         let Ok(id) = run.file_name().into_string() else {
             continue;
         };
-        if Server::find(&paths.minecraft(&id)).await?.is_some() {
+        let found = Server::find(&paths.minecraft(&id)).await;
+        if found.map_err(io::Error::other)?.is_some() {
             running.push(id);
         }
     }

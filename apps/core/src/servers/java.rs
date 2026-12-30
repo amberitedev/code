@@ -76,12 +76,21 @@ pub async fn start(
     platform::start(start, run_as, launch.memory_limit_mb).await
 }
 
+/// Also when the system does not say, as nothing may touch its world then.
+pub fn may_run(server: &Server) -> bool {
+    server.is_running().unwrap_or(true)
+}
+
 /// End the server's Java now, without saving.
 pub async fn kill(server: &Server, run_as: RunAs) -> io::Result<()> {
     match run_as {
         // `amberite-core` may not signal a process of `amberite-servers`.
         #[cfg(unix)]
         RunAs::Servers {} => {
+            // Its pid may be a stranger's by now.
+            if !server.is_running().map_err(io::Error::other)? {
+                return Ok(());
+            }
             let pid = server.pid();
             tokio::task::spawn_blocking(move || platform::kill(pid))
                 .await

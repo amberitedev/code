@@ -12,11 +12,11 @@ use std::{
 };
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
-use copal_run::{End, RemoteError, Server, State, Stats};
+use copal_run::{End, FindError, RemoteError, Server, State, Stats};
 use tracing::{info, warn};
 
 use super::{
-    Lifecycle, Phase, ServerError, Servers, player_files::Entry,
+    Lifecycle, Phase, ServerError, Servers, java, player_files::Entry,
     players::Account, restarts,
 };
 use crate::{
@@ -441,13 +441,12 @@ impl Servers {
         let mut tick = tokio::time::interval(EVERY);
         let end = loop {
             tick.tick().await;
-            if !java.is_running() {
+            if !java::may_run(&java) {
                 match Server::ended(&self.paths.minecraft(&id)).await {
                     Ok(Some(end)) => break end,
-                    // The system could not tell a moment ago.
-                    Ok(None) if java.is_running() => continue,
                     Ok(None) => break End::Killed,
-                    Err(error) => {
+                    Err(FindError::CannotTell(_)) => continue,
+                    Err(error @ FindError::Io(_)) => {
                         warn!(server = %id, %error, "could not tell how the server ended");
                         break End::Killed;
                     }
