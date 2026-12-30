@@ -58,7 +58,6 @@ export default defineConfig({
 						'packages/ui/src/**/*.test.ts',
 						'packages/fixtures/src/**/*.test.ts',
 						'packages/modrinth-ui-dev/src/**/*.test.ts',
-						'packages/prewarm/src/**/*.test.ts',
 						'packages/shared/src/**/*.test.ts',
 					],
 					exclude: [

@@ -194,9 +194,6 @@ importers:
 
   .:
     devDependencies:
-      '@amberite/prewarm':
-        specifier: workspace:*
-        version: link:packages/prewarm
       '@coderabbitai/config':
         specifier: 5.6.1
         version: 5.6.1
@@ -507,15 +504,6 @@ importers:
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.4001
         version: '@voidzero-dev/vite-plus-core@8.4.4001(@types/node@24.19.5)(@volar/typescript@2.4.30(typescript@5.9.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(typescript@5.9.3)(yaml@2.9.1)'
-
-  packages/prewarm:
-    devDependencies:
-      '@types/node':
-        specifier: ^24
-        version: 24.19.5
-      typescript:
-        specifier: ^7.0.2
-        version: 7.0.2
 
   packages/shared:
     dependencies:

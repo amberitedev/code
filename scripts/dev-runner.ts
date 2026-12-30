@@ -19,21 +19,10 @@ import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
-import {
-	checkCrates,
-	clippyCrates,
-	ensureProgram,
-	processIsRunning,
-	programFile,
-	programKey,
-	programsArtifact,
-	programsBuild,
-	readSharedEnv,
-	recordTiming,
-	testCrates,
-} from '@amberite/prewarm'
 import { handoffFile } from '@rsfx/platform-tauri/vite'
 
+import { processIsRunning, programFile, readSharedEnv, recordTiming } from './checkout.ts'
+import { askPrewarm, prewarm, runPrewarm } from './prewarm.ts'
 import { SCHEMA_STAMP, schemaStamp, writeLocalWranglerConfig } from './wrangler-config.ts'
 import {
 	type ConnectedRunner,
@@ -331,9 +320,10 @@ async function main(): Promise<void> {
 	if (command === 'shell') return openShell(paths)
 	if (command === 'logs') return openLogs(paths)
 	if (command === 'build') return buildPrograms(paths, commandArgs)
-	if (command === 'test') return testCrates(paths, readSharedEnv(paths), commandArgs)
-	if (command === 'check') return checkCrates(paths, readSharedEnv(paths), commandArgs)
-	if (command === 'clippy') return clippyCrates(paths, readSharedEnv(paths), commandArgs)
+	if (command === 'test' || command === 'check' || command === 'clippy') {
+		process.exitCode = runPrewarm(paths, [command, ...commandArgs])
+		return
+	}
 	if (command !== 'dev') {
 		throw new DevRunnerError(
 			`Unknown command ${command ?? ''}. Expected dev, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, check or clippy.`,
@@ -351,6 +341,8 @@ async function dev(paths: WorktreePaths, input: RunnerInput): Promise<void> {
 			`Already running as PID ${pid}. Apply a fixture to it with vp run fixture <name>, or stop it with vp run down.`,
 		)
 	}
+	// Installed now if it is missing: that holds up this process, which later has to answer commands.
+	prewarm(paths)
 	logToFile(paths)
 	const { offset: startOffset, source } = resolveStartOffset({
 		devInstance: process.env.DEV_INSTANCE,
@@ -472,6 +464,10 @@ function launcherLayer(setup: {
 			const builds = new Set<NodeChildProcess.ChildProcess>()
 			const children = new Set<NodeChildProcess.ChildProcess>()
 			let stopping = false
+			const built = sharedBuilds(
+				(label: string) => askInStack(paths, ['key'], label, builds),
+				(label) => askInStack(paths, ['build'], label, builds),
+			)
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
 					stopping = true
@@ -485,15 +481,9 @@ function launcherLayer(setup: {
 			const alongside = (args: ReadonlyArray<string>) => void runSelf(paths, args, children)
 			return Launcher.of({
 				build: (label) =>
-					Effect.promise(() =>
-						ensureProgram(
-							paths.worktree,
-							{ env, label },
-							programsBuild(paths, env),
-							builds,
-							() => stopping,
-						),
-					).pipe(Effect.map(Option.fromUndefinedOr)),
+					Effect.promise(() => built(label)).pipe(
+						Effect.map((folder) => (stopping ? Option.none() : Option.fromUndefinedOr(folder))),
+					),
 				spawn: (spec, program) =>
 					Effect.acquireRelease(
 						Effect.sync(() => spawnProcess(paths.worktree, spec, program)),
@@ -907,16 +897,59 @@ async function buildPrograms(paths: WorktreePaths, args: ReadonlyArray<string>):
 	if (args.some((arg) => arg !== '--artifact')) {
 		throw new DevRunnerError('build takes only `--artifact`.')
 	}
-	const env = createRuntimeEnvironment({ baseEnv: readSharedEnv(paths), ports: portsForOffset(0) })
-	const build = programsBuild(paths, env)
 	if (args.includes('--artifact')) {
-		console.log(programsArtifact(programKey(paths.worktree, build)))
+		const answer = askPrewarm(paths, ['key'])
+		if (answer === undefined) process.exitCode = 1
+		else console.log((JSON.parse(answer) as { artifact: string }).artifact)
 		return
 	}
-	const spec = { env, label: 'build' }
-	if (!(await ensureProgram(paths.worktree, spec, build, new Set(), () => false))) {
-		process.exitCode = 1
+	process.exitCode = runPrewarm(paths, ['build'])
+}
+
+/**
+ * Builds once for all that ask while it runs, so a build that fails is not repeated for each program
+ * that starts. One that asks after an edit has another key, and gets a build of its own.
+ */
+export function sharedBuilds<Label>(
+	key: (label: Label) => Promise<string | undefined>,
+	build: (label: Label) => Promise<string | undefined>,
+): (label: Label) => Promise<string | undefined> {
+	const running = new Map<string, Promise<string | undefined>>()
+	return async (label) => {
+		const asked = await key(label)
+		if (asked === undefined) return undefined
+		const joined = running.get(asked)
+		if (joined) return joined
+		const built = build(label).finally(() => running.delete(asked))
+		running.set(asked, built)
+		return built
 	}
+}
+
+/** What a prewarm command answers, without holding up the runner. `undefined` when it failed. */
+async function askInStack(
+	paths: WorktreePaths,
+	args: ReadonlyArray<string>,
+	label: string,
+	builds: Set<NodeChildProcess.ChildProcess>,
+): Promise<string | undefined> {
+	// With this shell's environment, as every other build here: the stack's settings are for running.
+	const build = NodeChildProcess.spawn(prewarm(paths), args, {
+		cwd: paths.worktree,
+		detached: process.platform !== 'win32',
+		stdio: ['ignore', 'pipe', 'pipe'],
+		windowsHide: true,
+	})
+	builds.add(build)
+	pipeOutput(build.stderr, label, process.stderr)
+	let answer = ''
+	build.stdout.setEncoding('utf8').on('data', (text: string) => (answer += text))
+	const code = await new Promise<number>((resolve) => {
+		build.once('error', () => resolve(1))
+		build.once('close', (code) => resolve(code ?? 1))
+	})
+	builds.delete(build)
+	return code === 0 ? answer.trim() : undefined
 }
 
 /** The programs every stack runs beside its Cores and Apps. */

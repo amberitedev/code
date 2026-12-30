@@ -32,7 +32,8 @@ again. `.data/setup.json` records
 whether it is `running` (with its `pid`), `done`, or `failed` (with an `error`). Any exit,
 including Ctrl+C, writes the final state; a hard kill cannot, so a `running` file whose `pid` is
 gone means setup died. Once it is `done`, the same process downloads the App and Core CI built for
-this Rust, which the first `dev` then finds or waits for. Setup never compiles Rust.
+this Rust, which the first `dev` then finds or waits for. Setup compiles
+no Rust but prewarm itself, once per version of it for all checkouts.
 
 An agent often checks out a branch while setup is still installing for the commit the worktree was
 made from. So setup installs again when `HEAD` names another lockfile or rsfx commit than the one it
@@ -109,118 +110,50 @@ What a fixture is and how to write one: [fixtures](fixtures.md).
 
 ## Rust programs
 
-The runner builds the App and Core through [prewarm](../../packages/prewarm/src/index.ts), with one
-`cargo build`, and never runs them from the build output.
-Both programs are copied to the primary checkout's `target/dev-bin/<key>/` and run from there;
-every worktree shares those programs. Built apart, Cargo
-picks dependency features for each on its own and compiles about 250 crates twice, the engine
-among them. The build also passes `--examples`, which builds nothing here but turns on the features
-dev-dependencies add, exactly as a test run does. So tests reuse every crate the programs
-compiled.
-The key is a hash of everything that goes into the build:
+[prewarm](https://github.com/ilaigibb/prewarm) compiles all Rust here: the App and Core that a stack
+runs, `test`, `check` and `clippy`. Its README explains how it works, and `prewarm.toml` has our
+settings. `scripts/prewarm.ts` names the version we use and installs it in the primary checkout's
+`target/prewarm`, once for all checkouts. What matters here:
 
-- The root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo`, the Cargo arguments,
-  and the folders of both programs' crates and every local crate they build with, as
-  `cargo metadata` reports them. Crates they do not use, such as `server-meta`, can change without
-  a rebuild.
-- All of a submodule holding one of those crates (rsfx). Git lists a submodule as one commit, so its
-  own files are hashed, edits included.
-- The TypeScript packages that `rsfx::import!` names in those crates, since Rust compiles their
-  contracts in.
-- `AMBERITE_ENV` and the variables named in the settings file it picks, which the engine's build
-  compiles in. The file is the committed `packages/engine/.env.<AMBERITE_ENV>`, `.env.prod` unless
-  set, so every checkout of a commit builds with the same settings. There is no untracked `.env`.
-- `apps/app/package.json` (the App's version) and `apps/desktop/tauri-local.conf.json`.
+- The App and Core build in one Cargo run and stay in the primary checkout's `target/dev-bin/<key>/`,
+  by everything that goes into them. A checkout whose Rust matches a key starts them without Cargo.
+  Built apart, Cargo picks dependency features for each and compiles about 250 crates twice.
+- Each checkout compiles in its own `target/dev`, which starts as a copy of the closest checkout's. A
+  plain `cargo` run uses `target`, shares nothing with it and starts empty.
+- `prewarm.toml` lists what the build reads outside the crates (`inputs`) and which variables it
+  compiles in (`env`). A missing one leaves a stale program, the worst outcome. `prewarm build` warns
+  about a missing input, but nothing can warn about a missing variable.
+- A stack's own settings, such as its ports, never reach the build. The App is told where its frontend
+  is, and whether to keep its window hidden, in `--amberite-dev-config` when it starts.
 
-Files are hashed by content as Git would store it, including edits and new files that are not
-committed, so the same Rust in two checkouts gives the same key. When the key already has a program,
-the runner starts it without Cargo. That is the usual case in a worktree that does not touch Rust.
-The six most recently used keys are kept, and always the one a checkout of `origin/main` has, so
-edit builds never push out the programs a new checkout starts with.
-
-When the key has no program here, the runner looks for one CI built before it compiles. The
-[Dev Build](../../.github/workflows/dev-programs.yml) workflow builds every Rust change on `main`,
-and the newest push of every branch, for Windows. It keeps both programs in an artifact named after
-the key, which `gh` downloads: `main`'s for 90 days, a branch's for 14. So a checkout whose Rust is
-`main`'s or its pushed branch's compiles nothing, even on a machine that never built it. A
-downloaded program's backtraces name functions but not lines, which keeps the download small.
-Nothing waits for GitHub: when no finished build has the key, the checkout compiles its own.
+When no checkout here built the key, prewarm downloads it. The
+[Dev Build](../../.github/workflows/dev-programs.yml) workflow builds `main` and the newest push of
+every branch for Windows, and keeps both programs in an artifact named after the key: `main`'s for 90
+days, a branch's for 14. So a checkout whose Rust is `main`'s or its pushed branch's compiles nothing.
+A downloaded program's backtraces name functions but not lines, which keeps the download small. The
+key only matches CI's when `AMBERITE_ENV` is unset and no `.env.local` or environment variable
+overrides a setting.
 
 `main` also keeps its whole build output, the compiler's incremental data included, as an artifact
 each Dev Build run starts from. It is an artifact and not a cache because GitHub's 10 GB of caches
 hold the Rust checks' build, which pushed this one out. `ci-restore-mtimes.ts` gives unchanged files
 the time they had, or Cargo would compile every crate. `ci-drop-unused.ts` leaves out what the run did
 not use, or the build would grow with every dependency change until it is too large to start from.
-Two traps:
-
-- The key only matches CI's when `AMBERITE_ENV` is unset and no `.env.local` or environment
-  variable overrides a setting. Other settings give another key, and that checkout compiles its own.
-- Only an artifact that workflow made in this repository, on a push or a manual run, for a commit
-  that is on `main` or in the checkout's own history, is taken. A pull request can upload one under
-  any name, and the runner runs what it downloads. A branch's build is as trusted as the branch's
-  code, which the checkout runs anyway.
-
-Nothing in the build depends on ports. The App is told where its frontend is, and whether to keep
-its window hidden, in `--amberite-dev-config` when it starts.
 
 Nothing watches Rust files. After a Rust edit, apply a fixture again, restart `dev`, or restart one
 program with `vp run rs app:1` or `vp run rs core:1`; the key has changed, so
 the runner builds first. If a build fails, the process stays stopped until the next restart.
 
-A crate's tests should need nothing compiled that the programs do not already compile. Any
-difference in features gives a crate a second copy, and every crate above it too. A crate that
-names itself as a dev-dependency breaks that: Cargo then compiles its library a second time with
-that dependency's features, before its tests can start.
+Two rules keep builds shared:
 
-`target/dev/passed-tests.json` keeps the keys of the last test runs that passed: the inputs the
-test build is keyed by, plus the environment the tests ran in. A run with a key in it passes
-without Cargo.
-
-Each checkout compiles into its own `target/dev`, so builds never wait on each other or replace
-each other's output, and Cargo runs in the checkout itself. They run at below-normal priority on
-half the cores, so several at once stay behind what the person is doing. A new `target/dev` starts
-as a copy of the build output (`deps`, `build` and `.fingerprint`) of another checkout, with rsfx's
-cache (`rsfx`), the generated Rust the `rsfx` crate compiles in. Of all checkouts it takes the one
-that leaves the fewest crates to compile, however long ago it ran Cargo, so a worktree of a long
-branch starts from that branch's build and not from a newer one near `main`. One that built both
-programs wins over one that only ran tests, which never compiled what only the programs use, such as
-tauri's build-time crates. When the closest one is running Cargo, the copy waits for it about as
-long as compiling the crates the next one lacks would take, and longer when there is no other. So
-only what differs from it compiles.
-
-The copy brings the newest incremental data of each crate too, so the first edit of a crate compiles
-only what it changed. rustc ignores that data in another folder unless its options and output paths
-name no folder, which `rustc-wrapper.rs` sees to in local builds, never in CI. It uses an unstable
-flag, so it is tried on an empty crate first; a compiler that refuses it builds without.
-`rustc-wrapper.test.ts` fails when nothing is reused.
-
-One Rust version reuses nothing another compiled. So after `rust-toolchain.toml` changes, a build
-output from the version before is removed and starts again as a copy of one the new version compiled.
-Only the first checkout to use the new version compiles every crate.
-
-On a ReFS Dev Drive each
-copied file is a block clone, which takes no disk space until one side changes. A source that runs Cargo
-during the copy may be half written, so the runner marks each Cargo run in progress
-(`cargo-running.<pid>.*`) and drops the copy when a run started meanwhile. One runner at a time
-starts a checkout's copy (`seed.lock`); when nothing could be copied it starts empty, so a
-waiting runner compiles into it too. A plain `cargo` run uses `target` as usual.
-
-Cargo rebuilds a crate when a file it read is newer than its last build, and the copy keeps the
-times of the source's build. So each Rust file whose content is the same in the source, and each
-folder whose entries are, takes its time there, as `ci-restore-mtimes.ts` does in CI. Every other
-Rust file, edited or not, takes the current time, so it compiles even when the source built after
-it was written. A file a local crate's build script watches outside the crates, such as a contract
-rsfx generates Rust from, takes the source's time when its bytes are the same there: it may be
-untracked, as what an install writes is. Left new, rsfx's build script runs again, and every crate
-above it compiles. Absolute paths in the copy are pointed at this checkout: those build scripts
-record, such as the App's icons and tauri's permission files, and the files Cargo records a crate
-reading outside its folder, such as the workspace `Cargo.toml` and the App's `packages/assets`
-models. Left pointing at the source, every crate compiles again once the source checkout is
-deleted. Those outside files take the source's times like the Rust files. So code compiled for a
-dev build must not keep an absolute path to its checkout, as `env!("CARGO_MANIFEST_DIR")` does:
-the copy runs it against the source's files. So rsfx's macros name the files they open from the
-workspace root, where Cargo runs rustc. Tests use paths relative to their crate, where
-`cargo test` runs them.
+- A crate's tests should need nothing compiled that the programs do not already compile. Any
+  difference in features gives a crate a second copy, and every crate above it too. A crate that
+  names itself as a dev-dependency breaks that: Cargo then compiles its library a second time with
+  that dependency's features, before its tests can start.
+- Code compiled for a dev build must not keep an absolute path to its checkout, as
+  `env!("CARGO_MANIFEST_DIR")` does: a copy of the build runs it against the source checkout's files.
+  So rsfx's macros name the files they open from the workspace root, where Cargo runs rustc. Tests
+  use paths relative to their crate, where `cargo test` runs them.
 
 The App signs in to a Core with a ticket and keeps that session in the OS keychain. The key that
 encrypts the accounts in app.db is there too, but only for a release App: a dev App and tests keep it
@@ -345,8 +278,8 @@ lists the other commands.
 
 Setup, every Rust build and test run, every `dev` start on the checkout's data, and every applied
 fixture (the one a `dev` with a fixture applies too) append one JSON line to the primary checkout's
-`.data/timings.jsonl`, shared by all checkouts. Each line has `kind` (`setup`, `build`, `test`, `dev`,
-`fixture`), the worktree, the result, and milliseconds per step: `install` for setup, `lookup` (asking for a download) and `total` for a build, or `download` alone when CI's programs were fetched, `compile` and `test` plus the tested crates for a test run, and the wait until ready for `dev`
+`.data/timings.jsonl`, shared by all checkouts. Each line has `kind` (`setup`, `build`, `test`,
+`check`, `clippy`, `dev`, `fixture`), the worktree, the result, and milliseconds per step: `install` for setup, `lookup` (asking for a download) and `total` for a build, or `download` alone when CI's programs were fetched, `compile` and `test` plus the tested crates for a test run, and the wait until ready for `dev`
 and `fixture`. It records what happened, under whatever else the machine was doing. Build and test
 lines also carry Cargo's `--timings` seconds per repo crate, and third-party crates as one total.
 

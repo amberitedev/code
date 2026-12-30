@@ -3,8 +3,6 @@ import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
-import workflow from '../.github/workflows/dev-programs.yml?raw'
-import { programsBuild } from '../packages/prewarm/src/index.ts'
 import {
 	appTabUrl,
 	createRuntimeEnvironment,
@@ -16,6 +14,7 @@ import {
 	portsForOffset,
 	readStackShape,
 	resolveStartOffset,
+	sharedBuilds,
 } from './dev-runner.ts'
 
 describe('dev runner ports', () => {
@@ -94,6 +93,18 @@ describe('dev runner ports', () => {
 		})
 	})
 
+	it('checks the ports of the frontend, the backend and the first Core', async () => {
+		const checked: number[] = []
+		await findFirstAvailableOffset({
+			checkPort: async (port) => {
+				checked.push(port)
+				return true
+			},
+			startOffset: 0,
+		})
+		expect(checked).toEqual([1420, 8787, 16662])
+	})
+
 	it('skips ports blocked by browsers', () => {
 		expect(isBrowserAllowedPort(6000)).toBe(false)
 		expect(isBrowserAllowedPort(16662)).toBe(true)
@@ -115,37 +126,6 @@ describe('dev runner environment', () => {
 		expect(env.PORT).toBeUndefined()
 		expect(env.SHARED).toBe('kept')
 		expect(env.ACCOUNT_API_URL).toBe('http://127.0.0.1:8790')
-	})
-})
-
-describe('dev runner programs', () => {
-	it('are built by CI again when anything their build reads changes', () => {
-		const watched = [...workflow.matchAll(/^ +- '?([^'\s]+)'?$/gm)].map(([, path]) => path)
-		const missing = programsBuild(
-			{ primary: process.cwd(), worktree: process.cwd() },
-			{},
-		).inputs.filter(
-			(input) =>
-				!watched.some(
-					(path) =>
-						path === input ||
-						path === `**/${input}` ||
-						(path?.endsWith('/**') && `${input}/`.startsWith(path.slice(0, -2))),
-				),
-		)
-		expect(missing).toEqual([])
-	})
-
-	it('checks the ports of the frontend, the backend and the first Core', async () => {
-		const checked: number[] = []
-		await findFirstAvailableOffset({
-			checkPort: async (port) => {
-				checked.push(port)
-				return true
-			},
-			startOffset: 0,
-		})
-		expect(checked).toEqual([1420, 8787, 16662])
 	})
 })
 
@@ -252,6 +232,27 @@ describe('dev runner stack', () => {
 			ports: portsForOffset(0),
 		})
 		expect(specs.map((spec) => spec.label)).toEqual(['backend', 'app-frontend'])
+	})
+})
+
+describe('dev runner builds', () => {
+	it('shares a build, unless the source changed since it started', async () => {
+		let source = 'broken'
+		const broken = Promise.withResolvers<string | undefined>()
+		const fixed = Promise.withResolvers<string | undefined>()
+		const runs = [broken, fixed]
+		const build = sharedBuilds(
+			async () => source,
+			async () => runs.shift()?.promise,
+		)
+		const together = [build('core:1'), build('app:1')]
+		source = 'fixed'
+		const restarted = build('core:1')
+		fixed.resolve('folder')
+		expect(await restarted).toBe('folder')
+		broken.resolve(undefined)
+		expect(await Promise.all(together)).toEqual([undefined, undefined])
+		expect(runs).toEqual([])
 	})
 })
 

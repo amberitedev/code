@@ -9,30 +9,30 @@ on:
   push:
     # Branches only: a tag's build would repeat its commit's.
     branches: ['**']
+    # Everything but what the build never reads, so a new folder cannot be forgotten.
     paths:
-      - '**/*.rs'
-      - '**/Cargo.toml'
-      - Cargo.lock
-      - rust-toolchain.toml
-      - .cargo/**
-      - apps/desktop/**
-      - apps/core/**
-      - apps/app/package.json
-      - packages/connect/**
-      - packages/copal/**
-      - packages/contracts/**
-      # rsfx, a submodule: a push that moves it changes this one path.
-      - packages/effect-rs
-      - packages/engine/**
-      - packages/instances/**
-      - packages/modrinth-skin-rendering/**
-      - packages/shared/**
-      - packages/sharing/**
-      - packages/sharing-storage/**
-      - packages/sync/**
-      - scripts/dev-runner.ts
-      - packages/prewarm/**
+      - '**'
+      - '!*.md'
+      - '!.agents/**'
+      - '!.codex/**'
+      - '!.github/**'
+      - '!.plans/**'
+      - '!.vscode/**'
       - .github/workflows/dev-programs.yml
+      - '!apps/app/**'
+      - apps/app/package.json
+      - '!apps/backend/**'
+      - '!apps/server-meta/**'
+      - apps/server-meta/Cargo.toml
+      - '!docs/**'
+      - '!meta/**'
+      - '!packages/client-runtime/**'
+      - '!packages/fixtures/**'
+      - '!packages/modrinth-ui-dev/**'
+      - '!packages/ui/**'
+      - '!scripts/**'
+      - scripts/dev-runner.ts
+      - scripts/prewarm.ts
   workflow_dispatch:
 
 permissions:
@@ -84,7 +84,7 @@ jobs:
       - run: node scripts/ci-restore-mtimes.ts target/dev/ci-mtimes.json
       - run: node scripts/ci-drop-unused.ts mark target/dev/debug
       # The dev runner imports Effect and rsfx, and `import!` loads the contracts with `@rsfx/codegen`.
-      - run: corepack enable && pnpm install --frozen-lockfile --filter . --filter '@amberite/contracts...' --filter '@amberite/prewarm...' --filter '@rsfx/codegen...'
+      - run: corepack enable && pnpm install --frozen-lockfile --filter . --filter '@amberite/contracts...' --filter '@rsfx/codegen...'
       - run: rustup toolchain install
       - name: Name the build
         id: build
@@ -102,7 +102,7 @@ jobs:
           if-no-files-found: error
           # A branch's build is wanted while the branch is worked on.
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-      # What the next runs start from: Cargo's output and its downloads.
+      # What the next runs start from: Cargo's output and its downloads, and prewarm.
       - name: Pack the build
         if: github.ref == 'refs/heads/main'
         run: |
@@ -112,7 +112,7 @@ jobs:
           mkdir -p target/home/.cargo/registry target/home/.cargo/git
           cp -r ~/.cargo/registry/{index,cache} target/home/.cargo/registry/
           cp -r ~/.cargo/git/db target/home/.cargo/git/
-          tar -c target/dev target/home | zstd -1 -T0 -q -o dev-build-windows
+          tar -c target/dev target/home target/prewarm | zstd -1 -T0 -q -o dev-build-windows
           ls -lh dev-build-windows
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: github.ref == 'refs/heads/main'
