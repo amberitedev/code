@@ -117,7 +117,6 @@ impl InstanceHooks for DesktopHooks {
 
     fn decorate_content<'a>(
         &'a self,
-        _: &'a Engine,
         instance_id: &'a str,
         rows: &'a mut [ContentRow],
     ) -> BoxFuture<'a, engine::Result<()>> {

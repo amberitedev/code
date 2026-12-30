@@ -64,8 +64,10 @@ pub(crate) async fn prepare_instance_update_backup(
             state
                 .content_store
                 .with_files(async {
-                    if state.process_manager.is_running(&metadata.instance.id, state.pool())
-                    .await?
+                    if state
+                        .process_manager
+                        .is_running(&metadata.instance.id, state.pool())
+                        .await?
                     {
                         bail!(ErrorKind::InputError(
                     "stop this instance before backing it up for an update"
@@ -80,49 +82,54 @@ pub(crate) async fn prepare_instance_update_backup(
                     crate::util::io::create_dir_all(&staging_dir).await?;
 
                     let result = async {
-                crate::state::instances::commands::reconcile_instance_renames(
-                    &metadata.instance,
-                    state,
-                )
-                .await?;
-                let mut files = content_rows::get_instance_files(
-                    &metadata.instance.id,
-                    &state.pool,
-                )
-                .await?;
-                let entries = content_rows::content_entry_rows(
-                    &metadata.instance.id,
-                    &state.pool,
-                )
-                .await?;
-                let bindings = crate::state::content_store::instance_storage(
-                    &state.pool,
-                    &metadata.instance.id,
-                )
-                .await?;
-                let mut missing_file_ids = std::collections::HashSet::new();
-                let mut copied_files = std::collections::HashMap::new();
-                for binding in &bindings {
-                    let file = files
+                        state
+                            .content
+                            .reconcile_instance_renames(&metadata.instance)
+                            .await?;
+                        let mut files = content_rows::get_instance_files(
+                            &metadata.instance.id,
+                            &state.pool,
+                        )
+                        .await?;
+                        let entries = content_rows::content_entry_rows(
+                            &metadata.instance.id,
+                            &state.pool,
+                        )
+                        .await?;
+                        let bindings =
+                            crate::state::content_store::instance_storage(
+                                &state.pool,
+                                &metadata.instance.id,
+                            )
+                            .await?;
+                        let mut missing_file_ids =
+                            std::collections::HashSet::new();
+                        let mut copied_files = std::collections::HashMap::new();
+                        for binding in &bindings {
+                            let file = files
                         .iter_mut()
                         .find(|file| file.id == binding.file_id)
                         .ok_or(ErrorKind::InputError(
                             "backup content reference has no file record"
                                 .to_string(),
                         ))?;
-                    let file_status = state
-                        .content_store
-                        .check_instance_file(&metadata.instance, file, binding)
-                        .await?;
-                    file.missing = file_status
+                            let file_status = state
+                                .content_store
+                                .check_instance_file(
+                                    &metadata.instance,
+                                    file,
+                                    binding,
+                                )
+                                .await?;
+                            file.missing = file_status
                 == crate::state::content_store::InstanceFileStatus::Missing;
-                    if file.missing {
-                        missing_file_ids.insert(file.id.clone());
-                        continue;
-                    }
-                    let content =
-                        state.content_store.file_content(file).await?;
-                    if file_status
+                            if file.missing {
+                                missing_file_ids.insert(file.id.clone());
+                                continue;
+                            }
+                            let content =
+                                state.content_store.file_content(file).await?;
+                            if file_status
                 != crate::state::content_store::InstanceFileStatus::Healthy
                 || !matches!(
                     content,
@@ -143,132 +150,140 @@ pub(crate) async fn prepare_instance_update_backup(
                     crate::state::content_store::hash_file(&path).await?;
                 copied_files.insert(file.id.clone(), hashes.sha512);
             }
-                }
-                let skipped: std::collections::HashSet<String> = files
-                    .iter()
-                    .filter(|file| {
-                        bindings
+                        }
+                        let skipped: std::collections::HashSet<String> = files
                             .iter()
-                            .any(|binding| binding.file_id == file.id)
-                            && !copied_files.contains_key(&file.id)
-                    })
-                    .map(crate::state::content_store::content_file_path)
-                    .collect();
-                let retained = bindings
-                    .iter()
-                    .map(|binding| binding.blob_sha512.clone())
-                    .collect::<Vec<_>>();
-                let scoped_paths = scoped_paths.map(|mut paths| {
-                    if metadata.instance.kind.is_server() {
-                        paths.extend(
-                            files.iter().map(|file| file.relative_path.clone()),
-                        );
-                        // An install replaces a file that is turned off under its other name.
-                        let off = paths
+                            .filter(|file| {
+                                bindings
+                                    .iter()
+                                    .any(|binding| binding.file_id == file.id)
+                                    && !copied_files.contains_key(&file.id)
+                            })
+                            .map(crate::state::content_store::content_file_path)
+                            .collect();
+                        let retained = bindings
                             .iter()
-                            .map(|path| file_path_on_disk(path, false))
+                            .map(|binding| binding.blob_sha512.clone())
                             .collect::<Vec<_>>();
-                        paths.extend(off);
-                    }
-                    outermost_paths(paths)
-                });
-                let instance_path = state
-                    .directories
-                    .instances_dir()
-                    .join(&metadata.instance.path);
-                let backup_path =
-                    staging_dir.join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
-                // A restore needs it, even when the instance has none of the paths yet.
-                crate::util::io::create_dir_all(&backup_path).await?;
-                let mut addon_folders = Vec::new();
-                match &scoped_paths {
-                    Some(paths) => {
-                        if metadata.instance.kind.is_server() {
-                            for folder in
-                                server_addon_folders(&instance_path, &files, paths)
+                        let scoped_paths = scoped_paths.map(|mut paths| {
+                            if metadata.instance.kind.is_server() {
+                                paths.extend(
+                                    files
+                                        .iter()
+                                        .map(|file| file.relative_path.clone()),
+                                );
+                                // An install replaces a file that is turned off under its other name.
+                                let off = paths
+                                    .iter()
+                                    .map(|path| file_path_on_disk(path, false))
+                                    .collect::<Vec<_>>();
+                                paths.extend(off);
+                            }
+                            outermost_paths(paths)
+                        });
+                        let instance_path = state
+                            .directories
+                            .instances_dir()
+                            .join(&metadata.instance.path);
+                        let backup_path = staging_dir
+                            .join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
+                        // A restore needs it, even when the instance has none of the paths yet.
+                        crate::util::io::create_dir_all(&backup_path).await?;
+                        let mut addon_folders = Vec::new();
+                        match &scoped_paths {
+                            Some(paths) => {
+                                if metadata.instance.kind.is_server() {
+                                    for folder in server_addon_folders(
+                                        &instance_path,
+                                        &files,
+                                        paths,
+                                    )
                                     .await?
-                            {
-                                // Reading it through a link could delete files elsewhere.
-                                let Some(addons) =
-                                    addon_files(&instance_path, &folder).await?
-                                else {
-                                    continue;
-                                };
-                                for addon in &addons {
-                                    if !skipped.contains(addon)
-                                        && !paths.contains(addon)
                                     {
-                                        copy_path(
+                                        // Reading it through a link could delete files elsewhere.
+                                        let Some(addons) = addon_files(
+                                            &instance_path,
+                                            &folder,
+                                        )
+                                        .await?
+                                        else {
+                                            continue;
+                                        };
+                                        for addon in &addons {
+                                            if !skipped.contains(addon)
+                                                && !paths.contains(addon)
+                                            {
+                                                copy_path(
                                             &instance_path.join(addon),
                                             &backup_path.join(addon),
                                             &std::collections::HashSet::new(),
                                             &state.io_semaphore,
                                         )
                                         .await?;
+                                            }
+                                        }
+                                        addon_folders.push(folder);
                                     }
                                 }
-                                addon_folders.push(folder);
+                                for path in paths {
+                                    let prefix = format!("{path}/");
+                                    let skipped = skipped
+                                        .iter()
+                                        .filter_map(|skipped| {
+                                            skipped.strip_prefix(&prefix)
+                                        })
+                                        .map(str::to_string)
+                                        .collect();
+                                    copy_path(
+                                        &instance_path.join(path),
+                                        &backup_path.join(path),
+                                        &skipped,
+                                        &state.io_semaphore,
+                                    )
+                                    .await?;
+                                }
+                            }
+                            None => {
+                                copy_directory(
+                                    &instance_path,
+                                    &backup_path,
+                                    &skipped,
+                                    &state.io_semaphore,
+                                )
+                                .await?;
                             }
                         }
-                        for path in paths {
-                            let prefix = format!("{path}/");
-                            let skipped = skipped
-                                .iter()
-                                .filter_map(|skipped| {
-                                    skipped.strip_prefix(&prefix)
-                                })
-                                .map(str::to_string)
-                                .collect();
+                        if metadata.instance.kind.is_server() {
                             copy_path(
-                                &instance_path.join(path),
-                                &backup_path.join(path),
-                                &skipped,
+                                &kept_pack(state, &metadata.instance.id),
+                                &staging_dir.join(KEPT_PACK),
+                                &std::collections::HashSet::new(),
                                 &state.io_semaphore,
                             )
                             .await?;
                         }
-                    }
-                    None => {
-                        copy_directory(
-                            &instance_path,
-                            &backup_path,
-                            &skipped,
-                            &state.io_semaphore,
+                        let snapshot = SharedInstanceUpdateRollback {
+                            files,
+                            entries,
+                            bindings,
+                            missing_file_ids,
+                            copied_files,
+                            scoped_paths,
+                            addon_folders,
+                        };
+                        crate::util::io::write(
+                            staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE),
+                            serde_json::to_vec(&snapshot)?,
                         )
                         .await?;
-                    }
-                }
-                if metadata.instance.kind.is_server() {
-                    copy_path(
-                        &kept_pack(state, &metadata.instance.id),
-                        &staging_dir.join(KEPT_PACK),
-                        &std::collections::HashSet::new(),
-                        &state.io_semaphore,
-                    )
-                    .await?;
-                }
-                let snapshot = SharedInstanceUpdateRollback {
-                    files,
-                    entries,
-                    bindings,
-                    missing_file_ids,
-                    copied_files,
-                    scoped_paths,
-                    addon_folders,
-                };
-                crate::util::io::write(
-                    staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE),
-                    serde_json::to_vec(&snapshot)?,
-                )
-                .await?;
-                state
-                    .content_store
-                    .retain("rollback", owner, &retained)
-                    .await?;
+                        state
+                            .content_store
+                            .retain("rollback", owner, &retained)
+                            .await?;
 
-                Ok::<(), crate::Error>(())
-            }
-            .await;
+                        Ok::<(), crate::Error>(())
+                    }
+                    .await;
 
                     if result.is_err() {
                         let _ =

@@ -12,9 +12,7 @@ use crate::install::{
     ContentUpdateSelection, InstallPhaseDetails as Details,
     InstallPhaseId as Phase, InstallProgressReporter,
 };
-use crate::state::instances::commands::{
-    BulkUpdatePlan, apply_bulk_update, plan_bulk_update,
-};
+use crate::instances::content::BulkUpdatePlan;
 use crate::state::{InstanceInstallStage, InstanceMetadata};
 use crate::{Engine, ErrorKind};
 
@@ -108,7 +106,8 @@ async fn plan(
             version_id: update.version_id.clone(),
         })
         .collect::<Vec<_>>();
-    let plan = Box::pin(plan_bulk_update(id, &selections, engine)).await?;
+    let plan =
+        Box::pin(engine.content.plan_bulk_update(id, &selections)).await?;
     Ok((metadata, plan))
 }
 
@@ -144,7 +143,7 @@ async fn update(
                 return step.run().await;
             }
             let reporter = InstallProgressReporter::run(progress);
-            apply_bulk_update(id, plan, reporter, engine).await?;
+            engine.content.apply_bulk_update(id, plan, reporter).await?;
             let paths = payload
                 .updates
                 .iter()

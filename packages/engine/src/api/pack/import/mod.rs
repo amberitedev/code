@@ -5,10 +5,8 @@ use std::{
 };
 
 use crate::ErrorKind;
+use crate::instances::content::{ContentOrigin, InstallContent};
 use crate::state::content_store::{FileContent, content_file_path};
-use crate::state::instances::commands::{
-    ContentOrigin, InstallContent, install_stored_file,
-};
 use anyhow::{Context, bail};
 use io::IOError;
 use serde::{Deserialize, Serialize};
@@ -455,10 +453,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                 "stop the source instance before duplicating it".to_string(),
             ));
         }
-        let files = crate::state::instances::commands::sync_content_files(
-            &source.id, state,
-        )
-        .await?;
+        let files = state.content.sync_content_files(&source.id).await?;
         let entries = if let Some(content_set) = &source.applied_content_set_id
         {
             crate::state::instances::adapters::sqlite::content_rows::get_content_entries(content_set, &state.pool).await?
@@ -491,47 +486,43 @@ async fn copy_dotminecraft_with_reporter_inner(
             let entry = entries.iter().find(|entry| {
                 entry.file_id.as_deref() == Some(file.id.as_str())
             });
-            install_stored_file(
-                instance_id,
-                InstallContent {
-                    requested_path: &file.relative_path,
-                    stored_file: &stored_file,
-                    project_type,
-                    source_kind: entry.map_or(
-                        crate::state::ContentSourceKind::Local,
-                        |entry| entry.source_kind,
-                    ),
-                    origin: entry
-                        .and_then(|entry| {
-                            entry
-                                .project_id
-                                .as_deref()
-                                .zip(entry.version_id.as_deref())
-                        })
-                        .map(|(project_id, version_id)| ContentOrigin {
-                            project_id,
-                            version_id,
-                        }),
-                    enabled_override: Some(file.enabled),
-                    previous_path: None,
-                },
-                state,
-            )
-            .await?;
-            if crate::state::instances::commands::is_project_locked(
-                &source.id,
-                &file.relative_path,
-                state,
-            )
-            .await?
-            {
-                crate::state::instances::commands::set_project_locked(
+            state
+                .content
+                .install_stored_file(
                     instance_id,
-                    &file.relative_path,
-                    true,
-                    state,
+                    InstallContent {
+                        requested_path: &file.relative_path,
+                        stored_file: &stored_file,
+                        project_type,
+                        source_kind: entry.map_or(
+                            crate::state::ContentSourceKind::Local,
+                            |entry| entry.source_kind,
+                        ),
+                        origin: entry
+                            .and_then(|entry| {
+                                entry
+                                    .project_id
+                                    .as_deref()
+                                    .zip(entry.version_id.as_deref())
+                            })
+                            .map(|(project_id, version_id)| ContentOrigin {
+                                project_id,
+                                version_id,
+                            }),
+                        enabled_override: Some(file.enabled),
+                        previous_path: None,
+                    },
                 )
                 .await?;
+            if state
+                .content
+                .is_project_locked(&source.id, &file.relative_path)
+                .await?
+            {
+                state
+                    .content
+                    .set_project_locked(instance_id, &file.relative_path, true)
+                    .await?;
             }
         }
     }
@@ -564,20 +555,23 @@ async fn copy_dotminecraft_with_reporter_inner(
                     .ok_or(ErrorKind::InputError(
                         "invalid imported content path".to_string(),
                     ))?;
-            install_stored_file(
-                instance_id,
-                InstallContent {
-                    requested_path: &relative,
-                    stored_file: &stored_file,
-                    project_type,
-                    source_kind: crate::state::ContentSourceKind::Local,
-                    origin: None,
-                    enabled_override: Some(!relative.ends_with(".disabled")),
-                    previous_path: None,
-                },
-                state,
-            )
-            .await?;
+            state
+                .content
+                .install_stored_file(
+                    instance_id,
+                    InstallContent {
+                        requested_path: &relative,
+                        stored_file: &stored_file,
+                        project_type,
+                        source_kind: crate::state::ContentSourceKind::Local,
+                        origin: None,
+                        enabled_override: Some(
+                            !relative.ends_with(".disabled"),
+                        ),
+                        previous_path: None,
+                    },
+                )
+                .await?;
         } else {
             let target_instance = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(instance_id, &state.pool).await?
 				.ok_or(ErrorKind::InputError("unknown destination instance".to_string()))?;

@@ -2,6 +2,7 @@
 use crate::access::BoxFuture;
 use crate::feeds::Feeds;
 use crate::install::recovery::UpdateBackups;
+use crate::instances::content::Content;
 use crate::instances::content_groups::ContentGroups;
 use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
@@ -134,7 +135,6 @@ pub trait InstanceHooks: Send + Sync {
 
     fn decorate_content<'a>(
         &'a self,
-        _engine: &'a Engine,
         _instance_id: &'a str,
         _rows: &'a mut [ContentRow],
     ) -> BoxFuture<'a, crate::Result<()>> {
@@ -264,6 +264,7 @@ pub struct Engine {
     pub worlds: Worlds,
     pub diagnostics: Diagnostics,
     pub instances: Instances,
+    pub content: Content,
     pub(crate) icons: Icons,
 
     pub sessions: Sessions,
@@ -422,6 +423,21 @@ impl Engine {
             processes: Arc::clone(&process_manager),
             hooks: Arc::clone(&hooks),
         };
+        let content = Content {
+            host,
+            pool: pool.clone(),
+            directories: directories.clone(),
+            content_store: Arc::clone(&content_store),
+            instance_locks: Arc::clone(&instance_locks),
+            process_manager: Arc::clone(&process_manager),
+            hooks: Arc::clone(&hooks),
+            feeds: feeds.clone(),
+            icons: icons.clone(),
+            modrinth: modrinth.clone(),
+            sessions: sessions.clone(),
+            api_semaphore: api_semaphore.clone(),
+            fetch_semaphore: fetch_semaphore.clone(),
+        };
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
@@ -445,6 +461,7 @@ impl Engine {
                 worlds,
                 diagnostics,
                 instances,
+                content,
                 icons,
                 pool,
                 file_watcher,
@@ -688,7 +705,9 @@ pub(crate) mod tests {
     }
 
     async fn content_paths(state: &Engine, id: &str) -> Vec<String> {
-        let mut paths: Vec<_> = sync_content_files(id, state)
+        let mut paths: Vec<_> = state
+            .content
+            .sync_content_files(id)
             .await
             .unwrap()
             .into_iter()

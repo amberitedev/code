@@ -1,7 +1,8 @@
+use super::Content;
 use crate::ErrorKind;
 use crate::state::{
     CacheValue, CachedEmbeddedContentMetadata, CachedEntry, ContentFile,
-    EmbeddedContentMetadata, Engine, Instance, ModLoader, ProjectType,
+    EmbeddedContentMetadata, Instance, ModLoader, ProjectType,
 };
 use anyhow::Context;
 use bytes::Bytes;
@@ -495,142 +496,145 @@ fn read_entry<R: Read + Seek>(
     (bytes.len() as u64 <= max_bytes).then_some(bytes)
 }
 
-pub(crate) async fn resolve_embedded_content_metadata(
-    instance: &Instance,
-    loader: ModLoader,
-    files: &[(String, ContentFile)],
-    state: &Engine,
-) -> crate::Result<HashMap<String, EmbeddedContentMetadata>> {
-    let tracked = crate::state::instances::adapters::sqlite::content_rows::get_instance_files(&instance.id, &state.pool).await?;
-    let mut candidates = HashMap::new();
-    for (relative_path, file) in files {
-        if file.metadata.is_some()
-            || !matches!(
-                file.project_type,
-                ProjectType::Mod
-                    | ProjectType::DataPack
-                    | ProjectType::ResourcePack
-            )
-        {
-            continue;
-        }
-        let Some(tracked) = tracked
-            .iter()
-            .find(|tracked| &tracked.relative_path == relative_path)
-        else {
-            continue;
-        };
-        if let Ok(path) =
-            state.content_store.read_path(tracked, &instance.path).await
-        {
-            candidates.insert(file.hash.clone(), path);
-        }
-    }
-    if candidates.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let cache_keys = candidates
-        .keys()
-        .map(|hash| metadata_cache_key(hash, loader))
-        .collect::<Vec<_>>();
-    let cache_key_refs =
-        cache_keys.iter().map(String::as_str).collect::<Vec<_>>();
-    let cached = CachedEntry::get_embedded_content_metadata_many(
-        &cache_key_refs,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-    let mut resolved = HashMap::new();
-    let mut resolved_hashes = HashSet::new();
-    for cached in cached {
-        let icon_exists = cached
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.icon_path.as_deref())
-            .is_none_or(|path| Path::new(path).is_file());
-        if icon_exists {
-            resolved_hashes.insert(cached.hash.clone());
-            if let Some(metadata) = cached.metadata {
-                resolved.insert(cached.hash, metadata);
+impl Content {
+    pub(crate) async fn resolve_embedded_content_metadata(
+        &self,
+        instance: &Instance,
+        loader: ModLoader,
+        files: &[(String, ContentFile)],
+    ) -> crate::Result<HashMap<String, EmbeddedContentMetadata>> {
+        let tracked = crate::state::instances::adapters::sqlite::content_rows::get_instance_files(&instance.id, &self.pool).await?;
+        let mut candidates = HashMap::new();
+        for (relative_path, file) in files {
+            if file.metadata.is_some()
+                || !matches!(
+                    file.project_type,
+                    ProjectType::Mod
+                        | ProjectType::DataPack
+                        | ProjectType::ResourcePack
+                )
+            {
+                continue;
+            }
+            let Some(tracked) = tracked
+                .iter()
+                .find(|tracked| &tracked.relative_path == relative_path)
+            else {
+                continue;
+            };
+            if let Ok(path) =
+                self.content_store.read_path(tracked, &instance.path).await
+            {
+                candidates.insert(file.hash.clone(), path);
             }
         }
-    }
+        if candidates.is_empty() {
+            return Ok(HashMap::new());
+        }
 
-    let pending = candidates
-        .into_iter()
-        .filter(|(hash, _)| !resolved_hashes.contains(hash))
-        .collect::<Vec<_>>();
-    let inspected_metadata = stream::iter(pending)
-        .map(|(hash, path)| async move {
-            let inspection = tokio::task::spawn_blocking(move || {
-                inspect_content_file(path.path(), loader)
-            })
-            .await;
-            let (mut metadata, icon) = match inspection {
-                Ok(Ok(inspection)) => {
-                    (inspection.metadata.unwrap_or_default(), inspection.icon)
+        let cache_keys = candidates
+            .keys()
+            .map(|hash| metadata_cache_key(hash, loader))
+            .collect::<Vec<_>>();
+        let cache_key_refs =
+            cache_keys.iter().map(String::as_str).collect::<Vec<_>>();
+        let cached = CachedEntry::get_embedded_content_metadata_many(
+            &cache_key_refs,
+            None,
+            &self.pool,
+            &self.api_semaphore,
+            &self.sessions,
+        )
+        .await?;
+        let mut resolved = HashMap::new();
+        let mut resolved_hashes = HashSet::new();
+        for cached in cached {
+            let icon_exists = cached
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.icon_path.as_deref())
+                .is_none_or(|path| Path::new(path).is_file());
+            if icon_exists {
+                resolved_hashes.insert(cached.hash.clone());
+                if let Some(metadata) = cached.metadata {
+                    resolved.insert(cached.hash, metadata);
                 }
-                Ok(Err(error)) => {
-                    tracing::debug!(
-                        hash,
-                        error = %error,
-                        "Could not inspect content metadata"
-                    );
-                    return None;
-                }
-                Err(error) => {
-                    tracing::debug!(
-                        hash,
-                        error = %error,
-                        "Content metadata inspection task failed"
-                    );
-                    return None;
-                }
-            };
-            if let Some(icon) = icon {
-                match state.icons.cache(icon).await {
-                    Ok(path) => {
-                        metadata.icon_path =
-                            Some(path.to_string_lossy().to_string());
+            }
+        }
+
+        let pending = candidates
+            .into_iter()
+            .filter(|(hash, _)| !resolved_hashes.contains(hash))
+            .collect::<Vec<_>>();
+        let inspected_metadata = stream::iter(pending)
+            .map(|(hash, path)| async move {
+                let inspection = tokio::task::spawn_blocking(move || {
+                    inspect_content_file(path.path(), loader)
+                })
+                .await;
+                let (mut metadata, icon) = match inspection {
+                    Ok(Ok(inspection)) => (
+                        inspection.metadata.unwrap_or_default(),
+                        inspection.icon,
+                    ),
+                    Ok(Err(error)) => {
+                        tracing::debug!(
+                            hash,
+                            error = %error,
+                            "Could not inspect content metadata"
+                        );
+                        return None;
                     }
                     Err(error) => {
                         tracing::debug!(
                             hash,
                             error = %error,
-                            "Could not cache embedded content icon"
+                            "Content metadata inspection task failed"
                         );
+                        return None;
+                    }
+                };
+                if let Some(icon) = icon {
+                    match self.icons.cache(icon).await {
+                        Ok(path) => {
+                            metadata.icon_path =
+                                Some(path.to_string_lossy().to_string());
+                        }
+                        Err(error) => {
+                            tracing::debug!(
+                                hash,
+                                error = %error,
+                                "Could not cache embedded content icon"
+                            );
+                        }
                     }
                 }
+                let metadata = (!metadata.is_empty()).then_some(metadata);
+                Some((hash, metadata))
+            })
+            .buffer_unordered(8)
+            .collect::<Vec<_>>()
+            .await;
+        let mut entries = Vec::with_capacity(inspected_metadata.len());
+        for (hash, metadata) in inspected_metadata.into_iter().flatten() {
+            if let Some(metadata) = metadata.as_ref() {
+                resolved.insert(hash.clone(), metadata.clone());
             }
-            let metadata = (!metadata.is_empty()).then_some(metadata);
-            Some((hash, metadata))
-        })
-        .buffer_unordered(8)
-        .collect::<Vec<_>>()
-        .await;
-    let mut entries = Vec::with_capacity(inspected_metadata.len());
-    for (hash, metadata) in inspected_metadata.into_iter().flatten() {
-        if let Some(metadata) = metadata.as_ref() {
-            resolved.insert(hash.clone(), metadata.clone());
+            entries.push(
+                CacheValue::EmbeddedContentMetadata(
+                    CachedEmbeddedContentMetadata {
+                        cache_key: metadata_cache_key(&hash, loader),
+                        hash,
+                        metadata,
+                    },
+                )
+                .get_entry(),
+            );
         }
-        entries.push(
-            CacheValue::EmbeddedContentMetadata(
-                CachedEmbeddedContentMetadata {
-                    cache_key: metadata_cache_key(&hash, loader),
-                    hash,
-                    metadata,
-                },
-            )
-            .get_entry(),
-        );
-    }
-    CachedEntry::upsert_many(&entries, &state.pool).await?;
+        CachedEntry::upsert_many(&entries, &self.pool).await?;
 
-    Ok(resolved)
+        Ok(resolved)
+    }
 }
 
 fn metadata_cache_key(hash: &str, loader: ModLoader) -> String {

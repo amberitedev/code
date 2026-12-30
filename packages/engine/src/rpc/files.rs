@@ -26,7 +26,7 @@ use super::engine_rpcs::{
 use super::shared::{die, fail};
 use super::{EngineRpcs, Handlers, defect, input_reason, streams, unary};
 use crate::instance;
-use crate::state::instances::commands::infer_project_type_path;
+use crate::instances::content::infer_project_type_path;
 
 import!({
     ExtractDryRunResult, InstanceFileItem, InstanceFileStat, InstanceUpload, InvalidIcon, NoIcon,

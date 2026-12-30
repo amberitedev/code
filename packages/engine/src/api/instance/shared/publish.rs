@@ -407,15 +407,15 @@ pub(super) async fn collect_publish_snapshot(
         .directories
         .instances_dir()
         .join(&metadata.instance.path);
-    crate::state::read_linked_modpack(&metadata.instance.id, state).await?;
+    state
+        .content
+        .read_linked_modpack(&metadata.instance.id)
+        .await?;
     let (items, shared_files) = if CONFIG_SYNC_ENABLED {
         tokio::try_join!(
-            crate::state::list_content(
-                &metadata.instance.id,
-                None,
-                None,
-                state,
-            ),
+            state
+                .content
+                .list_content(&metadata.instance.id, None, None),
             collect_shareable_files(
                 &instance_path,
                 metadata.instance.kind.side(),
@@ -423,13 +423,10 @@ pub(super) async fn collect_publish_snapshot(
         )?
     } else {
         (
-            crate::state::list_content(
-                &metadata.instance.id,
-                None,
-                None,
-                state,
-            )
-            .await?,
+            state
+                .content
+                .list_content(&metadata.instance.id, None, None)
+                .await?,
             Vec::new(),
         )
     };
@@ -439,11 +436,10 @@ pub(super) async fn collect_publish_snapshot(
     if modpack_id.is_some()
         || matches!(metadata.link, InstanceLink::SharedInstance { .. })
     {
-        let managed = crate::state::list_linked_modpack_content(
+        let managed = state.content.list_linked_modpack_content(
             &metadata.instance.id,
             None,
             None,
-            state,
         );
         items.extend(managed.await?);
     }

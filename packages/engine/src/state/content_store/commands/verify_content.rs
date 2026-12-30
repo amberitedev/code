@@ -1,3 +1,5 @@
+use crate::ErrorKind;
+use crate::state::ProcessManager;
 use crate::state::content_store::adapters::filesystem;
 use crate::state::content_store::adapters::filesystem::symlink_metadata_if_exists;
 use crate::state::content_store::{
@@ -5,14 +7,13 @@ use crate::state::content_store::{
     content_file_path,
 };
 use crate::state::instances;
-use crate::{Engine, ErrorKind};
 use anyhow::bail;
 
 impl ContentStore {
     pub(crate) async fn import_file(
         &self,
         source: &std::path::Path,
-        state: &Engine,
+        processes: &ProcessManager,
     ) -> crate::Result<StoredFileHandle> {
         let staged = self.stage_file(source).await?;
         let hash = staged.sha512.clone();
@@ -22,7 +23,7 @@ impl ContentStore {
             && !self.is_healthy(&stored_file.metadata, true).await?
         {
             repaired = true;
-            if self.any_instance_running(state).await? {
+            if self.any_instance_running(processes).await? {
                 bail!(ErrorKind::ContentStoreError(
                     "stop Minecraft instances before re-importing damaged shared content".into(),
                 ));

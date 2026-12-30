@@ -880,7 +880,9 @@ pub async fn launch_minecraft(
 
     before_spawn().await?;
 
-    crate::state::instances::commands::sync_content_files(&instance.id, state)
+    state
+        .content
+        .sync_content_files(&instance.id)
         .await
         .context("syncing instance content files")?;
     state.instance_locks.content(&instance.id, async {

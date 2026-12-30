@@ -6,14 +6,12 @@ use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter, InstallProgressSecondary,
 };
+use crate::instances::content::{ContentOrigin, InstallContent};
 use crate::pack::install_from::{
     EnvType, PackFile, PackFileHash, set_instance_information,
 };
 use crate::state::GameOptionsPackSource;
 use crate::state::instances::ContentSourceKind;
-use crate::state::instances::commands::{
-    ContentOrigin, InstallContent, install_stored_file,
-};
 use crate::state::{
     CachedEntry, CachedFile, CachedModpackFiles, EditInstance,
     InstanceInstallStage,
@@ -839,25 +837,26 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                         );
                     let stored_file =
                         file.store_file(&state.content_store).await?;
-                    install_stored_file(
-                        &content_context.instance_id,
-                        InstallContent {
-                            requested_path: &project_path,
-                            stored_file: &stored_file,
-                            project_type,
-                            source_kind: modpack_source_kind(
-                                content_context.pack_version_id.as_deref(),
-                            ),
-                            origin: file_info.map(|file| ContentOrigin {
-                                project_id: &file.project_id,
-                                version_id: &file.version_id,
-                            }),
-                            enabled_override: None,
-                            previous_path: None,
-                        },
-                        state,
-                    )
-                    .await?;
+                    state
+                        .content
+                        .install_stored_file(
+                            &content_context.instance_id,
+                            InstallContent {
+                                requested_path: &project_path,
+                                stored_file: &stored_file,
+                                project_type,
+                                source_kind: modpack_source_kind(
+                                    content_context.pack_version_id.as_deref(),
+                                ),
+                                origin: file_info.map(|file| ContentOrigin {
+                                    project_id: &file.project_id,
+                                    version_id: &file.version_id,
+                                }),
+                                enabled_override: None,
+                                previous_path: None,
+                            },
+                        )
+                        .await?;
                 } else {
                     let destination = state
                         .content_store
@@ -1085,23 +1084,24 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     {
                         let stored_file =
                             state.content_store.store_file(&path).await?;
-                        install_stored_file(
-                            &instance_id,
-                            InstallContent {
-                                requested_path: relative_override_file_path
-                                    .as_str(),
-                                stored_file: &stored_file,
-                                project_type,
-                                source_kind: modpack_source_kind(
-                                    version_id.as_deref(),
-                                ),
-                                origin: None,
-                                enabled_override: None,
-                                previous_path: None,
-                            },
-                            state,
-                        )
-                        .await?;
+                        state
+                            .content
+                            .install_stored_file(
+                                &instance_id,
+                                InstallContent {
+                                    requested_path: relative_override_file_path
+                                        .as_str(),
+                                    stored_file: &stored_file,
+                                    project_type,
+                                    source_kind: modpack_source_kind(
+                                        version_id.as_deref(),
+                                    ),
+                                    origin: None,
+                                    enabled_override: None,
+                                    previous_path: None,
+                                },
+                            )
+                            .await?;
                     }
                     Ok::<_, crate::Error>(())
                 })
@@ -1332,21 +1332,18 @@ pub async fn remove_all_related_files(
         .map(|p| p.project_id)
         .collect::<Vec<_>>();
 
-    for file in crate::state::instances::commands::list_project_files(
-        &metadata.instance.id,
-        state,
-    )
-    .await?
+    for file in state
+        .content
+        .list_project_files(&metadata.instance.id)
+        .await?
     {
         if let Some(project_id) = &file.project_id
             && to_remove.contains(project_id)
         {
-            crate::state::instances::commands::remove_project(
-                &metadata.instance.id,
-                &file.relative_path,
-                state,
-            )
-            .await?;
+            state
+                .content
+                .remove_project(&metadata.instance.id, &file.relative_path)
+                .await?;
         }
     }
 
@@ -1356,12 +1353,10 @@ pub async fn remove_all_related_files(
         if crate::state::content_store::is_managed_content_path(
             file.path.as_str(),
         ) {
-            crate::state::instances::commands::remove_project(
-                &instance_id,
-                file.path.as_str(),
-                state,
-            )
-            .await?;
+            state
+                .content
+                .remove_project(&instance_id, file.path.as_str())
+                .await?;
             continue;
         }
         match io::remove_file(instance_full_path.join(file.path.as_str())).await
@@ -1394,12 +1389,13 @@ pub async fn remove_all_related_files(
         if crate::state::content_store::is_managed_content_path(
             relative_override_file_path.as_str(),
         ) {
-            crate::state::instances::commands::remove_project(
-                &instance_id,
-                relative_override_file_path.as_str(),
-                state,
-            )
-            .await?;
+            state
+                .content
+                .remove_project(
+                    &instance_id,
+                    relative_override_file_path.as_str(),
+                )
+                .await?;
             continue;
         }
 

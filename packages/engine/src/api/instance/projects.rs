@@ -28,12 +28,10 @@ pub async fn update_project(
     ensure_shared_instance_can_modify_project(instance_id, project_path, state)
         .await?;
     ensure_project_not_frozen(instance_id, project_path, state).await?;
-    let path = crate::state::instances::commands::update_project(
-        instance_id,
-        project_path,
-        state,
-    )
-    .await?;
+    let path = state
+        .content
+        .update_project(instance_id, project_path)
+        .await?;
     state
         .hooks()
         .content_changed(state, instance_id, &[project_path, &path])
@@ -54,14 +52,14 @@ pub async fn add_project_from_version(
     dependent_on_version_id: Option<String>,
 ) -> crate::Result<String> {
     ensure_instance_content_unlocked(instance_id, state).await?;
-    let project_path =
-        crate::state::instances::commands::add_project_from_version(
+    let project_path = state
+        .content
+        .add_project_from_version(
             instance_id,
             version_id,
             reason,
             dependent_on_version_id,
             crate::state::ContentSourceKind::Local,
-            state,
         )
         .await?;
     state
@@ -103,17 +101,18 @@ pub async fn resolve_project_with_dependencies(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     ensure_metadata_content_unlocked(&metadata)?;
-    crate::state::instances::commands::resolve_install_plan(
-        instance_id,
-        crate::state::instances::commands::InstanceInstallProjectRequest {
-            project_id: request.project_id,
-            version_id: request.version_id,
-            content_type: request.content_type,
-            selected: request.selected,
-        },
-        state,
-    )
-    .await
+    state
+        .content
+        .resolve_install_plan(
+            instance_id,
+            crate::instances::content::InstanceInstallProjectRequest {
+                project_id: request.project_id,
+                version_id: request.version_id,
+                content_type: request.content_type,
+                selected: request.selected,
+            },
+        )
+        .await
 }
 
 /// Installs a resolved plan. Its content lists re-read whether or not it succeeded.
@@ -123,12 +122,9 @@ pub async fn install_content_plan(
     plan: &ResolveContentPlan,
 ) -> crate::Result<()> {
     let result = async {
-        let paths =
-            crate::state::instances::commands::install_resolved_content_plan(
-                instance_id,
-                plan,
-                state,
-            )
+        let paths = state
+            .content
+            .install_resolved_content_plan(instance_id, plan)
             .await?;
         for path in paths {
             state
@@ -139,7 +135,7 @@ pub async fn install_content_plan(
         Ok::<(), crate::Error>(())
     }
     .await;
-    crate::changes::content(state, instance_id);
+    crate::changes::content(state.pool(), instance_id);
     result
 }
 
@@ -156,12 +152,12 @@ pub async fn switch_project_version_with_dependencies(
     let metadata = super::get::get(state, instance_id)
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let path =
-        crate::state::instances::commands::switch_project_version_with_dependencies(
+    let path = state
+        .content
+        .switch_project_version_with_dependencies(
             instance_id,
             project_path,
             version_id,
-            state,
         )
         .await?;
     state
@@ -181,13 +177,9 @@ pub async fn add_project_from_path(
     project_type: Option<ProjectType>,
 ) -> crate::Result<String> {
     ensure_instance_content_unlocked(instance_id, state).await?;
-    let project_path =
-        crate::state::instances::commands::add_project_from_path(
-            instance_id,
-            path,
-            project_type,
-            state,
-        )
+    let project_path = state
+        .content
+        .add_project_from_path(instance_id, path, project_type)
         .await?;
     state
         .hooks()
@@ -235,13 +227,10 @@ pub async fn toggle_disable_project(
     {
         project.trim_end_matches(".disabled").to_owned()
     } else {
-        crate::state::instances::commands::toggle_disable_project(
-            instance_id,
-            project,
-            desired_enabled,
-            state,
-        )
-        .await?
+        state
+            .content
+            .toggle_disable_project(instance_id, project, desired_enabled)
+            .await?
     };
     state
         .hooks()
@@ -260,12 +249,7 @@ pub async fn remove_project(
 ) -> crate::Result<()> {
     ensure_shared_instance_can_modify_project(instance_id, project, state)
         .await?;
-    crate::state::instances::commands::remove_project(
-        instance_id,
-        project,
-        state,
-    )
-    .await?;
+    state.content.remove_project(instance_id, project).await?;
     state
         .hooks()
         .content_changed(state, instance_id, &[project])
@@ -284,13 +268,10 @@ pub async fn set_project_locked(
 ) -> crate::Result<()> {
     ensure_shared_instance_can_modify_project(instance_id, project, state)
         .await?;
-    crate::state::instances::commands::set_project_locked(
-        instance_id,
-        project,
-        locked,
-        state,
-    )
-    .await?;
+    state
+        .content
+        .set_project_locked(instance_id, project, locked)
+        .await?;
     crate::changes::instance(&state.pool, instance_id);
 
     Ok(())
@@ -315,12 +296,9 @@ async fn ensure_shared_instance_can_modify_project(
         return Ok(());
     }
 
-    let source_kind =
-        crate::state::instances::commands::content_source_kind_for_project_path(
-            instance_id,
-            project_path,
-            state,
-        )
+    let source_kind = state
+        .content
+        .content_source_kind_for_project_path(instance_id, project_path)
         .await?;
     if source_kind.is_some_and(ContentSourceKind::is_shared_instance_managed) {
         bail!(ContentProblem::SharedManaged);
@@ -334,12 +312,10 @@ async fn ensure_project_not_frozen(
     project_path: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    if crate::state::instances::commands::is_project_locked(
-        instance_id,
-        project_path,
-        state,
-    )
-    .await?
+    if state
+        .content
+        .is_project_locked(instance_id, project_path)
+        .await?
     {
         bail!(ContentProblem::Frozen);
     }

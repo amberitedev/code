@@ -22,7 +22,7 @@ impl InstanceContentSnapshot {
         instance_id: &str,
     ) -> crate::Result<Self> {
         let (content, modpack_content) = tokio::try_join!(
-            crate::state::list_content(instance_id, None, None, state),
+            state.content.list_content(instance_id, None, None),
             super::get_linked_modpack_content(state, instance_id, None),
         )?;
         // Offline the pack's page may be unknown; its files still list.

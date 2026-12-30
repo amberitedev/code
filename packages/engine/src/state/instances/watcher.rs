@@ -185,7 +185,7 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
                 {
                     *queued = false;
                 }
-                crate::state::sync_content_files(&instance_id, &state).await?;
+                state.content.sync_content_files(&instance_id).await?;
                 Ok(true)
             }
             .await;
@@ -199,9 +199,9 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
                     "Content reconciliation deferred: {error}"
                 );
             }
-            changes::content(&state, &instance_id);
+            changes::content(state.pool(), &instance_id);
             // The listing's read-only marks follow the index this sync just wrote.
-            changes::files(&state, &instance_id);
+            changes::files(state.pool(), &instance_id);
             match state.file_watcher.content_syncs.entry(instance_id.clone()) {
                 Entry::Occupied(mut entry) if *entry.get() => {
                     *entry.get_mut() = false
@@ -383,7 +383,9 @@ pub(crate) fn watch_instance_events(
                                                 && *x != CONFIG_DIRECTORY
                                         })
                                     {
-                                        Some(changes::content)
+                                        Some(|engine, id| {
+                                            changes::content(&engine.pool, id)
+                                        })
                                     } else {
                                         None
                                     };
@@ -412,11 +414,12 @@ pub(crate) fn watch_instance_events(
                         .iter()
                         .filter(|id| !changed_files.contains_key(*id))
                     {
-                        changes::files(&state, instance_id);
+                        changes::files(state.pool(), instance_id);
                     }
                     for (instance_id, names) in changed_files {
                         changes::paths(
-                            &state,
+                            state.pool(),
+                            &state.feeds,
                             &instance_id,
                             names.into_iter().collect(),
                         );
