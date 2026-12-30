@@ -106,6 +106,7 @@ pub async fn prove(
     stream
         .write_all(&[&ours[..], &program[..]].concat())
         .await?;
+    stream.flush().await?;
     let mut answer = [0; 32];
     stream.read_exact(&mut answer).await?;
     proof("agent")

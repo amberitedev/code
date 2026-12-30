@@ -28,6 +28,7 @@ public final class Proof {
         byte[] ours = new byte[RANDOM_BYTES];
         new SecureRandom().nextBytes(ours);
         out.write(ours);
+        out.flush();
         byte[] theirs = new byte[RANDOM_BYTES];
         in.readFully(theirs);
         byte[] proof = new byte[RANDOM_BYTES];
@@ -36,6 +37,7 @@ public final class Proof {
             throw new IOException("This is not the program that asked");
         }
         out.write(proof("agent", address, token, ours, theirs));
+        out.flush();
     }
 
     private static byte[] proof(String who, byte[] address, byte[] token, byte[] ours, byte[] theirs)
