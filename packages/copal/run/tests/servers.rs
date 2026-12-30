@@ -92,6 +92,16 @@ mod vanilla_1_7_10 {
         .await;
     }
 
+    #[tokio::test]
+    async fn never_runs_beside_another() {
+        super::run(
+            "vanilla-1.7.10",
+            &ONE_AT_A_TIME,
+            super::never_runs_beside_another,
+        )
+        .await;
+    }
+
     /// This happens before Minecraft loads, so it is the same for every server.
     #[tokio::test]
     async fn never_runs_without_a_record() {
@@ -471,6 +481,38 @@ async fn never_runs_without_a_record(name: &'static str) {
     })
     .await;
     assert_eq!(test.ended().await, End::Stopped, "{name}");
+}
+
+/// As when our record is lost. Before 1.16, Minecraft lets two servers run on one world.
+async fn never_runs_beside_another(name: &'static str) {
+    let test = Test::new(name);
+    let first = test.start(Duration::ZERO).await;
+    test.wait(&first, "take a connection", async |server| {
+        server.state().await.is_ok()
+    })
+    .await;
+    test.wait_until_ready(&first).await;
+    fs::remove_file(test.run_folder().join("process")).unwrap();
+
+    let second = test.start(Duration::ZERO).await;
+    let ended = until(Duration::from_secs(60), async || {
+        !second.is_running().unwrap()
+    })
+    .await;
+    let printed = fs::read_to_string(second.output()).unwrap();
+    // Nobody can find it any more, so it goes before anything can fail.
+    let answer = first.run("list").await;
+    // As a backup does.
+    let lock = fs::read(test.folder.join("copal-run.lock"));
+    first.stop().await.unwrap();
+    test.wait(&first, "stop", async |server| !server.is_running().unwrap())
+        .await;
+    assert!(ended, "{name}: {printed}");
+    assert!(printed.contains("Another server runs"), "{name}: {printed}");
+    assert!(!printed.contains("minecraft server"), "{name}: {printed}");
+    assert!(answer.is_ok(), "{name}: {answer:?}");
+    lock.unwrap();
+    assert_eq!(test.ended().await, End::NeverReady { report: None });
 }
 
 async fn takes_no_commands_in_its_last_save(name: &'static str) {

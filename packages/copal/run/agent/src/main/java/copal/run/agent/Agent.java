@@ -15,8 +15,9 @@ public final class Agent {
 
     public static void premain(String told, Instrumentation instrumentation) {
         int space = told.indexOf(' ');
+        String start = told.substring(0, space);
         File folder = new File(told.substring(space + 1));
-        if (!isRecorded(new File(folder, RECORDED + told.substring(0, space)))) {
+        if (!isRecorded(new File(folder, RECORDED + start))) {
             System.err.println("[copal-run] Nobody wrote down that this Java runs, so it ends");
             Runtime.getRuntime().halt(1);
         }
@@ -29,8 +30,14 @@ public final class Agent {
             try (InputStream file = Files.newInputStream(new File(folder, "agent.properties").toPath())) {
                 settings.load(file);
             }
+            boolean game = Boolean.parseBoolean(settings.getProperty("game"));
+            // People may play one game twice at once.
+            if (!game && !FolderLock.take(start)) {
+                System.err.println("[copal-run] Another server runs in this folder already, so this one ends");
+                Runtime.getRuntime().halt(1);
+            }
             End.watch(folder);
-            if (Boolean.parseBoolean(settings.getProperty("game"))) {
+            if (game) {
                 Minecraft.isGame();
             } else {
                 instrumentation.addTransformer(new ServerTransformer());
