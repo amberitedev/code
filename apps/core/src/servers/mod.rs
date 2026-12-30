@@ -156,6 +156,8 @@ pub struct Servers {
     live: Mutex<HashMap<String, Phase>>,
     /// Servers held for deletion, which never start again. Only taken while `live` is held.
     deleted: Mutex<HashSet<String>>,
+    /// Why a held server cannot start, where it is not an install. See [`Hold::because`].
+    held_because: Mutex<HashMap<String, String>>,
     /// Servers killed since they started.
     killed: Mutex<HashSet<String>>,
     /// Servers to start again once they stopped. A stop or a kill takes one out.
@@ -241,6 +243,7 @@ impl Servers {
             local_only,
             live: Mutex::new(HashMap::new()),
             deleted: Mutex::default(),
+            held_because: Mutex::default(),
             killed: Mutex::default(),
             restarting: Mutex::default(),
             copying: Mutex::default(),
@@ -355,6 +358,15 @@ impl Servers {
     /// Where the server is in its run, or `None` while it is off.
     pub fn phase(&self, id: &str) -> Option<Phase> {
         self.live().get(id).copied()
+    }
+
+    /// Why a held server cannot start, where someone has to do something first.
+    pub fn held_because(&self, id: &str) -> Option<String> {
+        self.held_because
+            .lock()
+            .expect("not poisoned")
+            .get(id)
+            .cloned()
     }
 
     fn set_phase(&self, id: &str, phase: Phase) {
@@ -526,7 +538,10 @@ impl Servers {
                 }
             }
             if installing {
-                return Err(ServerError::Installing);
+                return Err(self.held_because(id).map_or(
+                    ServerError::Installing,
+                    ServerError::StartFailed,
+                ));
             }
             if live.contains_key(id) {
                 return Err(ServerError::AlreadyRunning);
@@ -973,7 +988,8 @@ impl Servers {
     pub fn hold_for_deletion(&self, id: &str) -> Result<(), ServerError> {
         let live = self.live();
         self.owner_acted_locked(id);
-        if live.contains_key(id) {
+        // One that waits for someone to repair its world can go.
+        if live.contains_key(id) && self.held_because(id).is_none() {
             return Err(ServerError::AlreadyRunning);
         }
         self.deleted.lock().expect("not poisoned").insert(id.into());
@@ -1072,11 +1088,25 @@ impl Hold {
     pub fn id(&self) -> &str {
         &self.id
     }
+
+    /// Have a start fail with `reason` while this is held.
+    pub fn because(&self, reason: String) {
+        self.servers
+            .held_because
+            .lock()
+            .expect("not poisoned")
+            .insert(self.id.clone(), reason);
+    }
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
         let mut live = self.servers.live();
+        self.servers
+            .held_because
+            .lock()
+            .expect("not poisoned")
+            .remove(&self.id);
         if live.get(&self.id) == Some(&Phase::Installing) {
             live.remove(&self.id);
         }

@@ -82,6 +82,7 @@ walkdir = "2.5"
 zip = { workspace = true }
 
 [dev-dependencies]
+copal-files = { workspace = true, features = ["crash-test"] }
 engine = { workspace = true, features = ["testing"] }
 sharing = { workspace = true, features = ["testing"] }
 sharing-storage = { workspace = true, features = ["testing"] }

@@ -197,13 +197,18 @@ pub fn read_server_file(path: &Path) -> io::Result<String> {
         .and_then(regular)?
         .take(1024 * 1024)
         .read_to_end(&mut bytes)?;
-    Ok(String::from_utf8(bytes).unwrap_or_else(|error| {
+    Ok(server_file_text(bytes))
+}
+
+/// The text of a server file, whatever wrote it. Minecraft before 1.20 wrote Latin-1.
+pub fn server_file_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|error| {
         let char = |&byte: &u8| match byte {
             0..=0x7f => char::from(byte).to_string(),
             _ => format!("\\u{byte:04x}"),
         };
         error.as_bytes().iter().map(char).collect()
-    }))
+    })
 }
 
 /// Create or replace a file in a server folder, once the open handle is known to be a plain file,

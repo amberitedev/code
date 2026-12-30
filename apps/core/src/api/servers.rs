@@ -506,7 +506,8 @@ async fn server(
     });
     Ok(Server {
         net: net(state, &row),
-        installing: phase == Some(Phase::Installing),
+        installing: phase == Some(Phase::Installing)
+            && state.servers.held_because(&row.id).is_none(),
         needs_setup: !installed,
         linked_instance,
         uploaded_modpack,

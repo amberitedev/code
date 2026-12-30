@@ -11,11 +11,11 @@
 //! disk.
 //!
 //! Every backup holds `core-backup.json`, naming the world folders and settings files it speaks
-//! for. A restore reads and checks the whole backup first, moves exactly those roots aside into
-//! a folder of its own in `backups/<server>/`, which servers cannot reach, unpacks the backup in
-//! their place, and puts the old ones back if that fails. Its journal lets a Core that stopped
-//! midway put them back when it starts, before the server can. A backup is checked by the rules
-//! a restore applies before it counts as made.
+//! for. A restore reads and checks the whole backup first, and then replaces exactly those roots in
+//! one `TxFileSystem` transaction, which a Core that stopped midway takes back when it starts, before
+//! the server can. A server whose restore can be neither finished nor taken back stays stopped until
+//! another restore, which keeps everything that is there. A backup is checked by the rules a restore
+//! applies before it counts as made.
 //!
 //! Each server has [`SLOTS`] backup slots, split between scheduled and manual backups as the App's
 //! backup settings show them (default: daily, keeping 7, leaving 8 manual slots). The schedule
@@ -45,16 +45,18 @@ use tokio::sync::{Notify, broadcast};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use copal_files::{Folder, archive};
+use copal_files::{Folder, TxError, TxFileSystem, archive};
 use engine::{disk_room::LIMITS, server_files, util::io::sync_dir};
+use rsfx::{PlatformError, SystemErrorTag};
 
 use crate::{
     access::{activity, now},
     daemon::paths::Paths,
     servers::{
-        Phase, RESUMES_WITHIN, ServerError, Servers, players, properties,
+        Hold, Phase, RESUMES_WITHIN, ServerError, Servers,
+        launch::server_file_text, players, properties, server_rows,
     },
-    util::{if_present, write_json},
+    util::if_present,
 };
 use records::{Kind, OpKind, OpState, Operation};
 pub use space::enough_space;
@@ -68,8 +70,11 @@ const PAUSE: Duration = Duration::from_secs(600);
 const SAVES_WITHIN: Duration = Duration::from_secs(120);
 /// What a backup holds, inside it.
 const MANIFEST: &str = "core-backup.json";
-/// A restore's journal, in its folder.
-const JOURNAL: &str = "swap.json";
+/// A folder in the folder of a server whose restore can be neither finished nor undone, with the
+/// files of that restore. The server does not start until another restore moves it away.
+const UNFINISHED: &str = ".restore-unfinished";
+/// What the folder is called, before the date, that keeps what was there then.
+const KEPT: &str = "before-restore-";
 /// Backup slots per server, scheduled and manual together: what the App's backups page shows.
 pub const SLOTS: u32 = 15;
 /// Pre-update backups kept per server.
@@ -87,6 +92,12 @@ pub enum Error {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// The server's folder may be half old and half new, until undoing the restore works.
+    #[error("{0}")]
+    HalfRestored(String),
+    /// As [`Self::HalfRestored`], and it cannot be undone any more.
+    #[error("{0}")]
+    Mixed(String),
     #[error(transparent)]
     Server(#[from] ServerError),
     #[error(transparent)]
@@ -95,6 +106,28 @@ pub enum Error {
     Zip(#[from] zip::result::ZipError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+}
+
+impl From<TxError> for Error {
+    fn from(error: TxError) -> Self {
+        match error {
+            TxError::Platform(error) => Self::Io(io::Error::other(error)),
+            TxError::Conflict { path, undone: true } => {
+                Self::Conflict(format!(
+                    "{path} in the server's folder was changed while the backup was restored, so the old world is back, with that change. Restore the backup again when nothing changes the folder."
+                ))
+            }
+            TxError::Conflict {
+                path,
+                undone: false,
+            } => Self::Mixed(format!(
+                "{path} was changed while a restore was undone"
+            )),
+            TxError::Unfinished(error) => Self::HalfRestored(format!(
+                "Restoring a backup stopped halfway, and the old world could not be put back yet. Nothing was deleted, and the server stays stopped until this works. Close every program that uses the server's folder, then restore the backup again or restart Core. ({error})"
+            )),
+        }
+    }
 }
 
 /// The backup engine. One per Core.
@@ -112,8 +145,8 @@ pub struct Backups {
     /// Held while copying a server, for a backup or a download of its world.
     copying: tokio::sync::Mutex<()>,
     /// Servers a restore could not put back, held so they never start on a half-restored world
-    /// until someone looks (the old files are in the restore's folder).
-    stuck: Mutex<Vec<crate::servers::Hold>>,
+    /// until a restore works again.
+    stuck: Mutex<HashMap<String, Hold>>,
 }
 
 impl Backups {
@@ -135,7 +168,7 @@ impl Backups {
             copying: tokio::sync::Mutex::new(()),
             stuck: Mutex::default(),
         });
-        backups.recover_restores().await;
+        backups.recover_restores().await?;
         for operation in records::fail_interrupted(&backups.db).await? {
             if operation.kind == OpKind::Create {
                 let _ = std::fs::remove_file(
@@ -168,40 +201,34 @@ impl Backups {
         self.paths.backup(server_id, backup_id)
     }
 
-    /// Where a restore keeps what it moved aside.
-    fn restore_folder(&self, server_id: &str) -> PathBuf {
-        self.paths
-            .backups()
-            .join(server_id)
-            .join(format!("restore-{}", Uuid::new_v4().simple()))
-    }
-
     /// Undo every restore a stopped Core left midway. One of a server that may run is undone once
     /// it is off, which this does not wait for.
-    async fn recover_restores(self: &Arc<Self>) {
-        let Ok(servers) = std::fs::read_dir(self.paths.backups()) else {
-            return;
-        };
-        for server in servers.filter_map(Result::ok) {
-            let Ok(server_id) = server.file_name().into_string() else {
+    async fn recover_restores(self: &Arc<Self>) -> Result<(), Error> {
+        for server_id in server_rows::ids(&self.db).await? {
+            let root = self.paths.server(&server_id);
+            if !root.join(copal_files::TX_FOLDER).exists()
+                && !root.join(UNFINISHED).exists()
+            {
                 continue;
-            };
+            }
             let may_run = self.servers.phase(&server_id).is_some();
-            let recover = Arc::clone(self).recover_restores_of(server_id);
+            // Waiting for nothing but leftovers could keep the server from restarting.
+            if may_run && !is_half_restored(&root).await.unwrap_or(true) {
+                continue;
+            }
+            let recover = Arc::clone(self).recover_restore_of(server_id);
             if may_run {
                 tokio::spawn(recover);
             } else {
                 recover.await;
             }
         }
+        Ok(())
     }
 
     /// [`recover_restores`](Self::recover_restores) of one server, holding it meanwhile. One
     /// whose restore cannot be undone stays held.
-    async fn recover_restores_of(self: Arc<Self>, server_id: String) {
-        if self.restores_left(&server_id).is_empty() {
-            return;
-        }
+    async fn recover_restore_of(self: Arc<Self>, server_id: String) {
         let hold = loop {
             self.servers
                 .until(|servers| servers.phase(&server_id).is_none())
@@ -215,57 +242,28 @@ impl Backups {
                 }
             }
         };
-        for stage in self.restores_left(&server_id) {
-            let root = self.paths.server(&server_id);
-            let undone = tokio::task::spawn_blocking(move || {
-                let folder = Folder::open(&root)?;
-                undo(&folder, &stage)
-            })
-            .await
-            .map_err(io::Error::other)
-            .map_err(Error::from)
-            .and_then(|result| result);
-            match undone {
-                Ok(()) => {
-                    info!(server = %server_id, "undid a restore Core stopped during")
-                }
-                Err(error) => {
-                    warn!(server = %server_id, %error, "could not undo a restore; the server stays stopped and its old files are in backups");
-                    // A crash restart would wait for it forever.
-                    self.servers.owner_acted(&server_id);
-                    self.stuck.lock().expect("not poisoned").push(hold);
-                    return;
-                }
+        hold.because(
+            "A restore that was cut short is being undone. Try again in a moment."
+                .into(),
+        );
+        match settled(&self.paths.server(&server_id)).await {
+            Ok(_) => {
+                info!(server = %server_id, "cleared up a restore Core stopped during")
+            }
+            Err(error) => {
+                // A crash restart would wait for it forever.
+                self.servers.owner_acted(&server_id);
+                self.keep_stopped(hold, &error);
             }
         }
     }
 
-    /// The folders of the server's restores that did not get to their end. Clears away those that
-    /// did.
-    fn restores_left(&self, server_id: &str) -> Vec<PathBuf> {
-        let Ok(entries) =
-            std::fs::read_dir(self.paths.backups().join(server_id))
-        else {
-            return Vec::new();
-        };
-        entries
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with("restore-"))
-            })
-            .map(|entry| entry.path())
-            .filter(|stage| stage.is_dir())
-            .filter(|stage| {
-                let done = is_done(stage);
-                if done && let Err(error) = discard(stage) {
-                    warn!(server = %server_id, %error, "could not remove what a finished restore left");
-                }
-                !done
-            })
-            .collect()
+    /// Hold a server that a restore left half done, and say so when someone starts it.
+    fn keep_stopped(&self, hold: Hold, error: &Error) {
+        warn!(server = %hold.id(), %error, "a restore was not finished or undone; the server stays stopped");
+        hold.because(error.to_string());
+        let id = hold.id().to_owned();
+        self.stuck.lock().expect("not poisoned").insert(id, hold);
     }
 
     /// Half-written zips and world downloads a stopped Core left behind.
@@ -347,7 +345,9 @@ impl Backups {
                     "There is no finished backup {backup_id}."
                 ))
             })?;
-        if self.servers.phase(server_id).is_some() {
+        if self.servers.phase(server_id).is_some()
+            && self.servers.held_because(server_id).is_none()
+        {
             return Err(Error::Conflict(
                 "Stop the server before restoring a backup.".into(),
             ));
@@ -603,6 +603,9 @@ impl Backups {
         destination: &Path,
         progress: impl Fn(f64) + Send + 'static,
     ) -> Result<u64, Error> {
+        if let Some(half_restored) = self.servers.held_because(server_id) {
+            return Err(Error::Conflict(half_restored));
+        }
         let folder = Arc::new(Folder::open(&self.paths.server(server_id))?);
         // Taken before the phase is read, so an install that lets go of the server right after
         // never lets a start in under the copy.
@@ -673,42 +676,75 @@ impl Backups {
     /// start meanwhile.
     async fn run_restore(&self, operation: &Operation) -> Result<(), Error> {
         let server_id = &operation.server_id;
-        self.back_up_before_restore(server_id).await?;
-        let hold =
-            self.servers.hold(server_id).map_err(|error| match error {
-                ServerError::AlreadyRunning => Error::Conflict(
-                    "Stop the server before restoring a backup.".into(),
-                ),
-                error => error.into(),
-            })?;
-        self.not_installing(server_id)?;
-        let _copying = self.copying.lock().await;
-        let zip = self.file(server_id, &operation.backup_id);
         let root = self.paths.server(server_id);
-        let folder = Arc::new(Folder::open(&root)?);
-        let stage = self.restore_folder(server_id);
-        let restoring = async {
-            // One may have started and failed since.
-            self.not_installing(server_id)?;
-            let stage = stage.clone();
-            tokio::task::spawn_blocking(move || {
-                restore(&folder, &root, &stage, &zip)
-            })
-            .await
-            .map_err(io::Error::other)?
+        let hold = match self.unstuck(server_id, &root).await? {
+            // It has no whole world to back up. What it has is kept instead.
+            Some(hold) => hold,
+            None => {
+                self.back_up_before_restore(server_id).await?;
+                self.servers.hold(server_id).map_err(|error| match error {
+                    ServerError::AlreadyRunning => Error::Conflict(
+                        "Stop the server before restoring a backup.".into(),
+                    ),
+                    error => error.into(),
+                })?
+            }
         };
-        let result = engine::install::between(
-            self.servers.engine(),
-            server_id,
-            restoring,
-        )
+        let zip = self.file(server_id, &operation.backup_id);
+        // Until it is held, so no download of the world is made while it is undone.
+        let _copying = self.copying.lock().await;
+        let result = async {
+            self.not_installing(server_id)?;
+            let restoring = async {
+                // One may have started and failed since.
+                self.not_installing(server_id)?;
+                restore(&root, &zip).await
+            };
+            engine::install::between(
+                self.servers.engine(),
+                server_id,
+                restoring,
+            )
+            .await
+        }
         .await;
-        // Its folder outlives a restore only when what it moved aside could not be put back.
-        if result.is_err() && stage.exists() {
-            warn!(server = %server_id, stage = %stage.display(), "a failed restore could not put the old files back; the server stays stopped");
-            self.stuck.lock().expect("not poisoned").push(hold);
+        match &result {
+            Ok(()) => {}
+            Err(mixed @ Error::Mixed(_)) => self.keep_stopped(hold, mixed),
+            Err(failed) => match settled(&root).await {
+                Err(error) => self.keep_stopped(hold, &error),
+                Ok(_) if matches!(failed, Error::HalfRestored(_)) => {
+                    return Err(Error::Conflict(
+                        "Another program used the server's folder, so the backup was not restored and the old world is back. Close that program, then restore the backup again."
+                            .into(),
+                    ));
+                }
+                Ok(_) => {}
+            },
         }
         result
+    }
+
+    /// The hold on a server whose last restore can neither be finished nor undone. `None` when the
+    /// server is as it should be, also when that only came true now.
+    async fn unstuck(
+        &self,
+        server_id: &str,
+        root: &Path,
+    ) -> Result<Option<Hold>, Error> {
+        let Some(hold) =
+            self.stuck.lock().expect("not poisoned").remove(server_id)
+        else {
+            return Ok(None);
+        };
+        match settled(root).await {
+            Ok(_) => Ok(None),
+            Err(Error::Mixed(_)) => Ok(Some(hold)),
+            Err(error) => {
+                self.keep_stopped(hold, &error);
+                Err(error)
+            }
+        }
     }
 
     /// Back the current world up before a restore replaces it, as a pre-update backup under the
@@ -1271,46 +1307,74 @@ fn write_zip(
     Ok(())
 }
 
-/// How far a restore got, in its journal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Step {
-    /// Moving the roots aside: those in `old/` were moved, the rest are as they were.
-    Aside,
-    /// Unpacking: every root is the backup's, or partly so, and the old ones are in `old/`.
-    Unpack,
-    Done,
-}
-
-/// A restore's journal: the roots it replaces and how far it got. On disk before each step, and
-/// each step before the next one's journal.
-#[derive(Debug, Serialize, Deserialize)]
-struct Journal {
-    v: u32,
-    roots: Vec<String>,
-    step: Step,
-}
-
-impl Journal {
-    fn write(&self, stage: &Path) -> io::Result<()> {
-        write_json(&stage.join(JOURNAL), self)
+/// The server folder at `root`, with a restore that was cut short undone, or an error when that
+/// cannot be done.
+async fn settled(root: &Path) -> Result<TxFileSystem, Error> {
+    match open_files(root).await {
+        // Only the journal is data.
+        Err(TxError::Unfinished(error))
+            if error.tag() == Some(SystemErrorTag::InvalidData) =>
+        {
+            Err(mixed(root, "its journal is damaged"))
+        }
+        Err(TxError::Conflict { path, .. }) => {
+            Err(mixed(root, &format!("{path} was changed")))
+        }
+        Ok(_) if root.join(UNFINISHED).exists() => {
+            Err(mixed(root, "it was not repaired yet"))
+        }
+        files => Ok(files?),
     }
 }
 
-/// Replace the worlds and settings in `folder` (at `root`) with those in the backup at `zip`,
-/// keeping what it replaces in `stage` until it is done.
-///
-/// Every entry is read through first, which checks it against the manifest and its checksum
-/// against the archive, before anything moves. Then each root the manifest names is moved into
-/// `stage/old/`, a folder only Core can reach on the same disk, and the backup is unpacked in
-/// their place. If that fails the old roots are moved back; if even that fails, `stage` is kept
-/// with its journal, and [`undo`] finishes the job.
-fn restore(
-    folder: &Folder,
-    root: &Path,
-    stage: &Path,
-    zip: &Path,
-) -> Result<(), Error> {
+async fn open_files(root: &Path) -> Result<TxFileSystem, TxError> {
+    let folder = Folder::open(root).map_err(|error| {
+        TxError::Platform(PlatformError::from_io("Backups", "open", error))
+    })?;
+    let marked = root.to_owned();
+    TxFileSystem::builder(folder)
+        .on_conflict(move |_| mark(&marked))
+        .make()
+        .await
+}
+
+/// The error for a restore that can be neither finished nor undone. Its damaged journal or
+/// [`UNFINISHED`] says so after Core restarts too, until a restore works.
+fn mixed(root: &Path, why: &str) -> Error {
+    warn!(root = %root.display(), why, "a restore can be neither finished nor undone");
+    Error::Mixed(format!(
+        "A restore of this server was cut short, and it can be neither finished nor undone. Its world may be half old and half new, so the server stays stopped. Nothing was deleted: everything is still in {}. What has no place there any more has a name ending in .old or in .old and a number, or is in the folder {} or {UNFINISHED}. To go on, restore a backup, such as the newest one called Before restore, which is the world from before. The worlds and settings that are there now then move into a folder in it, named {KEPT} and the date, and are kept.",
+        root.display(),
+        copal_files::TX_FOLDER,
+    ))
+}
+
+/// Whether the server folder at `root` may be half old and half new.
+async fn is_half_restored(root: &Path) -> io::Result<bool> {
+    let root = root.to_owned();
+    blocking(move || {
+        let folder = Folder::open(&root)?;
+        Ok(folder.exists(UNFINISHED) || TxFileSystem::is_half_done(&folder)?)
+    })
+    .await
+}
+
+/// Make [`UNFINISHED`] in the server folder at `root`.
+fn mark(root: &Path) -> io::Result<()> {
+    let folder = Folder::open(root)?;
+    folder.create_dir_all(UNFINISHED)?;
+    folder.sync_beside(UNFINISHED)
+}
+
+/// A backup that was read through, checked against its manifest and against each file's checksum.
+struct Checked {
+    archive: zip::ZipArchive<std::fs::File>,
+    manifest: Manifest,
+    /// Every file and folder in it, and whether it is a folder.
+    entries: Vec<(String, bool)>,
+}
+
+fn check(root: &Path, zip: &Path) -> Result<Checked, Error> {
     let mut archive = zip::ZipArchive::new(std::fs::File::open(zip)?)?;
     let entries = archive::entries(&mut archive, LIMITS.max_entries).map_err(
         |error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()),
@@ -1335,184 +1399,167 @@ fn restore(
             "This backup holds {path}, which it does not name."
         )));
     }
+    if let Some((world, _)) = entries
+        .iter()
+        .find(|(path, is_dir)| !is_dir && manifest.worlds.contains(path))
+    {
+        return Err(Error::Conflict(format!(
+            "In this backup the world {world} is a file."
+        )));
+    }
     let mut size = 0u64;
     for index in 0..archive.len() {
         // Read to the end, so a damaged entry fails its checksum now.
         size += io::copy(&mut archive.by_index(index)?, &mut io::sink())?;
     }
     enough_space(size, space::free(root)?)?;
-
-    // Before the stage: once that exists, the server is held until the restore is undone.
-    let whitelist = manifest
-        .settings
-        .iter()
-        .any(|name| name == "server.properties")
-        .then(|| players::whitelist_settings(root))
-        .transpose()?;
-    std::fs::create_dir_all(stage)?;
-    let aside = Folder::open(stage)?;
-    let roots: Vec<String> = manifest.roots().cloned().collect();
-    let journal = |step| {
-        Journal {
-            v: 1,
-            roots: roots.clone(),
-            step,
-        }
-        .write(stage)
-    };
-    let result = (|| -> Result<(), Error> {
-        sync_dir(stage.parent().expect("a stage is in a folder"))?;
-        journal(Step::Aside)?;
-        for path in &roots {
-            if is_there(folder, path)? {
-                move_synced(folder, path, &aside, &format!("old/{path}"))?;
-            }
-        }
-        journal(Step::Unpack)?;
-        for (index, (path, is_dir)) in entries.iter().enumerate() {
-            if path == MANIFEST {
-                continue;
-            }
-            if *is_dir {
-                folder.create_dir_all(path)?;
-            } else {
-                folder.write(path, &mut archive.by_index(index)?)?;
-            }
-        }
-        if let Some(whitelist) = &whitelist {
-            properties::patch(root, whitelist)?;
-        }
-        journal(Step::Done)?;
-        Ok(())
-    })();
-    // Windows cannot remove a folder that is open.
-    drop(aside);
-    match result {
-        Ok(()) => {
-            if let Err(error) = discard(stage) {
-                warn!(stage = %stage.display(), %error, "could not remove a finished restore's folder");
-            }
-            Ok(())
-        }
-        Err(error) => {
-            if let Err(undo_error) = undo(folder, stage) {
-                warn!(stage = %stage.display(), error = %undo_error, "could not put back what a failed restore moved aside");
-            }
-            Err(error)
-        }
-    }
-}
-
-/// Put back what the restore in `stage` moved aside, by its journal, and remove `stage`. Run on
-/// a restore that failed, and on start for one a stopped Core left midway. `stage` is kept when
-/// this fails, and running it again goes on from there.
-fn undo(folder: &Folder, stage: &Path) -> Result<(), Error> {
-    let mut journal: Journal = match std::fs::read(stage.join(JOURNAL)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
-            Error::Conflict(format!(
-                "The restore's journal is unreadable: {error}"
-            ))
-        })?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            lost_journal(folder, stage)?
-        }
-        Err(error) => return Err(error.into()),
-    };
-    if journal.step == Step::Unpack {
-        // What is at a root is the backup's, or a part of it.
-        for path in &journal.roots {
-            folder.remove(path)?;
-            folder.sync_beside(path)?;
-        }
-        // From here a root can be an old one put back, which another try must not remove.
-        journal.step = Step::Aside;
-        journal.write(stage)?;
-    }
-    if journal.step == Step::Aside {
-        let aside = Folder::open(stage)?;
-        for path in &journal.roots {
-            let kept = format!("old/{path}");
-            if is_there(&aside, &kept)? {
-                move_synced(&aside, &kept, folder, path)?;
-            } else {
-                // An earlier try may have moved it and stopped before the sync.
-                folder.sync_beside(path)?;
-            }
-        }
-    }
-    discard(stage)?;
-    Ok(())
-}
-
-/// Whether a restore got to its end, so nothing of it is to undo.
-fn is_done(stage: &Path) -> bool {
-    std::fs::read(stage.join(JOURNAL))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Journal>(&bytes).ok())
-        .is_some_and(|journal| journal.step == Step::Done)
-}
-
-/// The journal of a restore that has none. One that stopped before its journal moved nothing. If
-/// `old/` holds something all the same, that may be the only copy of a world: it goes back when
-/// nothing is in its place, and otherwise stays where it is, for a person to look at.
-fn lost_journal(folder: &Folder, stage: &Path) -> Result<Journal, Error> {
-    let old = stage.join("old");
-    let kept = || {
-        Error::Conflict(format!(
-            "The restore's journal is gone, so the old files it moved aside were left in {}",
-            old.display()
-        ))
-    };
-    let mut roots = Vec::new();
-    match std::fs::read_dir(&old) {
-        Ok(entries) => {
-            for entry in entries {
-                let name =
-                    entry?.file_name().into_string().map_err(|_| kept())?;
-                if is_there(folder, &name)? {
-                    return Err(kept());
-                }
-                roots.push(name);
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    Ok(Journal {
-        v: 1,
-        roots,
-        step: Step::Aside,
+    Ok(Checked {
+        archive,
+        manifest,
+        entries,
     })
 }
 
-/// Whether something is at `path`. Unlike [`Folder::exists`], failing to look is no answer: a world
-/// taken for missing is not moved aside, or deleted with the stage.
-fn is_there(folder: &Folder, path: &str) -> io::Result<bool> {
-    match folder.metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+/// Replace the worlds and settings in the server folder at `root` with those in the backup at
+/// `zip`: all of them, or none when it fails or Core stops.
+///
+/// What is there now and in no backup moves into a folder of its own and is kept: everything where
+/// an earlier restore left something nobody can finish or undo, and otherwise a world of the backup
+/// that the server does not use now, as the backup before a restore holds only the one it uses.
+async fn restore(root: &Path, zip: &Path) -> Result<(), Error> {
+    let backup = {
+        let (root, zip) = (root.to_owned(), zip.to_owned());
+        blocking(move || check(&root, &zip)).await?
+    };
+    let (files, mixed_before) = match settled(root).await {
+        Ok(files) => (files, false),
+        Err(Error::Mixed(_)) => (set_aside(root).await?, true),
+        Err(error) => return Err(error),
+    };
+    let kept =
+        format!("{KEPT}{}", chrono::Local::now().format("%Y-%m-%d-%H%M%S"));
+    let settings = {
+        let root = root.to_owned();
+        blocking(move || {
+            let used = worlds(&Folder::open(&root)?);
+            Ok::<_, Error>((settings(backup, &root)?, used))
+        })
+        .await?
+    };
+    let ((backup, properties), used) = settings;
+    let Checked {
+        archive,
+        manifest,
+        entries,
+    } = backup;
+    let archive = Arc::new(Mutex::new(archive));
+    let entries = Arc::new(entries);
+    let restored = files
+        .with_transaction(async |tx| {
+            if mixed_before {
+                tx.rename(UNFINISHED, &format!("{kept}/{UNFINISHED}"))
+                    .await?;
+            }
+            for path in manifest.roots() {
+                let backed_up = !mixed_before
+                    && (used.contains(path)
+                        || manifest.settings.contains(path));
+                let gone = if backed_up {
+                    tx.remove(path).await
+                } else {
+                    tx.rename(path, &format!("{kept}/{path}")).await
+                };
+                match gone {
+                    Err(TxError::Platform(error))
+                        if error.tag() == Some(SystemErrorTag::NotFound) => {}
+                    Ok(()) if !backed_up => {
+                        info!(root = %root.display(), "a restore moves {path} to {kept}, as no backup holds it");
+                    }
+                    gone => gone?,
+                }
+            }
+            for world in &manifest.worlds {
+                let inside = format!("{world}/");
+                if !entries
+                    .iter()
+                    .any(|(path, _)| path == world || path.starts_with(&inside))
+                {
+                    continue;
+                }
+                let (archive, entries) =
+                    (Arc::clone(&archive), Arc::clone(&entries));
+                tx.write_directory(world, move |folder| {
+                    let mut archive = archive.lock().expect("not poisoned");
+                    for (index, (path, is_dir)) in entries.iter().enumerate() {
+                        let Some(path) = path.strip_prefix(&inside) else {
+                            continue;
+                        };
+                        if *is_dir {
+                            folder.create_dir_all(path)?;
+                        } else {
+                            folder
+                                .write(path, &mut archive.by_index(index)?)?;
+                        }
+                    }
+                    Ok::<_, Error>(())
+                })
+                .await?;
+            }
+            if let Some(properties) = properties {
+                tx.write_file("server.properties", io::Cursor::new(properties))
+                    .await?;
+            }
+            Ok(())
+        })
+        .await;
+    match restored {
+        Err(Error::Mixed(why)) => Err(mixed(root, &why)),
+        restored => restored,
     }
 }
 
-/// Move `from` to `to` in `other`, and wait until both folders have it on disk.
-fn move_synced(
-    folder: &Folder,
-    from: &str,
-    other: &Folder,
-    to: &str,
-) -> io::Result<()> {
-    folder.move_to(from, other, to)?;
-    other.sync_beside(to)?;
-    folder.sync_beside(from)
+/// The backup's `server.properties`, with the whitelist as the server has it now.
+fn settings(
+    mut backup: Checked,
+    root: &Path,
+) -> Result<(Checked, Option<Vec<u8>>), Error> {
+    const NAME: &str = "server.properties";
+    if !backup.entries.iter().any(|(path, _)| path == NAME) {
+        return Ok((backup, None));
+    }
+    let mut bytes = Vec::new();
+    backup.archive.by_name(NAME)?.read_to_end(&mut bytes)?;
+    let properties = properties::patched(
+        &server_file_text(bytes),
+        &players::whitelist_settings(root)?,
+    );
+    Ok((backup, Some(properties.into_bytes())))
 }
 
-/// Remove the folder of a restore that is done or undone. Its journal goes last: `old/` without
-/// one is kept (see [`lost_journal`]).
-fn discard(stage: &Path) -> io::Result<()> {
-    if_present(std::fs::remove_dir_all(stage.join("old")))?;
-    sync_dir(stage)?;
-    std::fs::remove_dir_all(stage)
+/// Move what a restore left behind that nobody can read to [`UNFINISHED`], so a new restore can
+/// run. The server stays stopped: that restore takes [`UNFINISHED`] away as it takes effect.
+async fn set_aside(root: &Path) -> Result<TxFileSystem, Error> {
+    let folder = root.to_owned();
+    blocking(move || {
+        let folder = Folder::open(&folder)?;
+        if folder.exists(copal_files::TX_FOLDER) {
+            let aside = format!("{UNFINISHED}/{}", Uuid::new_v4().simple());
+            folder.rename(copal_files::TX_FOLDER, &aside)?;
+            folder.sync_beside(&aside)?;
+            folder.sync_beside(copal_files::TX_FOLDER)?;
+        }
+        Ok::<_, io::Error>(())
+    })
+    .await?;
+    Ok(open_files(root).await?)
+}
+
+async fn blocking<T: Send + 'static, E: From<io::Error> + Send + 'static>(
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)?
 }
 
 #[cfg(test)]
