@@ -66,7 +66,7 @@ pub(crate) async fn prepare_instance_update_backup(
                 .with_files(async {
                     if state
                         .process_manager
-                        .is_running(&metadata.instance.id, state.pool())
+                        .is_running(&metadata.instance.id)
                         .await?
                     {
                         bail!(ErrorKind::InputError(
@@ -672,7 +672,7 @@ pub(crate) async fn restore_instance_update(
         return Ok(());
     }
     let _lease = state.content_store.lease().await;
-    if state.process_manager.is_running(instance_id, state.pool()).await? {
+    if state.process_manager.is_running(instance_id).await? {
         bail!(ErrorKind::InputError(
             "stop this instance before restoring its content".to_string(),
         ));
@@ -1110,10 +1110,7 @@ pub(crate) async fn reset_orphaned_install_stages(
             crate::state::InstanceInstallStage::MinecraftInstalling
                 | crate::state::InstanceInstallStage::PackInstalling
         ) || !state.workflows.runs.for_instance(&instance.id).is_empty()
-            || state
-                .process_manager
-                .is_running(&instance.id, state.pool())
-                .await?
+            || state.process_manager.is_running(&instance.id).await?
         {
             continue;
         }

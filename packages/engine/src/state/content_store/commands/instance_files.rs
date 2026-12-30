@@ -233,7 +233,7 @@ impl ContentStore {
         for instance in
             crate::state::instances::load_instance_rows(&self.pool).await?
         {
-            if processes.is_running(&instance.id, &self.pool).await? {
+            if processes.is_running(&instance.id).await? {
                 return Ok(true);
             }
         }

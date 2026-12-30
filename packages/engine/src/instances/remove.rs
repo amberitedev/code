@@ -23,7 +23,7 @@ impl Instances {
                 .store
                 .with_files(async {
                     let _store_lease = self.store.lease().await;
-                    if self.processes.is_running(instance_id, &self.pool)
+                    if self.processes.is_running(instance_id)
                     .await?
                     {
                         bail!(ErrorKind::InputError(

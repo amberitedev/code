@@ -409,7 +409,12 @@ impl Engine {
             secrets.unwrap_or_else(|| Arc::new(NoSecrets)),
         );
         let file_watcher = Arc::new(file_watcher);
-        let process_manager = Arc::new(ProcessManager::new());
+        let process_manager = Arc::new(ProcessManager::new(
+            pool.clone(),
+            directories.clone(),
+            feeds.clone(),
+            worlds.clone(),
+        ));
         let icons = Icons::new(
             directories.caches_dir().join("icons"),
             Arc::clone(&io_semaphore),

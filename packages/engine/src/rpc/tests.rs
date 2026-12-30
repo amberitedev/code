@@ -330,7 +330,9 @@ async fn the_instance_list_shows_a_game_s_play_time_once_it_exits() {
     let rows = instances.next().await.unwrap().unwrap();
     assert_eq!(rows[0].recent_time_played, 0);
 
-    crate::state::record_exit(&engine, "mine", uuid::Uuid::new_v4(), None, 90)
+    engine
+        .process_manager
+        .record_exit("mine", uuid::Uuid::new_v4(), None, 90)
         .await;
     list_until(&mut instances, |rows| rows[0].recent_time_played == 90).await;
 }
@@ -349,7 +351,7 @@ async fn play_time_saved_during_a_game_reaches_the_instance_list() {
     )
     .await
     .unwrap();
-    crate::changes::play(&engine);
+    crate::changes::play(engine.pool());
     list_until(&mut instances, |rows| rows[0].recent_time_played == 60).await;
 }
 

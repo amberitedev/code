@@ -81,7 +81,7 @@ pub(crate) async fn instance_is_running(
 ) -> engine::Result<bool> {
     state
         .process_manager
-        .is_running(&metadata.instance.id, state.pool())
+        .is_running(&metadata.instance.id)
         .await
 }
 
