@@ -211,7 +211,6 @@ function session(sessionId: string, userId: string) {
 		created: now,
 		last_login: now,
 		expires: '2099-01-01',
-		refresh_expires: '2099-01-01',
 		user_agent: 'cpu check',
 		ip: '127.0.0.1',
 	})
@@ -316,7 +315,7 @@ const notifications = Array.from({ length: 6 * RUNS.length }, (_, i) => {
 	)
 	return named(`n${i}`)
 })
-const sessions = Array.from({ length: 3 * RUNS.length }, (_, i) => {
+const sessions = Array.from({ length: 2 * RUNS.length }, (_, i) => {
 	const { token, statement } = session(named(`extra${i}`), named('owner'))
 	statements.push(statement)
 	return { id: named(`extra${i}`), token }
@@ -487,10 +486,7 @@ async function calls() {
 		attempt('DeleteSession', { id: sessions[i]!.id }, owner),
 	)
 	await measure('LogOut', RUNS, (i) =>
-		attempt('LogOut', undefined, sessions[2 * RUNS.length + i]!.token),
-	)
-	await measure('RefreshSession', RUNS, (i) =>
-		attempt('RefreshSession', undefined, sessions[RUNS.length + i]!.token),
+		attempt('LogOut', undefined, sessions[RUNS.length + i]!.token),
 	)
 	await measure('SignInWithMinecraft (new account)', RUNS, (i) =>
 		attempt('SignInWithMinecraft', { proof: proofOf(`new${i}`) }),

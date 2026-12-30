@@ -99,7 +99,6 @@ mod tests {
     fn credentials() -> ModrinthCredentials {
         ModrinthCredentials {
             session: "imported-session".into(),
-            expires: chrono::Utc::now() + chrono::Duration::days(1),
             user_id: "imported-user".into(),
             active: true,
         }

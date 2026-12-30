@@ -14,7 +14,6 @@ pub async fn save_session(
 ) -> engine::Result<()> {
     let creds = ModrinthCredentials {
         session: session.session,
-        expires: chrono::Utc::now() + chrono::Duration::weeks(2),
         user_id: session.user_id,
         active: true,
     };
@@ -107,25 +106,6 @@ async fn reconnect_friends(
     Ok(())
 }
 
-#[tracing::instrument(skip(state, presence))]
-pub async fn get_credentials(
-    state: &Desktop,
-    presence: &Presence,
-) -> engine::Result<Option<ModrinthCredentials>> {
-    let current =
-        ModrinthCredentials::get_and_refresh(state.accounts(), &state.sessions)
-            .await?;
-    if current.is_none() {
-        presence.main_socket.disconnect().await?;
-    }
-
-    crate::accounts::self_hosted::set_sessions(
-        &state.sessions,
-        current.as_ref(),
-    );
-    Ok(current)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,7 +122,6 @@ mod tests {
         let presence = Presence::init().unwrap();
         let credentials = ModrinthCredentials {
             session: "session".into(),
-            expires: chrono::Utc::now() + chrono::Duration::days(1),
             user_id: "user".into(),
             active: true,
         };

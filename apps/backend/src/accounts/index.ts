@@ -4,15 +4,7 @@ import { CurrentAccount, Forbidden, InvalidInput, NotFound } from '@amberite/con
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import {
-	accountFor,
-	findUser,
-	publicUser,
-	rotateSession,
-	sessionDetails,
-	tokenOf,
-	type SessionRow,
-} from '../common/auth'
+import { findUser, publicUser, sessionDetails, type SessionRow } from '../common/auth'
 import { digest } from '../common/crypto'
 import { all, first, run } from '../common/services'
 import { nowIso } from '../common/time'
@@ -38,10 +30,6 @@ const adminTarget = Effect.fn('accounts.adminTarget')(function* (id: string, sta
 
 export const accountHandlers = {
 	...minecraftHandlers,
-	RefreshSession: (_, { headers }) =>
-		Effect.flatMap(accountFor(tokenOf(headers), true), (account) =>
-			rotateSession(headers, account),
-		),
 	LogOut: Effect.fn('accounts.LogOut')(function* () {
 		const user = yield* CurrentAccount
 		yield* run`DELETE FROM sessions WHERE id = ${user.session_id}`

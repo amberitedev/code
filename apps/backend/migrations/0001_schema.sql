@@ -22,14 +22,14 @@ CREATE TABLE sessions (
   id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created TEXT NOT NULL, last_login TEXT NOT NULL, expires TEXT NOT NULL,
-  refresh_expires TEXT NOT NULL, user_agent TEXT NOT NULL, ip TEXT NOT NULL,
+  user_agent TEXT NOT NULL, ip TEXT NOT NULL,
   -- The Minecraft account it signed in with. Unlinking that one ends it.
   minecraft_id TEXT,
   FOREIGN KEY(minecraft_id, user_id) REFERENCES minecraft_accounts(id, user_id) ON DELETE CASCADE
 );
 CREATE INDEX sessions_user ON sessions(user_id);
 CREATE INDEX sessions_minecraft ON sessions(minecraft_id);
-CREATE INDEX sessions_refresh_expires ON sessions(refresh_expires);
+CREATE INDEX sessions_expires ON sessions(expires);
 CREATE TABLE friends (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   friend_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

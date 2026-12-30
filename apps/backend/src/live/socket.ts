@@ -12,7 +12,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Headers as HttpHeaders } from 'effect/http'
 
-import { accountFor, tokenOf } from '../common/auth'
+import { accountFor, keepSessions, tokenOf } from '../common/auth'
 import { listedShare } from '../sharing/read'
 import { type AccountPart, accountParts, wholeAccount } from './account'
 import { activityHidden } from '../social/preferences'
@@ -37,6 +37,9 @@ const AWAY_MS = 10_000
 /** How often an App may ask for the whole account again. */
 const REFRESH_MS = 60_000
 
+/** How long before its session ends an open socket moves that end, as it is in use. */
+const KEEP_MS = 24 * 60 * 60_000
+
 /** The longest name of a game an App may send. */
 const MAX_PROFILE = 256
 
@@ -49,8 +52,8 @@ const decodeMessage = Schema.decodeUnknownOption(
 
 /**
  * One object per account keeps all its installations online through Worker hibernation. A socket
- * is trusted until its session's expiry, checked in memory; revoking a session early calls
- * `revalidateSessions`. While it has a socket its account is in `online_accounts`, so a presence
+ * is trusted until its session's expiry, checked in memory and moved while it is open; revoking a
+ * session early calls `revalidateSessions`. While it has a socket its account is in `online_accounts`, so a presence
  * change calls only the objects of friends who are online.
  */
 export class AccountHub extends DurableObject<Env> {
@@ -240,18 +243,30 @@ export class AccountHub extends DurableObject<Env> {
 	}
 
 	/**
-	 * Set for the earliest session expiry, to close the installations whose session ended, or for
-	 * when the last App to leave has been away for long enough.
+	 * Set for a day before the earliest session expiry, to move it or close the installations whose
+	 * session ended, or for when the last App to leave has been away for long enough.
 	 */
 	async alarm(): Promise<void> {
-		const now = nowMillis()
-		const expired = this.ctx
+		const soon = nowMillis() + KEEP_MS
+		const due = this.ctx
 			.getWebSockets()
 			.filter(
 				(socket) =>
-					socket.readyState === WebSocket.OPEN && Date.parse(attachment(socket).expires) <= now,
+					socket.readyState === WebSocket.OPEN && Date.parse(attachment(socket).expires) <= soon,
 			)
-		for (const socket of expired) socket.close(4001, 'Session expired')
+		const expired: WebSocket[] = []
+		if (due.length) {
+			const kept = await this.run(keepSessions(due.map((socket) => attachment(socket).sessionId)))
+			for (const socket of due) {
+				const connection = attachment(socket)
+				if (kept.ids.includes(connection.sessionId))
+					socket.serializeAttachment({ ...connection, expires: kept.expires })
+				else {
+					expired.push(socket)
+					socket.close(4001, 'Session expired')
+				}
+			}
+		}
 		if (!this.online().length) {
 			const left = expired[0] ? attachment(expired[0]) : await this.ctx.storage.get<Left>(LEFT)
 			if (left) await this.wentOffline(left)
@@ -322,7 +337,7 @@ export class AccountHub extends DurableObject<Env> {
 
 	private async scheduleExpiry(): Promise<void> {
 		const expiries = this.online().map((socket) => Date.parse(attachment(socket).expires))
-		if (expiries.length) await this.ctx.storage.setAlarm(Math.min(...expiries))
+		if (expiries.length) await this.ctx.storage.setAlarm(Math.min(...expiries) - KEEP_MS)
 	}
 }
 

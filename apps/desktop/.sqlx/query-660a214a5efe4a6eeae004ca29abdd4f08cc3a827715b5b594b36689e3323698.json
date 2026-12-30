@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n            SELECT\n                id, active, session_id, expires\n            FROM modrinth_users\n            WHERE active = TRUE\n            ",
+  "query": "\n            SELECT\n                id, active, session_id\n            FROM modrinth_users\n            WHERE active = TRUE\n            ",
   "describe": {
     "columns": [
       {
@@ -35,17 +35,6 @@
             "name": "session_id"
           }
         }
-      },
-      {
-        "name": "expires",
-        "ordinal": 3,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "modrinth_users",
-            "name": "expires"
-          }
-        }
       }
     ],
     "parameters": {
@@ -54,9 +43,8 @@
     "nullable": [
       false,
       false,
-      false,
       false
     ]
   },
-  "hash": "18881c0c2ec1b0cc73fa13b4c242dfc577061b92479ce96ffb30a457939b5ffe"
+  "hash": "660a214a5efe4a6eeae004ca29abdd4f08cc3a827715b5b594b36689e3323698"
 }

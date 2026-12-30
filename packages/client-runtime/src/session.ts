@@ -9,8 +9,8 @@ import * as SubscriptionRef from 'effect/SubscriptionRef'
 export type SignedIn = { readonly token: string; readonly userId: string }
 
 /**
- * Who is signed in to our backend on this device, from the `AuthSession` that `SignInWithMinecraft` and
- * `RefreshSession` answer with, or null. The backend client sends its token with each call.
+ * Who is signed in to our backend on this device, from the `AuthSession` that `SignInWithMinecraft`
+ * answers with, or null. The backend client sends its token with each call.
  *
  * Keeping it across restarts is the host's job: the desktop keeps it in Rust, and the page
  * `follow`s it.

@@ -11,7 +11,7 @@ const refusal = (effect) => Effect.map(Effect.flip(effect), ({ _tag }) => _tag)
 NodeTest.test(
 	'an Effect client calls the backend over RPC, each call checked on its own',
 	async () => {
-		const backend = await startBackend('rpc')
+		const backend = await startBackend('rpc', { LOCAL_DEV_SECRET: 'dev-secret' })
 		try {
 			await backend.account('owner')
 			await backend.db
@@ -73,37 +73,39 @@ NodeTest.test(
 			)
 
 			// A call's own headers cannot choose the caller's IP, which rate limits and sessions use.
-			await backend.call('RefreshSession', undefined, {
-				token: 'mra_owner',
-				headers: { 'cf-connecting-ip': '203.0.113.9' },
-			})
-			const ips = await backend.db.prepare("SELECT ip FROM sessions WHERE user_id = 'owner'").all()
-			NodeAssert.deepEqual(
-				ips.results.map(({ ip }) => ip),
-				['127.0.0.1'],
+			const local = { 'x-local-dev-secret': 'dev-secret' }
+			const ipOf = async (username) =>
+				(
+					await backend.db
+						.prepare(
+							'SELECT s.ip FROM sessions s JOIN minecraft_accounts m ON m.user_id = s.user_id WHERE m.name = ?',
+						)
+						.bind(username)
+						.first()
+				).ip
+			await backend.call(
+				'Session',
+				{ username: 'forger' },
+				{ headers: { ...local, 'cf-connecting-ip': '203.0.113.9' } },
 			)
+			NodeAssert.equal(await ipOf('forger'), '127.0.0.1')
 
 			// One server answers every request, and each call sees the request it came in.
-			await backend.account('left')
-			await backend.account('right')
 			const fromIp = (url, init) => {
-				const ip = String(init.body).includes('mra_left') ? '198.51.100.1' : '198.51.100.2'
+				const ip = String(init.body).includes('left') ? '198.51.100.1' : '198.51.100.2'
 				return fetch(url, { ...init, headers: { ...init.headers, 'cf-connecting-ip': ip } })
 			}
-			const refreshed = await withClient(fromIp, (rpc) =>
+			const signedIn = await withClient(fromIp, (rpc) =>
 				Effect.all(
-					['mra_left', 'mra_right'].map((token) => rpc.RefreshSession(undefined, as(token))),
+					['left', 'right'].map((username) => rpc.Session({ username }, { headers: local })),
 					{ concurrency: 'unbounded' },
 				),
 			)
-			NodeAssert.ok(client.Exit.isSuccess(refreshed), String(refreshed.cause))
-			const refreshedIps = await backend.db
-				.prepare("SELECT user_id, ip FROM sessions WHERE ip LIKE '198.51.100.%' ORDER BY user_id")
-				.all()
-			NodeAssert.deepEqual(refreshedIps.results, [
-				{ user_id: 'left', ip: '198.51.100.1' },
-				{ user_id: 'right', ip: '198.51.100.2' },
-			])
+			NodeAssert.ok(client.Exit.isSuccess(signedIn), String(signedIn.cause))
+			NodeAssert.deepEqual(
+				[await ipOf('left'), await ipOf('right')],
+				['198.51.100.1', '198.51.100.2'],
+			)
 
 			// A page at an origin the backend knows may call it, and no other.
 			const from = async (origin, method = 'POST') => {

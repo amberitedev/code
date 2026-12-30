@@ -1,4 +1,5 @@
 import * as NodeAssert from 'node:assert/strict'
+import * as NodeCrypto from 'node:crypto'
 import * as NodeTest from 'node:test'
 import * as NodeUtil from 'node:util'
 
@@ -113,6 +114,44 @@ async function connect(backend, user, query = '') {
 		},
 	}
 }
+
+NodeTest.test('an open socket keeps its session, and closes once that was ended', async () => {
+	const backend = await startBackend('socket-session')
+	try {
+		await backend.account('steve')
+		await backend.db.batch([
+			backend.db
+				.prepare(
+					"INSERT INTO sessions SELECT 'ended', ?, user_id, created, last_login, expires, user_agent, ip, minecraft_id FROM sessions",
+				)
+				.bind(NodeCrypto.createHash('sha256').update('mra_ended').digest('hex')),
+			backend.db.prepare(
+				"UPDATE sessions SET expires = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '1 hour')",
+			),
+			// Connecting moves a session's end too. A database that takes no writes keeps it from that.
+			backend.db.prepare(
+				"CREATE TRIGGER no_writes BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'full'); END",
+			),
+		])
+		const kept = await connect(backend, 'steve')
+		const ended = await connect(backend, 'ended')
+		const closed = new Promise((resolve) =>
+			ended.socket.addEventListener('close', ({ code }) => resolve(code)),
+		)
+		await backend.db.batch([
+			backend.db.prepare("DELETE FROM sessions WHERE id = 'ended'"),
+			backend.db.prepare('DROP TRIGGER no_writes'),
+		])
+		NodeAssert.equal(await closed, 4001)
+		NodeAssert.equal(kept.socket.readyState, WebSocket.OPEN)
+		const left = await backend.db
+			.prepare('SELECT julianday(expires) - julianday() AS days FROM sessions')
+			.first('days')
+		NodeAssert.equal(Math.round(left), 60)
+	} finally {
+		await backend.dispose()
+	}
+})
 
 NodeTest.test(
 	'presence reaches the friends online, both ways, after each learns the other is',

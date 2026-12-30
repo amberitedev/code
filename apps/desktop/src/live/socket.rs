@@ -93,8 +93,7 @@ impl MainSocket {
         let sessions = &state.sessions;
 
         let credentials =
-            ModrinthCredentials::get_and_refresh(state.accounts(), sessions)
-                .await?;
+            ModrinthCredentials::get_active(state.accounts()).await?;
 
         // Friends live only on our backend, so without one there is no socket.
         if let Some(credentials) = credentials
@@ -268,8 +267,8 @@ impl MainSocket {
                     });
                 }
                 Err(e) => {
-                    // The session ended somewhere else, such as by unlinking the Minecraft
-                    // account it signed in with.
+                    // The session may have ended somewhere else, such as by unlinking the
+                    // Minecraft account it signed in with. A proxy can answer this too.
                     let refused = matches!(
                         &e,
                         tungstenite::Error::Http(answer)
@@ -277,7 +276,7 @@ impl MainSocket {
                     );
                     if refused
                         && credentials
-                            .renew(state.accounts(), sessions)
+                            .check(state.accounts(), sessions)
                             .await?
                             .is_none()
                     {

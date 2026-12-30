@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n            INSERT INTO modrinth_users (id, active, session_id)\n            VALUES ($1, $2, $3)\n            ON CONFLICT (id) DO UPDATE SET\n                active = $2,\n                session_id = $3\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c48f6eed83b41c60fff5513cb252c109d79ec0a69b07614935a8ff2c6b39669b"
+}
