@@ -226,13 +226,12 @@ pub fn handlers(
                         add_minecraft_account(&desktop, &host.app).await?;
                     // Someone who signed out may be adding this one to an account they have, and
                     // a new account of its own would keep it from being linked.
-                    let first = ModrinthCredentials::get_all(
+                    let first = !ModrinthCredentials::any_saved(
                         desktop.accounts(),
                         &desktop.sessions,
                     )
                     .await
-                    .map_err(die_as)?
-                    .is_empty();
+                    .map_err(die_as)?;
                     // They can already play, so this half may fail alone.
                     if first
                         && let Err(error) = amberite::sign_in(

@@ -168,9 +168,10 @@ fn file_key(dir: &Path) -> std::io::Result<Key> {
         Err(error) => return Err(error),
     }
     let key: Key = rand::random();
-    // A temporary file is readable by its owner only, and stays so when it is renamed.
+    // On Unix a temporary file is readable by its owner only, and stays so when it is renamed.
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(&key)?;
+    file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(key)
 }
@@ -187,7 +188,6 @@ mod tests {
     #[tokio::test]
     async fn a_token_is_read_only_with_the_key_it_was_sealed_with() {
         let (one, other) = ([1; 32], [2; 32]);
-        // Longer than a Windows credential may be.
         let token = "token".repeat(1000);
         let sealed = db(&[one]).await.seal(&token);
 

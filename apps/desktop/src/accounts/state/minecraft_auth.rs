@@ -2020,6 +2020,11 @@ mod persistence_tests {
         );
         assert!(Credentials::get_all(db).await.unwrap().is_empty());
         assert!(DeviceTokenPair::get(db).await.unwrap().is_none());
+        assert!(
+            ModrinthCredentials::any_saved(db, &desktop.sessions)
+                .await
+                .unwrap()
+        );
         let secrets = crate::accounts::saved_secrets(db, &desktop.sessions)
             .await
             .unwrap();

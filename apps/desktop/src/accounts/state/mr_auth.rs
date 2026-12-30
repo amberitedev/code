@@ -135,6 +135,19 @@ impl ModrinthCredentials {
             .collect())
     }
 
+    /// Whether an account was ever saved here, also one that cannot be read now.
+    pub async fn any_saved(
+        db: &AccountDb,
+        sessions: &Sessions,
+    ) -> engine::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM modrinth_users users JOIN self_hosted_account_origins origins ON origins.user_id = users.id WHERE origins.origin = ?)",
+        )
+        .bind(engine::self_hosted::accounts::origin(sessions))
+        .fetch_one(db.pool())
+        .await?)
+    }
+
     /// Saves the account. Every write here tells the account lists, whichever path made it.
     pub async fn upsert(&self, db: &AccountDb) -> engine::Result<()> {
         let expires = self.expires.timestamp();

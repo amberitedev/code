@@ -24,7 +24,7 @@ export async function minecraftAccounts(
 		await sql(
 			app,
 			`INSERT INTO minecraft_users (uuid, active, username, access_token, refresh_token, expires)
-			VALUES (?, ?, ?, ?, 'dev:', ?)`,
+			VALUES (?, ?, ?, ?, 'dev:refresh-token', ?)`,
 			[id, index === 0 ? 1 : 0, name, `dev:${id}:${name}`, Date.UTC(2100, 0) / 1000],
 		)
 	}
