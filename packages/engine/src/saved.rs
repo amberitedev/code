@@ -166,6 +166,11 @@ where
         Ok(answers)
     }
 
+    /// The saved answer to each of `keys`, in order, however old. Never asks.
+    pub async fn stored(&self, keys: &[K]) -> crate::Result<Vec<Option<T>>> {
+        Ok(answers(self.store.get_many(keys).await?, |_| true))
+    }
+
     /// Saves `answer` as if it was just given.
     #[cfg(test)]
     pub async fn save(&self, key: K, answer: T) {

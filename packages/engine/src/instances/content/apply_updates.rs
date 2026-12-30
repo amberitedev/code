@@ -4,12 +4,13 @@ use crate::install::{
     ContentUpdateSelection, InstallPhaseDetails, InstallPhaseId,
     InstallProgress, InstallProgressReporter, InstallProgressSecondary,
 };
+use crate::modrinth::ModrinthFile;
 use crate::modrinth::published;
+use crate::saved::Freshness;
 use crate::state::instances::{
     ContentEntry, ContentSet, ContentSourceKind, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
 };
-use crate::state::{CacheBehaviour, CachedEntry, CachedFile};
 use crate::util::fetch::DownloadReason;
 use anyhow::bail;
 use futures::stream::{self, StreamExt};
@@ -93,10 +94,7 @@ impl Content {
         project_path: &str,
     ) -> crate::Result<String> {
         let updates = self
-            .check_content_updates(
-                instance_id,
-                Some(CacheBehaviour::MustRevalidate),
-            )
+            .check_content_updates(instance_id, Freshness::Fresh)
             .await?;
         let update = updates
             .into_iter()
@@ -619,11 +617,7 @@ impl Content {
         shared_instance_member: bool,
     ) -> crate::Result<HashSet<String>> {
         let items = self
-            .list_content(
-                instance_id,
-                None,
-                Some(CacheBehaviour::MustRevalidate),
-            )
+            .list_content(instance_id, None, Freshness::Fresh)
             .await?;
 
         Ok(items
@@ -663,19 +657,8 @@ impl Content {
             .iter()
             .map(|file| file.sha1.as_str())
             .collect::<Vec<_>>();
-        let file_info = CachedEntry::get_file_many(
-            &hashes,
-            Some(CacheBehaviour::MustRevalidate),
-            &self.pool,
-            &self.api_semaphore,
-            &self.sessions,
-        )
-        .await?;
-        let file_info_by_hash = file_info
-            .into_iter()
-            .map(|file| (file.hash.clone(), file))
-            .collect::<HashMap<_, _>>();
-
+        let file_info_by_hash =
+            self.modrinth.files(&hashes, Freshness::Fresh).await?;
         Ok(files
             .into_iter()
             .filter(|file| !file.missing)
@@ -691,7 +674,7 @@ impl Content {
 fn installed_project_from_row(
     file: &InstanceFile,
     entry: Option<&ContentEntry>,
-    cached: Option<&CachedFile>,
+    cached: Option<&ModrinthFile>,
 ) -> Option<InstalledProject> {
     let project_id = entry
         .and_then(|entry| entry.project_id.clone())

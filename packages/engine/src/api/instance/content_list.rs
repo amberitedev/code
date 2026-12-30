@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use crate::Engine;
+use crate::saved::Freshness;
 use crate::state::{
     ContentItem, InstanceMetadata, LinkedModpackInfo, ProjectType,
 };
@@ -22,12 +23,18 @@ impl InstanceContentSnapshot {
         instance_id: &str,
     ) -> crate::Result<Self> {
         let (content, modpack_content) = tokio::try_join!(
-            state.content.list_content(instance_id, None, None),
-            super::get_linked_modpack_content(state, instance_id, None),
+            state
+                .content
+                .list_content(instance_id, None, Freshness::Any),
+            super::get_linked_modpack_content(
+                state,
+                instance_id,
+                Freshness::Any
+            ),
         )?;
         // Offline the pack's page may be unknown; its files still list.
         let linked_modpack =
-            super::get_linked_modpack_info(state, instance_id, None)
+            super::get_linked_modpack_info(state, instance_id, Freshness::Any)
                 .await
                 .unwrap_or_else(|error| {
                     tracing::warn!(

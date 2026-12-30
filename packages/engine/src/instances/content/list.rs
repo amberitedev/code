@@ -2,23 +2,28 @@ use super::Content;
 use super::sync::project_type_for_file;
 use super::updates::file_updates;
 use crate::ErrorKind;
-use crate::modrinth::{FileUpdates, environment, release_channel, team_owner};
+use crate::modrinth::{
+    FileUpdates, ModrinthFile, environment, release_channel, team_owner,
+};
 use crate::pack::install_from::CreatePackFile;
 use crate::pack::install_mrpack::record_modpack_files;
+use crate::saved::Freshness;
 use crate::state::content_store::content_file_path;
 use crate::state::instances::adapters::sqlite;
 use crate::state::instances::adapters::sqlite::content_rows::EntrySides;
+use crate::state::instances::adapters::sqlite::modpack_rows::{
+    ModpackFiles, get_modpack_files, save_modpack_files,
+};
 use crate::state::instances::{
     ContentEntry, ContentSet, ContentSourceKind, Instance,
     InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
 };
 use crate::state::{
-    CacheBehaviour, CachedEntry, CachedFile, CachedModpackFiles, ContentFile,
-    ContentItem, ContentItemOwner, ContentItemProject, ContentItemVersion,
-    LinkedModpackInfo, ModLoader, OwnerType, ProjectType, ReleaseChannel,
-    Sessions,
+    ContentFile, ContentItem, ContentItemOwner, ContentItemProject,
+    ContentItemVersion, LinkedModpackInfo, ModLoader, OwnerType, ProjectType,
+    ReleaseChannel,
 };
-use crate::util::fetch::{DownloadMeta, DownloadReason, FetchSemaphore};
+use crate::util::fetch::{DownloadMeta, DownloadReason};
 use anyhow::bail;
 use dashmap::DashMap;
 use rsfx::sql_sqlite::SqliteClient;
@@ -73,7 +78,7 @@ impl Content {
         &self,
         instance_id: &str,
         content_set_id: Option<&str>,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<DashMap<String, ContentFile>> {
         let resolved = resolve_content_scope_with_instance(
             instance_id,
@@ -84,7 +89,7 @@ impl Content {
 
         self.content_projects_for_scope(
             &resolved,
-            cache_behaviour,
+            freshness,
             ContentFilter::All,
         )
         .await
@@ -96,7 +101,7 @@ impl Content {
         content_set_id: Option<&str>,
     ) -> crate::Result<Vec<String>> {
         let projects = self
-            .get_content_projects(instance_id, content_set_id, None)
+            .get_content_projects(instance_id, content_set_id, Freshness::Any)
             .await?;
 
         Ok(projects
@@ -210,12 +215,12 @@ impl Content {
         &self,
         instance_id: &str,
         content_set_id: Option<&str>,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<Vec<ContentItem>> {
         self.list_content_inner(
             instance_id,
             content_set_id,
-            cache_behaviour,
+            freshness,
             false,
             ContentReadMode::Reconcile,
         )
@@ -229,7 +234,7 @@ impl Content {
         self.list_content_inner(
             instance_id,
             None,
-            None,
+            Freshness::Any,
             true,
             ContentReadMode::Reconcile,
         )
@@ -240,7 +245,7 @@ impl Content {
         &self,
         instance_id: &str,
         content_set_id: Option<&str>,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
         packs_only: bool,
         read_mode: ContentReadMode,
     ) -> crate::Result<Vec<ContentItem>> {
@@ -248,7 +253,7 @@ impl Content {
             .content_scope(
                 instance_id,
                 content_set_id,
-                cache_behaviour,
+                freshness,
                 packs_only,
                 read_mode,
             )
@@ -257,7 +262,7 @@ impl Content {
             &resolved.instance,
             resolved.content_set.loader,
             &files,
-            cache_behaviour,
+            freshness,
         )
         .await
     }
@@ -267,7 +272,7 @@ impl Content {
         &self,
         instance_id: &str,
         content_set_id: Option<&str>,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
         packs_only: bool,
         read_mode: ContentReadMode,
     ) -> crate::Result<(ResolvedContentScope, Vec<(String, ContentFile)>)> {
@@ -292,13 +297,9 @@ impl Content {
         } else {
             match linked_modpack_ids(&link) {
                 Some((_, version_id)) => {
-                    get_cached_modpack_identifiers(
-                        &version_id,
-                        &self.pool,
-                        &self.api_semaphore,
-                        &self.sessions,
-                    )
-                    .await?
+                    get_modpack_files(&version_id, &self.pool)
+                        .await?
+                        .map(ModpackIdentifiers::from)
                 }
                 None => None,
             }
@@ -326,11 +327,7 @@ impl Content {
         };
         let files = self
             .content_projects_for_scope_inner(
-                &resolved,
-                cache_behaviour,
-                filter,
-                packs_only,
-                read_mode,
+                &resolved, freshness, filter, packs_only, read_mode,
             )
             .await?;
         Ok((resolved, files.into_iter().collect()))
@@ -352,7 +349,7 @@ impl Content {
         &self,
         instance_id: &str,
         content_set_id: Option<&str>,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<Vec<ContentItem>> {
         let resolved = resolve_content_scope_with_instance(
             instance_id,
@@ -367,7 +364,7 @@ impl Content {
         let files = self
             .content_projects_for_scope_inner(
                 &resolved,
-                cache_behaviour,
+                freshness,
                 selection.filter(),
                 false,
                 ContentReadMode::Indexed,
@@ -379,7 +376,7 @@ impl Content {
             &resolved.instance,
             resolved.content_set.loader,
             &files,
-            cache_behaviour,
+            freshness,
         )
         .await
     }
@@ -431,11 +428,7 @@ impl Content {
                     .filter(|file| !ids.hashes.contains(&file.sha1))
                     .map(|file| file.sha1.as_str())
                     .collect::<Vec<_>>();
-                CachedEntry::get_cached_file_many(&hashes, &self.pool)
-                    .await?
-                    .into_iter()
-                    .map(|file| (file.hash.clone(), file))
-                    .collect::<HashMap<_, _>>()
+                self.modrinth.stored_files(&hashes).await?
             }
             _ => HashMap::new(),
         };
@@ -515,13 +508,7 @@ impl Content {
             return Ok(None);
         };
         match self
-            .get_modpack_identifiers(
-                &version_id,
-                &resolved.content_set,
-                &self.pool,
-                &self.api_semaphore,
-                &self.sessions,
-            )
+            .get_modpack_identifiers(&version_id, &resolved.content_set)
             .await
         {
             Ok(ids) => {
@@ -544,7 +531,7 @@ impl Content {
         &self,
         instance_id: &str,
         content_set_id: Option<&str>,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<Option<LinkedModpackInfo>> {
         let resolved = resolve_content_scope_with_instance(
             instance_id,
@@ -558,9 +545,7 @@ impl Content {
         else {
             return Ok(None);
         };
-        let modrinth = self
-            .modrinth
-            .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass));
+        let modrinth = self.modrinth.fresh_if(freshness == Freshness::New);
         let (project, version) = tokio::try_join!(
             modrinth.project(&project_id),
             modrinth.version(&version_id),
@@ -599,7 +584,7 @@ impl Content {
                 self.linked_modpack_update(
                     version,
                     resolved.instance.update_channel,
-                    cache_behaviour,
+                    freshness,
                 )
                 .await?
             }
@@ -623,7 +608,7 @@ impl Content {
     pub(crate) async fn dependencies_to_content_items(
         &self,
         dependencies: &[Dependency],
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<Vec<ContentItem>> {
         let project_ids = dependencies
             .iter()
@@ -637,7 +622,7 @@ impl Content {
             .filter_map(|dependency| dependency.version_id.clone().flatten())
             .collect::<HashSet<_>>();
         let meta = self
-            .resolve_metadata(&project_ids, &version_ids, cache_behaviour)
+            .resolve_metadata(&project_ids, &version_ids, freshness)
             .await;
         let mut items = dependencies
             .iter()
@@ -763,12 +748,12 @@ impl Content {
     async fn content_projects_for_scope(
         &self,
         resolved: &ResolvedContentScope,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
         filter: ContentFilter<'_>,
     ) -> crate::Result<DashMap<String, ContentFile>> {
         self.content_projects_for_scope_inner(
             resolved,
-            cache_behaviour,
+            freshness,
             filter,
             false,
             ContentReadMode::Reconcile,
@@ -779,7 +764,7 @@ impl Content {
     async fn content_projects_for_scope_inner(
         &self,
         resolved: &ResolvedContentScope,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
         filter: ContentFilter<'_>,
         packs_only: bool,
         read_mode: ContentReadMode,
@@ -835,26 +820,12 @@ impl Content {
             .iter()
             .map(|file| file.sha1.as_str())
             .collect::<Vec<_>>();
-        let file_info = CachedEntry::get_file_many(
-            &hashes,
-            cache_behaviour,
-            &self.pool,
-            &self.api_semaphore,
-            &self.sessions,
-        )
-        .await?;
-        let file_info_by_hash = file_info
-            .into_iter()
-            .map(|file| (file.hash.clone(), file))
-            .collect::<HashMap<_, _>>();
+        let file_info_by_hash = self.modrinth.files(&hashes, freshness).await?;
         let installed_channels = if packs_only {
             HashMap::new()
         } else {
-            self.get_installed_update_channels(
-                &file_info_by_hash,
-                cache_behaviour,
-            )
-            .await
+            self.get_installed_update_channels(&file_info_by_hash, freshness)
+                .await
         };
         let update_files = files
             .iter()
@@ -878,19 +849,17 @@ impl Content {
             })
             .collect::<Vec<_>>();
         // Listing asks Modrinth for updates only when told to; otherwise it shows what was found last.
-        let mut updates_by_hash = if matches!(
-            cache_behaviour,
-            Some(CacheBehaviour::MustRevalidate | CacheBehaviour::Bypass)
-        ) {
-            or_offline(
-                self.modrinth
-                    .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
-                    .updates(&update_files)
-                    .await,
-            )
-        } else {
-            self.modrinth.stored_updates(&update_files).await?
-        };
+        let mut updates_by_hash =
+            if matches!(freshness, Freshness::Fresh | Freshness::New) {
+                or_offline(
+                    self.modrinth
+                        .fresh_if(freshness == Freshness::New)
+                        .updates(&update_files)
+                        .await,
+                )
+            } else {
+                self.modrinth.stored_updates(&update_files).await?
+            };
         let output = DashMap::new();
 
         for file in files {
@@ -1009,8 +978,8 @@ fn excluded_before_lookup(
 impl Content {
     async fn get_installed_update_channels(
         &self,
-        file_info_by_hash: &HashMap<String, CachedFile>,
-        cache_behaviour: Option<CacheBehaviour>,
+        file_info_by_hash: &HashMap<String, ModrinthFile>,
+        freshness: Freshness,
     ) -> HashMap<String, ReleaseChannel> {
         let version_ids = file_info_by_hash
             .values()
@@ -1022,7 +991,7 @@ impl Content {
         let version_id_refs = version_ids.iter().copied().collect::<Vec<_>>();
         let versions = or_offline(
             self.modrinth
-                .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+                .fresh_if(freshness == Freshness::New)
                 .versions(&version_id_refs)
                 .await,
         );
@@ -1047,7 +1016,7 @@ impl Content {
         instance: &Instance,
         loader: ModLoader,
         files: &[(String, ContentFile)],
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<Vec<ContentItem>> {
         let project_ids = files
             .iter()
@@ -1066,7 +1035,7 @@ impl Content {
             })
             .collect::<HashSet<_>>();
         let meta = self
-            .resolve_metadata(&project_ids, &version_ids, cache_behaviour)
+            .resolve_metadata(&project_ids, &version_ids, freshness)
             .await;
         let embedded_metadata = self
             .resolve_embedded_content_metadata(instance, loader, files)
@@ -1240,11 +1209,9 @@ impl Content {
         &self,
         project_ids: &HashSet<String>,
         version_ids: &HashSet<String>,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> ResolvedMetadata {
-        let modrinth = self
-            .modrinth
-            .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass));
+        let modrinth = self.modrinth.fresh_if(freshness == Freshness::New);
         let project_ids =
             project_ids.iter().map(String::as_str).collect::<Vec<_>>();
         let version_ids =
@@ -1342,7 +1309,7 @@ fn content_item_project(project: &Project) -> ContentItemProject {
 
 fn file_metadata_from_entry_or_cache(
     entry: Option<&ContentEntry>,
-    cached: Option<CachedFile>,
+    cached: Option<ModrinthFile>,
 ) -> Option<crate::state::FileMetadata> {
     let project_id = entry
         .and_then(|entry| entry.project_id.clone())
@@ -1437,7 +1404,7 @@ impl Content {
         &self,
         installed_version: &Version,
         preferred_update_channel: ReleaseChannel,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<Option<Version>> {
         let Some(hash) = installed_version
             .files
@@ -1455,17 +1422,15 @@ impl Content {
                 .least_stable(release_channel(&installed_version.version_type)),
             game_version: String::new(),
         }];
-        let mut updates = if matches!(
-            cache_behaviour,
-            Some(CacheBehaviour::MustRevalidate | CacheBehaviour::Bypass)
-        ) {
-            self.modrinth
-                .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
-                .updates(&files)
-                .await?
-        } else {
-            self.modrinth.stored_updates(&files).await?
-        };
+        let mut updates =
+            if matches!(freshness, Freshness::Fresh | Freshness::New) {
+                self.modrinth
+                    .fresh_if(freshness == Freshness::New)
+                    .updates(&files)
+                    .await?
+            } else {
+                self.modrinth.stored_updates(&files).await?
+            };
         Ok(updates
             .remove(hash)
             .unwrap_or_default()
@@ -1494,7 +1459,7 @@ impl Content {
         self.linked_modpack_update(
             &version,
             instance.update_channel,
-            Some(CacheBehaviour::Bypass),
+            Freshness::New,
         )
         .await?;
         Ok(())
@@ -1507,8 +1472,8 @@ struct ModpackIdentifiers {
     project_ids: HashSet<String>,
 }
 
-impl From<CachedModpackFiles> for ModpackIdentifiers {
-    fn from(files: CachedModpackFiles) -> Self {
+impl From<ModpackFiles> for ModpackIdentifiers {
+    fn from(files: ModpackFiles) -> Self {
         Self {
             hashes: files.file_hashes.into_iter().collect(),
             project_ids: files.project_ids.into_iter().collect(),
@@ -1520,7 +1485,7 @@ impl ModpackIdentifiers {
     fn is_modpack_file(
         &self,
         hash: &str,
-        file: Option<&CachedFile>,
+        file: Option<&ModrinthFile>,
         entry_project_id: Option<&str>,
     ) -> bool {
         self.hashes.contains(hash)
@@ -1531,64 +1496,33 @@ impl ModpackIdentifiers {
     }
 }
 
-async fn get_cached_modpack_identifiers(
-    version_id: &str,
-    pool: &SqliteClient,
-    fetch_semaphore: &FetchSemaphore,
-    sessions: &Sessions,
-) -> crate::Result<Option<ModpackIdentifiers>> {
-    let cached = CachedEntry::get_modpack_files(
-        version_id,
-        pool,
-        fetch_semaphore,
-        sessions,
-    )
-    .await?;
-    Ok(cached.map(ModpackIdentifiers::from))
-}
-
 impl Content {
     async fn get_modpack_identifiers(
         &self,
         version_id: &str,
         content_set: &ContentSet,
-        pool: &SqliteClient,
-        fetch_semaphore: &FetchSemaphore,
-        sessions: &Sessions,
     ) -> crate::Result<ModpackIdentifiers> {
-        if let Some(mut cached) = CachedEntry::get_modpack_files(
-            version_id,
-            pool,
-            fetch_semaphore,
-            sessions,
-        )
-        .await?
+        if let Some(mut files) =
+            get_modpack_files(version_id, &self.pool).await?
         {
-            if !cached.project_ids.is_empty() {
-                return Ok(cached.into());
+            if files.project_ids.is_empty() {
+                let hashes = files
+                    .file_hashes
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                files.project_ids = self
+                    .modrinth
+                    .files(&hashes, Freshness::Any)
+                    .await?
+                    .into_values()
+                    .map(|file| file.project_id)
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
+                save_modpack_files(version_id, &files, &self.pool).await?;
             }
-
-            let hash_refs = cached
-                .file_hashes
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>();
-            let files = CachedEntry::get_file_many(
-                &hash_refs,
-                None,
-                pool,
-                fetch_semaphore,
-                sessions,
-            )
-            .await?;
-            cached.project_ids = files
-                .into_iter()
-                .map(|file| file.project_id)
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect();
-            CachedEntry::cache_modpack_files(cached.clone(), pool).await?;
-            return Ok(cached.into());
+            return Ok(files.into());
         }
 
         let version = self.modrinth.version(version_id).await?.ok_or(
@@ -1622,7 +1556,7 @@ impl Content {
         record_modpack_files(
             version_id,
             &CreatePackFile::Downloaded(mrpack_file),
-            pool,
+            &self.pool,
         )
         .await
         .map(ModpackIdentifiers::from)

@@ -206,17 +206,7 @@ pub(crate) async fn shared_modpack_files(
         .values()
         .filter_map(|hash| hash.as_deref())
         .collect::<Vec<_>>();
-    let metadata = CachedEntry::get_file_many(
-        &hashes,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .into_iter()
-    .map(|file| (file.hash.clone(), file))
-    .collect::<HashMap<_, _>>();
+    let metadata = state.modrinth.files(&hashes, Freshness::Fresh).await?;
     Ok(files
         .into_iter()
         .map(|(relative_path, hash)| {

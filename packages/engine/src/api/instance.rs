@@ -43,10 +43,10 @@ pub(crate) use self::projects::ensure_installation_content_unlocked;
 pub use self::projects::{
     InstallProjectWithDependenciesRequest, add_project_from_path,
     add_project_from_version, ensure_metadata_content_unlocked,
-    install_content_plan, install_project_with_dependencies,
-    is_file_on_modrinth, remove_project, resolve_project_with_dependencies,
-    set_project_locked, switch_project_version_with_dependencies,
-    toggle_disable_project, update_project,
+    install_content_plan, install_project_with_dependencies, remove_project,
+    resolve_project_with_dependencies, set_project_locked,
+    switch_project_version_with_dependencies, toggle_disable_project,
+    update_project,
 };
 pub use self::run::{
     LaunchCredentials, LaunchDefaults, LaunchRequest, QuickPlayType, kill,

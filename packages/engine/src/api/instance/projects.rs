@@ -1,8 +1,5 @@
 use crate::ErrorKind;
-use crate::state::{
-    CacheBehaviour, CachedEntry, ContentProblem, ContentSourceKind, Engine,
-    ProjectType,
-};
+use crate::state::{ContentProblem, ContentSourceKind, Engine, ProjectType};
 use crate::util::fetch;
 use anyhow::bail;
 use std::path::Path;
@@ -188,24 +185,6 @@ pub async fn add_project_from_path(
     crate::changes::instance(&state.pool, instance_id);
 
     Ok(project_path)
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn is_file_on_modrinth(
-    state: &Engine,
-    path: &Path,
-) -> crate::Result<bool> {
-    let (_, hash) = fetch::sha1_file_async(path).await?;
-    let files = CachedEntry::get_file_many(
-        &[&hash],
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-
-    Ok(!files.is_empty())
 }
 
 #[tracing::instrument(skip(state))]

@@ -1,5 +1,6 @@
 use super::content::get_projects;
 use crate::ErrorKind;
+use crate::saved::Freshness;
 use crate::server_address::ServerAddress;
 use crate::state::{
     Engine, Hooks, InstanceLink, MemorySettings, ProcessMetadata,
@@ -375,7 +376,9 @@ pub async fn try_update_playtime_by_instance_id(
         });
         let mut hashmap: HashMap<String, serde_json::Value> = HashMap::new();
 
-        for (_, project) in get_projects(state, instance_id, None).await? {
+        for (_, project) in
+            get_projects(state, instance_id, Freshness::Any).await?
+        {
             if let Some(metadata) = project.metadata {
                 hashmap
                     .insert(metadata.version_id, playtime_update_json.clone());

@@ -10,16 +10,16 @@ use crate::api::pack::sandboxed_install::{
     repair_server_pack,
 };
 use crate::changes::keys;
+use crate::saved::Freshness;
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
 };
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
-    CacheBehaviour, ContentFile, ContentItem, ContentProblem,
-    ContentRequirement, ContentSet, ContentSourceKind, Engine,
-    InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
-    InstanceMetadata, LinkedModpackInfo, ProjectType,
+    ContentFile, ContentItem, ContentProblem, ContentRequirement, ContentSet,
+    ContentSourceKind, Engine, InstanceInstallCandidate, InstanceInstallTarget,
+    InstanceLink, InstanceMetadata, LinkedModpackInfo, ProjectType,
 };
 use copal_files::Folder;
 
@@ -46,11 +46,11 @@ pub async fn list_content_sets(
 pub async fn get_projects(
     state: &Engine,
     instance_id: &str,
-    cache_behaviour: Option<CacheBehaviour>,
+    freshness: Freshness,
 ) -> crate::Result<DashMap<String, ContentFile>> {
     state
         .content
-        .get_content_projects(instance_id, None, cache_behaviour)
+        .get_content_projects(instance_id, None, freshness)
         .await
 }
 
@@ -119,11 +119,11 @@ pub async fn refresh_content_updates(
 pub async fn get_linked_modpack_content(
     state: &Engine,
     instance_id: &str,
-    cache_behaviour: Option<CacheBehaviour>,
+    freshness: Freshness,
 ) -> crate::Result<Vec<ContentItem>> {
     state
         .content
-        .list_linked_modpack_content(instance_id, None, cache_behaviour)
+        .list_linked_modpack_content(instance_id, None, freshness)
         .await
 }
 
@@ -142,11 +142,11 @@ pub async fn get_linked_modpack_content_counts(
 pub async fn get_dependencies_as_content_items(
     state: &Engine,
     dependencies: Vec<Dependency>,
-    cache_behaviour: Option<CacheBehaviour>,
+    freshness: Freshness,
 ) -> crate::Result<Vec<ContentItem>> {
     state
         .content
-        .dependencies_to_content_items(&dependencies, cache_behaviour)
+        .dependencies_to_content_items(&dependencies, freshness)
         .await
 }
 
@@ -154,11 +154,11 @@ pub async fn get_dependencies_as_content_items(
 pub async fn get_linked_modpack_info(
     state: &Engine,
     instance_id: &str,
-    cache_behaviour: Option<CacheBehaviour>,
+    freshness: Freshness,
 ) -> crate::Result<Option<LinkedModpackInfo>> {
     state
         .content
-        .get_linked_modpack_info(instance_id, None, cache_behaviour)
+        .get_linked_modpack_info(instance_id, None, freshness)
         .await
 }
 

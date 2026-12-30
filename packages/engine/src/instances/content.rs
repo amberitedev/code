@@ -53,7 +53,6 @@ pub struct Content {
     pub hashes: FileHashes,
     pub(crate) embedded: PersistenceStore<Embedded>,
     pub(crate) sessions: Sessions,
-    pub(crate) api_semaphore: FetchSemaphore,
     pub(crate) fetch_semaphore: FetchSemaphore,
 }
 

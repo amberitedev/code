@@ -8,6 +8,7 @@ use crate::modrinth::environment;
 use crate::pack::install_from::{
     EnvType, PackDependency, PackFile, PackFileHash, PackFormat,
 };
+use crate::saved::Freshness;
 use crate::state::content_store::{
     FileContent, ReadableContent, content_file_path, is_managed_content_path,
 };
@@ -17,8 +18,7 @@ use crate::state::instances::adapters::sqlite::content_rows::{
 };
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
-    CacheBehaviour, ContentRequirement, Engine, InstanceMetadata, ModLoader,
-    ProjectType,
+    ContentRequirement, Engine, InstanceMetadata, ModLoader, ProjectType,
 };
 use crate::util::io::{self, IOError};
 use anyhow::{Context, anyhow, bail};
@@ -770,23 +770,19 @@ pub async fn create_mrpack_json(
         metadata.applied_content_set.game_version.clone(),
     );
 
-    let projects = get_projects(
-        state,
-        &metadata.instance.id,
-        Some(CacheBehaviour::MustRevalidate),
-    )
-    .await?
-    .into_iter()
-    .filter_map(|(path, file)| {
-        let path = if file.enabled {
-            path
-        } else {
-            format!("{path}.disabled")
-        };
-        file.metadata
-            .map(|metadata| (path, file.hash, metadata.version_id))
-    })
-    .collect::<Vec<_>>();
+    let projects = get_projects(state, &metadata.instance.id, Freshness::Fresh)
+        .await?
+        .into_iter()
+        .filter_map(|(path, file)| {
+            let path = if file.enabled {
+                path
+            } else {
+                format!("{path}.disabled")
+            };
+            file.metadata
+                .map(|metadata| (path, file.hash, metadata.version_id))
+        })
+        .collect::<Vec<_>>();
     let version_ids = projects.iter().map(|x| &*x.2).collect::<Vec<_>>();
     let versions = state.modrinth.versions_v3(&version_ids).await?;
     let files = projects

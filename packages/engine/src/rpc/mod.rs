@@ -15,7 +15,7 @@ pub(crate) mod shared;
 mod sharing;
 mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod visible;
 mod workflows;
 mod worlds;

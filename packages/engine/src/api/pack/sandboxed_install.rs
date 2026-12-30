@@ -22,11 +22,12 @@ use crate::install::{
 use crate::instances::content::names_client_only;
 use crate::modrinth::environment;
 use crate::pack::install_from::{EnvType, PackFile, PackFileHash};
+use crate::saved::Freshness;
 use crate::state::instances::ContentSourceKind;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, ServerOn, SkippedFile, TrackedFile,
 };
-use crate::state::{CachedEntry, InstanceLink, InstanceMetadata, ModLoader};
+use crate::state::{InstanceLink, InstanceMetadata, ModLoader};
 use crate::util::disk_room::{self, LIMITS, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
 use crate::util::io;
@@ -842,26 +843,21 @@ async fn known_files(state: &Engine, sha1s: &[&str]) -> crate::Result<Known> {
     if sha1s.is_empty() {
         return Ok(Known::new());
     }
-    let files = CachedEntry::get_file_many(
-        sha1s,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-    let version_ids: Vec<&str> =
-        files.iter().map(|file| file.version_id.as_str()).collect();
+    let files = state.modrinth.files(sha1s, Freshness::Any).await?;
+    let version_ids: Vec<&str> = files
+        .values()
+        .map(|file| file.version_id.as_str())
+        .collect();
     let versions = state.modrinth.versions_v3(&version_ids).await?;
     Ok(files
         .into_iter()
-        .map(|file| {
+        .map(|(sha1, file)| {
             let environment = versions
                 .iter()
                 .find(|version| version.id == file.version_id)
                 .and_then(environment);
             (
-                file.hash,
+                sha1,
                 KnownFile {
                     project_id: file.project_id,
                     version_id: file.version_id,
@@ -1270,6 +1266,7 @@ mod server_pack_tests {
         set_content_side, toggle_disable_project,
     };
     use crate::instances::content::DownloadedProjectVersion;
+    use crate::saved::Freshness;
     use crate::state::instances::ContentSourceKind;
     use crate::state::instances::adapters::sqlite::content_rows;
     use crate::state::tests::{add_server, config};
@@ -1846,8 +1843,9 @@ mod server_pack_tests {
         };
         // Whether it is on, whether it is on for the server, and whether the server runs it.
         let addon = async || {
-            let items =
-                get_linked_modpack_content(state, ID, None).await.unwrap();
+            let items = get_linked_modpack_content(state, ID, Freshness::Any)
+                .await
+                .unwrap();
             let sides = items[0].server.clone().unwrap();
             (
                 items[0].enabled,

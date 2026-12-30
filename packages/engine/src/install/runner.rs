@@ -24,9 +24,11 @@ use crate::api::pack::install_mrpack::{
 use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
 use crate::install::new_worlds::NewWorlds;
 use crate::state::content_store::validate_relative;
-use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
+use crate::state::instances::adapters::sqlite::{
+    content_rows, instance_rows, modpack_rows,
+};
 use crate::state::{
-    CachedEntry, ClientConfig, ContentSourceKind, Engine, InstanceInstallStage,
+    ClientConfig, ContentSourceKind, Engine, InstanceInstallStage,
     InstanceKind, InstanceLink, ModLoader, ProjectType,
 };
 use crate::util::fetch::DownloadReason;
@@ -720,15 +722,10 @@ async fn recorded_pack_paths(
     let Some((_, version_id)) = linked_version(metadata) else {
         return Ok(Vec::new());
     };
-    Ok(CachedEntry::get_modpack_files(
-        version_id,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .map(|files| files.paths_on(metadata.instance.kind.side()))
-    .unwrap_or_default())
+    Ok(modpack_rows::get_modpack_files(version_id, &state.pool)
+        .await?
+        .map(|files| files.paths_on(metadata.instance.kind.side()))
+        .unwrap_or_default())
 }
 
 fn missing_pack_version_error() -> crate::Error {

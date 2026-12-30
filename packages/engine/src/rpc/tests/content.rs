@@ -25,10 +25,7 @@ use super::{
 };
 use crate::Engine;
 use crate::state::tests::{add_instance, engine};
-use crate::state::{
-    CacheValue, CachedEntry, CachedFile, EditInstance, InstanceInstallStage,
-    InstanceLink,
-};
+use crate::state::{EditInstance, InstanceInstallStage, InstanceLink};
 
 rsfx::import!({
     ContentGroup, ContentRow, ContentSide, ContentType, DownloadReason, ProjectType
@@ -628,13 +625,19 @@ async fn refresh_lists_new_files_and_the_updates_it_finds() {
             "hashes": {"sha1": "0".repeat(40)},
         }],
     });
+    let mut installed = newer.clone();
+    installed["id"] = "v1".into();
     let modrinth = FakeModrinth::default();
+    modrinth.answer(
+        "/v2/version_files",
+        200,
+        json!({ hash.clone(): installed }),
+    );
     modrinth.answer(
         "/v2/version_files/update_many",
         200,
         json!({ hash.clone(): [newer] }),
     );
-    modrinth.answer("/v2/version_files", 200, json!({}));
     let mut config = config(dir.path().to_path_buf()).await;
     config.modrinth_api = Some(modrinth.serve().await);
     let engine = Engine::new(config).await.unwrap();
@@ -642,15 +645,6 @@ async fn refresh_lists_new_files_and_the_updates_it_finds() {
     let mods = mine(dir.path()).join("mods");
     std::fs::create_dir_all(&mods).unwrap();
     std::fs::write(mods.join("a.jar"), jar).unwrap();
-    // Modrinth already said the file is version v1 of project p.
-    let known = CacheValue::File(CachedFile {
-        hash,
-        project_id: "p".into(),
-        version_id: "v1".into(),
-    });
-    CachedEntry::upsert_many(&[known.get_entry()], &engine.pool)
-        .await
-        .unwrap();
     let client = serve(Arc::clone(&engine), Arc::new(super::Host));
     client
         .call(SyncContentFiles {

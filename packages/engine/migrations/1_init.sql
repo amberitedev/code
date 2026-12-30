@@ -7,16 +7,10 @@ CREATE TABLE java_versions (
     PRIMARY KEY (major_version)
 );
 
-CREATE TABLE cache (
-    id TEXT NOT NULL,
-    data_type TEXT NOT NULL,
-    alias TEXT NULL,
-
-    data JSONB NULL,
-    expires INTEGER NOT NULL,
-
-    UNIQUE (data_type, alias),
-    PRIMARY KEY (id, data_type)
+CREATE TABLE modpack_files (
+    version_id TEXT NOT NULL,
+    files TEXT NOT NULL,
+    PRIMARY KEY (version_id)
 );
 
 CREATE TABLE instances (
@@ -446,8 +440,6 @@ CREATE INDEX instance_content_group_memberships_group_id
 CREATE INDEX store_instance_files_blob ON store_instance_files(blob_sha512);
 
 CREATE INDEX store_operations_instance ON store_operations(instance_id);
-
-CREATE INDEX cache_expires ON cache (expires);
 
 INSERT INTO engine_metadata (key, value, updated_at)
 VALUES ('store_cache_limit_bytes', '5368709120', unixepoch());
