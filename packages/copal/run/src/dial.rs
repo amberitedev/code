@@ -90,7 +90,7 @@ impl Invitation {
     }
 }
 
-/// Both sides prove that they know the token, without telling it. `Dialer.prove` in Java is the other
+/// Both sides prove that they know the token, without telling it. `Proof.prove` in Java is the other
 /// one. `address` is where they meet, such as the name of a `Pipe`. It is part of the
 /// proof, so that no program can sit in between and pass it on. There is no time limit.
 pub async fn prove(
