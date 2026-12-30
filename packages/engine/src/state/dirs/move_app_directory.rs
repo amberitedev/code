@@ -39,6 +39,7 @@ use crate::state::dirs::INSTANCE_DATA_FOLDER_NAME;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{Instance, JavaVersion};
 use crate::util::content_hash::{copy_and_hash, hash_file_with_progress};
+use crate::util::io::flush_path;
 use anyhow::bail;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use rsfx::sql_sqlite::SqliteClient;
@@ -304,42 +305,6 @@ async fn verify_file(
     Ok(hash_file_with_progress(target, on_progress)
         .await
         .is_ok_and(|actual| actual == expected))
-}
-
-/// - Linux and other Unix: `fsync`, the same as `sync_all`.
-/// - macOS: `fsync`, as `sync_all` is a slow `F_FULLFSYNC` that flushes the
-///   drive's cache. `copy_planned` issues it once after every path is flushed.
-/// - Windows: `sync_all` (`FlushFileBuffers`) on files. Directories can't be
-///   flushed there and are skipped.
-fn flush_path(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        let file = std::fs::File::open(path)?;
-        rustix::fs::fsync(&file)?;
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        let metadata = std::fs::metadata(path)?;
-        if metadata.is_dir() {
-            return Ok(());
-        }
-        let permissions = metadata.permissions();
-        if permissions.readonly() {
-            let mut writable = permissions.clone();
-            #[allow(clippy::permissions_set_readonly_false)]
-            writable.set_readonly(false);
-            std::fs::set_permissions(path, writable)?;
-        }
-        let result = std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .and_then(|file| file.sync_all());
-        if permissions.readonly() {
-            std::fs::set_permissions(path, permissions)?;
-        }
-        result
-    }
 }
 
 /// Everything in `caches` except `icons`, which instances reference by absolute

@@ -17,7 +17,7 @@ use crate::api::pack::sandboxed_install::{
 };
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::{Engine, ProjectType};
-use crate::util::{io::sync_tree, server_files};
+use crate::util::{io::sync_files, server_files};
 
 /// Holds the worlds still being gathered. Minecraft lists a folder only by the `level.dat` directly
 /// in it, so it does not show these.
@@ -231,10 +231,13 @@ impl NewWorlds {
         let mut new = std::mem::take(&mut self.seen().gathered);
         new.retain(|_, world| self.folder.exists(&gathered(world)));
         // Or a power cut could leave a world with empty files.
-        for world in new.values() {
-            let path = self.root.join(gathered(world));
-            tokio::task::spawn_blocking(move || sync_tree(&path)).await??;
-        }
+        let root = self.root.clone();
+        let paths: Vec<_> = new
+            .values()
+            .map(|world| root.join(gathered(world)))
+            .collect();
+        tokio::task::spawn_blocking(move || sync_files(&root, &paths))
+            .await??;
         // Without waiting in between, so a cancel comes before all of them or after. And on this
         // task: another thread would still move one after a cancel, while the undo is deleting it.
         for world in new.values() {

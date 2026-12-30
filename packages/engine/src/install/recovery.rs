@@ -12,6 +12,7 @@ use crate::state::{
     ProjectType,
 };
 use crate::util::fetch::IoSemaphore;
+use crate::util::io::sync_files;
 use crate::workflows::Runs;
 use anyhow::{Context, bail};
 use async_walkdir::WalkDir;
@@ -45,6 +46,12 @@ struct SharedInstanceUpdateRollback {
     /// beside them.
     #[serde(default)]
     addon_folders: Vec<String>,
+}
+
+/// Waits until everything at `paths`, and their names up to `root`, are on disk.
+async fn on_disk(root: &Path, paths: Vec<PathBuf>) -> std::io::Result<()> {
+    let root = root.to_owned();
+    tokio::task::spawn_blocking(move || sync_files(&root, &paths)).await?
 }
 
 /// Backs the instance up for an update by `owner`, a run. With `scoped_paths`, only
@@ -270,6 +277,12 @@ pub(crate) async fn prepare_instance_update_backup(
                             scoped_paths,
                             addon_folders,
                         };
+                        // That file says the backup is whole, also after a power cut.
+                        on_disk(
+                            &state.directories.config_dir,
+                            vec![staging_dir.clone()],
+                        )
+                        .await?;
                         crate::util::io::write(
                             staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE),
                             serde_json::to_vec(&snapshot)?,
@@ -477,6 +490,8 @@ async fn keep_in_backup(
         .await?;
     }
 
+    on_disk(staging_dir, vec![incoming.clone()]).await?;
+
     let recorded_at = |names: Vec<String>| {
         let names = names
             .iter()
@@ -523,6 +538,10 @@ async fn keep_in_backup(
         }
         tokio::fs::rename(incoming.join(file), &target).await?;
     }
+    // Or a power cut could keep only the list below, and a restore removes a file that is on it
+    // and not in the backup.
+    let moved = kept.keys().map(|file| backup_path.join(file)).collect();
+    on_disk(staging_dir, moved).await?;
     if !recorded.is_empty() || !gone.is_empty() || !added.is_empty() {
         for (id, path) in recorded {
             let hashes = crate::state::content_store::hash_file(
@@ -741,10 +760,12 @@ pub(crate) async fn restore_instance_update(
             ));
         }
     }
+    let mut restored = Vec::new();
     match &snapshot.scoped_paths {
         Some(paths) => {
             for path in paths {
                 let target = instance_path.join(path);
+                restored.push(target.clone());
                 remove_path(&target).await?;
                 copy_path(
                     &backup_path.join(path),
@@ -758,14 +779,18 @@ pub(crate) async fn restore_instance_update(
                 for addon in
                     addon_files(&instance_path, folder).await?.into_iter().flatten()
                 {
-                    remove_path(&instance_path.join(addon)).await?;
+                    let addon = instance_path.join(addon);
+                    remove_path(&addon).await?;
+                    restored.push(addon);
                 }
                 for addon in
                     addon_files(&backup_path, folder).await?.into_iter().flatten()
                 {
+                    let target = instance_path.join(&addon);
+                    restored.push(target.clone());
                     copy_path(
                         &backup_path.join(&addon),
-                        &instance_path.join(&addon),
+                        &target,
                         &std::collections::HashSet::new(),
                         &state.io_semaphore,
                     )
@@ -774,6 +799,7 @@ pub(crate) async fn restore_instance_update(
             }
         }
         None => {
+            restored.push(instance_path.clone());
             if tokio::fs::try_exists(&instance_path).await? {
                 crate::util::io::remove_dir_all(&instance_path).await?;
             }
@@ -788,6 +814,7 @@ pub(crate) async fn restore_instance_update(
     }
     if metadata.instance.kind.is_server() {
         let kept = kept_pack(state, instance_id);
+        restored.push(kept.clone());
         remove_path(&kept).await?;
         copy_path(
             &staging_dir.join(KEPT_PACK),
@@ -796,6 +823,11 @@ pub(crate) async fn restore_instance_update(
             &state.io_semaphore,
         )
         .await?;
+    }
+    // Or a power cut could leave empty files, with the backup deleted. The files are back, so one
+    // that another program holds is no reason to stop halfway.
+    if let Err(error) = on_disk(&state.directories.config_dir, restored).await {
+        tracing::warn!(%error, "could not wait until an undo is on disk");
     }
     content_rows::restore_instance_content_snapshot(
         &metadata.instance.id,
