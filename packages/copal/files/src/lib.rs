@@ -1,6 +1,8 @@
 //! Changes a folder without following links, and makes several changes happen together or not at all.
 
 pub mod archive;
+#[cfg(any(test, feature = "crash-test"))]
+pub mod crash_test;
 mod folder;
 mod tx;
 
@@ -9,5 +11,6 @@ pub use folder::{
     is_held_elsewhere, open_child, open_plain,
 };
 pub use tx::{
-    Builder, Transaction, TransactionLog, TxError, TxFileSystem, TxId, patient,
+    Builder, TX_FOLDER, Transaction, TransactionLog, TxError, TxFileSystem,
+    TxId, patient,
 };

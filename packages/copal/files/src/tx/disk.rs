@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     io::{self, Read},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use cap_fs_ext::{DirExt, OpenOptionsFollowExt};
@@ -17,8 +17,12 @@ use super::HOME;
 use crate::folder::sync_dir;
 use crate::{Folder, folder::shared, is_held_elsewhere};
 
+type OnConflict = Box<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
+
 pub(super) struct Disk {
     pub folder: Folder,
+    /// See [`Builder::on_conflict`](super::Builder::on_conflict).
+    pub on_conflict: Option<OnConflict>,
     #[cfg(test)]
     pub power: super::tests::Power,
 }
@@ -101,6 +105,8 @@ impl Disk {
         #[cfg_attr(not(test), allow(unused_variables))] path: &str,
         change: impl FnMut() -> io::Result<T>,
     ) -> io::Result<T> {
+        #[cfg(any(test, feature = "crash-test"))]
+        crate::crash_test::step();
         #[cfg(test)]
         self.power.spend(what, path)?;
         let done = patient(held, change)?;
@@ -156,6 +162,34 @@ impl Disk {
             walk(&dir, Path::new(""), &mut found)?;
             Ok(found)
         })
+    }
+
+    /// What is in the folder at `path`, as one hash: which files and folders, and the size and time
+    /// of each file. It does not read them.
+    pub fn listing(&self, path: &str) -> io::Result<String> {
+        let mut hash = Sha256::new();
+        for (path, there) in self.contents(path)? {
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update(match there {
+                There::File { size, modified } => {
+                    let modified = modified
+                        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                        .unwrap_or_default();
+                    format!("\0{size} {}\0", modified.as_nanos())
+                }
+                There::Directory => "\0folder\0".to_owned(),
+                There::Nothing | There::Other | There::Blocked => {
+                    "\0other\0".to_owned()
+                }
+            });
+        }
+        Ok(hex::encode(hash.finalize()))
+    }
+
+    /// Whether the folder at `path` is one with this [`Self::listing`].
+    pub fn is_listed(&self, path: &str, listing: &str) -> io::Result<bool> {
+        Ok(self.look(path)? == There::Directory
+            && self.listing(path)? == listing)
     }
 
     /// Whether the plain file with this SHA-256 is at `path`.

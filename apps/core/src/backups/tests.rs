@@ -1,6 +1,9 @@
 //! The engine against a real in-memory database and a server folder on disk.
 
-use std::io::{Read, Write};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+};
 
 use engine::install::stub::{self, Install};
 
@@ -524,21 +527,17 @@ async fn a_backup_of_a_server_an_install_holds_takes_it_too() {
     assert!(copying.load(std::sync::atomic::Ordering::SeqCst));
 }
 
-/// Whether a restore left its folder behind, or anything of it in the server folder.
+/// Whether a restore left anything of its own in the server folder.
 fn restore_left_behind(setup: &Setup) -> bool {
-    let named = |dir: PathBuf, prefix: &str| {
-        std::fs::read_dir(dir).is_ok_and(|mut entries| {
-            entries.any(|entry| {
-                entry
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with(prefix)
-            })
+    std::fs::read_dir(setup.paths.server(&setup.server))
+        .unwrap()
+        .any(|entry| {
+            let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
+            name == copal_files::TX_FOLDER
+                || name == UNFINISHED
+                || name.starts_with(KEPT)
         })
-    };
-    named(setup.paths.backups().join(&setup.server), "restore-")
-        || named(setup.paths.server(&setup.server), ".core-restore-")
 }
 
 #[tokio::test]
@@ -804,157 +803,342 @@ fn a_manifest_naming_a_root_twice_is_refused() {
     }
 }
 
-/// A restore folder as a Core that stopped at `step` left it: the world moved aside, and from
-/// unpacking on, part of the backup's world in its place.
-fn interrupted(setup: &Setup, step: Step) -> PathBuf {
-    let server = Folder::open(&setup.paths.server(&setup.server)).unwrap();
-    let stage = setup
-        .paths
-        .backups()
-        .join(&setup.server)
-        .join("restore-interrupted");
-    std::fs::create_dir_all(&stage).unwrap();
-    let aside = Folder::open(&stage).unwrap();
-    server.move_to("world", &aside, "old/world").unwrap();
-    // By the time it unpacks, every root that existed is aside.
-    if step != Step::Aside {
-        server
-            .move_to("server.properties", &aside, "old/server.properties")
-            .unwrap();
-        server.write("world/level.dat", &mut &b"half"[..]).unwrap();
+/// Every file in `root` with its text, and every folder, by path.
+fn tree(root: &Path) -> BTreeMap<String, Option<String>> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        found: &mut BTreeMap<String, Option<String>>,
+    ) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.strip_prefix(root).unwrap().to_string_lossy();
+            let name = name.replace('\\', "/");
+            if path.is_dir() {
+                found.insert(name, None);
+                walk(root, &path, found);
+            } else {
+                let text = std::fs::read_to_string(&path).unwrap();
+                found.insert(name, Some(text));
+            }
+        }
     }
-    drop(aside);
-    write_json(
-        &stage.join(JOURNAL),
-        &Journal {
-            v: 1,
-            roots: vec![
-                "world".into(),
-                "world_nether".into(),
-                "world_the_end".into(),
-                "server.properties".into(),
-            ],
-            step,
-        },
-    )
-    .unwrap();
-    stage
+    let mut found = BTreeMap::new();
+    walk(root, root, &mut found);
+    found
+}
+
+const KILLED_IN: &str = "CORE_TEST_RESTORE_FOLDER";
+const KILLED_BACKUP: &str = "CORE_TEST_RESTORE_BACKUP";
+
+/// Not a test by itself: the process that [`ends_by_itself`] starts, which ends before one of its
+/// changes. It restores a backup, or without one does what Core does when it starts.
+#[tokio::test]
+async fn the_restore_that_is_killed() {
+    let Some(root) = std::env::var_os(KILLED_IN).map(PathBuf::from) else {
+        return;
+    };
+    match std::env::var_os(KILLED_BACKUP) {
+        Some(zip) => restore(&root, Path::new(&zip)).await.unwrap(),
+        None => drop(settled(&root).await),
+    }
+}
+
+/// Whether the process got to its end, and was not killed before change number `die_at`.
+fn ends_by_itself(root: &Path, zip: Option<&Path>, die_at: usize) -> bool {
+    use copal_files::crash_test::{DIE_AT, DIED};
+    let mut process =
+        std::process::Command::new(std::env::current_exe().unwrap());
+    process
+        .args(["--exact", "backups::tests::the_restore_that_is_killed"])
+        .env(KILLED_IN, root)
+        .env(DIE_AT, die_at.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if let Some(zip) = zip {
+        process.env(KILLED_BACKUP, zip);
+    }
+    let status = process.status().unwrap();
+    assert!(status.success() || status.code() == Some(DIED), "{status}");
+    status.success()
+}
+
+/// A server folder whose world is not the backup's any more, and one of whose worlds is new since.
+fn lay_changed(root: &Path) {
+    for (path, text) in [
+        ("world/level.dat", "since"),
+        ("world/region/r.0.0.mca", "more chunks"),
+        ("world/playerdata/a.dat", "a player"),
+        ("world_nether/level.dat", "made since"),
+        ("mods/a.jar", "mod"),
+        ("server.properties", "motd=Since\nwhite-list=true\n"),
+    ] {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_killed_restore_leaves_the_whole_old_or_the_whole_new_world() {
+    let setup = setup().await;
+    let id = backed_up(&setup).await;
+    let zip = setup.backups.file(&setup.server, &id);
+    let folder = || {
+        let dir = tempfile::tempdir().unwrap();
+        lay_changed(dir.path());
+        dir
+    };
+    let old = tree(folder().path());
+    let new = {
+        let dir = folder();
+        restore(dir.path(), &zip).await.unwrap();
+        tree(dir.path())
+    };
+    assert_eq!(new["world/level.dat"].as_deref(), Some("level"));
+    assert_eq!(
+        new["server.properties"].as_deref(),
+        Some("motd=Hi\nwhite-list=true\n")
+    );
+    assert!(!new.contains_key("world_nether"));
+
+    let mut ends = [0, 0];
+    for first in 0.. {
+        // Core's next start is killed too, each time somewhere else.
+        let second = first * 7 % 30;
+        let dir = folder();
+        let finished = ends_by_itself(dir.path(), Some(&zip), first);
+        ends_by_itself(dir.path(), None, second);
+        drop(settled(dir.path()).await.unwrap());
+        let end = tree(dir.path());
+        assert!(end == old || end == new, "{first}, {second}: {end:#?}");
+        assert!(!finished || end == new, "{first}, {second}");
+        ends[usize::from(end == new)] += 1;
+        if finished {
+            break;
+        }
+    }
+    assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");
+}
+
+/// Kill a restore once the server's folder looks as `until` says.
+fn cut_short(setup: &Setup, backup: &str, until: impl Fn(&Path) -> bool) {
+    let root = setup.paths.server(&setup.server);
+    let zip = setup.backups.file(&setup.server, backup);
+    for die_at in 0.. {
+        assert!(!ends_by_itself(&root, Some(&zip), die_at));
+        if until(&root) {
+            break;
+        }
+    }
+}
+
+fn world_is_away(root: &Path) -> bool {
+    !root.join("world").exists()
 }
 
 #[tokio::test]
 async fn a_restore_core_stopped_during_is_undone_before_the_server_can_start() {
-    for step in [Step::Aside, Step::Unpack] {
-        let setup = setup().await;
-        let stage = interrupted(&setup, step);
-        setup.backups.recover_restores().await;
-        let dir = setup.paths.server(&setup.server);
-        assert_eq!(
-            std::fs::read_to_string(dir.join("world").join("level.dat"))
-                .unwrap(),
-            "level",
-            "{step:?}"
-        );
-        assert!(dir.join("world/region/r.0.0.mca").exists(), "{step:?}");
-        // A root the restore had not reached is left as it was.
-        assert_eq!(
-            std::fs::read_to_string(dir.join("server.properties")).unwrap(),
-            "motd=Hi\n"
-        );
-        assert!(!stage.exists(), "{step:?}");
-        // Nothing holds the server any more.
-        assert!(setup.backups.stuck.lock().unwrap().is_empty());
-        drop(setup.backups.servers.hold(&setup.server).unwrap());
+    let setup = setup().await;
+    let id = backed_up(&setup).await;
+    let dir = setup.paths.server(&setup.server);
+    std::fs::write(dir.join("world/level.dat"), "since").unwrap();
+    let before = tree(&dir);
+    cut_short(&setup, &id, world_is_away);
+    setup.backups.recover_restores().await.unwrap();
+    assert_eq!(tree(&dir), before);
+    // Nothing holds the server any more.
+    drop(setup.backups.servers.hold(&setup.server).unwrap());
+}
+
+#[tokio::test]
+async fn a_restore_core_stopped_during_waits_until_its_server_is_off() {
+    let setup = setup().await;
+    let id = backed_up(&setup).await;
+    let dir = setup.paths.server(&setup.server);
+    let before = tree(&dir);
+    cut_short(&setup, &id, world_is_away);
+    let half = tree(&dir);
+    let servers = &setup.backups.servers;
+    servers.pretend_running(&setup.server);
+    setup.backups.recover_restores().await.unwrap();
+    assert_eq!(tree(&dir), half);
+
+    servers.pretend_ended(&setup.server);
+    let transaction = dir.join(copal_files::TX_FOLDER);
+    servers
+        .until(|servers| {
+            servers.phase(&setup.server).is_none() && !transaction.exists()
+        })
+        .await;
+    assert_eq!(tree(&dir), before);
+}
+
+#[tokio::test]
+async fn a_restore_nobody_can_undo_stops_the_server_until_another_which_keeps_everything()
+ {
+    let setup = setup().await;
+    let id = backed_up(&setup).await;
+    let dir = setup.paths.server(&setup.server);
+    std::fs::write(dir.join("world/level.dat"), "since").unwrap();
+    // Everything in it but the files that wait there, which have numbers, is its journal.
+    cut_short(&setup, &id, world_is_away);
+    let left = std::fs::read_dir(dir.join(copal_files::TX_FOLDER))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_dir())
+        .unwrap();
+    for entry in std::fs::read_dir(left).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if name.parse::<usize>().is_err() {
+            std::fs::write(&path, "not a journal").unwrap();
+        }
+    }
+    setup.backups.recover_restores().await.unwrap();
+    assert!(setup.backups.servers.hold(&setup.server).is_err());
+    let Err(ServerError::StartFailed(why)) =
+        setup.backups.servers.start(&setup.server).await
+    else {
+        panic!("it can start");
+    };
+    assert!(why.contains("Nothing was deleted"), "{why}");
+    assert!(why.contains(&*dir.to_string_lossy()), "{why}");
+
+    let half = setup
+        .backups
+        .create(&setup.server, "half", Kind::Manual, None)
+        .await
+        .unwrap();
+    assert!(setup.backups.wait(half.1).await.is_err());
+
+    // A backup that cannot be restored changes nothing about that.
+    let zip = setup.backups.file(&setup.server, &id);
+    let whole = std::fs::read(&zip).unwrap();
+    std::fs::write(&zip, "damaged").unwrap();
+    let again = async || {
+        let restore = setup
+            .backups
+            .restore(&setup.server, &id, None)
+            .await
+            .unwrap();
+        setup.backups.wait(restore).await
+    };
+    assert!(again().await.is_err());
+    assert!(setup.backups.servers.held_because(&setup.server).is_some());
+
+    std::fs::write(&zip, whole).unwrap();
+    again().await.unwrap();
+    let now = tree(&dir);
+    assert_eq!(now["world/level.dat"].as_deref(), Some("level"));
+    assert_eq!(now["server.properties"].as_deref(), Some("motd=Hi\n"));
+    let kept = now.iter().any(|(path, text)| {
+        path.starts_with(KEPT) && text.as_deref() == Some("since")
+    });
+    assert!(kept, "{now:#?}");
+    assert!(!dir.join(UNFINISHED).exists());
+    drop(setup.backups.servers.hold(&setup.server).unwrap());
+}
+
+#[tokio::test]
+async fn a_world_changed_before_its_restore_is_undone_stays_stopped_and_whole()
+{
+    let setup = setup().await;
+    let id = backed_up(&setup).await;
+    let dir = setup.paths.server(&setup.server);
+    let level = dir.join("world/level.dat");
+    std::fs::write(&level, "since").unwrap();
+    cut_short(&setup, &id, |_| {
+        std::fs::read_to_string(&level).is_ok_and(|level| level == "level")
+    });
+    std::fs::write(dir.join("world/.DS_Store"), "theirs").unwrap();
+
+    setup.backups.recover_restores().await.unwrap();
+    assert!(setup.backups.servers.held_because(&setup.server).is_some());
+    // As when Core starts again.
+    setup.backups.stuck.lock().unwrap().clear();
+    setup.backups.recover_restores().await.unwrap();
+    let why = setup.backups.servers.held_because(&setup.server).unwrap();
+    assert!(why.contains("Nothing was deleted"), "{why}");
+    let old = std::fs::read_to_string(dir.join("world.old/level.dat"));
+    assert_eq!(old.unwrap(), "since");
+
+    let again = setup.backups.restore(&setup.server, &id, None).await;
+    setup.backups.wait(again.unwrap()).await.unwrap();
+    let now = tree(&dir);
+    assert_eq!(now["world/level.dat"].as_deref(), Some("level"));
+    assert!(!now.contains_key("world/.DS_Store"));
+    assert!(now.iter().any(|(path, text)| {
+        path.starts_with(KEPT) && text.as_deref() == Some("theirs")
+    }));
+    assert_eq!(now["world.old/level.dat"].as_deref(), Some("since"));
+    drop(setup.backups.servers.hold(&setup.server).unwrap());
+}
+
+#[tokio::test]
+async fn a_mixed_world_is_known_wherever_core_is_killed() {
+    let setup = setup().await;
+    let id = backed_up(&setup).await;
+    let zip = setup.backups.file(&setup.server, &id);
+    // Killed at `first`, the backup's world is in place and the restore is not over.
+    let folder = |first| {
+        let dir = tempfile::tempdir().unwrap();
+        lay_changed(dir.path());
+        assert!(!ends_by_itself(dir.path(), Some(&zip), first));
+        let level = std::fs::read_to_string(dir.path().join("world/level.dat"));
+        (dir, level.is_ok_and(|level| level == "level"))
+    };
+    let first = (0..).find(|first| folder(*first).1).unwrap();
+    for second in 0.. {
+        let (dir, _) = folder(first);
+        std::fs::write(dir.path().join("world/.DS_Store"), "theirs").unwrap();
+        let ended = ends_by_itself(dir.path(), None, second);
+        let settled = settled(dir.path()).await;
+        assert!(matches!(settled, Err(Error::Mixed(_))), "{second}");
+        if ended {
+            break;
+        }
     }
 }
 
 #[tokio::test]
-async fn what_a_finished_restore_left_goes_while_its_server_runs() {
+async fn a_restore_keeps_a_world_the_server_no_longer_uses() {
     let setup = setup().await;
-    let stage = interrupted(&setup, Step::Done);
-    setup.backups.servers.pretend_running(&setup.server);
-    // It would wait for the server to end, if there was something to undo.
-    let recover = Arc::clone(&setup.backups);
-    recover.recover_restores_of(setup.server.clone()).await;
-    assert!(!stage.exists());
-    let level = setup.paths.server(&setup.server).join("world/level.dat");
-    assert_eq!(std::fs::read_to_string(level).unwrap(), "half");
-}
-
-#[tokio::test]
-async fn a_restore_that_cannot_be_undone_keeps_its_server_stopped() {
-    let setup = setup().await;
-    let stage = interrupted(&setup, Step::Unpack);
-    std::fs::write(stage.join(JOURNAL), "not a journal").unwrap();
-    setup.backups.recover_restores().await;
-    assert!(stage.join("old/world/level.dat").exists());
-    assert_eq!(setup.backups.stuck.lock().unwrap().len(), 1);
-    assert!(setup.backups.servers.hold(&setup.server).is_err());
-}
-
-#[tokio::test]
-async fn an_old_world_whose_journal_is_gone_goes_back_where_nothing_replaced_it()
- {
-    let setup = setup().await;
-    let stage = interrupted(&setup, Step::Aside);
-    std::fs::remove_file(stage.join(JOURNAL)).unwrap();
-    setup.backups.recover_restores().await;
+    let id = backed_up(&setup).await;
     let dir = setup.paths.server(&setup.server);
+    std::fs::write(dir.join("world/level.dat"), "since").unwrap();
+    std::fs::write(dir.join("server.properties"), "level-name=other\n")
+        .unwrap();
+
+    let restore = setup.backups.restore(&setup.server, &id, None).await;
+    setup.backups.wait(restore.unwrap()).await.unwrap();
+    let now = tree(&dir);
+    assert_eq!(now["world/level.dat"].as_deref(), Some("level"));
+    let kept = now.iter().any(|(path, text)| {
+        path.starts_with(KEPT) && text.as_deref() == Some("since")
+    });
+    assert!(kept, "{now:#?}");
+}
+
+/// Windows does not move a folder while a file in it is open.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_restore_while_a_world_file_is_open_changes_nothing() {
+    let setup = setup().await;
+    let id = backed_up(&setup).await;
+    let dir = setup.paths.server(&setup.server);
+    std::fs::write(dir.join("world/level.dat"), "since").unwrap();
+    let before = tree(&dir);
+    let zip = setup.backups.file(&setup.server, &id);
+    let open = std::fs::File::open(dir.join("world/level.dat")).unwrap();
+    assert!(restore(&dir, &zip).await.is_err());
+    assert_eq!(tree(&dir), before);
+    drop(open);
+    restore(&dir, &zip).await.unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("world/level.dat")).unwrap(),
         "level"
     );
-    assert!(!stage.exists());
-    assert!(setup.backups.stuck.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn an_old_world_whose_journal_is_gone_is_kept_beside_the_one_in_its_place()
- {
-    let setup = setup().await;
-    let stage = interrupted(&setup, Step::Unpack);
-    std::fs::remove_file(stage.join(JOURNAL)).unwrap();
-    setup.backups.recover_restores().await;
-    let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
-    assert_eq!(read(stage.join("old/world/level.dat")), "level");
-    let dir = setup.paths.server(&setup.server);
-    assert_eq!(read(dir.join("world/level.dat")), "half");
-    assert_eq!(setup.backups.stuck.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn undoing_a_restore_again_after_it_stopped_midway_keeps_the_old_world() {
-    // A file where the second root's folder goes stops the undo: in the server's folder while it
-    // removes the backup's files, in `old/` once it has put the world back.
-    for (in_old, after_first) in [(false, None), (true, Some("level"))] {
-        let setup = setup().await;
-        let stage = interrupted(&setup, Step::Unpack);
-        let dir = setup.paths.server(&setup.server);
-        let folder = Folder::open(&dir).unwrap();
-        let blocked = if in_old {
-            stage.join("old")
-        } else {
-            dir.clone()
-        }
-        .join("blocked");
-        std::fs::write(&blocked, "").unwrap();
-        write_json(
-            &stage.join(JOURNAL),
-            &Journal {
-                v: 1,
-                roots: vec!["world".into(), "blocked/world".into()],
-                step: Step::Unpack,
-            },
-        )
-        .unwrap();
-        let level =
-            || std::fs::read_to_string(dir.join("world/level.dat")).ok();
-        assert!(undo(&folder, &stage).is_err());
-        assert_eq!(level().as_deref(), after_first);
-        std::fs::remove_file(blocked).unwrap();
-        undo(&folder, &stage).unwrap();
-        assert_eq!(level().as_deref(), Some("level"));
-        assert!(!stage.exists());
-    }
 }
 
 #[cfg(unix)]

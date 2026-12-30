@@ -27,7 +27,7 @@ pub fn read(dir: &Path) -> io::Result<BTreeMap<String, String>> {
         .collect())
 }
 
-/// Set (`Some`) or remove (`None`) each key, keeping every other line. `server-port` is skipped.
+/// Change the server folder's `server.properties` as [`patched`] does.
 pub fn patch(
     dir: &Path,
     changes: &BTreeMap<String, Option<String>>,
@@ -38,6 +38,14 @@ pub fn patch(
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error),
     };
+    write_server_file(&path, patched(&text, changes).as_bytes())
+}
+
+/// Set (`Some`) or remove (`None`) each key, keeping every other line. `server-port` is skipped.
+pub fn patched(
+    text: &str,
+    changes: &BTreeMap<String, Option<String>>,
+) -> String {
     let changes: BTreeMap<&str, Option<&str>> = changes
         .iter()
         .filter(|(key, _)| key.as_str() != "server-port" && valid_key(key))
@@ -64,7 +72,7 @@ pub fn patch(
             lines.push(format!("{key}={value}"));
         }
     }
-    write_server_file(&path, format!("{}\n", lines.join("\n")).as_bytes())
+    format!("{}\n", lines.join("\n"))
 }
 
 /// A key is one line of letters, digits, dots, dashes, and underscores.

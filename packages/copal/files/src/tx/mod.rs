@@ -19,8 +19,10 @@ use self::{
 };
 use crate::Folder;
 
-/// Where the transactions of a folder keep their files. Gone while none runs.
-const HOME: &str = ".copal-tx";
+/// Where the transactions of a folder keep their files. Gone while none runs, so one that is there
+/// when nothing runs is what a crash left.
+pub const TX_FOLDER: &str = ".copal-tx";
+const HOME: &str = TX_FOLDER;
 
 /// One transaction, for the host to store with its rows. See [`Transaction::apply`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,10 +53,16 @@ pub enum TxError {
     /// Nothing changed.
     #[error(transparent)]
     Platform(PlatformError),
-    /// Someone changed `path` meanwhile. Their file stays. Where ours cannot go back to its place,
-    /// it is beside it as `<path>.old`, with a number when that is taken, or at the top of the folder.
+    /// Someone changed `path` meanwhile. Their file stays.
     #[error("{path} was changed by someone else meanwhile")]
-    Conflict { path: String },
+    Conflict {
+        path: String,
+        /// Whether nothing else changed, but for a new folder someone put a file in. Otherwise the
+        /// change came too late to undo everything: ours may still be there, and an old file whose
+        /// place is taken is beside it as `<path>.old`, with a number when that is taken, or at the
+        /// top of the folder.
+        undone: bool,
+    },
     /// A transaction could not be ended, such as when another program holds one of its files. The
     /// folder may be half old and half new, so do not use it. [`Builder::make`] and the next
     /// transaction try again first, and fail with this until it works.
@@ -115,11 +123,18 @@ impl TxFileSystem {
         Builder {
             disk: Disk {
                 folder,
+                on_conflict: None,
                 #[cfg(test)]
                 power: tests::Power::default(),
             },
             log: None,
         }
+    }
+
+    /// Whether a crash may have left the folder half changed. Otherwise what is in [`TX_FOLDER`]
+    /// only waits to be deleted. Changes nothing.
+    pub fn is_half_done(folder: &Folder) -> std::io::Result<bool> {
+        Open::is_half_done(folder)
     }
 }
 
@@ -131,6 +146,17 @@ impl Builder {
             let log = Arc::clone(&log);
             Box::pin(async move { log.is_committed(id).await })
         }));
+        self
+    }
+
+    /// Call `noted` when a transaction could not be undone in full, with the path in the way. Until it
+    /// returned `Ok` the transaction is not over, also after a crash, so a host that stores the news
+    /// there never misses it. It can be called more than once.
+    pub fn on_conflict(
+        mut self,
+        noted: impl Fn(&str) -> std::io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.disk.on_conflict = Some(Box::new(noted));
         self
     }
 
@@ -347,6 +373,23 @@ impl Transaction {
     async fn open(&self) -> OwnedMutexGuard<Open> {
         let open = self.open.as_ref().expect("the body runs before its end");
         Arc::clone(open).lock_owned().await
+    }
+
+    /// Make a folder with everything in it, which `fill` writes with [`Folder::write`] and
+    /// [`Folder::create_dir_all`]: others do not wait until it is on disk. It appears in one move,
+    /// so use this for many files. Something at `path` is an error: remove it first. After this, the
+    /// transaction can only move or remove the folder as a whole.
+    pub async fn write_directory<E: From<TxError> + Send + 'static>(
+        &mut self,
+        path: &str,
+        fill: impl FnOnce(&Folder) -> Result<(), E> + Send + 'static,
+    ) -> Result<(), E> {
+        let path = path.to_owned();
+        on(self.open().await, move |open| {
+            open.write_directory(&path, fill)
+        })
+        .await
+        .1
     }
 
     /// Write a file whole, in place of the one that is there, and make the folders above it that are

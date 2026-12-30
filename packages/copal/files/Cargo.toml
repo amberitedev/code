@@ -36,5 +36,9 @@ rustix = { workspace = true, features = ["fs"] }
 [target."cfg(windows)".dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
+[features]
+# For the tests of a host: `crash_test`, which ends the process before a given change.
+crash-test = []
+
 [lints]
 workspace = true

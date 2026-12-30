@@ -28,7 +28,7 @@ use super::{
     disk::{Contents, Disk, Lock, There, Touched, patient},
     plan::{Item, Origin, Plan, Spot, depth},
 };
-use crate::clean;
+use crate::{Folder, clean};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -166,6 +166,12 @@ impl Open {
         let spot = self.plan.find(path);
         let on_disk = match &spot {
             Spot::Nothing => return Ok((There::Nothing, spot)),
+            Spot::InFilled => {
+                return Err(bad_argument(
+                    method,
+                    format!("{path} is in a folder that was written whole"),
+                ));
+            }
             Spot::Disk(on_disk) => on_disk,
             Spot::Item(index) => match &self.plan.items()[*index].origin {
                 Origin::Staged { .. } => {
@@ -175,7 +181,9 @@ impl Open {
                     };
                     return Ok((written, spot));
                 }
-                Origin::Directory => return Ok((There::Directory, spot)),
+                Origin::Directory | Origin::Filled { .. } => {
+                    return Ok((There::Directory, spot));
+                }
                 Origin::Disk { path, .. } => path,
             },
         };
@@ -192,10 +200,10 @@ impl Open {
     }
 
     /// Plan one change, or none of it when it fails: the caller may go on without it.
-    fn change(
+    fn change<E>(
         &mut self,
-        change: impl FnOnce(&mut Self) -> Result<(), TxError>,
-    ) -> Result<(), TxError> {
+        change: impl FnOnce(&mut Self) -> Result<(), E>,
+    ) -> Result<(), E> {
         let planned = self.plan.items().len();
         let result = change(self);
         if result.is_err() {
@@ -240,6 +248,42 @@ impl Open {
         const METHOD: &str = "makeDirectory";
         let path = self.path(METHOD, path)?;
         self.change(|open| open.make_dirs(METHOD, &path))
+    }
+
+    pub fn write_directory<E: From<TxError>>(
+        &mut self,
+        path: &str,
+        fill: impl FnOnce(&Folder) -> Result<(), E>,
+    ) -> Result<(), E> {
+        const METHOD: &str = "writeDirectory";
+        let path = self.path(METHOD, path)?;
+        self.change(|open| {
+            if let Some(parent) = parent(&path) {
+                open.make_dirs(METHOD, parent)?;
+            }
+            if open.found(METHOD, &path)?.0 != There::Nothing {
+                return Err(taken(METHOD, &path).into());
+            }
+            let slot = open.plan.new_slot();
+            let at = open.slot(slot);
+            open.disk.create_dir(&at).map_err(io_error(METHOD, &path))?;
+            // Closed again before the folder moves.
+            fill(
+                &open
+                    .disk
+                    .folder
+                    .folder(&at)
+                    .map_err(io_error(METHOD, &path))?,
+            )?;
+            let listing =
+                open.disk.listing(&at).map_err(io_error(METHOD, &path))?;
+            open.plan.add(Item {
+                slot,
+                origin: Origin::Filled { listing },
+                place: Some(path.clone()),
+            });
+            Ok(())
+        })
     }
 
     pub fn write_file(
@@ -343,18 +387,22 @@ impl Open {
                     open.make_dirs(METHOD, parent)?;
                 }
                 if open.found(METHOD, &to)?.0 != There::Nothing {
-                    return Err(failed(
-                        SystemErrorTag::AlreadyExists,
-                        METHOD,
-                        &to,
-                        "something is there already",
-                    ));
+                    return Err(taken(METHOD, &to));
                 }
             }
             open.plan.rename(&from, spot, there, &to);
             Ok(())
         })
     }
+}
+
+fn taken(method: &'static str, path: &str) -> TxError {
+    failed(
+        SystemErrorTag::AlreadyExists,
+        method,
+        path,
+        "something is there already",
+    )
 }
 
 fn missing(method: &'static str, path: &str) -> TxError {
@@ -406,7 +454,7 @@ impl Open {
             if let Some(path) =
                 self.edited(item).map_err(io_error(METHOD, path))?
             {
-                return Err(TxError::Conflict { path });
+                return Err(TxError::Conflict { path, undone: true });
             }
         }
         self.enter(Phase::Placing, touched)
@@ -423,6 +471,7 @@ impl Open {
                     // Not there when it was planned.
                     io::ErrorKind::AlreadyExists => TxError::Conflict {
                         path: path.to_owned(),
+                        undone: true,
                     },
                     _ => io_error(METHOD, path)(error),
                 })?;
@@ -551,10 +600,20 @@ impl Open {
                     conflict.get_or_insert_with(|| path.to_owned());
                 }
             }
+            // From the next phase on, nothing looks at these places again.
+            if let Some(path) = &conflict {
+                self.note_conflict(path)
+                    .map_err(io_error("goBack", &self.home()))?;
+            }
             self.enter(Phase::Taking, touched)
                 .map_err(io_error("goBack", &self.home()))?;
         }
         if self.phase == Phase::Taking {
+            // Of an earlier try that was cut short, perhaps before the path was in it.
+            let noted = self
+                .noted_conflict()
+                .map_err(io_error("goBack", &self.home()))?;
+            conflict = conflict.or(noted);
             let mut touched = Touched::default();
             for (item, path) in self.plan.takes().into_iter().rev() {
                 if !self
@@ -563,6 +622,11 @@ impl Open {
                 {
                     conflict.get_or_insert_with(|| path.to_owned());
                 }
+            }
+            if let (Some(path), Some(noted)) =
+                (&conflict, &self.disk.on_conflict)
+            {
+                noted(path).map_err(io_error("goBack", path))?;
             }
             // The journal goes before the slots: without it, nothing reads them.
             self.disk
@@ -573,7 +637,12 @@ impl Open {
         }
         self.phase = Phase::Ended;
         self.discard();
-        conflict.map_or(Ok(()), |path| Err(TxError::Conflict { path }))
+        conflict.map_or(Ok(()), |path| {
+            Err(TxError::Conflict {
+                path,
+                undone: false,
+            })
+        })
     }
 
     /// Move what is placed at `path` back into its slot. `false` when it is no longer ours.
@@ -589,7 +658,12 @@ impl Open {
         if self.disk.look(slot)? == There::Nothing {
             let ours = match (self.disk.look(path)?, origin) {
                 // Someone took our file or folder away, and there is nothing of theirs to keep.
-                (There::Nothing, Origin::Staged { .. } | Origin::Directory) => {
+                (
+                    There::Nothing,
+                    Origin::Staged { .. }
+                    | Origin::Directory
+                    | Origin::Filled { .. },
+                ) => {
                     return Ok(true);
                 }
                 (There::Directory, Origin::Directory) => {
@@ -613,6 +687,9 @@ impl Open {
                 (_, Origin::Staged { sha256 }) => {
                     self.disk.is_file(path, sha256)?
                 }
+                (_, Origin::Filled { listing }) => {
+                    self.disk.is_listed(path, listing)?
+                }
             };
             if !ours {
                 return Ok(false);
@@ -631,8 +708,36 @@ impl Open {
             Origin::Directory if !self.disk.contents(slot)?.is_empty() => {
                 self.put_back(slot, path, touched)
             }
+            Origin::Filled { listing }
+                if !self.disk.is_listed(slot, listing)? =>
+            {
+                self.put_back(slot, path, touched)?;
+                Ok(false)
+            }
             _ => Ok(true),
         }
+    }
+
+    /// Write down that `path` could not be undone, for when the rest of going back is cut short.
+    fn note_conflict(&self, path: &str) -> io::Result<()> {
+        let note = format!("{}/conflict", self.home());
+        match self.disk.write(&note, &mut path.as_bytes()) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                Err(error)
+            }
+            _ => self.disk.sync_dir(&self.home()),
+        }
+    }
+
+    fn noted_conflict(&self) -> io::Result<Option<String>> {
+        let note = format!("{}/conflict", self.home());
+        let Some(file) = self.disk.folder.open_file(&note)? else {
+            return Ok(None);
+        };
+        let mut path = Vec::new();
+        file.take(4096).read_to_end(&mut path)?;
+        // It may be cut off.
+        Ok(Some(String::from_utf8_lossy(&path).into_owned()))
     }
 
     /// Have the next sync cover a move between `slot` and `path` that may be made already but not
@@ -667,6 +772,8 @@ impl Open {
         match back {
             Ok(()) => Ok(true),
             Err(error) if is_taken(&error) => {
+                // Once it moved, its slot is empty as if it went back.
+                self.note_conflict(path)?;
                 self.keep(slot, path, touched)?;
                 Ok(false)
             }
@@ -750,6 +857,31 @@ impl Open {
             .filter_map(|name| name.to_str()?.parse().ok())
             .map(|id| Self::read(disk, lock, id))
             .collect()
+    }
+
+    /// See [`TxFileSystem::is_half_done`](super::TxFileSystem::is_half_done).
+    pub fn is_half_done(folder: &Folder) -> io::Result<bool> {
+        if !folder.exists(HOME) {
+            return Ok(false);
+        }
+        let journals = [Phase::Taking, Phase::Placing, Phase::Placed];
+        for entry in folder.open_dir(Some(HOME))?.entries()? {
+            let name = entry?.file_name();
+            let Some(id) = name.to_str().and_then(|id| id.parse::<TxId>().ok())
+            else {
+                continue;
+            };
+            for phase in journals {
+                match folder
+                    .metadata(&format!("{HOME}/{id}/{}", phase.journal()))
+                {
+                    Ok(_) => return Ok(true),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn read(

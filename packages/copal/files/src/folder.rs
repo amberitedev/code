@@ -250,6 +250,14 @@ impl Folder {
         Ok(dir)
     }
 
+    /// The folder at `path`, as one of its own.
+    pub(crate) fn folder(&self, path: &str) -> io::Result<Self> {
+        Ok(Self {
+            dir: self.open_dir(Some(path))?,
+            root: self.root.join(path),
+        })
+    }
+
     /// The folder holding `path`, and the last part of `path`.
     pub(crate) fn parent<'a>(
         &self,
@@ -273,6 +281,8 @@ impl Folder {
     pub fn create_dir_all(&self, path: &str) -> io::Result<Dir> {
         let mut dir = self.dir.try_clone()?;
         for part in path.split('/') {
+            #[cfg(any(test, feature = "crash-test"))]
+            crate::crash_test::step();
             match dir.create_dir(part) {
                 Ok(()) => {
                     shared(&dir, Path::new(part), true)?;
@@ -293,11 +303,15 @@ impl Folder {
         let (dir, name) = self.parent_creating(path)?;
         let staged = staging();
         let result = (|| {
+            #[cfg(any(test, feature = "crash-test"))]
+            crate::crash_test::step();
             let mut file = dir.create(&staged)?;
             let written = io::copy(reader, &mut file)?;
             shared(&dir, Path::new(&staged), false)?;
             file.sync_all()?;
             drop(file);
+            #[cfg(any(test, feature = "crash-test"))]
+            crate::crash_test::step();
             dir.rename(&staged, &dir, name)?;
             sync_dir(&dir)?;
             Ok(written)
