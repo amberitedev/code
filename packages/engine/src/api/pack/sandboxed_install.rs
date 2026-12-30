@@ -1230,9 +1230,7 @@ mod server_pack_tests {
             link: Some(link),
             ..Default::default()
         };
-        crate::state::edit_instance(ID, patch, &state)
-            .await
-            .unwrap();
+        state.instances.apply_edit(ID, patch).await.unwrap();
         let dir = state.directories.instances_dir().join("srv");
         std::fs::create_dir_all(&dir).unwrap();
         Server {

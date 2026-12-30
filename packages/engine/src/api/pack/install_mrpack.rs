@@ -1290,15 +1290,16 @@ pub async fn remove_all_related_files(
         ));
     }
 
-    crate::api::instance::edit(
-        state,
-        &instance_id,
-        EditInstance {
-            install_stage: Some(InstanceInstallStage::PackInstalling),
-            ..EditInstance::default()
-        },
-    )
-    .await?;
+    state
+        .instances
+        .edit(
+            &instance_id,
+            EditInstance {
+                install_stage: Some(InstanceInstallStage::PackInstalling),
+                ..EditInstance::default()
+            },
+        )
+        .await?;
 
     // First, remove all modrinth projects by their version hashes
     // Remove all modrinth projects by their version hashes

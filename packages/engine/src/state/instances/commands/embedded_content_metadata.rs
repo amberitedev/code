@@ -592,7 +592,7 @@ pub(crate) async fn resolve_embedded_content_metadata(
                 }
             };
             if let Some(icon) = icon {
-                match crate::api::instance::cache_icon(icon, state).await {
+                match state.icons.cache(icon).await {
                     Ok(path) => {
                         metadata.icon_path =
                             Some(path.to_string_lossy().to_string());

@@ -773,38 +773,6 @@ pub(crate) async fn update_instance_icon_config(
     Ok(())
 }
 
-pub(crate) async fn update_instance_icon_if_empty(
-    instance_id: &str,
-    icon_path: &str,
-    config: &IconConfig,
-    pool: &SqliteClient,
-) -> crate::Result<bool> {
-    let modified = Utc::now().timestamp();
-    pool.with_transaction(async |tx| {
-        let result = sqlx::query(
-            "
-		UPDATE instances
-		SET icon_path = ?, modified = ?
-		WHERE id = ? AND (icon_path IS NULL OR icon_path = '')
-		",
-        )
-        .bind(icon_path)
-        .bind(modified)
-        .bind(instance_id)
-        .execute(&mut *tx)
-        .await?;
-
-        if result.rows_affected() == 0 {
-            return Ok(false);
-        }
-
-        update_instance_icon_config(instance_id, Some(config), &mut *tx)
-            .await?;
-        Ok::<_, crate::Error>(true)
-    })
-    .await
-}
-
 fn deserialize_icon_background(
     background: String,
 ) -> crate::Result<IconBackground> {

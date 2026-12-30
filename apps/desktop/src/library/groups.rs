@@ -286,12 +286,10 @@ pub async fn set_group_memberships(
     tx.commit().await?;
 
     for update in &updates {
-        engine::instance::edit(
-            state,
-            &update.instance_id,
-            EditInstance::default(),
-        )
-        .await?;
+        state
+            .instances
+            .edit(&update.instance_id, EditInstance::default())
+            .await?;
     }
     changed(state);
     Ok(())

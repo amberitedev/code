@@ -116,19 +116,20 @@ pub(super) async fn detach_local_shared_instance(
     };
 
     if let Some((link, source_kind)) = link_patch {
-        crate::state::edit_instance(
-            instance_id,
-            EditInstance {
-                link: Some(link),
-                content_set_patch: Some(AppliedContentSetPatch {
-                    source_kind: Some(source_kind),
+        state
+            .instances
+            .apply_edit(
+                instance_id,
+                EditInstance {
+                    link: Some(link),
+                    content_set_patch: Some(AppliedContentSetPatch {
+                        source_kind: Some(source_kind),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            state,
-        )
-        .await?;
+                },
+            )
+            .await?;
     }
 
     crate::state::clear_shared_instance(instance_id, &state.pool).await?;

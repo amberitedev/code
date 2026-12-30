@@ -64,10 +64,7 @@ pub(crate) async fn prepare_instance_update_backup(
             state
                 .content_store
                 .with_files(async {
-                    if crate::state::instance_has_running_process(
-                        &metadata.instance.id,
-                        state,
-                    )
+                    if state.process_manager.is_running(&metadata.instance.id, state.pool())
                     .await?
                     {
                         bail!(ErrorKind::InputError(
@@ -660,7 +657,7 @@ pub(crate) async fn restore_instance_update(
         return Ok(());
     }
     let _lease = state.content_store.lease().await;
-    if crate::state::instance_has_running_process(instance_id, state).await? {
+    if state.process_manager.is_running(instance_id, state.pool()).await? {
         bail!(ErrorKind::InputError(
             "stop this instance before restoring its content".to_string(),
         ));
@@ -1098,7 +1095,9 @@ pub(crate) async fn reset_orphaned_install_stages(
             crate::state::InstanceInstallStage::MinecraftInstalling
                 | crate::state::InstanceInstallStage::PackInstalling
         ) || !state.workflows.runs.for_instance(&instance.id).is_empty()
-            || crate::state::instance_has_running_process(&instance.id, state)
+            || state
+                .process_manager
+                .is_running(&instance.id, state.pool())
                 .await?
         {
             continue;
@@ -1300,9 +1299,7 @@ mod tests {
         assert_eq!(renamed.unwrap(), "stored");
         assert!(!mods.join("a.jar").exists());
 
-        crate::state::remove_instance("local:stored", &engine)
-            .await
-            .unwrap();
+        engine.instances.remove("local:stored").await.unwrap();
         restore_instance_update(&backup, &metadata, &engine)
             .await
             .unwrap();

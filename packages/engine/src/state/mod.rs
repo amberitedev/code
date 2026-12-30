@@ -7,6 +7,11 @@ use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
 use crate::instances::links::Links;
 use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
+pub use crate::instances::{
+    AppliedContentSetPatch, CreateInstance, EditInstance,
+    InstanceLaunchOverridesPatch,
+};
+use crate::instances::{Icons, Instances};
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
@@ -123,10 +128,7 @@ pub trait InstanceHooks: Send + Sync {
     }
 
     /// Held while an instance's folder is deleted.
-    fn removing<'a>(
-        &'a self,
-        _engine: &'a Engine,
-    ) -> BoxFuture<'a, Box<dyn Send + 'a>> {
+    fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>> {
         Box::pin(async { Box::new(()) as Box<dyn Send> })
     }
 
@@ -249,11 +251,11 @@ pub struct Engine {
     pub(crate) uploads: Uploads,
 
     /// Process manager
-    pub process_manager: ProcessManager,
+    pub process_manager: Arc<ProcessManager>,
 
     pub(crate) pool: SqliteClient,
 
-    pub(crate) file_watcher: FileWatcher,
+    pub(crate) file_watcher: Arc<FileWatcher>,
 
     pub feeds: Feeds,
 
@@ -261,6 +263,8 @@ pub struct Engine {
     pub links: Links,
     pub worlds: Worlds,
     pub diagnostics: Diagnostics,
+    pub instances: Instances,
+    pub(crate) icons: Icons,
 
     pub sessions: Sessions,
 
@@ -403,6 +407,21 @@ impl Engine {
             feeds.clone(),
             secrets.unwrap_or_else(|| Arc::new(NoSecrets)),
         );
+        let file_watcher = Arc::new(file_watcher);
+        let process_manager = Arc::new(ProcessManager::new());
+        let icons = Icons::new(
+            directories.caches_dir().join("icons"),
+            Arc::clone(&io_semaphore),
+        );
+        let instances = Instances {
+            pool: pool.clone(),
+            directories: directories.clone(),
+            store: Arc::clone(&content_store),
+            locks: Arc::clone(&instance_locks),
+            watcher: Arc::clone(&file_watcher),
+            processes: Arc::clone(&process_manager),
+            hooks: Arc::clone(&hooks),
+        };
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
@@ -420,11 +439,13 @@ impl Engine {
                 ),
                 shares: Arc::default(),
                 uploads,
-                process_manager: ProcessManager::new(),
+                process_manager,
                 content_groups: ContentGroups::new(pool.clone()),
                 links: Links::new(pool.clone()),
                 worlds,
                 diagnostics,
+                instances,
+                icons,
                 pool,
                 file_watcher,
                 feeds,

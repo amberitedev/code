@@ -555,7 +555,9 @@ impl Handlers {
             link: Some(InstanceLink::Unmanaged),
             ..Default::default()
         };
-        instance::edit(&self.engine, &instance_id, edit)
+        self.engine
+            .instances
+            .edit(&instance_id, edit)
             .await
             .map(drop)
             .map_err(|error| other(&error))

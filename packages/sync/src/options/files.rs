@@ -79,7 +79,9 @@ pub(crate) async fn instance_is_running(
     metadata: &InstanceMetadata,
     state: &SyncedOptions,
 ) -> engine::Result<bool> {
-    engine::state::instance_has_running_process(&metadata.instance.id, state)
+    state
+        .process_manager
+        .is_running(&metadata.instance.id, state.pool())
         .await
 }
 

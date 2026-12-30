@@ -370,7 +370,7 @@ pub fn ensure_metadata_content_unlocked(
     ensure_installation_content_unlocked(metadata.instance.install_stage)
 }
 
-pub(super) fn ensure_installation_content_unlocked(
+pub(crate) fn ensure_installation_content_unlocked(
     stage: crate::state::InstanceInstallStage,
 ) -> crate::Result<()> {
     if matches!(

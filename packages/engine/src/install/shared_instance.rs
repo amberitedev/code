@@ -79,13 +79,12 @@ pub(super) async fn linked_server_icon(
 ) -> crate::Result<String> {
     match &data.server_manager_icon_url {
         Some(icon) => Ok(icon.clone()),
-        None => Ok(crate::api::instance::cache_icon(
-            bytes::Bytes::from_static(DEFAULT_SERVER_ICON),
-            state,
-        )
-        .await?
-        .to_string_lossy()
-        .to_string()),
+        None => Ok(state
+            .icons
+            .cache(bytes::Bytes::from_static(DEFAULT_SERVER_ICON))
+            .await?
+            .to_string_lossy()
+            .to_string()),
     }
 }
 
@@ -121,12 +120,9 @@ pub(crate) async fn finalize_shared_instance_attachment(
     }
     if let Some(server) = &data.linked_server {
         let icon = linked_server_icon(data, state).await?;
-        let icon_path = crate::state::instances::commands::resolve_icon_path(
-            Some(&icon),
-            false,
-            state,
-        )
-        .await?;
+        let icon_path =
+            crate::api::instance::resolve_icon_path(Some(&icon), false, state)
+                .await?;
         crate::api::instance::edit_icon(
             state,
             instance_id,
@@ -435,16 +431,17 @@ async fn apply_shared_instance_changes(
     .await?;
     ensure_shared_instance_additions_enabled(instance_id, data, state).await?;
 
-    crate::api::instance::edit(
-        state,
-        instance_id,
-        crate::state::EditInstance {
-            name: Some(data.name.clone()),
-            link: Some(shared_instance_link(data.modpack.as_ref())),
-            ..Default::default()
-        },
-    )
-    .await?;
+    state
+        .instances
+        .edit(
+            instance_id,
+            crate::state::EditInstance {
+                name: Some(data.name.clone()),
+                link: Some(shared_instance_link(data.modpack.as_ref())),
+                ..Default::default()
+            },
+        )
+        .await?;
 
     Ok(())
 }
@@ -900,15 +897,16 @@ async fn install_shared_instance_base(
     data: &SharedInstanceInstallData,
 ) -> crate::Result<()> {
     if let Some(modpack) = data.modpack.clone() {
-        crate::api::instance::edit(
-            state,
-            instance_id,
-            crate::state::EditInstance {
-                link: Some(shared_instance_link(Some(&modpack))),
-                ..Default::default()
-            },
-        )
-        .await?;
+        state
+            .instances
+            .edit(
+                instance_id,
+                crate::state::EditInstance {
+                    link: Some(shared_instance_link(Some(&modpack))),
+                    ..Default::default()
+                },
+            )
+            .await?;
         let location = shared_instance_pack_location(modpack);
         report.update(
             InstallPhaseId::ResolvingPack,
@@ -927,21 +925,26 @@ async fn install_shared_instance_base(
         )
         .await?;
     } else {
-        crate::api::instance::edit(
-            state,
-            instance_id,
-            crate::state::EditInstance {
-                content_set_patch: Some(crate::state::AppliedContentSetPatch {
-                    source_kind: Some(ContentSourceKind::SharedInstance),
-                    game_version: Some(data.game_version.clone()),
-                    protocol_version: Some(None),
-                    loader: Some(data.loader),
-                    loader_version: Some(data.loader_version.clone()),
-                }),
-                ..Default::default()
-            },
-        )
-        .await?;
+        state
+            .instances
+            .edit(
+                instance_id,
+                crate::state::EditInstance {
+                    content_set_patch: Some(
+                        crate::state::AppliedContentSetPatch {
+                            source_kind: Some(
+                                ContentSourceKind::SharedInstance,
+                            ),
+                            game_version: Some(data.game_version.clone()),
+                            protocol_version: Some(None),
+                            loader: Some(data.loader),
+                            loader_version: Some(data.loader_version.clone()),
+                        },
+                    ),
+                    ..Default::default()
+                },
+            )
+            .await?;
         report.update(
             InstallPhaseId::DownloadingMinecraft,
             None,
@@ -1034,16 +1037,17 @@ async fn install_shared_instance_additions(
     }
     ensure_shared_instance_additions_enabled(instance_id, data, state).await?;
 
-    crate::api::instance::edit(
-        state,
-        instance_id,
-        crate::state::EditInstance {
-            name: Some(data.name.clone()),
-            link: Some(shared_instance_link(data.modpack.as_ref())),
-            ..Default::default()
-        },
-    )
-    .await?;
+    state
+        .instances
+        .edit(
+            instance_id,
+            crate::state::EditInstance {
+                name: Some(data.name.clone()),
+                link: Some(shared_instance_link(data.modpack.as_ref())),
+                ..Default::default()
+            },
+        )
+        .await?;
 
     Ok(())
 }

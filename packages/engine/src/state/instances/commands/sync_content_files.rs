@@ -156,7 +156,7 @@ pub(crate) async fn sync_instance_content_files(
         .await;
     }
     let running =
-        crate::state::instance_has_running_process(&instance.id, state).await?;
+        state.process_manager.is_running(&instance.id, state.pool()).await?;
     let renamed =
         !running && reconcile_instance_renames(instance, state).await?;
     let mut existing =

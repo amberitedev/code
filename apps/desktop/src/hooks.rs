@@ -109,10 +109,7 @@ impl InstanceHooks for DesktopHooks {
         })
     }
 
-    fn removing<'a>(
-        &'a self,
-        _: &'a Engine,
-    ) -> BoxFuture<'a, Box<dyn Send + 'a>> {
+    fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>> {
         Box::pin(async {
             Box::new(self.state.synced_options.lock().await) as Box<dyn Send>
         })
@@ -550,7 +547,7 @@ pub(crate) mod tests {
 
         let pass = engine.synced_options().lock().await;
         // What an instance's removal holds before it deletes the folder.
-        let mut removing = std::pin::pin!(engine.hooks().removing(&engine));
+        let mut removing = std::pin::pin!(engine.hooks().removing());
         assert!(futures::poll!(removing.as_mut()).is_pending());
         drop(pass);
         removing.await;

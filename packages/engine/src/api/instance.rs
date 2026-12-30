@@ -33,15 +33,12 @@ pub use self::export_mrpack::{
     get_pack_export_candidates, get_pack_export_candidates_for_parent,
 };
 pub use self::get::{get, get_many, list};
-pub use self::icon::{
-    cache_generated_icon, cache_icon_bytes, cache_remote_icon,
-    edit_generated_icon, edit_generated_icon_if_empty, edit_icon,
-};
-pub(crate) use self::icon::{cache_icon, cache_icon_from_path};
-pub use self::icon::{edit_icon_image, read_icon, remove_icon};
+pub(crate) use self::icon::resolve_icon_path;
+pub use self::icon::{edit_icon, edit_icon_image, read_icon, remove_icon};
 pub use self::install::{get_optimal_jre_key, get_recommended_java_version};
-pub use self::lifecycle::{create, edit, remove};
+pub use self::lifecycle::{create, remove};
 pub use self::paths::{get_full_path, get_mod_full_path};
+pub(crate) use self::projects::ensure_installation_content_unlocked;
 pub use self::projects::{
     InstallProjectWithDependenciesRequest, add_project_from_path,
     add_project_from_version, ensure_metadata_content_unlocked,
