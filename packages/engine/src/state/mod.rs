@@ -3,6 +3,7 @@ use crate::access::BoxFuture;
 use crate::feeds::Feeds;
 use crate::install::recovery::UpdateBackups;
 use crate::instances::content_groups::ContentGroups;
+use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
 use crate::instances::links::Links;
 use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
@@ -85,6 +86,8 @@ pub struct EngineConfig {
     pub hooks: Option<Arc<dyn InstanceHooks>>,
     /// `None` keeps each instance's servers in its own `servers.dat`.
     pub server_lists: Option<Arc<dyn ServerLists>>,
+    /// `None` has none to hide.
+    pub secrets: Option<Arc<dyn Secrets>>,
     /// What every request from this process sends as its user agent; the first engine sets it.
     pub user_agent: String,
     /// The stores [`Modrinth`](crate::modrinth::Modrinth) caches in. The App passes the ones its
@@ -94,18 +97,11 @@ pub struct EngineConfig {
     pub modrinth_api: Option<String>,
 }
 
-/// Host work the engine's own instance changes wait on, and the saved secrets logs hide. The App
-/// keeps synced options and packs here; the defaults are an engine with nothing synced or saved.
+/// Host work the engine's own instance changes wait on. The App keeps synced options and packs
+/// here; the defaults are an engine with nothing synced.
 pub trait InstanceHooks: Send + Sync {
     /// Called once as the engine is built, before any other hook, with the engine they serve.
     fn bind(&self, _engine: std::sync::Weak<Engine>) {}
-
-    fn secrets<'a>(
-        &'a self,
-        _engine: &'a Engine,
-    ) -> BoxFuture<'a, crate::Result<SavedSecrets>> {
-        Box::pin(async { Ok(SavedSecrets::default()) })
-    }
 
     /// Runs before a modpack update, while the instance's files are as the user left them.
     fn before_pack_update<'a>(
@@ -174,20 +170,6 @@ pub trait InstanceHooks: Send + Sync {
 }
 
 struct NoHooks;
-
-/// The host's saved accounts, which game logs and support details hide.
-#[derive(Default)]
-pub struct SavedSecrets {
-    pub minecraft: Vec<SavedMinecraftAccount>,
-    pub modrinth_sessions: Vec<String>,
-}
-
-pub struct SavedMinecraftAccount {
-    pub access_token: String,
-    pub refresh_token: String,
-    pub name: String,
-    pub id: uuid::Uuid,
-}
 
 impl InstanceHooks for NoHooks {}
 
@@ -278,6 +260,7 @@ pub struct Engine {
     pub content_groups: ContentGroups,
     pub links: Links,
     pub worlds: Worlds,
+    pub diagnostics: Diagnostics,
 
     pub sessions: Sessions,
 
@@ -336,6 +319,7 @@ impl Engine {
             accounts,
             hooks,
             server_lists,
+            secrets,
             user_agent,
             persistence,
             modrinth_api,
@@ -413,6 +397,12 @@ impl Engine {
             directories.instances_dir(),
             server_lists.unwrap_or_else(|| Arc::new(LocalServerLists)),
         );
+        let diagnostics = Diagnostics::new(
+            pool.clone(),
+            directories.clone(),
+            feeds.clone(),
+            secrets.unwrap_or_else(|| Arc::new(NoSecrets)),
+        );
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
@@ -434,6 +424,7 @@ impl Engine {
                 content_groups: ContentGroups::new(pool.clone()),
                 links: Links::new(pool.clone()),
                 worlds,
+                diagnostics,
                 pool,
                 file_watcher,
                 feeds,
@@ -640,6 +631,7 @@ pub(crate) mod tests {
             accounts: None,
             hooks: None,
             server_lists: None,
+            secrets: None,
             user_agent: "engine-test".to_owned(),
             persistence: rsfx::persistence::BackingPersistence::memory(),
             modrinth_api: None,
