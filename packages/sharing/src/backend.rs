@@ -188,7 +188,7 @@ impl Backend {
         let response = CLIENT
             .execute(request)
             .await
-            .map_err(|error| unreachable(&*error))?;
+            .map_err(|error| unreachable(&error))?;
         let status = response.status();
         let attached = is_attached(&response);
         let body = response

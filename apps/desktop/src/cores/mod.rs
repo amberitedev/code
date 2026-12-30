@@ -555,7 +555,7 @@ where
 {
     match error {
         ClientError::Failure(refused) => Failure::Fail(relay(refused)),
-        ClientError::Transport(problem) => Failure::Fail(
+        problem @ ClientError::Transport(_) => Failure::Fail(
             CoreUnanswered {
                 core_id: core_id.into(),
                 detail: problem.to_string(),
