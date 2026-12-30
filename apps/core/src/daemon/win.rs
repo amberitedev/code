@@ -492,7 +492,8 @@ pub fn run_elevated(
 pub fn command_line(args: &[String]) -> String {
     args.iter()
         .map(|arg| {
-            if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+            if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0b', '"'])
+            {
                 return arg.clone();
             }
             let mut quoted = String::from('"');

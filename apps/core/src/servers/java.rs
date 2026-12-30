@@ -302,7 +302,7 @@ mod platform {
         },
     };
 
-    use super::{RunAs, command_line};
+    use super::RunAs;
     use crate::daemon::{
         accounts::SERVERS,
         folders,
@@ -368,16 +368,14 @@ mod platform {
             },
             lpAttributeList: only_those.as_ptr(),
         };
-        let args = launch
-            .args
-            .into_iter()
+        let line = std::iter::once(launch.java.into_os_string())
+            .chain(launch.args)
             .map(OsString::into_string)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|arg| {
                 io::Error::other(format!("Java cannot read {}", arg.display()))
             })?;
-        let mut command =
-            wide(command_line(&launch.java.to_string_lossy(), &args));
+        let mut command = wide(win::command_line(&line));
         let environment = environment(&launch.folder);
         let dir = wide(&launch.folder);
         let flags = CREATE_SUSPENDED
@@ -598,64 +596,5 @@ mod platform {
             .collect();
         block.push(0);
         block
-    }
-}
-
-/// A Windows command line that hands each argument to the program unchanged, quoted the way
-/// the C runtime splits it.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn command_line(program: &str, args: &[String]) -> String {
-    std::iter::once(program)
-        .chain(args.iter().map(String::as_str))
-        .map(quote)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-fn quote(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0b', '"']) {
-        return arg.to_owned();
-    }
-    let mut quoted = String::from('"');
-    let mut backslashes = 0;
-    for c in arg.chars() {
-        match c {
-            '\\' => backslashes += 1,
-            '"' => {
-                quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
-                quoted.push('"');
-                backslashes = 0;
-            }
-            c => {
-                quoted.push_str(&"\\".repeat(backslashes));
-                quoted.push(c);
-                backslashes = 0;
-            }
-        }
-    }
-    quoted.push_str(&"\\".repeat(backslashes * 2));
-    quoted.push('"');
-    quoted
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn arguments_are_quoted_for_the_c_runtime() {
-        assert_eq!(
-            command_line(
-                r"C:\Java\bin\java.exe",
-                &[
-                    "-Xmx2G".into(),
-                    r"C:\with space\".into(),
-                    r#"a"b"#.into(),
-                    String::new()
-                ]
-            ),
-            r#"C:\Java\bin\java.exe -Xmx2G "C:\with space\\" "a\"b" """#
-        );
     }
 }
