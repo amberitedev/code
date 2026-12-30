@@ -128,7 +128,7 @@ where
         let instance_id = payload.instance_id().to_owned();
         let running = engine
             .process_manager
-            .is_running(&instance_id, engine.pool())
+            .is_running(&instance_id)
             .await
             .map_err(|error| die(format!("{error:#}")))?;
         if running {

@@ -78,7 +78,6 @@ async fn a_late_reader_gets_the_recent_lines_then_the_new_ones() {
     engine
         .process_manager
         .print(
-            &engine,
             "mine",
             b"one
 two
@@ -98,7 +97,7 @@ two"),
     engine
         .process_manager
         .print(
-            &engine, "mine", b"three
+            "mine", b"three
 ",
         )
         .await;
@@ -126,7 +125,6 @@ impl Access for PrintsOnce {
                 self.engine
                     .process_manager
                     .print(
-                        &self.engine,
                         "mine",
                         b"between
 ",
@@ -173,7 +171,7 @@ async fn a_line_printed_while_a_reader_opens_arrives_once() {
     engine
         .process_manager
         .print(
-            &engine, "mine", b"after
+            "mine", b"after
 ",
         )
         .await;

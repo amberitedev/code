@@ -157,7 +157,7 @@ impl Content {
         .await;
     }
     let running =
-        self.process_manager.is_running(&instance.id, &self.pool).await?;
+        self.process_manager.is_running(&instance.id).await?;
     let renamed =
         !running && self.reconcile_instance_renames(instance).await?;
     let mut existing =

@@ -161,10 +161,8 @@ pub fn screenshots(engine: &Engine) {
 
 /// A game started or exited, or its play time was saved: the instance list and the recent
 /// worlds show both.
-pub fn play(engine: &Engine) {
-    engine
-        .pool
-        .reactivity()
+pub fn play(pool: &SqliteClient) {
+    pool.reactivity()
         .invalidate([keys::INSTANCES, keys::RECENT_WORLDS]);
 }
 
