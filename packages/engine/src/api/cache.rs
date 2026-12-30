@@ -6,5 +6,5 @@ use crate::state::CachedEntry;
 pub async fn clear_cache(state: &Engine) -> crate::Result<()> {
     CachedEntry::purge_downloaded(&state.pool).await?;
     state.content.hashes.clear().await?;
-    state.game_versions.clear().await
+    state.games.versions.clear().await
 }

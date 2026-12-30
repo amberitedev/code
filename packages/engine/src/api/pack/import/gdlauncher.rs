@@ -80,14 +80,15 @@ pub async fn import_gdlauncher(
     let loader_version = config.loader.loader_version;
 
     let loader_version = if mod_loader != ModLoader::Vanilla {
-        crate::launcher::get_loader_version_from_profile(
-            state,
-            &game_version,
-            mod_loader,
-            loader_version.as_deref(),
-            shared::Side::Client,
-        )
-        .await?
+        state
+            .games
+            .loader(
+                &game_version,
+                mod_loader,
+                loader_version.as_deref(),
+                shared::Side::Client,
+            )
+            .await?
     } else {
         None
     };

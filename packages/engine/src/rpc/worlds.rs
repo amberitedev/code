@@ -17,10 +17,7 @@ use super::engine_rpcs::{
 };
 use super::shared::{cause, die, fail, problem};
 use super::{EngineRpcs, Handlers, defect, streams, unary};
-use crate::launcher::{
-    get_loader_version_from_profile, read_protocol_version_from_jar,
-    resolve_minecraft_manifest,
-};
+use crate::launcher::read_protocol_version_from_jar;
 use crate::server_address::{parse_server_address, resolve_server_address};
 use crate::server_list::{self, ServerListProblem};
 use crate::state::{InstanceMetadata, ModLoader};
@@ -375,35 +372,22 @@ impl Handlers {
         instance: InstanceMetadata,
     ) -> Result<Option<u32>, Failure<GetInstanceProtocolVersionError>> {
         let content = instance.applied_content_set;
-        let (minecraft, index) =
-            resolve_minecraft_manifest(&content.game_version, &self.engine)
+        let side = instance.instance.kind.side();
+        let game =
+            self.engine
+                .games
+                .find(&content, side)
                 .await
                 .map_err(|error| {
                     fail(VersionDataUnavailable {
                         cause: cause(&error),
                     })
                 })?;
-        let loader = get_loader_version_from_profile(
-            &self.engine,
-            &content.game_version,
-            content.loader,
-            content.loader_version.as_deref(),
-            instance.instance.kind.side(),
-        )
-        .await
-        .map_err(|error| {
-            fail(VersionDataUnavailable {
-                cause: cause(&error),
-            })
-        })?;
-        if content.loader != ModLoader::Vanilla && loader.is_none() {
+        if content.loader != ModLoader::Vanilla && game.loader.is_none() {
             return Ok(None);
         }
 
-        let mut version = minecraft.versions[index].id.to_string();
-        if let Some(loader) = loader {
-            version = format!("{version}-{}", loader.id);
-        }
+        let version = game.id();
         let jar = self
             .engine
             .directories

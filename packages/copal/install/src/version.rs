@@ -74,12 +74,17 @@ pub struct VersionInfo<'a> {
     pub server_profiles: &'a str,
 }
 
+/// The name of `game` with `loader` on this computer, which its files have too.
+pub fn installed_id(game: &Version, loader: Option<&PickedLoader>) -> String {
+    match loader {
+        Some(loader) => format!("{}-{}", game.id, loader.id),
+        None => game.id.to_string(),
+    }
+}
+
 impl VersionInfo<'_> {
     pub fn id(&self) -> String {
-        match self.loader {
-            Some(loader) => format!("{}-{}", self.game.id, loader.id),
-            None => self.game.id.to_string(),
-        }
+        installed_id(self.game, self.loader)
     }
 
     pub fn path(&self) -> PathBuf {

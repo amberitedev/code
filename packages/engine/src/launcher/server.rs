@@ -8,6 +8,7 @@ use copal_install::download::Existing;
 use shared::Side;
 
 use crate::data::ModLoader;
+use crate::games::JavaProgress;
 use crate::state::InstanceInstallStage;
 use crate::{Engine, ErrorKind};
 
@@ -44,82 +45,41 @@ pub async fn server_command(
         ));
     }
     let content_set = &context.applied_content_set;
-    let java = super::resolve_java_for_launch(&context, engine).await?;
     let cwd = super::get_instance_full_path(
         &context.instance.path,
         &engine.directories,
     )?;
     let folders = engine.directories.game_folders();
-    if content_set.loader == ModLoader::Paper {
+    let _installing = engine.content_store.runtime_cache_lock.read().await;
+    let game = engine
+        .games
+        .find_installed(content_set, Side::Server)
+        .await?;
+    let info = engine.games.info(&game, Existing::Keep).await?;
+    let java = engine
+        .games
+        .java_for(&context, info.java_major(), JavaProgress::LoadingBar)
+        .await?;
+    let version = &content_set.game_version;
+    let args = if content_set.loader == ModLoader::Paper {
         let build = content_set.loader_version.as_deref().ok_or(
             ErrorKind::NoLoaderVersion {
                 loader: ModLoader::Paper,
             },
         )?;
-        return Ok(ServerCommand {
-            java: PathBuf::from(java.path),
-            args: copal_install::server::paper_arguments(
-                &folders,
-                &content_set.game_version,
-                build,
-            )?,
-            cwd,
-        });
-    }
-    let (minecraft, index) =
-        super::resolve_minecraft_manifest(&content_set.game_version, engine)
-            .await?;
-    let version = &minecraft.versions[index];
-    let loader_version = super::get_loader_version_from_profile(
-        engine,
-        &content_set.game_version,
-        content_set.loader,
-        content_set.loader_version.as_deref(),
-        Side::Server,
-    )
-    .await?;
-    let loader = content_set.loader.on_launcher_meta();
-    if loader.is_some() && loader_version.is_none() {
-        bail!(ErrorKind::NoLoaderVersion {
-            loader: content_set.loader
-        });
-    }
-    let info = super::download::version_info(
-        engine,
-        Side::Server,
-        version,
-        loader_version.as_ref(),
-        Existing::Keep,
-    )
-    .await?;
-    let args = copal_install::server::arguments(
-        &folders,
-        &version.id,
-        &info,
-        loader,
-        &java.architecture,
-    )?;
+        copal_install::server::paper_arguments(&folders, version, build)?
+    } else {
+        copal_install::server::arguments(
+            &folders,
+            version,
+            &info,
+            content_set.loader.on_launcher_meta(),
+            &java.architecture,
+        )?
+    };
     Ok(ServerCommand {
         java: PathBuf::from(java.path),
         args,
         cwd,
     })
-}
-
-/// The Java major Minecraft `game_version` runs on.
-pub async fn java_major(
-    engine: &Engine,
-    game_version: &str,
-) -> crate::Result<u32> {
-    let (minecraft, index) =
-        super::resolve_minecraft_manifest(game_version, engine).await?;
-    let info = super::download::version_info(
-        engine,
-        Side::Server,
-        &minecraft.versions[index],
-        None,
-        Existing::Keep,
-    )
-    .await?;
-    Ok(info.java_major())
 }

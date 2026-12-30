@@ -977,13 +977,14 @@ async fn install_shared_instance_base(
             )
             .await?
             .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-        crate::launcher::install_minecraft_with_reporter(
-            &context,
-            false,
-            InstallProgressReporter::run(report.clone()),
-            state,
-        )
-        .await?;
+        state
+            .games
+            .install(
+                &context,
+                false,
+                &InstallProgressReporter::run(report.clone()),
+            )
+            .await?;
         if data.linked_server.is_some() {
             state
                 .worlds

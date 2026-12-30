@@ -228,7 +228,7 @@ async fn version_capability(
 
     let game_version = &metadata.applied_content_set.game_version;
     let Ok((manifest, version_index)) =
-        engine::resolve_minecraft_manifest(game_version, state).await
+        state.games.minecraft(game_version).await
     else {
         return CapabilityStatus::Indeterminate(
 			"This instance’s Minecraft version could not be verified, so syncing is unavailable."

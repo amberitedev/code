@@ -9,7 +9,7 @@ use std::{
 
 use color_eyre::eyre::{Result, eyre};
 pub use engine::server_files::property_key;
-use engine::{Engine, server::ServerCommand};
+use engine::{Engine, games::JavaProgress, server::ServerCommand};
 
 use super::{java::Launch, platform::Platform, server_rows::ServerRow};
 use crate::daemon::{folders, paths::Paths};
@@ -100,25 +100,12 @@ async fn java_for(
         return Ok(command.java.clone());
     };
     let major = u32::try_from(major)?;
-    let installed = engine::jre::get_java_versions(engine)
-        .await
-        .map_err(|error| eyre!("{error:#}"))?
-        .get(&major)
-        .map(|java| PathBuf::from(&java.path));
-    if let Some(path) = installed {
-        return Ok(path);
-    }
-    let path =
-        engine::jre::auto_install_java_with_loading(engine, major, false)
-            .await
-            .map_err(|error| eyre!("{error:#}"))?;
-    let java = engine::jre::check_jre(path.clone())
+    let java = engine
+        .games
+        .java(major, JavaProgress::Hidden)
         .await
         .map_err(|error| eyre!("{error:#}"))?;
-    engine::jre::set_java_version(engine, java)
-        .await
-        .map_err(|error| eyre!("{error:#}"))?;
-    Ok(path)
+    Ok(PathBuf::from(java.path))
 }
 
 /// The Java major `server` runs `game_version` on: the one the owner chose, or the one the
@@ -131,7 +118,9 @@ pub async fn java_major(
     if let Some(major) = server.java_version {
         return Ok(u32::try_from(major)?);
     }
-    engine::server::java_major(engine, game_version)
+    engine
+        .games
+        .java_major(game_version)
         .await
         .map_err(|error| eyre!("{error:#}"))
 }

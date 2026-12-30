@@ -128,14 +128,15 @@ pub async fn import_curseforge(
         let (mod_loader, loader_version) =
             parse_mod_loader(&instance_mod_loader.name, &game_version)?;
 
-        let loader_version = crate::launcher::get_loader_version_from_profile(
-            state,
-            &game_version,
-            mod_loader,
-            Some(loader_version),
-            shared::Side::Client,
-        )
-        .await?;
+        let loader_version = state
+            .games
+            .loader(
+                &game_version,
+                mod_loader,
+                Some(loader_version),
+                shared::Side::Client,
+            )
+            .await?;
 
         state
             .instances

@@ -43,11 +43,12 @@ async fn set_major(
         .await
         .map_err(super::api_error)?;
     let needed = match platform {
-        Some(platform) => {
-            engine::server::java_major(&state.engine, &platform.game_version)
-                .await
-                .ok()
-        }
+        Some(platform) => state
+            .engine
+            .games
+            .java_major(&platform.game_version)
+            .await
+            .ok(),
         None => None,
     };
     let chosen = major.filter(|major| Some(*major) != needed);

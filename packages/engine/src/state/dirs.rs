@@ -123,7 +123,7 @@ impl DirectoryInfo {
         self.game_folders().version_info(
             version,
             has_loader,
-            crate::launcher::install_side(side),
+            crate::games::install_side(side),
         )
     }
 

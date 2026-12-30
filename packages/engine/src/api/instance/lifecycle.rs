@@ -1,5 +1,4 @@
 use crate::instances::Lookups;
-use crate::launcher::get_loader_version_from_profile;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     CreateInstance, Engine, InstanceInstallStage, InstanceKind, InstanceLink,
@@ -61,15 +60,11 @@ pub(crate) async fn create_in_stage(
         let loader_version = if modloader == ModLoader::Vanilla {
             None
         } else {
-            get_loader_version_from_profile(
-                state,
-                &version,
-                modloader,
-                loader_version.as_deref(),
-                side,
-            )
-            .await?
-            .map(|version| version.id)
+            state
+                .games
+                .loader(&version, modloader, loader_version.as_deref(), side)
+                .await?
+                .map(|version| version.id)
         };
         let icon_path =
             super::resolve_icon_path(icon_path.as_deref(), true, state).await?;

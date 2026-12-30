@@ -9,10 +9,10 @@ use rsfx::Never;
 use rsfx::persistence::{Persistable, Persistence, PrimaryKey};
 use serde::de::DeserializeOwned;
 
+use crate::ErrorKind;
 use crate::saved::{Dated, Freshness, Saved};
 use crate::state::Sessions;
 use crate::util::fetch::{FetchSemaphore, fetch_json};
-use crate::{Engine, ErrorKind};
 
 const FRESH_FOR: Duration = Duration::from_secs(30 * 60);
 
@@ -43,6 +43,30 @@ impl GameVersions {
     #[cfg(test)]
     pub async fn save_minecraft(&self, versions: VersionManifest) {
         self.minecraft.save(MinecraftVersions, versions).await;
+    }
+
+    pub async fn minecraft(
+        &self,
+        freshness: Freshness,
+    ) -> crate::Result<VersionManifest> {
+        let found = self.minecraft.get(vec![MinecraftVersions], freshness);
+        found.await?.into_iter().next().flatten().ok_or_else(|| {
+            ErrorKind::NoValueFor("minecraft versions".to_string()).into()
+        })
+    }
+
+    pub async fn loader(
+        &self,
+        loader: &str,
+        freshness: Freshness,
+    ) -> crate::Result<Manifest> {
+        let key = LoaderVersions {
+            loader: loader.to_string(),
+        };
+        let found = self.loaders.get(vec![key], freshness).await?;
+        found.into_iter().next().flatten().ok_or_else(|| {
+            ErrorKind::NoValueFor(format!("{loader} loader versions")).into()
+        })
     }
 
     /// Forgets them all, so they are downloaded again.
@@ -136,32 +160,5 @@ where
             }))
             .await
         }
-    })
-}
-
-#[tracing::instrument(skip(state))]
-pub(crate) async fn get_minecraft_versions(
-    state: &Engine,
-    freshness: Freshness,
-) -> crate::Result<VersionManifest> {
-    let versions = &state.game_versions.minecraft;
-    let found = versions.get(vec![MinecraftVersions], freshness).await?;
-    found.into_iter().next().flatten().ok_or_else(|| {
-        ErrorKind::NoValueFor("minecraft versions".to_string()).into()
-    })
-}
-
-pub(crate) async fn get_loader_versions(
-    state: &Engine,
-    loader: &str,
-    freshness: Freshness,
-) -> crate::Result<Manifest> {
-    let key = LoaderVersions {
-        loader: loader.to_string(),
-    };
-    let versions = &state.game_versions.loaders;
-    let found = versions.get(vec![key], freshness).await?;
-    found.into_iter().next().flatten().ok_or_else(|| {
-        ErrorKind::NoValueFor(format!("{loader} loader versions")).into()
     })
 }

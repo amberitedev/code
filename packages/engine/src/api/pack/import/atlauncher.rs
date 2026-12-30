@@ -215,14 +215,15 @@ async fn import_atlauncher_unmanaged(
     let game_version = atinstance.id;
 
     let loader_version = if mod_loader != ModLoader::Vanilla {
-        crate::launcher::get_loader_version_from_profile(
-            state,
-            &game_version,
-            mod_loader,
-            Some(&atinstance.launcher.loader_version.version),
-            shared::Side::Client,
-        )
-        .await?
+        state
+            .games
+            .loader(
+                &game_version,
+                mod_loader,
+                Some(&atinstance.launcher.loader_version.version),
+                shared::Side::Client,
+            )
+            .await?
     } else {
         None
     };

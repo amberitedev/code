@@ -548,14 +548,15 @@ pub async fn set_instance_information(
 
     let mod_loader = mod_loader.unwrap_or(ModLoader::Vanilla);
     let loader_version = if mod_loader != ModLoader::Vanilla {
-        crate::launcher::get_loader_version_from_profile(
-            state,
-            game_version,
-            mod_loader,
-            loader_version.cloned().as_deref(),
-            instance_rows::instance_side(&instance_id, &state.pool).await?,
-        )
-        .await?
+        state
+            .games
+            .loader(
+                game_version,
+                mod_loader,
+                loader_version.cloned().as_deref(),
+                instance_rows::instance_side(&instance_id, &state.pool).await?,
+            )
+            .await?
     } else {
         None
     };

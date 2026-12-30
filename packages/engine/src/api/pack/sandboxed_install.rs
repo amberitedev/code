@@ -685,13 +685,7 @@ pub(super) async fn install_pack(
         worlds,
     )
     .await?;
-    crate::launcher::install_minecraft_for_instance_id_with_reporter(
-        &instance_id,
-        false,
-        reporter.clone(),
-        state,
-    )
-    .await?;
+    state.games.install_for(&instance_id, reporter).await?;
     Ok(instance_id)
 }
 

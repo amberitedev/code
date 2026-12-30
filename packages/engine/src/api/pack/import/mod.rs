@@ -632,13 +632,7 @@ pub(crate) async fn finish_import(
     )
     .await?;
 
-    crate::launcher::install_minecraft_for_instance_id_with_reporter(
-        instance_id,
-        false,
-        reporter,
-        state,
-    )
-    .await?;
+    state.games.install_for(instance_id, &reporter).await?;
 
     Ok(())
 }
