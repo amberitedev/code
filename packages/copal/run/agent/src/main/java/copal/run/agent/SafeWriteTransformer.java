@@ -18,6 +18,7 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -40,8 +41,9 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         "idcounts".getBytes(StandardCharsets.UTF_8), "Could not save data {}".getBytes(StandardCharsets.UTF_8),
     };
 
-    /** Has the players and the settings, up to 1.15. */
-    private static final byte[] KEEPS_PLAYERS = "level.dat_new".getBytes(StandardCharsets.UTF_8);
+    /** The new files of the settings and of a player. Up to 1.15 one class writes both. */
+    private static final String NEW_SETTINGS = "level.dat_new";
+    private static final String NEW_PLAYER = ".dat.tmp";
 
     /** Up to 1.20.2, and since. */
     private static final List<String> OPENS = Arrays.asList(
@@ -78,7 +80,7 @@ final class SafeWriteTransformer implements ClassFileTransformer {
             return null;
         }
         boolean writes = ServerTransformer.contains(bytes, WRITES_DATA);
-        boolean replaces = ServerTransformer.contains(bytes, KEEPS_PLAYERS);
+        boolean replaces = ServerTransformer.contains(bytes, NEW_SETTINGS.getBytes(StandardCharsets.UTF_8));
         if (!writes
                 && !replaces
                 && !ServerTransformer.contains(bytes, KEEPS_DATA[0])
@@ -98,6 +100,9 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         ClassReader reader = new ClassReader(bytes);
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
+        if (replaces && node.methods.stream().noneMatch(method -> names(method, NEW_PLAYER))) {
+            throw new IllegalStateException("the players are elsewhere");
+        }
         boolean changed = false;
         for (MethodNode method : new ArrayList<>(node.methods)) {
             changed |= writes
@@ -190,11 +195,15 @@ final class SafeWriteTransformer implements ClassFileTransformer {
     private static boolean force(ClassNode node, MethodNode method) {
         String calls = Calls.of(node, method) + " ";
         int opens = calls.indexOf("FileOutputStream.<init>");
-        if (opens < 0 || calls.startsWith(LOCKS, opens) || calls.startsWith(NAMES, opens)) {
+        boolean replaces = names(method, NEW_SETTINGS) || names(method, NEW_PLAYER);
+        if (!replaces && (opens < 0 || calls.startsWith(LOCKS, opens) || calls.startsWith(NAMES, opens))) {
             return false;
         }
-        if (!calls.startsWith(REPLACES, opens)) {
-            throw new IllegalStateException(method.name + method.desc + " calls " + calls.substring(opens));
+        if (!replaces
+                || opens < 0
+                || !calls.startsWith(REPLACES, opens)
+                || calls.lastIndexOf("FileOutputStream.<init>") != opens) {
+            throw new IllegalStateException(method.name + method.desc + " calls " + calls);
         }
         MethodInsnNode open = opens(method);
         // Compressing closes the file.
@@ -204,6 +213,11 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         method.instructions.insert(written, open.getPrevious().clone(null));
         method.instructions.insert(written, open.getPrevious().clone(null));
         return true;
+    }
+
+    private static boolean names(MethodNode method, String file) {
+        return Arrays.stream(method.instructions.toArray())
+                .anyMatch(next -> next instanceof LdcInsnNode && file.equals(((LdcInsnNode) next).cst));
     }
 
     private static MethodInsnNode opens(MethodNode method) {
