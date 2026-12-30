@@ -1,16 +1,13 @@
-//! The Files tab, through [`sandboxed`], its uploads, and the instance's icon.
-
-mod sandboxed;
-mod uploads;
+//! The Files tab, its uploads, and the instance's icon.
 
 use std::io::Read;
+use std::path::PathBuf;
 
 use futures::{Stream, StreamExt, stream};
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use rsfx::schema::Uint8Array;
 
-pub use self::uploads::Uploads;
 use super::engine_rpcs::{
     AddInstanceUploadChunk, AddInstanceUploadChunkError, CancelInstanceUpload,
     CancelInstanceUploadError, CreateInstanceDirectory,
@@ -29,13 +26,11 @@ use super::engine_rpcs::{
 use super::shared::{die, fail};
 use super::{EngineRpcs, Handlers, defect, input_reason, streams, unary};
 use crate::instance;
+use crate::state::instances::commands::infer_project_type_path;
 
 import!({
-    DiskFull, ExtractDryRunResult, FileBusy, FileExists, FileNotFound, FolderNotEmpty,
-    InstanceNotFound, InvalidArchive, InvalidIcon, InvalidPath, LinkRefused, ManagedByContent,
-    NoIcon, ServerOwnedFile, InstanceFileItem, InstanceFileType, InstanceFileKind, InstanceFileStat, InstanceUpload,
-    InstanceUploadStatus, InstanceZipRequest, UnreadableContent, UploadNotFound, UploadOver,
-    UploadScope, WrongOffset,
+    ExtractDryRunResult, InstanceFileItem, InstanceFileStat, InstanceUpload, InvalidIcon, NoIcon,
+    UnreadableContent, UploadScope,
 } from "@amberite/contracts/engine");
 
 /// How much of a file each item of [`ReadInstanceFile`] carries.
@@ -78,7 +73,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<Vec<InstanceFileItem>, Failure<ListInstanceFilesError>> {
         self.on_instance(&call, &instance_id).await?;
-        sandboxed::list(&self.engine, &instance_id, &path).await
+        self.engine.files.list(&instance_id, &path).await
     }
 
     fn read_instance_file(
@@ -91,7 +86,7 @@ impl Handlers {
         let rpc = self.clone();
         let opened = async move {
             rpc.on_instance(&call, &instance_id).await?;
-            sandboxed::open_file(&rpc.engine, &instance_id, &path).await
+            rpc.engine.files.open_file(&instance_id, &path).await
         };
         stream::once(opened).flat_map(|opened| match opened {
             Ok(file) => stream::unfold(Some(file), read_chunk).left_stream(),
@@ -110,14 +105,10 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<WriteInstanceFileError>> {
         self.on_instance(&call, &instance_id).await?;
-        sandboxed::write(
-            &self.engine,
-            &instance_id,
-            &path,
-            bytes.0,
-            create_only,
-        )
-        .await
+        self.engine
+            .files
+            .write(&instance_id, &path, bytes.0, create_only)
+            .await
     }
 
     async fn create_instance_directory(
@@ -126,7 +117,10 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<CreateInstanceDirectoryError>> {
         self.on_instance(&call, &instance_id).await?;
-        sandboxed::create_directory(&self.engine, &instance_id, &path).await
+        self.engine
+            .files
+            .create_directory(&instance_id, &path)
+            .await
     }
 
     async fn move_instance_file(
@@ -139,7 +133,9 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<MoveInstanceFileError>> {
         self.on_instance(&call, &instance_id).await?;
-        sandboxed::rename(&self.engine, &instance_id, &source, &destination)
+        self.engine
+            .files
+            .rename(&instance_id, &source, &destination)
             .await
     }
 
@@ -153,7 +149,10 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<DeleteInstanceFileError>> {
         self.on_instance(&call, &instance_id).await?;
-        sandboxed::delete(&self.engine, &instance_id, &path, recursive).await
+        self.engine
+            .files
+            .delete(&instance_id, &path, recursive)
+            .await
     }
 
     async fn extract_instance_zip(
@@ -169,15 +168,16 @@ impl Handlers {
     ) -> Result<Option<ExtractDryRunResult>, Failure<ExtractInstanceZipError>>
     {
         self.on_instance(&call, &instance_id).await?;
-        sandboxed::extract(
-            &self.engine,
-            &instance_id,
-            &path,
-            target.as_deref(),
-            override_conflicts,
-            dry_run,
-        )
-        .await
+        self.engine
+            .files
+            .extract(
+                &instance_id,
+                &path,
+                target.as_deref(),
+                override_conflicts,
+                dry_run,
+            )
+            .await
     }
 
     async fn stat_instance_file(
@@ -186,7 +186,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<InstanceFileStat, Failure<StatInstanceFileError>> {
         self.on_instance(&call, &instance_id).await?;
-        sandboxed::stat(&self.engine, &instance_id, &path).await
+        self.engine.files.stat(&instance_id, &path).await
     }
 
     async fn zip_instance_files(
@@ -198,7 +198,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<ZipInstanceFilesError>> {
         self.on_instance(&call, &instance_id).await?;
-        sandboxed::zip(&self.engine, &instance_id, request).await
+        self.engine.files.zip(&instance_id, request).await
     }
 
     async fn open_instance_upload(
@@ -207,7 +207,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<InstanceUpload, Failure<OpenInstanceUploadError>> {
         let caller = self.on_existing_instance(&call, &instance_id).await?;
-        uploads::open(&self.engine, &caller, &instance_id, scope).await
+        self.engine.uploads.open(&caller, &instance_id, scope).await
     }
 
     async fn get_instance_upload(
@@ -216,7 +216,11 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<Option<InstanceUpload>, Failure<GetInstanceUploadError>> {
         let caller = self.on_existing_instance(&call, &instance_id).await?;
-        Ok(uploads::get(&self.engine, &caller, &instance_id, &scope).await)
+        Ok(self
+            .engine
+            .uploads
+            .current(&caller, &instance_id, &scope)
+            .await)
     }
 
     async fn add_instance_upload_chunk(
@@ -231,16 +235,18 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<InstanceUpload, Failure<AddInstanceUploadChunkError>> {
         let caller = self.on_instance(&call, &instance_id).await?;
-        uploads::add_chunk(
-            &self.engine,
-            &caller,
-            &instance_id,
-            &upload_id,
-            &path,
-            offset,
-            &bytes.0,
-        )
-        .await
+        self.engine
+            .uploads
+            .add_chunk(
+                &self.engine.files,
+                &caller,
+                &instance_id,
+                &upload_id,
+                &path,
+                offset,
+                &bytes.0,
+            )
+            .await
     }
 
     async fn finalize_instance_upload(
@@ -252,7 +258,46 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<InstanceUpload, Failure<FinalizeInstanceUploadError>> {
         let caller = self.on_instance(&call, &instance_id).await?;
-        uploads::finalize(&self.engine, &caller, &instance_id, &upload_id).await
+        self.engine
+            .uploads
+            .finalize(&caller, &instance_id, &upload_id, |scope, staged| {
+                self.put_in_place(&instance_id, scope, staged)
+            })
+            .await
+    }
+
+    /// Files go where their names say, unless the instance's kind refuses one; content goes
+    /// through the instance's content.
+    async fn put_in_place(
+        &self,
+        instance_id: &str,
+        scope: UploadScope,
+        staged: Vec<(String, PathBuf)>,
+    ) -> Result<(), Failure<FinalizeInstanceUploadError>> {
+        if scope == UploadScope::Files {
+            return self.engine.files.place(instance_id, staged).await;
+        }
+        for (name, path) in staged {
+            // Read here: a file the engine cannot read as content is the caller's.
+            let kind =
+                infer_project_type_path(&path).await.map_err(|error| {
+                    match input_reason(&error) {
+                        Some(reason) => {
+                            fail(UnreadableContent { path: name, reason })
+                        }
+                        None => defect(error),
+                    }
+                })?;
+            instance::add_project_from_path(
+                &self.engine,
+                instance_id,
+                &path,
+                Some(kind),
+            )
+            .await
+            .map_err(defect)?;
+        }
+        Ok(())
     }
 
     async fn cancel_instance_upload(
@@ -264,7 +309,10 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<InstanceUpload, Failure<CancelInstanceUploadError>> {
         let caller = self.on_instance(&call, &instance_id).await?;
-        uploads::cancel(&self.engine, &caller, &instance_id, &upload_id).await
+        self.engine
+            .uploads
+            .cancel(&caller, &instance_id, &upload_id)
+            .await
     }
 
     async fn get_instance_icon(

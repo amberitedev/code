@@ -70,10 +70,12 @@ impl Core {
             .await
             .map_err(die)?
         {
-            let linked =
-                engine::instance::store_file_paths(&self.engine, &server.id)
-                    .await
-                    .map_err(die)?;
+            let linked = self
+                .engine
+                .files
+                .store_paths(&server.id)
+                .await
+                .map_err(die)?;
             let backups = records::backups(&self.db, &server.id)
                 .await
                 .map_err(die)?

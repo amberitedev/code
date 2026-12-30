@@ -2,7 +2,9 @@
 use crate::access::BoxFuture;
 use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
 use crate::feeds::Feeds;
+use crate::install::recovery::UpdateBackups;
 use crate::instances::content_groups::ContentGroups;
+use crate::instances::files::{Files, Uploads};
 use crate::instances::links::Links;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use copal_sandbox::SandboxEnv;
@@ -384,23 +386,22 @@ pub struct Engine {
 
     /// Information on the location of files used in the launcher
     pub directories: DirectoryInfo,
-    pub content_store: content_store::ContentStore,
+    pub content_store: Arc<content_store::ContentStore>,
 
     /// Semaphore used to limit concurrent network requests and avoid errors
     pub fetch_semaphore: FetchSemaphore,
     /// Semaphore used to limit concurrent I/O and avoid errors
-    pub io_semaphore: IoSemaphore,
+    pub io_semaphore: Arc<IoSemaphore>,
     /// Semaphore to limit concurrent API requests. This is separate from the fetch semaphore
     /// to keep API functionality while the app is performing intensive tasks.
     pub api_semaphore: FetchSemaphore,
     pub(crate) installs: Arc<Installs>,
     pub(crate) workflows: crate::workflows::Workflows,
-    pub(crate) instance_locks: InstanceLocks,
+    pub(crate) instance_locks: Arc<InstanceLocks>,
     pub(crate) publish_reports: crate::api::instance::PublishReports,
     pub(crate) shares: Arc<sharing::shares::HeldShares>,
-    pub(crate) uploads: crate::rpc::Uploads,
-    /// What each kind of instance does its own way.
-    pub(crate) kinds: crate::kinds::Kinds,
+    pub files: Files,
+    pub(crate) uploads: Uploads,
 
     /// Process manager
     pub process_manager: ProcessManager,
@@ -496,16 +497,19 @@ impl Engine {
 
         let fetch_semaphore =
             FetchSemaphore(Arc::new(Semaphore::new(max_concurrent_downloads)));
-        let io_semaphore = IoSemaphore(Semaphore::new(max_concurrent_writes));
+        let io_semaphore =
+            Arc::new(IoSemaphore(Semaphore::new(max_concurrent_writes)));
         let api_semaphore =
             FetchSemaphore(Arc::new(Semaphore::new(max_concurrent_downloads)));
 
-        let content_store = content_store::ContentStore::new(
-            &directories,
-            pool.clone(),
-            store_lock,
-        )
-        .await?;
+        let content_store = Arc::new(
+            content_store::ContentStore::new(
+                &directories,
+                pool.clone(),
+                store_lock,
+            )
+            .await?,
+        );
 
         tracing::info!("Initializing file watcher");
         let (file_watcher, watcher_events) =
@@ -532,7 +536,20 @@ impl Engine {
         );
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
-        let uploads = crate::rpc::Uploads::new(&directories);
+        let uploads = Uploads::new(&directories);
+        let instance_locks = Arc::new(InstanceLocks::default());
+        let files = Files::new(
+            pool.clone(),
+            directories.clone(),
+            &content_store,
+            Arc::clone(&instance_locks),
+            UpdateBackups {
+                runs: workflows.runs.clone(),
+                directories: directories.clone(),
+                store: Arc::clone(&content_store),
+                io_semaphore: Arc::clone(&io_semaphore),
+            },
+        );
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
@@ -544,12 +561,12 @@ impl Engine {
                 api_semaphore,
                 installs,
                 workflows,
-                instance_locks: InstanceLocks::default(),
+                instance_locks,
+                files,
                 publish_reports: crate::api::instance::PublishReports::default(
                 ),
                 shares: Arc::default(),
                 uploads,
-                kinds: crate::kinds::Kinds::default(),
                 process_manager: ProcessManager::new(),
                 content_groups: ContentGroups::new(pool.clone()),
                 links: Links::new(pool.clone()),

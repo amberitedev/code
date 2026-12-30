@@ -1,24 +1,29 @@
 //! Upload sessions: files staged outside the instance, a chunk per call, then put in place
 //! together. Sessions live in memory, so an engine restart ends them.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use tokio::io::AsyncWriteExt;
 
 use rsfx::rpc::Failure;
 use rsfx::{RcMap, Scope, Semaphore, SubscriptionRef, rc_map};
 
-use super::super::shared::{die, fail};
-use super::sandboxed::{inner_path, kind, place, staging};
 use super::{
-    DiskFull, FileBusy, InstanceNotFound, InstanceUpload, InstanceUploadStatus,
-    InvalidPath, LinkRefused, ManagedByContent, ServerOwnedFile,
-    UnreadableContent, UploadNotFound, UploadOver, UploadScope, WrongOffset,
+    DiskFull, Files, InstanceNotFound, InvalidPath, inner_path, staging,
 };
-use crate::{Engine, access::Caller, disk_room, state::DirectoryInfo};
+use crate::{
+    access::Caller,
+    disk_room,
+    failure::{die, fail},
+    state::DirectoryInfo,
+};
+
+rsfx::import!({
+    InstanceUpload, InstanceUploadStatus, UploadNotFound, UploadOver, UploadScope, WrongOffset,
+} from "@amberite/contracts/engine");
 
 /// What every call that changes an upload can fail with.
-pub(super) trait OnUpload:
+pub(crate) trait OnUpload:
     From<UploadNotFound> + From<UploadOver>
 {
 }
@@ -219,70 +224,180 @@ impl Uploads {
         }
         all
     }
-}
 
-pub(super) async fn open<E>(
-    engine: &Engine,
-    caller: &Caller,
-    instance_id: &str,
-    scope: UploadScope,
-) -> Result<InstanceUpload, Failure<E>> {
-    let upload_id = uuid::Uuid::new_v4().to_string();
-    let now = now();
-    let session = Session {
-        instance_id: instance_id.to_owned(),
-        scope: scope.clone(),
-        user_id: caller.user_id().map(str::to_owned),
-        status: InstanceUploadStatus::Active,
-        created_at: now,
-        updated_at: now,
-        last_upload_at: None,
-        files: BTreeMap::new(),
-    };
-    let response = session.response(&upload_id);
-    rsfx::scoped(|held| async move {
-        for (id, other) in engine.uploads.all(&held).await {
-            let replaced = other.session.get().is_some_and(|other| {
-                other.open()
-                    && other.belongs_to(caller, instance_id, Some(&scope))
-            });
-            if replaced {
-                other.end(InstanceUploadStatus::Cancelled, &id).await;
+    pub(crate) async fn open<E>(
+        &self,
+        caller: &Caller,
+        instance_id: &str,
+        scope: UploadScope,
+    ) -> Result<InstanceUpload, Failure<E>> {
+        let upload_id = uuid::Uuid::new_v4().to_string();
+        let now = now();
+        let session = Session {
+            instance_id: instance_id.to_owned(),
+            scope: scope.clone(),
+            user_id: caller.user_id().map(str::to_owned),
+            status: InstanceUploadStatus::Active,
+            created_at: now,
+            updated_at: now,
+            last_upload_at: None,
+            files: BTreeMap::new(),
+        };
+        let response = session.response(&upload_id);
+        rsfx::scoped(|held| async move {
+            for (id, other) in self.all(&held).await {
+                let replaced = other.session.get().is_some_and(|other| {
+                    other.open()
+                        && other.belongs_to(caller, instance_id, Some(&scope))
+                });
+                if replaced {
+                    other.end(InstanceUploadStatus::Cancelled, &id).await;
+                }
             }
-        }
-        let upload =
-            engine.uploads.0.get(upload_id, &held).await.map_err(die)?;
-        upload.session.set(Some(session));
-        Ok(response)
-    })
-    .await
-}
+            let upload = self.0.get(upload_id, &held).await.map_err(die)?;
+            upload.session.set(Some(session));
+            Ok(response)
+        })
+        .await
+    }
 
-pub(super) async fn get(
-    engine: &Engine,
-    caller: &Caller,
-    instance_id: &str,
-    scope: &UploadScope,
-) -> Option<InstanceUpload> {
-    rsfx::scoped(|held| async move {
-        engine.uploads.all(&held).await.into_iter().find_map(
-            |(upload_id, upload)| {
-                upload
-                    .session
-                    .get()
-                    .filter(|session| {
-                        session.open()
-                            && session.belongs_to(
-                                caller,
-                                instance_id,
-                                Some(scope),
-                            )
-                    })
-                    .map(|session| session.response(&upload_id))
-            },
-        )
-    })
-    .await
+    pub(crate) async fn current(
+        &self,
+        caller: &Caller,
+        instance_id: &str,
+        scope: &UploadScope,
+    ) -> Option<InstanceUpload> {
+        rsfx::scoped(|held| async move {
+            self.all(&held)
+                .await
+                .into_iter()
+                .find_map(|(upload_id, upload)| {
+                    upload
+                        .session
+                        .get()
+                        .filter(|session| {
+                            session.open()
+                                && session.belongs_to(
+                                    caller,
+                                    instance_id,
+                                    Some(scope),
+                                )
+                        })
+                        .map(|session| session.response(&upload_id))
+                })
+        })
+        .await
+    }
+
+    /// Add a chunk of the file `name`: a path in the instance for `files`, a file name for
+    /// `content`. Offset 0 starts the file over; any other is where the file ends so far.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn add_chunk<E>(
+        &self,
+        files: &Files,
+        caller: &Caller,
+        instance_id: &str,
+        upload_id: &str,
+        name: &str,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<InstanceUpload, Failure<E>>
+    where
+        E: OnUpload
+            + From<InstanceNotFound>
+            + From<WrongOffset>
+            + From<InvalidPath>
+            + From<DiskFull>,
+    {
+        rsfx::scoped(|held| async move {
+            let upload = self.get(upload_id, &held).await?;
+            let scope =
+                upload.change(caller, instance_id, upload_id, |session| {
+                    Ok(session.scope.clone())
+                })?;
+            let key = match scope {
+                UploadScope::Files => {
+                    inner_path(files.kind(instance_id).await?, name)?
+                }
+                UploadScope::Content => {
+                    copal_files::clean(name).map_err(|_| {
+                        fail(InvalidPath {
+                            path: name.to_owned(),
+                        })
+                    })?
+                }
+            };
+            upload
+                .turn
+                .with_permit(chunk(
+                    &upload,
+                    caller,
+                    instance_id,
+                    upload_id,
+                    &key,
+                    offset,
+                    bytes,
+                ))
+                .await
+        })
+        .await
+    }
+
+    /// Hands every staged file to `place`, each with its name. The upload is over once that is done,
+    /// or failed.
+    pub(crate) async fn finalize<E: OnUpload, F>(
+        &self,
+        caller: &Caller,
+        instance_id: &str,
+        upload_id: &str,
+        place: impl FnOnce(UploadScope, Vec<(String, PathBuf)>) -> F,
+    ) -> Result<InstanceUpload, Failure<E>>
+    where
+        F: Future<Output = Result<(), Failure<E>>>,
+    {
+        rsfx::scoped(|held| async move {
+            let upload = self.get(upload_id, &held).await?;
+            // Taken in one step, so a second finalize finds the session over.
+            let (scope, staged) =
+                upload.change(caller, instance_id, upload_id, |session| {
+                    session.status = InstanceUploadStatus::Finalizing;
+                    session.updated_at = now();
+                    let files = session
+                        .files
+                        .iter()
+                        .map(|(key, file)| (key.clone(), file.path.clone()))
+                        .collect::<Vec<_>>();
+                    Ok((session.scope.clone(), files))
+                })?;
+            let result = place(scope, staged).await;
+            let status = if result.is_ok() {
+                InstanceUploadStatus::Finalized
+            } else {
+                InstanceUploadStatus::Cancelled
+            };
+            let response = upload.end(status, upload_id).await;
+            result?;
+            response.ok_or_else(|| not_found(upload_id))
+        })
+        .await
+    }
+
+    /// Cancel it and remove what it staged. A session being finalized can no longer be cancelled.
+    pub(crate) async fn cancel<E: OnUpload>(
+        &self,
+        caller: &Caller,
+        instance_id: &str,
+        upload_id: &str,
+    ) -> Result<InstanceUpload, Failure<E>> {
+        rsfx::scoped(|held| async move {
+            let upload = self.get(upload_id, &held).await?;
+            upload.change(caller, instance_id, upload_id, |_| Ok(()))?;
+            let response =
+                upload.end(InstanceUploadStatus::Cancelled, upload_id).await;
+            response.ok_or_else(|| not_found(upload_id))
+        })
+        .await
+    }
 }
 
 /// A chunk of `needed` bytes fits in `room`.
@@ -319,56 +434,6 @@ async fn stage<E: From<DiskFull>>(
     .map_err(die)?;
     file.write_all(bytes).await.map_err(die)?;
     file.flush().await.map_err(die)
-}
-
-/// Add a chunk of the file `name`: a path in the instance for `files`, a file name for
-/// `content`. Offset 0 starts the file over; any other is where the file ends so far.
-pub(super) async fn add_chunk<E>(
-    engine: &Engine,
-    caller: &Caller,
-    instance_id: &str,
-    upload_id: &str,
-    name: &str,
-    offset: u64,
-    bytes: &[u8],
-) -> Result<InstanceUpload, Failure<E>>
-where
-    E: OnUpload
-        + From<InstanceNotFound>
-        + From<WrongOffset>
-        + From<InvalidPath>
-        + From<DiskFull>,
-{
-    rsfx::scoped(|held| async move {
-        let upload = engine.uploads.get(upload_id, &held).await?;
-        let scope =
-            upload.change(caller, instance_id, upload_id, |session| {
-                Ok(session.scope.clone())
-            })?;
-        let key = match scope {
-            UploadScope::Files => {
-                inner_path(kind(engine, instance_id).await?, name)?
-            }
-            UploadScope::Content => copal_files::clean(name).map_err(|_| {
-                fail(InvalidPath {
-                    path: name.to_owned(),
-                })
-            })?,
-        };
-        upload
-            .turn
-            .with_permit(chunk(
-                &upload,
-                caller,
-                instance_id,
-                upload_id,
-                &key,
-                offset,
-                bytes,
-            ))
-            .await
-    })
-    .await
 }
 
 /// Add the chunk, once it is its turn: what the chunks before it wrote counts.
@@ -437,118 +502,6 @@ where
         let _ = tokio::fs::remove_file(&staged).await;
     }
     committed
-}
-
-/// Put every staged file in place. Files go where their names say, unless their side refuses one
-/// ([`place`]); content goes through the instance's content.
-pub(super) async fn finalize<E>(
-    engine: &Arc<Engine>,
-    caller: &Caller,
-    instance_id: &str,
-    upload_id: &str,
-) -> Result<InstanceUpload, Failure<E>>
-where
-    E: OnUpload
-        + From<InstanceNotFound>
-        + From<ManagedByContent>
-        + From<LinkRefused>
-        + From<ServerOwnedFile>
-        + From<FileBusy>
-        + From<UnreadableContent>
-        + Send
-        + 'static,
-{
-    rsfx::scoped(|held| async move {
-        let upload = engine.uploads.get(upload_id, &held).await?;
-        // Taken in one step, so a second finalize finds the session over.
-        let (scope, files) =
-            upload.change(caller, instance_id, upload_id, |session| {
-                session.status = InstanceUploadStatus::Finalizing;
-                session.updated_at = now();
-                let files = session
-                    .files
-                    .iter()
-                    .map(|(key, file)| (key.clone(), file.path.clone()))
-                    .collect::<Vec<_>>();
-                Ok((session.scope.clone(), files))
-            })?;
-        let result = put_in_place(engine, instance_id, scope, files).await;
-        let status = if result.is_ok() {
-            InstanceUploadStatus::Finalized
-        } else {
-            InstanceUploadStatus::Cancelled
-        };
-        let response = upload.end(status, upload_id).await;
-        result?;
-        response.ok_or_else(|| not_found(upload_id))
-    })
-    .await
-}
-
-async fn put_in_place<E>(
-    engine: &Arc<Engine>,
-    instance_id: &str,
-    scope: UploadScope,
-    files: Vec<(String, PathBuf)>,
-) -> Result<(), Failure<E>>
-where
-    E: From<InstanceNotFound>
-        + From<ManagedByContent>
-        + From<LinkRefused>
-        + From<ServerOwnedFile>
-        + From<FileBusy>
-        + From<UnreadableContent>
-        + Send
-        + 'static,
-{
-    match scope {
-        UploadScope::Files => place(engine, instance_id, files).await,
-        UploadScope::Content => {
-            for (name, staged) in &files {
-                // Read here: a file the engine cannot read as content is the caller's.
-                let kind =
-                    crate::state::instances::commands::infer_project_type_path(
-                        staged,
-                    )
-                    .await
-                    .map_err(|error| {
-                        match super::super::input_reason(&error) {
-                            Some(reason) => fail(UnreadableContent {
-                                path: name.clone(),
-                                reason,
-                            }),
-                            None => super::super::defect(error),
-                        }
-                    })?;
-                crate::instance::add_project_from_path(
-                    engine,
-                    instance_id,
-                    staged,
-                    Some(kind),
-                )
-                .await
-                .map_err(super::super::defect)?;
-            }
-            Ok(())
-        }
-    }
-}
-
-/// Cancel it and remove what it staged. A session being finalized can no longer be cancelled.
-pub(super) async fn cancel<E: OnUpload>(
-    engine: &Engine,
-    caller: &Caller,
-    instance_id: &str,
-    upload_id: &str,
-) -> Result<InstanceUpload, Failure<E>> {
-    rsfx::scoped(|held| async move {
-        let upload = engine.uploads.get(upload_id, &held).await?;
-        upload.change(caller, instance_id, upload_id, |_| Ok(()))?;
-        let response =
-            upload.end(InstanceUploadStatus::Cancelled, upload_id).await;
-        response.ok_or_else(|| not_found(upload_id))
-    })
-    .await
 }
 
 #[cfg(test)]

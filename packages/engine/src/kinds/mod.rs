@@ -1,14 +1,14 @@
 //! What each kind of instance does its own way. The engine answers every instance call; where a
 //! player's instance and a server differ, it asks the implementation for the instance's kind
-//! ([`Kinds::of`]). Both live in this crate for now, behind [`Kind`], so moving each into a
-//! crate of its own changes where they are built, not how they are called.
+//! ([`of`]).
 
 mod client;
 mod server;
 
 use futures::future::BoxFuture;
 
-use crate::Engine;
+use rsfx::sql_sqlite::SqliteClient;
+
 use crate::state::instances::adapters::sqlite::instance_rows;
 use copal_files::Folder;
 
@@ -27,7 +27,7 @@ pub(crate) trait Kind: Send + Sync {
     /// What the Files tab may not change in the instance's folder.
     fn file_guard<'a>(
         &'a self,
-        engine: &'a Engine,
+        pool: &'a SqliteClient,
         instance_id: &'a str,
         folder: &'a Folder,
     ) -> BoxFuture<'a, crate::Result<Box<dyn FileGuard>>>;
@@ -57,40 +57,21 @@ pub(crate) enum Refusal {
     Link,
 }
 
-/// The implementation of each kind.
-pub(crate) struct Kinds {
-    client: Box<dyn Kind>,
-    server: Box<dyn Kind>,
-}
-
-impl Default for Kinds {
-    fn default() -> Self {
-        Self {
-            client: Box::new(client::Client),
-            server: Box::new(server::Server),
-        }
+/// The implementation of `kind`.
+pub(crate) fn of(kind: &InstanceKind) -> &'static dyn Kind {
+    match kind {
+        InstanceKind::Client { .. } => &client::Client,
+        InstanceKind::Server { .. } => &server::Server,
     }
 }
 
-impl Kinds {
-    pub(crate) fn of(&self, kind: &InstanceKind) -> &dyn Kind {
-        match kind {
-            InstanceKind::Client { .. } => &*self.client,
-            InstanceKind::Server { .. } => &*self.server,
-        }
-    }
-}
-
-impl Engine {
-    /// The kind of the instance `id`, `None` if there is no such instance.
-    pub(crate) async fn kind_of(
-        &self,
-        id: &str,
-    ) -> crate::Result<Option<InstanceKind>> {
-        let instance =
-            instance_rows::get_instance_by_id(id, &self.pool).await?;
-        Ok(instance.map(|instance| (&instance.kind).into()))
-    }
+/// The kind of the instance `id`, `None` if there is no such instance.
+pub(crate) async fn of_instance(
+    id: &str,
+    pool: &SqliteClient,
+) -> crate::Result<Option<InstanceKind>> {
+    let instance = instance_rows::get_instance_by_id(id, pool).await?;
+    Ok(instance.map(|instance| (&instance.kind).into()))
 }
 
 impl From<&crate::state::InstanceKind> for InstanceKind {
@@ -108,9 +89,8 @@ mod tests {
 
     #[test]
     fn each_kind_reads_a_path_its_own_way() {
-        let kinds = Kinds::default();
-        let client = kinds.of(&InstanceKind::Client {});
-        let server = kinds.of(&InstanceKind::Server {});
+        let client = of(&InstanceKind::Client {});
+        let server = of(&InstanceKind::Server {});
         // A name Windows reserves is a file on a player's computer, but a server's paths name
         // the same file on every OS.
         assert_eq!(client.file_path("con.txt"), Ok(Some("con.txt".into())));

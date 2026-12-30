@@ -22,7 +22,6 @@ mod worlds;
 
 use std::sync::Arc;
 
-pub(crate) use self::files::Uploads;
 pub use self::shared::{
     loader, release_channel, to_engine_loader, to_engine_release_channel,
 };
@@ -37,7 +36,7 @@ use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::{
     Engine, EngineRpcs, ErrorKind,
     access::{Access, Caller},
-    engine_rpcs,
+    engine_rpcs, kinds,
 };
 
 import!({
@@ -184,9 +183,7 @@ impl Handlers {
             + From<NotForThisKind>,
     {
         let caller = self.on_instance(call, instance).await?;
-        let kind = self
-            .engine
-            .kind_of(instance)
+        let kind = kinds::of_instance(instance, &self.engine.pool)
             .await
             .map_err(|error| die(format!("{error:#}")))?
             .ok_or_else(|| {
@@ -194,7 +191,7 @@ impl Handlers {
                     instance_id: instance.to_owned(),
                 })
             })?;
-        if self.engine.kinds.of(&kind).is_played() == played {
+        if kinds::of(&kind).is_played() == played {
             return Ok(caller);
         }
         Err(fail(NotForThisKind {
