@@ -15,8 +15,9 @@
 //! any of the moves nobody waited for, and lose the rest.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::{self, Read},
+    path::Path,
     sync::Arc,
 };
 
@@ -447,8 +448,11 @@ impl Open {
         let Some(before) = inside else {
             return Ok(None);
         };
-        let now = self.disk.contents(&slot)?;
-        // What this transaction took out of it is in slots of its own by now.
+        let named = |inner: &Path| {
+            let inner = inner.to_string_lossy().replace('\\', "/");
+            format!("{path}/{inner}")
+        };
+        // This transaction took these out before, so what is there now is someone else's.
         let taken: Vec<_> = self
             .plan
             .takes()
@@ -457,19 +461,22 @@ impl Open {
                 self.plan.within(taken, path) && depth(taken) > depth(path)
             })
             .collect();
-        Ok(before
-            .keys()
-            .chain(now.keys())
-            .filter(|inner| before.get(*inner) != now.get(*inner))
-            .map(|inner| {
-                let inner = inner.to_string_lossy().replace('\\', "/");
-                format!("{path}/{inner}")
-            })
-            .find(|changed| {
+        let before: BTreeMap<_, _> = before
+            .iter()
+            .filter(|(inner, _)| {
+                let inner = named(inner);
                 !taken
                     .iter()
-                    .any(|(_, taken)| self.plan.within(changed, taken))
-            }))
+                    .any(|(_, taken)| self.plan.within(&inner, taken))
+            })
+            .collect();
+        let now = self.disk.contents(&slot)?;
+        Ok(before
+            .keys()
+            .copied()
+            .chain(now.keys())
+            .find(|inner| before.get(inner).copied() != now.get(*inner))
+            .map(|inner| named(inner)))
     }
 
     /// Before a move at another depth than the last one's, wait for those so far.

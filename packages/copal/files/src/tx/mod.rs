@@ -101,7 +101,8 @@ pub struct Builder {
     log: Option<Log>,
 }
 
-/// Changes one folder in transactions, one at a time, across processes too.
+/// Changes one folder in transactions, one at a time, across processes too. A program that can write
+/// in the folder can also keep them from running, but not make them change anything outside it.
 #[derive(Clone)]
 pub struct TxFileSystem {
     disk: Arc<Disk>,

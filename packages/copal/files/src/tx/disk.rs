@@ -92,7 +92,10 @@ impl Disk {
     ) -> io::Result<T> {
         #[cfg(test)]
         self.power.spend(what, path)?;
-        patient(path, change)
+        let done = patient(path, change)?;
+        #[cfg(test)]
+        self.power.done()?;
+        Ok(done)
     }
 
     pub fn look(&self, path: &str) -> io::Result<There> {
@@ -146,8 +149,19 @@ impl Disk {
 
     /// Whether the plain file with this SHA-256 is at `path`.
     pub fn is_file(&self, path: &str, sha256: &str) -> io::Result<bool> {
-        Ok(matches!(self.look(path)?, There::File { .. })
-            && self.sha256(path)? == sha256)
+        if !matches!(self.look(path)?, There::File { .. }) {
+            return Ok(false);
+        }
+        match self.sha256(path) {
+            // This account can read what it wrote.
+            Err(error)
+                if cfg!(unix)
+                    && error.kind() == io::ErrorKind::PermissionDenied =>
+            {
+                Ok(false)
+            }
+            found => Ok(found? == sha256),
+        }
     }
 
     /// Write a new file, wait until it is on disk, and return its SHA-256.
@@ -195,11 +209,12 @@ impl Disk {
         self.change("rename", to, || {
             let (from_dir, from_name) = self.folder.parent(from)?;
             let (to_dir, to_name) = self.folder.parent(to)?;
+            // First, so that an error always means that nothing moved.
+            touched.add(&[&from_dir, &to_dir])?;
             rename_new(&from_dir, from_name, &to_dir, to_name)?;
             #[cfg(test)]
             self.power.renamed(from, to, [&from_dir, &to_dir]);
-            touched.add(&from_dir)?;
-            touched.add(&to_dir)
+            Ok(())
         })
     }
 
@@ -216,7 +231,7 @@ impl Disk {
     pub fn touch(&self, path: &str, touched: &mut Touched) -> io::Result<()> {
         #[cfg(unix)]
         match self.folder.parent(path) {
-            Ok((dir, _)) => touched.add(&dir)?,
+            Ok((dir, _)) => touched.add(&[&dir])?,
             Err(error)
                 if matches!(
                     error.kind(),
@@ -232,7 +247,7 @@ impl Disk {
     /// Wait until what was made in or removed from the folder at `path` is on disk.
     pub fn sync_dir(&self, path: &str) -> io::Result<()> {
         let mut touched = Touched::default();
-        touched.add(&self.folder.open_dir(Some(path))?)?;
+        touched.add(&[&self.folder.open_dir(Some(path))?])?;
         self.sync(touched)
     }
 
@@ -250,10 +265,11 @@ impl Disk {
     ) -> io::Result<()> {
         self.change("remove_empty_dir", path, || {
             let (dir, name) = self.folder.parent(path)?;
+            touched.add(&[&dir])?;
             dir.remove_dir(name)?;
             #[cfg(test)]
             self.power.removed(path);
-            touched.add(&dir)
+            Ok(())
         })
     }
 
@@ -368,18 +384,20 @@ impl Touched {
             unused_variables
         )
     )]
-    fn add(&mut self, dir: &Dir) -> io::Result<()> {
+    fn add(&mut self, dirs: &[&Dir]) -> io::Result<()> {
         #[cfg(unix)]
         {
             use cap_fs_ext::MetadataExt;
             // Each one is an open file, and a process may hold only so many.
-            if self.dirs.len() == 64 {
+            if self.dirs.len() + dirs.len() > 64 {
                 self.sync()?;
                 self.dirs.clear();
             }
-            let found = dir.dir_metadata()?;
-            self.dirs
-                .insert((found.dev(), found.ino()), dir.try_clone()?);
+            for dir in dirs {
+                let found = dir.dir_metadata()?;
+                self.dirs
+                    .insert((found.dev(), found.ino()), dir.try_clone()?);
+            }
         }
         Ok(())
     }

@@ -14,6 +14,13 @@ use super::{
     *,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fails {
+    Before,
+    /// It happened, and then an error came back. A move never does this.
+    After,
+}
+
 type Hook = Box<dyn FnMut(&str, &str) + Send>;
 type DirId = (u64, u64);
 
@@ -39,7 +46,9 @@ struct Meter {
     /// How many more changes there is power for. `None` for any number.
     left: Option<usize>,
     /// Only one change fails when `left` is used up, and the power stays.
-    once: bool,
+    once: Option<Fails>,
+    /// The change that runs now happens and still fails.
+    failing: bool,
     out: bool,
     log: Vec<String>,
     /// The renames no sync has covered yet: from, to, and the folders of both.
@@ -55,9 +64,9 @@ impl Power {
         power
     }
 
-    fn failing_once_after(count: usize) -> Self {
+    fn failing_once_after(count: usize, fails: Fails) -> Self {
         let power = Self::for_changes(count);
-        power.0.lock().unwrap().once = true;
+        power.0.lock().unwrap().once = Some(fails);
         power
     }
 
@@ -74,9 +83,14 @@ impl Power {
             hook(what, path);
         }
         match &mut meter.left {
-            Some(0) if meter.once => {
+            Some(0) if meter.once.is_some() => {
                 meter.left = None;
-                return Err(io::Error::other("one bad moment"));
+                if meter.once == Some(Fails::Before)
+                    || matches!(what, "rename" | "remove_empty_dir")
+                {
+                    return Err(io::Error::other("one bad moment"));
+                }
+                meter.failing = true;
             }
             Some(0) => {
                 meter.out = true;
@@ -86,6 +100,13 @@ impl Power {
             None => {}
         }
         meter.log.push(format!("{what} {path}"));
+        Ok(())
+    }
+
+    pub fn done(&self) -> io::Result<()> {
+        if std::mem::take(&mut self.0.lock().unwrap().failing) {
+            return Err(io::Error::other("one bad moment, too late"));
+        }
         Ok(())
     }
 
@@ -538,11 +559,14 @@ async fn one_failure_anywhere_ends_as_the_caller_is_told() {
         DoesNotStore,
         Fails,
     }
-    for body in [Body::Stores, Body::DoesNotStore, Body::Fails] {
+    for (body, fails) in [Body::Stores, Body::DoesNotStore, Body::Fails]
+        .into_iter()
+        .flat_map(|body| [(body, Fails::Before), (body, Fails::After)])
+    {
         for count in 0.. {
             let dir = tempfile::tempdir().unwrap();
             lay(dir.path(), &old());
-            let power = Power::failing_once_after(count);
+            let power = Power::failing_once_after(count, fails);
             let stored = Stored::default();
             let made = builder(dir.path(), &power)
                 .verify_commit(verify(&stored))
@@ -568,7 +592,7 @@ async fn one_failure_anywhere_ends_as_the_caller_is_told() {
                 }
                 Err(error) => Err(error),
             };
-            let context = format!("{body:?}, {count}: {result:?}");
+            let context = format!("{body:?}, {fails:?}, {count}: {result:?}");
             let end = if result.is_ok() { new() } else { old() };
             if stored.lock().unwrap().is_empty() {
                 assert!(result.is_err() || body != Body::Stores, "{context}");
@@ -813,6 +837,44 @@ async fn an_edit_in_a_folder_that_goes_is_kept() {
         expected.insert("c.toml".into(), Some("c".into()));
         assert_eq!(tree(dir.path()), expected);
     }
+}
+
+/// The transaction took a file out of a folder that goes, and a program writes that file again just
+/// before the folder goes too.
+#[tokio::test]
+async fn a_file_written_again_in_a_folder_that_goes_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let config = dir.path().join("config");
+    let mut taken = 0;
+    let power = Power::with_hook({
+        let config = config.clone();
+        move |what, _| {
+            if what == "rename" && !config.join("a.toml").exists() {
+                taken += 1;
+                if taken == 1 {
+                    std::fs::write(config.join("a.toml"), "again").unwrap();
+                }
+            }
+        }
+    });
+    let conflict = builder(dir.path(), &power)
+        .make()
+        .await
+        .unwrap()
+        .with_transaction(async |tx| {
+            tx.remove("config/a.toml").await?;
+            tx.remove("config").await
+        })
+        .await;
+    assert!(
+        matches!(&conflict, Err(TxError::Conflict { path }) if path == "config/a.toml"),
+        "{conflict:?}"
+    );
+    let mut expected = old();
+    expected.insert("config/a.toml".into(), Some("again".into()));
+    expected.insert("config/a.toml.old".into(), Some("a = 1".into()));
+    assert_eq!(tree(dir.path()), expected);
 }
 
 /// Going back checks that a file is still ours, then moves it: an edit in between is kept too, also
