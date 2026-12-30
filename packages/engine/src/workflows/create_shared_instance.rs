@@ -18,6 +18,7 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     SharedInstanceInstallData,
 };
+use crate::state::InstanceInstallStage;
 
 rsfx::import!({
     CreateSharedInstance, InstallFailed, WorkflowName, WorkflowRun,
@@ -66,6 +67,7 @@ impl Kind for CreateSharedInstance {
             &steps,
             &self.instance_id,
             instance,
+            InstanceInstallStage::NotInstalled,
         )
         .await?;
         workflow

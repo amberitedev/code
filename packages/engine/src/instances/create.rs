@@ -30,6 +30,7 @@ pub struct CreateInstance {
     pub loader: ModLoader,
     pub icon_config: Option<IconConfig>,
     pub link: InstanceLink,
+    pub install_stage: InstanceInstallStage,
 }
 
 /// What whoever makes an instance looks up for it.
@@ -108,7 +109,7 @@ impl Instances {
                 kind: input.kind,
                 path: path.clone(),
                 applied_content_set_id: Some(content_set_id.clone()),
-                install_stage: InstanceInstallStage::NotInstalled,
+                install_stage: input.install_stage,
                 launcher_feature_version: LauncherFeatureVersion::MOST_RECENT,
                 update_channel: ReleaseChannel::Release,
                 name: input.name,
@@ -290,6 +291,7 @@ mod tests {
             loader: ModLoader::Vanilla,
             icon_config: None,
             link: InstanceLink::Unmanaged,
+            install_stage: InstanceInstallStage::NotInstalled,
         }
     }
 

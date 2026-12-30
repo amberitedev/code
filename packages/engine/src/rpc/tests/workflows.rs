@@ -779,6 +779,7 @@ async fn a_share_that_is_gone_or_not_as_it_was_shown_makes_nothing() {
 
 #[tokio::test]
 async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
+    use crate::state::InstanceInstallStage::PackInstalling;
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -799,6 +800,8 @@ async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
     assert_eq!(error.phase, InstallPhaseId::PreparingInstance);
     assert_eq!(rows[&execution_id].title, "Survival");
     assert_eq!(folders(&engine), ["Survival"]);
+    // Synced options link their files into an instance in any other stage.
+    assert_eq!(stage(&engine, "local:imported").await, PackInstalling);
 
     client
         .call(CancelWorkflow {
@@ -813,6 +816,7 @@ async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
 
 #[tokio::test]
 async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
+    use crate::state::InstanceInstallStage::PackInstalling;
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -829,6 +833,7 @@ async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
         .await;
     assert!(exists(&engine, "local:copy").await);
     assert_eq!(folders(&engine), ["Survival"]);
+    assert_eq!(stage(&engine, "local:copy").await, PackInstalling);
 
     client
         .call(CancelWorkflow {

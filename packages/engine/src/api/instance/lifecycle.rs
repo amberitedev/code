@@ -2,8 +2,8 @@ use crate::instances::Lookups;
 use crate::launcher::get_loader_version_from_profile;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
-    CreateInstance, Engine, InstanceKind, InstanceLink, InstanceMetadata,
-    ModLoader,
+    CreateInstance, Engine, InstanceInstallStage, InstanceKind, InstanceLink,
+    InstanceMetadata, ModLoader,
 };
 
 use std::future::Future;
@@ -24,7 +24,7 @@ pub fn create(
     id: Option<String>,
     folder: Option<String>,
 ) -> impl Future<Output = crate::Result<InstanceMetadata>> + Send + '_ {
-    Box::pin(create_inner(
+    Box::pin(create_in_stage(
         state,
         kind,
         name,
@@ -36,12 +36,13 @@ pub fn create(
         link,
         id,
         folder,
+        InstanceInstallStage::NotInstalled,
     ))
 }
 
 #[tracing::instrument(skip(state))]
 #[allow(clippy::too_many_arguments)]
-async fn create_inner(
+pub(crate) async fn create_in_stage(
     state: &Engine,
     kind: InstanceKind,
     name: String,
@@ -53,6 +54,7 @@ async fn create_inner(
     link: InstanceLink,
     id: Option<String>,
     folder: Option<String>,
+    install_stage: InstanceInstallStage,
 ) -> crate::Result<InstanceMetadata> {
     let (side, version) = (kind.side(), game_version.clone());
     let lookups = async move {
@@ -85,6 +87,7 @@ async fn create_inner(
         loader: modloader,
         icon_config,
         link,
+        install_stage,
     };
     state.instances.create(input, lookups).await
 }
