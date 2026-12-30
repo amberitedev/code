@@ -594,12 +594,6 @@ impl Servers {
         let _ = self.events.send(Lifecycle::Ended(id.into()));
     }
 
-    pub(crate) fn pretend_loading(&self, id: &str, loading: bool) {
-        if let Some(watched) = self.watched().get_mut(id) {
-            watched.insight.loading = loading;
-        }
-    }
-
     pub(super) fn pretend_frozen(&self, id: &str, frozen: bool) {
         if let Some(watched) = self.watched().get_mut(id) {
             watched.insight.frozen = frozen;
@@ -874,7 +868,7 @@ mod tests {
         .execute(&servers.db)
         .await
         .unwrap();
-        for action in ["none", "stop", "kill"] {
+        for action in ["none", "stop", "kill", "settings"] {
             sqlx::query("UPDATE follows SET start_after = 1")
                 .execute(&servers.db)
                 .await
@@ -885,14 +879,32 @@ mod tests {
             match action {
                 "stop" => servers.stop(&server).await.unwrap(),
                 "kill" => servers.kill(&server).await.unwrap(),
+                // Turning crash restarts off is an owner's action too, and no stop.
+                "settings" => drop(servers.owner_acted(&server)),
                 _ => {}
             }
             drop(update);
             let started = servers.start_after_update(&server).await;
             // The EULA stops a start, so that one tried.
             let tried = matches!(started, Err(ServerError::Eula));
-            assert_eq!(tried, action == "none", "{action}");
+            assert_eq!(
+                tried,
+                ["none", "settings"].contains(&action),
+                "{action}"
+            );
         }
+
+        // One that still runs does not stop in the middle of its backup.
+        sqlx::query("UPDATE follows SET start_after = 1")
+            .execute(&servers.db)
+            .await
+            .unwrap();
+        servers.pretend_running(&server);
+        let _copying = servers.copying(&server);
+        assert!(matches!(
+            servers.stop(&server).await,
+            Err(ServerError::BackingUp)
+        ));
     }
 
     #[tokio::test]

@@ -479,8 +479,10 @@ impl Servers {
         };
         let checked = async {
             let files = self.player_files(id).await?;
+            // One that fails does not keep the other from being done.
+            let taken_back = self.take_back(id, &files).await;
             self.follow_whitelist(id, &files).await?;
-            self.take_back(id, &files).await
+            taken_back
         };
         if let Err(error) = checked.await {
             tracing::debug!(server = %id, %error, "the game does not have its lists as they are to be yet");
@@ -523,6 +525,29 @@ impl Servers {
                 Ok(())
             }
         }
+    }
+
+    /// Whom the owner bans or makes an operator in the console themselves, Core does not take back.
+    pub async fn console_decides(
+        &self,
+        id: &str,
+        command: &str,
+    ) -> sqlx::Result<()> {
+        let mut words = command.trim_start_matches('/').split_whitespace();
+        let list = match words.next() {
+            Some("ban" | "minecraft:ban") => List::Bans,
+            Some("op" | "minecraft:op") => List::Ops,
+            _ => return Ok(()),
+        };
+        sqlx::query(
+            "DELETE FROM unconfirmed WHERE server_id = ? AND file = ? AND name = ? COLLATE NOCASE",
+        )
+        .bind(id)
+        .bind(list.json())
+        .bind(words.next())
+        .execute(&self.db)
+        .await?;
+        Ok(())
     }
 
     async fn take_back_from_game(
@@ -1822,6 +1847,17 @@ mod tests {
         servers.ban(&id, &griefer, None).await.unwrap();
         servers.check_players(&id).await;
         assert_eq!(names(&files, List::Bans), ["Griefer"]);
+        // Nor is one that the owner tried again in the console.
+        let vandal = Account {
+            id: offline_id("Vandal"),
+            name: "Vandal".into(),
+        };
+        let game = Freezes::start(&servers, &id).await;
+        servers.ban(&id, &vandal, None).await.unwrap_err();
+        servers.console_decides(&id, "/ban vandal").await.unwrap();
+        game.goes_on();
+        servers.check_players(&id).await;
+        assert_eq!(names(&files, List::Bans), ["Griefer", "Vandal"]);
 
         let game = Freezes::start(&servers, &id).await;
         let made = servers.set_operator(&id, &friend.id, true).await;

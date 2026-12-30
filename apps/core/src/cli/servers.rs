@@ -727,17 +727,22 @@ pub async fn stop(
                 picks(&servers, names)?
                     .into_iter()
                     .partition(|server| is_up(&server.power));
-            let stopped = |server: &Server| {
-                format!("{} is already stopped.", super::safe(&server.name))
-            };
+            let mut stopped = Vec::new();
+            for server in &down {
+                let name = super::safe(&server.name);
+                // Core only takes this for one that was to start again, after an update or a crash.
+                let stays = power(client, server, PowerAction::Stop).await;
+                stopped.push(match stays {
+                    Ok(()) => format!("{name} is off, and now stays off."),
+                    Err(_) => format!("{name} is already stopped."),
+                });
+            }
             if up.is_empty() {
-                ui.outro(
-                    down.iter().map(stopped).collect::<Vec<_>>().join("\n"),
-                );
+                ui.outro(stopped.join("\n"));
                 return Ok(answer(&[], &down));
             }
-            for server in &down {
-                ui.say(Mark::Info, stopped(server));
+            for line in stopped {
+                ui.say(Mark::Info, line);
             }
             up
         }

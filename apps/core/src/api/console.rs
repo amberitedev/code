@@ -102,6 +102,10 @@ impl Core {
         // On its own task, so a caller that goes away does not take back what it sent.
         let core = self.clone();
         let sent = tokio::spawn(async move {
+            core.servers
+                .console_decides(&id, &command)
+                .await
+                .map_err(die)?;
             let answer =
                 core.servers.command(&id, &command, None).await.map_err(
                     |error| match error {

@@ -150,8 +150,8 @@ impl<T> Drop for Tracked<'_, T> {
 enum Again<'a> {
     /// This run crashed, and [`Servers::retries`] still has it.
     Crashed(&'a str),
-    /// Its update is over, and it has seen no more owner actions than this.
-    Updated(u64),
+    /// Its update is over, and `follows` says that it starts again.
+    Updated,
 }
 
 /// Every server's lifecycle. One per Core.
@@ -496,12 +496,16 @@ impl Servers {
         &self,
         id: &str,
     ) -> Result<(), ServerError> {
-        // Read first: a stop clears the row and then counts, so one of the two shows it.
-        let generation = self.generation(id);
-        if !self.take_start_after(id).await? {
-            return Ok(());
-        }
-        self.start_inner(id, Some(Again::Updated(generation))).await
+        self.start_inner(id, Some(Again::Updated)).await
+    }
+
+    async fn starts_after(&self, id: &str) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM follows WHERE server_id = ? AND start_after)",
+        )
+        .bind(id)
+        .fetch_one(&self.db)
+        .await
     }
 
     /// Whether the server was to start again after its update, which it no longer is.
@@ -523,6 +527,12 @@ impl Servers {
         again: Option<Again<'_>>,
     ) -> Result<(), ServerError> {
         let server = loop {
+            let updated = matches!(again, Some(Again::Updated));
+            // Read first: a stop clears the row and then counts, so one of the two shows it.
+            let generation = self.generation(id);
+            if updated && !self.starts_after(id).await? {
+                return Ok(());
+            }
             // A server a backup copies starts once the copy is done, as does one whose install ended
             // during a backup. One by Core also waits for what Core holds the server stopped for,
             // which refuses other starts.
@@ -569,9 +579,9 @@ impl Servers {
                         return Ok(());
                     }
                 }
-                Some(Again::Updated(generation)) => {
+                Some(Again::Updated) => {
                     if self.generation(id) != generation {
-                        return Ok(());
+                        continue;
                     }
                     self.take_retry(id);
                 }
@@ -592,6 +602,10 @@ impl Servers {
             self.killed.lock().expect("not poisoned").remove(id);
             break server;
         };
+        // Not before, so a Core that stops while the start waits still knows of it.
+        if let Err(error) = self.take_start_after(id).await {
+            warn!(server = %id, %error, "could not record that the server starts");
+        }
         let run_id = uuid::Uuid::new_v4().to_string();
         match self.launch(&server, &run_id).await {
             Ok(java) => {
@@ -804,7 +818,8 @@ impl Servers {
         cancelled: bool,
     ) -> Result<(), ServerError> {
         let cancelled = self.owner_acted(id) || cancelled;
-        if !cancelled && self.is_copying(id) {
+        let is_off = matches!(self.phase(id), None | Some(Phase::Installing));
+        if !(cancelled && is_off) && self.is_copying(id) {
             return Err(ServerError::BackingUp);
         }
         let java = match self.minecraft(id) {
@@ -935,11 +950,11 @@ impl Servers {
     }
 
     fn unsettled(&self) -> bool {
-        !self.retries().is_empty()
-            || self
-                .live()
-                .values()
-                .any(|phase| matches!(phase, Phase::Starting | Phase::Stopping))
+        // `live` first, as everywhere: the first lock is held until the end of this.
+        self.live()
+            .values()
+            .any(|phase| matches!(phase, Phase::Starting | Phase::Stopping))
+            || !self.retries().is_empty()
     }
 
     /// Stop the server, wait until it has, and start it again.

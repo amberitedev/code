@@ -140,7 +140,8 @@ pub async fn apply_on_stop(state: Arc<CoreState>) {
 
 /// Takes up the updates a Core that stopped left part-way: the engine runs their installs on by
 /// itself, so each only needs following to its end. A version whose install never started, or
-/// ended just as the Core stopped, applies again.
+/// ended just as the Core stopped, applies again. Also starts the servers it had not started again
+/// yet.
 async fn take_up(state: &Arc<CoreState>) {
     let left: Vec<(String, String)> = sqlx::query_as(
         "SELECT server_id, state FROM follows \
@@ -161,6 +162,21 @@ async fn take_up(state: &Arc<CoreState>) {
             .execute(&state.db)
             .await;
         }
+    }
+    let updated: Vec<String> = sqlx::query_scalar(
+        "SELECT server_id FROM follows WHERE state IS NULL AND NOT pending AND start_after",
+    )
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+    for id in updated {
+        tokio::spawn(start_again(Arc::clone(state), id));
+    }
+}
+
+async fn start_again(state: Arc<CoreState>, id: String) {
+    if let Err(error) = state.servers.start_after_update(&id).await {
+        tracing::warn!(server = %id, %error, "could not start the server after its update");
     }
 }
 
@@ -282,9 +298,7 @@ async fn finish(
         engine::install::resumed(&state.engine, &execution_id).await;
         applying(&state, &id).await;
     }
-    if let Err(error) = state.servers.start_after_update(&id).await {
-        tracing::warn!(server = %id, %error, "could not start the server after its update");
-    }
+    start_again(state, id).await;
 }
 
 async fn applying(state: &CoreState, id: &str) {
