@@ -81,6 +81,8 @@ final class Connection {
             Events.forget(this);
             remote.count(-1);
             end();
+            // Whoever connects next may have asked for the opposite by the time these would run.
+            commands.clear();
             commands.add(END);
         }
     }
