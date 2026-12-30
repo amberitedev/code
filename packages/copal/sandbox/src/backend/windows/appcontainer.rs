@@ -388,8 +388,9 @@ fn spawn(
     }
 
     for grant in prepared.desired_effective() {
-        // The other labels that are running keep what they were given
-        if grant.sid != identity_text && grant.sid != label_text {
+        let is_own = own_grants.iter().any(|own| own.same_target(grant));
+        // Others that are running already have theirs, unless they are left with less now
+        if !is_own && prepared.old_effective().contains(grant) {
             continue;
         }
         let path = PathBuf::from(&grant.path);
@@ -403,7 +404,7 @@ fn spawn(
             continue;
         }
         // What only another running sandbox uses never stops this one, or asks for an administrator
-        if !own_grants.iter().any(|own| own.same_target(grant)) {
+        if !is_own {
             tracing::warn!(
                 "unable to keep another sandbox's access to {path:?}: {err:#}"
             );

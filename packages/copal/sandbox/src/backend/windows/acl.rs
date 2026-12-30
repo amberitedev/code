@@ -83,6 +83,7 @@ use crate::path_access::PathPermission;
 use super::appcontainer::{
     apply_grant, is_access_denied, is_grant_listed, revoke_grant,
 };
+use super::sid::Sid;
 
 const REGISTRY_BASE: &str = r"Software\MinecraftSandbox";
 const GRANT_VALUE: &str = "Grant";
@@ -192,14 +193,23 @@ struct Instance {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum InstanceState {
-    Pending { process: ProcessIdentity },
-    Running { process: ProcessIdentity },
+    Pending {
+        process: ProcessIdentity,
+    },
+    Running {
+        process: ProcessIdentity,
+    },
+    /// It did not start, and some of its grants could not be taken back.
+    Failed,
 }
 
 impl InstanceState {
-    fn process(&self) -> ProcessIdentity {
+    fn is_alive(&self) -> Result<bool> {
         match self {
-            Self::Pending { process } | Self::Running { process } => *process,
+            Self::Pending { process } | Self::Running { process } => {
+                process.is_alive()
+            }
+            Self::Failed => Ok(false),
         }
     }
 }
@@ -215,11 +225,14 @@ impl AppliedAclLedger {
         let key_path = format!(r"{REGISTRY_BASE}\{sid}");
         let (key, _) =
             RegKey::predef(HKEY_CURRENT_USER).create_subkey(key_path)?;
-        let mutex_name =
-            OsStr::new(&format!(r"Global\MinecraftSandboxAclLedger-{sid}"))
-                .encode_wide()
-                .chain([0])
-                .collect();
+        // Another person on this PC has the same identity, but a ledger of their own
+        let user = Sid::of_current_user()?.to_text()?;
+        let mutex_name = OsStr::new(&format!(
+            r"Global\MinecraftSandboxAclLedger-{user}-{sid}"
+        ))
+        .encode_wide()
+        .chain([0])
+        .collect();
         Ok(Self { key, mutex_name })
     }
 
@@ -348,7 +361,7 @@ impl<'a> LockedAclLedger<'a> {
         let old_effective = effective_union(&self.state, |_| true);
         let mut dead_instances = HashSet::new();
         for instance in &self.state.instances {
-            match instance.state.process().is_alive() {
+            match instance.state.is_alive() {
                 Ok(true) => {}
                 Ok(false) => {
                     dead_instances.insert(instance.id);
@@ -444,7 +457,9 @@ impl PreparedInstance<'_> {
                 && !self.dead_instances.contains(&instance.id)
         });
         let id = self.id;
-        self.ledger.instance_mut(id)?.grants.retain(|grant| {
+        let instance = self.ledger.instance_mut(id)?;
+        instance.state = InstanceState::Failed;
+        instance.grants.retain(|grant| {
             let other = kept.iter().find(|other| other.same_target(grant));
             if other.is_some_and(|other| {
                 permission_strength(other.permission)

@@ -301,6 +301,10 @@ const MAX_LAUNCHER_JAR_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub async fn setup_minecraft_command(
     minecraft: MinecraftCommand,
 ) -> Result<SandboxCommand> {
+    ensure!(
+        !minecraft.private_dir.as_os_str().is_empty(),
+        "a sandbox needs a private directory"
+    );
     let Ok(instance_path) = minecraft.instance_path.canonicalize() else {
         return Err(anyhow::anyhow!(
             "Instance path could not be canonicalized"
