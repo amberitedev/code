@@ -148,7 +148,8 @@ Nothing waits for GitHub: when no finished build has the key, the checkout compi
 `main` also keeps its whole build output, the compiler's incremental data included, as an artifact
 each Dev Build run starts from. It is an artifact and not a cache because GitHub's 10 GB of caches
 hold the Rust checks' build, which pushed this one out. `ci-restore-mtimes.ts` gives unchanged files
-the time they had, or Cargo would compile every crate.
+the time they had, or Cargo would compile every crate. `ci-drop-unused.ts` leaves out what the run did
+not use, or the build would grow with every dependency change until it is too large to start from.
 Two traps:
 
 - The key only matches CI's when `AMBERITE_ENV` is unset and no `.env.local` or environment
