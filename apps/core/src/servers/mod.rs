@@ -747,6 +747,7 @@ impl Servers {
             }
             _ => false,
         };
+        let run = self.run_of(id);
         match self.ask_to_stop(id).await {
             Err(ServerError::NotRunning | ServerError::Installing)
                 if cancelled =>
@@ -761,7 +762,9 @@ impl Servers {
             }
             Ok(()) => {
                 // Another stop that failed meanwhile may have taken this back.
-                self.set_phase(id, Phase::Stopping);
+                if self.run_of(id) == run {
+                    self.set_phase(id, Phase::Stopping);
+                }
                 Ok(())
             }
         }

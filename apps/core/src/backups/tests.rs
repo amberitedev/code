@@ -804,8 +804,8 @@ fn a_manifest_naming_a_root_twice_is_refused() {
     }
 }
 
-/// A restore folder as a Core that stopped at `step` left it: the world moved aside, and while
-/// unpacking, part of the backup's world in its place.
+/// A restore folder as a Core that stopped at `step` left it: the world moved aside, and from
+/// unpacking on, part of the backup's world in its place.
 fn interrupted(setup: &Setup, step: Step) -> PathBuf {
     let server = Folder::open(&setup.paths.server(&setup.server)).unwrap();
     let stage = setup
@@ -817,7 +817,7 @@ fn interrupted(setup: &Setup, step: Step) -> PathBuf {
     let aside = Folder::open(&stage).unwrap();
     server.move_to("world", &aside, "old/world").unwrap();
     // By the time it unpacks, every root that existed is aside.
-    if step == Step::Unpack {
+    if step != Step::Aside {
         server
             .move_to("server.properties", &aside, "old/server.properties")
             .unwrap();
@@ -865,6 +865,19 @@ async fn a_restore_core_stopped_during_is_undone_before_the_server_can_start() {
         assert!(setup.backups.stuck.lock().unwrap().is_empty());
         drop(setup.backups.servers.hold(&setup.server).unwrap());
     }
+}
+
+#[tokio::test]
+async fn what_a_finished_restore_left_goes_while_its_server_runs() {
+    let setup = setup().await;
+    let stage = interrupted(&setup, Step::Done);
+    setup.backups.servers.pretend_running(&setup.server);
+    // It would wait for the server to end, if there was something to undo.
+    let recover = Arc::clone(&setup.backups);
+    recover.recover_restores_of(setup.server.clone()).await;
+    assert!(!stage.exists());
+    let level = setup.paths.server(&setup.server).join("world/level.dat");
+    assert_eq!(std::fs::read_to_string(level).unwrap(), "half");
 }
 
 #[tokio::test]

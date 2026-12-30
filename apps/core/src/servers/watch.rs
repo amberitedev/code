@@ -13,6 +13,7 @@ use std::{
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 use copal_run::{End, FindError, RemoteError, Server, State, Stats};
+use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
 use super::{
@@ -463,6 +464,7 @@ impl Servers {
         let mut players_checked: Option<Instant> = None;
         let mut answered_at: Option<Instant> = None;
         let mut tick = tokio::time::interval(EVERY);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut generation = self.generation(&id);
         let end = loop {
             tick.tick().await;

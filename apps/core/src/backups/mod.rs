@@ -240,7 +240,8 @@ impl Backups {
         }
     }
 
-    /// The folders of the server's restores that did not get to their end.
+    /// The folders of the server's restores that did not get to their end. Clears away those that
+    /// did.
     fn restores_left(&self, server_id: &str) -> Vec<PathBuf> {
         let Ok(entries) =
             std::fs::read_dir(self.paths.backups().join(server_id))
@@ -257,6 +258,13 @@ impl Backups {
             })
             .map(|entry| entry.path())
             .filter(|stage| stage.is_dir())
+            .filter(|stage| {
+                let done = is_done(stage);
+                if done && let Err(error) = discard(stage) {
+                    warn!(server = %server_id, %error, "could not remove what a finished restore left");
+                }
+                !done
+            })
             .collect()
     }
 
@@ -1434,6 +1442,14 @@ fn undo(folder: &Folder, stage: &Path) -> Result<(), Error> {
     }
     discard(stage)?;
     Ok(())
+}
+
+/// Whether a restore got to its end, so nothing of it is to undo.
+fn is_done(stage: &Path) -> bool {
+    std::fs::read(stage.join(JOURNAL))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Journal>(&bytes).ok())
+        .is_some_and(|journal| journal.step == Step::Done)
 }
 
 /// The journal of a restore that has none. One that stopped before its journal moved nothing. If
