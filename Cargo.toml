@@ -85,8 +85,6 @@ libc = "0.2.191"
 libseccomp = "0.4.0"
 modrinth-skin-rendering = { path = "packages/modrinth-skin-rendering" }
 native-dialog = "0.9.7"
-notify = { version = "8.2.0", default-features = false }
-notify-debouncer-full = { version = "0.6.0", default-features = false }
 objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
 objc2-foundation = "0.3.2"

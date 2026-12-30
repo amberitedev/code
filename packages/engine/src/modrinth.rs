@@ -719,6 +719,7 @@ fn client(sessions: Sessions, api: &str) -> modrinth_api::Client {
             request
         })
         .timeout(Duration::from_secs(30))
+        .read_body(Duration::from_secs(30))
         .with_rate_limiter(WithRateLimiter {
             limiter: RateLimiter::memory(),
             key: "modrinth".to_owned(),

@@ -330,7 +330,7 @@ impl Engine {
         config: EngineConfig,
     ) -> crate::Result<(
         Arc<Self>,
-        tokio::sync::mpsc::Receiver<notify_debouncer_full::DebounceEventResult>,
+        tokio::sync::mpsc::Receiver<instances::watcher::Changes>,
     )> {
         let EngineConfig {
             db: pool,
@@ -380,8 +380,7 @@ impl Engine {
         );
 
         tracing::info!("Initializing file watcher");
-        let (file_watcher, watcher_events) =
-            instances::watcher::init_watcher()?;
+        let (file_watcher, watcher_events) = instances::watcher::init_watcher();
         let pack_client = crate::util::fetch::pack_client()?;
         // The sandbox helper re-runs the current binary; only the App's
         // main handles that.
@@ -533,7 +532,7 @@ impl Engine {
     fn spawn_background(
         self: &Arc<Self>,
         watcher_events: tokio::sync::mpsc::Receiver<
-            notify_debouncer_full::DebounceEventResult,
+            instances::watcher::Changes,
         >,
     ) {
         instances::watcher::watch_instance_events(

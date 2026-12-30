@@ -41,7 +41,6 @@ impl Instances {
                         crate::state::instances::watcher::unwatch_instance_folder(
                             &instance,
                             &self.watcher,
-                            &self.directories,
                         )
                         .await;
                         let path = self

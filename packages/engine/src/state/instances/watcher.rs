@@ -6,149 +6,329 @@ use crate::state::{
     DirectoryInfo, Instance, InstanceInstallStage, ProjectType,
 };
 use dashmap::{DashMap, mapref::entry::Entry};
-use notify::event::{AccessKind, AccessMode};
-use notify::{
-    Config, Event, EventHandler, EventKind, RecommendedWatcher, RecursiveMode,
-    Watcher, WatcherKind,
-};
-use notify_debouncer_full::{
-    DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt,
-};
+use futures::StreamExt;
+use rsfx::FiberMap;
+use rsfx::file_system::{WatchEvent, WatchOptions, WatchStream, watch_with};
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
-use std::sync::Weak;
-use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
-use tokio::sync::{
-    RwLock,
-    mpsc::{Receiver, channel},
-};
+use std::sync::{Arc, Weak};
+use std::task::Poll;
+use std::time::Duration;
+use tokio::sync::mpsc::{Receiver, Sender, channel};
 
 use super::adapters::sqlite::instance_rows;
 
+/// Changes within this time of the first are told together: a save is many of them.
+const GATHER: Duration = Duration::from_secs(1);
+
 pub struct FileWatcher {
-    watcher: RwLock<Watching>,
+    /// What watches each instance, by its id.
+    watching: FiberMap<String>,
+    changes: Sender<Changes>,
     content_syncs: DashMap<String, bool>,
 }
 
-/// Each instance's folder is watched alone, never what is in it, so a server's world is not.
-/// The folders of [`watched_subpaths`] are watched whole once they exist; until then the
-/// folder's own watch sees them appear.
+/// The watches of one instance. Its folder is watched alone, never what is in it, so a server's
+/// world is not. The folders of [`watched_subpaths`] are watched whole while they exist.
 struct Watching {
-    debouncer: Debouncer<WriteOnlyWatcher, RecommendedCache>,
-    /// Each instance's folder, by its watched spelling and its canonical one: a platform can name
-    /// events by the real path (FSEvents gives `/private/var` for `/var`, or a linked data
-    /// folder's target).
-    roots: HashMap<PathBuf, Root>,
-    folders: HashSet<PathBuf>,
+    folder: PathBuf,
+    side: Side,
+    /// The folder above, which tells when the instance's own is put in place again.
+    above: Option<WatchStream>,
+    own: Option<WatchStream>,
+    inside: HashMap<&'static str, WatchStream>,
 }
 
-struct Root {
-    /// The folder as watched.
-    path: PathBuf,
-    instance_id: String,
-    side: Side,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Above,
+    Own,
+    Inside(&'static str),
 }
+
+type Told = Option<rsfx::file_system::Result<WatchEvent>>;
 
 impl Watching {
-    /// The instance whose folder holds `path`, and the name of the entry in that folder it is or
-    /// is under: `None` for the folder itself.
-    fn locate<'a>(&self, path: &'a Path) -> Option<(&Root, Option<&'a OsStr>)> {
-        path.ancestors().find_map(|folder| {
-            let root = self.roots.get(folder)?;
-            let mut inside = path.strip_prefix(folder).ok()?.components();
-            Some((root, inside.next().map(|c| c.as_os_str())))
-        })
+    async fn start(folder: PathBuf, side: Side) -> Self {
+        let mut watching = Self {
+            above: match folder.parent() {
+                Some(above) => open(above, false).await,
+                None => None,
+            },
+            folder,
+            side,
+            own: None,
+            inside: HashMap::new(),
+        };
+        watching.open_own().await;
+        watching
     }
 
-    /// Watch `folder` and everything in it, if it is a folder now and not watched yet.
-    fn attach(&mut self, folder: &Path) {
-        if self.folders.contains(folder) || !folder.is_dir() {
+    /// Watches the instance's folder and what is in it, instead of what had their names before.
+    async fn open_own(&mut self) {
+        // First, so a folder made while the others are opened is seen.
+        self.own = open(&self.folder, false).await;
+        self.inside.clear();
+        for name in watched_subpaths(self.side) {
+            self.open_inside(name).await;
+        }
+    }
+
+    async fn open_inside(&mut self, name: &'static str) {
+        self.inside.remove(name);
+        if let Some(stream) = open(&self.folder.join(name), true).await {
+            self.inside.insert(name, stream);
+        }
+    }
+
+    /// What one of the watches tells next, or `None` when it ended.
+    async fn next(&mut self) -> (Source, Told) {
+        let own = [
+            (Source::Above, &mut self.above),
+            (Source::Own, &mut self.own),
+        ];
+        let mut streams: Vec<_> = own
+            .into_iter()
+            .filter_map(|(source, stream)| Some((source, stream.as_mut()?)))
+            .chain(
+                self.inside
+                    .iter_mut()
+                    .map(|(name, stream)| (Source::Inside(name), stream)),
+            )
+            .collect();
+        poll_fn(|cx| {
+            for (source, stream) in &mut streams {
+                if let Poll::Ready(told) = stream.poll_next_unpin(cx) {
+                    return Poll::Ready((*source, told));
+                }
+            }
+            Poll::Pending
+        })
+        .await
+    }
+
+    /// Notes in `changes` what a watch told, and keeps the watches on the folders that are there.
+    async fn follow(
+        &mut self,
+        source: Source,
+        told: Told,
+        changes: &mut Changes,
+    ) {
+        let event = match told {
+            Some(Ok(event)) => event,
+            Some(Err(error)) => {
+                tracing::warn!("Unable to watch an instance's files: {error}");
+                return;
+            }
+            None => {
+                match source {
+                    Source::Above => self.above = None,
+                    Source::Own => self.own = None,
+                    Source::Inside(name) => drop(self.inside.remove(name)),
+                }
+                return;
+            }
+        };
+        let (path, kind) = match event {
+            WatchEvent::Create(path) => (path, Kind::Created),
+            WatchEvent::Update(path) => (path, Kind::Updated),
+            WatchEvent::Remove(path) => (path, Kind::Removed),
+            WatchEvent::Rescan => match source {
+                Source::Above | Source::Own => {
+                    self.open_own().await;
+                    return changes.note_all(&self.folder);
+                }
+                Source::Inside(_) => (PathBuf::new(), Kind::Updated),
+            },
+        };
+        match source {
+            Source::Above => {
+                let is_back = kind == Kind::Created
+                    && self.folder.file_name() == Some(path.as_os_str());
+                if is_back {
+                    self.open_own().await;
+                    changes.note_all(&self.folder);
+                }
+            }
+            Source::Own => {
+                match (self.watched_name(&path), kind) {
+                    (Some(name), Kind::Created) => self.open_inside(name).await,
+                    (Some(name), Kind::Removed) => {
+                        self.inside.remove(name);
+                    }
+                    _ => {}
+                }
+                changes.note(&path, kind);
+            }
+            Source::Inside(name) => {
+                changes.note(&Path::new(name).join(path), kind);
+            }
+        }
+    }
+
+    fn watched_name(&self, path: &Path) -> Option<&'static str> {
+        watched_subpaths(self.side).find(|name| path == Path::new(name))
+    }
+}
+
+/// Watches `folder`, if it is there.
+async fn open(folder: &Path, recursive: bool) -> Option<WatchStream> {
+    if !tokio::fs::metadata(folder)
+        .await
+        .is_ok_and(|found| found.is_dir())
+    {
+        return None;
+    }
+    match watch_with(folder, WatchOptions { recursive }).await {
+        Ok(stream) => Some(stream),
+        Err(error) => {
+            tracing::error!("Failed to watch {}: {error}", folder.display());
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Created,
+    Updated,
+    Removed,
+}
+
+/// What changed in one instance's folder.
+pub(crate) struct Changes {
+    instance_id: String,
+    side: Side,
+    folder: PathBuf,
+    /// The files that are content.
+    content: bool,
+    /// Something else that the content list shows.
+    list: bool,
+    worlds: bool,
+    screenshots: bool,
+    crashed: bool,
+    /// Worlds whose `level.dat` changed, or that went.
+    touched_worlds: BTreeSet<String>,
+    /// The names in the instance's folder that changed or hold a change, except content.
+    names: BTreeSet<String>,
+}
+
+impl Changes {
+    fn new(instance_id: String, side: Side, folder: PathBuf) -> Self {
+        Self {
+            instance_id,
+            side,
+            folder,
+            content: false,
+            list: false,
+            worlds: false,
+            screenshots: false,
+            crashed: false,
+            touched_worlds: BTreeSet::new(),
+            names: BTreeSet::new(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        let is_noted =
+            self.content || self.list || self.worlds || self.screenshots;
+        !is_noted && self.names.is_empty()
+    }
+
+    /// Notes a change at `path` in the instance's folder. One of a folder that is watched whole
+    /// stands for all that is in it.
+    fn note(&mut self, path: &Path, kind: Kind) {
+        let mut names = path.iter();
+        let Some(first) = names.next() else {
+            self.list = true;
+            return;
+        };
+        if content_folders(self.side).any(|folder| first == folder) {
+            self.content = true;
             return;
         }
-        match self.debouncer.watch(folder, RecursiveMode::Recursive) {
-            Ok(()) => {
-                self.folders.insert(folder.to_owned());
+        if let Some(name) = first.to_str() {
+            self.names.insert(name.to_owned());
+        }
+        if first == "servers.dat" {
+            self.worlds = true;
+        } else if first == "screenshots" {
+            self.screenshots = true;
+        } else if first == "saves" {
+            let world = names.next();
+            let is_level = path.file_name() == Some(OsStr::new("level.dat"));
+            let is_gone = kind == Kind::Removed && names.next().is_none();
+            self.worlds |= world.is_none() || is_level || is_gone;
+            if let Some(world) = world
+                && (is_level || is_gone)
+            {
+                self.touched_worlds
+                    .insert(world.to_string_lossy().into_owned());
             }
-            Err(e) => tracing::error!(
-                "Failed to watch directory for watcher {folder:?}: {e}"
+        } else if first != CONFIG_DIRECTORY {
+            self.list = true;
+            self.crashed |= first == "crash-reports"
+                && kind == Kind::Created
+                && path.extension() == Some(OsStr::new("txt"));
+        }
+    }
+
+    /// Notes everything in the instance's folder: what changed in it is not known.
+    fn note_all(&mut self, folder: &Path) {
+        for name in watched_subpaths(self.side) {
+            self.note(Path::new(name), Kind::Updated);
+        }
+        self.worlds = true;
+        self.list = true;
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            self.note(Path::new(&entry.file_name()), Kind::Updated);
+        }
+    }
+
+    async fn tell(self, engine: &Arc<Engine>) {
+        let pool = engine.pool();
+        let id = &self.instance_id;
+        for world in &self.touched_worlds {
+            let level = self.folder.join("saves").join(world).join("level.dat");
+            if tokio::fs::try_exists(level)
+                .await
+                .is_ok_and(|exists| !exists)
+                && let Err(error) =
+                    engine.worlds.forget_singleplayer(id, world).await
+            {
+                tracing::warn!(
+                    "Failed to remove AttachedWorldData for '{world}': {error}"
+                );
+            }
+        }
+        if self.crashed {
+            crash_task(id.clone(), pool.clone(), engine.feeds.clone());
+        }
+        if self.worlds {
+            changes::worlds(pool, id);
+        }
+        if self.screenshots {
+            changes::screenshots(engine);
+        }
+        if self.content {
+            // Which says that the content changed, once it is in the database.
+            queue_content_sync(id.clone(), Arc::clone(engine));
+        } else if self.list {
+            changes::content(pool, id);
+        }
+        match self.names.is_empty() {
+            true => changes::files(pool, id),
+            false => changes::paths(
+                pool,
+                &engine.feeds,
+                id,
+                self.names.into_iter().collect(),
             ),
         }
-    }
-
-    fn unwatch(&mut self, path: &Path) {
-        self.folders.remove(path);
-        if let Err(error) = self.debouncer.unwatch(path)
-            && !matches!(
-                error.kind,
-                notify::ErrorKind::WatchNotFound
-                    | notify::ErrorKind::PathNotFound
-            )
-        {
-            tracing::warn!(
-                "Failed to unwatch instance path {}: {error}",
-                path.display()
-            );
-        }
-    }
-}
-
-/// Wraps the platform watcher and drops read-only access events before they
-/// reach the debouncer.
-///
-/// The inotify backend reports `IN_OPEN`/`IN_CLOSE_NOWRITE`. Ignoring these
-/// prevents reads (e.g. the locale indexer reading `options.txt`) from looking
-/// like changes and re-triggering the reader in a loop.
-pub struct WriteOnlyWatcher(RecommendedWatcher);
-
-fn is_read_only_access(kind: &EventKind) -> bool {
-    matches!(kind, EventKind::Access(access)
-        if *access != AccessKind::Close(AccessMode::Write))
-}
-
-impl Watcher for WriteOnlyWatcher {
-    fn new<F: EventHandler>(
-        mut event_handler: F,
-        config: Config,
-    ) -> notify::Result<Self> {
-        RecommendedWatcher::new(
-            move |event: notify::Result<Event>| {
-                if event
-                    .as_ref()
-                    .is_ok_and(|event| is_read_only_access(&event.kind))
-                {
-                    return;
-                }
-                event_handler.handle_event(event);
-            },
-            config,
-        )
-        .map(Self)
-    }
-
-    fn watch(
-        &mut self,
-        path: &Path,
-        recursive_mode: RecursiveMode,
-    ) -> notify::Result<()> {
-        self.0.watch(path, recursive_mode)
-    }
-
-    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
-        self.0.unwatch(path)
-    }
-
-    fn configure(&mut self, option: Config) -> notify::Result<bool> {
-        self.0.configure(option)
-    }
-
-    fn kind() -> WatcherKind {
-        RecommendedWatcher::kind()
     }
 }
 
@@ -216,217 +396,27 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
     });
 }
 
-pub(crate) fn init_watcher()
--> crate::Result<(FileWatcher, Receiver<DebounceEventResult>)> {
-    let (tx, rx) = channel(1);
-    let file_watcher = new_debouncer_opt::<_, WriteOnlyWatcher, _>(
-        Duration::from_secs_f32(1.0),
-        None,
-        move |res: DebounceEventResult| {
-            tx.blocking_send(res).ok();
-        },
-        RecommendedCache::new(),
-        Config::default(),
-    )?;
-
-    Ok((
-        FileWatcher {
-            watcher: RwLock::new(Watching {
-                debouncer: file_watcher,
-                roots: HashMap::new(),
-                folders: HashSet::new(),
-            }),
-            content_syncs: DashMap::new(),
-        },
-        rx,
-    ))
+pub(crate) fn init_watcher() -> (FileWatcher, Receiver<Changes>) {
+    let (changes, told) = channel(1);
+    let watcher = FileWatcher {
+        watching: FiberMap::new(),
+        changes,
+        content_syncs: DashMap::new(),
+    };
+    (watcher, told)
 }
 
-/// The loop ends when the engine drops, which drops the watcher and closes `rx`.
+/// The loop ends when the engine drops, which drops the watcher and closes `told`.
 pub(crate) fn watch_instance_events(
-    state: Weak<Engine>,
-    mut rx: Receiver<DebounceEventResult>,
+    engine: Weak<Engine>,
+    mut told: Receiver<Changes>,
 ) {
-    tokio::task::spawn(async move {
-        let span = tracing::span!(tracing::Level::INFO, "init_watcher");
-        tracing::info!(parent: &span, "Initing watcher");
-        while let Some(res) = rx.recv().await {
-            let Some(state) = state.upgrade() else {
+    tokio::spawn(async move {
+        while let Some(changes) = told.recv().await {
+            let Some(engine) = engine.upgrade() else {
                 return;
             };
-            let _span = span.enter();
-
-            match res {
-                Ok(events) => {
-                    attach_or_drop(
-                        &state.file_watcher,
-                        events.iter().flat_map(|event| &event.paths),
-                    )
-                    .await;
-                    let watching = state.file_watcher.watcher.read().await;
-                    let mut visited_instances = Vec::new();
-                    let mut visited_screenshot_instances = Vec::new();
-                    let mut changed_files =
-                        HashMap::<String, BTreeSet<String>>::new();
-                    let mut touched = BTreeSet::new();
-
-                    for (e, event_path) in events.iter().flat_map(|event| {
-                        event.paths.iter().map(move |path| (event, path))
-                    }) {
-                        if let Some((root, first_file_name)) =
-                            watching.locate(event_path)
-                        {
-                            let instance_id = root.instance_id.clone();
-                            touched.insert(instance_id.clone());
-                            let sync_content =
-                                first_file_name.as_ref().is_some_and(|name| {
-                                    content_folders(root.side)
-                                        .any(|folder| *name == folder)
-                                });
-                            if !sync_content
-                                && let Some(name) =
-                                    first_file_name.and_then(|x| x.to_str())
-                            {
-                                changed_files
-                                    .entry(instance_id.clone())
-                                    .or_default()
-                                    .insert(name.to_owned());
-                            }
-                            let is_screenshot_event = first_file_name
-                                .as_ref()
-                                .is_some_and(|name| *name == "screenshots");
-                            let is_crash_report = first_file_name
-                                .as_ref()
-                                .is_some_and(|x| *x == "crash-reports")
-                                && event_path
-                                    .extension()
-                                    .as_ref()
-                                    .is_some_and(|x| *x == "txt");
-                            if is_crash_report
-                                && matches!(e.kind, EventKind::Create(_))
-                            {
-                                crash_task(
-                                    instance_id,
-                                    state.pool.clone(),
-                                    state.feeds.clone(),
-                                );
-                            } else if (is_screenshot_event
-                                && !visited_screenshot_instances
-                                    .contains(&instance_id))
-                                || (!is_screenshot_event
-                                    && !visited_instances
-                                        .contains(&instance_id))
-                            {
-                                let changed: Option<fn(&Engine, &str)> =
-                                    if first_file_name
-                                        .as_ref()
-                                        .is_some_and(|x| *x == "servers.dat")
-                                    {
-                                        Some(|engine, id| {
-                                            changes::worlds(&engine.pool, id)
-                                        })
-                                    } else if first_file_name
-                                        .as_ref()
-                                        .is_some_and(|x| *x == "screenshots")
-                                    {
-                                        Some(|engine, _| {
-                                            changes::screenshots(engine)
-                                        })
-                                    } else if first_file_name
-                                        .as_ref()
-                                        .is_some_and(|x| {
-                                            *x == "saves"
-                                                && event_path
-                                                    .file_name()
-                                                    .as_ref()
-                                                    .is_some_and(|x| {
-                                                        *x == "level.dat"
-                                                    })
-                                        })
-                                    {
-                                        tracing::info!(
-                                            "World updated: {}",
-                                            event_path.display()
-                                        );
-                                        let world = event_path
-                                            .parent()
-                                            .unwrap()
-                                            .file_name()
-                                            .unwrap()
-                                            .to_string_lossy()
-                                            .to_string();
-                                        if !event_path.is_file() {
-                                            let instance_id =
-                                                instance_id.clone();
-                                            let worlds = state.worlds.clone();
-                                            tokio::spawn(async move {
-                                                if let Err(e) = worlds
-                                                    .forget_singleplayer(
-                                                        &instance_id,
-                                                        &world,
-                                                    )
-                                                    .await
-                                                {
-                                                    tracing::warn!(
-                                                        "Failed to remove AttachedWorldData for '{world}': {e}"
-                                                    )
-                                                }
-                                            });
-                                        }
-                                        Some(|engine, id| {
-                                            changes::worlds(&engine.pool, id)
-                                        })
-                                    } else if first_file_name
-                                        .as_ref()
-                                        .is_none_or(|x| {
-                                            *x != "saves"
-                                                && *x != CONFIG_DIRECTORY
-                                        })
-                                    {
-                                        Some(|engine, id| {
-                                            changes::content(&engine.pool, id)
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                if let Some(changed) = changed {
-                                    if sync_content {
-                                        queue_content_sync(
-                                            instance_id.clone(),
-                                            Arc::clone(&state),
-                                        );
-                                    } else {
-                                        changed(&state, &instance_id);
-                                    }
-                                    if is_screenshot_event {
-                                        visited_screenshot_instances
-                                            .push(instance_id);
-                                    } else {
-                                        visited_instances.push(instance_id);
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Changed paths invalidate their instance's files themselves.
-                    for instance_id in touched
-                        .iter()
-                        .filter(|id| !changed_files.contains_key(*id))
-                    {
-                        changes::files(state.pool(), instance_id);
-                    }
-                    for (instance_id, names) in changed_files {
-                        changes::paths(
-                            state.pool(),
-                            &state.feeds,
-                            &instance_id,
-                            names.into_iter().collect(),
-                        );
-                    }
-                }
-                Err(error) => tracing::warn!("Unable to watch file: {error:?}"),
-            }
+            changes.tell(&engine).await;
         }
     });
 }
@@ -434,7 +424,7 @@ pub(crate) fn watch_instance_events(
 pub(crate) async fn watch_instances_init(
     watcher: &FileWatcher,
     dirs: &DirectoryInfo,
-    pool: &rsfx::sql_sqlite::SqliteClient,
+    pool: &SqliteClient,
 ) {
     let Ok(instances) = instance_rows::list_instances(pool).await else {
         return;
@@ -445,68 +435,39 @@ pub(crate) async fn watch_instances_init(
     }
 }
 
+/// Every change from when this returns is told.
 pub(crate) async fn watch_instance_folder(
     instance: &Instance,
     watcher: &FileWatcher,
     dirs: &DirectoryInfo,
 ) {
-    let full_instance_path = dirs.instances_dir().join(&instance.path);
-
-    let Ok(metadata) = tokio::fs::metadata(&full_instance_path).await else {
-        return;
-    };
-
-    if !metadata.is_dir() {
-        return;
-    }
-
-    let mut watching = watcher.watcher.write().await;
-    // First, so a folder made while the others are attached is seen.
-    if let Err(e) = watching
-        .debouncer
-        .watch(&full_instance_path, RecursiveMode::NonRecursive)
-    {
-        tracing::error!(
-            "Failed to watch root instance directory for watcher {full_instance_path:?}: {e}"
-        );
-    }
-    let root = || Root {
-        path: full_instance_path.clone(),
-        instance_id: instance.id.clone(),
-        side: instance.kind.side(),
-    };
-    if let Ok(canonical) = full_instance_path.canonicalize() {
-        watching.roots.insert(canonical, root());
-    }
-    watching.roots.insert(full_instance_path.clone(), root());
-    for sub_path in watched_subpaths(instance.kind.side()) {
-        watching.attach(&full_instance_path.join(sub_path));
-    }
-}
-
-/// An allowlisted folder that appeared is watched; one that went is no longer.
-async fn attach_or_drop(
-    watcher: &FileWatcher,
-    paths: impl IntoIterator<Item = &PathBuf>,
-) {
-    let mut watching = watcher.watcher.write().await;
-    let folders: Vec<_> = paths
-        .into_iter()
-        .filter_map(|path| {
-            let root = watching.roots.get(path.parent()?)?;
-            let name = path.file_name()?;
-            watched_subpaths(root.side)
-                .any(|sub| name == sub)
-                .then(|| root.path.join(name))
-        })
-        .collect();
-    for folder in folders {
-        if folder.is_dir() {
-            watching.attach(&folder);
-        } else if watching.folders.contains(&folder) {
-            watching.unwatch(&folder);
+    let folder = dirs.instances_dir().join(&instance.path);
+    let id = instance.id.clone();
+    let side = instance.kind.side();
+    let mut watching = Watching::start(folder.clone(), side).await;
+    let tell = watcher.changes.clone();
+    watcher.watching.run(id.clone(), async move {
+        loop {
+            let mut changes = Changes::new(id.clone(), side, folder.clone());
+            let (source, told) = watching.next().await;
+            watching.follow(source, told, &mut changes).await;
+            if changes.is_empty() {
+                continue;
+            }
+            let gathered = tokio::time::sleep(GATHER);
+            tokio::pin!(gathered);
+            loop {
+                let (source, told) = tokio::select! {
+                    next = watching.next() => next,
+                    () = &mut gathered => break,
+                };
+                watching.follow(source, told, &mut changes).await;
+            }
+            if tell.send(changes).await.is_err() {
+                return Ok(());
+            }
         }
-    }
+    });
 }
 
 /// The folders whose files are content. A server's datapacks are inside its world, which is not
@@ -538,24 +499,8 @@ fn watched_subpaths(side: Side) -> impl Iterator<Item = &'static str> {
 pub(crate) async fn unwatch_instance_folder(
     instance: &Instance,
     watcher: &FileWatcher,
-    dirs: &DirectoryInfo,
 ) {
-    let full_instance_path = dirs.instances_dir().join(&instance.path);
-    let mut watching = watcher.watcher.write().await;
-    if watching
-        .roots
-        .get(&full_instance_path)
-        .is_none_or(|root| root.instance_id != instance.id)
-    {
-        return;
-    }
-    watching
-        .roots
-        .retain(|_, root| root.path != full_instance_path);
-    for sub_path in watched_subpaths(instance.kind.side()) {
-        watching.unwatch(&full_instance_path.join(sub_path));
-    }
-    watching.unwatch(&full_instance_path);
+    watcher.watching.remove(&instance.id).await;
 }
 
 fn crash_task(instance_id: String, pool: SqliteClient, feeds: Feeds) {
@@ -672,81 +617,174 @@ mod tests {
         .expect("mods/b.jar was never seen");
     }
 
-    /// A platform can name an event by the real path of a folder watched through a link, as
-    /// FSEvents does for a linked data folder. An event is the instance's by its folder, not by
-    /// where that folder is.
+    /// The next changes of the instance `id` that `is_right` takes.
+    async fn told(
+        changes: &mut Receiver<Changes>,
+        id: &str,
+        is_right: impl Fn(&Changes) -> bool,
+    ) {
+        let told = async {
+            while let Some(changes) = changes.recv().await {
+                if changes.instance_id == id && is_right(&changes) {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), told)
+            .await
+            .unwrap_or_else(|_| panic!("{id} was not told"));
+    }
+
+    async fn folders(config: &Path, instances: &Path) -> DirectoryInfo {
+        let (config, instances) = (config.to_owned(), instances.to_owned());
+        DirectoryInfo::init(config, instances, None, None)
+            .await
+            .unwrap()
+    }
+
+    /// A platform can name a change by the real path of a folder watched through a link, as
+    /// FSEvents does for a linked data folder.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_content_folder_named_by_its_real_path_is_watched() {
+    async fn a_linked_data_folder_is_watched_and_a_side_has_its_own_content() {
         let tmp = tempfile::tempdir().unwrap();
         let real = tmp.path().join("real");
-        std::fs::create_dir_all(real.join("Survival")).unwrap();
-        let instances = tmp.path().join("profiles");
-        link_dir(&real, &instances);
-        let dirs = DirectoryInfo::init(
-            tmp.path().join("config"),
-            instances.clone(),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-        // Its events go nowhere, so only the event below attaches anything.
-        let (watcher, _) = init_watcher().unwrap();
-        let client = InstanceKind::Client(ClientConfig {});
-        let client = instance(client, "a", "Survival");
-        watch_instance_folder(&client, &watcher, &dirs).await;
-
-        let mods = real.join("Survival").join("mods");
-        std::fs::create_dir(&mods).unwrap();
-        attach_or_drop(&watcher, [&mods.canonicalize().unwrap()]).await;
-        let watched = instances.join("Survival").join("mods");
-        assert!(watcher.watcher.read().await.folders.contains(&watched));
-
-        // A Core's instances are its servers, in `servers/<id>`.
-        let servers = tmp.path().join("servers");
-        std::fs::create_dir_all(servers.join("srv")).unwrap();
-        let core_dirs = DirectoryInfo::init(
-            tmp.path().join("core"),
-            servers.clone(),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-        let server = InstanceKind::Server(ServerConfig::new(25565));
-        let server = instance(server, "b", "srv");
-        watch_instance_folder(&server, &watcher, &core_dirs).await;
-        // Only a server's plugins are content.
-        let plugins = servers.join("srv").join("plugins");
-        let app_plugins = instances.join("Survival").join("plugins");
-        std::fs::create_dir(&plugins).unwrap();
-        std::fs::create_dir(real.join("Survival").join("plugins")).unwrap();
-        attach_or_drop(&watcher, [&plugins, &app_plugins]).await;
-        assert!(watcher.watcher.read().await.folders.contains(&plugins));
-        assert!(!watcher.watcher.read().await.folders.contains(&app_plugins));
-        for (path, instance, first) in [
-            (mods.canonicalize().unwrap().join("a.jar"), "a", "mods"),
-            (watched.join("a.jar"), "a", "mods"),
-            (
-                servers.join("srv").join("plugins").join("b.jar"),
-                "b",
-                "plugins",
-            ),
-        ] {
-            let watching = watcher.watcher.read().await;
-            assert_eq!(
-                watching
-                    .locate(&path)
-                    .map(|(root, first)| (root.instance_id.as_str(), first)),
-                Some((instance, Some(OsStr::new(first)))),
-                "{path:?}"
-            );
+        let linked = tmp.path().join("profiles");
+        for folder in ["Survival/mods", "srv/plugins"] {
+            std::fs::create_dir_all(real.join(folder)).unwrap();
         }
-        unwatch_instance_folder(&server, &watcher, &core_dirs).await;
+        link_dir(&real, &linked);
+        let dirs = folders(&tmp.path().join("app"), &linked).await;
+        let (watcher, mut changes) = init_watcher();
+        let client = InstanceKind::Client(ClientConfig {});
+        let client = instance(client, "client", "Survival");
+        let server = InstanceKind::Server(ServerConfig::new(25565));
+        let server = instance(server, "server", "srv");
+        watch_instance_folder(&client, &watcher, &dirs).await;
+        watch_instance_folder(&server, &watcher, &dirs).await;
 
-        unwatch_instance_folder(&client, &watcher, &dirs).await;
-        let watching = watcher.watcher.read().await;
-        assert!(watching.roots.is_empty() && watching.folders.is_empty());
+        write(&real.join("srv/plugins/a.jar"));
+        told(&mut changes, "server", |it| it.content).await;
+        write(&linked.join("Survival/mods/a.jar"));
+        told(&mut changes, "client", |it| it.content).await;
+        // A player has no plugins.
+        std::fs::create_dir(real.join("Survival/plugins")).unwrap();
+        told(&mut changes, "client", |it| it.names.contains("plugins")).await;
+    }
+
+    /// As an update does that moves files in as one step, and a restore.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_that_went_and_came_back_is_still_watched() {
+        /// Follows the watches until `source` told that `name` was made.
+        async fn until(watching: &mut Watching, source: Source, name: &str) {
+            let mut changes =
+                Changes::new("a".into(), Side::Client, PathBuf::new());
+            let found = async {
+                loop {
+                    let (from, told) = watching.next().await;
+                    let is_it = from == source
+                        && matches!(&told, Some(Ok(WatchEvent::Create(path)))
+                            if path == Path::new(name));
+                    watching.follow(from, told, &mut changes).await;
+                    if is_it {
+                        return;
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(60), found)
+                .await
+                .unwrap_or_else(|_| panic!("{source:?} did not tell {name}"));
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("profiles/Survival");
+        let mods = folder.join("mods");
+        write(&mods.join("old.jar"));
+        let mut watching = Watching::start(folder.clone(), Side::Client).await;
+        for round in 0..3 {
+            let new = tmp.path().join("new");
+            write(&new.join("new.jar"));
+            std::fs::rename(&mods, tmp.path().join(round.to_string())).unwrap();
+            std::fs::rename(&new, &mods).unwrap();
+            until(&mut watching, Source::Own, "mods").await;
+            let file = format!("moved {round}.jar");
+            write(&mods.join(&file));
+            until(&mut watching, Source::Inside("mods"), &file).await;
+
+            std::fs::remove_dir_all(&folder).unwrap();
+            write(&mods.join("restored.jar"));
+            until(&mut watching, Source::Above, "Survival").await;
+            let file = format!("restored {round}.jar");
+            write(&mods.join(&file));
+            until(&mut watching, Source::Inside("mods"), &file).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_folder_whose_changes_were_lost_is_read_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("options.txt"));
+        let lost = async |source| {
+            let mut changes =
+                Changes::new("a".into(), Side::Client, tmp.path().into());
+            let mut watching =
+                Watching::start(tmp.path().into(), Side::Client).await;
+            let event = Some(Ok(WatchEvent::Rescan));
+            watching.follow(source, event, &mut changes).await;
+            changes
+        };
+        assert!(lost(Source::Inside("mods")).await.content);
+        assert!(lost(Source::Inside("saves")).await.worlds);
+        assert!(lost(Source::Inside("screenshots")).await.screenshots);
+        for source in [Source::Own, Source::Above] {
+            let all = lost(source).await;
+            assert!(all.content && all.list && all.worlds && all.screenshots);
+            assert!(all.names.contains("options.txt"));
+            assert!(all.names.contains(CONFIG_DIRECTORY));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn many_files_at_once_are_all_found() {
+        const THREADS: usize = 8;
+        const EACH: usize = 250;
+        crate::install_crypto_provider();
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = engine(tmp.path().to_path_buf()).await;
+        add_instance(&engine, "a", "Survival").await;
+        let mods = engine.directories.instances_dir().join("Survival/mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let mut synced =
+            invalidations(&engine, crate::changes::keys::instance("a")).await;
+        let client = InstanceKind::Client(ClientConfig {});
+        watch_instance_folder(
+            &instance(client, "a", "Survival"),
+            &engine.file_watcher,
+            &engine.directories,
+        )
+        .await;
+
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                let mods = &mods;
+                scope.spawn(move || {
+                    for file in 0..EACH {
+                        write(&mods.join(format!("{thread} {file}.jar")));
+                    }
+                });
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(120), async {
+            while content_rows::get_instance_files("a", &engine.pool)
+                .await
+                .unwrap()
+                .len()
+                < THREADS * EACH
+            {
+                futures::StreamExt::next(&mut synced).await;
+            }
+        })
+        .await
+        .expect("some files were never seen");
     }
 
     #[tokio::test(flavor = "multi_thread")]

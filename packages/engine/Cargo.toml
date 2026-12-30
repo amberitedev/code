@@ -35,8 +35,6 @@ httpdate = { workspace = true }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 itertools = { workspace = true }
 json5 = { workspace = true }
-notify = { workspace = true }
-notify-debouncer-full = { workspace = true }
 parking_lot = { workspace = true }
 paste = { workspace = true }
 pathdiff = { workspace = true }
@@ -57,7 +55,7 @@ reqwest = { workspace = true, features = [
   "stream",
   "system-proxy",
 ] }
-rsfx = { workspace = true, features = ["http-api", "import", "socket", "sql-sqlite", "tls", "workflow"] }
+rsfx = { workspace = true, features = ["http-api", "import", "socket", "sql-sqlite", "tls", "watch", "workflow"] }
 rustls = { workspace = true, features = ["logging", "ring", "std", "tls12"] }
 same-file = { workspace = true }
 sentry = { workspace = true, features = [
