@@ -20,12 +20,15 @@ pub struct SandboxRules {
     pub registry_keys: Vec<String>,
     /// Names of environment variables copied from the host when present.
     pub environment: BTreeSet<SandboxArg>,
-    /// On Linux and macOS this includes every program on this computer.
+    /// The internet and the local network.
     pub internet: bool,
-    /// (Windows only) Every program on this computer. Other sandboxes with the same
-    /// `app_container_name`, and [`SandboxCommand::local_programs`](crate::SandboxCommand::local_programs),
-    /// need no permission. This does, from an administrator, once. See
-    /// [`SandboxCommand::may_elevate`](crate::SandboxCommand::may_elevate).
+    /// Every program on this computer. Linux can't tell it from [`internet`](Self::internet), so a
+    /// start with only one of them fails there.
+    ///
+    /// Windows needs [a permission](crate::SandboxEnv::allow_this_computer) for it, and starts without
+    /// it until then. Once given, it holds for every sandbox with the same `app_container_name`, also
+    /// without this. Those sandboxes reach each other, and
+    /// [`SandboxCommand::local_programs`](crate::SandboxCommand::local_programs), in any case.
     pub this_computer: bool,
 }
 

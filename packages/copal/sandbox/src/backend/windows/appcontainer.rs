@@ -140,6 +140,26 @@ impl SandboxEnv for AppContainerEnv {
         })
         .await?
     }
+
+    fn this_computer_is_allowed(&self, name: &OsStr) -> Result<bool> {
+        reaches_this_computer(&app_container_sid(name)?.as_psid(), false)
+    }
+
+    async fn allow_this_computer(
+        &self,
+        name: &OsStr,
+        description: &OsStr,
+    ) -> Result<()> {
+        let identity = create_app_container(name, description)?;
+        let changes = ElevatedChanges {
+            identity: identity.to_text()?,
+            allow_localhost: true,
+            apply: Vec::new(),
+        };
+        let make_helper = self.make_helper;
+        tokio::task::spawn_blocking(move || run_elevated(make_helper, &changes))
+            .await?
+    }
 }
 
 fn spawn(
@@ -516,29 +536,22 @@ fn spawn(
     }
 
     if command.rules.this_computer
-        && let Err(err) = try_set_network_isolation(&identity.as_psid())
+        && !reaches_this_computer(&identity.as_psid(), false)
+            .context("reading AppContainer network isolation")?
     {
-        if !is_access_denied(&err) {
-            return Err(err)
-                .context("configuring AppContainer network isolation");
-        }
-        info!("lacking permission to allow localhost access, elevating");
-        to_elevate.allow_localhost = true;
+        tracing::warn!(
+            "starting a sandbox that can't connect to other programs on this computer, which an administrator has to allow"
+        );
     }
 
-    if to_elevate.allow_localhost || !to_elevate.apply.is_empty() {
-        if command.may_elevate {
-            elevate(env.make_helper, &to_elevate)?;
-        } else if let Some(grant) = to_elevate.apply.first() {
+    if let Some(grant) = to_elevate.apply.first() {
+        if !command.may_elevate {
             return Err(SandboxError::ElevationNeeded(strip_verbatim_prefix(
                 Path::new(&grant.path),
             ))
             .into());
-        } else {
-            tracing::warn!(
-                "starting a sandbox without what an administrator has to allow: {to_elevate:?}"
-            );
         }
+        elevate(env.make_helper, &to_elevate)?;
     }
 
     prepared
@@ -914,32 +927,48 @@ pub(super) fn create_app_container(
     name: &OsStr,
     description: &OsStr,
 ) -> Result<Sid> {
-    let name = wide(name);
+    let wide_name = wide(name);
     let description = wide(description);
     let created = unsafe {
         CreateAppContainerProfile(
-            PCWSTR(name.as_ptr()),
-            PCWSTR(name.as_ptr()),
+            PCWSTR(wide_name.as_ptr()),
+            PCWSTR(wide_name.as_ptr()),
             PCWSTR(description.as_ptr()),
             None,
         )
     };
-    let sid = match created {
+    match created {
         Err(err)
             if err.code() == HRESULT::from_win32(ERROR_ALREADY_EXISTS.0) =>
-        unsafe {
-            DeriveAppContainerSidFromAppContainerName(PCWSTR(name.as_ptr()))
-        },
-        created => created,
+        {
+            app_container_sid(name)
+        }
+        created => {
+            let sid = created.context("creating the AppContainer identity")?;
+            scopeguard::defer! {
+                unsafe { FreeSid(sid) };
+            }
+            unsafe { Sid::copy_from(sid) }
+        }
     }
-    .context("creating the AppContainer identity")?;
+}
+
+/// The identity with this name, whether it exists yet or not.
+fn app_container_sid(name: &OsStr) -> Result<Sid> {
+    let name = wide(name);
+    let sid = unsafe {
+        DeriveAppContainerSidFromAppContainerName(PCWSTR(name.as_ptr()))
+    }
+    .context("finding the AppContainer identity")?;
     scopeguard::defer! {
         unsafe { FreeSid(sid) };
     }
     unsafe { Sid::copy_from(sid) }
 }
 
-fn try_set_network_isolation(app_container: &PSID) -> Result<()> {
+/// Whether the sandbox may connect to every program on this computer. `allow` lets it, which only an
+/// administrator can.
+fn reaches_this_computer(app_container: &PSID, allow: bool) -> Result<bool> {
     let mut current_count: u32 = 0;
     let mut current_containers: *mut SID_AND_ATTRIBUTES = std::ptr::null_mut();
 
@@ -975,11 +1004,13 @@ fn try_set_network_isolation(app_container: &PSID) -> Result<()> {
         let sid_and_attributes =
             unsafe { current_containers.offset(index as isize).read() };
         if unsafe { EqualSid(sid_and_attributes.Sid, *app_container) }.is_ok() {
-            // Already allowed
-            return Ok(());
+            return Ok(true);
         }
 
         new_containers.push(sid_and_attributes);
+    }
+    if !allow {
+        return Ok(false);
     }
     new_containers.push(SID_AND_ATTRIBUTES {
         Sid: *app_container,
@@ -996,7 +1027,7 @@ fn try_set_network_isolation(app_container: &PSID) -> Result<()> {
         .into());
     }
 
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn is_access_denied(err: &anyhow::Error) -> bool {
@@ -1722,7 +1753,7 @@ pub fn run_helper(
         .and_then(|()| {
             if changes.allow_localhost {
                 let identity = Sid::parse(&changes.identity)?;
-                try_set_network_isolation(&identity.as_psid())?;
+                reaches_this_computer(&identity.as_psid(), true)?;
             }
             Ok(())
         });

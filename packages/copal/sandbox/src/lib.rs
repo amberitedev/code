@@ -139,6 +139,28 @@ impl SandboxEnv {
     pub async fn spawn(&self, command: SandboxCommand) -> Result<SandboxChild> {
         self.imp.spawn(command).await
     }
+
+    /// Whether [`SandboxRules::this_computer`] works yet for sandboxes with this
+    /// [`app_container_name`](SandboxCommand::app_container_name). Only Windows needs a permission.
+    pub fn this_computer_is_allowed(&self, name: &str) -> Result<bool> {
+        self.imp.this_computer_is_allowed(name.as_ref())
+    }
+
+    /// Asks for that permission, once for all sandboxes with this name. Windows shows a prompt for an
+    /// administrator. Until someone says yes, sandboxes start without it.
+    ///
+    /// # Errors
+    ///
+    /// [`SandboxError::ElevationRefused`] when they say no. Remember that, and don't ask each time.
+    pub async fn allow_this_computer(
+        &self,
+        name: &str,
+        description: &str,
+    ) -> Result<()> {
+        self.imp
+            .allow_this_computer(name.as_ref(), description.as_ref())
+            .await
+    }
 }
 
 /// Configuration for launching a sandboxed process using [`SandboxEnv::spawn`].
@@ -205,9 +227,8 @@ pub struct SandboxCommand {
     /// Processes with a different label can't open each other or each other's paths. Upper and lower
     /// case are the same label.
     pub label: SandboxArg,
-    /// (Windows only) Whether an administrator may be asked for what only they can
-    /// allow: [`SandboxRules::this_computer`], and reading a shared folder that belongs to an
-    /// administrator. Windows then shows a prompt. After a no, every start that needs it fails with
+    /// (Windows only) Whether an administrator may be asked to let the sandbox read a shared folder
+    /// that belongs to an administrator. Windows then shows a prompt. After a no, every start that needs it fails with
     /// [`SandboxError::ElevationRefused`] until this program restarts.
     pub may_elevate: bool,
     /// (Windows only) Stable, machine-facing identifier for the [AppContainer]

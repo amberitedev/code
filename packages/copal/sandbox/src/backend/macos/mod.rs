@@ -10,7 +10,8 @@ use async_trait::async_trait;
 use derive_more::Debug;
 
 use crate::{
-    ExposedPath, SandboxCommand, SandboxExitStatus,
+    ExposedPath, LocalPrograms, SandboxCommand, SandboxExitStatus,
+    SandboxRules,
     backend::{
         Backend, SandboxChild, SandboxChildOp, SandboxEnv, SandboxHandleOp,
         pathset::ReadWritePathSet,
@@ -88,9 +89,7 @@ fn spawn(
         std::env::var_os("HOME").context("`HOME` not set in environment")?;
     let mut sandbox_profile = SandboxProfile::new(home);
 
-    if command.rules.internet {
-        sandbox_profile.push(NETWORK);
-    }
+    sandbox_profile.push(&network(&command.rules, &command.local_programs));
 
     if command.is_jvm {
         sandbox_profile.push("(allow file-write* file-read* (prefix ");
@@ -438,7 +437,36 @@ static PROTECT: &str = r#"
 (deny file-read-xattr file-write-xattr (xattr-prefix "com.apple.security.private."))
 "#;
 
-static NETWORK: &str = r#"
+/// The last rule that matches a connection counts.
+fn network(rules: &SandboxRules, local_programs: &LocalPrograms) -> String {
+    let mut profile = String::new();
+    if rules.internet {
+        profile.push_str(INTERNET);
+        profile
+            .push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
+    }
+    let programs = &local_programs.programs;
+    if rules.this_computer {
+        profile.push_str(THIS_COMPUTER);
+    } else if !programs.is_empty() {
+        profile.push_str("(system-network)\n");
+    }
+    for program in programs {
+        let port = program.real.port();
+        profile.push_str(&format!(
+            "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+        ));
+    }
+    profile
+}
+
+static THIS_COMPUTER: &str = r#"
+(system-network)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+"#;
+
+static INTERNET: &str = r#"
 (system-network)
 (allow network-outbound (literal "/private/var/run/mDNSResponder"))
 (allow network-outbound (remote ip))

@@ -517,6 +517,10 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     command.shared_read_only_paths.push(java);
     command.read_write_paths.push(folder);
     command.local_programs = local_programs;
+    // Nobody gave the permission for this, so it starts without it.
+    command.rules.this_computer = true;
+    let env = SandboxEnv::new().await.unwrap();
+    assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
     let mut sandbox = fixture.start(command).await;
 
     // Outside of a sandbox a program can be first, but gets nothing and does not keep the game out.

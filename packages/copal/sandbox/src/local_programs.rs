@@ -15,8 +15,8 @@ pub struct LocalPrograms {
 #[derive(Clone, Debug)]
 pub(crate) struct LocalProgram {
     #[cfg_attr(
-        not(windows),
-        expect(dead_code, reason = "a sandbox connects to it directly there")
+        target_os = "linux",
+        expect(dead_code, reason = "the network is all or nothing there")
     )]
     pub(crate) real: SocketAddr,
     pub(crate) inside: SocketAddr,

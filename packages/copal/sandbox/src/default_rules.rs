@@ -17,7 +17,8 @@ impl SandboxRules {
                 .map(|name| (*name).into())
                 .collect(),
             internet: true,
-            this_computer: false,
+            // Servers for testing, a database, and programs that show what a game does
+            this_computer: true,
         }
     }
 }

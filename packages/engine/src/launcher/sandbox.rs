@@ -267,6 +267,7 @@ pub(super) fn prepare_command(
         .push(input.directories.libraries_dir());
     command.read_write_paths = input.granted_paths.read_write;
     command.rules.internet = input.allow_network;
+    command.rules.this_computer = input.allow_network;
     command.local_programs = local_programs;
     command.rules.paths.extend([
         // Holds, unless the data directory was moved, the host's database
