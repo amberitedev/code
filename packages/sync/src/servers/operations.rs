@@ -26,7 +26,7 @@ use super::types::{
     ProjectionOwner, ServerRecord, ServerSource,
 };
 use engine::server_list::{
-    ServerListProblem, add_local, list_local, read_servers, remove_local,
+    ServerListError, add_local, list_local, read_servers, remove_local,
     server_address, server_identity_address, server_identity_name,
     servers_to_bytes, update_local, update_server_data, write_servers,
 };
@@ -436,7 +436,7 @@ async fn list_local_server_records(
     metadata: &InstanceMetadata,
     state: &SyncedOptions,
 ) -> engine::Result<Vec<ServerRecord>> {
-    list_local(&instance_dir(metadata, state).join(SERVERS_FILE)).await
+    Ok(list_local(&instance_dir(metadata, state).join(SERVERS_FILE)).await?)
 }
 
 /// Keeps an automatically added server local, even before server sync is enabled.
@@ -689,13 +689,14 @@ pub async fn update_server_by_index(
         let record = records
             .get(index)
             .filter(|record| !record.hidden())
-            .ok_or(ServerListProblem::NoServerThere)?;
+            .ok_or(ServerListError::NoServerThere)?;
         let mut data = record.data.clone();
         update_server_data(&mut data, name, address, accept_textures);
         return update_server_locked(metadata, &record.id, data, state).await;
     }
     let path = instance_dir(metadata, state).join(SERVERS_FILE);
-    update_local(&path, index, name, address, accept_textures).await
+    update_local(&path, index, name, address, accept_textures).await?;
+    Ok(())
 }
 
 async fn remove_server_locked(
@@ -738,11 +739,12 @@ pub async fn remove_server_by_index(
         let record = records
             .get(index)
             .filter(|record| !record.hidden())
-            .ok_or(ServerListProblem::NoServerThere)?;
+            .ok_or(ServerListError::NoServerThere)?;
         return remove_server_locked(metadata, &record.id, state).await;
     }
     let path = instance_dir(metadata, state).join(SERVERS_FILE);
-    remove_local(&path, index).await
+    remove_local(&path, index).await?;
+    Ok(())
 }
 
 pub async fn desync_server(
@@ -756,14 +758,14 @@ pub async fn desync_server(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     if !participating(&metadata, state).await? {
-        bail!(ServerListProblem::NotSyncing);
+        bail!(ServerListError::NotSyncing);
     }
     let mut canonical = read_canonical(state).await?;
     let server = canonical
         .iter()
         .find(|server| server.id == server_id)
         .cloned()
-        .ok_or(ServerListProblem::NoSyncedServer)?;
+        .ok_or(ServerListError::NoSyncedServer)?;
     let local_position = compose_records(&metadata, state)
         .await?
         .iter()

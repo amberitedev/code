@@ -70,7 +70,8 @@ pub(crate) async fn attach_pending_shared_instance(
         },
         pool,
     )
-    .await
+    .await?;
+    Ok(())
 }
 
 /// The icon a linked-server instance should use: the server's own icon, or the
@@ -103,7 +104,7 @@ pub(crate) async fn finalize_shared_instance_attachment(
         .filter(|attachment| attachment.role == SharedInstanceRole::Owner)
     {
         let latest = owner.latest_version == Some(data.version);
-        return crate::state::set_shared_instance_sync_status(
+        return Ok(crate::state::set_shared_instance_sync_status(
             instance_id,
             if latest {
                 ContentSetSyncStatus::UpToDate
@@ -118,7 +119,7 @@ pub(crate) async fn finalize_shared_instance_attachment(
             owner.latest_version,
             &state.pool,
         )
-        .await;
+        .await?);
     }
     if let Some(server) = &data.linked_server {
         let icon = linked_server_icon(data, state).await?;

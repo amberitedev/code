@@ -12,7 +12,7 @@ use engine::{
         diagnostics::Secrets,
         worlds::{ServerJoins, ServerLists},
     },
-    server_list::{DesyncServerMode, ServerRecord},
+    server_list::{DesyncServerMode, ServerListError, ServerRecord},
 };
 use quartz_nbt::NbtCompound;
 use sync::SyncedOptions;
@@ -183,8 +183,11 @@ impl ServerLists for DesktopHooks {
     fn server_joins<'a>(
         &'a self,
         instance_id: &'a str,
-    ) -> BoxFuture<'a, engine::Result<ServerJoins>> {
-        Box::pin(crate::library::join_log::joins(&self.state.db, instance_id))
+    ) -> BoxFuture<'a, Result<ServerJoins, ServerListError>> {
+        Box::pin(async {
+            Ok(crate::library::join_log::joins(&self.state.db, instance_id)
+                .await?)
+        })
     }
 
     fn record_join<'a>(
@@ -214,7 +217,7 @@ impl ServerLists for DesktopHooks {
         &'a self,
         metadata: &'a InstanceMetadata,
         _: &'a Path,
-    ) -> BoxFuture<'a, engine::Result<Vec<ServerRecord>>> {
+    ) -> BoxFuture<'a, Result<Vec<ServerRecord>, ServerListError>> {
         Box::pin(async move {
             let synced = self.synced();
             let Some(metadata) =
@@ -222,7 +225,7 @@ impl ServerLists for DesktopHooks {
             else {
                 return Ok(Vec::new());
             };
-            sync::list_server_records(&metadata, &synced).await
+            Ok(sync::list_server_records(&metadata, &synced).await?)
         })
     }
 
@@ -231,15 +234,15 @@ impl ServerLists for DesktopHooks {
         metadata: &'a InstanceMetadata,
         _: &'a Path,
         data: NbtCompound,
-    ) -> BoxFuture<'a, engine::Result<String>> {
+    ) -> BoxFuture<'a, Result<String, ServerListError>> {
         Box::pin(async move {
             let synced = self.synced();
             let Some(metadata) =
                 sync::state::with_synced_options(&synced, metadata).await?
             else {
-                return Err(no_server_list());
+                return Err(ServerListError::NoList);
             };
-            sync::add_user_server(&metadata, data, &synced).await
+            Ok(sync::add_user_server(&metadata, data, &synced).await?)
         })
     }
 
@@ -248,7 +251,7 @@ impl ServerLists for DesktopHooks {
         metadata: &'a InstanceMetadata,
         _: &'a Path,
         data: NbtCompound,
-    ) -> BoxFuture<'a, engine::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
             let synced = self.synced();
             let Some(metadata) =
@@ -256,7 +259,7 @@ impl ServerLists for DesktopHooks {
             else {
                 return Ok(());
             };
-            sync::ensure_managed_server(&metadata, data, &synced).await
+            Ok(sync::ensure_managed_server(&metadata, data, &synced).await?)
         })
     }
 
@@ -268,15 +271,15 @@ impl ServerLists for DesktopHooks {
         name: String,
         address: String,
         accept_textures: Option<bool>,
-    ) -> BoxFuture<'a, engine::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
             let synced = self.synced();
             let Some(metadata) =
                 sync::state::with_synced_options(&synced, metadata).await?
             else {
-                return Err(no_server_list());
+                return Err(ServerListError::NoList);
             };
-            sync::update_server_by_index(
+            Ok(sync::update_server_by_index(
                 &metadata,
                 index,
                 name,
@@ -284,7 +287,7 @@ impl ServerLists for DesktopHooks {
                 accept_textures,
                 &synced,
             )
-            .await
+            .await?)
         })
     }
 
@@ -293,39 +296,41 @@ impl ServerLists for DesktopHooks {
         metadata: &'a InstanceMetadata,
         _: &'a Path,
         index: usize,
-    ) -> BoxFuture<'a, engine::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
             let synced = self.synced();
             let Some(metadata) =
                 sync::state::with_synced_options(&synced, metadata).await?
             else {
-                return Err(no_server_list());
+                return Err(ServerListError::NoList);
             };
-            sync::remove_server_by_index(&metadata, index, &synced).await
+            Ok(sync::remove_server_by_index(&metadata, index, &synced).await?)
         })
     }
 
     fn remove_managed_servers<'a>(
         &'a self,
         instance_id: &'a str,
-    ) -> BoxFuture<'a, engine::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
             if sync::state::is_server(&self.synced(), instance_id).await? {
                 return Ok(());
             }
-            sync::remove_managed_servers(instance_id, &self.synced()).await
+            Ok(sync::remove_managed_servers(instance_id, &self.synced())
+                .await?)
         })
     }
 
     fn discard_modpack_servers<'a>(
         &'a self,
         instance_id: &'a str,
-    ) -> BoxFuture<'a, engine::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
             if sync::state::is_server(&self.synced(), instance_id).await? {
                 return Ok(());
             }
-            sync::discard_modpack_servers(instance_id, &self.synced()).await
+            Ok(sync::discard_modpack_servers(instance_id, &self.synced())
+                .await?)
         })
     }
 
@@ -334,17 +339,17 @@ impl ServerLists for DesktopHooks {
         instance_id: &'a str,
         server_id: &'a str,
         mode: DesyncServerMode,
-    ) -> BoxFuture<'a, engine::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
-            sync::desync_server(&self.synced(), instance_id, server_id, mode)
-                .await
+            Ok(sync::desync_server(
+                &self.synced(),
+                instance_id,
+                server_id,
+                mode,
+            )
+            .await?)
         })
     }
-}
-
-fn no_server_list() -> engine::Error {
-    engine::ErrorKind::InputError("a server has no server list".to_string())
-        .into()
 }
 
 #[cfg(test)]
@@ -420,18 +425,18 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_server_list_call_it_refuses_says_why() {
-        use engine::server_list::{DesyncServerMode, ServerListProblem};
+        use engine::instances::worlds::WorldsError;
 
         let dir = tempfile::tempdir().unwrap();
         let engine = offline_engine(dir.path()).await;
         let metadata = create(&engine).await;
         let id = metadata.instance.id.clone();
-        let problem = |error: engine::Error| {
-            error.downcast_ref::<ServerListProblem>().copied()
-        };
 
         let none = engine.worlds.remove_server(&id, 0).await.unwrap_err();
-        assert_eq!(problem(none), Some(ServerListProblem::NoServerThere));
+        assert!(matches!(
+            none,
+            WorldsError::Servers(ServerListError::NoServerThere)
+        ));
         // Syncing is off for this instance.
         let unsynced = engine
             .worlds
@@ -443,7 +448,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(problem(unsynced), Some(ServerListProblem::NotSyncing));
+        assert!(matches!(unsynced, ServerListError::NotSyncing));
     }
 
     #[tokio::test(flavor = "multi_thread")]

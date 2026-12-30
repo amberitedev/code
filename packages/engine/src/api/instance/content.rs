@@ -388,13 +388,13 @@ pub(super) async fn toggle_off_the_server(
                 return Ok(false);
             }
             sides.enabled = desired_enabled.unwrap_or(!sides.enabled);
-            content_rows::set_entry_sides(
+            Ok(content_rows::set_entry_sides(
                 &state.pool,
                 instance_id,
                 path,
                 &sides,
             )
-            .await
+            .await?)
         })
         .await
 }
@@ -481,7 +481,7 @@ async fn return_client_only_file(
 ) -> crate::Result<()> {
     folder.remove(&row.relative_path)?;
     folder.remove(&format!("{}.disabled", row.relative_path))?;
-    content_rows::return_to_client_only(
+    Ok(content_rows::return_to_client_only(
         &state.pool,
         &metadata.instance.id,
         &metadata.applied_content_set.id,
@@ -493,5 +493,5 @@ async fn return_client_only_file(
             version_id: row.version_id,
         },
     )
-    .await
+    .await?)
 }

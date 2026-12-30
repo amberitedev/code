@@ -126,11 +126,11 @@ impl Content {
         InstanceInstallStage::MinecraftInstalling
             | InstanceInstallStage::PackInstalling
     ) {
-        return sqlite::content_rows::get_instance_files(
+        return Ok(sqlite::content_rows::get_instance_files(
             &instance.id,
             &self.pool,
         )
-        .await;
+        .await?);
     }
     let running =
         self.process_manager.is_running(&instance.id).await?;
@@ -780,7 +780,10 @@ impl Content {
                 changed_paths,
             );
         }
-        sqlite::content_rows::get_instance_files(&instance.id, &self.pool).await
+        Ok(
+            sqlite::content_rows::get_instance_files(&instance.id, &self.pool)
+                .await?,
+        )
     }
 }
 

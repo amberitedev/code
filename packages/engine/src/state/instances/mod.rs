@@ -1,6 +1,9 @@
 mod content;
 pub use self::content::*;
 
+mod error;
+pub use self::error::RecordError;
+
 mod model;
 pub use self::model::*;
 

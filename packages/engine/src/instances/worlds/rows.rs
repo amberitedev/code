@@ -16,7 +16,7 @@ impl AttachedWorldData {
         world_type: &WorldType,
         world_id: &str,
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> crate::Result<Option<Self>> {
+    ) -> sqlx::Result<Option<Self>> {
         let world_type = world_type_text(world_type);
 
         let attached_data = sqlx::query!(
@@ -42,7 +42,7 @@ impl AttachedWorldData {
     pub(super) async fn get_all_for_instance(
         instance_id: &str,
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> crate::Result<HashMap<(WorldType, String), Self>> {
+    ) -> sqlx::Result<HashMap<(WorldType, String), Self>> {
         let attached_data = sqlx::query!(
             "
 			SELECT world_type, world_id, display_status, project_id, content_kind
@@ -76,7 +76,7 @@ impl AttachedWorldData {
         world_type: &WorldType,
         world_id: &str,
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> crate::Result<()> {
+    ) -> sqlx::Result<()> {
         let world_type = world_type_text(world_type);
 
         sqlx::query!(
@@ -101,7 +101,7 @@ pub(super) async fn set_display_status(
     world_id: &str,
     display_status: &DisplayStatus,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
+) -> sqlx::Result<()> {
     let world_type = world_type_text(world_type);
     let display_status = display_status_text(display_status);
 
@@ -129,7 +129,7 @@ pub(super) async fn set_project_id(
     world_id: &str,
     project_id: &str,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
+) -> sqlx::Result<()> {
     let world_type = world_type_text(world_type);
 
     sqlx::query!(
@@ -156,7 +156,7 @@ pub(super) async fn set_content_kind(
     world_id: &str,
     content_kind: &str,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
+) -> sqlx::Result<()> {
     let world_type = world_type_text(world_type);
 
     sqlx::query!(

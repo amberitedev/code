@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use crate::ErrorKind;
+use crate::state::instances::RecordError;
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::{
     ContentEntry, ContentRequirement, ContentSet, ContentSetRemoteRef,
@@ -9,7 +9,6 @@ use crate::state::instances::{
     ContentUpdateCheck, InstanceFile,
 };
 use crate::state::{ModLoader, ProjectType, ReleaseChannel};
-use anyhow::bail;
 use chrono::{DateTime, TimeZone, Utc};
 use rsfx::sql::Transaction;
 use rsfx::sql_sqlite::SqliteClient;
@@ -34,9 +33,9 @@ pub(crate) struct ContentSetRow {
 }
 
 impl TryFrom<ContentSetRow> for ContentSet {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: ContentSetRow) -> crate::Result<Self> {
+    fn try_from(row: ContentSetRow) -> Result<Self, RecordError> {
         Ok(Self {
             id: row.id,
             instance_id: row.instance_id,
@@ -61,9 +60,9 @@ pub(crate) struct ContentSetRemoteRefRow {
 }
 
 impl TryFrom<ContentSetRemoteRefRow> for ContentSetRemoteRef {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: ContentSetRemoteRefRow) -> crate::Result<Self> {
+    fn try_from(row: ContentSetRemoteRefRow) -> Result<Self, RecordError> {
         Ok(Self {
             content_set_id: row.content_set_id,
             ref_type: ContentSetRemoteRefType::parse(&row.ref_type)?,
@@ -84,9 +83,9 @@ pub(crate) struct ContentSetSyncStateRow {
 }
 
 impl TryFrom<ContentSetSyncStateRow> for ContentSetSyncState {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: ContentSetSyncStateRow) -> crate::Result<Self> {
+    fn try_from(row: ContentSetSyncStateRow) -> Result<Self, RecordError> {
         Ok(Self {
             content_set_id: row.content_set_id,
             provider: ContentSetSyncProvider::parse(&row.provider)?,
@@ -114,9 +113,9 @@ pub(crate) struct InstanceFileRow {
 }
 
 impl TryFrom<InstanceFileRow> for InstanceFile {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: InstanceFileRow) -> crate::Result<Self> {
+    fn try_from(row: InstanceFileRow) -> Result<Self, RecordError> {
         Ok(Self {
             id: row.id,
             instance_id: row.instance_id,
@@ -153,9 +152,9 @@ pub(crate) struct ContentEntryRow {
 }
 
 impl TryFrom<ContentEntryRow> for ContentEntry {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: ContentEntryRow) -> crate::Result<Self> {
+    fn try_from(row: ContentEntryRow) -> Result<Self, RecordError> {
         Ok(Self {
             id: row.id,
             instance_id: row.instance_id,
@@ -204,7 +203,7 @@ impl From<ContentUpdateCheckRow> for ContentUpdateCheck {
 pub(crate) async fn get_applied_content_set<'e, E>(
     instance_id: &str,
     exec: E,
-) -> crate::Result<Option<ContentSet>>
+) -> Result<Option<ContentSet>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -228,7 +227,7 @@ where
 pub(crate) async fn get_content_set<'e, E>(
     content_set_id: &str,
     exec: E,
-) -> crate::Result<Option<ContentSet>>
+) -> Result<Option<ContentSet>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -250,7 +249,7 @@ where
 pub(crate) async fn get_content_sets_for_instance<'e, E>(
     instance_id: &str,
     exec: E,
-) -> crate::Result<Vec<ContentSet>>
+) -> Result<Vec<ContentSet>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -273,7 +272,7 @@ where
 pub(crate) async fn insert_content_set(
     content_set: &ContentSet,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let id = content_set.id.as_str();
     let instance_id = content_set.instance_id.as_str();
     let name = content_set.name.as_str();
@@ -325,7 +324,7 @@ pub(crate) async fn insert_content_set(
 pub(crate) async fn update_content_set(
     content_set: &ContentSet,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let id = content_set.id.as_str();
     let name = content_set.name.as_str();
     let source_kind = content_set.source_kind.as_str();
@@ -370,7 +369,7 @@ pub(crate) async fn update_content_set(
 pub(crate) async fn get_content_set_remote_refs<'e, E>(
     content_set_id: &str,
     exec: E,
-) -> crate::Result<Vec<ContentSetRemoteRef>>
+) -> Result<Vec<ContentSetRemoteRef>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -393,7 +392,7 @@ where
 pub(crate) async fn upsert_content_set_remote_ref(
     remote_ref: &ContentSetRemoteRef,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let content_set_id = remote_ref.content_set_id.as_str();
     let ref_type = remote_ref.ref_type.as_str();
     let ref_id = remote_ref.ref_id.as_str();
@@ -423,7 +422,7 @@ pub(crate) async fn delete_content_set_remote_ref(
     content_set_id: &str,
     ref_type: ContentSetRemoteRefType,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let ref_type = ref_type.as_str();
 
     sqlx::query!(
@@ -443,7 +442,7 @@ pub(crate) async fn delete_content_set_remote_ref(
 pub(crate) async fn upsert_content_set_sync_state(
     sync_state: &ContentSetSyncState,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let content_set_id = sync_state.content_set_id.as_str();
     let provider = sync_state.provider.as_str();
     let applied_update_id = sync_state.applied_update_id.as_deref();
@@ -491,7 +490,7 @@ pub(crate) async fn upsert_content_set_sync_state(
 pub(crate) async fn delete_content_set_sync_state(
     content_set_id: &str,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     sqlx::query!(
         "
 		DELETE FROM instance_content_set_sync_state
@@ -508,7 +507,7 @@ pub(crate) async fn delete_content_set_sync_state(
 pub async fn get_instance_files<'e, E>(
     instance_id: &str,
     exec: E,
-) -> crate::Result<Vec<InstanceFile>>
+) -> Result<Vec<InstanceFile>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -531,7 +530,7 @@ where
 pub async fn get_locked_instance_file_ids(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<HashSet<String>> {
+) -> Result<HashSet<String>, RecordError> {
     let file_ids = sqlx::query_scalar::<_, String>(
         "
 		SELECT content_lock.file_id
@@ -551,7 +550,7 @@ pub(crate) async fn is_instance_file_locked(
     instance_id: &str,
     relative_path: &str,
     pool: &SqliteClient,
-) -> crate::Result<bool> {
+) -> Result<bool, RecordError> {
     let locked = sqlx::query_scalar::<_, i64>(
         "
 		SELECT EXISTS (
@@ -570,16 +569,19 @@ pub(crate) async fn is_instance_file_locked(
     Ok(locked != 0)
 }
 
+/// Answers whether the instance has the file.
 pub(crate) async fn set_instance_file_locked(
     instance_id: &str,
     relative_path: &str,
     locked: bool,
     pool: &SqliteClient,
-) -> crate::Result<()> {
-    let file =
+) -> Result<bool, RecordError> {
+    let Some(file) =
         get_instance_file_by_relative_path(instance_id, relative_path, pool)
             .await?
-            .ok_or(crate::state::ContentProblem::NotFound)?;
+    else {
+        return Ok(false);
+    };
 
     if locked {
         sqlx::query(
@@ -604,14 +606,14 @@ pub(crate) async fn set_instance_file_locked(
         .await?;
     }
 
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) async fn set_instance_file_missing(
     file_id: &str,
     missing: bool,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<Option<InstanceFile>> {
+) -> Result<Option<InstanceFile>, RecordError> {
     let missing = i64::from(missing);
     let modified_at = Utc::now().timestamp();
     let row = sqlx::query_as!(
@@ -647,7 +649,7 @@ pub(crate) async fn set_instance_file_missing(
 pub(crate) async fn upsert_instance_file(
     file: &InstanceFile,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<InstanceFile> {
+) -> Result<InstanceFile, RecordError> {
     let id = file.id.as_str();
     let instance_id = file.instance_id.as_str();
     let relative_path = file.relative_path.as_str();
@@ -714,7 +716,7 @@ pub(crate) async fn upsert_instance_file(
 async fn insert_content_entry(
     entry: &ContentEntryRow,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     sqlx::query(
         "
 		INSERT INTO instance_content_entries (
@@ -762,7 +764,7 @@ async fn insert_content_entry(
 pub(crate) async fn content_entry_rows(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Vec<ContentEntryRow>> {
+) -> Result<Vec<ContentEntryRow>, RecordError> {
     Ok(sqlx::query_as(
         "SELECT * FROM instance_content_entries WHERE instance_id = ?",
     )
@@ -776,7 +778,7 @@ pub(crate) async fn restore_instance_content_snapshot(
     files: &[InstanceFile],
     entries: &[ContentEntryRow],
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
         sqlx::query(
             "
@@ -804,7 +806,7 @@ pub(crate) async fn restore_instance_content_snapshot(
             insert_content_entry(entry, &mut *tx).await?;
         }
 
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     })
     .await?;
     Ok(())
@@ -813,7 +815,7 @@ pub(crate) async fn restore_instance_content_snapshot(
 pub async fn get_content_entries<'e, E>(
     content_set_id: &str,
     exec: E,
-) -> crate::Result<Vec<ContentEntry>>
+) -> Result<Vec<ContentEntry>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -839,7 +841,7 @@ where
 pub(crate) async fn get_content_update_check<'e, E>(
     content_entry_id: &str,
     exec: E,
-) -> crate::Result<Option<ContentUpdateCheck>>
+) -> Result<Option<ContentUpdateCheck>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -872,7 +874,7 @@ pub async fn get_instance_file_by_relative_path(
     instance_id: &str,
     relative_path: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<InstanceFile>> {
+) -> Result<Option<InstanceFile>, RecordError> {
     let row = sqlx::query_as!(
         InstanceFileRow,
         "
@@ -892,7 +894,7 @@ pub async fn get_instance_file_by_relative_path(
 pub(crate) async fn upsert_instance_file_from_parts(
     input: UpsertInstanceFile<'_>,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<InstanceFile> {
+) -> Result<InstanceFile, RecordError> {
     let now = Utc::now();
     let file = InstanceFile {
         id: format!("instance-file:{}", Uuid::new_v4()),
@@ -917,7 +919,7 @@ pub(crate) async fn rename_instance_file(
     new_file_name: &str,
     enabled: bool,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<Option<InstanceFile>> {
+) -> Result<Option<InstanceFile>, RecordError> {
     let enabled = i64::from(enabled);
     let modified_at = Utc::now().timestamp();
 
@@ -1046,7 +1048,7 @@ pub(crate) async fn remove_instance_file_by_relative_path(
     instance_id: &str,
     relative_path: &str,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     sqlx::query!(
         "
 		DELETE FROM instance_files
@@ -1078,7 +1080,7 @@ pub(crate) async fn get_content_entry_by_file(
     content_set_id: &str,
     file_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<ContentEntry>> {
+) -> Result<Option<ContentEntry>, RecordError> {
     let row = sqlx::query_as!(
         ContentEntryRow,
         "
@@ -1103,7 +1105,7 @@ pub(crate) async fn get_content_entry_by_file(
 pub(crate) async fn upsert_content_entry_from_parts(
     input: UpsertContentEntry<'_>,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<ContentEntry> {
+) -> Result<ContentEntry, RecordError> {
     let id = format!("content-entry:{}", Uuid::new_v4());
     let project_type = input.project_type.get_name();
     let source_kind = input.source_kind.as_str();
@@ -1304,7 +1306,7 @@ pub(crate) async fn set_content_entry_enabled_for_file(
     file_id: &str,
     enabled: bool,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<bool> {
+) -> Result<bool, RecordError> {
     let enabled = i64::from(enabled);
     let modified_at = Utc::now().timestamp();
 
@@ -1329,7 +1331,7 @@ pub(crate) async fn remove_content_entries_for_file(
     content_set_id: &str,
     file_id: &str,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     sqlx::query!(
         "
 		DELETE FROM instance_content_entries
@@ -1349,7 +1351,7 @@ pub(crate) async fn upsert_content_update_check(
     update_channel: ReleaseChannel,
     update_version_id: Option<&str>,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let update_channel = update_channel.key();
     let checked_at = Utc::now().timestamp();
 
@@ -1491,9 +1493,9 @@ const TRACKED: &str = "SELECT f.relative_path, f.sha1, f.size, e.source_kind, \
      WHERE f.instance_id = ? AND f.missing = 0";
 
 impl TryFrom<TrackedRow> for (TrackedFile, EntrySides) {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: TrackedRow) -> crate::Result<Self> {
+    fn try_from(row: TrackedRow) -> Result<Self, RecordError> {
         Ok((
             TrackedFile {
                 relative_path: row.relative_path,
@@ -1531,7 +1533,7 @@ fn server_signed(value: u64) -> i64 {
 pub(crate) async fn tracked_files(
     pool: &SqliteClient,
     instance_id: &str,
-) -> crate::Result<Vec<(TrackedFile, EntrySides)>> {
+) -> Result<Vec<(TrackedFile, EntrySides)>, RecordError> {
     let rows: Vec<TrackedRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{TRACKED} ORDER BY f.relative_path"
     )))
@@ -1545,7 +1547,7 @@ pub(crate) async fn tracked_file(
     pool: &SqliteClient,
     instance_id: &str,
     relative_path: &str,
-) -> crate::Result<Option<(TrackedFile, EntrySides)>> {
+) -> Result<Option<(TrackedFile, EntrySides)>, RecordError> {
     let row: Option<TrackedRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{TRACKED} AND f.relative_path = ?"
     )))
@@ -1590,7 +1592,7 @@ pub(crate) async fn upsert_tracked_file(
     instance_id: &str,
     content_set_id: &str,
     file: &TrackedFile,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let now = Utc::now().timestamp();
     pool.with_transaction(async |tx| {
     remove_file_rows(&mut *tx, instance_id, &file.relative_path, true).await?;
@@ -1653,7 +1655,7 @@ pub(crate) async fn upsert_tracked_file(
     .bind(now)
     .execute(&mut *tx)
     .await?;
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     }).await?;
     Ok(())
 }
@@ -1663,10 +1665,10 @@ pub(crate) async fn remove_tracked_file(
     pool: &SqliteClient,
     instance_id: &str,
     relative_path: &str,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
         remove_file_rows(&mut *tx, instance_id, relative_path, false).await?;
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     })
     .await?;
     Ok(())
@@ -1678,7 +1680,7 @@ pub(crate) async fn set_entry_sides(
     instance_id: &str,
     relative_path: &str,
     sides: &EntrySides,
-) -> crate::Result<bool> {
+) -> Result<bool, RecordError> {
     pool.with_transaction(async |tx| {
     let file_id: Option<String> = sqlx::query_scalar(
         "SELECT id FROM instance_files WHERE instance_id = ? AND relative_path = ? AND missing = 0",
@@ -1713,7 +1715,7 @@ pub(crate) async fn set_entry_sides(
         .bind(&file_id)
         .execute(&mut *tx)
         .await?;
-        Ok::<_, crate::Error>(true)
+        Ok::<_, RecordError>(true)
     }).await
 }
 
@@ -1724,7 +1726,7 @@ pub(crate) async fn set_skipped_files(
     instance_id: &str,
     content_set_id: &str,
     skipped: &[SkippedFile],
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
     sqlx::query(
         "DELETE FROM instance_content_entries WHERE file_id IN (SELECT id FROM instance_files \
@@ -1742,7 +1744,7 @@ pub(crate) async fn set_skipped_files(
     for file in skipped {
         insert_skipped_file(&mut *tx, instance_id, content_set_id, file).await?;
     }
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     }).await?;
     Ok(())
 }
@@ -1753,7 +1755,7 @@ async fn insert_skipped_file(
     instance_id: &str,
     content_set_id: &str,
     file: &SkippedFile,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let now = Utc::now().timestamp();
     let file_id: Option<String> = sqlx::query_scalar(
         "INSERT OR IGNORE INTO instance_files (id, instance_id, relative_path, file_name, \
@@ -1801,13 +1803,13 @@ pub(crate) async fn return_to_client_only(
     instance_id: &str,
     content_set_id: &str,
     file: &SkippedFile,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
         remove_file_rows(&mut *tx, instance_id, &file.relative_path, false)
             .await?;
         insert_skipped_file(&mut *tx, instance_id, content_set_id, file)
             .await?;
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     })
     .await?;
     Ok(())
@@ -1817,7 +1819,7 @@ pub(crate) async fn return_to_client_only(
 pub(crate) async fn server_overrides(
     pool: &SqliteClient,
     instance_id: &str,
-) -> crate::Result<ServerOn> {
+) -> Result<ServerOn, RecordError> {
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT f.relative_path, e.project_id FROM instance_files f \
          JOIN instance_content_entries e ON e.file_id = f.id \
@@ -1841,7 +1843,7 @@ pub(crate) async fn set_server_overrides(
     pool: &SqliteClient,
     instance_id: &str,
     paths: &HashSet<String>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     for path in paths {
         sqlx::query(
             "UPDATE instance_content_entries SET server_override = 1, sides_unlocked = 1 \
@@ -1860,7 +1862,7 @@ pub(crate) async fn set_server_overrides(
 pub(crate) async fn skipped_files(
     pool: &SqliteClient,
     instance_id: &str,
-) -> crate::Result<Vec<SkippedFile>> {
+) -> Result<Vec<SkippedFile>, RecordError> {
     let rows: Vec<(String, String, i64, Option<String>, Option<String>)> =
         sqlx::query_as(
             "SELECT f.relative_path, f.sha1, f.size, e.project_id, e.version_id \
@@ -1884,11 +1886,12 @@ pub(crate) async fn skipped_files(
         .collect())
 }
 
-pub(super) fn project_type_from_str(value: &str) -> crate::Result<ProjectType> {
-    ProjectType::from_name(value).ok_or(
-        ErrorKind::InputError(format!("unknown content project type {value}"))
-            .into(),
-    )
+pub(super) fn project_type_from_str(
+    value: &str,
+) -> Result<ProjectType, RecordError> {
+    ProjectType::from_name(value).ok_or_else(|| {
+        RecordError::Stored(format!("unknown content project type {value}"))
+    })
 }
 
 fn timestamp(value: i64) -> DateTime<Utc> {
@@ -1901,9 +1904,9 @@ fn optional_timestamp(value: i64) -> Option<DateTime<Utc>> {
     Utc.timestamp_opt(value, 0).single()
 }
 
-fn unsigned(value: i64, column: &str) -> crate::Result<u64> {
+fn unsigned(value: i64, column: &str) -> Result<u64, RecordError> {
     if value < 0 {
-        bail!(ErrorKind::InputError(format!(
+        return Err(RecordError::Stored(format!(
             "expected {column} to be non-negative"
         )));
     }

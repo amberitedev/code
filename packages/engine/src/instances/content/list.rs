@@ -62,8 +62,10 @@ pub(crate) async fn list_content_sets(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
 
-    sqlite::content_rows::get_content_sets_for_instance(&instance.id, pool)
-        .await
+    Ok(
+        sqlite::content_rows::get_content_sets_for_instance(&instance.id, pool)
+            .await?,
+    )
 }
 
 impl Content {

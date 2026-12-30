@@ -39,7 +39,7 @@ pub(crate) async fn set_file_storage(
 pub(crate) async fn remove_file_storage(
     tx: &mut Transaction<Sqlite>,
     file_id: &str,
-) -> crate::Result<()> {
+) -> sqlx::Result<()> {
     sqlx::query!(
         "DELETE FROM store_instance_files WHERE file_id = ?",
         file_id

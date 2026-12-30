@@ -1,4 +1,5 @@
 use crate::state::ProjectType;
+use crate::state::instances::RecordError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +24,7 @@ impl ContentRequirement {
         }
     }
 
-    pub fn parse(value: &str) -> crate::Result<Self> {
+    pub fn parse(value: &str) -> Result<Self, RecordError> {
         match value {
             "required" => Ok(Self::Required),
             "optional" => Ok(Self::Optional),

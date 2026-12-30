@@ -1,3 +1,4 @@
+use crate::state::instances::RecordError;
 use crate::state::instances::{
     ContentSet, Instance, InstanceLaunchOverrides, InstanceLink,
     SharedInstanceAttachment, adapters::sqlite::instance_rows,
@@ -30,14 +31,14 @@ pub struct InstanceMetadata {
 pub async fn get_instance(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<InstanceMetadata>> {
+) -> Result<Option<InstanceMetadata>, RecordError> {
     get_instance_metadata(instance_id, pool).await
 }
 
 pub(crate) async fn get_instance_metadata(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<InstanceMetadata>> {
+) -> Result<Option<InstanceMetadata>, RecordError> {
     let Some(record) =
         instance_rows::get_instance_metadata_by_id(instance_id, pool).await?
     else {
@@ -52,7 +53,7 @@ pub(crate) async fn get_instance_metadata(
 pub(crate) async fn get_instances_metadata(
     instance_ids: &[&str],
     pool: &SqliteClient,
-) -> crate::Result<Vec<InstanceMetadata>> {
+) -> Result<Vec<InstanceMetadata>, RecordError> {
     let records =
         instance_rows::get_instance_metadata_many(instance_ids, pool).await?;
     let quarantined_ids =
@@ -69,7 +70,7 @@ pub(crate) async fn get_instances_metadata(
 
 pub async fn list_instances(
     pool: &SqliteClient,
-) -> crate::Result<Vec<InstanceMetadata>> {
+) -> Result<Vec<InstanceMetadata>, RecordError> {
     let records = instance_rows::list_instance_metadata(pool).await?;
     let quarantined_ids =
         instance_rows::get_quarantined_instance_ids(pool).await?;

@@ -1,3 +1,4 @@
+use crate::state::instances::RecordError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +17,7 @@ impl ContentSetSyncProvider {
         }
     }
 
-    pub fn parse(value: &str) -> crate::Result<Self> {
+    pub fn parse(value: &str) -> Result<Self, RecordError> {
         match value {
             "shared_instance" => Ok(Self::SharedInstance),
             other => Err(unknown_value("content set sync provider", other)),
@@ -49,7 +50,7 @@ impl ContentSetSyncStatus {
         }
     }
 
-    pub fn parse(value: &str) -> crate::Result<Self> {
+    pub fn parse(value: &str) -> Result<Self, RecordError> {
         match value {
             "unknown" => Ok(Self::Unknown),
             "up_to_date" => Ok(Self::UpToDate),

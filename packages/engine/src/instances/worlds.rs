@@ -1,5 +1,6 @@
 //! A player's instance's singleplayer worlds and its server list.
 
+mod error;
 mod rows;
 mod saves;
 mod server_lists;
@@ -18,15 +19,16 @@ use tokio::task::JoinSet;
 use tracing::Instrument;
 use url::Url;
 
+pub use self::error::WorldsError;
 use self::rows::AttachedWorldData;
 use self::saves::SavedWorld;
 pub(crate) use self::server_lists::LocalServerLists;
 pub use self::server_lists::{ServerJoins, ServerLists};
-use crate::ErrorKind;
 use crate::api::server_list::{self, ServerRecord};
 use crate::changes::{self, keys};
 use crate::failure::defect;
 use crate::server_address::parse_server_address;
+use crate::state::instances::RecordError;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::instances::commands::set_applied_content_set_protocol_version;
 use crate::state::{InstanceInstallStage, InstanceMetadata, ServerJoin};
@@ -67,8 +69,9 @@ impl Worlds {
     pub(crate) fn watch(
         &self,
         instance_id: &str,
-    ) -> impl Stream<Item = crate::Result<Option<Vec<InstanceWorld>>>> + Send + use<>
-    {
+    ) -> impl Stream<Item = Result<Option<Vec<InstanceWorld>>, WorldsError>>
+    + Send
+    + use<> {
         let (worlds, id) = (self.clone(), instance_id.to_owned());
         self.pool.reactive(
             [keys::instance(instance_id), keys::worlds(instance_id)],
@@ -98,7 +101,7 @@ impl Worlds {
         &self,
         limit: usize,
         joins: &HashMap<String, ServerJoins>,
-    ) -> crate::Result<Vec<(String, InstanceWorld)>> {
+    ) -> Result<Vec<(String, InstanceWorld)>, WorldsError> {
         let mut instances = crate::state::list_instances(&self.pool).await?;
         instances.sort_by_key(|x| Reverse(x.instance.last_played));
 
@@ -181,7 +184,7 @@ impl Worlds {
         world_type: &WorldType,
         world_id: &str,
         display_status: &DisplayStatus,
-    ) -> crate::Result<()> {
+    ) -> Result<(), WorldsError> {
         rows::set_display_status(
             instance_id,
             world_type,
@@ -255,14 +258,15 @@ impl Worlds {
         &self,
         instance_id: &str,
         world: &str,
-    ) -> crate::Result<()> {
+    ) -> Result<(), WorldsError> {
         AttachedWorldData::remove_for_world(
             instance_id,
             &WorldType::Singleplayer,
             world,
             &self.pool,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     /// Adds a server and returns its place in the list.
@@ -274,7 +278,7 @@ impl Worlds {
         pack_status: ServerPackStatus,
         project_id: Option<String>,
         content_kind: Option<String>,
-    ) -> crate::Result<usize> {
+    ) -> Result<usize, WorldsError> {
         let (instance, file) = self.server_list(instance_id).await?;
         let data = server_list::server_data(
             name,
@@ -321,7 +325,7 @@ impl Worlds {
         instance_id: &str,
         name: String,
         address: String,
-    ) -> crate::Result<()> {
+    ) -> Result<(), WorldsError> {
         let (instance, file) = self.server_list(instance_id).await?;
         let data = server_list::server_data(name, address, None);
         self.lists
@@ -338,7 +342,7 @@ impl Worlds {
         name: String,
         address: String,
         pack_status: ServerPackStatus,
-    ) -> crate::Result<()> {
+    ) -> Result<(), WorldsError> {
         let (instance, file) = self.server_list(instance_id).await?;
         self.lists
             .update_server(
@@ -358,7 +362,7 @@ impl Worlds {
         &self,
         instance_id: &str,
         index: usize,
-    ) -> crate::Result<()> {
+    ) -> Result<(), WorldsError> {
         let (instance, file) = self.server_list(instance_id).await?;
         self.lists.remove_server(&instance, &file, index).await?;
         changes::worlds(&self.pool, instance_id);
@@ -423,7 +427,7 @@ impl Worlds {
         instance_id: &str,
         folder: &Path,
         joins: Option<&ServerJoins>,
-    ) -> crate::Result<Vec<InstanceWorld>> {
+    ) -> Result<Vec<InstanceWorld>, WorldsError> {
         let instance = self.metadata(instance_id).await?;
         let mut worlds = singleplayer_worlds(folder).await?;
         let servers = self
@@ -484,7 +488,7 @@ impl Worlds {
     async fn server_list(
         &self,
         instance_id: &str,
-    ) -> crate::Result<(InstanceMetadata, PathBuf)> {
+    ) -> Result<(InstanceMetadata, PathBuf), WorldsError> {
         let instance = self.metadata(instance_id).await?;
         let file = self.servers_file(&instance);
         Ok((instance, file))
@@ -499,22 +503,17 @@ impl Worlds {
     async fn metadata(
         &self,
         instance_id: &str,
-    ) -> crate::Result<InstanceMetadata> {
-        crate::state::get_instance(instance_id, &self.pool)
-            .await?
-            .ok_or_else(|| {
-                ErrorKind::InputError(format!(
-                    "could not find instance {instance_id}"
-                ))
-                .into()
-            })
+    ) -> Result<InstanceMetadata, WorldsError> {
+        let instance =
+            crate::state::get_instance(instance_id, &self.pool).await?;
+        Ok(instance.ok_or(RecordError::NoInstance)?)
     }
 }
 
 /// Every world in the instance's folder. One that cannot be read is left out.
 async fn singleplayer_worlds(
     instance: &Path,
-) -> crate::Result<Vec<InstanceWorld>> {
+) -> Result<Vec<InstanceWorld>, WorldsError> {
     let mut worlds = Vec::new();
     let saves = instance.join("saves");
     if !saves.exists() {

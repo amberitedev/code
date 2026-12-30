@@ -1,3 +1,4 @@
+use crate::state::instances::RecordError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use shared::Side;
@@ -31,7 +32,7 @@ impl InstanceKind {
     pub(crate) fn from_stored(
         kind: &str,
         server: Option<&str>,
-    ) -> crate::Result<Self> {
+    ) -> Result<Self, RecordError> {
         match (kind, server) {
             ("client", None) => Ok(Self::Client(ClientConfig {})),
             ("server", Some(server)) => {

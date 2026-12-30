@@ -1,27 +1,40 @@
 //! An instance's `servers.dat`: its codec, its entries and the plain edits an engine makes when
 //! no host keeps the list in sync.
 
-use crate::ErrorKind;
-use crate::util::io;
-use anyhow::{Context, bail};
+use crate::util::io::{self, IOError};
+use quartz_nbt::io::NbtIoError;
 use quartz_nbt::{NbtCompound, NbtList, NbtTag};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::Path;
 use uuid::Uuid;
 
-/// What a server list call fails with that its caller can act on. It rides on an error as context,
-/// and `error.downcast_ref::<ServerListProblem>()` finds it again. Any other failure is a bug.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ServerListProblem {
-    #[error("the instance's servers.dat is not a server list")]
-    Damaged,
+/// Why a server list was not read or changed.
+#[derive(Debug, thiserror::Error)]
+pub enum ServerListError {
+    #[error("the instance's servers.dat is not a server list: {0}")]
+    Damaged(String),
+    #[error("a server instance has no server list")]
+    NoList,
     #[error("there is no server to change at that place")]
     NoServerThere,
     #[error("the instance does not sync its servers")]
     NotSyncing,
     #[error("there is no such synced server")]
     NoSyncedServer,
+    #[error("the server list could not be written: {0}")]
+    Write(#[from] NbtIoError),
+    #[error(transparent)]
+    Files(#[from] IOError),
+    /// Whatever else went wrong in the host that keeps the list.
+    #[error(transparent)]
+    Host(anyhow::Error),
+}
+
+impl From<anyhow::Error> for ServerListError {
+    fn from(error: anyhow::Error) -> Self {
+        error.downcast().unwrap_or_else(Self::Host)
+    }
 }
 
 pub const SERVERS_FILE: &str = "servers.dat";
@@ -33,31 +46,30 @@ pub const MODPACK_SERVER_PATHS: [&str; 3] = [
     "config/defaultoptions/servers.dat",
 ];
 
-pub async fn read_servers(path: &Path) -> crate::Result<Vec<NbtCompound>> {
+pub async fn read_servers(
+    path: &Path,
+) -> Result<Vec<NbtCompound>, ServerListError> {
     if !path.exists() {
         return Ok(Vec::new());
     }
     let bytes = io::read(path).await?;
-    servers_from_bytes(bytes).context(ServerListProblem::Damaged)
+    servers_from_bytes(bytes)
 }
 
-pub fn servers_from_bytes(bytes: Vec<u8>) -> crate::Result<Vec<NbtCompound>> {
-    servers_from_root(nbt_from_bytes(bytes)?)
-}
-
-fn servers_from_root(root: NbtCompound) -> crate::Result<Vec<NbtCompound>> {
-    let list =
-        root.get::<_, &NbtList>("servers")
-            .context(ErrorKind::InputError(
-                "servers.dat does not contain a valid servers list".to_string(),
-            ))?;
+pub fn servers_from_bytes(
+    bytes: Vec<u8>,
+) -> Result<Vec<NbtCompound>, ServerListError> {
+    let root = nbt_from_bytes(bytes)
+        .map_err(|error| ServerListError::Damaged(error.to_string()))?;
+    let list = root
+        .get::<_, &NbtList>("servers")
+        .map_err(|error| ServerListError::Damaged(error.to_string()))?;
     list.iter()
         .map(|tag| match tag {
             NbtTag::Compound(compound) => Ok(compound.clone()),
-            _ => Err(ErrorKind::InputError(
-                "servers.dat contains an invalid server entry".to_string(),
-            )
-            .into()),
+            _ => Err(ServerListError::Damaged(
+                "one of its entries is not a server".to_string(),
+            )),
         })
         .collect()
 }
@@ -65,15 +77,17 @@ fn servers_from_root(root: NbtCompound) -> crate::Result<Vec<NbtCompound>> {
 pub async fn write_servers(
     path: &Path,
     servers: &[NbtCompound],
-) -> crate::Result<()> {
+) -> Result<(), ServerListError> {
     if let Some(parent) = path.parent() {
-        crate::util::io::create_dir_all(parent).await?;
+        io::create_dir_all(parent).await?;
     }
-    crate::util::io::write(path, servers_to_bytes(servers)?).await?;
+    io::write(path, servers_to_bytes(servers)?).await?;
     Ok(())
 }
 
-pub fn servers_to_bytes(servers: &[NbtCompound]) -> crate::Result<Vec<u8>> {
+pub fn servers_to_bytes(
+    servers: &[NbtCompound],
+) -> Result<Vec<u8>, NbtIoError> {
     let mut list = NbtList::new();
     for server in servers {
         list.push(server.clone());
@@ -143,7 +157,7 @@ pub async fn read_nbt_file(path: &Path) -> crate::Result<NbtCompound> {
     Ok(root)
 }
 
-pub fn nbt_to_bytes(root: &NbtCompound) -> crate::Result<Vec<u8>> {
+pub fn nbt_to_bytes(root: &NbtCompound) -> Result<Vec<u8>, NbtIoError> {
     let mut bytes = Vec::new();
     quartz_nbt::io::write_nbt(
         &mut bytes,
@@ -154,7 +168,7 @@ pub fn nbt_to_bytes(root: &NbtCompound) -> crate::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn nbt_from_bytes(bytes: Vec<u8>) -> crate::Result<NbtCompound> {
+pub fn nbt_from_bytes(bytes: Vec<u8>) -> Result<NbtCompound, NbtIoError> {
     let (root, _) = quartz_nbt::io::read_nbt(
         &mut Cursor::new(bytes),
         quartz_nbt::io::Flavor::Uncompressed,
@@ -238,7 +252,9 @@ impl ServerRecord {
 }
 
 /// The entries of the `servers.dat` at `path`, each under a fresh id.
-pub async fn list_local(path: &Path) -> crate::Result<Vec<ServerRecord>> {
+pub async fn list_local(
+    path: &Path,
+) -> Result<Vec<ServerRecord>, ServerListError> {
     Ok(read_servers(path)
         .await?
         .into_iter()
@@ -251,7 +267,10 @@ pub async fn list_local(path: &Path) -> crate::Result<Vec<ServerRecord>> {
 }
 
 /// Adds a server ahead of the hidden direct-connect entries.
-pub async fn add_local(path: &Path, data: NbtCompound) -> crate::Result<()> {
+pub async fn add_local(
+    path: &Path,
+    data: NbtCompound,
+) -> Result<(), ServerListError> {
     let mut servers = read_servers(path).await?;
     let insert_index = servers
         .iter()
@@ -267,20 +286,23 @@ pub async fn update_local(
     name: String,
     address: String,
     accept_textures: Option<bool>,
-) -> crate::Result<()> {
+) -> Result<(), ServerListError> {
     let mut servers = read_servers(path).await?;
     let server = servers
         .get_mut(index)
         .filter(|server| !server_hidden(server))
-        .ok_or(ServerListProblem::NoServerThere)?;
+        .ok_or(ServerListError::NoServerThere)?;
     update_server_data(server, name, address, accept_textures);
     write_servers(path, &servers).await
 }
 
-pub async fn remove_local(path: &Path, index: usize) -> crate::Result<()> {
+pub async fn remove_local(
+    path: &Path,
+    index: usize,
+) -> Result<(), ServerListError> {
     let mut servers = read_servers(path).await?;
     if servers.get(index).is_none_or(server_hidden) {
-        bail!(ServerListProblem::NoServerThere);
+        return Err(ServerListError::NoServerThere);
     }
     servers.remove(index);
     write_servers(path, &servers).await

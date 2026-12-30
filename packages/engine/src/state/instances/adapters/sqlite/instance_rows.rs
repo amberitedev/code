@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use crate::ErrorKind;
+use crate::state::instances::RecordError;
 use crate::state::instances::{
     ClientConfig, ContentSet, ContentSetStatus, ContentSetSyncStatus,
     ContentSourceKind, Instance, InstanceKind, InstanceLaunchContext,
@@ -11,7 +11,6 @@ use crate::state::instances::{
 use crate::state::{
     InstanceInstallStage, LauncherFeatureVersion, ModLoader, ReleaseChannel,
 };
-use anyhow::{Context, bail};
 use chrono::{DateTime, TimeZone, Utc};
 use rsfx::sql::Transaction;
 use rsfx::sql_sqlite::SqliteClient;
@@ -43,9 +42,9 @@ pub(crate) struct InstanceRow {
 }
 
 impl TryFrom<InstanceRow> for Instance {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: InstanceRow) -> crate::Result<Self> {
+    fn try_from(row: InstanceRow) -> Result<Self, RecordError> {
         Ok(Self {
             kind: InstanceKind::from_stored(&row.kind, row.server.as_deref())?,
             id: row.id,
@@ -95,9 +94,9 @@ pub(crate) struct InstanceLinkRow {
 }
 
 impl TryFrom<InstanceLinkRow> for InstanceLink {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: InstanceLinkRow) -> crate::Result<Self> {
+    fn try_from(row: InstanceLinkRow) -> Result<Self, RecordError> {
         match row.link_kind.as_str() {
             "unmanaged" => Ok(Self::Unmanaged),
             "modrinth_modpack" => Ok(Self::ModrinthModpack {
@@ -156,10 +155,9 @@ impl TryFrom<InstanceLinkRow> for InstanceLink {
                 modpack_project_id: row.modrinth_project_id,
                 modpack_version_id: row.modrinth_version_id,
             }),
-            other => Err(ErrorKind::InputError(format!(
+            other => Err(RecordError::Stored(format!(
                 "unknown instance link kind {other}"
-            ))
-            .into()),
+            ))),
         }
     }
 }
@@ -252,21 +250,19 @@ struct InstanceMetadataRow {
 }
 
 impl TryFrom<InstanceLaunchOverridesRow> for InstanceLaunchOverrides {
-    type Error = crate::Error;
+    type Error = RecordError;
 
-    fn try_from(row: InstanceLaunchOverridesRow) -> crate::Result<Self> {
+    fn try_from(row: InstanceLaunchOverridesRow) -> Result<Self, RecordError> {
         let data =
             serde_json::from_str::<InstanceLaunchOverridesData>(&row.overrides)
-                .context(ErrorKind::InputError(
-                    "invalid launch overrides JSON".to_string(),
-                ))?;
+                .map_err(invalid("launch overrides"))?;
 
         Ok(data.into_launch_overrides(row.instance_id))
     }
 }
 
 impl InstanceMetadataRow {
-    fn into_record(self) -> crate::Result<InstanceMetadataRecord> {
+    fn into_record(self) -> Result<InstanceMetadataRecord, RecordError> {
         let instance_id = self.id.clone();
         let instance = InstanceRow {
             id: self.id,
@@ -370,7 +366,7 @@ impl InstanceMetadataRow {
                 }),
                 (None, None) => None,
                 _ => {
-                    bail!(ErrorKind::InputError(
+                    return Err(RecordError::Stored(
                         "instance icon config is incomplete".to_string(),
                     ));
                 }
@@ -387,7 +383,7 @@ impl InstanceMetadataRow {
         })
     }
 
-    fn into_launch_context(self) -> crate::Result<InstanceLaunchContext> {
+    fn into_launch_context(self) -> Result<InstanceLaunchContext, RecordError> {
         let record = self.into_record()?;
 
         Ok(InstanceLaunchContext {
@@ -444,7 +440,7 @@ macro_rules! query_instances {
 pub(crate) async fn get_instance_by_id<'e, E>(
     id: &str,
     exec: E,
-) -> crate::Result<Option<Instance>>
+) -> Result<Option<Instance>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -458,7 +454,7 @@ where
 pub(crate) async fn get_instance_by_path<'e, E>(
     path: &str,
     exec: E,
-) -> crate::Result<Option<Instance>>
+) -> Result<Option<Instance>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -473,7 +469,7 @@ where
 pub(crate) async fn instance_side<'e, E>(
     id: &str,
     exec: E,
-) -> crate::Result<Side>
+) -> Result<Side, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -483,14 +479,14 @@ where
     )
     .fetch_optional(exec)
     .await?
-    .ok_or_else(|| ErrorKind::InputError("unknown instance".to_string()))?;
+    .ok_or(RecordError::NoInstance)?;
     Ok(if server { Side::Server } else { Side::Client })
 }
 
 pub(crate) async fn get_instance_path_by_id<'e, E>(
     id: &str,
     exec: E,
-) -> crate::Result<Option<String>>
+) -> Result<Option<String>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -511,7 +507,7 @@ where
 pub(crate) async fn get_instance_display_info<'e, E>(
     id: &str,
     exec: E,
-) -> crate::Result<Option<InstanceDisplayInfo>>
+) -> Result<Option<InstanceDisplayInfo>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -533,7 +529,7 @@ where
 pub async fn get_instance_screenshot_source(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<InstanceScreenshotSource>> {
+) -> Result<Option<InstanceScreenshotSource>, RecordError> {
     let source = sqlx::query_as::<_, InstanceScreenshotSource>(
         "
 		SELECT id, name, path
@@ -550,7 +546,7 @@ pub async fn get_instance_screenshot_source(
 
 pub async fn list_screenshot_sources(
     pool: &SqliteClient,
-) -> crate::Result<Vec<InstanceScreenshotSource>> {
+) -> Result<Vec<InstanceScreenshotSource>, RecordError> {
     let sources = sqlx::query_as::<_, InstanceScreenshotSource>(
         "
 		SELECT id, name, path
@@ -567,7 +563,7 @@ pub async fn list_screenshot_sources(
 pub(crate) async fn is_instance_quarantined<'e, E>(
     instance_id: &str,
     exec: E,
-) -> crate::Result<bool>
+) -> Result<bool, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -589,7 +585,7 @@ where
 
 pub(crate) async fn get_quarantined_instance_ids<'e, E>(
     exec: E,
-) -> crate::Result<std::collections::HashSet<String>>
+) -> Result<std::collections::HashSet<String>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -609,7 +605,7 @@ pub(crate) async fn set_instance_quarantined(
     instance_id: &str,
     quarantined: bool,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     if quarantined {
         sqlx::query(
             "
@@ -740,7 +736,7 @@ pub(crate) async fn update_instance_icon_config(
     instance_id: &str,
     config: Option<&IconConfig>,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     if let Some(config) = config {
         let background = serde_json::to_string(&config.background)?;
         let symbol = &config.symbol;
@@ -775,7 +771,7 @@ pub(crate) async fn update_instance_icon_config(
 
 fn deserialize_icon_background(
     background: String,
-) -> crate::Result<IconBackground> {
+) -> Result<IconBackground, RecordError> {
     match serde_json::from_str(&background) {
         Ok(background) => Ok(background),
         Err(_) if background.starts_with('#') => {
@@ -788,7 +784,7 @@ fn deserialize_icon_background(
 pub(crate) async fn get_instance_metadata_by_id(
     id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<InstanceMetadataRecord>> {
+) -> Result<Option<InstanceMetadataRecord>, RecordError> {
     let row =
         query_instance_metadata!("", "FROM instances i", "WHERE i.id = ?", id,)
             .fetch_optional(pool)
@@ -800,7 +796,7 @@ pub(crate) async fn get_instance_metadata_by_id(
 pub(crate) async fn get_instance_metadata_many(
     ids: &[&str],
     pool: &SqliteClient,
-) -> crate::Result<Vec<InstanceMetadataRecord>> {
+) -> Result<Vec<InstanceMetadataRecord>, RecordError> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -831,7 +827,7 @@ pub(crate) async fn get_instance_metadata_many(
 
 pub(crate) async fn list_instance_metadata(
     pool: &SqliteClient,
-) -> crate::Result<Vec<InstanceMetadataRecord>> {
+) -> Result<Vec<InstanceMetadataRecord>, RecordError> {
     let rows =
         query_instance_metadata!("", "FROM instances i", "WHERE 1 = ?", 1_i64,)
             .fetch_all(pool)
@@ -845,7 +841,7 @@ pub(crate) async fn list_instance_metadata(
 pub(crate) async fn get_instance_launch_context(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<InstanceLaunchContext>> {
+) -> Result<Option<InstanceLaunchContext>, RecordError> {
     let row = query_instance_metadata!(
         "",
         "FROM instances i",
@@ -861,7 +857,7 @@ pub(crate) async fn get_instance_launch_context(
 
 pub async fn list_instances(
     pool: &SqliteClient,
-) -> crate::Result<Vec<Instance>> {
+) -> Result<Vec<Instance>, RecordError> {
     let rows = query_instances!("").fetch_all(pool).await?;
 
     rows.into_iter().map(TryInto::try_into).collect()
@@ -870,7 +866,7 @@ pub async fn list_instances(
 pub(crate) async fn get_instance_link<'e, E>(
     instance_id: &str,
     exec: E,
-) -> crate::Result<InstanceLink>
+) -> Result<InstanceLink, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -912,7 +908,7 @@ where
 pub(crate) async fn get_instance_launch_overrides<'e, E>(
     instance_id: &str,
     exec: E,
-) -> crate::Result<Option<InstanceLaunchOverrides>>
+) -> Result<Option<InstanceLaunchOverrides>, RecordError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -936,7 +932,7 @@ where
 pub(crate) async fn insert_instance(
     instance: &Instance,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let id = instance.id.as_str();
     let kind = match instance.kind {
         InstanceKind::Client(_) => "client",
@@ -1007,7 +1003,7 @@ async fn insert_server(
     instance_id: &str,
     config: &ServerConfig,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let java_args = config
         .java_args
         .as_ref()
@@ -1050,7 +1046,7 @@ async fn insert_server(
 pub(crate) async fn update_instance(
     instance: &Instance,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let id = instance.id.as_str();
     let path = instance.path.as_str();
     let applied_content_set_id = instance.applied_content_set_id.as_deref();
@@ -1108,7 +1104,7 @@ pub(crate) async fn upsert_instance_link(
     instance_id: &str,
     link: &InstanceLink,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let columns = instance_link_columns(link)?;
     let modrinth_project_id = columns.modrinth_project_id.as_deref();
     let modrinth_version_id = columns.modrinth_version_id.as_deref();
@@ -1179,7 +1175,7 @@ pub(crate) async fn set_shared_instance_attachment(
     instance_id: &str,
     attachment: Option<&SharedInstanceAttachment>,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let shared_instance_id = attachment.map(|value| value.id.to_string());
     let shared_instance_role =
         attachment.map(|value| value.role.as_str().to_string());
@@ -1246,7 +1242,7 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
     instance_id: &str,
     restored_from_remote: bool,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     sqlx::query!(
         "
 		UPDATE instance_links
@@ -1267,7 +1263,7 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
 pub(crate) async fn shared_instance_pushed_version(
     instance_id: &str,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<Option<String>> {
+) -> Result<Option<String>, RecordError> {
     Ok(sqlx::query_scalar!(
         "SELECT shared_instance_pushed_version FROM instance_links WHERE instance_id = ?",
         instance_id,
@@ -1281,7 +1277,7 @@ pub(crate) async fn set_shared_instance_pushed_version(
     instance_id: &str,
     versions: Option<&str>,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     sqlx::query!(
         "UPDATE instance_links SET shared_instance_pushed_version = ? WHERE instance_id = ?",
         versions,
@@ -1296,7 +1292,7 @@ pub(crate) async fn set_shared_instance_pushed_version(
 pub(crate) async fn upsert_instance_launch_overrides(
     overrides: &InstanceLaunchOverrides,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let overrides_data =
         serde_json::to_string(&InstanceLaunchOverridesData::from(overrides))?;
     let instance_id = overrides.instance_id.as_str();
@@ -1323,7 +1319,7 @@ pub(crate) async fn upsert_instance_launch_overrides(
 pub(crate) async fn delete_instance_by_id(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     sqlx::query!(
         "
 		DELETE FROM instances
@@ -1354,7 +1350,7 @@ struct InstanceLinkColumns {
 
 fn instance_link_columns(
     link: &InstanceLink,
-) -> crate::Result<InstanceLinkColumns> {
+) -> Result<InstanceLinkColumns, RecordError> {
     match link {
         InstanceLink::Unmanaged => Ok(InstanceLinkColumns {
             link_kind: "unmanaged",
@@ -1478,28 +1474,29 @@ fn instance_link_columns(
     }
 }
 
-fn required(value: Option<String>, column: &str) -> crate::Result<String> {
-    value.ok_or(
-        ErrorKind::InputError(format!(
+fn required(
+    value: Option<String>,
+    column: &str,
+) -> Result<String, RecordError> {
+    value.ok_or_else(|| {
+        RecordError::Stored(format!(
             "missing required instance link column {column}"
         ))
-        .into(),
-    )
+    })
 }
 
-fn required_i64(value: Option<i64>, column: &str) -> crate::Result<i64> {
-    value.ok_or(
-        ErrorKind::InputError(format!(
+fn required_i64(value: Option<i64>, column: &str) -> Result<i64, RecordError> {
+    value.ok_or_else(|| {
+        RecordError::Stored(format!(
             "missing required instance metadata column {column}"
         ))
-        .into(),
-    )
+    })
 }
 
 fn launch_overrides_from_json(
     instance_id: String,
     value: Option<String>,
-) -> crate::Result<InstanceLaunchOverrides> {
+) -> Result<InstanceLaunchOverrides, RecordError> {
     match value {
         Some(overrides) if overrides != "null" => InstanceLaunchOverridesRow {
             instance_id,
@@ -1522,7 +1519,7 @@ fn shared_instance_attachment(
     applied_update_id: Option<String>,
     applied_backtrack_version: Option<String>,
     latest_available_update_id: Option<String>,
-) -> crate::Result<Option<SharedInstanceAttachment>> {
+) -> Result<Option<SharedInstanceAttachment>, RecordError> {
     let Some(id) = shared_instance_id else {
         return Ok(None);
     };
@@ -1554,44 +1551,43 @@ fn shared_instance_attachment(
     }))
 }
 
+fn invalid<E: std::fmt::Display>(
+    column: &str,
+) -> impl FnOnce(E) -> RecordError {
+    move |error| RecordError::Stored(format!("invalid {column}: {error}"))
+}
+
 fn optional_i32(
     value: Option<String>,
     column: &str,
-) -> crate::Result<Option<i32>> {
+) -> Result<Option<i32>, RecordError> {
     value
-        .map(|value| {
-            value
-                .parse::<i32>()
-                .context(ErrorKind::InputError(format!("invalid {column}")))
-        })
+        .map(|value| value.parse::<i32>().map_err(invalid(column)))
         .transpose()
 }
 
-fn parse_uuid(value: Option<String>, column: &str) -> crate::Result<Uuid> {
+fn parse_uuid(
+    value: Option<String>,
+    column: &str,
+) -> Result<Uuid, RecordError> {
     let value = required(value, column)?;
 
-    value
-        .parse::<Uuid>()
-        .context(ErrorKind::InputError(format!("invalid {column}")))
+    value.parse::<Uuid>().map_err(invalid(column))
 }
 
 fn parse_optional_uuid(
     value: Option<String>,
     column: &str,
-) -> crate::Result<Option<Uuid>> {
+) -> Result<Option<Uuid>, RecordError> {
     value
-        .map(|value| {
-            value
-                .parse::<Uuid>()
-                .context(ErrorKind::InputError(format!("invalid {column}")))
-        })
+        .map(|value| value.parse::<Uuid>().map_err(invalid(column)))
         .transpose()
 }
 
 fn parse_optional_json<T>(
     value: Option<String>,
     column: &str,
-) -> crate::Result<Option<T>>
+) -> Result<Option<T>, RecordError>
 where
     T: DeserializeOwned,
 {
@@ -1605,9 +1601,7 @@ where
 
     serde_json::from_str(&value)
         .map(Some)
-        .context(ErrorKind::InputError(format!(
-            "invalid launch override JSON in {column}"
-        )))
+        .map_err(invalid(column))
 }
 
 fn timestamp(value: i64) -> DateTime<Utc> {
@@ -1620,9 +1614,9 @@ fn optional_timestamp(value: i64) -> Option<DateTime<Utc>> {
     Utc.timestamp_opt(value, 0).single()
 }
 
-fn unsigned(value: i64, column: &str) -> crate::Result<u64> {
+fn unsigned(value: i64, column: &str) -> Result<u64, RecordError> {
     if value < 0 {
-        bail!(ErrorKind::InputError(format!(
+        return Err(RecordError::Stored(format!(
             "expected {column} to be non-negative"
         )));
     }

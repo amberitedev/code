@@ -5,10 +5,9 @@ use std::io::Cursor;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
-use anyhow::Context;
 use chrono::{Local, TimeZone, Utc};
 use fs4::tokio::AsyncFileExt;
-use quartz_nbt::io::{Flavor, read_nbt, write_nbt};
+use quartz_nbt::io::{Flavor, NbtIoError, read_nbt, write_nbt};
 use quartz_nbt::{NbtCompound, NbtTag};
 use regex::{Regex, RegexBuilder};
 use rsfx::rpc::Failure;
@@ -16,8 +15,9 @@ use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+use super::WorldsError;
 use crate::failure::{cause, defect, fail};
-use crate::util::io;
+use crate::util::io::{self, IOError};
 
 rsfx::import!({
     DisplayStatus, GameMode, InvalidWorld, InvalidWorldName, SingleplayerWorld, WorldInUse,
@@ -29,10 +29,12 @@ rsfx::import!({
 pub(super) enum LevelError {
     #[error("it has no level.dat")]
     Missing,
-    #[error("its level.dat cannot be read: {0:#}")]
-    Damaged(crate::Error),
+    #[error("its level.dat cannot be read: {0}")]
+    Damaged(#[from] NbtIoError),
+    #[error("its level.dat has no Data tag")]
+    NoData,
     #[error(transparent)]
-    Other(#[from] crate::Error),
+    Files(#[from] IOError),
 }
 
 /// A world a caller named, whose folder is there.
@@ -95,8 +97,7 @@ impl SavedWorld {
         let _lock = self.lock().await?;
         let mut root = read_level(&path).await.map_err(failure)?;
         root.get_mut::<_, &mut NbtCompound>("Data")
-            .context("missing Data tag in level.dat")
-            .map_err(|error| failure(LevelError::Damaged(error)))?
+            .map_err(|_| failure(LevelError::NoData))?
             .insert(
                 "LevelName",
                 NbtTag::String(new_name.trim_ascii().to_string()),
@@ -105,7 +106,7 @@ impl SavedWorld {
     }
 
     /// Does nothing while Minecraft has the world open.
-    pub(super) async fn reset_icon(&self) -> crate::Result<()> {
+    pub(super) async fn reset_icon(&self) -> Result<(), WorldsError> {
         if let Some(_lock) = try_lock(&self.folder).await? {
             let _ = io::remove_file(self.folder.join("icon.png")).await;
         }
@@ -132,7 +133,7 @@ impl SavedWorld {
     async fn lock<E: From<WorldInUse>>(&self) -> Result<File, Failure<E>> {
         let mut lock = try_lock(&self.folder)
             .await
-            .map_err(|error| defect(error.into()))?
+            .map_err(defect)?
             .ok_or_else(|| {
                 fail(WorldInUse {
                     world: self.name.clone(),
@@ -145,11 +146,11 @@ impl SavedWorld {
             crate::util::io::finish(&mut lock).await
         }
         .await
-        .map_err(|error| defect(error.into()))?;
+        .map_err(defect)?;
         Ok(lock)
     }
 
-    async fn zip(self, lock: File) -> crate::Result<u64> {
+    async fn zip(self, lock: File) -> Result<u64, WorldsError> {
         let Self {
             instance,
             name: world,
@@ -159,7 +160,7 @@ impl SavedWorld {
         let cancel = CancellationToken::new();
         let _cancel_guard = cancel.clone().drop_guard();
 
-        tokio::task::spawn_blocking(move || -> crate::Result<u64> {
+        tokio::task::spawn_blocking(move || -> Result<u64, WorldsError> {
             let _lock = lock;
             stdfs::create_dir_all(&backups_dir)?;
             let name_base = {
@@ -203,7 +204,8 @@ impl SavedWorld {
                     let path = entry.path();
                     let zip_filename = format!(
                         "{world}/{}",
-                        path.strip_prefix(&world_dir)?
+                        path.strip_prefix(&world_dir)
+                            .map_err(std::io::Error::other)?
                             .display()
                             .to_string()
                             .replace('\\', "/")
@@ -253,7 +255,8 @@ impl SavedWorld {
             }
             Ok(size)
         })
-        .await?
+        .await
+        .map_err(std::io::Error::from)?
     }
 }
 
@@ -263,11 +266,11 @@ where
 {
     match error {
         LevelError::Missing => fail(WorldNotFound { world }),
-        LevelError::Damaged(error) => fail(InvalidWorld {
+        LevelError::Damaged(_) | LevelError::NoData => fail(InvalidWorld {
             world,
             cause: cause(&error),
         }),
-        LevelError::Other(error) => defect(error),
+        LevelError::Files(error) => defect(error),
     }
 }
 
@@ -275,12 +278,11 @@ where
 pub(super) async fn read(
     folder: PathBuf,
 ) -> Result<SingleplayerWorld, LevelError> {
-    let lock = try_lock(&folder).await.map_err(crate::Error::from)?;
+    let lock = try_lock(&folder).await.map_err(IOError::from)?;
     let root = read_level(&folder.join("level.dat")).await?;
     let data = root
         .get::<_, &NbtCompound>("Data")
-        .context("missing Data tag in level.dat")
-        .map_err(LevelError::Damaged)?;
+        .map_err(|_| LevelError::NoData)?;
 
     let last_played = data.get::<_, i64>("LastPlayed").unwrap_or(0);
     let icon = folder.join("icon.png");
@@ -320,13 +322,15 @@ async fn read_level(path: &Path) -> Result<NbtCompound, LevelError> {
     if !path.is_file() {
         return Err(LevelError::Missing);
     }
-    let bytes = io::read(path).await.map_err(crate::Error::from)?;
-    let (root, _) = read_nbt(&mut Cursor::new(bytes), Flavor::GzCompressed)
-        .map_err(|error| LevelError::Damaged(error.into()))?;
+    let bytes = io::read(path).await?;
+    let (root, _) = read_nbt(&mut Cursor::new(bytes), Flavor::GzCompressed)?;
     Ok(root)
 }
 
-async fn write_level(path: &Path, root: &NbtCompound) -> crate::Result<()> {
+async fn write_level(
+    path: &Path,
+    root: &NbtCompound,
+) -> Result<(), WorldsError> {
     let mut bytes = Vec::new();
     write_nbt(&mut bytes, None, root, Flavor::GzCompressed)?;
     io::write(path, bytes).await?;
@@ -357,7 +361,7 @@ async fn try_lock(folder: &Path) -> std::io::Result<Option<File>> {
 }
 
 /// Removes everything else first, so the world stays locked until it is gone.
-async fn remove_locked(folder: &Path, lock: File) -> crate::Result<()> {
+async fn remove_locked(folder: &Path, lock: File) -> Result<(), WorldsError> {
     let lock_path = folder.join("session.lock");
     let mut dir = io::read_dir(folder).await?;
     while let Some(entry) = dir.next_entry().await? {

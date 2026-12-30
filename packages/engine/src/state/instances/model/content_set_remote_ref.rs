@@ -1,3 +1,4 @@
+use crate::state::instances::RecordError;
 use serde::{Deserialize, Serialize};
 
 use super::unknown_value;
@@ -17,7 +18,7 @@ impl ContentSetRemoteRefType {
         }
     }
 
-    pub fn parse(value: &str) -> crate::Result<Self> {
+    pub fn parse(value: &str) -> Result<Self, RecordError> {
         match value {
             "shared_content_set" => Ok(Self::SharedContentSet),
             "hosting_instance" => Ok(Self::HostingInstance),

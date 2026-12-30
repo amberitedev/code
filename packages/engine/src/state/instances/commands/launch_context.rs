@@ -1,4 +1,5 @@
 use crate::state::InstanceInstallStage;
+use crate::state::instances::RecordError;
 use crate::state::instances::{
     InstanceLaunchContext, adapters::sqlite::instance_rows, playtime_to_storage,
 };
@@ -8,7 +9,7 @@ use rsfx::sql_sqlite::SqliteClient;
 pub(crate) async fn get_instance_launch_context(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<InstanceLaunchContext>> {
+) -> Result<Option<InstanceLaunchContext>, RecordError> {
     instance_rows::get_instance_launch_context(instance_id, pool).await
 }
 
@@ -16,7 +17,7 @@ pub(crate) async fn set_instance_install_stage(
     instance_id: &str,
     install_stage: InstanceInstallStage,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let install_stage = install_stage.as_str();
     let modified = Utc::now().timestamp();
 
@@ -40,7 +41,7 @@ pub(crate) async fn set_applied_content_set_loader_version(
     instance_id: &str,
     loader_version: Option<&str>,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let modified = Utc::now().timestamp();
 
     sqlx::query!(
@@ -67,7 +68,7 @@ pub(crate) async fn set_applied_content_set_protocol_version(
     instance_id: &str,
     protocol_version: Option<u32>,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let protocol_version = protocol_version.map(i64::from);
     let modified = Utc::now().timestamp();
 
@@ -95,7 +96,7 @@ pub(crate) async fn set_instance_last_played(
     instance_id: &str,
     last_played: DateTime<Utc>,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let last_played = last_played.timestamp();
     let modified = Utc::now().timestamp();
 
@@ -119,7 +120,7 @@ pub(crate) async fn add_instance_recent_playtime(
     instance_id: &str,
     seconds: u64,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     if seconds == 0 {
         return Ok(());
     }
@@ -158,7 +159,7 @@ pub(crate) async fn mark_instance_playtime_submitted(
     instance_id: &str,
     recent_time_played: u64,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     if recent_time_played == 0 {
         return Ok(());
     }

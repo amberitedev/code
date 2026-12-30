@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+use crate::state::instances::RecordError;
+
 mod content_entry;
 pub use self::content_entry::*;
 
@@ -35,6 +37,6 @@ mod manifest;
 mod update_check;
 pub use self::update_check::*;
 
-fn unknown_value(kind: &str, value: &str) -> crate::Error {
-    crate::ErrorKind::InputError(format!("unknown {kind} {value}")).into()
+fn unknown_value(kind: &str, value: &str) -> RecordError {
+    RecordError::Stored(format!("unknown {kind} {value}"))
 }
