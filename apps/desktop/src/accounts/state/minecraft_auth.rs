@@ -1981,6 +1981,9 @@ mod persistence_tests {
 
         let desktop = open().await.unwrap();
         let db = desktop.accounts();
+        crate::accounts::self_hosted::bind_origin(db, &desktop.sessions)
+            .await
+            .unwrap();
         steve.upsert(db).await.unwrap();
         amberite.upsert(db).await.unwrap();
         device_token_pair().upsert(db).await.unwrap();

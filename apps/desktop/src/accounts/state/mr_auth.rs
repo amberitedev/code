@@ -135,7 +135,7 @@ impl ModrinthCredentials {
             .collect())
     }
 
-    /// Whether an account was ever saved here, also one that cannot be read now.
+    /// Whether an account is saved here, also one that cannot be read now.
     pub async fn any_saved(
         db: &AccountDb,
         sessions: &Sessions,
