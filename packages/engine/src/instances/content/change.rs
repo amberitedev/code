@@ -495,7 +495,7 @@ impl<'a> InstanceContent<'a> {
     ) -> crate::Result<ContentChangeResult> {
         let legacy_sha1 = match &prepared.change {
             PreparedChange::Install { stored_file, .. } => Some(
-                crate::util::fetch::sha1_file_async(&stored_file.path)
+                crate::util::fetch::sha1_file_async(stored_file.path())
                     .await?
                     .1,
             ),
@@ -544,7 +544,7 @@ impl<'a> InstanceContent<'a> {
                                     sha1: legacy_sha1.as_deref().expect(
                                         "install requires a legacy file hash",
                                     ),
-                                    size: stored_file.metadata.size as u64,
+                                    size: stored_file.size(),
                                     missing: false,
                                 },
                                 &mut *tx,

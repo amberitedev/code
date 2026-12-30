@@ -71,8 +71,7 @@ async fn fetch(
         folder,
     )
     .await?
-    .into_staged()?
-    .path;
+    .into_temporary()?;
     if let Hash::Sha256(expected) = source.hash {
         let mut hasher = Sha256::new();
         let reader = InspectReader::new(File::open(&file).await?, |bytes| {

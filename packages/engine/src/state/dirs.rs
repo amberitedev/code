@@ -73,10 +73,6 @@ impl DirectoryInfo {
         self.store_dir().join("content")
     }
 
-    pub fn store_staging_dir(&self) -> PathBuf {
-        self.store_dir().join("staging")
-    }
-
     /// Get the Minecraft instance metadata directory
     #[inline]
     pub fn metadata_dir(&self) -> PathBuf {

@@ -67,10 +67,7 @@ pub(super) async fn write_library(
 			let saved = previous.packs.get(id).is_some_and(|previous| {
 				previous.sha1 == pack.sha1 && previous.blob_sha512 == pack.blob_sha512
 			});
-			let stored_file = match state.content_store.lookup(
-				Some(&pack.blob_sha512),
-				Some(pack.item.size),
-			).await? {
+			let stored_file = match state.content_store.lookup(&pack.blob_sha512).await? {
 				Some(stored_file) => stored_file,
 				// Stays retained; read_stored_file restores the object when an instance needs it.
 				None if saved => continue,
@@ -81,7 +78,7 @@ pub(super) async fn write_library(
 			state.content_store.retain(
 				"synced-pack",
 				id,
-				std::slice::from_ref(&stored_file.metadata.sha512),
+				std::slice::from_ref(&stored_file.sha512),
 			).await?;
 		}
 		io::create_dir_all(directory(state)).await?;
@@ -149,26 +146,24 @@ pub(super) async fn cache_bytes(
     bytes: Bytes,
     state: &SyncedOptions,
 ) -> engine::Result<String> {
-    let stored_file = state.content_store.store_bytes(&bytes).await?;
+    let stored_file = state.content_store.store_bytes(bytes).await?;
     state
         .content_store
         .retain(
             "synced-cache",
-            &stored_file.metadata.sha512,
-            std::slice::from_ref(&stored_file.metadata.sha512),
+            &stored_file.sha512,
+            std::slice::from_ref(&stored_file.sha512),
         )
         .await?;
-    Ok(stored_file.metadata.sha512.clone())
+    Ok(stored_file.sha512.clone())
 }
 
 pub(super) async fn read_stored_file(
     pack: &SyncedPack,
     state: &SyncedOptions,
 ) -> engine::Result<StoredFileHandle> {
-    if let Some(stored_file) = state
-        .content_store
-        .lookup(Some(&pack.blob_sha512), Some(pack.item.size))
-        .await?
+    if let Some(stored_file) =
+        state.content_store.lookup(&pack.blob_sha512).await?
     {
         return Ok(stored_file);
     }
@@ -329,7 +324,7 @@ async fn import_matching_pack(
         return Ok(None);
     }
     let stored_file = state.content_store.store_file(source).await?;
-    if stored_file.metadata.sha512 != sha512 {
+    if stored_file.sha512 != sha512 {
         bail!(ErrorKind::InputError(
             "the synced pack changed while it was being restored; retry after closing the instance"
                 .to_string(),

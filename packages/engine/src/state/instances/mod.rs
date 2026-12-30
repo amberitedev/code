@@ -22,8 +22,5 @@ pub(crate) use self::commands::{
 };
 pub(crate) mod watcher;
 
-pub(crate) use adapters::sqlite::content_rows::{
-    get_instance_file_by_relative_path, get_instance_files,
-    upsert_instance_file,
-};
+pub(crate) use adapters::sqlite::content_rows::get_instance_file_by_relative_path;
 pub use adapters::sqlite::instance_rows::list_instances as load_instance_rows;

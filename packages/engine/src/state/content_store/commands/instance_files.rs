@@ -1,6 +1,5 @@
 use crate::ErrorKind;
 use crate::state::content_store::adapters::filesystem;
-use crate::state::content_store::adapters::filesystem::remove_instance_file;
 use crate::state::content_store::adapters::filesystem::symlink_metadata_if_exists;
 use crate::state::content_store::adapters::sqlite as catalog;
 use crate::state::content_store::model::InstancePathContent;
@@ -8,11 +7,12 @@ use crate::state::content_store::{
     ContentStore, FileStorageKind, InstanceFileStatus, InstanceFileStorage,
     StoredFileHandle, content_file_path, file_path_on_disk,
 };
-use crate::state::instances as content_rows;
 use crate::state::{Instance, InstanceFile};
 use anyhow::bail;
+use copal_files::Folder;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 impl ContentStore {
     pub(crate) async fn check_instance_file(
@@ -103,23 +103,20 @@ impl ContentStore {
                 ));
                 continue;
             }
-            let stored_file = self
-                .lookup(Some(&binding.blob_sha512), Some(file.size))
-                .await?
-                .ok_or_else(|| {
-                    ErrorKind::ContentStoreError(
-                        "rollback content needs repair or re-import".into(),
-                    )
-                })?;
             let path = self
                 .instance_path(&instance.path, &content_file_path(file))
                 .await?;
             match self
-                .check_instance_path(&path, &stored_file.metadata.sha512)
+                .check_instance_path(&path, &binding.blob_sha512)
                 .await?
             {
                 InstanceFileStatus::Healthy => {
-                    remove_instance_file(&path).await?
+                    restored.push((
+                        &binding.file_id,
+                        &binding.blob_sha512,
+                        binding.storage_kind,
+                    ));
+                    continue;
                 }
                 InstanceFileStatus::Missing => {}
                 InstanceFileStatus::Conflict => {
@@ -129,6 +126,12 @@ impl ContentStore {
                     ));
                 }
             }
+            let stored_file =
+                self.lookup(&binding.blob_sha512).await?.ok_or_else(|| {
+                    ErrorKind::ContentStoreError(
+                        "rollback content needs repair or re-import".into(),
+                    )
+                })?;
             let storage_kind =
                 self.create_instance_file(&stored_file, &path).await?;
             restored.push((
@@ -171,55 +174,32 @@ impl ContentStore {
         Ok(self.inspect_instance_path(path).await?.status(sha512))
     }
 
-    pub(in crate::state::content_store) async fn instance_files_with_storage(
-        &self,
-        instance: &Instance,
-    ) -> crate::Result<Vec<(InstanceFile, InstanceFileStorage)>> {
-        let mut bindings: HashMap<_, _> =
-            catalog::instance_storage(&self.pool, &instance.id)
-                .await?
-                .into_iter()
-                .map(|binding| (binding.file_id.clone(), binding))
-                .collect();
-        Ok(content_rows::get_instance_files(&instance.id, &self.pool)
-            .await?
-            .into_iter()
-            .filter_map(|file| {
-                bindings.remove(&file.id).map(|binding| (file, binding))
-            })
-            .collect())
-    }
-
-    pub(in crate::state::content_store) async fn save_repaired_instance_file(
-        &self,
-        file: &mut InstanceFile,
-        sha512: &str,
-        storage_kind: FileStorageKind,
-    ) -> crate::Result<()> {
-        self.pool
-            .with_transaction(async |tx| {
-                file.missing = false;
-                content_rows::upsert_instance_file(file, &mut *tx).await?;
-                catalog::set_file_storage(
-                    &mut *tx,
-                    &file.id,
-                    sha512,
-                    storage_kind,
-                )
-                .await?;
-                Ok::<_, crate::Error>(())
-            })
-            .await?;
-        Ok(())
-    }
-
     pub(crate) async fn create_instance_file(
         &self,
         stored_file: &StoredFileHandle,
         target: &Path,
     ) -> crate::Result<FileStorageKind> {
-        filesystem::create_instance_file(&stored_file.path, target).await
+        let (Some(parent), Some(name)) = (
+            target.parent(),
+            target.file_name().and_then(|name| name.to_str()),
+        ) else {
+            bail!(ErrorKind::ContentStoreError(
+                "invalid content destination".into()
+            ));
+        };
+        tokio::fs::create_dir_all(parent).await?;
+        if symlink_metadata_if_exists(target).await?.is_some() {
+            bail!(ErrorKind::ContentStoreError(
+                "content destination already exists".into()
+            ));
+        }
+        let folder = Arc::new(Folder::open(parent)?);
+        self.library
+            .place(&stored_file.stored, &folder, name)
+            .await?;
+        Ok(FileStorageKind::Copy)
     }
+
     pub(in crate::state::content_store) async fn inspect_instance_path(
         &self,
         path: &Path,

@@ -569,10 +569,7 @@ impl Content {
             Some(project_type) => project_type,
             None => super::embedded::infer_project_type_path(path).await?,
         };
-        let stored_file = self
-            .content_store
-            .import_file(path, &self.process_manager)
-            .await?;
+        let stored_file = self.content_store.import_file(path).await?;
         self.install_stored_file(
             instance_id,
             InstallContent {
@@ -620,14 +617,7 @@ impl Content {
                 ));
             }
         }
-        let (mut output, temporary) = self.content_store.temporary().await?;
-        tokio::io::AsyncWriteExt::write_all(&mut output, &bytes).await?;
-        io::finish(&mut output).await?;
-        drop(output);
-        let stored_file = self
-            .content_store
-            .import_file(&temporary, &self.process_manager)
-            .await?;
+        let stored_file = self.content_store.store_bytes(bytes).await?;
         self.install_stored_file(
             instance_id,
             InstallContent {

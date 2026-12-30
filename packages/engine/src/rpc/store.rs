@@ -36,8 +36,6 @@ impl Handlers {
             unused_cache_bytes: usage.unused_cache_bytes,
             estimated_saved_bytes: usage.estimated_saved_bytes,
             private_copy_bytes: usage.private_copy_bytes,
-            object_count: usage.object_count as u64,
-            damaged_objects: usage.damaged_objects as u64,
             cache_limit_bytes: usage.cache_limit_bytes,
         })
     }

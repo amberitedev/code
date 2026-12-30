@@ -7,8 +7,8 @@ mod folder;
 mod tx;
 
 pub use folder::{
-    Folder, PathError, Sha1Cache, clean, fold_case, from_api, held_elsewhere,
-    is_held_elsewhere, open_child, open_plain,
+    Folder, PathError, Sha1Cache, StagedFile, clean, fold_case, from_api,
+    held_elsewhere, is_held_elsewhere, open_child, open_plain,
 };
 pub use tx::{
     Builder, TX_FOLDER, Transaction, TransactionLog, TxError, TxFileSystem,

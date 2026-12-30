@@ -99,8 +99,6 @@ impl Core {
             unused_cache_bytes: store.unused_cache_bytes,
             estimated_saved_bytes: store.estimated_saved_bytes,
             private_copy_bytes: store.private_copy_bytes,
-            object_count: store.object_count as u64,
-            damaged_objects: store.damaged_objects as u64,
             cache_limit_bytes: store.cache_limit_bytes,
         };
         let paths = self.servers.paths().clone();
@@ -247,8 +245,6 @@ mod tests {
             unused_cache_bytes: 0,
             estimated_saved_bytes: 0,
             private_copy_bytes: 0,
-            object_count: 0,
-            damaged_objects: 0,
             cache_limit_bytes: 0,
         }
     }
@@ -263,7 +259,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         let server = paths.server("a");
-        let object = paths.engine().join("objects/ab/mod");
+        let object = paths.engine().join("files/ab/mod");
         write(&object, 1000);
         fs::create_dir_all(server.join("mods")).unwrap();
         fs::hard_link(&object, server.join("mods/linked.jar")).unwrap();

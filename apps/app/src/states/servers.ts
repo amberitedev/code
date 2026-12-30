@@ -132,8 +132,6 @@ const disk: DiskUsage = {
 		unusedCacheBytes: 0,
 		estimatedSavedBytes: 0,
 		privateCopyBytes: 0,
-		objectCount: 0,
-		damagedObjects: 0,
 		cacheLimitBytes: 0,
 	},
 	shared: 0,

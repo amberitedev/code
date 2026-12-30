@@ -6,7 +6,6 @@ use crate::state::content_store::adapters::filesystem::{
     move_instance_file, remove_instance_file,
 };
 use crate::state::content_store::adapters::sqlite as catalog;
-use crate::state::content_store::adapters::stored_objects::UnregisteredFiles;
 use crate::state::content_store::domain::{journal_move, journal_noop};
 use crate::state::content_store::model::FileChangeJournal;
 use crate::state::content_store::{ContentStore, FileStorageKind};
@@ -90,25 +89,6 @@ impl ContentStore {
                     .await?
                     .is_some_and(|metadata| metadata.is_file())
             {
-                if let Some(stored_file) =
-                    self.lookup(Some(&before.sha512), None).await?
-                {
-                    let shared = filesystem::matches_any_file(
-                        &path,
-                        std::slice::from_ref(&stored_file.path),
-                    )
-                    .await?;
-                    if shared {
-                        let temporary = path.with_file_name(format!(
-                            ".modrinth-rollback-{}.tmp",
-                            uuid::Uuid::new_v4()
-                        ));
-                        self.create_instance_file(&stored_file, &temporary)
-                            .await?;
-                        remove_instance_file(&path).await?;
-                        move_instance_file(&temporary, &path).await?;
-                    }
-                }
                 tracing::debug!(
                     instance_id = %journal.instance_id,
                     path = %before.relative_path,
@@ -191,7 +171,7 @@ impl ContentStore {
                 }
                 if status == InstanceFileStatus::Missing {
                     let stored_file = self
-                        .lookup(Some(&before.sha512), None)
+                        .lookup(&before.sha512)
                         .await?
                         .ok_or_else(|| {
                             ErrorKind::ContentStoreError(
@@ -254,28 +234,6 @@ impl ContentStore {
                 self.release("rollback", &owner).await?;
             }
         }
-        if let Err(error) = self.remove_abandoned_staging().await {
-            tracing::warn!("Abandoned staging cleanup deferred: {error}");
-        }
-        if let Err(error) = self.recover_unregistered_files().await {
-            tracing::warn!("Unregistered content recovery deferred: {error}");
-        }
         Ok(())
-    }
-
-    async fn recover_unregistered_files(&self) -> crate::Result<()> {
-        let known = catalog::known_hashes(&self.pool).await?;
-        let Some(mut files) =
-            UnregisteredFiles::open(&self.root, known).await?
-        else {
-            return Ok(());
-        };
-        while let Some(file) = files.next_file().await? {
-            catalog::save_file(&self.pool, &file).await?;
-        }
-        Ok(())
-    }
-    async fn remove_abandoned_staging(&self) -> crate::Result<()> {
-        filesystem::remove_abandoned_staging(&self.staging).await
     }
 }

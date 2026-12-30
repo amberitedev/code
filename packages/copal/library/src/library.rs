@@ -1,5 +1,5 @@
 use crate::content::{Checked, Sha512};
-use copal_files::Folder;
+use copal_files::{Folder, StagedFile};
 use rsfx::platform_error::PlatformError;
 use rsfx::sql::{SqlError, Transaction};
 use rsfx_sql_sqlite::sqlite_client::{self, SqliteClient, SqliteClientConfig};
@@ -14,6 +14,18 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 const FILES: &str = "files";
 /// Files on their way in. Emptied when the library opens.
 const STAGING: &str = "staging";
+/// Copies that turned out not to be what their name says.
+const DAMAGED: &str = "damaged";
+
+/// What a copy of a library's folder can leave out: the library makes it again. With the database
+/// go the owners.
+pub const REBUILT: [&str; 5] = [
+    "library.db",
+    "library.db-shm",
+    "library.db-wal",
+    "library.lock",
+    STAGING,
+];
 
 /// `used` counts up: the higher, the later the file was added or let go of.
 const SCHEMA: &str = "
@@ -81,8 +93,6 @@ pub struct Stored {
 pub struct Usage {
     pub files: u64,
     pub bytes: u64,
-    /// The part of `bytes` that has no owner.
-    pub unused_bytes: u64,
 }
 
 /// What [`Library::collect`] deleted.
@@ -121,24 +131,26 @@ impl Library {
         Ok(library)
     }
 
-    /// The files of a library whose database was lost are still there, some perhaps nowhere else.
+    /// The files of a library whose database was lost, or that something else put there: some are
+    /// perhaps nowhere else.
     async fn take_up_unknown_files(&self) -> Result<(), LibraryError> {
-        let known: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM blobs)")
-                .fetch_one(&self.sql)
-                .await
-                .map_err(SqlError::from)?;
-        if known {
-            return Ok(());
-        }
         let folder = Arc::clone(&self.folder);
         let found = blocking(move || files_in(&folder))
             .await
             .map_err(disk("open"))?;
+        let known: HashSet<String> =
+            sqlx::query_scalar("SELECT sha512 FROM blobs")
+                .fetch_all(&self.sql)
+                .await
+                .map_err(SqlError::from)?
+                .into_iter()
+                .collect();
         self.sql
             .with_transaction(async |tx| {
                 for (sha512, size) in found {
-                    save(tx, sha512, size).await?;
+                    if !known.contains(&sha512.to_string()) {
+                        save(tx, sha512, size).await?;
+                    }
                 }
                 Ok::<_, SqlError>(())
             })
@@ -147,7 +159,8 @@ impl Library {
     }
 
     /// The file with this content, or `None` when the library does not have it. A file whose size
-    /// changed counts as not there. Its bytes are checked when it is placed.
+    /// changed counts as not there. Its bytes are checked when it is placed, and from then on a
+    /// damaged one counts as not there either.
     pub async fn get(
         &self,
         sha512: Sha512,
@@ -174,6 +187,26 @@ impl Library {
         })
     }
 
+    /// Like [`get`](Self::get), but reads the whole file first, for whoever is about to delete
+    /// another copy of it.
+    pub async fn get_checked(
+        &self,
+        sha512: Sha512,
+    ) -> Result<Option<Stored>, LibraryError> {
+        let Some(stored) = self.get(sha512).await? else {
+            return Ok(None);
+        };
+        let folder = Arc::clone(&self.folder);
+        let good = blocking(move || holds(&folder, &path_of(sha512), sha512))
+            .await
+            .map_err(disk("get_checked"))?;
+        if good {
+            return Ok(Some(stored));
+        }
+        self.set_aside(sha512).await?;
+        self.get(sha512).await
+    }
+
     /// Put `content` in the library, or find that it is already there. Content that is not
     /// `expected` is refused. A damaged copy is replaced by this one.
     pub async fn add(
@@ -186,12 +219,52 @@ impl Library {
             path: format!("{STAGING}/{}", uuid::Uuid::new_v4().simple()),
         };
         let (staged, size, sha512) = blocking(move || {
-            let (size, sha512) =
-                write_checked(&staged.folder, &staged.path, content, expected)?;
+            let (file, size, sha512) =
+                stage_checked(&staged.folder, &staged.path, content, expected)?;
+            file.place().map_err(disk("add"))?;
             Ok::<_, LibraryError>((staged, size, sha512))
         })
         .await?;
+        self.keep(staged, size, sha512).await
+    }
 
+    /// Where to write a file for [`take`](Self::take).
+    pub fn staging(&self) -> PathBuf {
+        self.root.join(STAGING)
+    }
+
+    /// Like [`add`](Self::add), for a file already written and synced as `name` in
+    /// [`staging`](Self::staging): it is moved in, not copied. It is gone from there afterwards.
+    pub async fn take(
+        &self,
+        name: &str,
+        expected: Option<Sha512>,
+    ) -> Result<Stored, LibraryError> {
+        let staged = Staged {
+            folder: Arc::clone(&self.folder),
+            path: format!("{STAGING}/{name}"),
+        };
+        let (staged, size, sha512) = blocking(move || {
+            let file = staged
+                .folder
+                .open_file(&staged.path)
+                .and_then(|file| file.ok_or(io::ErrorKind::NotFound.into()))
+                .map_err(disk("take"))?;
+            let mut content = Checked::new(file, expected);
+            let read = io::copy(&mut content, &mut io::sink());
+            let size = checked(read, "take", &content, expected)?;
+            Ok::<_, LibraryError>((staged, size, content.sha512()))
+        })
+        .await?;
+        self.keep(staged, size, sha512).await
+    }
+
+    async fn keep(
+        &self,
+        staged: Staged,
+        size: u64,
+        sha512: Sha512,
+    ) -> Result<Stored, LibraryError> {
         let turn = Arc::clone(&self.turn).lock_owned().await;
         // The row goes first. A crash after it leaves a row without a file, which counts as not
         // there. The other way round leaves a file that nothing knows of.
@@ -200,7 +273,7 @@ impl Library {
             .await?;
         let turn = blocking(move || {
             let (folder, path) = (&staged.folder, path_of(sha512));
-            if !holds(folder, &path, sha512) {
+            if !holds(folder, &path, sha512).unwrap_or(false) {
                 folder.rename(&staged.path, &path)?;
                 folder.sync_beside(&path)?;
             }
@@ -215,6 +288,7 @@ impl Library {
 
     /// Write a copy of `stored` to `path` in `folder`, over what is there. When the library's copy
     /// is damaged, what is there stays. `path` is one that [`copal_files::clean`] returned.
+    /// Cancelled, it does not place it any more.
     pub async fn place(
         &self,
         stored: &Stored,
@@ -222,21 +296,59 @@ impl Library {
         path: &str,
     ) -> Result<(), LibraryError> {
         let (from, to) = (Arc::clone(&self.folder), Arc::clone(folder));
-        let (sha512, path) = (stored.sha512, path.to_owned());
-        blocking(move || {
+        let (sha512, target) = (stored.sha512, path.to_owned());
+        let placed = blocking(move || {
             let file = from
                 .open_file(&path_of(sha512))
                 .map_err(disk("place"))?
                 .ok_or(LibraryError::Damaged(sha512))?;
-            match write_checked(&to, &path, file, Some(sha512)) {
-                Ok(_) => Ok(()),
+            match stage_checked(&to, &target, file, Some(sha512)) {
+                Ok((staged, ..)) => Ok(staged),
                 Err(LibraryError::WrongContent { .. }) => {
                     Err(LibraryError::Damaged(sha512))
                 }
                 Err(error) => Err(error),
             }
         })
+        .await;
+        if let Err(LibraryError::Damaged(_)) = placed {
+            self.set_aside(sha512).await?;
+        }
+        // On this task: after a cancel another thread would still place it.
+        placed?.place().map_err(disk("place"))?;
+        let (folder, path) = (Arc::clone(folder), path.to_owned());
+        blocking(move || folder.sync_beside(&path))
+            .await
+            .map_err(disk("place"))
+    }
+
+    /// Moves a damaged copy aside, so that whoever needs the file gets its content anew.
+    async fn set_aside(&self, sha512: Sha512) -> Result<(), LibraryError> {
+        let turn = Arc::clone(&self.turn).lock_owned().await;
+        let folder = Arc::clone(&self.folder);
+        let (_turn, damaged) = blocking(move || {
+            let path = path_of(sha512);
+            let damaged = !holds(&folder, &path, sha512)?;
+            if damaged && folder.exists(&path) {
+                folder.rename(&path, &format!("{DAMAGED}/{sha512}"))?;
+            }
+            Ok::<_, io::Error>((turn, damaged))
+        })
         .await
+        .map_err(disk("set_aside"))?;
+        if damaged {
+            self.forget(sha512).await?;
+        }
+        Ok(())
+    }
+
+    async fn forget(&self, sha512: Sha512) -> Result<(), LibraryError> {
+        sqlx::query("DELETE FROM blobs WHERE sha512 = ?")
+            .bind(sha512.to_string())
+            .execute(&self.sql)
+            .await
+            .map_err(SqlError::from)?;
+        Ok(())
     }
 
     /// Make `owner` an owner of `files` too. Hold their [`Stored`] until this is done.
@@ -292,13 +404,14 @@ impl Library {
                 .fetch_all(&mut *tx)
                 .await
                 .map_err(SqlError::from)?;
-                for sha512 in had {
-                    let sha512: Sha512 = sha512.parse()?;
-                    if !files.contains(&sha512) {
-                        remove_owner(tx, owner, sha512).await?;
-                    }
+                let had = had
+                    .iter()
+                    .map(|sha512| sha512.parse())
+                    .collect::<Result<HashSet<Sha512>, _>>()?;
+                for sha512 in had.difference(files) {
+                    remove_owner(tx, owner, *sha512).await?;
                 }
-                for sha512 in files {
+                for sha512 in files.difference(&had) {
                     add_owner(tx, owner, *sha512).await?;
                 }
                 Ok::<_, LibraryError>(())
@@ -320,10 +433,8 @@ impl Library {
     }
 
     pub async fn usage(&self) -> Result<Usage, LibraryError> {
-        let (files, bytes, unused): (i64, i64, i64) = sqlx::query_as(
-            "SELECT count(*), coalesce(sum(size), 0), coalesce(sum(size) FILTER (
-                WHERE NOT EXISTS (SELECT 1 FROM refs WHERE refs.sha512 = blobs.sha512)
-            ), 0) FROM blobs",
+        let (files, bytes): (i64, i64) = sqlx::query_as(
+            "SELECT count(*), coalesce(sum(size), 0) FROM blobs",
         )
         .fetch_one(&self.sql)
         .await
@@ -331,8 +442,23 @@ impl Library {
         Ok(Usage {
             files: files.cast_unsigned(),
             bytes: bytes.cast_unsigned(),
-            unused_bytes: unused.cast_unsigned(),
         })
+    }
+
+    /// The files without an owner and their sizes, the longest unused first.
+    pub async fn unused(&self) -> Result<Vec<(Sha512, u64)>, LibraryError> {
+        let unused: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT sha512, size FROM blobs
+            WHERE NOT EXISTS (SELECT 1 FROM refs WHERE refs.sha512 = blobs.sha512)
+            ORDER BY used",
+        )
+        .fetch_all(&self.sql)
+        .await
+        .map_err(SqlError::from)?;
+        unused
+            .into_iter()
+            .map(|(sha512, size)| Ok((sha512.parse()?, size.cast_unsigned())))
+            .collect()
     }
 
     /// Delete files without an owner, the longest unused first, until at most `keep_bytes` of those
@@ -346,20 +472,7 @@ impl Library {
         keep_bytes: u64,
         can_download: impl AsyncFnOnce(Vec<Sha512>) -> HashSet<Sha512>,
     ) -> Result<Collected, LibraryError> {
-        let unused: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT sha512, size FROM blobs
-            WHERE NOT EXISTS (SELECT 1 FROM refs WHERE refs.sha512 = blobs.sha512)
-            ORDER BY used",
-        )
-        .fetch_all(&self.sql)
-        .await
-        .map_err(SqlError::from)?;
-        let mut unused = unused
-            .into_iter()
-            .map(|(sha512, size)| {
-                Ok((sha512.parse::<Sha512>()?, size.cast_unsigned()))
-            })
-            .collect::<Result<Vec<_>, LibraryError>>()?;
+        let mut unused = self.unused().await?;
         let bytes = |files: &[(Sha512, u64)]| -> u64 {
             files.iter().map(|(_, size)| size).sum()
         };
@@ -418,11 +531,7 @@ impl Library {
                 return Ok(false);
             }
         };
-        sqlx::query("DELETE FROM blobs WHERE sha512 = ?")
-            .bind(sha512.to_string())
-            .execute(&self.sql)
-            .await
-            .map_err(SqlError::from)?;
+        self.forget(sha512).await?;
         Ok(true)
     }
 
@@ -493,9 +602,12 @@ fn lock(root: &Path) -> Result<File, LibraryError> {
 
 fn prepare(root: &Path) -> io::Result<Folder> {
     let folder = Folder::open(root)?;
-    folder.remove(STAGING)?;
+    if let Err(error) = folder.remove(STAGING) {
+        tracing::warn!(%error, "Some files that were on their way in could not be deleted");
+    }
     folder.create_dir_all(STAGING)?;
     folder.create_dir_all(FILES)?;
+    folder.create_dir_all(DAMAGED)?;
     Ok(folder)
 }
 
@@ -506,17 +618,28 @@ fn files_in(folder: &Folder) -> io::Result<Vec<(Sha512, u64)>> {
         if !group.file_type()?.is_dir() {
             continue;
         }
-        for file in group.open_dir()?.entries()? {
-            let file = file?;
-            let Some(sha512) = file
-                .file_name()
-                .to_str()
-                .and_then(|name| name.parse::<Sha512>().ok())
-            else {
+        let files = match group.open_dir().and_then(|group| group.entries()) {
+            Ok(files) => files,
+            // The others are still good, and those of this one too when it can be read again.
+            Err(error) => {
+                tracing::warn!(?group, %error, "Some of the library's files could not be looked at");
                 continue;
+            }
+        };
+        for file in files {
+            let (name, metadata) = match file
+                .and_then(|file| Ok((file.file_name(), file.metadata()?)))
+            {
+                Ok(file) => file,
+                Err(error) => {
+                    tracing::warn!(?group, %error, "One of the library's files could not be looked at");
+                    continue;
+                }
             };
-            let metadata = file.metadata()?;
-            if metadata.is_file() {
+            let sha512 = name.to_str().and_then(|name| name.parse().ok());
+            if let Some(sha512) = sha512
+                && metadata.is_file()
+            {
                 found.push((sha512, metadata.len()));
             }
         }
@@ -524,27 +647,50 @@ fn files_in(folder: &Folder) -> io::Result<Vec<(Sha512, u64)>> {
     Ok(found)
 }
 
-fn holds(folder: &Folder, path: &str, sha512: Sha512) -> bool {
-    let Ok(Some(file)) = folder.open_file(path) else {
-        return false;
+/// Whether the file at `path` is what its name says. Failing to read it, as when another program
+/// holds it, says nothing about that and is an error.
+fn holds(folder: &Folder, path: &str, sha512: Sha512) -> io::Result<bool> {
+    let file = match folder.open_file(path) {
+        Ok(Some(file)) => file,
+        Ok(None) => return Ok(false),
+        // Something else than a plain file.
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
     };
     let mut content = Checked::new(file, Some(sha512));
-    io::copy(&mut content, &mut io::sink()).is_ok()
+    match io::copy(&mut content, &mut io::sink()) {
+        Ok(_) => Ok(true),
+        Err(_) if content.wrong().is_some() => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
-/// Write `content` whole to `path`, and nothing when it is not `expected`.
-fn write_checked(
+/// Write `content` whole beside `path`, and nothing when it is not `expected`.
+fn stage_checked(
     folder: &Folder,
     path: &str,
     content: impl Read,
     expected: Option<Sha512>,
-) -> Result<(u64, Sha512), LibraryError> {
+) -> Result<(StagedFile, u64, Sha512), LibraryError> {
     let mut content = Checked::new(content, expected);
-    let written = folder.write(path, &mut content);
+    let staged = folder.stage(path, &mut content);
+    let (staged, size) = checked(staged, "write", &content, expected)?;
+    Ok((staged, size, content.sha512()))
+}
+
+/// What came of reading all of `content`, unless it was not `expected`.
+fn checked<R: Read, T>(
+    read: io::Result<T>,
+    method: &'static str,
+    content: &Checked<R>,
+    expected: Option<Sha512>,
+) -> Result<T, LibraryError> {
     if let (Some(expected), Some(found)) = (expected, content.wrong()) {
         return Err(LibraryError::WrongContent { expected, found });
     }
-    Ok((written.map_err(disk("write"))?, content.sha512()))
+    read.map_err(disk(method))
 }
 
 async fn save(

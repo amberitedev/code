@@ -2487,6 +2487,7 @@ dependencies = [
  "connect",
  "copal-files",
  "copal-install",
+ "copal-library",
  "copal-run",
  "copal-sandbox",
  "dashmap",

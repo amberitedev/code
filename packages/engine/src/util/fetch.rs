@@ -397,7 +397,7 @@ impl DownloadedFile {
     pub fn path(&self) -> &Path {
         match &self.path {
             DownloadedFilePath::Temporary(path) => path.as_ref().as_ref(),
-            DownloadedFilePath::Stored(stored_file) => &stored_file.path,
+            DownloadedFilePath::Stored(stored_file) => stored_file.path(),
         }
     }
 
@@ -407,28 +407,25 @@ impl DownloadedFile {
     ) -> Self {
         Self {
             reused,
-            size: stored_file.metadata.size as u64,
-            sha512: stored_file.metadata.sha512.clone(),
+            size: stored_file.size(),
+            sha512: stored_file.sha512.clone(),
             path: DownloadedFilePath::Stored(stored_file),
         }
     }
 
-    pub(crate) fn into_staged(self) -> crate::Result<StagedDownload> {
+    /// The file of a download that is not in the store yet.
+    pub(crate) fn into_temporary(self) -> crate::Result<tempfile::TempPath> {
         let DownloadedFilePath::Temporary(path) = self.path else {
             bail!(ErrorKind::InputError(
                 "stored content cannot be staged again".to_string(),
             ));
         };
-        let path = Arc::try_unwrap(path).map_err(|_| {
+        Arc::try_unwrap(path).map_err(|_| {
             ErrorKind::InputError(
                 "downloaded content is still in use and cannot be published"
                     .to_string(),
             )
-        })?;
-        Ok(StagedDownload {
-            path,
-            size: self.size,
-            sha512: self.sha512,
+            .into()
         })
     }
 
@@ -462,22 +459,12 @@ impl DownloadedFile {
         .await??;
         crate::state::content_store::writable_copy(self.path(), &temporary)
             .await?;
-        let path = path.to_path_buf();
-        tokio::task::spawn_blocking(move || {
-            temporary
-                .persist(&path)
-                .map_err(|error| IOError::with_path(error.error, &path))
-        })
-        .await??;
+        // On this task: after a cancel another thread would still do it, while the undo runs.
+        temporary
+            .persist(path)
+            .map_err(|error| IOError::with_path(error.error, path))?;
         Ok(())
     }
-}
-
-#[derive(Debug)]
-pub(crate) struct StagedDownload {
-    pub(crate) path: tempfile::TempPath,
-    pub(crate) size: u64,
-    pub(crate) sha512: String,
 }
 
 enum FetchBody {

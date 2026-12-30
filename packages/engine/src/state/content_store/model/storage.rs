@@ -17,14 +17,3 @@ pub enum FileStorageKind {
     Hardlink,
     Copy,
 }
-
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, sqlx::Type,
-)]
-#[serde(rename_all = "snake_case")]
-#[sqlx(rename_all = "snake_case")]
-pub enum StoredFileStatus {
-    Ready,
-    Quarantined,
-    Deleting,
-}

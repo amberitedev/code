@@ -681,18 +681,6 @@ fn draw_content(out: &impl Out, usage: &DiskUsage) {
         ]);
     }
     out.say(Mark::Info, draw::columns(None, &rows).join("\n"));
-    if content.damaged_objects > 0 {
-        out.say(
-            Mark::Warning,
-            match content.damaged_objects {
-                1 => "1 file is damaged. It downloads again when a server needs it."
-                    .to_owned(),
-                count => format!(
-                    "{count} files are damaged. They download again when a server needs them."
-                ),
-            },
-        );
-    }
     out.outro(if content.unused_cache_bytes > 0 {
         draw::hint("Remove unused content with", "core-cli storage clean")
     } else {
@@ -1138,8 +1126,6 @@ mod tests {
                 unused_cache_bytes: GB,
                 estimated_saved_bytes: 2 * GB,
                 private_copy_bytes: 0,
-                object_count: 10,
-                damaged_objects: 0,
                 cache_limit_bytes: 5 * GB,
             },
             shared: GB,

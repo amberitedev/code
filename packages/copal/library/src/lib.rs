@@ -5,4 +5,4 @@ mod content;
 mod library;
 
 pub use content::Sha512;
-pub use library::{Collected, Library, LibraryError, Stored, Usage};
+pub use library::{Collected, Library, LibraryError, REBUILT, Stored, Usage};

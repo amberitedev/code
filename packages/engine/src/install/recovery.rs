@@ -127,14 +127,13 @@ pub(crate) async fn prepare_instance_update_backup(
                                 missing_file_ids.insert(file.id.clone());
                                 continue;
                             }
-                            let content =
-                                state.content_store.file_content(file).await?;
                             if file_status
                 != crate::state::content_store::InstanceFileStatus::Healthy
-                || !matches!(
-                    content,
-                    crate::state::content_store::FileContent::Stored { .. }
-                )
+                || state
+                    .content_store
+                    .lookup_checked(&binding.blob_sha512)
+                    .await?
+                    .is_none()
             {
                 let path = state
                     .directories
@@ -463,7 +462,7 @@ async fn keep_in_backup(
         match content {
             Held::Path(path) => source.clone_from(path),
             Held::Stored(sha512) => {
-                if let Some(stored) = store.lookup(Some(sha512), None).await? {
+                if let Some(stored) = store.lookup(sha512).await? {
                     store.create_instance_file(&stored, &target).await?;
                     continue;
                 }
@@ -717,7 +716,7 @@ pub(crate) async fn restore_instance_update(
         }
         if state
             .content_store
-            .lookup(Some(&binding.blob_sha512), None)
+            .lookup_checked(&binding.blob_sha512)
             .await?
             .is_none()
         {
@@ -1184,7 +1183,7 @@ mod tests {
                 crate::state::content_store::set_file_storage(
                     &mut *tx,
                     "file",
-                    &stored.metadata.sha512,
+                    &stored.sha512,
                     crate::state::content_store::FileStorageKind::Copy,
                 )
                 .await?;

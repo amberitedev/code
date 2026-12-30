@@ -104,6 +104,29 @@ pub struct Folder {
     root: PathBuf,
 }
 
+/// A whole file beside its place, on disk. Dropped before [`place`](Self::place), it is deleted.
+#[must_use]
+pub struct StagedFile {
+    dir: Dir,
+    staged: String,
+    name: String,
+}
+
+impl StagedFile {
+    /// Rename it over what is in its place. [`Folder::sync_beside`] makes that durable.
+    pub fn place(self) -> io::Result<()> {
+        #[cfg(any(test, feature = "crash-test"))]
+        crate::crash_test::step();
+        self.dir.rename(&self.staged, &self.dir, &self.name)
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        let _ = self.dir.remove_file(&self.staged);
+    }
+}
+
 /// A link where none is followed.
 fn link(path: &str) -> io::Error {
     io::Error::new(
@@ -300,26 +323,32 @@ impl Folder {
     /// a power cut leaves the old file or the new one. A program that has the old file open keeps
     /// reading the old one.
     pub fn write(&self, path: &str, reader: &mut impl Read) -> io::Result<u64> {
+        let (file, written) = self.stage(path, reader)?;
+        file.place()?;
+        self.sync_beside(path)?;
+        Ok(written)
+    }
+
+    /// The first half of [`write`](Self::write): everything but the rename, so that whoever can be
+    /// cancelled reads and writes on another thread and still decides itself what appears.
+    pub fn stage(
+        &self,
+        path: &str,
+        reader: &mut impl Read,
+    ) -> io::Result<(StagedFile, u64)> {
         let (dir, name) = self.parent_creating(path)?;
-        let staged = staging();
-        let result = (|| {
-            #[cfg(any(test, feature = "crash-test"))]
-            crate::crash_test::step();
-            let mut file = dir.create(&staged)?;
-            let written = io::copy(reader, &mut file)?;
-            shared(&dir, Path::new(&staged), false)?;
-            file.sync_all()?;
-            drop(file);
-            #[cfg(any(test, feature = "crash-test"))]
-            crate::crash_test::step();
-            dir.rename(&staged, &dir, name)?;
-            sync_dir(&dir)?;
-            Ok(written)
-        })();
-        if result.is_err() {
-            let _ = dir.remove_file(&staged);
-        }
-        result
+        let staged = StagedFile {
+            dir,
+            staged: staging(),
+            name: name.to_owned(),
+        };
+        #[cfg(any(test, feature = "crash-test"))]
+        crate::crash_test::step();
+        let mut file = staged.dir.create(&staged.staged)?;
+        let written = io::copy(reader, &mut file)?;
+        shared(&staged.dir, Path::new(&staged.staged), false)?;
+        file.sync_all()?;
+        Ok((staged, written))
     }
 
     /// The plain file at `path`, opened without following a link or blocking. `None` when
