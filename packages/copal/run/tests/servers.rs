@@ -460,7 +460,7 @@ async fn a_cut_write_leaves_the_old_data(name: &'static str) {
         assert!(!left.ends_with(".copal-run"), "{name} left {left}");
     }
     server.stop().await.unwrap();
-    test.wait(&server, "stop", async |server| !server.is_running())
+    test.wait(&server, "stop", async |server| !server.is_running().unwrap())
         .await;
     assert_eq!(test.ended().await, End::Stopped);
 }

@@ -14,6 +14,8 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
@@ -96,16 +98,20 @@ final class SafeWriteTransformer implements ClassFileTransformer {
     /** Puts a method with the same name around the one that opens a file and compresses data into it. */
     private static boolean wrap(ClassNode node, MethodNode method) {
         String calls = closed(Calls.of(node, method));
-        boolean opens = calls.contains("FileOutputStream.<init>") || calls.contains("Files.newOutputStream");
+        Type[] takes = Type.getArgumentTypes(method.desc);
+        boolean opens = calls.contains("FileOutputStream.<init>")
+                || calls.contains("Files.newOutputStream")
+                // Or it opens the file in a way that we have never seen.
+                || calls.contains("OutputStream") && method.desc.matches("\\(L[^;]+;(" + FILE + "|" + PATH + ")\\)V");
         if (!opens || OPENS.contains(calls.replace(WRITES_PLAIN, ""))) {
             return false;
         }
-        Type[] takes = Type.getArgumentTypes(method.desc);
         boolean isStatic = (method.access & Opcodes.ACC_STATIC) != 0;
         if (!isStatic
                 || !OPENS.contains(calls.replace(COMPRESSES, ""))
                 || takes.length != 2
                 || !method.desc.endsWith(")V")
+                || appends(method)
                 || uses(method, 1) != 1) {
             throw new IllegalStateException(method.name + method.desc + " calls " + calls);
         }
@@ -116,12 +122,15 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         String[] exceptions = method.exceptions.toArray(new String[0]);
         MethodNode wrapper = new MethodNode(method.access, method.name, method.desc, method.signature, exceptions);
         method.name = COPIED + method.name;
-        wrapper.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
         wrapper.instructions.add(new VarInsnNode(Opcodes.ALOAD, 1));
         wrapper.instructions.add(call(node, "start", "(" + file + ")" + file));
+        wrapper.instructions.add(new VarInsnNode(Opcodes.ASTORE, 2));
+        wrapper.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        wrapper.instructions.add(new VarInsnNode(Opcodes.ALOAD, 2));
         wrapper.instructions.add(call(node, method.name, method.desc));
+        wrapper.instructions.add(new VarInsnNode(Opcodes.ALOAD, 2));
         wrapper.instructions.add(new VarInsnNode(Opcodes.ALOAD, 1));
-        wrapper.instructions.add(call(node, "finish", "(" + file + ")V"));
+        wrapper.instructions.add(call(node, "finish", "(" + file + file + ")V"));
         wrapper.instructions.add(new InsnNode(Opcodes.RETURN));
         node.methods.add(wrapper);
         return true;
@@ -150,9 +159,13 @@ final class SafeWriteTransformer implements ClassFileTransformer {
                 || !isStraight(open, written, ((VarInsnNode) file).var)) {
             throw new IllegalStateException(method.name + method.desc + " opens another file");
         }
+        int started = method.maxLocals;
         method.instructions.insertBefore(open, call(node, "start", "(" + FILE + ")" + FILE));
-        method.instructions.insert(written, call(node, "finish", "(" + FILE + ")V"));
+        method.instructions.insertBefore(open, new InsnNode(Opcodes.DUP));
+        method.instructions.insertBefore(open, new VarInsnNode(Opcodes.ASTORE, started));
+        method.instructions.insert(written, call(node, "finish", "(" + FILE + FILE + ")V"));
         method.instructions.insert(written, file.clone(null));
+        method.instructions.insert(written, new VarInsnNode(Opcodes.ALOAD, started));
         return true;
     }
 
@@ -161,11 +174,29 @@ final class SafeWriteTransformer implements ClassFileTransformer {
         return (calls + " ").replaceAll("(\\w*OutputStream\\.close|Throwable\\.addSuppressed) ", "").trim();
     }
 
-    /** Whether nothing between the two can skip the second, or change which file it is. */
+    /** Whether it could keep what is in the file, which a new file does not have. */
+    private static boolean appends(MethodNode method) {
+        for (AbstractInsnNode next : method.instructions.toArray()) {
+            if (next instanceof FieldInsnNode && ((FieldInsnNode) next).name.equals("APPEND")
+                    || next instanceof MethodInsnNode && ((MethodInsnNode) next).owner.equals("java/io/FileOutputStream")
+                            && ((MethodInsnNode) next).desc.contains("Z")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether nothing between the two can skip the second, change which file it is, or be reached from
+     * elsewhere, where the variable we add has nothing in it.
+     */
     private static boolean isStraight(AbstractInsnNode from, AbstractInsnNode to, int file) {
         for (AbstractInsnNode next = from; next != to; next = next.getNext()) {
             int opcode = next.getOpcode();
-            boolean leaves = next instanceof JumpInsnNode || opcode == Opcodes.ATHROW || opcode == Opcodes.RETURN;
+            boolean leaves = next instanceof JumpInsnNode
+                    || next instanceof FrameNode
+                    || opcode == Opcodes.ATHROW
+                    || opcode == Opcodes.RETURN;
             if (leaves || opcode == Opcodes.ASTORE && ((VarInsnNode) next).var == file) {
                 return false;
             }
