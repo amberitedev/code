@@ -26,7 +26,8 @@ pub struct Steps<'a> {
 
 impl Steps<'_> {
     /// Runs them one after the other. `progress` gets how many are done and how many there are; a
-    /// version without steps never calls it. Dropping the future stops the step that runs.
+    /// version without steps never calls it. The step that runs when the future is dropped goes on:
+    /// stopped halfway, it could leave half a library that other instances start with.
     pub async fn run(
         &self,
         progress: &(dyn Fn(usize, usize) + Send + Sync),
@@ -36,6 +37,9 @@ impl Steps<'_> {
         else {
             return Ok(());
         };
+        if steps.is_empty() {
+            return Ok(());
+        }
         let data = self.with_places(data.clone());
         progress(0, steps.len());
         for (index, step) in steps.iter().enumerate() {
@@ -93,7 +97,6 @@ impl Steps<'_> {
             .arg(class_path_of(&libraries, &class_path, self.java_arch)?)
             .arg(main)
             .args(arguments(&libraries, &step.args, data, self.side)?)
-            .kill_on_drop(true)
             .output()
             .await
             .map_err(|source| InstallError::Java {

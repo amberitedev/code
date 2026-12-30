@@ -97,15 +97,15 @@ pub async fn get_loader_version_from_profile(
         crate::api::metadata::get_loader_versions(state, loader.as_meta_str())
             .await?;
     let picked = pick(&versions);
-    if picked.is_some() || matches!(wanted, "" | "latest" | "stable") {
+    if picked.is_some() || wanted.is_empty() {
         return Ok(picked);
     }
 
-    // The saved list may be older than the version.
+    // The saved list may be older than the loader version, or than the game version.
     let key = loaders::loader_manifest_metadata(loader.as_meta_str()).cache_key;
     let refreshed = crate::state::CachedEntry::get_loader_manifest(
         &key,
-        Some(crate::state::CacheBehaviour::MustRevalidate),
+        Some(crate::state::CacheBehaviour::Bypass),
         &state.pool,
         &state.api_semaphore,
         &state.sessions,
@@ -196,7 +196,7 @@ pub async fn resolve_minecraft_manifest(
     // Version not found in cache — force a manifest refresh in case it was
     // released after the cache was populated.
     let refreshed = crate::state::CachedEntry::get_minecraft_manifest(
-        Some(crate::state::CacheBehaviour::MustRevalidate),
+        Some(crate::state::CacheBehaviour::Bypass),
         &state.pool,
         &state.api_semaphore,
         &state.sessions,
@@ -542,7 +542,7 @@ pub(crate) async fn refresh_installed_version_info(
         .await
         {
             tracing::warn!(
-                "Failed to refresh version info for {}: {error}",
+                "Failed to refresh version info for {}: {error:#}",
                 version.id
             );
         }
@@ -699,18 +699,18 @@ pub async fn launch_minecraft(
     )
     .await
     .context("loading version info")?;
-    if version_info.logging.is_none() {
-        if minecraft.is_since(version_index, "13w39a") {
-            version_info = download::version_info(
-                state,
-                instance.kind.side(),
-                version,
-                loader_version.as_ref(),
-                Existing::Replace,
-            )
-            .await
-            .context("reloading version info with logging config")?;
-        }
+    if version_info.logging.is_none()
+        && minecraft.is_since(version_index, "13w39a")
+    {
+        version_info = download::version_info(
+            state,
+            instance.kind.side(),
+            version,
+            loader_version.as_ref(),
+            Existing::Replace,
+        )
+        .await
+        .context("reloading version info with logging config")?;
     }
 
     let java_version = get_java_version_from_launch_context(

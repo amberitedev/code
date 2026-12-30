@@ -61,7 +61,7 @@ pub enum DownloadError {
     TooLarge { url: String, max_bytes: u64 },
     #[error("the disk is full")]
     DiskFull(#[source] io::Error),
-    #[error("could not write {}", path.display())]
+    #[error("could not read or write {}", path.display())]
     Disk { path: PathBuf, source: io::Error },
     /// The program is closing.
     #[error("the download was stopped")]
@@ -69,7 +69,7 @@ pub enum DownloadError {
 }
 
 impl DownloadError {
-    /// `source` happened while writing `path`.
+    /// `source` happened while reading or writing `path`.
     pub fn disk(path: &Path, source: io::Error) -> Self {
         match source.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {

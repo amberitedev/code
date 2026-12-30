@@ -390,7 +390,11 @@ impl Handlers {
             instance.instance.kind.side(),
         )
         .await
-        .map_err(defect)?;
+        .map_err(|error| {
+            fail(VersionDataUnavailable {
+                cause: cause(&error),
+            })
+        })?;
         if content.loader != ModLoader::Vanilla && loader.is_none() {
             return Ok(None);
         }
