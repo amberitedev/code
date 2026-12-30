@@ -12,16 +12,16 @@ pub(in crate::state::content_store) async fn retain(
     Ok(())
 }
 
-/// The owner kind of a content file with no download address. Cleanup keeps it until Modrinth
-/// turns out to have it.
+/// The owner kind of a content file that did not come from Modrinth. Cleanup keeps it until Modrinth
+/// turns out to have it: any other address may be gone by then.
 pub(in crate::state::content_store) const LAST_COPY: &str = "last_copy";
 
-/// Keep `sha512` as a [`LAST_COPY`], unless it has a download address.
+/// Keep `sha512` as a [`LAST_COPY`], unless it came from Modrinth.
 pub(in crate::state::content_store) async fn retain_last_copy(
     tx: &mut Transaction<Sqlite>,
     sha512: &str,
 ) -> crate::Result<()> {
-    sqlx::query!("INSERT OR IGNORE INTO store_retained_refs (owner_kind, owner_id, blob_sha512) SELECT 'last_copy', sha512, sha512 FROM store_blobs WHERE sha512 = ? AND sources = '[]'", sha512).execute(&mut *tx).await?;
+    sqlx::query!("INSERT OR IGNORE INTO store_retained_refs (owner_kind, owner_id, blob_sha512) SELECT 'last_copy', sha512, sha512 FROM store_blobs WHERE sha512 = ? AND sources NOT LIKE '%https://cdn.modrinth.com/%'", sha512).execute(&mut *tx).await?;
     Ok(())
 }
 

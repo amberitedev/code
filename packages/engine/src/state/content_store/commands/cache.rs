@@ -202,7 +202,7 @@ impl ContentStore {
         if let Err(error) = self.release_downloadable(state, purge_unused).await
         {
             tracing::debug!(
-                "Unused files with no download address are kept: {error}"
+                "Unused files that are not from Modrinth are kept: {error}"
             );
         }
         let _exclusive = self.cleanup_lock.try_write().map_err(|_| ErrorKind::ContentStoreError("the shared store is busy; try cleanup again after content operations finish".into()))?;

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO store_retained_refs (owner_kind, owner_id, blob_sha512) SELECT 'last_copy', sha512, sha512 FROM store_blobs WHERE sha512 = ? AND sources NOT LIKE '%https://cdn.modrinth.com/%'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "2383dbf946c270852f624d2934572b087b9a3f8102db6165fb53217c55de67ef"
+}

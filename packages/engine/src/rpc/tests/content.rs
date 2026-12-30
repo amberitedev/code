@@ -493,6 +493,18 @@ async fn clean_up_keeps_the_last_copy_of_a_mod_modrinth_does_not_have() {
         instance_id: "mine".into(),
     };
     client.call(sync).await.unwrap();
+    // As if a pack had downloaded it from there.
+    sqlx::query("DELETE FROM store_retained_refs WHERE owner_id = ?")
+        .bind(&private)
+        .execute(&engine.content_store.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE store_blobs SET sources = ? WHERE sha512 = ?")
+        .bind(r#"["https://github.com/a/b/releases/download/1/private.jar"]"#)
+        .bind(&private)
+        .execute(&engine.content_store.pool)
+        .await
+        .unwrap();
     for path in ["mods/private.jar", "mods/public.jar"] {
         client.call(remove(path)).await.unwrap();
     }
