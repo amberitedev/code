@@ -28,13 +28,14 @@ import org.objectweb.asm.tree.VarInsnNode;
  *
  * <p>Before 1.9 {@code save-off} also keeps a server that stops from saving. Has it save anyway. And
  * Bukkit saves worlds even then: up to 1.13 every few minutes, and when a plugin asks for it. Keeps it
- * from that while {@link #WRITTEN} is set.
+ * from that while {@link #BUKKIT_WAITS} is set. No plugin can unload a chunk, which writes it, or a
+ * world, which would lose it.
  */
 final class SavingTransformer implements ClassFileTransformer {
     /** A system property, because some mod loaders let Minecraft see none of our classes. */
     static final String PAUSED = "copal.run.savingPaused";
-    /** Like {@link #PAUSED}, from when the world is written: Bukkit's own {@code save-all} is one too. */
-    static final String WRITTEN = "copal.run.worldWritten";
+    /** Not {@link #PAUSED}, as {@code save-all} of Bukkit before 1.8 is such a save too. */
+    static final String BUKKIT_WAITS = "copal.run.bukkitWaits";
 
     private static final byte[] KEEPS_ENTITIES = "UUID of added entity already exists".getBytes(StandardCharsets.UTF_8);
     private static final String UNLOADS_CHUNKS = "chunk_unload";
@@ -47,7 +48,6 @@ final class SavingTransformer implements ClassFileTransformer {
      * ones do by themselves.
      */
     static volatile boolean lastSaveWorks;
-    static volatile boolean isBukkit;
 
     @Override
     public byte[] transform(
@@ -57,7 +57,8 @@ final class SavingTransformer implements ClassFileTransformer {
         }
         boolean entities = ServerTransformer.contains(bytes, KEEPS_ENTITIES);
         boolean asks = ServerTransformer.contains(bytes, ASKS_WHETHER_TO_SAVE);
-        boolean bukkit = name != null && name.startsWith("org/bukkit/craftbukkit/") && name.endsWith("/CraftWorld");
+        boolean bukkit = name != null && name.startsWith("org/bukkit/craftbukkit/")
+                && (name.endsWith("/CraftWorld") || name.endsWith("/CraftServer"));
         if (!entities && !asks && !bukkit && !ServerTransformer.contains(bytes, UNLOADS_CHUNKS_BYTES)) {
             return null;
         }
@@ -66,11 +67,8 @@ final class SavingTransformer implements ClassFileTransformer {
             if (hooked == null && entities) {
                 Saving.misfit("nothing in " + name + " writes entities");
             }
-            if (bukkit) {
-                isBukkit = true;
-                if (hooked == null) {
-                    Saving.misfit("nothing in " + name + " saves the world");
-                }
+            if (hooked == null && bukkit) {
+                Saving.misfit("nothing in " + name + " saves or unloads a world");
             }
             return hooked;
         } catch (Throwable error) {
@@ -86,7 +84,10 @@ final class SavingTransformer implements ClassFileTransformer {
         boolean changed = false;
         for (MethodNode method : node.methods) {
             if (bukkit && method.name.equals("save") && method.desc.endsWith(")V")) {
-                method.instructions.insert(returnWhile(WRITTEN, new InsnList()));
+                method.instructions.insert(returnWhile(BUKKIT_WAITS, new InsnList()));
+                changed = true;
+            } else if (bukkit && unloads(method)) {
+                method.instructions.insert(returnWhile(PAUSED, new InsnList(), Opcodes.ICONST_0, Opcodes.IRETURN));
                 changed = true;
             } else if (unloadsEntities(method)) {
                 method.instructions.insert(returnWhile(PAUSED, new InsnList()));
@@ -106,6 +107,11 @@ final class SavingTransformer implements ClassFileTransformer {
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    private static boolean unloads(MethodNode method) {
+        return method.name.equals("unloadChunk") && method.desc.startsWith("(II") && method.desc.endsWith(")Z")
+                || method.name.equals("unloadWorld") && method.desc.equals("(Lorg/bukkit/World;Z)Z");
     }
 
     /** Only {@code return !this.world.savingIsOff}. */
@@ -213,6 +219,10 @@ final class SavingTransformer implements ClassFileTransformer {
 
     /** {@code onlyIf} leaves true or false on the stack, or is empty. */
     private static InsnList returnWhile(String property, InsnList onlyIf) {
+        return returnWhile(property, onlyIf, Opcodes.RETURN);
+    }
+
+    private static InsnList returnWhile(String property, InsnList onlyIf, int... returns) {
         LabelNode goOn = new LabelNode();
         InsnList list = isSet(property);
         list.add(new JumpInsnNode(Opcodes.IFEQ, goOn));
@@ -220,7 +230,9 @@ final class SavingTransformer implements ClassFileTransformer {
             list.add(onlyIf);
             list.add(new JumpInsnNode(Opcodes.IFEQ, goOn));
         }
-        list.add(new InsnNode(Opcodes.RETURN));
+        for (int instruction : returns) {
+            list.add(new InsnNode(instruction));
+        }
         list.add(goOn);
         list.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
         // Two frames cannot share a place, and the method may start with one.

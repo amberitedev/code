@@ -6,7 +6,7 @@ final class Saving {
     private static final long WRITES_MILLIS = 100_000;
     /** A server that runs answers in its next tick. */
     private static final long ANSWERS_MILLIS = 5_000;
-    private static final String ALREADY_ON = "Saving is already turned on.";
+    private static final String ALREADY_ON = "Saving is already turned on";
 
     /** Only before 1.8. */
     private static OldConsole console;
@@ -44,7 +44,11 @@ final class Saving {
             console.failIfBehind();
         }
         System.setProperty(SavingTransformer.PAUSED, "true");
+        if (console == null) {
+            System.setProperty(SavingTransformer.BUKKIT_WAITS, "true");
+        }
         try {
+            // Its answer comes after a save that Bukkit was in the middle of.
             saveOff();
             if (SavingTransformer.lastSaveWorks) {
                 // Minecraft forgets a change to a chunk that is being written right now.
@@ -55,9 +59,8 @@ final class Saving {
                 ChunkWriter.finish(WRITES_MILLIS);
             }
             saveAll(ChunkWriter.flushHangs() ? "save-all" : "save-all flush");
-            System.setProperty(SavingTransformer.WRITTEN, "true");
-            if (SavingTransformer.isBukkit) {
-                // Its answer comes after a save that Bukkit was in the middle of.
+            if (console != null) {
+                System.setProperty(SavingTransformer.BUKKIT_WAITS, "true");
                 saveOff();
             }
             // Not every `flush` waits: Spigot 1.7 has its own `save-all`, which knows none.
@@ -132,23 +135,22 @@ final class Saving {
     }
 
     private static String turnOn() throws Throwable {
-        System.clearProperty(SavingTransformer.WRITTEN);
+        System.clearProperty(SavingTransformer.BUKKIT_WAITS);
         System.clearProperty(SavingTransformer.PAUSED);
         try {
-            if (console == null) {
-                return Minecraft.run("save-on");
-            }
-            // Without this answer it may be stopping, and have saved in the middle of the copy.
-            String answer = console.type(
-                    "save-on",
-                    ANSWERS_MILLIS,
-                    "Turned on world auto-saving",
-                    ALREADY_ON,
-                    "Enabled level saving..");
-            if (answer.endsWith(ALREADY_ON)) {
+            // Without its answer the server may be stopping, and have saved in the middle of the copy.
+            String answer = console == null
+                    ? Minecraft.run("save-on")
+                    : console.type(
+                            "save-on",
+                            ANSWERS_MILLIS,
+                            "Turned on world auto-saving",
+                            ALREADY_ON + ".",
+                            "Enabled level saving..");
+            if (answer.contains(ALREADY_ON)) {
                 throw new IllegalStateException("Somebody else turned saving on during the pause");
             }
-            return "";
+            return answer;
         } finally {
             Events.savingIs(false);
         }

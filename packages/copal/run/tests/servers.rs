@@ -219,6 +219,15 @@ async fn takes_commands_and_stops(name: &'static str) {
     test.hear(&mut events, Event::Printed).await;
     assert!(already_on(&server).await, "{name}");
 
+    // What was copied after this may be half written.
+    server.pause_saving(Duration::from_mins(1)).await.unwrap();
+    server.run("save-on").await.unwrap();
+    assert!(
+        matches!(server.resume_saving().await, Err(RemoteError::Refused(_))),
+        "{name} hides that saving was on"
+    );
+    assert!(already_on(&server).await, "{name}");
+
     // A chunk and its animals are written when everybody leaves it, and a workstation at once,
     // unless saving is paused. Versions without one of these answer with an error.
     let player = player::join(test.port, "Steve");
