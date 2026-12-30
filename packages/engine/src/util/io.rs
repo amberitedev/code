@@ -560,15 +560,19 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("options.txt");
         std::fs::write(&path, "mine").unwrap();
-        // One thread for blocking work, so the last call waits for what the write left behind.
+        // One thread for blocking work: the write waits for it until it is cancelled, and the last
+        // call waits for what the write left behind.
         tokio::runtime::Builder::new_current_thread()
             .max_blocking_threads(1)
             .build()
             .unwrap()
             .block_on(async {
+                let (release, held) = std::sync::mpsc::channel::<()>();
+                spawn_blocking(move || held.recv());
                 let mut cancelled = Box::pin(write(&path, "pack"));
                 assert!(futures::poll!(&mut cancelled).is_pending());
                 drop(cancelled);
+                drop(release);
                 spawn_blocking(|| ()).await.unwrap();
             });
 

@@ -73,19 +73,10 @@ pub(crate) async fn has_worlds(root: &Path) -> std::io::Result<bool> {
     };
     while let Some(entry) = saves.next_entry().await? {
         let name = entry.file_name();
-        let is_hidden_file = || async {
-            // Minecraft lists a folder with a `level.dat` whatever its name is.
-            let level = entry.path().join("level.dat");
-            name.to_string_lossy().starts_with('.')
-                && matches!(
-                    tokio::fs::metadata(level).await,
-                    Err(error) if matches!(
-                        error.kind(),
-                        ErrorKind::NotFound | ErrorKind::NotADirectory
-                    )
-                )
-        };
-        if name != GATHERING && !is_hidden_file().await {
+        // Such as `.DS_Store`. A folder can be a world, whatever its name is.
+        let is_hidden_file = name.to_string_lossy().starts_with('.')
+            && entry.file_type().await.is_ok_and(|kind| kind.is_file());
+        if name != GATHERING && !is_hidden_file {
             return Ok(true);
         }
     }
