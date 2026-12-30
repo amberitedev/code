@@ -722,7 +722,7 @@ async fn recorded_pack_paths(
         &state.sessions,
     )
     .await?
-    .map(|files| files.paths)
+    .map(|files| files.paths_on(metadata.instance.kind.side()))
     .unwrap_or_default())
 }
 
@@ -783,7 +783,7 @@ pub(crate) fn modpack_details(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::{add_instance, engine};
+    use crate::state::tests::{add_instance, add_server, engine};
 
     #[tokio::test]
     async fn a_share_updates_backup_holds_the_configs_that_left_the_share() {
@@ -816,5 +816,57 @@ mod tests {
         assert!(holds("kubejs/a.js"), "{scope:?}");
         assert!(holds("saves/map/a.txt"), "{scope:?}");
         assert!(!holds("saves"), "a restore would undo the worlds in it");
+    }
+
+    #[tokio::test]
+    async fn a_client_and_a_server_of_one_pack_each_know_their_own_files() {
+        use crate::api::pack::install_from::CreatePackFile;
+        use crate::api::pack::install_mrpack::record_modpack_files;
+        use std::io::Write;
+
+        let mut pack = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, text) in [
+            (
+                "modrinth.index.json",
+                r#"{"game":"minecraft","formatVersion":1,"versionId":"1","name":"Pack","files":[],"dependencies":{"minecraft":"1.21.1"}}"#,
+            ),
+            ("overrides/both.txt", "a"),
+            ("client-overrides/client.txt", "b"),
+            ("server-overrides/server.txt", "c"),
+        ] {
+            pack.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            pack.write_all(text.as_bytes()).unwrap();
+        }
+        let pack =
+            CreatePackFile::Bytes(pack.finish().unwrap().into_inner().into());
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        add_instance(&engine, "client", "client").await;
+        add_server(&engine, "server", "server", 25565).await;
+        record_modpack_files("version", &pack, &engine.pool)
+            .await
+            .unwrap();
+
+        for (id, own) in [("client", "client.txt"), ("server", "server.txt")] {
+            let link = crate::state::EditInstance {
+                link: Some(InstanceLink::ModrinthModpack {
+                    project_id: "project".to_string(),
+                    version_id: "version".to_string(),
+                }),
+                ..Default::default()
+            };
+            crate::state::edit_instance(id, link, &engine)
+                .await
+                .unwrap();
+            let metadata = crate::state::get_instance(id, &engine.pool)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                recorded_pack_paths(&metadata, &engine).await.unwrap(),
+                ["icon.png", "both.txt", own]
+            );
+        }
     }
 }

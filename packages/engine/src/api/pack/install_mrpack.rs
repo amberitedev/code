@@ -11,12 +11,12 @@ use crate::pack::install_from::{
 };
 use crate::state::GameOptionsPackSource;
 use crate::state::instances::ContentSourceKind;
-use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::instances::commands::{
     ContentOrigin, InstallContent, install_stored_file,
 };
 use crate::state::{
-    CachedEntry, CachedFile, EditInstance, InstanceInstallStage,
+    CachedEntry, CachedFile, CachedModpackFiles, EditInstance,
+    InstanceInstallStage,
 };
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch_content_file,
@@ -24,6 +24,7 @@ use crate::util::fetch::{
 use crate::util::io;
 use anyhow::{Context, anyhow, bail};
 use futures::StreamExt;
+use rsfx::sql_sqlite::SqliteClient;
 use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -613,67 +614,8 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         }
     }
 
-    // Cache the modpack file hashes for later filtering of user-added content
-    // Includes both manifest file hashes and computed hashes for override files
-    if let Some(ref version_id) = version_id {
-        let mut file_hashes: Vec<String> = pack
-            .files
-            .iter()
-            .filter_map(|f| f.hashes.get(&PackFileHash::Sha1).cloned())
-            .collect();
-
-        // Also hash files from overrides folders (these aren't in modrinth.index.json)
-        let override_entries: Vec<usize> = zip_reader
-            .entries()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| {
-                let filename = entry.name.as_str();
-                let is_override = (filename.starts_with("overrides/")
-                    || filename.starts_with("client-overrides/")
-                    || filename.starts_with("server-overrides/"))
-                    && !filename.ends_with('/');
-                is_override.then_some(index)
-            })
-            .collect();
-
-        for index in override_entries {
-            let (_, hash) = zip_reader.hash_entry(index, None).await?;
-            file_hashes.push(hash);
-        }
-
-        let project_ids: Vec<String> = pack
-            .files
-            .iter()
-            .filter_map(|f| {
-                f.downloads.iter().find_map(|url| {
-                    let parts: Vec<&str> = url.split('/').collect();
-                    let data_idx = parts.iter().position(|&p| p == "data")?;
-                    parts.get(data_idx + 1).map(|s| s.to_string())
-                })
-            })
-            .collect::<std::collections::HashSet<_>>()
-            .into_iter()
-            .collect();
-
-        tracing::info!(
-            "Caching {} modpack file hashes and {} project IDs for version {}",
-            file_hashes.len(),
-            project_ids.len(),
-            version_id
-        );
-        CachedEntry::cache_modpack_files(
-            version_id,
-            file_hashes,
-            project_ids,
-            mrpack_instance_paths(
-                &file,
-                instance_rows::instance_side(&instance_id, &state.pool).await?,
-            )
-            .await?,
-            &state.pool,
-        )
-        .await?;
+    if let Some(version_id) = &version_id {
+        record_modpack_files(version_id, &file, &state.pool).await?;
     } else {
         tracing::warn!(
             "No version_id available, skipping modpack file hash caching"
@@ -1206,6 +1148,65 @@ fn modpack_source_kind(version_id: Option<&str>) -> ContentSourceKind {
     } else {
         ContentSourceKind::ImportedModpack
     }
+}
+
+/// Records what the pack holds under its version, and returns it.
+pub(crate) async fn record_modpack_files(
+    version_id: &str,
+    file: &CreatePackFile,
+    pool: &SqliteClient,
+) -> crate::Result<CachedModpackFiles> {
+    let mut zip_reader = MrpackZipReader::new(file).await?;
+    let manifest_idx = zip_reader
+        .entries()
+        .iter()
+        .position(|entry| entry.name == "modrinth.index.json")
+        .ok_or(crate::ErrorKind::InputError(
+            "no modrinth.index.json found in mrpack".to_string(),
+        ))?;
+    let manifest = zip_reader.read_entry_to_string(manifest_idx).await?;
+    let pack: PackFormat = serde_json::from_str(&manifest)?;
+
+    let mut file_hashes = pack
+        .files
+        .iter()
+        .filter_map(|file| file.hashes.get(&PackFileHash::Sha1).cloned())
+        .collect::<Vec<_>>();
+    // The manifest does not name the files of the overrides folders.
+    for index in 0..zip_reader.entries().len() {
+        let name = &zip_reader.entries()[index].name;
+        if !name.ends_with('/')
+            && ["overrides/", "client-overrides/", "server-overrides/"]
+                .iter()
+                .any(|folder| name.starts_with(folder))
+        {
+            file_hashes.push(zip_reader.hash_entry(index, None).await?.1);
+        }
+    }
+    let project_ids = pack
+        .files
+        .iter()
+        .filter_map(|file| {
+            file.downloads.iter().find_map(|url| {
+                url.split('/')
+                    .skip_while(|part| *part != "data")
+                    .nth(1)
+                    .map(str::to_string)
+            })
+        })
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    let files = CachedModpackFiles {
+        version_id: version_id.to_string(),
+        file_hashes,
+        project_ids,
+        client_paths: mrpack_instance_paths(file, shared::Side::Client).await?,
+        server_paths: mrpack_instance_paths(file, shared::Side::Server).await?,
+    };
+    CachedEntry::cache_modpack_files(files.clone(), pool).await?;
+    Ok(files)
 }
 
 /// Instance-relative paths installing or removing this pack on `side` can write: its
