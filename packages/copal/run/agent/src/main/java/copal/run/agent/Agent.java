@@ -14,10 +14,11 @@ public final class Agent {
     private Agent() {}
 
     public static void premain(String told, Instrumentation instrumentation) {
-        int space = told.indexOf(' ');
-        String start = told.substring(0, space);
-        File folder = new File(told.substring(space + 1));
-        if (!isRecorded(new File(folder, RECORDED + start))) {
+        int comma = told.indexOf(',');
+        String start = told.substring(0, comma);
+        File folder = new File(told.substring(comma + 1));
+        File recorded = new File(folder, RECORDED + start);
+        if (!isRecorded(recorded)) {
             System.err.println("[copal-run] Nobody wrote down that this Java runs, so it ends");
             Runtime.getRuntime().halt(1);
         }
@@ -36,7 +37,7 @@ public final class Agent {
                 System.err.println("[copal-run] Another server runs in this folder already, so this one ends");
                 Runtime.getRuntime().halt(1);
             }
-            End.watch(folder);
+            End.watch(folder, recorded);
             if (game) {
                 Minecraft.isGame();
             } else {
