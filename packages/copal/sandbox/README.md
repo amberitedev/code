@@ -100,7 +100,7 @@ What every sandbox on Windows still shares:
 On Windows an administrator has to allow this, once per `app_container_name`:
 
 - Connecting to programs outside of the sandbox on the same computer.
-- Reading a Java, or listing the names in a folder above something a sandbox was given, when that folder belongs to an administrator and is not in `Program Files`. Rare.
+- Reading a Java, or listing the names in a folder above something a sandbox was given, when that folder belongs to an administrator and is not in `Program Files`. A folder on another drive that an installer made is one.
 
 No sandbox is let into the top of a drive or `C:\Users`. Java looks there to resolve a path, so on Windows every program with `is_jvm` gets our Java agent, which takes the names directly in those folders from the path instead. What is below is resolved and checked by Java as before. What still works differently in a sandbox:
 

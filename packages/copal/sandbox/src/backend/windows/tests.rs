@@ -73,9 +73,13 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        // `TMP` can be below a folder of an administrator, which would have to open it up for Java.
+        let temporary =
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+                .join("Temp");
         Self {
             identity: format!("CopalSandboxTest.{}", uuid::Uuid::now_v7()),
-            dir: tempfile::tempdir().unwrap(),
+            dir: tempfile::tempdir_in(temporary).unwrap(),
             _turn: turn,
         }
     }
