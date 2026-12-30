@@ -46,7 +46,10 @@ final class SafeWrite {
             // Without this, a power cut can leave the new name with nothing in it.
             force(written.toFile());
             if (!inPlace) {
-                checkedLength(written.toFile());
+                // Another save of this file can have taken it, and then force() made an empty one.
+                if (written.toFile().length() == 0) {
+                    throw new IOException(written + " is gone");
+                }
                 Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException | RuntimeException refused) {
@@ -102,15 +105,6 @@ final class SafeWrite {
         }
     }
 
-    /** Another save of this file can have taken it, and then {@link #force} made an empty one. */
-    private static int checkedLength(File written) throws IOException {
-        long length = written.length();
-        if (length == 0 || length > Integer.MAX_VALUE) {
-            throw new IOException(written + " has " + length + " bytes");
-        }
-        return (int) length;
-    }
-
     /** Makes the file when it is not there. */
     private static void force(File file) throws IOException {
         try (FileOutputStream written = new FileOutputStream(file, true)) {
@@ -120,7 +114,12 @@ final class SafeWrite {
 
     /** As Minecraft would, and with as much room on the disk. */
     private static void overwrite(File written, File file) throws IOException {
-        byte[] saved = new byte[checkedLength(written)];
+        long length = written.length();
+        // The old file is worth more than nothing, and Java holds no more than that at once.
+        if (length == 0 || length > Integer.MAX_VALUE) {
+            throw new IOException(written + " has " + length + " bytes");
+        }
+        byte[] saved = new byte[(int) length];
         try (DataInputStream in = new DataInputStream(new FileInputStream(written))) {
             in.readFully(saved);
         }
