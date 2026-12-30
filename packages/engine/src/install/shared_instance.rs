@@ -1845,6 +1845,41 @@ mod tests {
         assert!(!member.instance.join("saves/Map").exists());
     }
 
+    /// They say who may join and run commands, so a friend's share must not have a say in them.
+    #[tokio::test]
+    async fn a_share_never_writes_or_removes_the_files_a_server_is_run_by() {
+        const CONFIG: &str = CONFIG_FILE_TYPE;
+        let sent = [
+            (CONFIG, "ops.json", "sent"),
+            (CONFIG, "Whitelist.json", "sent"),
+            (CONFIG, "banned-players.json", "sent"),
+            (CONFIG, "banned-ips.json", "sent"),
+            (CONFIG, "server.properties", "sent"),
+            (CONFIG, "eula.txt", "sent"),
+            // What Windows also calls `banned-players.json`.
+            (CONFIG, "BANNED~1.JSO", "sent"),
+            (CONFIG, "config/ops.json", "sent"),
+        ];
+        let server = Member::new(true).await;
+        server.apply(&sent, &[], &[]).await;
+        for (_, path, _) in &sent[..7] {
+            assert_eq!(server.read(path), None, "a new server got {path}");
+        }
+
+        let own = ["ops.json", "whitelist.json", "banned-players.json"];
+        for path in own {
+            server.write(path, "own");
+        }
+        server.write("server.properties", "own");
+        server.apply(&sent, &[], &[]).await;
+        let left = own.map(|path| (path, "own"));
+        server.apply(&[], &[], &left).await;
+        for path in own.into_iter().chain(["server.properties"]) {
+            assert_eq!(server.read(path).as_deref(), Some("own"), "{path}");
+        }
+        assert_eq!(server.read("config/ops.json").as_deref(), Some("sent"));
+    }
+
     /// A data pack goes in the server's world, and the first one makes the folder. A server gets a
     /// share's as Modrinth versions, which are placed at the same moment as this file.
     #[tokio::test]

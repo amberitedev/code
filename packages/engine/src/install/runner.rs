@@ -799,6 +799,7 @@ mod tests {
             "removed_config_files": [
                 { "file_name": "kubejs/a.js", "file_size": 1, "sha1": "" },
                 { "file_name": "saves/map/a.txt", "file_size": 1, "sha1": "" },
+                { "file_name": "ops.json", "file_size": 1, "sha1": "" },
             ],
             "modpack": null,
             "game_version": "1.21.1",
@@ -813,6 +814,7 @@ mod tests {
                 .unwrap();
         let holds = |path: &str| scope.contains(&path.to_owned());
         assert!(holds("kubejs/a.js"), "{scope:?}");
+        assert!(!holds("ops.json"), "no share changes it: {scope:?}");
         assert!(
             !scope
                 .iter()
