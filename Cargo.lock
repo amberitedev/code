@@ -1672,6 +1672,7 @@ dependencies = [
  "bitflags 2.13.2",
  "block2",
  "clap",
+ "copal-run",
  "derive_more 2.1.1",
  "directories",
  "dispatch2",

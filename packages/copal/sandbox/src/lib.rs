@@ -17,6 +17,7 @@ mod backend;
 mod default_path_rules;
 mod error;
 pub mod helper;
+mod local_programs;
 pub mod minecraft;
 mod path_access;
 mod util;
@@ -33,6 +34,7 @@ use derive_more::Debug;
 
 pub use backend::SandboxExitStatus;
 pub use error::SandboxError;
+pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};
 pub use util::SandboxArg;
 
@@ -197,6 +199,12 @@ pub struct SandboxCommand {
     pub extra_environment: BTreeMap<SandboxArg, SandboxArg>,
     /// Allow access to the host network namespace.
     pub allow_network: bool,
+    /// Programs on this computer that the sandbox may connect to.
+    pub local_programs: LocalPrograms,
+    /// (Windows only) Whether the sandbox may connect to every program on this computer. Other
+    /// sandboxes with the same `app_container_name`, and [`SandboxCommand::local_programs`], need no
+    /// permission. This does, from an administrator, once. See [`SandboxCommand::may_elevate`].
+    pub allow_localhost: bool,
     /// Whether the program to run is a Java virtual machine.
     ///
     /// If set, performs some extra platform-specific setup to get the JVM to
@@ -216,7 +224,7 @@ pub struct SandboxCommand {
     /// case are the same label.
     pub label: SandboxArg,
     /// (Windows only) Whether an administrator may be asked for what only they can
-    /// allow: localhost access, and reading a shared folder that belongs to an
+    /// allow: [`SandboxCommand::allow_localhost`], and reading a shared folder that belongs to an
     /// administrator. Windows then shows a prompt. After a no, every start that needs it fails with
     /// [`SandboxError::ElevationRefused`] until this program restarts.
     pub may_elevate: bool,
@@ -259,6 +267,8 @@ impl Default for SandboxCommand {
             passthrough_environment: BTreeSet::new(),
             extra_environment: BTreeMap::new(),
             allow_network: false,
+            local_programs: LocalPrograms::default(),
+            allow_localhost: false,
             is_jvm: false,
             die_with_parent: false,
             stdin: SandboxStdio::Null,

@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths: &paths
       - packages/copal/sandbox/**
+      # The pipes of copal-run, both sides.
+      - packages/copal/run/src/pipe.rs
+      - packages/copal/run/src/dial.rs
+      - packages/copal/run/agent/src/main/java/copal/run/agent/P*.java
       - rust-toolchain.toml
       - .github/workflows/copal-sandbox.yml
   pull_request:

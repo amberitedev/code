@@ -12,7 +12,7 @@ use crate::state::{
 use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
 use copal_install::version::ResolvedVersion as VersionInfo;
 use copal_sandbox::{
-    PathRule, SandboxStdio,
+    LocalPrograms, PathRule, SandboxStdio,
     api::{SandboxApiChild, SandboxApiLauncher, SandboxApiService},
     minecraft::{MinecraftCommand, MinecraftLoggingConfig},
 };
@@ -203,10 +203,16 @@ pub(super) fn prepare_command(
     classpath.push(input.java_agent.clone());
     classpath.extend(input.classpath);
 
+    let mut local_programs = LocalPrograms::default();
+    let rpc_address = if session.child.is_some() {
+        local_programs.allow(input.rpc_address)
+    } else {
+        input.rpc_address
+    };
     let mut jvm_args = input.jvm_args;
     jvm_args.extend([
-        format!("-Dmodrinth.internal.ipc.host={}", input.rpc_address.ip()),
-        format!("-Dmodrinth.internal.ipc.port={}", input.rpc_address.port()),
+        format!("-Dmodrinth.internal.ipc.host={}", rpc_address.ip()),
+        format!("-Dmodrinth.internal.ipc.port={}", rpc_address.port()),
     ]);
 
     // Theseus needs reflective access to the game's main class across modules.
@@ -261,6 +267,7 @@ pub(super) fn prepare_command(
         .push(input.directories.libraries_dir());
     command.read_write_paths = input.granted_paths.read_write;
     command.allow_network = input.allow_network;
+    command.local_programs = local_programs;
     command.path_rules = vec![
         // Holds, unless the data directory was moved, the host's database
         PathRule::HardBlock(input.directories.config_dir.clone()),

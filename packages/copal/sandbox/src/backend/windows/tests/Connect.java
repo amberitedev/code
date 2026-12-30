@@ -1,0 +1,36 @@
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.net.Socket;
+
+/** Says "hello" to each address it is given, several at once, and what comes back until the end. */
+public class Connect {
+    public static void main(String[] args) throws Exception {
+        String[] answers = new String[args.length];
+        Thread[] threads = new Thread[args.length];
+        for (int i = 0; i < args.length; i++) {
+            int at = i;
+            threads[i] = new Thread(() -> answers[at] = ask(args[at]));
+            threads[i].start();
+        }
+        for (int i = 0; i < args.length; i++) {
+            threads[i].join();
+            System.out.println("result:" + answers[i]);
+        }
+    }
+
+    private static String ask(String address) {
+        String[] parts = address.split(":");
+        try (Socket socket = new Socket(parts[0], Integer.parseInt(parts[1]))) {
+            socket.getOutputStream().write("hello".getBytes());
+            socket.shutdownOutput();
+            StringBuilder answer = new StringBuilder();
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            for (int next = in.read(); next != -1; next = in.read()) {
+                answer.append((char) next);
+            }
+            return answer.toString();
+        } catch (IOException e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+}

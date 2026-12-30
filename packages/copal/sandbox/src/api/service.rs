@@ -93,17 +93,16 @@ impl SandboxApiChild {
         self.0.secret.clone()
     }
 
-    pub fn get_port(&self) -> u16 {
-        self.0.port
+    pub fn get_address(&self) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.0.port)
     }
 
     /// Arguments which make the game use the sandbox api, when running it with the
-    /// sandbox agent.
-    pub fn get_jvm_arguments(&self) -> Vec<String> {
-        let port = self.0.port;
+    /// sandbox agent. `address` is the one it has inside of the sandbox.
+    pub fn get_jvm_arguments(&self, address: SocketAddr) -> Vec<String> {
         let mut args = vec![
             format!("-Dmodrinth.sandboxagent.secret={}", self.0.secret),
-            format!("-Dmodrinth.sandboxagent.port={port}"),
+            format!("-Dmodrinth.sandboxagent.address={address}"),
             "-Dmodrinth.sandboxagent.transform.auth=true".to_owned(),
             "-Dmodrinth.sandboxagent.transform.openuri=true".to_owned(),
         ];
@@ -122,11 +121,11 @@ impl SandboxApiChild {
             "-Drealms.environment=local".to_owned(),
             "-Dminecraft.api.env=sandboxauth".to_owned(),
             // used in 26.3 (authlib 10)+
-            format!("-Dminecraft.api.discovery.host=http://127.0.0.1:{port}/sandboxauth/discovery"),
+            format!("-Dminecraft.api.discovery.host=http://{address}/sandboxauth/discovery"),
             // used in 1.16 (authlib 2) - 26.2 (authlib 9)
-            format!("-Dminecraft.api.session.host=http://127.0.0.1:{port}/sandboxauth/session"),
+            format!("-Dminecraft.api.session.host=http://{address}/sandboxauth/session"),
             // used in 1.16 (authlib 2) - 26.2 (authlib 9)
-            format!("-Dminecraft.api.services.host=http://127.0.0.1:{port}/sandboxauth/services"),
+            format!("-Dminecraft.api.services.host=http://{address}/sandboxauth/services"),
             // used in 1.21.9 (authlib 7) - 26.2 (authlib 9)
             "-Dminecraft.api.profiles.host=https://api.mojang.com".to_owned(),
             // used in 1.16 (authlib 2) - 1.20.3 (authlib 5)
@@ -580,6 +579,16 @@ impl SandboxApiService {
                     .await;
             }
             "/sandboxauth/discovery" => {
+                // The one the game reached us at, which can differ from ours in a sandbox.
+                let Some(address) = request
+                    .headers
+                    .iter()
+                    .find(|header| header.name.eq_ignore_ascii_case("Host"))
+                    .and_then(|header| str::from_utf8(header.value).ok())
+                else {
+                    RequestStatus::BadRequest.write(stream).await;
+                    return;
+                };
                 let Ok(discovery) = self.http_client.get("https://discovery.minecraftservices.com/minecraft/client").send().await else {
                     RequestStatus::InternalServerError.write(stream).await;
                     return;
@@ -635,18 +644,16 @@ impl SandboxApiService {
 
                             // Override join with our custom endpoint
                             *endpoint = MinecraftEndpoint {
-                                uri: Some(format!("http://127.0.0.1:{}/sandboxauth/session/session/minecraft/join", self.port).into()),
+                                uri: Some(format!("http://{address}/sandboxauth/session/session/minecraft/join").into()),
                                 valid_uris: None,
                                 other_values: HashMap::default()
                             };
                         } else {
                             // Create new endpoint string
                             let new_endpoint_path: Arc<str> = format!("/sandboxauth/discovered-service/{service_name}/{endpoint_name}").into();
-                            let new_endpoint: Arc<str> = format!(
-                                "http://127.0.0.1:{}{}",
-                                self.port, new_endpoint_path
-                            )
-                            .into();
+                            let new_endpoint: Arc<str> =
+                                format!("http://{address}{new_endpoint_path}")
+                                    .into();
 
                             self.inner
                                 .lock()

@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.lang.instrument.Instrumentation;
 import java.nio.charset.StandardCharsets;
 
@@ -22,6 +23,14 @@ public class SandboxAgent {
 	}
 
 	private static void instrument(Instrumentation inst) {
+        if (System.getProperty(Relay.PIPE) != null) {
+            try {
+                Relay.start();
+            } catch (IOException e) {
+                throw new UncheckedIOException("The sandbox could not listen for connections to its launcher", e);
+            }
+        }
+
         TransformerMap transformerMap = new TransformerMap();
 
         String minecraftVersionJson = readResourceToString("/version.json");

@@ -132,8 +132,13 @@ impl SandboxEnv for AppContainerEnv {
         command: SandboxCommand,
     ) -> Result<crate::SandboxChild> {
         let env = self.clone();
-        crate::backend::run_on_spawn_thread(move || spawn(&env, command))
-            .await?
+        // For the pipes, which belong to it
+        let runtime = tokio::runtime::Handle::current();
+        crate::backend::run_on_spawn_thread(move || {
+            let _runtime = runtime.enter();
+            spawn(&env, command)
+        })
+        .await?
     }
 }
 
@@ -467,7 +472,19 @@ fn spawn(
         to_elevate.apply.push(grant);
     }
 
+    let mut relay = None;
+    ensure!(
+        command.is_jvm || command.local_programs.addresses().is_empty(),
+        "only our Java agent can bring a sandbox to a local program"
+    );
     if command.is_jvm {
+        let mut relay_options = Vec::new();
+        if !command.local_programs.addresses().is_empty() {
+            let (task, options) =
+                super::relay::start(&label_text, &command.local_programs)?;
+            relay = Some(task);
+            relay_options = options;
+        }
         // The program can change this copy, but only for itself
         let agent = create_sandbox_agent(&private_dir)
             .context("writing the Java agent")?;
@@ -485,15 +502,19 @@ fn spawn(
         ];
         command.args.splice(
             0..0,
-            options.map(|(option, value)| {
-                let mut option = OsString::from(option);
-                option.push(value);
-                option.into()
-            }),
+            options
+                .map(|(option, value)| {
+                    let mut option = OsString::from(option);
+                    option.push(value);
+                    option
+                })
+                .into_iter()
+                .chain(relay_options)
+                .map(Into::into),
         );
     }
 
-    if command.allow_network
+    if command.allow_localhost
         && let Err(err) = try_set_network_isolation(&identity.as_psid())
     {
         if !is_access_denied(&err) {
@@ -583,6 +604,7 @@ fn spawn(
         handle: SandboxHandle::AppContainer(handle),
         imp: SandboxChild::AppContainer(AppContainerChild {
             _drag_intercept: drag_intercept,
+            _relay: relay,
             child,
         }),
     };
@@ -672,6 +694,7 @@ fn start_drag_intercept(
 pub(crate) struct AppContainerChild {
     /// Must be dropped before `child`, as its process ID can be reused after that.
     _drag_intercept: Option<DragInterceptHandle>,
+    _relay: Option<tokio::task::JoinSet<()>>,
     child: WindowsChild,
 }
 

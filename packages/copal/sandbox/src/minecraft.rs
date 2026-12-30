@@ -12,7 +12,8 @@ use rand::Rng;
 use sha1::{Digest, Sha1};
 
 use crate::{
-    PathPermission, PathRule, SandboxChild, SandboxCommand, SandboxStdio,
+    LocalPrograms, PathPermission, PathRule, SandboxChild, SandboxCommand,
+    SandboxStdio,
     api::SandboxApiChild,
     default_path_rules::{hard_path_rules, soft_path_rules},
     path_access::PathRules,
@@ -82,6 +83,10 @@ pub struct MinecraftCommand {
     pub path_rules: Vec<PathRule>,
     /// Whether the sandboxed process can access the network.
     pub allow_network: bool,
+    /// Programs on this computer that the game may connect to, besides the sandbox API.
+    pub local_programs: LocalPrograms,
+    /// See [`SandboxCommand::allow_localhost`].
+    pub allow_localhost: bool,
     /// JVM arguments which do not contain sandbox-managed paths.
     ///
     /// Classpath, Java agent, native-library, and logging arguments are generated
@@ -121,6 +126,8 @@ impl Default for MinecraftCommand {
             read_write_paths: Vec::new(),
             path_rules: Vec::new(),
             allow_network: true,
+            local_programs: LocalPrograms::default(),
+            allow_localhost: false,
             jvm_args: Vec::new(),
             main_class: SandboxArg::default(),
             main_class_args: Vec::new(),
@@ -403,6 +410,7 @@ pub async fn setup_minecraft_command(
         );
     }
 
+    let mut local_programs = minecraft.local_programs;
     // Setup sandbox java agent
     if let Some(child) = &minecraft.sandbox_api_child {
         let launcher_files_dir = minecraft
@@ -426,7 +434,10 @@ pub async fn setup_minecraft_command(
             .into(),
         );
 
-        args.extend(child.get_jvm_arguments().into_iter().map(Into::into));
+        let address = local_programs.allow(child.get_address());
+        args.extend(
+            child.get_jvm_arguments(address).into_iter().map(Into::into),
+        );
     }
 
     args.push(CLASSPATH_JVM_ARGUMENT.into());
@@ -543,6 +554,8 @@ pub async fn setup_minecraft_command(
             .collect(),
         extra_environment,
         allow_network: minecraft.allow_network,
+        local_programs,
+        allow_localhost: minecraft.allow_localhost,
         is_jvm: true,
         die_with_parent: true,
         stdin: minecraft.stdin,

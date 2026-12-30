@@ -97,9 +97,11 @@ What every sandbox on Windows still shares:
 - Read-only files passed as shared, such as Java and the game's libraries.
 - Folders that are given to several of them, such as the skins every Minecraft instance downloads into.
 
-On Windows an administrator has to allow this, once per `app_container_name`:
+On Windows a sandbox can't connect to a program outside of it on the same computer, also not by the computer's network address. For the few it needs, such as the launcher itself, put them in `local_programs` and use the address that `LocalPrograms::allow` returns. Our Java agent listens at that address inside of the sandbox, and passes each connection on over a pipe that only this sandbox can open. So this works only for a program with `is_jvm`, and for as long as the program that started the sandbox runs.
 
-- Connecting to programs outside of the sandbox on the same computer.
+An administrator has to allow this, once per `app_container_name`:
+
+- Connecting to every program on the same computer, when `allow_localhost` is set. Without it a game can't join a server that runs outside of a sandbox on the same computer.
 - Reading something shared, such as Java or the libraries, when it belongs to an administrator and is not in `Program Files`. Rare.
 
 No sandbox is let into the top of a drive or `C:\Users`, and nobody is asked for a folder above the sandbox's own that belongs to an administrator, such as a `D:\Games` that an installer made. Java looks in all of them to resolve a path, so on Windows every program with `is_jvm` gets our Java agent. It is told exactly which folders above this sandbox's paths are closed, resolved again at every start, and takes those from there instead of looking. This gives no access: Windows still refuses everything else in them. What is below is resolved and checked by Java as before, links too. What still works differently in a sandbox:

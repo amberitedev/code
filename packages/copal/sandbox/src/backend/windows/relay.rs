@@ -1,0 +1,165 @@
+//! Brings a sandbox to the programs on this computer that it may connect to, without the permission
+//! of an administrator that Windows asks for. Our Java agent listens inside of the sandbox, and
+//! passes each connection on to us over a pipe that only this sandbox can open. `Relay.java` is the
+//! other end.
+
+use std::{ffi::OsString, io, net::SocketAddr, time::Duration};
+
+use anyhow::{Context, Result};
+use copal_run::{Pipe, prove};
+use rand::RngExt;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::TcpStream,
+    task::JoinSet,
+};
+
+use crate::LocalPrograms;
+
+/// More than a game needs, and few enough that it can't use up what this program can open.
+const MAX_CONNECTIONS: usize = 64;
+const PROVE_TIMEOUT: Duration = Duration::from_secs(10);
+const LISTEN_AGAIN: Duration = Duration::from_millis(100);
+
+/// Runs for as long as what it returns is kept. The options are for Java.
+pub(super) fn start(
+    label: &str,
+    programs: &LocalPrograms,
+) -> Result<(JoinSet<()>, Vec<OsString>)> {
+    let name = random_name();
+    let token = random();
+    let addresses = programs
+        .addresses()
+        .iter()
+        .filter_map(|program| {
+            Some(format!("{}:{}", programs.inside()?, program.port()))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let options = [
+        format!("-Dmodrinth.sandboxagent.relay.pipe={name}"),
+        format!("-Dmodrinth.sandboxagent.relay.token={token}"),
+        format!("-Dmodrinth.sandboxagent.relay.addresses={addresses}"),
+    ];
+
+    let first =
+        Pipe::listen(&name, label).context("making a pipe for the sandbox")?;
+    let relay = Relay {
+        token,
+        label: label.to_owned(),
+        programs: programs.addresses().to_vec(),
+    };
+    let mut task = JoinSet::new();
+    task.spawn(relay.run(first, name));
+    Ok((task, options.map(Into::into).into()))
+}
+
+fn random() -> String {
+    format!("{:032x}", rand::rng().random::<u128>())
+}
+
+/// Always as long, which the agent counts on.
+fn random_name() -> String {
+    format!("copal-sandbox-{}", random())
+}
+
+#[derive(Clone)]
+struct Relay {
+    token: String,
+    label: String,
+    programs: Vec<SocketAddr>,
+}
+
+impl Relay {
+    /// Each connection has a pipe of its own.
+    async fn run(self, mut pipe: Pipe, mut name: String) {
+        let mut connections = JoinSet::new();
+        loop {
+            let (sandbox, next) = match self.welcome(pipe, &name).await {
+                Ok(welcomed) => welcomed,
+                Err(err) => {
+                    tracing::debug!("a pipe did not reach the sandbox: {err}");
+                    // The only name that the agent knows.
+                    pipe = self.listen_again(&name).await;
+                    continue;
+                }
+            };
+            (pipe, name) = next;
+            while connections.try_join_next().is_some() {}
+            if connections.len() >= MAX_CONNECTIONS {
+                connections.join_next().await;
+            }
+            let relay = self.clone();
+            connections.spawn(async move {
+                if let Err(err) = relay.connect(sandbox).await {
+                    tracing::debug!("a sandbox's connection ended: {err}");
+                }
+            });
+        }
+    }
+
+    /// Gives the connection and the next pipe. Its name is told only to who has proven itself, because
+    /// everyone on this computer can list the pipes there are, and take a name they can guess.
+    async fn welcome(
+        &self,
+        pipe: Pipe,
+        name: &str,
+    ) -> io::Result<(
+        impl AsyncRead + AsyncWrite + Unpin + Send + use<>,
+        (Pipe, String),
+    )> {
+        let mut sandbox = pipe.opened().await?;
+        tokio::time::timeout(PROVE_TIMEOUT, async {
+            prove(&mut sandbox, name.as_bytes(), &self.token).await?;
+            let next = random_name();
+            let pipe = Pipe::listen(&next, &self.label)?;
+            sandbox.write_all(next.as_bytes()).await?;
+            sandbox.flush().await?;
+            Ok((sandbox, (pipe, next)))
+        })
+        .await?
+    }
+
+    /// It can take a moment before Windows has let go of the one before.
+    async fn listen_again(&self, name: &str) -> Pipe {
+        loop {
+            match Pipe::listen(name, &self.label) {
+                Ok(pipe) => return pipe,
+                Err(err) => tracing::debug!("a pipe is still there: {err}"),
+            }
+            tokio::time::sleep(LISTEN_AGAIN).await;
+        }
+    }
+
+    async fn connect(
+        self,
+        mut sandbox: impl AsyncRead + AsyncWrite + Unpin,
+    ) -> io::Result<()> {
+        let port =
+            tokio::time::timeout(PROVE_TIMEOUT, sandbox.read_u16()).await??;
+        let program = self
+            .programs
+            .iter()
+            .find(|program| program.port() == port)
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let program = TcpStream::connect(program).await?;
+        program.set_nodelay(true)?;
+
+        let (mut from_program, mut to_program) = program.into_split();
+        let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
+        let ask = async {
+            _ = tokio::io::copy(&mut from_sandbox, &mut to_program).await;
+            _ = to_program.shutdown().await;
+        };
+        let answer = async {
+            tokio::io::copy(&mut from_program, &mut to_sandbox).await?;
+            to_sandbox.flush().await
+        };
+        // The sandbox sees the end only once the whole pipe is dropped, so the program decides it.
+        tokio::pin!(answer);
+        tokio::select! {
+            ended = &mut answer => ended,
+            () = ask => answer.await,
+        }
+    }
+}

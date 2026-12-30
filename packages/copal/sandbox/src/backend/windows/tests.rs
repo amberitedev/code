@@ -3,7 +3,7 @@
 use std::{
     ffi::OsStr,
     io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
@@ -13,6 +13,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WIN32_ERROR},
@@ -53,7 +54,9 @@ use super::{
     appcontainer,
     sid::{Sid, wide},
 };
-use crate::{SandboxChild, SandboxCommand, SandboxEnv, SandboxStdio};
+use crate::{
+    LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv, SandboxStdio,
+};
 
 /// The test that a sandbox runs. Outside of one it does nothing.
 const INSIDE: &str = "backend::windows::tests::inside";
@@ -463,6 +466,100 @@ async fn java_finds_its_files_below_a_folder_of_an_administrator() {
     sandbox.finish().await;
 }
 
+/// A program on this computer that answers with its name and what it was told until the end.
+async fn local_program(name: &'static str) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                stream.write_all(name.as_bytes()).await.unwrap();
+                let mut heard = String::new();
+                stream.read_to_string(&mut heard).await.unwrap();
+                let answer = format!(" heard {heard}");
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            });
+        }
+    });
+    address
+}
+
+// Several threads, because these tests wait for a sandbox while the pipes have to go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn java_reaches_only_the_local_programs_it_is_given() {
+    let fixture = Fixture::new();
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let folder = fixture.folder("Game");
+    let program = folder.join("Connect.java");
+    std::fs::write(&program, include_str!("tests/Connect.java")).unwrap();
+    let programs =
+        [local_program("first").await, local_program("second").await];
+    let other = local_program("other").await;
+    let mut local_programs = LocalPrograms::default();
+    let [first, second] =
+        programs.map(|program| local_programs.allow(program).to_string());
+    let command = |label, addresses: &[&str], options: &[&str]| {
+        let mut command = fixture.command(label, &[]);
+        command.is_jvm = true;
+        command.executable = java.join("bin").join("java.exe");
+        command.args = options
+            .iter()
+            .map(|option| (*option).to_owned().into())
+            .chain([program.clone().into()])
+            .chain(addresses.iter().map(|address| (*address).to_owned().into()))
+            .collect();
+        command.shared_read_only_paths.push(java.clone());
+        command.read_write_paths.push(folder.clone());
+        command.allow_network = true;
+        command.local_programs = local_programs.clone();
+        command
+    };
+
+    let mut sandbox = fixture
+        .start(command(
+            "a",
+            &[&first, &second, &first, &other.to_string()],
+            &[],
+        ))
+        .await;
+    for name in ["first", "second", "first"] {
+        assert_eq!(sandbox.next(), format!("{name} heard hello"));
+    }
+    assert_eq!(sandbox.next(), "ConnectException", "another local program");
+    sandbox.finish().await;
+
+    // Later options of Java win, so this agent does not know the token.
+    let mut stranger = fixture
+        .start(command(
+            "a",
+            &[&first],
+            &["-Dmodrinth.sandboxagent.relay.token=wrong"],
+        ))
+        .await;
+    assert!(!stranger.next().contains("heard"));
+    stranger.finish().await;
+}
+
+#[tokio::test]
+async fn a_pipe_is_for_one_sandbox() {
+    let fixture = Fixture::new();
+    let label = appcontainer::label_sid(&fixture.command("a", &[])).unwrap();
+    let name = format!("copal-sandbox-test-{}", uuid::Uuid::now_v7());
+    let _pipe =
+        copal_run::Pipe::listen(&name, &label.to_text().unwrap()).unwrap();
+    let open = action("open-pipe", &name);
+    let make = action("make-pipe", format!("{name}-next"));
+    for (label, expected) in [("b", DENIED), ("a", OK)] {
+        let command = fixture.command(label, &[open.clone(), make.clone()]);
+        let mut sandbox = fixture.start(command).await;
+        assert_eq!(sandbox.next(), expected, "{label}");
+        assert_eq!(sandbox.next(), DENIED, "{label} makes one");
+        sandbox.finish().await;
+    }
+}
+
 #[tokio::test]
 async fn no_sandbox_is_let_into_the_top_folders() {
     let fixture = Fixture::new();
@@ -669,6 +766,14 @@ fn act(
                     Ipv4Addr::LOCALHOST,
                     argument.parse().unwrap(),
                 ))?;
+            }
+            "open-pipe" => {
+                std::fs::File::open(format!(r"\\.\pipe\{argument}-in"))?;
+            }
+            "make-pipe" => {
+                let runtime = tokio::runtime::Runtime::new()?;
+                let _runtime = runtime.enter();
+                copal_run::Pipe::listen(argument, "S-1-15-3-1")?;
             }
             "end-console" => {
                 GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)
