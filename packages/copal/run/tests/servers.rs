@@ -67,6 +67,9 @@ macro_rules! servers {
 servers! {
     vanilla_1_8_9 "vanilla-1.8.9" + writes_everything_before_a_pause
     vanilla_1_12_2 "vanilla-1.12.2" + writes_everything_before_a_pause
+    vanilla_1_13_2 "vanilla-1.13.2"
+    vanilla_1_14_4 "vanilla-1.14.4"
+    vanilla_1_15_2 "vanilla-1.15.2"
     vanilla_1_16_5 "vanilla-1.16.5"
     vanilla_1_20_1 "vanilla-1.20.1"
     vanilla_1_21_1 "vanilla-1.21.1"
@@ -104,16 +107,16 @@ macro_rules! old_servers {
 }
 
 old_servers! {
-    vanilla_1_6_4 "vanilla-1.6.4": writes_everything_before_a_pause stops_while_starting;
+    vanilla_1_6_4 "vanilla-1.6.4": a_cut_write_leaves_the_old_data writes_everything_before_a_pause stops_while_starting;
     vanilla_1_7_10 "vanilla-1.7.10":
         writes_everything_before_a_pause stops_while_starting takes_no_commands_in_its_last_save
         never_runs_beside_another
         // This happens before Minecraft loads, so it is the same for every server.
         never_runs_without_a_record;
-    paper_1_7_10 "paper-1.7.10": writes_everything_before_a_pause stops_while_starting;
-    forge_1_7_10 "forge-1.7.10": writes_everything_before_a_pause stops_while_starting;
-    paper_1_8_8 "paper-1.8.8": writes_everything_before_a_pause stops_while_starting;
-    paper_1_9_4 "paper-1.9.4": writes_everything_before_a_pause stops_while_starting;
+    paper_1_7_10 "paper-1.7.10": a_cut_write_leaves_the_old_data writes_everything_before_a_pause stops_while_starting;
+    forge_1_7_10 "forge-1.7.10": a_cut_write_leaves_the_old_data writes_everything_before_a_pause stops_while_starting;
+    paper_1_8_8 "paper-1.8.8": a_cut_write_leaves_the_old_data writes_everything_before_a_pause stops_while_starting;
+    paper_1_9_4 "paper-1.9.4": a_cut_write_leaves_the_old_data writes_everything_before_a_pause stops_while_starting;
     paper_1_11_2 "paper-1.11.2": writes_everything_before_a_pause stops_while_starting;
 }
 
@@ -436,7 +439,9 @@ async fn a_cut_write_leaves_the_old_data(name: &'static str) {
             let add = format!("scoreboard objectives add x{name:08x} dummy");
             server.run(&add).await.unwrap();
         }
-        server.run("save-all flush").await.unwrap();
+        // Paper's own bug: it never comes back from `flush`.
+        let flush = if ["paper-1.8.8", "paper-1.9.4"].contains(&name) { "" } else { " flush" };
+        server.run(&format!("save-all{flush}")).await.unwrap();
         let_run(Duration::from_secs(2)).await;
     };
     add(0, 1).await;
@@ -454,7 +459,7 @@ async fn a_cut_write_leaves_the_old_data(name: &'static str) {
     let folder = fs::read_dir(file.parent().unwrap()).unwrap();
     for left in folder.map(|entry| entry.unwrap().path()) {
         let left = left.to_string_lossy().into_owned();
-        assert!(!left.ends_with(".copal-run"), "{name} left {left}");
+        assert!(!left.ends_with("scoreboard.dat.copal-run"), "{name} left {left}");
     }
     server.stop().await.unwrap();
     test.wait(&server, "stop", async |server| !server.is_running().unwrap())

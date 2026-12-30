@@ -1,0 +1,76 @@
+name: proof
+# Throwaway: what a power cut does to a world with both saving patches. Never merged.
+on:
+  push:
+    branches: [proof/copal-run-saves]
+permissions:
+  contents: read
+concurrency:
+  group: proof-saves
+  cancel-in-progress: true
+jobs:
+  saved:
+    name: saved data ${{ matrix.power }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - power: vanilla-1.12.2
+            cut: vanilla-1.6.4 paper-1.8.8 paper-1.9.4 paper-1.12.2 vanilla-1.13.2 neoforge-26.4.1 forge-1.21.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: fix/copal-run-safe-saves
+          submodules: true
+          persist-credentials: false
+      - run: |
+          git log --oneline -1; git fetch --depth 1 origin "$GITHUB_SHA"; git checkout FETCH_HEAD -- proof packages/copal/run/tests/servers.rs
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+            25
+      - run: bash proof/servers.sh "$RUNNER_TEMP/servers" ${{ matrix.power }} ${{ matrix.cut }}
+      - run: |
+          mkdir -p "$RUNNER_TEMP/agents"; jar=packages/copal/run/agent/copal-run-agent.jar
+          (cd packages/copal/run/agent && rm copal-run-agent.jar && JAVA_HOME=$JAVA_HOME_21_X64 sh ./gradlew --no-daemon -q shadowJar && cp copal-run-agent.jar "$RUNNER_TEMP/agents/ours.jar" && sha256sum copal-run-agent.jar)
+          (cd packages/copal/run/agent && grep -q "System.setIn(new NoInput());" src/main/java/copal/run/agent/Agent.java && sed -i "/System.setIn(new NoInput());/d" src/main/java/copal/run/agent/Agent.java && rm copal-run-agent.jar && JAVA_HOME=$JAVA_HOME_21_X64 sh ./gradlew --no-daemon -q shadowJar)
+          cp $jar "$RUNNER_TEMP/agents/new.jar"
+          git checkout -- packages/copal/run/agent/src; cp "$RUNNER_TEMP/agents/ours.jar" $jar; rm "$RUNNER_TEMP/agents/ours.jar"
+      - if: matrix.power == 'vanilla-1.12.2'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: agent, path: packages/copal/run/agent/copal-run-agent.jar }
+      - run: |
+          git archive FETCH_HEAD packages/copal/run/agent | tar -x -C "$RUNNER_TEMP"; cd "$RUNNER_TEMP/packages/copal/run/agent"
+          rm copal-run-agent.jar; JAVA_HOME=$JAVA_HOME_21_X64 sh ./gradlew --no-daemon -q shadowJar; sha256sum copal-run-agent.jar
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: agent-players, path: "${{ runner.temp }}/packages/copal/run/agent/copal-run-agent.jar" }
+      - name: The file handling, on Linux
+        if: matrix.power == 'vanilla-1.12.2'
+        run: |
+          mkdir out; $JAVA_HOME_8_X64/bin/javac -nowarn -cp "$RUNNER_TEMP/agents/new.jar" -d out packages/copal/run/agent/src/main/java/copal/run/agent/SafeWrite.java proof/java/*.java
+          for j in $JAVA_HOME_8_X64 $JAVA_HOME_25_X64; do echo "== $j"; $j/bin/java -cp "out:$RUNNER_TEMP/agents/new.jar" copal.run.agent.Files_ | tee files.txt; ! grep WRONG files.txt; $j/bin/java -cp "out:$RUNNER_TEMP/agents/new.jar" copal.run.agent.Cost "$RUNNER_TEMP" 10000 1000; $j/bin/java -cp "out:$RUNNER_TEMP/agents/new.jar" copal.run.agent.Overlap plain; $j/bin/java -cp "out:$RUNNER_TEMP/agents/new.jar" copal.run.agent.Overlap new; done
+      - name: A cut write
+        run: |
+          export COPAL_RUN_SERVERS="$RUNNER_TEMP/servers"
+          filters=(); for s in ${{ matrix.power }} ${{ matrix.cut }}; do filters+=("${s//[-.]/_}::a_cut_write"); done
+          cargo test -p copal-run --locked --test servers -- --test-threads=2 "${filters[@]}" > new.txt 2>&1 || true
+          grep -E "^test |test result|^error|panicked|lost|did not|left" new.txt | cut -c1-300 || tail -40 new.txt
+          sed -n '/^failures:/,$p' new.txt | cut -c1-300 | head -80
+          grep -h "copal-run\]" "$RUNNER_TEMP"/servers/*/run/output.log | sort | uniq -c | cut -c1-300 || true
+          rm -rf "$RUNNER_TEMP"/servers/*/world "$RUNNER_TEMP"/servers/*/run
+          grep -q "test result: ok" new.txt
+      - name: Power cuts
+        if: always()
+        run: |
+          base="$RUNNER_TEMP/power"; mkdir -p "$base"; port=25600
+          for agent in plain new; do
+            port=$((port + 1))
+            sudo PORT=$port python3 proof/power.py "$RUNNER_TEMP/servers/${{ matrix.power }}" $agent 5 "$RUNNER_TEMP/agents" "$base" > "$agent.log" 2>&1 &
+          done
+          wait; tail -n 40 plain.log new.log | cut -c1-900; grep -q 'RESULT.*kill' new.log
