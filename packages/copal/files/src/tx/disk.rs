@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use super::HOME;
 #[cfg(unix)]
 use crate::folder::sync_dir;
-use crate::{Folder, folder::shared, is_held_elsewhere, open_plain};
+use crate::{Folder, folder::shared, is_held_elsewhere};
 
 pub(super) struct Disk {
     pub folder: Folder,
@@ -125,7 +125,15 @@ impl Disk {
                 };
                 let path = at.join(&name);
                 if there == There::Directory {
-                    walk(&dir.open_dir_nofollow(&name)?, &path, found)?;
+                    match dir.open_dir_nofollow(&name) {
+                        Ok(inner) => walk(&inner, &path, found)?,
+                        Err(error)
+                            if error.kind() == io::ErrorKind::NotFound =>
+                        {
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
                 found.insert(path, there);
             }
@@ -139,20 +147,24 @@ impl Disk {
         })
     }
 
-    /// The SHA-256 of the plain file at `path`.
-    pub fn sha256(&self, path: &str) -> io::Result<String> {
-        patient(path, || {
-            let (dir, name) = self.folder.parent(path)?;
-            copy_hashed(&mut open_plain(&dir, name, path)?, &mut io::sink())
-        })
-    }
-
     /// Whether the plain file with this SHA-256 is at `path`.
     pub fn is_file(&self, path: &str, sha256: &str) -> io::Result<bool> {
-        if !matches!(self.look(path)?, There::File { .. }) {
-            return Ok(false);
-        }
-        match self.sha256(path) {
+        let found = patient(path, || {
+            self.folder
+                .open_file(path)?
+                .map(|mut file| copy_hashed(&mut file, &mut io::sink()))
+                .transpose()
+        });
+        match found {
+            Ok(found) => Ok(found.is_some_and(|found| found == sha256)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
             // This account can read what it wrote.
             Err(error)
                 if cfg!(unix)
@@ -160,7 +172,7 @@ impl Disk {
             {
                 Ok(false)
             }
-            found => Ok(found? == sha256),
+            Err(error) => Err(error),
         }
     }
 

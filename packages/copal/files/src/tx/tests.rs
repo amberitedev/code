@@ -550,6 +550,94 @@ async fn a_power_cut_after_a_crash_leaves_the_folder_wholly_old_or_new() {
     }
 }
 
+/// The first process dies, and before the next one cleans up a person uses what it placed.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn what_a_person_does_after_a_crash_survives_a_power_cut() {
+    let mut edits = [0, 0];
+    for lost in [u32::MAX, 0x5555_5555] {
+        // The power goes out before the clean-up, or during it.
+        for cleans in [false, true] {
+            for first in 0.. {
+                let mut finished = false;
+                for second in 0.. {
+                    let dir = tempfile::tempdir().unwrap();
+                    lay(dir.path(), &old());
+                    let power = Power::for_changes(first);
+                    if let Ok(fs) = builder(dir.path(), &power).make().await {
+                        let _ = fs
+                            .with_transaction(async |tx| {
+                                change(tx).await?;
+                                tx.apply().await?;
+                                Err::<(), _>(TxError::Conflict {
+                                    path: "x".into(),
+                                })
+                            })
+                            .await;
+                    }
+                    finished = !power.went_out();
+
+                    let file = dir.path().join("mods/sodium.jar");
+                    let edited = std::fs::read_to_string(&file)
+                        .is_ok_and(|text| text == "sodium 2");
+                    if edited {
+                        std::fs::write(&file, "mine").unwrap();
+                    }
+                    let folder = dir.path().join("shaders/empty");
+                    let added = folder.exists();
+                    if added {
+                        std::fs::write(folder.join("theirs"), "x").unwrap();
+                    }
+                    edits[0] += usize::from(edited);
+                    edits[1] += usize::from(added);
+
+                    let again = Power::for_changes(second);
+                    again.inherit(&power);
+                    if cleans {
+                        let _ = builder(dir.path(), &again).make().await;
+                    }
+                    again.lose_unsynced(dir.path(), lost);
+                    // A conflict is said once, and then the folder is settled.
+                    let _ = builder(dir.path(), &Power::default()).make().await;
+                    fs(dir.path()).await;
+
+                    let mut expected = old();
+                    if edited {
+                        expected.insert(
+                            "mods/sodium.jar".into(),
+                            Some("mine".into()),
+                        );
+                        expected.insert(
+                            "mods/sodium.jar.old".into(),
+                            Some("sodium 1".into()),
+                        );
+                    }
+                    if added {
+                        expected.insert("shaders".into(), None);
+                        expected.insert("shaders/empty".into(), None);
+                        expected.insert(
+                            "shaders/empty/theirs".into(),
+                            Some("x".into()),
+                        );
+                    }
+                    assert_eq!(
+                        tree(dir.path()),
+                        expected,
+                        "{lost:x}, {cleans}, {first}, {second}"
+                    );
+                    if !cleans || !again.went_out() || !(edited || added) {
+                        break;
+                    }
+                }
+                if finished {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(edits.iter().all(|count| *count > 0), "{edits:?}");
+}
+
 /// One change fails and the disk works again, so the folder settles while the program runs.
 #[tokio::test]
 async fn one_failure_anywhere_ends_as_the_caller_is_told() {

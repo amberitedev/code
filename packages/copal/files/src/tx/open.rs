@@ -587,11 +587,12 @@ impl Open {
         origin: &Origin,
         touched: &mut Touched,
     ) -> io::Result<bool> {
+        // Whatever stays where it is has to be on disk before its slot goes.
+        self.moved_before(slot, path, touched)?;
         if self.disk.look(slot)? == There::Nothing {
             let ours = match (self.disk.look(path)?, origin) {
                 // Someone took our file or folder away, and there is nothing of theirs to keep.
                 (There::Nothing, Origin::Staged { .. } | Origin::Directory) => {
-                    self.disk.touch(path, touched)?;
                     return Ok(true);
                 }
                 (There::Directory, Origin::Directory) => {
@@ -617,21 +618,25 @@ impl Open {
                 return Ok(false);
             }
             self.disk.rename(path, slot, touched)?;
-        } else {
-            self.moved_before(slot, path, touched)?;
         }
-        // An edit may have come just before the move, and what is in the slot goes for good.
-        if let Origin::Staged { sha256 } = origin
-            && !self.disk.is_file(slot, sha256)?
-        {
-            self.put_back(slot, path, touched)?;
-            return Ok(false);
+        // What is in the slot goes for good. An edit may have come just before the move, or a power
+        // cut undid the move after someone used what was there.
+        match origin {
+            Origin::Staged { sha256 }
+                if !self.disk.is_file(slot, sha256)? =>
+            {
+                self.put_back(slot, path, touched)?;
+                Ok(false)
+            }
+            Origin::Directory if !self.disk.contents(slot)?.is_empty() => {
+                self.put_back(slot, path, touched)
+            }
+            _ => Ok(true),
         }
-        Ok(true)
     }
 
-    /// Going back found that this move was made already, maybe by a process that died before it was
-    /// on disk.
+    /// Have the next sync cover a move between `slot` and `path` that may be made already but not
+    /// be on disk, as when the process that made it died.
     fn moved_before(
         &self,
         slot: &str,
