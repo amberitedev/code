@@ -21,7 +21,7 @@ public final class Proof {
 
     /**
      * The address is the port or the name of the pipe. It is part of the proof, so that no program can
-     * sit in between and pass it on.
+     * sit in between and pass it on. There is no time limit.
      */
     public static void prove(DataInputStream in, OutputStream out, byte[] address, byte[] token)
             throws IOException, GeneralSecurityException {
