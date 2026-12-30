@@ -31,9 +31,8 @@ use super::engine_rpcs::{
 use super::shared::{
     cause, die, fail, from_wire, problem, to_engine_project_type, to_wire,
 };
-use super::{
-    EngineRpcs, Handlers, input_reason, inside_instance, streams, unary,
-};
+use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
+use crate::instances::content_groups::ContentGroupError;
 use crate::util::io::IOError;
 use crate::{
     Engine, instance,
@@ -151,13 +150,14 @@ fn busy<E: From<FileBusy>>(
     })
 }
 
-/// A content group call the engine refused, which every `InputError` of those calls is.
 fn group_failure<E: From<ContentGroupRefused>>(
-    error: crate::Error,
+    error: ContentGroupError,
 ) -> Failure<E> {
-    match input_reason(&error) {
-        Some(reason) => fail(ContentGroupRefused { reason }),
-        None => other(&error),
+    match error {
+        ContentGroupError::Database(error) => other(&error.into()),
+        refused => fail(ContentGroupRefused {
+            reason: refused.to_string(),
+        }),
     }
 }
 
@@ -665,8 +665,7 @@ impl Handlers {
         let rpc = self.clone();
         stream::once(async move {
             rpc.on_existing_instance(&call, &instance_id).await?;
-            let groups =
-                instance::watch_content_groups(&rpc.engine, &instance_id);
+            let groups = rpc.engine.content_groups.watch(&instance_id);
             Ok::<_, Failure<WatchContentGroupsError>>(groups.map(
                 move |groups| match groups {
                     Ok(Some(groups)) => Ok(groups),
@@ -691,15 +690,16 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<ContentGroup, Failure<CreateContentGroupError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        instance::create_content_group(
-            &self.engine,
-            &instance_id,
-            to_engine_project_type(project_type),
-            &name,
-            item_keys,
-        )
-        .await
-        .map_err(group_failure)
+        self.engine
+            .content_groups
+            .create(
+                &instance_id,
+                to_engine_project_type(project_type),
+                &name,
+                item_keys,
+            )
+            .await
+            .map_err(group_failure)
     }
 
     async fn rename_content_group(
@@ -712,14 +712,11 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<RenameContentGroupError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        instance::rename_content_group(
-            &self.engine,
-            &instance_id,
-            &group_id,
-            &name,
-        )
-        .await
-        .map_err(group_failure)
+        self.engine
+            .content_groups
+            .rename(&instance_id, &group_id, &name)
+            .await
+            .map_err(group_failure)
     }
 
     async fn delete_content_group(
@@ -731,7 +728,9 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<DeleteContentGroupError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        instance::delete_content_group(&self.engine, &instance_id, &group_id)
+        self.engine
+            .content_groups
+            .delete(&instance_id, &group_id)
             .await
             .map_err(group_failure)
     }
@@ -746,14 +745,15 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<OrderContentGroupsError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        instance::set_content_group_order(
-            &self.engine,
-            &instance_id,
-            to_engine_project_type(project_type),
-            &group_ids,
-        )
-        .await
-        .map_err(group_failure)
+        self.engine
+            .content_groups
+            .set_order(
+                &instance_id,
+                to_engine_project_type(project_type),
+                &group_ids,
+            )
+            .await
+            .map_err(group_failure)
     }
 
     async fn set_content_group(
@@ -767,15 +767,16 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<SetContentGroupError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        instance::set_content_group_memberships(
-            &self.engine,
-            &instance_id,
-            to_engine_project_type(project_type),
-            item_keys,
-            group_id.as_deref(),
-        )
-        .await
-        .map_err(group_failure)
+        self.engine
+            .content_groups
+            .move_items(
+                &instance_id,
+                to_engine_project_type(project_type),
+                item_keys,
+                group_id.as_deref(),
+            )
+            .await
+            .map_err(group_failure)
     }
 }
 

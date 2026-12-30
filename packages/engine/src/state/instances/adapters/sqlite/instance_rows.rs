@@ -1078,40 +1078,6 @@ async fn insert_server(
     Ok(())
 }
 
-/// Links the server to a player's instance, or with no `parent_id` unlinks it. Its content stays
-/// either way.
-pub(crate) async fn set_server_parent(
-    server_id: &str,
-    parent_id: Option<&str>,
-    pool: &SqliteClient,
-) -> crate::Result<()> {
-    sqlx::query!(
-        "UPDATE instance_links SET parent_instance_id = ? WHERE instance_id = ?",
-        parent_id,
-        server_id,
-    )
-    .execute(pool)
-    .await?;
-
-    Ok(())
-}
-
-pub(crate) async fn has_servers(
-    instance_id: &str,
-    pool: &SqliteClient,
-) -> crate::Result<bool> {
-    Ok(sqlx::query_scalar!(
-        r#"
-		SELECT EXISTS (
-			SELECT 1 FROM instance_links WHERE parent_instance_id = ?
-		) AS "found!: bool"
-		"#,
-        instance_id,
-    )
-    .fetch_one(pool)
-    .await?)
-}
-
 /// Changes everything but the kind, which is fixed.
 pub(crate) async fn update_instance(
     instance: &Instance,

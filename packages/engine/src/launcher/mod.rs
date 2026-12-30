@@ -446,7 +446,7 @@ async fn install_minecraft_inner(
         &state.pool,
     )
     .await?;
-    crate::changes::instance(state, &instance.id);
+    crate::changes::instance(&state.pool, &instance.id);
 
     let result = Box::pin(async {
 		let instance_path =
@@ -805,7 +805,7 @@ async fn install_minecraft_inner(
 			&state.pool,
 		)
 		.await?;
-		crate::changes::instance(state, &instance.id);
+		crate::changes::instance(&state.pool, &instance.id);
 	}
     if let Some(loading_bar) = &loading_bar {
         emit_loading(loading_bar, 1.0, Some("Finished installing"))?;
@@ -829,7 +829,7 @@ async fn install_minecraft_inner(
                 instance.id
             );
         } else {
-            crate::changes::instance(state, &instance.id);
+            crate::changes::instance(&state.pool, &instance.id);
         }
     }
 

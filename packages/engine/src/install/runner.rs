@@ -208,7 +208,7 @@ pub(crate) async fn apply_post_install_edit(
         },
     )
     .await?;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }
@@ -751,7 +751,7 @@ pub(crate) async fn lock_instance(
                 &state.pool,
             )
             .await?;
-            crate::changes::instance(state, instance_id);
+            crate::changes::instance(&state.pool, instance_id);
 
             Ok(())
         })

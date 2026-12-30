@@ -272,7 +272,7 @@ pub async fn edit_generated_icon_if_empty(
         );
     }
 
-    crate::changes::instance(state, &instance.id);
+    crate::changes::instance(&state.pool, &instance.id);
 
     Ok(Some(icon_path))
 }
@@ -386,7 +386,7 @@ async fn apply_instance_icon(
         );
     }
 
-    crate::changes::instance(state, &instance.id);
+    crate::changes::instance(&state.pool, &instance.id);
 
     Ok(())
 }

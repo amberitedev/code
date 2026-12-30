@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT parent_instance_id FROM instance_links WHERE instance_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "parent_instance_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instance_links",
+            "name": "parent_instance_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "8c1cf1366ecd0a0750159f31a249d8c17fbd274841dc3e663f604100596a7421"
+}

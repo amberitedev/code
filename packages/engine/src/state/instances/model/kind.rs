@@ -101,14 +101,3 @@ pub enum AccessState {
     Open,
     Closed,
 }
-
-/// Why an instance's servers keep it from a change, or a link is not made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ServerLinkError {
-    #[error("the instance has servers: delete or unlink them first")]
-    HasServers,
-    #[error("only a server links to an instance")]
-    NotAServer,
-    #[error("a server links only to a player's instance")]
-    NotAClient,
-}

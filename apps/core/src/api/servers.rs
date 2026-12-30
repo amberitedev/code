@@ -642,7 +642,7 @@ pub(super) async fn finish_job(
     let id = hold.id().to_owned();
     engine::install::idle(&state.engine, &id).await;
     drop(hold);
-    engine::changes::instance(&state.engine, &id);
+    engine::changes::instance(state.engine.pool(), &id);
 }
 
 #[cfg(test)]

@@ -22,7 +22,7 @@ pub mod data {
         InstanceMetadata, InstanceSyncedOption, InstanceSyncedOptions,
         InstanceTabVisibility, JavaVersion, LinkedModpackInfo, MemorySettings,
         ModLoader, OwnerType, ProcessMetadata, ProjectType, SandboxMode,
-        SandboxOverrides, SandboxSettings, ServerConfig, ServerLinkError,
+        SandboxOverrides, SandboxSettings, ServerConfig,
         SharedInstanceAttachment, SharedInstanceRole, WindowSize,
     };
 }

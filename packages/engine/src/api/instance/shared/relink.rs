@@ -63,7 +63,7 @@ pub async fn relink_shared_instance(
             &state.pool,
         )
         .await?;
-        crate::changes::instance(state, instance_id);
+        crate::changes::instance(&state.pool, instance_id);
         crate::changes::share(state, instance_id);
 
         Ok(())

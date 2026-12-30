@@ -2,6 +2,8 @@
 use crate::access::BoxFuture;
 use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
 use crate::feeds::Feeds;
+use crate::instances::content_groups::ContentGroups;
+use crate::instances::links::Links;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
@@ -409,6 +411,9 @@ pub struct Engine {
 
     pub feeds: Feeds,
 
+    pub content_groups: ContentGroups,
+    pub links: Links,
+
     pub sessions: Sessions,
 
     pub modrinth: crate::modrinth::Modrinth,
@@ -546,6 +551,8 @@ impl Engine {
                 uploads,
                 kinds: crate::kinds::Kinds::default(),
                 process_manager: ProcessManager::new(),
+                content_groups: ContentGroups::new(pool.clone()),
+                links: Links::new(pool.clone()),
                 pool,
                 file_watcher,
                 feeds,

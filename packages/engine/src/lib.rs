@@ -24,6 +24,7 @@ pub mod changes;
 mod error;
 pub mod feeds;
 pub mod install;
+pub mod instances;
 mod kinds;
 mod launcher;
 pub mod modrinth;

@@ -2,7 +2,7 @@ use crate::ErrorKind;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     CreateInstance, EditInstance, Engine, InstanceKind, InstanceLink,
-    InstanceMetadata, ModLoader, ServerLinkError,
+    InstanceMetadata, ModLoader,
 };
 
 use std::future::Future;
@@ -71,7 +71,7 @@ async fn create_inner(
     .await?;
 
     let result = async {
-        crate::changes::instance(state, &instance.id);
+        crate::changes::instance(&state.pool, &instance.id);
 
         crate::state::get_instance(&instance.id, &state.pool)
             .await?
@@ -115,67 +115,18 @@ pub async fn edit(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
 
-    crate::changes::instance(state, &instance.instance.id);
+    crate::changes::instance(&state.pool, &instance.instance.id);
 
     Ok(instance)
 }
 
-/// Links the server to a player's instance, which cannot be deleted while it has servers. Fails
-/// with [`ServerLinkError`] when either is not what the link takes.
-pub async fn link_server(
-    state: &Engine,
-    server_id: &str,
-    instance_id: &str,
-) -> crate::Result<()> {
-    set_server_parent(state, server_id, Some(instance_id)).await
-}
-
-/// Lets the server stand alone, with everything in it as it is.
-pub async fn unlink_server(
-    state: &Engine,
-    server_id: &str,
-) -> crate::Result<()> {
-    set_server_parent(state, server_id, None).await
-}
-
-async fn set_server_parent(
-    state: &Engine,
-    server_id: &str,
-    parent_id: Option<&str>,
-) -> crate::Result<()> {
-    let server = crate::state::get_instance(server_id, &state.pool)
-        .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    if server.instance.kind.is_client() {
-        return Err(ServerLinkError::NotAServer.into());
-    }
-    if let Some(id) = parent_id {
-        let parent = instance_rows::get_instance_by_id(id, &state.pool)
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-        if parent.kind.is_server() {
-            return Err(ServerLinkError::NotAClient.into());
-        }
-    }
-    instance_rows::set_server_parent(server_id, parent_id, &state.pool).await?;
-    for id in [Some(server_id), server.parent_id.as_deref(), parent_id]
-        .into_iter()
-        .flatten()
-    {
-        crate::changes::instance(state, id);
-    }
-    Ok(())
-}
-
-/// Fails with [`ServerLinkError::HasServers`] while servers are linked to the instance.
+/// Fails with [`LinkError::HasServers`](crate::instances::links::LinkError) while servers are linked to the instance.
 #[tracing::instrument(skip(state))]
 pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
     let instance =
         instance_rows::get_instance_display_info(instance_id, &state.pool)
             .await?;
-    if instance_rows::has_servers(instance_id, &state.pool).await? {
-        return Err(ServerLinkError::HasServers.into());
-    }
+    state.links.ensure_no_servers(instance_id).await?;
     state.workflows.cancel_for_instance(instance_id).await;
     if instance_rows::get_instance_by_id(instance_id, &state.pool)
         .await?
@@ -187,8 +138,8 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
         .await?;
 
     if let Some(instance) = instance {
-        crate::changes::instance(state, &instance.id);
-        crate::changes::content_groups(state, &instance.id);
+        crate::changes::instance(&state.pool, &instance.id);
+        crate::changes::content_groups(&state.pool, &instance.id);
     }
 
     Ok(())
@@ -197,16 +148,13 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instances::links::{self, LinkError};
     use crate::state::instances::adapters::sqlite::content_rows;
     use crate::state::tests::{add_instance, add_server, engine, write};
     use crate::state::{
         AccessState, AppliedContentSetPatch, AutoStart, ClientConfig,
         ServerConfig,
     };
-
-    fn refusal(result: crate::Result<()>) -> Option<ServerLinkError> {
-        result.unwrap_err().downcast_ref().copied()
-    }
 
     #[tokio::test]
     async fn an_instance_stays_while_it_has_servers_and_unlinking_keeps_theirs()
@@ -232,27 +180,25 @@ mod tests {
         };
         assert_eq!(addons().await, 1);
 
-        link_server(&engine, "server", "player").await.unwrap();
+        engine.links.link("server", "player").await.unwrap();
 
-        assert_eq!(
-            refusal(link_server(&engine, "other", "server").await),
-            Some(ServerLinkError::NotAClient)
-        );
-        assert_eq!(
-            refusal(link_server(&engine, "player", "player").await),
-            Some(ServerLinkError::NotAServer)
-        );
-        assert_eq!(
-            refusal(remove(&engine, "player").await),
-            Some(ServerLinkError::HasServers)
-        );
+        assert!(matches!(
+            engine.links.link("other", "server").await,
+            Err(LinkError::NotAClient)
+        ));
+        assert!(matches!(
+            engine.links.link("player", "player").await,
+            Err(LinkError::NotAServer)
+        ));
+        let refused = remove(&engine, "player").await.unwrap_err();
+        assert!(matches!(
+            refused.downcast_ref(),
+            Some(LinkError::HasServers)
+        ));
         for (child, parent) in [("other", "server"), ("player", "player")] {
-            let linked = instance_rows::set_server_parent(
-                child,
-                Some(parent),
-                &engine.pool,
-            )
-            .await;
+            let linked =
+                links::rows::set_parent(child, Some(parent), &engine.pool)
+                    .await;
             assert!(linked.is_err(), "{child} was linked to {parent}");
         }
         // A removal that skips the check is stopped by the database, before any file goes.
@@ -263,7 +209,7 @@ mod tests {
         );
         assert!(world.exists());
 
-        unlink_server(&engine, "server").await.unwrap();
+        engine.links.unlink("server").await.unwrap();
         assert_eq!(addons().await, 1);
         assert!(addon.exists());
         remove(&engine, "player").await.unwrap();
@@ -278,7 +224,7 @@ mod tests {
         let engine = engine(dir.path().to_path_buf()).await;
         add_instance(&engine, "player", "Player").await;
         add_server(&engine, "server", "Server", 25565).await;
-        link_server(&engine, "server", "player").await.unwrap();
+        engine.links.link("server", "player").await.unwrap();
 
         let pack = InstanceLink::ModrinthModpack {
             project_id: "project".into(),

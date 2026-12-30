@@ -76,7 +76,7 @@ pub async fn dismiss_shared_instance_restored_notice(
         &state.pool,
     )
     .await?;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }
@@ -399,7 +399,7 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
             &state.pool,
         )
         .await?;
-        crate::changes::instance(state, instance_id);
+        crate::changes::instance(&state.pool, instance_id);
     }
 
     if let Some(share) = &read.share
@@ -593,7 +593,7 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
             }
         }
     }
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }
