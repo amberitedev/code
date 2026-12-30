@@ -372,6 +372,8 @@ async fn writes_everything_before_a_pause(name: &'static str) {
     assert_eq!(server.exit_code(), Some(0));
     assert_eq!(test.ended().await, End::Stopped);
     assert!(written().unwrap() > paused, "{name} did not save");
+    let output = fs::read_to_string(server.output()).unwrap();
+    assert!(!output.contains("Unknown command"), "{name}: {output}");
 }
 
 /// How many chunks the files of a world's first dimension hold. Each starts with where its chunks

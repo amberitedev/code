@@ -253,6 +253,10 @@ final class Minecraft {
         Object craftServer = Class.forName("org.bukkit.Bukkit", true, bukkit).getMethod("getServer").invoke(null);
         String name = craftServer.getClass().getPackage().getName() + ".command.CraftRemoteConsoleCommandSender";
         Constructor<?> constructor = Class.forName(name, true, bukkit).getConstructors()[0];
+        if (constructor.getParameterTypes().length == 0) {
+            // Up to at least 1.8.8.
+            return constructor.newInstance();
+        }
         for (Class<?> type = server.getClass(); type != null; type = type.getSuperclass()) {
             for (Field field : type.getDeclaredFields()) {
                 if (field.getType() == constructor.getParameterTypes()[0]) {

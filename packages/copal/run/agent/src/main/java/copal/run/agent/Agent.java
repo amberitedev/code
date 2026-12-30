@@ -41,6 +41,7 @@ public final class Agent {
             if (game) {
                 Minecraft.isGame();
             } else {
+                System.setIn(new NoInput());
                 instrumentation.addTransformer(new ServerTransformer());
                 instrumentation.addTransformer(new SavingTransformer());
                 instrumentation.addTransformer(new ChunkWriter());
