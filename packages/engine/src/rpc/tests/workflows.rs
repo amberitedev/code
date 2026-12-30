@@ -1152,12 +1152,7 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
         }],
     }))
     .unwrap();
-    CachedEntry::upsert_many(
-        &[CacheValue::MinecraftManifest(catalog).get_entry()],
-        &engine.pool,
-    )
-    .await
-    .unwrap();
+    engine.game_versions.save_minecraft(catalog).await;
 
     let packs = [
         (
