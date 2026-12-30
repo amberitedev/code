@@ -222,7 +222,7 @@ pub(super) async fn reconstruct_modpack_servers(
         if let Some(index) = selected {
             let mut bytes = Vec::new();
             archive.by_index(index)?.read_to_end(&mut bytes)?;
-            servers_from_bytes(bytes)
+            Ok(servers_from_bytes(bytes)?)
         } else {
             Ok(Vec::new())
         }

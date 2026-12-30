@@ -15,11 +15,12 @@ use super::engine_rpcs::{
     ResetWorldIconError, SetWorldDisplayStatus, SetWorldDisplayStatusError,
     WatchInstanceWorlds, WatchInstanceWorldsError,
 };
-use super::shared::{cause, die, fail, problem};
+use super::shared::{cause, die, fail};
 use super::{EngineRpcs, Handlers, defect, streams, unary};
+use crate::instances::worlds::WorldsError;
 use crate::launcher::read_protocol_version_from_jar;
 use crate::server_address::{parse_server_address, resolve_server_address};
-use crate::server_list::{self, ServerListProblem};
+use crate::server_list::{self, ServerListError};
 use crate::state::{InstanceMetadata, ModLoader};
 
 import!({
@@ -305,11 +306,11 @@ impl Handlers {
             .lists()
             .desync_server(&instance_id, &server_id, mode)
             .await
-            .map_err(|error| match problem(&error) {
-                Some(ServerListProblem::NotSyncing) => {
+            .map_err(|error| match error {
+                ServerListError::NotSyncing => {
                     fail(InstanceNotSyncing { instance_id })
                 }
-                Some(ServerListProblem::NoSyncedServer) => {
+                ServerListError::NoSyncedServer => {
                     fail(SyncedServerNotFound { server_id })
                 }
                 _ => defect(error),
@@ -339,8 +340,8 @@ impl Handlers {
                 pack_status,
             )
             .await
-            .map_err(|error| match problem(&error) {
-                Some(ServerListProblem::NoServerThere) => {
+            .map_err(|error| match error {
+                WorldsError::Servers(ServerListError::NoServerThere) => {
                     fail(ServerNotFound { index })
                 }
                 _ => list_failure(error),
@@ -358,8 +359,8 @@ impl Handlers {
             .worlds
             .remove_server(&instance_id, index as usize)
             .await
-            .map_err(|error| match problem(&error) {
-                Some(ServerListProblem::NoServerThere) => {
+            .map_err(|error| match error {
+                WorldsError::Servers(ServerListError::NoServerThere) => {
                     fail(ServerNotFound { index })
                 }
                 _ => list_failure(error),
@@ -402,11 +403,13 @@ impl Handlers {
 
 /// A failure of a call on the instance's server list: its `servers.dat` is damaged, or the call
 /// has no typed error for it.
-fn list_failure<E: From<InvalidServerList>>(error: crate::Error) -> Failure<E> {
-    match problem(&error) {
-        Some(ServerListProblem::Damaged) => fail(InvalidServerList {
-            cause: cause(&error),
-        }),
+fn list_failure<E: From<InvalidServerList>>(error: WorldsError) -> Failure<E> {
+    match error {
+        WorldsError::Servers(ServerListError::Damaged(_)) => {
+            fail(InvalidServerList {
+                cause: cause(&error),
+            })
+        }
         _ => defect(error),
     }
 }

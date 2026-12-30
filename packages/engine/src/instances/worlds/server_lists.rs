@@ -8,7 +8,9 @@ use quartz_nbt::NbtCompound;
 use uuid::Uuid;
 
 use crate::access::BoxFuture;
-use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
+use crate::api::server_list::{
+    self, DesyncServerMode, ServerListError, ServerRecord,
+};
 use crate::state::InstanceMetadata;
 
 /// When this machine last joined each server of an instance, by host and port.
@@ -22,7 +24,7 @@ pub trait ServerLists: Send + Sync {
     fn server_joins<'a>(
         &'a self,
         _instance_id: &'a str,
-    ) -> BoxFuture<'a, crate::Result<ServerJoins>> {
+    ) -> BoxFuture<'a, Result<ServerJoins, ServerListError>> {
         Box::pin(async { Ok(ServerJoins::new()) })
     }
 
@@ -42,7 +44,7 @@ pub trait ServerLists: Send + Sync {
         &'a self,
         _instance: &'a InstanceMetadata,
         file: &'a Path,
-    ) -> BoxFuture<'a, crate::Result<Vec<ServerRecord>>> {
+    ) -> BoxFuture<'a, Result<Vec<ServerRecord>, ServerListError>> {
         Box::pin(async move { server_list::list_local(file).await })
     }
 
@@ -52,7 +54,7 @@ pub trait ServerLists: Send + Sync {
         _instance: &'a InstanceMetadata,
         file: &'a Path,
         data: NbtCompound,
-    ) -> BoxFuture<'a, crate::Result<String>> {
+    ) -> BoxFuture<'a, Result<String, ServerListError>> {
         Box::pin(async move {
             server_list::add_local(file, data).await?;
             Ok(Uuid::new_v4().to_string())
@@ -65,7 +67,7 @@ pub trait ServerLists: Send + Sync {
         _instance: &'a InstanceMetadata,
         file: &'a Path,
         data: NbtCompound,
-    ) -> BoxFuture<'a, crate::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
             let address = server_list::server_identity_address(&data);
             let listed =
@@ -87,7 +89,7 @@ pub trait ServerLists: Send + Sync {
         name: String,
         address: String,
         accept_textures: Option<bool>,
-    ) -> BoxFuture<'a, crate::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
             server_list::update_local(
                 file,
@@ -105,7 +107,7 @@ pub trait ServerLists: Send + Sync {
         _instance: &'a InstanceMetadata,
         file: &'a Path,
         index: usize,
-    ) -> BoxFuture<'a, crate::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move { server_list::remove_local(file, index).await })
     }
 
@@ -113,7 +115,7 @@ pub trait ServerLists: Send + Sync {
     fn remove_managed_servers<'a>(
         &'a self,
         _instance_id: &'a str,
-    ) -> BoxFuture<'a, crate::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async { Ok(()) })
     }
 
@@ -121,7 +123,7 @@ pub trait ServerLists: Send + Sync {
     fn discard_modpack_servers<'a>(
         &'a self,
         _instance_id: &'a str,
-    ) -> BoxFuture<'a, crate::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async { Ok(()) })
     }
 
@@ -130,13 +132,8 @@ pub trait ServerLists: Send + Sync {
         _instance_id: &'a str,
         _server_id: &'a str,
         _mode: DesyncServerMode,
-    ) -> BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async {
-            Err(crate::ErrorKind::InputError(
-                "server syncing is not available".to_string(),
-            )
-            .into())
-        })
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
+        Box::pin(async { Err(ServerListError::NotSyncing) })
     }
 }
 

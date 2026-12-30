@@ -25,7 +25,7 @@ use super::{
 use crate::Engine;
 use crate::access::BoxFuture;
 use crate::instances::worlds::{ServerJoins, ServerLists};
-use crate::server_list::{DesyncServerMode as Mode, ServerListProblem};
+use crate::server_list::{DesyncServerMode as Mode, ServerListError};
 use crate::state::tests::{add_instance, config, engine};
 
 rsfx::import!({
@@ -353,13 +353,12 @@ impl ServerLists for Refusing {
         _: &'a str,
         server_id: &'a str,
         _: Mode,
-    ) -> BoxFuture<'a, crate::Result<()>> {
+    ) -> BoxFuture<'a, Result<(), ServerListError>> {
         Box::pin(async move {
             Err(match server_id {
-                "unsynced" => ServerListProblem::NoSyncedServer,
-                _ => ServerListProblem::NotSyncing,
-            }
-            .into())
+                "unsynced" => ServerListError::NoSyncedServer,
+                _ => ServerListError::NotSyncing,
+            })
         })
     }
 }
@@ -417,7 +416,7 @@ impl ServerLists for Joins {
     fn server_joins<'a>(
         &'a self,
         _: &'a str,
-    ) -> BoxFuture<'a, crate::Result<ServerJoins>> {
+    ) -> BoxFuture<'a, Result<ServerJoins, ServerListError>> {
         Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
     }
 

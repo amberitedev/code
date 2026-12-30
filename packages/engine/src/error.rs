@@ -1,5 +1,7 @@
 //! Theseus error type
 use crate::data::ModLoader;
+use crate::instances::worlds::WorldsError;
+use crate::server_list::ServerListError;
 use crate::state::instances::RecordError;
 use crate::util;
 use crate::util::io::IOError;
@@ -400,6 +402,13 @@ pub fn error_kinds(error: &Error) -> impl Iterator<Item = &ErrorKind> {
 }
 
 pub fn error_code(error: &Error) -> &'static str {
+    let servers = match error.downcast_ref() {
+        Some(WorldsError::Servers(error)) => Some(error),
+        _ => error.downcast_ref::<ServerListError>(),
+    };
+    if let Some(ServerListError::Host(error)) = servers {
+        return error_code(error);
+    }
     let permission_denied = error.chain().any(|cause| {
         // Transparent, so the chain does not have the error inside it.
         let io = match cause.downcast_ref() {
@@ -445,9 +454,13 @@ pub fn error_code(error: &Error) -> &'static str {
     } else if let Some(error) = error.downcast_ref::<InstallError>() {
         install_error_code(error)
     } else if let Some(error) = error.downcast_ref::<RecordError>() {
+        record_error_code(error)
+    } else if let Some(WorldsError::Records(error)) = error.downcast_ref() {
+        record_error_code(error)
+    } else if let Some(error) = servers {
         match error {
-            RecordError::Database(_) => "database_error",
-            RecordError::Json(_) => "parse_error",
+            ServerListError::Files(_) => "filesystem_error",
+            ServerListError::Damaged(_) => "parse_error",
             _ => "internal_error",
         }
     } else if error.is::<ZipError>() {
@@ -470,6 +483,14 @@ pub fn error_code(error: &Error) -> &'static str {
         "database_error"
     } else {
         "internal_error"
+    }
+}
+
+fn record_error_code(error: &RecordError) -> &'static str {
+    match error {
+        RecordError::Database(_) => "database_error",
+        RecordError::Json(_) => "parse_error",
+        _ => "internal_error",
     }
 }
 
