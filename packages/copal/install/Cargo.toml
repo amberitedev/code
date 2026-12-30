@@ -19,7 +19,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["fs", "rt"] }
+tokio = { workspace = true, features = ["fs", "process", "rt"] }
 tracing = { workspace = true }
 url = { workspace = true, features = ["serde"] }
 zip = { workspace = true }

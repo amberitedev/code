@@ -1134,7 +1134,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
     crate::launcher::install_minecraft_for_instance_id_with_reporter(
         &instance_id,
         false,
-        Some(reporter.clone()),
+        reporter.clone(),
         state,
     )
     .await?;

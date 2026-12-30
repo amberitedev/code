@@ -1,13 +1,20 @@
 //! The version info a game or a server starts from: Mojang's, with its loader's on top.
 
-use crate::InstallError;
-use crate::meta::minecraft::VersionManifest;
+use std::path::PathBuf;
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::download::{DownloadError, Downloads, Existing, json, save};
+use crate::folders::Folders;
+use crate::loaders::PickedLoader;
+use crate::meta::minecraft::{Version, VersionManifest};
 use crate::meta::profile::{
     DUMMY_REPLACE_STRING, Processor, ProfileMetadata, ServerProfile,
     SidedDataEntry,
 };
-use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use crate::{InstallError, Side};
 
 /// Resolved launch metadata, serialized in the installed version-cache format.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,6 +54,121 @@ impl std::ops::DerefMut for ResolvedVersion {
     }
 }
 
+impl ResolvedVersion {
+    /// The Java it runs on.
+    pub fn java_major(&self) -> u32 {
+        self.java_version
+            .as_ref()
+            .map_or(8, |java| java.major_version)
+    }
+}
+
+/// Version info to load: Minecraft's, with its loader's on top.
+pub struct VersionInfo<'a> {
+    pub folders: &'a Folders,
+    pub game: &'a Version,
+    pub loader: Option<&'a PickedLoader>,
+    pub side: Side,
+    /// Where the [`ServerProfile`]s of Forge and NeoForge are: a link or a folder that ends in a
+    /// slash, with the paths of launcher-meta below it.
+    pub server_profiles: &'a str,
+}
+
+impl VersionInfo<'_> {
+    pub fn id(&self) -> String {
+        match self.loader {
+            Some(loader) => format!("{}-{}", self.game.id, loader.id),
+            None => self.game.id.to_string(),
+        }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.folders
+            .version_info(&self.id(), self.loader.is_some(), self.side)
+    }
+
+    /// Reads it, and downloads it first when it is not there. [`Existing::Replace`] downloads it
+    /// again, unless its loader is no longer listed.
+    pub async fn load(
+        &self,
+        downloads: &impl Downloads,
+        existing: Existing,
+    ) -> Result<ResolvedVersion, InstallError> {
+        let path = self.path();
+        let there = path.exists();
+        let loader = match self.loader {
+            Some(PickedLoader { id, url: None }) if !there => {
+                return Err(InstallError::NoLongerListed {
+                    loader: id.clone(),
+                    game_version: self.game.id.to_string(),
+                });
+            }
+            Some(PickedLoader { id, url }) => Some((id, url.as_ref())),
+            None => None,
+        };
+        let gone = matches!(loader, Some((_, None)));
+        if there && (existing == Existing::Keep || gone) {
+            let read = tokio::fs::read(&path).await;
+            let bytes =
+                read.map_err(|error| DownloadError::disk(&path, error))?;
+            return serde_json::from_slice(&bytes)
+                .map_err(|source| InstallError::Json { path, source });
+        }
+
+        let id = self.id();
+        tracing::info!("Downloading the version info of Minecraft {id}");
+        let folder = self.folders.root();
+        let mut info: ResolvedVersion =
+            json(downloads, self.game.url.to_string(), folder).await?;
+        if let Some((loader, Some(url))) = loader {
+            let partial = json(downloads, url.to_string(), folder).await?;
+            info = merge_partial_version(partial, info);
+            if let Some(profile) = self.server_profile(url) {
+                let server = self.read_server_profile(downloads, &profile);
+                let server = server.await.map_err(|error| {
+                    InstallError::ServerProfile {
+                        loader: loader.clone(),
+                        source: Box::new(error),
+                    }
+                })?;
+                info = merge_server_profile(server, info);
+            }
+        }
+        info.minecraft.id.0 = id;
+        let bytes =
+            serde_json::to_vec(&info).map_err(|source| InstallError::Json {
+                path: path.clone(),
+                source,
+            })?;
+        save(bytes, &path).await?;
+        Ok(info)
+    }
+
+    /// Where the server profile of the loader version at `url` is, for a loader that has them.
+    fn server_profile(&self, url: &Url) -> Option<String> {
+        let path = url.path().trim_start_matches('/');
+        (self.side == Side::Server
+            && (path.starts_with("forge/") || path.starts_with("neo/")))
+        .then(|| format!("{}{path}", self.server_profiles))
+    }
+
+    async fn read_server_profile(
+        &self,
+        downloads: &impl Downloads,
+        place: &str,
+    ) -> Result<ServerProfile, InstallError> {
+        if place.starts_with("https://") || place.starts_with("http://") {
+            return json(downloads, place.to_owned(), self.folders.root())
+                .await;
+        }
+        let path = PathBuf::from(place);
+        let read = tokio::fs::read(&path).await;
+        let bytes = read.map_err(|error| DownloadError::disk(&path, error))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|source| InstallError::Json { path, source })
+    }
+}
+
 /// `version`, if it is plainly one: letters, digits, dots and dashes, starting with a letter or
 /// digit, with no `..`. Versions go into links and paths.
 pub(crate) fn checked(version: &str) -> Result<&str, InstallError> {
@@ -63,7 +185,7 @@ pub(crate) fn checked(version: &str) -> Result<&str, InstallError> {
     }
 }
 
-pub fn merge_partial_version(
+fn merge_partial_version(
     partial: ProfileMetadata,
     mut resolved: ResolvedVersion,
 ) -> ResolvedVersion {
@@ -102,7 +224,7 @@ pub fn merge_partial_version(
 }
 
 /// Layers a server profile over a resolved Forge or NeoForge version.
-pub fn merge_server_profile(
+fn merge_server_profile(
     server: ServerProfile,
     mut resolved: ResolvedVersion,
 ) -> ResolvedVersion {

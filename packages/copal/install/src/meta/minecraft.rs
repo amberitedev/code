@@ -62,6 +62,15 @@ pub enum VersionType {
     OldBeta,
 }
 
+impl Catalog {
+    /// Whether the version at `index` is `id` or newer. A list without `id` says no for all but
+    /// its newest.
+    pub fn is_since(&self, index: usize, id: &str) -> bool {
+        let since = self.versions.iter().position(|version| version.id == id);
+        index <= since.unwrap_or(0)
+    }
+}
+
 /// Manifest for a single game version.
 ///
 /// Available at [`Version::url`].

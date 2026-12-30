@@ -629,7 +629,7 @@ pub(super) async fn install_pack(
     crate::launcher::install_minecraft_for_instance_id_with_reporter(
         &instance_id,
         false,
-        Some(reporter.clone()),
+        reporter.clone(),
         state,
     )
     .await?;

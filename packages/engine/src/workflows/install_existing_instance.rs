@@ -110,7 +110,7 @@ async fn install(
             crate::launcher::install_minecraft_with_reporter(
                 &context,
                 payload.force,
-                Some(InstallProgressReporter::run(progress)),
+                InstallProgressReporter::run(progress),
                 engine,
             )
             .await

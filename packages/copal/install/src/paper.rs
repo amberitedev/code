@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::InstallError;
-use crate::download::{
-    DownloadError, Downloads, Existing, Hash, Source, download,
-};
+use crate::download::{Downloads, Existing, Hash, Source, download, json};
 use crate::folders::Folders;
 use crate::version::checked;
 
@@ -93,22 +91,8 @@ async fn builds(
     folder: &Path,
     game_version: &str,
 ) -> Result<Vec<Build>, InstallError> {
-    let source = Source {
-        url: format!(
-            "https://fill.papermc.io/v3/projects/paper/versions/{game_version}/builds"
-        ),
-        hash: Hash::NotPublished,
-        max_bytes: Some(32 * MIB),
-    };
-    tokio::fs::create_dir_all(folder)
-        .await
-        .map_err(|error| DownloadError::disk(folder, error))?;
-    let file = downloads.fetch(&source, folder, &|_| ()).await?;
-    let bytes = tokio::fs::read(&file)
-        .await
-        .map_err(|error| DownloadError::disk(&file, error))?;
-    serde_json::from_slice(&bytes).map_err(|error| InstallError::Answer {
-        url: source.url,
-        source: error,
-    })
+    let url = format!(
+        "https://fill.papermc.io/v3/projects/paper/versions/{game_version}/builds"
+    );
+    json(downloads, url, folder).await
 }

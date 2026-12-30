@@ -1099,7 +1099,11 @@ async fn fetch_advanced_with_target(
                     }
 
                     return Ok(bytes);
-                } else if attempt <= FETCH_ATTEMPTS {
+                } else if attempt <= FETCH_ATTEMPTS
+                    && bytes
+                        .as_ref()
+                        .is_err_and(anyhow::Error::is::<reqwest::Error>)
+                {
                     continue;
                 } else {
                     bytes?;

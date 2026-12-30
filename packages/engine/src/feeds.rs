@@ -140,10 +140,6 @@ pub enum LoadingBarType {
     PackImport {
         pack_name: String,
     },
-    MinecraftDownload {
-        instance_id: String,
-        instance_name: String,
-    },
     ZipExtract {
         instance_id: String,
         instance_name: String,

@@ -1,11 +1,13 @@
 //! Getting one file from the internet and putting it in its place.
 
 use std::future::Future;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use tempfile::TempPath;
 
+use crate::InstallError;
 use crate::meta::util::Sha1;
 
 /// How the program downloads a file. It decides how many run at once and how often one is tried
@@ -103,6 +105,46 @@ pub async fn download(
     place(file, path, existing).await
 }
 
+/// Reads the JSON at `url`, whose hash nobody publishes. It is in `folder` until it is read.
+pub(crate) async fn json<T: DeserializeOwned>(
+    downloads: &impl Downloads,
+    url: String,
+    folder: &Path,
+) -> Result<T, InstallError> {
+    let source = Source {
+        url,
+        hash: Hash::NotPublished,
+        max_bytes: Some(32 * 1024 * 1024),
+    };
+    tokio::fs::create_dir_all(folder)
+        .await
+        .map_err(|error| DownloadError::disk(folder, error))?;
+    let file = downloads.fetch(&source, folder, &|_| ()).await?;
+    let bytes = tokio::fs::read(&file)
+        .await
+        .map_err(|error| DownloadError::disk(&file, error))?;
+    serde_json::from_slice(&bytes).map_err(|error| InstallError::Answer {
+        url: source.url,
+        source: error,
+    })
+}
+
+/// Writes `bytes` to `to` in place of what is there, as whole as [`download`] does.
+pub(crate) async fn save(
+    bytes: Vec<u8>,
+    to: &Path,
+) -> Result<(), DownloadError> {
+    let folder = folder_of(to).await?.to_owned();
+    let file = blocking(to, move || {
+        let mut file = tempfile::NamedTempFile::new_in(folder)?;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        Ok(file.into_temp_path())
+    })
+    .await?;
+    place(file, to, Existing::Replace).await
+}
+
 /// Copies `from` to `to`, as whole as [`download`] does.
 pub(crate) async fn copy(
     from: &Path,
@@ -139,16 +181,10 @@ async fn place(
     blocking(path, move || match existing {
         Existing::Replace => file.persist(to).map_err(|error| error.error),
         Existing::Keep => match file.persist_noclobber(&to) {
-            Err(error)
-                if error.error.kind() == io::ErrorKind::AlreadyExists =>
-            {
-                Ok(())
-            }
+            Ok(()) => Ok(()),
+            Err(_) if to.try_exists()? => Ok(()),
             // Some drives have no rename that keeps a file.
-            Err(error) if !to.try_exists()? => {
-                error.path.persist(to).map_err(|error| error.error)
-            }
-            placed => placed.map_err(|error| error.error),
+            Err(error) => error.path.persist(to).map_err(|error| error.error),
         },
     })
     .await

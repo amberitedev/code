@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::bail;
+use copal_install::download::Existing;
 use shared::Side;
 
 use crate::data::ModLoader;
@@ -83,13 +84,12 @@ pub async fn server_command(
             loader: content_set.loader
         });
     }
-    let info = super::download::download_version_info(
+    let info = super::download::version_info(
         engine,
         Side::Server,
         version,
         loader_version.as_ref(),
-        None,
-        None,
+        Existing::Keep,
     )
     .await?;
     let args = copal_install::server::arguments(
@@ -113,17 +113,13 @@ pub async fn java_major(
 ) -> crate::Result<u32> {
     let (minecraft, index) =
         super::resolve_minecraft_manifest(game_version, engine).await?;
-    let info = super::download::download_version_info(
+    let info = super::download::version_info(
         engine,
         Side::Server,
         &minecraft.versions[index],
         None,
-        None,
-        None,
+        Existing::Keep,
     )
     .await?;
-    Ok(info
-        .java_version
-        .as_ref()
-        .map_or(8, |java| java.major_version))
+    Ok(info.java_major())
 }

@@ -137,7 +137,7 @@ async fn copy(
             crate::launcher::install_minecraft_with_reporter(
                 &context,
                 false,
-                Some(InstallProgressReporter::run(progress)),
+                InstallProgressReporter::run(progress),
                 engine,
             )
             .await?;

@@ -103,10 +103,7 @@ async fn install(
             }
             let reporter = InstallProgressReporter::run(progress);
             crate::launcher::install_minecraft_with_reporter(
-                &context,
-                false,
-                Some(reporter),
-                engine,
+                &context, false, reporter, engine,
             )
             .await
         })

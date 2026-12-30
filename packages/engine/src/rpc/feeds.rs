@@ -112,13 +112,6 @@ fn loading_bar_kind(kind: LoadingBarType) -> LoadingBarKind {
         LoadingBarType::PackImport { pack_name } => {
             LoadingBarKind::PackImport { pack_name }
         }
-        LoadingBarType::MinecraftDownload {
-            instance_id,
-            instance_name,
-        } => LoadingBarKind::MinecraftDownload {
-            instance_id,
-            instance_name,
-        },
         LoadingBarType::ZipExtract {
             instance_id,
             instance_name,
