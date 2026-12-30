@@ -138,9 +138,7 @@ mod tests {
         let addon = instances.join("Server/mods/a.jar");
         write(&world);
         write(&addon);
-        crate::state::sync_content_files("server", &engine)
-            .await
-            .unwrap();
+        engine.content.sync_content_files("server").await.unwrap();
         let addons = async || {
             content_rows::get_instance_files("server", &engine.pool)
                 .await

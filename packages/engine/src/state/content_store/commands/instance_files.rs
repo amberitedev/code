@@ -228,16 +228,12 @@ impl ContentStore {
     }
     pub(in crate::state::content_store) async fn any_instance_running(
         &self,
-        state: &crate::Engine,
+        processes: &crate::state::ProcessManager,
     ) -> crate::Result<bool> {
         for instance in
             crate::state::instances::load_instance_rows(&self.pool).await?
         {
-            if state
-                .process_manager
-                .is_running(&instance.id, state.pool())
-                .await?
-            {
+            if processes.is_running(&instance.id, &self.pool).await? {
                 return Ok(true);
             }
         }

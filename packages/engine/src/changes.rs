@@ -2,7 +2,7 @@
 //! Reactivity [`keys`]: a write invalidates the keys of what it changed, and each list that
 //! watches one reads itself again. A write that skips these reaches no watcher.
 
-use crate::feeds::ChangedPaths;
+use crate::feeds::{ChangedPaths, Feeds};
 use crate::state::Engine;
 use rsfx::sql_sqlite::SqliteClient;
 
@@ -59,10 +59,8 @@ pub fn instance(pool: &SqliteClient, instance_id: &str) {
 }
 
 /// An instance's content was synced with its folder, or an install of content ended.
-pub fn content(engine: &Engine, instance_id: &str) {
-    engine
-        .pool
-        .reactivity()
+pub fn content(pool: &SqliteClient, instance_id: &str) {
+    pool.reactivity()
         .invalidate([keys::INSTANCES.to_owned(), keys::instance(instance_id)]);
 }
 
@@ -171,18 +169,20 @@ pub fn play(engine: &Engine) {
 }
 
 /// Something in an instance's folder changed on disk.
-pub(crate) fn files(engine: &Engine, instance_id: &str) {
-    engine
-        .pool
-        .reactivity()
-        .invalidate([keys::files(instance_id)]);
+pub(crate) fn files(pool: &SqliteClient, instance_id: &str) {
+    pool.reactivity().invalidate([keys::files(instance_id)]);
 }
 
 /// Files in an instance changed, as paths relative to its folder. The host hears them on
 /// [`crate::feeds::Feeds::paths`].
-pub(crate) fn paths(engine: &Engine, instance_id: &str, paths: Vec<String>) {
-    files(engine, instance_id);
-    engine.feeds.paths().try_publish(ChangedPaths {
+pub(crate) fn paths(
+    pool: &SqliteClient,
+    feeds: &Feeds,
+    instance_id: &str,
+    paths: Vec<String>,
+) {
+    files(pool, instance_id);
+    feeds.paths().try_publish(ChangedPaths {
         instance_id: instance_id.to_owned(),
         paths,
     });

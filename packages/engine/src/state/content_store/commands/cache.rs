@@ -249,7 +249,7 @@ impl ContentStore {
             unused = unused.saturating_sub(stored_file.size as u64);
             reclaimed += stored_file.size as u64;
         }
-        if self.any_instance_running(state).await? {
+        if self.any_instance_running(&state.process_manager).await? {
             return Ok(reclaimed);
         }
         // A run may still need the runtime, and its backup holds what it replaced.

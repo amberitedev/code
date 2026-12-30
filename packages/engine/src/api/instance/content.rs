@@ -31,7 +31,7 @@ pub async fn sync_content_files(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Vec<crate::state::instances::InstanceFile>> {
-    crate::state::sync_content_files(instance_id, state).await
+    state.content.sync_content_files(instance_id).await
 }
 
 #[tracing::instrument(skip(state))]
@@ -39,7 +39,7 @@ pub async fn list_content_sets(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Vec<ContentSet>> {
-    crate::state::list_content_sets(instance_id, &state.pool).await
+    crate::instances::content::list_content_sets(instance_id, &state.pool).await
 }
 
 #[tracing::instrument(skip(state))]
@@ -48,13 +48,10 @@ pub async fn get_projects(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
 ) -> crate::Result<DashMap<String, ContentFile>> {
-    crate::state::get_content_projects(
-        instance_id,
-        None,
-        cache_behaviour,
-        state,
-    )
-    .await
+    state
+        .content
+        .get_content_projects(instance_id, None, cache_behaviour)
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -62,12 +59,10 @@ pub async fn get_installed_project_ids(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Vec<String>> {
-    crate::state::get_installed_project_ids_for_instance(
-        instance_id,
-        None,
-        state,
-    )
-    .await
+    state
+        .content
+        .get_installed_project_ids_for_instance(instance_id, None)
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -77,7 +72,7 @@ pub async fn get_install_candidates(
     project_type: ProjectType,
     targets: Vec<InstanceInstallTarget>,
 ) -> crate::Result<Vec<InstanceInstallCandidate>> {
-    crate::state::get_instance_install_candidates(
+    crate::instances::content::get_instance_install_candidates(
         project_id,
         project_type,
         &targets,
@@ -102,9 +97,9 @@ pub fn watch_content(
                     instance_rows::get_instance_path_by_id(&id, &engine.pool)
                         .await?;
                 match path {
-                    Some(_) => crate::state::list_content_rows(&id, &engine)
-                        .await
-                        .map(Some),
+                    Some(_) => {
+                        engine.content.list_content_rows(&id).await.map(Some)
+                    }
                     None => Ok(None),
                 }
             }
@@ -117,7 +112,7 @@ pub async fn refresh_content_updates(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    crate::state::refresh_content_updates(instance_id, state).await
+    state.content.refresh_content_updates(instance_id).await
 }
 
 #[tracing::instrument(skip(state))]
@@ -126,13 +121,10 @@ pub async fn get_linked_modpack_content(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
 ) -> crate::Result<Vec<ContentItem>> {
-    crate::state::list_linked_modpack_content(
-        instance_id,
-        None,
-        cache_behaviour,
-        state,
-    )
-    .await
+    state
+        .content
+        .list_linked_modpack_content(instance_id, None, cache_behaviour)
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -140,7 +132,10 @@ pub async fn get_linked_modpack_content_counts(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<HashMap<ProjectType, u32>> {
-    crate::state::count_linked_modpack_content(instance_id, state).await
+    state
+        .content
+        .count_linked_modpack_content(instance_id)
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -149,12 +144,10 @@ pub async fn get_dependencies_as_content_items(
     dependencies: Vec<Dependency>,
     cache_behaviour: Option<CacheBehaviour>,
 ) -> crate::Result<Vec<ContentItem>> {
-    crate::state::dependencies_to_content_items(
-        &dependencies,
-        cache_behaviour,
-        state,
-    )
-    .await
+    state
+        .content
+        .dependencies_to_content_items(&dependencies, cache_behaviour)
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -163,13 +156,10 @@ pub async fn get_linked_modpack_info(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
 ) -> crate::Result<Option<LinkedModpackInfo>> {
-    crate::state::get_linked_modpack_info(
-        instance_id,
-        None,
-        cache_behaviour,
-        state,
-    )
-    .await
+    state
+        .content
+        .get_linked_modpack_info(instance_id, None, cache_behaviour)
+        .await
 }
 
 // A server's addons can be turned off for one side, and the pack it follows can hold client-only
@@ -241,7 +231,12 @@ fn server_first(metadata: &InstanceMetadata) -> crate::Result<()> {
 }
 
 fn changed(state: &Engine, instance_id: &str, path: &str) {
-    crate::changes::paths(state, instance_id, vec![path.to_owned()]);
+    crate::changes::paths(
+        state.pool(),
+        &state.feeds,
+        instance_id,
+        vec![path.to_owned()],
+    );
 }
 
 /// The sides recorded for the addon at its enabled `path`; on for both when none are.

@@ -199,7 +199,7 @@ pub(crate) async fn mark_shared_instance_stale(
     Ok(())
 }
 
-pub(super) async fn stale_sync_state(
+pub(crate) async fn stale_sync_state(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> crate::Result<Option<ContentSetSyncState>> {

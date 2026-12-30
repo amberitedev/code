@@ -1868,19 +1868,20 @@ async fn place(
     id: &str,
     source: ContentSourceKind,
 ) {
-    crate::state::instances::commands::add_project_bytes(
-        instance_id,
-        &format!("a-{id}.jar"),
-        id.to_owned().into(),
-        None,
-        Some(crate::state::ProjectType::Mod),
-        source,
-        Some(project),
-        Some(id),
-        engine,
-    )
-    .await
-    .unwrap();
+    engine
+        .content
+        .add_project_bytes(
+            instance_id,
+            &format!("a-{id}.jar"),
+            id.to_owned().into(),
+            None,
+            Some(crate::state::ProjectType::Mod),
+            source,
+            Some(project),
+            Some(id),
+        )
+        .await
+        .unwrap();
 }
 
 /// Makes the instance its owner's copy of `share`, up to date with `version`.
@@ -2060,9 +2061,7 @@ async fn an_owner_sees_the_mods_an_install_of_their_share_placed() {
     watch_until(&client, gone(&joined.unwrap())).await;
     place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
 
-    let listed = crate::state::list_content(id, None, None, &engine)
-        .await
-        .unwrap();
+    let listed = engine.content.list_content(id, None, None).await.unwrap();
     let paths = listed.iter().map(|item| &item.file_path);
     assert_eq!(paths.collect::<Vec<_>>(), ["mods/a-v1.jar"]);
 }
@@ -2080,19 +2079,20 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
         version_id: "pack".into(),
     };
     own(&engine, id, &link, 1).await;
-    crate::state::instances::commands::add_project_bytes(
-        id,
-        "helper.jar",
-        "helper".into(),
-        None,
-        Some(crate::state::ProjectType::Mod),
-        ContentSourceKind::ModrinthModpack,
-        None,
-        None,
-        &engine,
-    )
-    .await
-    .unwrap();
+    engine
+        .content
+        .add_project_bytes(
+            id,
+            "helper.jar",
+            "helper".into(),
+            None,
+            Some(crate::state::ProjectType::Mod),
+            ContentSourceKind::ModrinthModpack,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
     let changed_files = async || {
         let preview =
             crate::api::instance::get_shared_instance_publish_preview(
@@ -2106,13 +2106,11 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
     };
     assert!(changed_files().await.is_empty());
 
-    crate::state::instances::commands::remove_project(
-        id,
-        "mods/helper.jar",
-        &engine,
-    )
-    .await
-    .unwrap();
+    engine
+        .content
+        .remove_project(id, "mods/helper.jar")
+        .await
+        .unwrap();
     let mods = engine.directories.instances_dir().join("packed/mods");
     std::fs::write(mods.join("by-hand.jar"), "by hand").unwrap();
     let changed = changed_files().await;

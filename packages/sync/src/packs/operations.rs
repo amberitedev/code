@@ -9,7 +9,6 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::{Context, bail};
 use bytes::Bytes;
-use engine::state::instances::commands;
 use engine::state::{
     ContentItem, ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
 };
@@ -37,7 +36,9 @@ async fn source(
             "close the instance before syncing its packs".to_string(),
         ));
     }
-    let item = commands::list_pack_content(instance_id, state)
+    let item = state
+        .content
+        .list_pack_content(instance_id)
         .await?
         .into_iter()
         .find(|item| item.file_path == project_path)
@@ -191,7 +192,7 @@ pub(crate) async fn seed_from_instance(
 ) -> engine::Result<()> {
     engine::instance::ensure_metadata_content_unlocked(metadata)?;
     let instance_id = &metadata.instance.id;
-    let items = commands::list_pack_content(instance_id, state).await?;
+    let items = state.content.list_pack_content(instance_id).await?;
     let mut candidates = Vec::new();
     for item in items {
         if pack_option(item.project_type).ok() != Some(option)
@@ -419,6 +420,6 @@ async fn sync_pack_once(
         );
     }
     apply_all(&mut library, state).await?;
-    engine::changes::content(state, instance_id);
+    engine::changes::content(state.pool(), instance_id);
     Ok(())
 }

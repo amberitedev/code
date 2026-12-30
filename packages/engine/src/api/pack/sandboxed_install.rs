@@ -17,13 +17,13 @@ use crate::Engine;
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
 };
+use crate::instances::content::names_client_only;
 use crate::modrinth::environment;
 use crate::pack::install_from::{EnvType, PackFile, PackFileHash};
 use crate::state::instances::ContentSourceKind;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, ServerOn, SkippedFile, TrackedFile,
 };
-use crate::state::instances::commands::names_client_only;
 use crate::state::{CachedEntry, InstanceLink, InstanceMetadata, ModLoader};
 use crate::util::disk_room::{self, LIMITS, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
@@ -1192,11 +1192,9 @@ mod server_pack_tests {
         ContentSide, get_linked_modpack_content, repair_content,
         set_content_side, toggle_disable_project,
     };
+    use crate::instances::content::DownloadedProjectVersion;
     use crate::state::instances::ContentSourceKind;
     use crate::state::instances::adapters::sqlite::content_rows;
-    use crate::state::instances::commands::{
-        DownloadedProjectVersion, add_downloaded_project_version_with_enabled,
-    };
     use crate::state::tests::{add_server, config};
     use crate::state::{EditInstance, InstanceLink, ProjectType};
     use crate::util::fetch::DownloadedFile;
@@ -1729,22 +1727,23 @@ mod server_pack_tests {
         let next = server.dir.join("next.jar");
         std::fs::write(&next, fabric_jar("server")).unwrap();
         let stored = state.content_store.store_file(&next).await.unwrap();
-        let path = add_downloaded_project_version_with_enabled(
-            ID,
-            DownloadedProjectVersion {
-                file_name: "a-2.jar".into(),
-                file: DownloadedFile::from_stored_file(stored, false),
-                project_type: ProjectType::Mod,
-                project_id: "a".into(),
-                version_id: "2".into(),
-            },
-            ContentSourceKind::Local,
-            None,
-            Some("mods/a.jar"),
-            state,
-        )
-        .await
-        .unwrap();
+        let path = state
+            .content
+            .add_downloaded_project_version_with_enabled(
+                ID,
+                DownloadedProjectVersion {
+                    file_name: "a-2.jar".into(),
+                    file: DownloadedFile::from_stored_file(stored, false),
+                    project_type: ProjectType::Mod,
+                    project_id: "a".into(),
+                    version_id: "2".into(),
+                },
+                ContentSourceKind::Local,
+                None,
+                Some("mods/a.jar"),
+            )
+            .await
+            .unwrap();
 
         let (_, sides) = content_rows::tracked_file(&state.pool, ID, &path)
             .await

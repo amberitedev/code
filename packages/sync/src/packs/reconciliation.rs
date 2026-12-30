@@ -7,8 +7,8 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
+use engine::instances::content;
 use engine::state::content_store::{StoredFileHandle, file_path_on_disk};
-use engine::state::instances::commands;
 use engine::state::{
     ContentItem, ContentItemVersion, ContentSourceKind, InstanceMetadata,
     ProjectType, SyncedOption, SyncedPackInfo,
@@ -143,12 +143,13 @@ async fn owns_file(
         return Ok(false);
     }
     let Some(file) = engine::state::instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&metadata.instance.id, &placement.path, state.pool()).await? else { return Ok(false); };
-    let kind = commands::content_source_kind_for_project_path(
-        &metadata.instance.id,
-        &placement.path,
-        state,
-    )
-    .await?;
+    let kind = state
+        .content
+        .content_source_kind_for_project_path(
+            &metadata.instance.id,
+            &placement.path,
+        )
+        .await?;
     if kind.is_some_and(|kind| kind != ContentSourceKind::Local) {
         return Ok(false);
     }
@@ -177,13 +178,14 @@ async fn toggle_pack(
     enabled: bool,
     state: &SyncedOptions,
 ) -> engine::Result<String> {
-    commands::toggle_disable_project(
-        &metadata.instance.id,
-        &item.file_path,
-        Some(enabled),
-        state,
-    )
-    .await
+    state
+        .content
+        .toggle_disable_project(
+            &metadata.instance.id,
+            &item.file_path,
+            Some(enabled),
+        )
+        .await
 }
 
 #[derive(Default)]
@@ -191,7 +193,7 @@ struct PreparedPack {
     compatible: bool,
     version: Option<Version>,
     stored_file: Option<StoredFileHandle>,
-    dependencies: Vec<commands::DownloadedProjectVersion>,
+    dependencies: Vec<content::DownloadedProjectVersion>,
     conflict: bool,
     deferred: bool,
     owned_previous: bool,
@@ -322,17 +324,18 @@ async fn prepare_pack(
         (&pack.item.project, &prepared.version)
         && !version.dependencies.is_empty()
     {
-        let plan = commands::resolve_install_plan(
-            &metadata.instance.id,
-            commands::InstanceInstallProjectRequest {
-                project_id: project.id.clone(),
-                version_id: Some(version.id.clone()),
-                content_type: pack.item.project_type.into(),
-                selected: commands::no_preferences(),
-            },
-            state,
-        )
-        .await?;
+        let plan = state
+            .content
+            .resolve_install_plan(
+                &metadata.instance.id,
+                content::InstanceInstallProjectRequest {
+                    project_id: project.id.clone(),
+                    version_id: Some(version.id.clone()),
+                    content_type: pack.item.project_type.into(),
+                    selected: content::no_preferences(),
+                },
+            )
+            .await?;
         if !plan.dependencies.is_empty()
             && instance_is_running(metadata, state).await?
         {
@@ -341,14 +344,15 @@ async fn prepare_pack(
         }
         for dependency in plan.dependencies {
             prepared.dependencies.push(
-                commands::download_project_version(
-                    &metadata.instance.id,
-                    &dependency.version_id,
-                    fetch::DownloadReason::Dependency,
-                    dependency.dependent_on_version_id,
-                    state,
-                )
-                .await?,
+                state
+                    .content
+                    .download_project_version(
+                        &metadata.instance.id,
+                        &dependency.version_id,
+                        fetch::DownloadReason::Dependency,
+                        dependency.dependent_on_version_id,
+                    )
+                    .await?,
             );
         }
     }
@@ -459,7 +463,7 @@ async fn apply_pack(
                 cached.enabled = pack.item.enabled;
             }
             if changed || joined {
-                engine::changes::content(state, instance_id);
+                engine::changes::content(state.pool(), instance_id);
             }
             return Ok(());
         }
@@ -475,10 +479,12 @@ async fn apply_pack(
         if let Some(previous) = &previous
             && prepared.owned_previous
         {
-            commands::remove_project(instance_id, &previous.path, state)
+            state
+                .content
+                .remove_project(instance_id, &previous.path)
                 .await?;
             items.retain(|item| item.file_path != previous.path);
-            engine::changes::content(state, instance_id);
+            engine::changes::content(state.pool(), instance_id);
         }
         library
             .instances
@@ -558,13 +564,14 @@ async fn apply_pack(
         return Ok(());
     }
     for dependency in prepared.dependencies {
-        let dependency_path = commands::add_downloaded_project_version(
-            instance_id,
-            dependency,
-            ContentSourceKind::Local,
-            state,
-        )
-        .await?;
+        let dependency_path = state
+            .content
+            .add_downloaded_project_version(
+                instance_id,
+                dependency,
+                ContentSourceKind::Local,
+            )
+            .await?;
         if previous
             .as_ref()
             .is_some_and(|placement| placement.path == dependency_path)
@@ -576,30 +583,34 @@ async fn apply_pack(
     let sha1 = engine::util::fetch::sha1_file_async(&stored_file.path)
         .await?
         .1;
-    let path = commands::install_stored_file(
-        instance_id,
-        commands::InstallContent {
-            requested_path: &target_path,
-            stored_file: &stored_file,
-            project_type: pack.item.project_type,
-            source_kind: ContentSourceKind::Local,
-            origin: pack.item.project.as_ref().zip(version.as_ref()).map(
-                |(project, version)| commands::ContentOrigin {
-                    project_id: &project.id,
-                    version_id: &version.id,
-                },
-            ),
-            enabled_override: Some(pack.item.enabled),
-            previous_path: None,
-        },
-        state,
-    )
-    .await?;
+    let path = state
+        .content
+        .install_stored_file(
+            instance_id,
+            content::InstallContent {
+                requested_path: &target_path,
+                stored_file: &stored_file,
+                project_type: pack.item.project_type,
+                source_kind: ContentSourceKind::Local,
+                origin: pack.item.project.as_ref().zip(version.as_ref()).map(
+                    |(project, version)| content::ContentOrigin {
+                        project_id: &project.id,
+                        version_id: &version.id,
+                    },
+                ),
+                enabled_override: Some(pack.item.enabled),
+                previous_path: None,
+            },
+        )
+        .await?;
     if let Some(previous) = previous
         && previous.path != path
         && prepared.owned_previous
     {
-        commands::remove_project(instance_id, &previous.path, state).await?;
+        state
+            .content
+            .remove_project(instance_id, &previous.path)
+            .await?;
         items.retain(|item| item.file_path != previous.path);
     }
     let mut installed = pack.item.clone();
@@ -632,7 +643,7 @@ async fn apply_pack(
                 ..Default::default()
             },
         );
-    engine::changes::content(state, instance_id);
+    engine::changes::content(state.pool(), instance_id);
     Ok(())
 }
 
@@ -659,7 +670,7 @@ pub(super) async fn run_queued(
     )
     .await?;
     write_library(&library, state).await?;
-    engine::changes::content(state, instance_id);
+    engine::changes::content(state.pool(), instance_id);
     Ok(())
 }
 
@@ -694,9 +705,10 @@ async fn apply_instance_inner(
     let (mut items, versions) = if has_packs {
         preparation
             .run(library, async {
-                let items =
-                    commands::list_pack_content(&metadata.instance.id, state)
-                        .await?;
+                let items = state
+                    .content
+                    .list_pack_content(&metadata.instance.id)
+                    .await?;
                 let ids = items
                     .iter()
                     .filter_map(|item| {
@@ -866,7 +878,7 @@ async fn apply_instance_inner(
             items = preparation
                 .run(
                     library,
-                    commands::list_pack_content(&metadata.instance.id, state),
+                    state.content.list_pack_content(&metadata.instance.id),
                 )
                 .await?;
         }
@@ -896,13 +908,11 @@ async fn apply_instance_inner(
                 .run(library, owns_file(metadata, &placement, state))
                 .await?
         {
-            commands::remove_project(
-                &metadata.instance.id,
-                &placement.path,
-                state,
-            )
-            .await?;
-            engine::changes::content(state, &metadata.instance.id);
+            state
+                .content
+                .remove_project(&metadata.instance.id, &placement.path)
+                .await?;
+            engine::changes::content(state.pool(), &metadata.instance.id);
         }
         removed_ids.push(id);
     }
@@ -1007,7 +1017,7 @@ async fn capture_after_change(
     }
     let items = preparation
         .run(&library, async {
-            let items = commands::list_pack_content(instance_id, state).await?;
+            let items = state.content.list_pack_content(instance_id).await?;
             super::selection_compatibility::warm(&metadata, &items, state)
                 .await?;
             Ok(items)

@@ -364,40 +364,25 @@ async fn apply_shared_instance_changes(
     }
 
     for project in plan.changes.project_removals {
-        crate::state::instances::commands::remove_project(
-            instance_id,
-            &project.item,
-            state,
-        )
-        .await?;
+        state
+            .content
+            .remove_project(instance_id, &project.item)
+            .await?;
     }
 
     for path in plan.changes.file_removals {
-        crate::state::instances::commands::remove_project(
-            instance_id,
-            &path,
-            state,
-        )
-        .await?;
+        state.content.remove_project(instance_id, &path).await?;
     }
 
     for path in plan.modpack_removals {
-        crate::state::instances::commands::remove_project(
-            instance_id,
-            &path,
-            state,
-        )
-        .await?;
+        state.content.remove_project(instance_id, &path).await?;
     }
 
     for (path, enabled) in plan.modpack_toggles {
-        crate::state::instances::commands::toggle_disable_project(
-            instance_id,
-            &path,
-            Some(enabled),
-            state,
-        )
-        .await?;
+        state
+            .content
+            .toggle_disable_project(instance_id, &path, Some(enabled))
+            .await?;
     }
 
     install_shared_instance_downloads(
@@ -698,13 +683,14 @@ async fn ensure_shared_instance_additions_enabled(
                         == file.file_name.trim_end_matches(".disabled")
             });
         if desired && (!entry.enabled || !file.enabled || file.missing) {
-            crate::state::instances::commands::toggle_disable_project(
-                instance_id,
-                &file.relative_path,
-                Some(true),
-                state,
-            )
-            .await?;
+            state
+                .content
+                .toggle_disable_project(
+                    instance_id,
+                    &file.relative_path,
+                    Some(true),
+                )
+                .await?;
         }
     }
     Ok(())
@@ -998,21 +984,13 @@ async fn install_shared_instance_additions(
         ));
     }
     for path in changes.removals {
-        crate::state::instances::commands::remove_project(
-            instance_id,
-            &path,
-            state,
-        )
-        .await?;
+        state.content.remove_project(instance_id, &path).await?;
     }
     for (path, enabled) in changes.toggles {
-        crate::state::instances::commands::toggle_disable_project(
-            instance_id,
-            &path,
-            Some(enabled),
-            state,
-        )
-        .await?;
+        state
+            .content
+            .toggle_disable_project(instance_id, &path, Some(enabled))
+            .await?;
     }
 
     if !data.modrinth_ids.is_empty() || !data.external_files.is_empty() {
@@ -1094,12 +1072,10 @@ async fn remove_existing_shared_instance_content(
         .collect::<HashSet<_>>();
     for file in files.into_values() {
         if managed_ids.contains(&file.id) {
-            crate::state::instances::commands::remove_project(
-                instance_id,
-                &file.relative_path,
-                state,
-            )
-            .await?;
+            state
+                .content
+                .remove_project(instance_id, &file.relative_path)
+                .await?;
         }
     }
     Ok(())
@@ -1282,35 +1258,33 @@ async fn install_shared_instance_mod(
         downloaded.add(current.saturating_sub(previous));
         Box::pin(std::future::ready(Ok(())))
     };
-    let project =
-        crate::state::instances::commands::download_project_version_with_progress(
+    let project = state
+        .content
+        .download_project_version_with_progress(
             instance_id,
             install.version_id,
             install.reason,
             install.replaces.map(|current| current.version_id.clone()),
-            state,
             Some(&mut on_progress),
         )
         .await?;
     downloaded.add(size.saturating_sub(counted.load(Ordering::Relaxed)));
 
-    let new_path =
-        crate::state::instances::commands::add_downloaded_project_version(
+    let new_path = state
+        .content
+        .add_downloaded_project_version(
             instance_id,
             project,
             ContentSourceKind::SharedInstance,
-            state,
         )
         .await?;
     if let Some(current) = install.replaces
         && current.item != new_path
     {
-        crate::state::instances::commands::remove_project(
-            instance_id,
-            &current.item,
-            state,
-        )
-        .await?;
+        state
+            .content
+            .remove_project(instance_id, &current.item)
+            .await?;
     }
     Ok(())
 }
@@ -1398,18 +1372,19 @@ async fn install_shared_instance_external_file(
         )),
     )?;
 
-    crate::state::instances::commands::add_project_bytes(
-        instance_id,
-        &file.file_name,
-        bytes,
-        None,
-        Some(project_type),
-        ContentSourceKind::SharedInstance,
-        None,
-        None,
-        state,
-    )
-    .await?;
+    state
+        .content
+        .add_project_bytes(
+            instance_id,
+            &file.file_name,
+            bytes,
+            None,
+            Some(project_type),
+            ContentSourceKind::SharedInstance,
+            None,
+            None,
+        )
+        .await?;
 
     Ok(())
 }

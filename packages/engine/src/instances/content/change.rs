@@ -1,4 +1,5 @@
-use super::apply_content_install::{ContentScope, upsert_entry_for_file};
+use super::Content;
+use super::install::{ContentScope, upsert_entry_for_file};
 use crate::ErrorKind;
 use crate::state::content_store::{
     FileChangeRequest, FileContent, InstanceFileStatus, StoredFileHandle,
@@ -7,7 +8,7 @@ use crate::state::content_store::{
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::instances::{ContentSourceKind, InstanceFile};
 use crate::state::{
-    Engine, KnownModrinthFile, ProjectType, cache_file_hash_metadata,
+    KnownModrinthFile, ProjectType, cache_file_hash_metadata,
     file_modified_at_ns,
 };
 use anyhow::bail;
@@ -73,7 +74,7 @@ struct PendingContentChange {
 }
 
 pub(super) struct InstanceContent<'a> {
-    state: &'a Engine,
+    content: &'a Content,
     instance: crate::state::Instance,
     content_set_id: Option<String>,
 }
@@ -83,30 +84,30 @@ impl<'a> InstanceContent<'a> {
     /// files until it ends.
     pub(super) async fn with<T, F>(
         instance_id: &str,
-        state: &'a Engine,
+        content: &'a Content,
         work: impl FnOnce(Self) -> F,
     ) -> crate::Result<T>
     where
         F: Future<Output = crate::Result<T>>,
     {
-        let content = async {
+        let work = async {
             let instance =
-                instance_rows::get_instance_by_id(instance_id, &state.pool)
+                instance_rows::get_instance_by_id(instance_id, &content.pool)
                     .await?
                     .ok_or_else(|| {
                         ErrorKind::ContentStoreError("unknown instance".into())
                     })?;
             let content_set_id = instance.applied_content_set_id.clone();
-            state.content_store.recover(Some(instance_id)).await?;
+            content.content_store.recover(Some(instance_id)).await?;
             work(Self {
-                state,
+                content,
                 instance,
                 content_set_id,
             })
             .await
         };
-        let content = state.content_store.with_files(content);
-        state.instance_locks.content(instance_id, content).await
+        let work = content.content_store.with_files(work);
+        content.instance_locks.content(instance_id, work).await
     }
 
     pub(super) fn instance(&self) -> &crate::state::Instance {
@@ -143,14 +144,14 @@ impl<'a> InstanceContent<'a> {
         };
         prepared
             .file_change
-            .apply(&self.state.content_store)
+            .apply(&self.content.content_store)
             .await?;
         let output = match self.commit(&prepared).await {
             Ok(output) => output,
             Err(error) => {
                 prepared
                     .file_change
-                    .rollback(&self.state.content_store)
+                    .rollback(&self.content.content_store)
                     .await?;
                 return Err(error);
             }
@@ -170,7 +171,8 @@ impl<'a> InstanceContent<'a> {
                 tracing::warn!(instance_id = %self.instance.id, %error, "Content installed, but metadata caching failed");
             }
             crate::changes::paths(
-                self.state,
+                &self.content.pool,
+                &self.content.feeds,
                 &self.instance.id,
                 vec![file.relative_path.clone()],
             );
@@ -200,7 +202,7 @@ impl<'a> InstanceContent<'a> {
         let previous_path = request.previous_path.map(canonical_content_path);
         for file in content_rows::get_instance_files(
             &self.instance.id,
-            &self.state.pool,
+            &self.content.pool,
         )
         .await?
         {
@@ -218,7 +220,7 @@ impl<'a> InstanceContent<'a> {
         let existing = content_rows::get_instance_file_by_relative_path(
             &self.instance.id,
             lookup_path,
-            &self.state.pool,
+            &self.content.pool,
         )
         .await?;
         if request.previous_path.is_some() && existing.is_none() {
@@ -231,7 +233,7 @@ impl<'a> InstanceContent<'a> {
             && content_rows::get_instance_file_by_relative_path(
                 &self.instance.id,
                 relative_path,
-                &self.state.pool,
+                &self.content.pool,
             )
             .await?
             .is_some()
@@ -251,7 +253,7 @@ impl<'a> InstanceContent<'a> {
             })
         };
         let requested_source = self
-            .state
+            .content
             .content_store
             .instance_path(&self.instance.path, request.requested_path)
             .await?;
@@ -266,7 +268,7 @@ impl<'a> InstanceContent<'a> {
                 None
             };
         let file_change = self
-            .state
+            .content
             .content_store
             .prepare_file_change(
                 &self.instance,
@@ -313,16 +315,16 @@ impl<'a> InstanceContent<'a> {
         let mut file = content_rows::get_instance_file_by_relative_path(
             &self.instance.id,
             canonical_path,
-            &self.state.pool,
+            &self.content.pool,
         )
         .await?
         .ok_or(crate::state::ContentProblem::NotFound)?;
-        super::sync_content_files::project_type_for_file(&file)
+        super::sync::project_type_for_file(&file)
             .ok_or(crate::state::ContentProblem::NotFound)?;
         let enabled = desired_enabled.unwrap_or(!file.enabled);
         file.missing = false;
         let file_change = match self
-            .state
+            .content
             .content_store
             .file_content(&file)
             .await?
@@ -332,13 +334,13 @@ impl<'a> InstanceContent<'a> {
                 stored_file,
             } => {
                 match self
-                    .state
+                    .content
                     .content_store
                     .check_instance_file(&self.instance, &file, &binding)
                     .await?
                 {
                     InstanceFileStatus::Healthy => {
-                        self.state
+                        self.content
                             .content_store
                             .prepare_file_move(
                                 &self.instance,
@@ -350,7 +352,7 @@ impl<'a> InstanceContent<'a> {
                     }
                     InstanceFileStatus::Missing => {
                         file.missing = !enabled;
-                        self.state
+                        self.content
                             .content_store
                             .prepare_file_change(
                                 &self.instance,
@@ -372,13 +374,13 @@ impl<'a> InstanceContent<'a> {
             }
             FileContent::Damaged(binding) => {
                 match self
-                    .state
+                    .content
                     .content_store
                     .check_instance_file(&self.instance, &file, &binding)
                     .await?
                 {
                     InstanceFileStatus::Healthy => {
-                        self.state
+                        self.content
                             .content_store
                             .prepare_file_move(
                                 &self.instance,
@@ -390,7 +392,7 @@ impl<'a> InstanceContent<'a> {
                     }
                     InstanceFileStatus::Missing if !enabled => {
                         file.missing = true;
-                        self.state
+                        self.content
                             .content_store
                             .prepare_file_change(
                                 &self.instance,
@@ -415,7 +417,7 @@ impl<'a> InstanceContent<'a> {
             FileContent::Unmanaged => {
                 let physical_path = content_file_path(&file);
                 let path = self
-                    .state
+                    .content
                     .content_store
                     .instance_path(&self.instance.path, &physical_path)
                     .await?;
@@ -425,8 +427,8 @@ impl<'a> InstanceContent<'a> {
                     ));
                 }
                 let stored_file =
-                    self.state.content_store.store_file(&path).await?;
-                self.state
+                    self.content.content_store.store_file(&path).await?;
+                self.content
                     .content_store
                     .prepare_file_change(
                         &self.instance,
@@ -458,14 +460,14 @@ impl<'a> InstanceContent<'a> {
         let mut file = content_rows::get_instance_file_by_relative_path(
             &self.instance.id,
             project_path,
-            &self.state.pool,
+            &self.content.pool,
         )
         .await?;
         if file.is_none() && project_path != canonical_path {
             file = content_rows::get_instance_file_by_relative_path(
                 &self.instance.id,
                 canonical_path,
-                &self.state.pool,
+                &self.content.pool,
             )
             .await?
             .filter(|file| content_file_path(file) == project_path);
@@ -475,7 +477,7 @@ impl<'a> InstanceContent<'a> {
             .map_or(project_path, |file| file.relative_path.as_str())
             .to_string();
         let file_change = self
-            .state
+            .content
             .content_store
             .prepare_file_change(
                 &self.instance,
@@ -509,13 +511,13 @@ impl<'a> InstanceContent<'a> {
             ),
             _ => None,
         };
-        let stale_state = super::shared_instance::stale_sync_state(
+        let stale_state = crate::state::instances::commands::stale_sync_state(
             &self.instance.id,
-            &self.state.pool,
+            &self.content.pool,
         )
         .await?;
         let result = self
-            .state
+            .content
             .pool
             .with_transaction(async |tx| {
                 let content_scope = self.content_scope()?;
@@ -638,7 +640,7 @@ impl<'a> InstanceContent<'a> {
     ) -> crate::Result<()> {
         let physical_path = content_file_path(file);
         let metadata = fs::metadata(
-            self.state
+            self.content
                 .content_store
                 .instance_path(&self.instance.path, &physical_path)
                 .await?,
@@ -655,61 +657,63 @@ impl<'a> InstanceContent<'a> {
                 project_id: &origin.0,
                 version_id: &origin.1,
             }),
-            &self.state.pool,
+            &self.content.pool,
         )
         .await
     }
 }
 
-pub async fn install_stored_file(
-    instance_id: &str,
-    request: InstallContent<'_>,
-    state: &Engine,
-) -> crate::Result<String> {
-    let change = ContentChange::Install(request);
-    match apply(instance_id, change, state).await? {
-        ContentChangeResult::File(file) => Ok(file.relative_path),
-        _ => unreachable!("install mutations return a content path"),
+impl Content {
+    pub async fn install_stored_file(
+        &self,
+        instance_id: &str,
+        request: InstallContent<'_>,
+    ) -> crate::Result<String> {
+        let change = ContentChange::Install(request);
+        match self.apply(instance_id, change).await? {
+            ContentChangeResult::File(file) => Ok(file.relative_path),
+            _ => unreachable!("install mutations return a content path"),
+        }
     }
-}
 
-pub async fn toggle_disable_project(
-    instance_id: &str,
-    project_path: &str,
-    desired_enabled: Option<bool>,
-    state: &Engine,
-) -> crate::Result<String> {
-    let change = ContentChange::Toggle {
-        project_path,
-        desired_enabled,
-    };
-    match apply(instance_id, change, state).await? {
-        ContentChangeResult::File(file) => Ok(file.relative_path),
-        _ => unreachable!("toggle mutations return a content path"),
+    pub async fn toggle_disable_project(
+        &self,
+        instance_id: &str,
+        project_path: &str,
+        desired_enabled: Option<bool>,
+    ) -> crate::Result<String> {
+        let change = ContentChange::Toggle {
+            project_path,
+            desired_enabled,
+        };
+        match self.apply(instance_id, change).await? {
+            ContentChangeResult::File(file) => Ok(file.relative_path),
+            _ => unreachable!("toggle mutations return a content path"),
+        }
     }
-}
 
-pub async fn remove_project(
-    instance_id: &str,
-    project_path: &str,
-    state: &Engine,
-) -> crate::Result<()> {
-    let change = ContentChange::Remove { project_path };
-    match apply(instance_id, change, state).await? {
-        ContentChangeResult::Removed => Ok(()),
-        _ => unreachable!("remove mutations return no content"),
+    pub async fn remove_project(
+        &self,
+        instance_id: &str,
+        project_path: &str,
+    ) -> crate::Result<()> {
+        let change = ContentChange::Remove { project_path };
+        match self.apply(instance_id, change).await? {
+            ContentChangeResult::Removed => Ok(()),
+            _ => unreachable!("remove mutations return no content"),
+        }
     }
-}
 
-async fn apply(
-    instance_id: &str,
-    change: ContentChange<'_>,
-    state: &Engine,
-) -> crate::Result<ContentChangeResult> {
-    InstanceContent::with(instance_id, state, |content| async move {
-        content.apply_change(change).await
-    })
-    .await
+    async fn apply(
+        &self,
+        instance_id: &str,
+        change: ContentChange<'_>,
+    ) -> crate::Result<ContentChangeResult> {
+        InstanceContent::with(instance_id, self, |content| async move {
+            content.apply_change(change).await
+        })
+        .await
+    }
 }
 
 fn canonical_content_path(path: &str) -> &str {

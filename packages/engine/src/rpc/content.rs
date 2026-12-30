@@ -32,14 +32,12 @@ use super::shared::{
     cause, die, fail, from_wire, problem, to_engine_project_type, to_wire,
 };
 use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
+use crate::instances::content::no_preferences;
 use crate::instances::content_groups::ContentGroupError;
 use crate::util::io::IOError;
 use crate::{
     Engine, instance,
-    state::{
-        self, ContentItem, ContentProblem, InstanceLink,
-        instances::commands::no_preferences,
-    },
+    state::{self, ContentItem, ContentProblem, InstanceLink},
 };
 
 import!({

@@ -218,14 +218,13 @@ pub(crate) async fn disabled_project_ids(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<HashSet<String>> {
-    Ok(crate::state::instances::commands::list_project_files(
-        instance_id,
-        state,
-    )
-    .await?
-    .into_iter()
-    .filter_map(|file| (!file.enabled).then_some(file.project_id?))
-    .collect())
+    Ok(state
+        .content
+        .list_project_files(instance_id)
+        .await?
+        .into_iter()
+        .filter_map(|file| (!file.enabled).then_some(file.project_id?))
+        .collect())
 }
 
 pub(crate) async fn remove_existing_pack_content(
@@ -253,11 +252,9 @@ pub(crate) async fn remove_existing_pack_content(
         _ => return Ok(HashSet::new()),
     }
 
-    let disabled_project_ids =
-        crate::state::instances::commands::list_project_files(
-            instance_id,
-            state,
-        )
+    let disabled_project_ids = state
+        .content
+        .list_project_files(instance_id)
         .await?
         .into_iter()
         .filter_map(|file| (!file.enabled).then_some(file.project_id?))
@@ -310,12 +307,10 @@ async fn remove_pack_content_entries(
         content_rows::get_instance_files(instance_id, &state.pool).await?
     {
         if pack_file_ids.contains(&file.id) {
-            crate::state::instances::commands::remove_project(
-                instance_id,
-                &file.relative_path,
-                state,
-            )
-            .await?;
+            state
+                .content
+                .remove_project(instance_id, &file.relative_path)
+                .await?;
         }
     }
 
@@ -331,23 +326,19 @@ pub(crate) async fn restore_disabled_projects(
         return Ok(());
     }
 
-    for file in crate::state::instances::commands::list_project_files(
-        instance_id,
-        state,
-    )
-    .await?
-    {
+    for file in state.content.list_project_files(instance_id).await? {
         if file.enabled
             && let Some(project_id) = &file.project_id
             && disabled_project_ids.contains(project_id)
         {
-            crate::state::instances::commands::toggle_disable_project(
-                instance_id,
-                &file.relative_path,
-                Some(false),
-                state,
-            )
-            .await?;
+            state
+                .content
+                .toggle_disable_project(
+                    instance_id,
+                    &file.relative_path,
+                    Some(false),
+                )
+                .await?;
         }
     }
 
