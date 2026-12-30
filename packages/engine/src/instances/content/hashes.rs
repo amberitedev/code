@@ -10,7 +10,6 @@ use rsfx::persistence::{
 };
 use rsfx::{Exit, Never};
 
-use crate::state::file_modified_at_ns;
 use crate::util::fetch::sha1_file_async;
 
 const KEEP_FOR: Duration = Duration::from_secs(37 * 24 * 60 * 60);
@@ -36,6 +35,27 @@ impl FileStamp {
             modified_at_ns: file_modified_at_ns(metadata)?,
         })
     }
+}
+
+/// Returns the file's modification time as signed nanoseconds since the Unix
+/// epoch, reinterpreted as `u64` so pre-1970 timestamps stay distinct from one
+/// another and cast back to the correct negative `i64`.
+pub(crate) fn file_modified_at_ns(
+    metadata: &std::fs::Metadata,
+) -> std::io::Result<u64> {
+    let signed_ns = match metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+    {
+        Ok(since_epoch) => {
+            i64::try_from(since_epoch.as_nanos()).unwrap_or(i64::MAX)
+        }
+        Err(before_epoch) => i64::try_from(before_epoch.duration().as_nanos())
+            .map(|ns| -ns)
+            .unwrap_or(i64::MIN),
+    };
+
+    Ok(signed_ns as u64)
 }
 
 impl PrimaryKey for FileStamp {

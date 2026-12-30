@@ -1,8 +1,6 @@
 use crate::ErrorKind;
-use crate::state::{
-    CacheBehaviour, CachedEntry, ContentProblem, ContentSourceKind, Engine,
-    ProjectType,
-};
+use crate::saved::Freshness;
+use crate::state::{ContentProblem, ContentSourceKind, Engine, ProjectType};
 use crate::util::fetch;
 use anyhow::bail;
 use std::path::Path;
@@ -196,14 +194,7 @@ pub async fn is_file_on_modrinth(
     path: &Path,
 ) -> crate::Result<bool> {
     let (_, hash) = fetch::sha1_file_async(path).await?;
-    let files = CachedEntry::get_file_many(
-        &[&hash],
-        Some(CacheBehaviour::Bypass),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let files = state.modrinth.files(&[&hash], Freshness::New).await?;
 
     Ok(!files.is_empty())
 }

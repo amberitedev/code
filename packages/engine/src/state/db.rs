@@ -10,7 +10,6 @@ pub const MIGRATIONS_TABLE: &str = "engine_migrations";
 /// Every table the engine adds to the host's database.
 pub const TABLES: &[&str] = &[
     "attached_world_data",
-    "cache",
     "engine_metadata",
     "engine_migrations",
     "instance_content_entries",
@@ -29,6 +28,7 @@ pub const TABLES: &[&str] = &[
     "instance_servers",
     "instances",
     "java_versions",
+    "modpack_files",
     "processes",
     "share_history",
     "shared_instance_applied_files",

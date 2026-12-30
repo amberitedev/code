@@ -2,13 +2,15 @@
 //! answer stays 5 minutes in the `modrinth` store. On the App that store is the page's
 //! `TauriPersistence`, so a project either side looked up answers the other.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use futures::{StreamExt, TryStreamExt};
 use rsfx::http::http::HeaderValue;
+use rsfx::http::http::StatusCode;
 use rsfx::http::http::header::{AUTHORIZATION, USER_AGENT};
 use rsfx::http::{HttpClient, RetryTransient, WithRateLimiter};
 use rsfx::http_api::{ClientError, HttpApiClient};
@@ -20,7 +22,9 @@ use rsfx::request_resolver::persisted;
 use rsfx::schedule::Schedule;
 use rsfx::schema::JsonString;
 use rsfx::{Exit, Never};
+use serde::{Deserialize, Serialize};
 
+use crate::saved::{Dated, Freshness, Saved};
 use crate::state::{ContentProblem, ReleaseChannel, Sessions};
 
 rsfx::import!({
@@ -34,25 +38,43 @@ const STORE: &str = "modrinth";
 const TIME_TO_LIVE: Duration = Duration::from_secs(5 * 60);
 /// Modrinth's limit on the ids of one `?ids=` call.
 const IDS_PER_CALL: usize = 800;
+/// Which version a file is hardly ever changes, so people still have it after weeks offline.
+const FILES_FRESH_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const FILES_KEPT_FOR: Duration = Duration::from_secs(37 * 24 * 60 * 60);
 
 /// Modrinth's API through the `modrinth` store. Clones share the store and the rate limit.
 #[derive(Clone)]
 pub struct Modrinth {
     persistence: Persistence,
     api: modrinth_api::Client,
+    files: Arc<Saved<FileVersion, Option<ModrinthFile>>>,
     fresh: bool,
 }
 
 impl Modrinth {
-    /// Asks Modrinth at `MODRINTH_API_URL`, or at `api` (a test's fake) when given.
+    /// Asks Modrinth at `MODRINTH_API_URL`, or at `api` (a test's fake) when given. Which version
+    /// each file is stays in `saved`, the engine's own database.
     pub(crate) fn new(
         persistence: BackingPersistence,
+        saved: &Persistence,
         sessions: Sessions,
         api: Option<&str>,
     ) -> Self {
+        let api = client(sessions, api.unwrap_or(env!("MODRINTH_API_URL")));
+        let files = Saved::new(
+            saved,
+            "modrinth_files",
+            FILES_FRESH_FOR,
+            Some(FILES_KEPT_FOR),
+            {
+                let api = api.clone();
+                move |files| versions_of_files(api.clone(), files)
+            },
+        );
         Self {
             persistence: Persistence::new(persistence),
-            api: client(sessions, api.unwrap_or(env!("MODRINTH_API_URL"))),
+            api,
+            files: Arc::new(files),
             fresh: false,
         }
     }
@@ -114,6 +136,33 @@ impl Modrinth {
 
     pub async fn version(&self, id: &str) -> crate::Result<Option<Version>> {
         Ok(self.versions(&[id]).await?.into_iter().next())
+    }
+
+    /// The version each file with one of these SHA-1s is, without the files Modrinth does not have.
+    /// With [`Freshness::Any`] also without those it could not be asked about.
+    pub(crate) async fn files(
+        &self,
+        sha1s: &[&str],
+        freshness: Freshness,
+    ) -> crate::Result<HashMap<String, ModrinthFile>> {
+        let files = FileVersion::each(sha1s);
+        let versions = self.files.get(files.clone(), freshness).await?;
+        Ok(known(files, versions))
+    }
+
+    /// As [`files`](Self::files), from what is saved and without asking Modrinth.
+    pub(crate) async fn stored_files(
+        &self,
+        sha1s: &[&str],
+    ) -> crate::Result<HashMap<String, ModrinthFile>> {
+        let files = FileVersion::each(sha1s);
+        let versions = self.files.stored(&files).await?;
+        Ok(known(files, versions))
+    }
+
+    /// Forgets which version each file is.
+    pub(crate) async fn clear_files(&self) -> crate::Result<()> {
+        self.files.clear().await
     }
 
     /// Which of the files with these SHA-512s Modrinth has right now, never from the store.
@@ -503,6 +552,122 @@ impl Modrinth {
     }
 }
 
+/// Which version a file is.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModrinthFile {
+    pub project_id: String,
+    pub version_id: String,
+}
+
+impl From<Version> for ModrinthFile {
+    fn from(version: Version) -> Self {
+        Self {
+            project_id: version.project_id,
+            version_id: version.id,
+        }
+    }
+}
+
+/// Asks which version the file with this SHA-1 is: `None` when Modrinth does not have it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FileVersion(String);
+
+impl FileVersion {
+    /// Each of `sha1s` once.
+    fn each(sha1s: &[&str]) -> Vec<Self> {
+        let sha1s: HashSet<_> = sha1s.iter().collect();
+        sha1s
+            .into_iter()
+            .map(|sha1| Self(sha1.to_string()))
+            .collect()
+    }
+}
+
+impl PrimaryKey for FileVersion {
+    fn primary_key(&self) -> String {
+        self.0.clone()
+    }
+}
+
+impl Persistable for FileVersion {
+    type Success = Dated<Option<ModrinthFile>>;
+    type Error = Never;
+}
+
+fn known(
+    files: Vec<FileVersion>,
+    versions: Vec<Option<Option<ModrinthFile>>>,
+) -> HashMap<String, ModrinthFile> {
+    files
+        .into_iter()
+        .zip(versions)
+        .filter_map(|(file, version)| Some((file.0, version??)))
+        .collect()
+}
+
+/// `getVersionsFromHashes`, or one call per file when Modrinth's firewall refuses that one.
+async fn versions_of_files(
+    api: modrinth_api::Client,
+    files: Vec<FileVersion>,
+) -> crate::Result<Vec<Option<ModrinthFile>>> {
+    let mut known = Vec::with_capacity(files.len());
+    for files in files.chunks(IDS_PER_CALL) {
+        let answer = api
+            .versions
+            .get_versions_from_hashes(versions::GetVersionsFromHashesPayload {
+                hashes: files.iter().map(|file| file.0.clone()).collect(),
+                algorithm: HashAlgorithm::Sha1,
+            })
+            .await;
+        match answer {
+            Ok(mut versions) => known.extend(
+                files
+                    .iter()
+                    .map(|file| versions.remove(&file.0).map(Into::into)),
+            ),
+            Err(ClientError::UnexpectedStatus { status, body })
+                if status == StatusCode::FORBIDDEN && !is_json(&body) =>
+            {
+                let one_by_one: Vec<_> = futures::stream::iter(files.to_vec())
+                    .map(|file| version_of_file(&api, file))
+                    .buffered(4)
+                    .try_collect()
+                    .await?;
+                known.extend(one_by_one);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(known)
+}
+
+/// Modrinth's API explains its own refusals in JSON. Its firewall answers a page.
+fn is_json(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde::de::IgnoredAny>(body).is_ok()
+}
+
+async fn version_of_file(
+    api: &modrinth_api::Client,
+    file: FileVersion,
+) -> crate::Result<Option<ModrinthFile>> {
+    let version = api
+        .versions
+        .get_version_from_hash(
+            versions::GetVersionFromHashParams { hash: file.0 },
+            versions::GetVersionFromHashQuery {
+                algorithm: HashAlgorithm::Sha1,
+            },
+        )
+        .await;
+    match version {
+        Ok(version) => Ok(Some(version.into())),
+        Err(error) => {
+            error.failure()?;
+            Ok(None)
+        }
+    }
+}
+
 /// One `?ids=` call per [`IDS_PER_CALL`] keys: what `matches` each key, if anything.
 async fn by_ids<K: Lookup, T: Clone, Fut>(
     keys: &[K],
@@ -702,10 +867,10 @@ impl Persistable for FileUpdates {
 
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::*;
+    use crate::rpc::tests::FakeModrinth;
 
     #[derive(Deserialize)]
     struct Case {
@@ -726,7 +891,12 @@ mod tests {
             let page = BackingPersistence::memory();
             let stored = case.stored.clone();
             page.make(STORE).set(&case.key, stored, None).await.unwrap();
-            let modrinth = Modrinth::new(page, Sessions::new(None), None);
+            let modrinth = Modrinth::new(
+                page.clone(),
+                &Persistence::new(page),
+                Sessions::new(None),
+                None,
+            );
             let found = modrinth.project(&case.lookup).await.unwrap();
             assert_eq!(found.is_some(), case.stored["_tag"] == "Success");
 
@@ -742,6 +912,38 @@ mod tests {
                 .unwrap();
             let written = rust.make(STORE).get(&case.key).await.unwrap();
             assert_eq!(written, Some(case.stored));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_is_looked_up_once_also_behind_the_firewall() {
+        let fake = FakeModrinth::default();
+        fake.answer("/v2/version_files", 403, "<html>Blocked</html>");
+        let version = json!({
+            "id": "v", "project_id": "p", "author_id": "a", "name": "V",
+            "version_number": "1.0.0", "version_type": "release", "status": "listed",
+            "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
+            "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+            "files": [],
+        });
+        fake.answer("/v2/version_file/known", 200, version);
+        fake.answer("/v2/version_file/unknown", 404, "{}");
+        let store = BackingPersistence::memory();
+        let modrinth = Modrinth::new(
+            store.clone(),
+            &Persistence::new(store),
+            Sessions::new(None),
+            Some(&fake.serve().await),
+        );
+        for _ in 0..2 {
+            let files = modrinth
+                .files(&["known", "unknown"], Freshness::Fresh)
+                .await
+                .unwrap();
+            assert_eq!(files.keys().collect::<Vec<_>>(), ["known"]);
+            assert_eq!(files["known"].version_id, "v");
+            // Both answers are saved, so nothing asks again.
+            fake.answer("/v2/version_files", 400, "{}");
         }
     }
 }

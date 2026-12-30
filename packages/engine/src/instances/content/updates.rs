@@ -1,10 +1,11 @@
 use super::Content;
 use crate::modrinth::{FileUpdates, release_channel};
+use crate::saved::Freshness;
 use crate::state::instances::{
     ContentEntry, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
 };
-use crate::state::{CacheBehaviour, CachedEntry, ProjectType, ReleaseChannel};
+use crate::state::{ProjectType, ReleaseChannel};
 use std::collections::HashMap;
 
 use super::sync::project_type_for_file;
@@ -29,15 +30,11 @@ impl Content {
     pub(crate) async fn check_content_updates(
         &self,
         instance_id: &str,
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<Vec<ContentUpdate>> {
         self.sync_content_files(instance_id).await?;
-        self.check_content_updates_with_cache_behaviours(
-            instance_id,
-            cache_behaviour,
-            cache_behaviour,
-        )
-        .await
+        self.check_content_updates_with(instance_id, freshness, freshness)
+            .await
     }
 
     pub(crate) async fn refresh_content_updates(
@@ -47,10 +44,10 @@ impl Content {
         // The watcher skips a server's world, so data packs copied into it are only found here.
         self.sync_content_files(instance_id).await?;
         tokio::try_join!(
-            self.check_content_updates_with_cache_behaviours(
+            self.check_content_updates_with(
                 instance_id,
-                None,
-                Some(CacheBehaviour::Bypass)
+                Freshness::Any,
+                Freshness::New
             ),
             self.refresh_linked_modpack_update(instance_id),
         )?;
@@ -60,11 +57,11 @@ impl Content {
         Ok(())
     }
 
-    async fn check_content_updates_with_cache_behaviours(
+    async fn check_content_updates_with(
         &self,
         instance_id: &str,
-        cache_behaviour: Option<CacheBehaviour>,
-        update_cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
+        update_freshness: Freshness,
     ) -> crate::Result<Vec<ContentUpdate>> {
         let instance =
             instance_rows::get_instance_by_id(instance_id, &self.pool)
@@ -94,18 +91,7 @@ impl Content {
             .iter()
             .map(|file| file.sha1.as_str())
             .collect::<Vec<_>>();
-        let file_info = CachedEntry::get_file_many(
-            &hashes,
-            cache_behaviour,
-            &self.pool,
-            &self.api_semaphore,
-            &self.sessions,
-        )
-        .await?;
-        let file_info_by_hash = file_info
-            .into_iter()
-            .map(|file| (file.hash.clone(), file))
-            .collect::<HashMap<_, _>>();
+        let file_info_by_hash = self.modrinth.files(&hashes, freshness).await?;
         let candidates = files
             .into_iter()
             .filter_map(|file| {
@@ -128,7 +114,7 @@ impl Content {
         }
 
         let installed_channels = self
-            .installed_update_channels(&candidates, cache_behaviour)
+            .installed_update_channels(&candidates, freshness)
             .await?;
         let files = candidates
             .iter()
@@ -147,7 +133,7 @@ impl Content {
             .collect::<Vec<_>>();
         let mut updates_by_hash = self
             .modrinth
-            .fresh_if(update_cache_behaviour == Some(CacheBehaviour::Bypass))
+            .fresh_if(update_freshness == Freshness::New)
             .updates(&files)
             .await?;
 
@@ -198,7 +184,7 @@ impl Content {
     async fn installed_update_channels(
         &self,
         candidates: &[UpdateCandidate],
-        cache_behaviour: Option<CacheBehaviour>,
+        freshness: Freshness,
     ) -> crate::Result<HashMap<String, ReleaseChannel>> {
         let version_ids = candidates
             .iter()
@@ -206,7 +192,7 @@ impl Content {
             .collect::<Vec<_>>();
         let versions = self
             .modrinth
-            .fresh_if(cache_behaviour == Some(CacheBehaviour::Bypass))
+            .fresh_if(freshness == Freshness::New)
             .versions(&version_ids)
             .await?;
         let channels_by_version_id = versions

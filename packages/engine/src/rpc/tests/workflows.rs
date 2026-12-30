@@ -21,13 +21,11 @@ use super::super::engine_rpcs::{
 use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
 use crate::api::pack::sandboxed_install::repair_server_pack;
+use crate::saved::Freshness;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, add_server, engine};
-use crate::state::{
-    BackendSession, BackendSessionKind, CacheValue, CachedEntry, CachedFile,
-    ContentSourceKind,
-};
+use crate::state::{BackendSession, BackendSessionKind, ContentSourceKind};
 use crate::workflows::stub::{self, Install};
 use sharing::backend::fake::FakeBackend;
 
@@ -2072,15 +2070,13 @@ async fn an_update_whose_download_failed_installs_on_retry() {
     let mods = engine.directories.instances_dir().join("retry/mods");
     std::fs::create_dir_all(&mods).unwrap();
     std::fs::write(mods.join("a-1.jar"), "version 1").unwrap();
-    // Modrinth already said the file is version v1 of project p.
-    let known = CacheValue::File(CachedFile {
-        hash: hex::encode(sha1::Sha1::digest("version 1")),
-        project_id: "p".into(),
-        version_id: "v1".into(),
-    });
-    CachedEntry::upsert_many(&[known.get_entry()], &engine.pool)
-        .await
-        .unwrap();
+    let first =
+        modrinth_version(&api, "v1", "version 1", "2026-01-01T00:00:00Z");
+    modrinth.answer(
+        "/v2/version_files",
+        200,
+        serde_json::json!({ hex::encode(sha1::Sha1::digest("version 1")): first }),
+    );
     client
         .call(SyncContentFiles {
             instance_id: id.into(),
@@ -2422,7 +2418,11 @@ async fn an_owner_sees_the_mods_an_install_of_their_share_placed() {
     watch_until(&client, gone(&joined.unwrap())).await;
     place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
 
-    let listed = engine.content.list_content(id, None, None).await.unwrap();
+    let listed = engine
+        .content
+        .list_content(id, None, Freshness::Any)
+        .await
+        .unwrap();
     let paths = listed.iter().map(|item| &item.file_path);
     assert_eq!(paths.collect::<Vec<_>>(), ["mods/a-v1.jar"]);
 }

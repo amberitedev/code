@@ -2,4 +2,3 @@
 //! Public content requests continue to use Modrinth's existing endpoints.
 pub mod accounts;
 pub(crate) mod pool;
-pub(crate) mod public_content;

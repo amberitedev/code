@@ -8,15 +8,17 @@ use crate::install::{
     InstallProgressReporter, InstallProgressSecondary,
 };
 use crate::instances::content::{ContentOrigin, FileStamp, InstallContent};
+use crate::modrinth::ModrinthFile;
 use crate::pack::install_from::{
     EnvType, PackFile, PackFileHash, set_instance_information,
 };
+use crate::saved::Freshness;
 use crate::state::GameOptionsPackSource;
 use crate::state::instances::ContentSourceKind;
-use crate::state::{
-    CachedEntry, CachedFile, CachedModpackFiles, EditInstance,
-    InstanceInstallStage,
+use crate::state::instances::adapters::sqlite::modpack_rows::{
+    ModpackFiles, save_modpack_files,
 };
+use crate::state::{EditInstance, InstanceInstallStage};
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch_content_file,
 };
@@ -72,7 +74,7 @@ struct ModpackContentInstallContext {
     content_progress: Arc<AtomicU64>,
     content_bytes_progress: Arc<AtomicU64>,
     active_download_bytes: Arc<Mutex<HashMap<String, u64>>>,
-    file_infos_by_hash: Arc<HashMap<String, CachedFile>>,
+    file_infos_by_hash: Arc<HashMap<String, ModrinthFile>>,
     num_files: usize,
     content_total_bytes: u64,
 }
@@ -396,29 +398,18 @@ pub(crate) async fn get_external_files_from_mrpack(
         .iter()
         .map(|(_, hash)| hash.as_str())
         .collect::<Vec<_>>();
-    let recognized_hashes = match CachedEntry::get_file_many(
-        &hashes,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await
-    {
-        Ok(files) => files
-            .into_iter()
-            .map(|file| file.hash)
-            .collect::<HashSet<_>>(),
+    let recognized = match state.modrinth.files(&hashes, Freshness::Any).await {
+        Ok(files) => files,
         Err(err) => {
             tracing::warn!("Failed to look up files in imported mrpack: {err}");
-            HashSet::new()
+            HashMap::new()
         }
     };
 
     let mut external_files = candidates
         .into_iter()
         .filter_map(|(file_name, hash)| {
-            (!recognized_hashes.contains(&hash)).then_some(file_name)
+            (!recognized.contains_key(&hash)).then_some(file_name)
         })
         .collect::<Vec<_>>();
     external_files.sort();
@@ -584,6 +575,11 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         .update(InstallPhaseId::ResolvingPack, None, modpack_details.clone())
         .await?;
 
+    // Before any file of the pack is placed, so an install that stops halfway can be undone.
+    if let Some(version_id) = &version_id {
+        record_modpack_files(version_id, &file, &state.pool).await?;
+    }
+
     if !icon_exists {
         let icon_entry = zip_reader.entries().iter().enumerate().find_map(
             |(index, entry)| {
@@ -615,14 +611,6 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             .await?;
             icon_exists = true;
         }
-    }
-
-    if let Some(version_id) = &version_id {
-        record_modpack_files(version_id, &file, &state.pool).await?;
-    } else {
-        tracing::warn!(
-            "No version_id available, skipping modpack file hash caching"
-        );
     }
 
     set_instance_information(
@@ -694,17 +682,10 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         })
         .collect::<Vec<_>>();
     let file_infos_by_hash = Arc::new(
-        CachedEntry::get_file_many(
-            &file_info_hashes,
-            None,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?
-        .into_iter()
-        .map(|file| (file.hash.clone(), file))
-        .collect::<HashMap<_, _>>(),
+        state
+            .modrinth
+            .files(&file_info_hashes, Freshness::Any)
+            .await?,
     );
     let content_context = ModpackContentInstallContext {
         instance_id: instance_id.clone(),
@@ -1154,7 +1135,7 @@ pub(crate) async fn record_modpack_files(
     version_id: &str,
     file: &CreatePackFile,
     pool: &SqliteClient,
-) -> crate::Result<CachedModpackFiles> {
+) -> crate::Result<ModpackFiles> {
     let mut zip_reader = MrpackZipReader::new(file).await?;
     let manifest_idx = zip_reader
         .entries()
@@ -1197,14 +1178,13 @@ pub(crate) async fn record_modpack_files(
         .into_iter()
         .collect();
 
-    let files = CachedModpackFiles {
-        version_id: version_id.to_string(),
+    let files = ModpackFiles {
         file_hashes,
         project_ids,
         client_paths: mrpack_instance_paths(file, shared::Side::Client).await?,
         server_paths: mrpack_instance_paths(file, shared::Side::Server).await?,
     };
-    CachedEntry::cache_modpack_files(files.clone(), pool).await?;
+    save_modpack_files(version_id, &files, pool).await?;
     Ok(files)
 }
 
@@ -1317,17 +1297,16 @@ pub async fn remove_all_related_files(
         .collect::<Vec<_>>();
 
     // First, get project info by hash
-    let file_infos = CachedEntry::get_file_many(
-        &all_hashes.iter().map(|x| &**x).collect::<Vec<_>>(),
-        None,
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let file_infos = state
+        .modrinth
+        .files(
+            &all_hashes.iter().map(|x| &**x).collect::<Vec<_>>(),
+            Freshness::Any,
+        )
+        .await?;
 
     let to_remove = file_infos
-        .into_iter()
+        .into_values()
         .map(|p| p.project_id)
         .collect::<Vec<_>>();
 

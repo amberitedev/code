@@ -47,9 +47,6 @@ pub use self::process::*;
 mod java_globals;
 pub use self::java_globals::*;
 
-mod cache;
-pub use self::cache::*;
-
 mod content_problem;
 pub use self::content_problem::*;
 
@@ -390,13 +387,14 @@ impl Engine {
 
         let hooks = hooks.unwrap_or_else(|| Arc::new(NoHooks));
         let sessions = Sessions::new(accounts);
+        let saved =
+            Persistence::new(BackingPersistence::sql(pool.clone()).await?);
         let modrinth = crate::modrinth::Modrinth::new(
             persistence,
+            &saved,
             sessions.clone(),
             modrinth_api.as_deref(),
         );
-        let saved =
-            Persistence::new(BackingPersistence::sql(pool.clone()).await?);
         let games = Games {
             pool: pool.clone(),
             directories: directories.clone(),
@@ -474,7 +472,6 @@ impl Engine {
             // What a file says about itself never changes.
             embedded: saved.make("embedded_metadata", |_, _| None),
             sessions: sessions.clone(),
-            api_semaphore: api_semaphore.clone(),
             fetch_semaphore: fetch_semaphore.clone(),
         };
         let state = Arc::new_cyclic(|engine| {
@@ -546,11 +543,6 @@ impl Engine {
                 let Some(state) = maintained.upgrade() else {
                     return;
                 };
-                if let Err(error) =
-                    CachedEntry::purge_long_expired(&state.pool).await
-                {
-                    tracing::warn!("Expired cache cleanup deferred: {error}");
-                }
                 if let Err(error) =
                     state.content_store.cleanup(&state, false).await
                 {
@@ -779,5 +771,54 @@ pub(crate) mod tests {
             .map(|metadata| &metadata.instance.id)
             .collect();
         assert_eq!(ids, ["b"]);
+    }
+
+    /// Every file below `folder`, with what is in it.
+    fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.extend(self::files(&path));
+            } else {
+                files.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+        files.sort();
+        files
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_without_its_database_deletes_no_instance_and_no_world() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let instances = data.join(INSTANCES_FOLDER_NAME);
+        write(&instances.join("Survival/saves/World/level.dat"));
+        write(&instances.join("Survival/mods/a.jar"));
+        write(&instances.join("Server/world/level.dat"));
+        write(&instances.join("Server/world/datapacks/a.zip"));
+        write(&instances.join("Server/mods/b.jar"));
+        let before = files(&instances);
+
+        // Without its background tasks, which hold the data folder a little longer than this.
+        let (known, events) =
+            Engine::open(config(data.clone()).await).await.unwrap();
+        add_instance(&known, "survival", "Survival").await;
+        add_server(&known, "server", "Server", 25565).await;
+        for id in ["survival", "server"] {
+            assert!(!content_paths(&known, id).await.is_empty());
+        }
+        drop((known, events));
+
+        // What a start does, one after the other.
+        let mut config = config(data).await;
+        config.db = db::open_in(&tmp.path().join("new")).await;
+        let (state, _events) = Engine::open(config).await.unwrap();
+        crate::workflows::Workflows::start(&state).await;
+        assert!(crate::instance::list(&state).await.unwrap().is_empty());
+        refresh_all_instances(&state).await.unwrap();
+        state.content_store.cleanup(&state, false).await.unwrap();
+
+        assert_eq!(files(&instances), before);
     }
 }

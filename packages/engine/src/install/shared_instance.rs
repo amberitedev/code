@@ -15,10 +15,10 @@ use crate::api::instance::{
 use crate::api::pack::install_from::CreatePackLocation;
 use crate::api::pack::install_mrpack::remove_file;
 use crate::instances::files::InstanceFileWriter;
-use crate::state::instances::adapters::sqlite::content_rows;
+use crate::state::instances::adapters::sqlite::{content_rows, modpack_rows};
 use crate::state::{
-    CachedEntry, ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink,
-    ProjectType, SharedInstanceAttachmentInput, SharedInstanceRole,
+    ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink, ProjectType,
+    SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
 use crate::util::server_files;
@@ -1189,13 +1189,9 @@ async fn partial_worlds(
         .map(str::to_owned)
         .collect::<Vec<_>>();
     if let Some(modpack) = data.modpack.as_ref().filter(|_| !with_modpack) {
-        let files = CachedEntry::get_modpack_files(
-            &modpack.version_id,
-            &state.pool,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await?;
+        let files =
+            modpack_rows::get_modpack_files(&modpack.version_id, &state.pool)
+                .await?;
         let side = worlds.side();
         absent.extend(files.into_iter().flat_map(|files| files.paths_on(side)));
     }

@@ -2,11 +2,11 @@ use crate::SharedInstanceUnavailableReason;
 use crate::install::{
     SharedInstanceExternalFileData, SharedInstanceInstallData,
 };
+use crate::saved::Freshness;
 use crate::state::instances::{InstanceLink, SharedInstanceAttachment};
 use crate::state::{
-    AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentSetSyncStatus,
-    ContentSourceKind, EditInstance, Engine, ModLoader, ProjectType,
-    SharedInstanceRole,
+    AppliedContentSetPatch, ContentSetSyncStatus, ContentSourceKind,
+    EditInstance, Engine, ModLoader, ProjectType, SharedInstanceRole,
 };
 use crate::util::server_files;
 use anyhow::{Context, bail};

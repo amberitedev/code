@@ -1,13 +1,12 @@
 use super::Content;
 use crate::ErrorKind;
 use crate::modrinth::{Modrinth, published, release_channel};
+use crate::saved::Freshness;
 use crate::state::instances::{
     ContentRequirement, ContentSourceKind, Instance, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
 };
-use crate::state::{
-    CacheBehaviour, DirectoryInfo, ModLoader, ProjectType, ReleaseChannel,
-};
+use crate::state::{DirectoryInfo, ModLoader, ProjectType, ReleaseChannel};
 use crate::util::fetch::{self, DownloadMeta, DownloadReason};
 use crate::util::io;
 use anyhow::bail;
@@ -53,19 +52,19 @@ pub struct InstanceInstallProjectRequest {
     pub selected: ResolutionPreferences,
 }
 
-struct CachedEntryContentProvider<'a> {
+struct ModrinthProvider<'a> {
     modrinth: &'a Modrinth,
-    cache_behaviour: Option<CacheBehaviour>,
+    freshness: Freshness,
 }
 
-impl ContentMetadataProvider for CachedEntryContentProvider<'_> {
+impl ContentMetadataProvider for ModrinthProvider<'_> {
     async fn get_version(
         &mut self,
         version_id: &str,
     ) -> Result<Option<resolver::Version>, ResolveError> {
         let version = self
             .modrinth
-            .fresh_if(self.cache_behaviour == Some(CacheBehaviour::Bypass))
+            .fresh_if(self.freshness == Freshness::New)
             .version(version_id)
             .await
             .map_err(resolve_provider_error)?;
@@ -79,7 +78,7 @@ impl ContentMetadataProvider for CachedEntryContentProvider<'_> {
     ) -> Result<Vec<resolver::Version>, ResolveError> {
         let versions = self
             .modrinth
-            .fresh_if(self.cache_behaviour == Some(CacheBehaviour::Bypass))
+            .fresh_if(self.freshness == Freshness::New)
             .project_versions(project_id)
             .await
             .map_err(resolve_provider_error)?;
@@ -188,9 +187,9 @@ impl Content {
         let existing_project_ids = self
             .get_installed_project_ids_for_instance(instance_id, None)
             .await?;
-        let provider = CachedEntryContentProvider {
+        let provider = ModrinthProvider {
             modrinth: &self.modrinth,
-            cache_behaviour: Some(CacheBehaviour::MustRevalidate),
+            freshness: Freshness::Fresh,
         };
         let request = ResolveContentRequest {
             project_id: request.project_id,

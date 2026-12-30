@@ -34,6 +34,7 @@ use super::shared::{
 use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
 use crate::instances::content::no_preferences;
 use crate::instances::content_groups::ContentGroupError;
+use crate::saved::Freshness;
 use crate::util::io::IOError;
 use crate::{
     Engine, ErrorKind, error_kinds, instance,
@@ -173,9 +174,10 @@ impl Handlers {
         Failure<ListInstanceProjectsError>,
     > {
         self.on_existing_instance(&call, &instance_id).await?;
-        let projects = instance::get_projects(&self.engine, &instance_id, None)
-            .await
-            .map_err(|error| other(&error))?;
+        let projects =
+            instance::get_projects(&self.engine, &instance_id, Freshness::Any)
+                .await
+                .map_err(|error| other(&error))?;
         let projects: std::collections::HashMap<_, _> =
             projects.into_iter().collect();
         wire(&projects)
@@ -202,7 +204,8 @@ impl Handlers {
     ) -> Result<bool, Failure<CheckProjectInstalledError>> {
         self.on_existing_instance(&call, &instance_id).await?;
         let projects =
-            instance::get_projects(&self.engine, &instance_id, None).await;
+            instance::get_projects(&self.engine, &instance_id, Freshness::Any)
+                .await;
         Ok(projects.is_ok_and(|projects| {
             projects.iter().any(|project| {
                 project
@@ -308,7 +311,7 @@ impl Handlers {
         let items = instance::get_dependencies_as_content_items(
             &self.engine,
             dependencies,
-            None,
+            Freshness::Any,
         )
         .await
         .map_err(|error| other(&error))?;
@@ -324,15 +327,16 @@ impl Handlers {
         Failure<GetLinkedModpackError>,
     > {
         self.on_existing_instance(&call, &instance_id).await?;
-        let info =
-            instance::get_linked_modpack_info(&self.engine, &instance_id, None)
-                .await
-                .map_err(|error| match problem::<ContentProblem>(&error) {
-                    Some(ContentProblem::ProjectMissing) => {
-                        fail(ProjectNotFound {})
-                    }
-                    _ => offline(&error).unwrap_or_else(|| other(&error)),
-                })?;
+        let info = instance::get_linked_modpack_info(
+            &self.engine,
+            &instance_id,
+            Freshness::Any,
+        )
+        .await
+        .map_err(|error| match problem::<ContentProblem>(&error) {
+            Some(ContentProblem::ProjectMissing) => fail(ProjectNotFound {}),
+            _ => offline(&error).unwrap_or_else(|| other(&error)),
+        })?;
         wire(&info)
     }
 
@@ -348,7 +352,7 @@ impl Handlers {
         let items = instance::get_linked_modpack_content(
             &self.engine,
             &instance_id,
-            None,
+            Freshness::Any,
         )
         .await
         .map_err(|error| other(&error))?;

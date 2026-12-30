@@ -20,6 +20,7 @@ pub use self::change::{ContentOrigin, InstallContent};
 pub(crate) use self::embedded::{
     Embedded, infer_project_type_path, names_client_only,
 };
+pub(crate) use self::hashes::file_modified_at_ns;
 pub use self::hashes::{FileHashes, FileStamp};
 pub use self::install::{
     DownloadedProjectVersion, InstanceInstallProjectRequest, no_preferences,
@@ -53,7 +54,6 @@ pub struct Content {
     pub hashes: FileHashes,
     pub(crate) embedded: PersistenceStore<Embedded>,
     pub(crate) sessions: Sessions,
-    pub(crate) api_semaphore: FetchSemaphore,
     pub(crate) fetch_semaphore: FetchSemaphore,
 }
 

@@ -35,12 +35,14 @@ rsfx::import!({
 } from "@amberite/contracts/engine");
 
 /// Modrinth's API and CDN on a free local port. A path answers what [`answer`](Self::answer) last
-/// set for it, and any other path an empty list.
+/// set for it, a file it was not told about is on no version, and any other path an empty list.
 #[derive(Clone, Default)]
-struct FakeModrinth(Arc<std::sync::Mutex<HashMap<String, (u16, Vec<u8>)>>>);
+pub(crate) struct FakeModrinth(
+    Arc<std::sync::Mutex<HashMap<String, (u16, Vec<u8>)>>>,
+);
 
 impl FakeModrinth {
-    fn answer(&self, path: &str, status: u16, body: impl ToString) {
+    pub(crate) fn answer(&self, path: &str, status: u16, body: impl ToString) {
         self.answer_bytes(path, status, body.to_string().into_bytes());
     }
 
@@ -52,7 +54,7 @@ impl FakeModrinth {
     }
 
     /// Starts answering, and returns the API's URL for `EngineConfig::modrinth_api`.
-    async fn serve(&self) -> String {
+    pub(crate) async fn serve(&self) -> String {
         use tokio::io::{
             AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader,
         };
@@ -90,7 +92,11 @@ impl FakeModrinth {
                         .unwrap()
                         .get(path)
                         .cloned()
-                        .unwrap_or((200, b"[]".to_vec()));
+                        .unwrap_or_else(|| {
+                            let files = path.starts_with("/v2/version_files");
+                            let nothing = if files { "{}" } else { "[]" };
+                            (200, nothing.into())
+                        });
                     let head = format!(
                         "HTTP/1.1 {status} X
 content-type: application/json

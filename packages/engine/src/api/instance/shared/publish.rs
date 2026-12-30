@@ -325,17 +325,10 @@ pub(super) async fn current_shared_content(
         .filter(|file| file.enabled && !file.missing)
         .map(|file| file.sha1.as_str())
         .collect::<Vec<_>>();
-    let resolved_files = CachedEntry::get_file_many(
-        &unresolved_hashes,
-        Some(CacheBehaviour::MustRevalidate),
-        &state.pool,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?
-    .into_iter()
-    .map(|file| (file.hash.clone(), file))
-    .collect::<HashMap<_, _>>();
+    let resolved_files = state
+        .modrinth
+        .files(&unresolved_hashes, Freshness::Fresh)
+        .await?;
     let mut version_ids = Vec::new();
     let mut external_files = BTreeMap::new();
     for entry in entries {
@@ -413,9 +406,11 @@ pub(super) async fn collect_publish_snapshot(
         .await?;
     let (items, shared_files) = if CONFIG_SYNC_ENABLED {
         tokio::try_join!(
-            state
-                .content
-                .list_content(&metadata.instance.id, None, None),
+            state.content.list_content(
+                &metadata.instance.id,
+                None,
+                Freshness::Any
+            ),
             collect_shareable_files(
                 &instance_path,
                 metadata.instance.kind.side(),
@@ -425,7 +420,7 @@ pub(super) async fn collect_publish_snapshot(
         (
             state
                 .content
-                .list_content(&metadata.instance.id, None, None)
+                .list_content(&metadata.instance.id, None, Freshness::Any)
                 .await?,
             Vec::new(),
         )
@@ -439,7 +434,7 @@ pub(super) async fn collect_publish_snapshot(
         let managed = state.content.list_linked_modpack_content(
             &metadata.instance.id,
             None,
-            None,
+            Freshness::Any,
         );
         items.extend(managed.await?);
     }

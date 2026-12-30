@@ -1,5 +1,6 @@
 use super::Content;
 use super::list;
+use crate::saved::Freshness;
 use crate::state::{ContentSourceKind as Source, ProjectType as Kind};
 
 rsfx::import!({
@@ -16,7 +17,7 @@ impl Content {
             .content_scope(
                 instance_id,
                 None,
-                None,
+                Freshness::Any,
                 false,
                 list::ContentReadMode::Indexed,
             )

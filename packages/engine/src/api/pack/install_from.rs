@@ -5,10 +5,11 @@ use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
+use crate::saved::Freshness;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
-    AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentSourceKind,
-    EditInstance, InstanceInstallStage, InstanceLink,
+    AppliedContentSetPatch, ContentSourceKind, EditInstance,
+    InstanceInstallStage, InstanceLink,
 };
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch,
@@ -254,15 +255,7 @@ pub async fn get_instance_from_pack(
                         Ok(())
                     })
                     .await?;
-                match CachedEntry::get_file_many(
-                    &[&hash],
-                    Some(CacheBehaviour::StaleWhileRevalidateSkipOffline),
-                    &state.pool,
-                    &state.api_semaphore,
-                    &state.sessions,
-                )
-                .await
-                {
+                match state.modrinth.files(&[&hash], Freshness::Any).await {
                     Ok(files) => !files.is_empty(),
                     Err(err) => {
                         tracing::warn!(
