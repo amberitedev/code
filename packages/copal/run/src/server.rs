@@ -198,8 +198,8 @@ impl Start {
     /// replace them either: on Unix, keep the run folder yours, with the sticky bit, in a folder that
     /// Java cannot write to.
     ///
-    /// On Unix it also needs a process group of its own for [`Server::kill`]. You need to be allowed to
-    /// see and end it, which on Windows takes more than a normal user when it runs as another one.
+    /// On Unix it also needs a process group of its own for [`Server::kill`]. To end it
+    /// you need to be allowed to, which takes more than a normal user when it runs as another one.
     /// `exit_code` stays `None`, as only you can know.
     pub async fn start_with(
         mut self,
@@ -287,7 +287,11 @@ impl Start {
         // Renamed into place, so a reader never sees half of it.
         let written = run_folder.join("process.new");
         let recorded = create_new(&written)
-            .and_then(|mut file| file.write_all(process.to_text().as_bytes()))
+            .and_then(|mut file| {
+                file.write_all(process.to_text().as_bytes())?;
+                // Some disks say only now that they are full.
+                file.sync_all()
+            })
             .and_then(|()| fs::rename(&written, run_folder.join("process")))
             .and_then(|()| {
                 create_new(&run_folder.join(format!("{RECORDED}{id}")))
@@ -384,7 +388,7 @@ impl Server {
     }
 
     pub fn is_running(&self) -> Result<bool, CannotTell> {
-        // Only its parent knows the exact moment. While it ends, a Mac no longer lists it.
+        // Only its parent knows the exact moment.
         match self.child().map(|mut child| child.try_wait()) {
             Some(Ok(status)) => Ok(status.is_none()),
             _ => self.process.is_running(),

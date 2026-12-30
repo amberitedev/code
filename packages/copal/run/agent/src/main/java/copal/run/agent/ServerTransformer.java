@@ -53,6 +53,9 @@ final class ServerTransformer implements ClassFileTransformer {
             reader.accept(node, 0);
             boolean starts = hookStart(node);
             boolean stops = maybeStops && hookStop(node);
+            if (maybeStops && !stops) {
+                System.err.println("[copal-run] Cannot see when this Minecraft version saves for the last time");
+            }
             if (!starts && !stops) {
                 return null;
             }

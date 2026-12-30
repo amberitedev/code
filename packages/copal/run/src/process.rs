@@ -270,7 +270,7 @@ mod platform {
     }
 
     /// The same, from the list of everything that runs. Everybody may see that, but it has hundreds
-    /// of processes in it.
+    /// of processes in it. Only for one that Windows says is there.
     pub(super) fn listed(pid: u32) -> io::Result<Option<String>> {
         // Of `u64`s, for how it has to be aligned.
         let mut list = vec![0_u64; 64 * 1024];
@@ -311,7 +311,7 @@ mod platform {
                     .then(|| u64::from_ne_bytes(created).to_string()));
             }
             if process.NextEntryOffset == 0 {
-                return Ok(None);
+                return Err(io::Error::other("Windows does not list it"));
             }
             // SAFETY: as above.
             next = unsafe { next.add(process.NextEntryOffset as usize) };
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(Process::running(i32::MAX as u32).unwrap(), None);
     }
 
-    /// 4 is Windows itself, which nobody but an administrator may open.
+    /// 4 is Windows itself, which nobody may open like this.
     #[cfg(windows)]
     #[test]
     fn a_process_that_we_may_not_open_still_runs() {
@@ -368,17 +368,21 @@ mod tests {
     #[test]
     fn a_process_of_another_user_runs() {
         let listed = std::process::Command::new("ps")
-            .args(["-axo", "pid=,uid="])
+            .args(["-axo", "pid=,uid=,stat="])
             .output()
             .unwrap();
         // SAFETY: it takes nothing.
         let us = unsafe { libc::geteuid() }.to_string();
         let theirs = String::from_utf8_lossy(&listed.stdout)
             .lines()
-            .filter_map(|line| line.trim().split_once(' '))
-            .filter(|(_, user)| user.trim() != us)
-            .filter_map(|(pid, _)| pid.parse().ok())
-            .find(|pid| *pid > 1);
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let pid = fields.next()?.parse().ok()?;
+                let theirs = fields.next()? != us;
+                let zombie = fields.next()?.starts_with('Z');
+                (pid > 1 && theirs && !zombie).then_some(pid)
+            })
+            .next();
         // There is none in some containers.
         if let Some(pid) = theirs {
             assert!(Process::running(pid).unwrap().is_some());

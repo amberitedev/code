@@ -38,7 +38,7 @@ It is async, on [tokio](https://tokio.rs), and built with [rsfx](https://github.
 
 ## Why use it
 
-- **It holds nothing.** Your program can exit, crash or update. The server keeps running, and `find` picks it up again. No server ever runs that nobody can find: Minecraft waits until its process is written down, and Java ends itself when that does not happen. When the computer does not say whether a server still runs, you get that as an error, and no second one starts on its world. A systemd service needs `KillMode=process` for that, or systemd ends the servers along with it.
+- **It holds nothing.** Your program can exit, crash or update. The server keeps running, and `find` picks it up again. A server that you start this way never runs without a record: Minecraft waits until its process is written down, and Java ends itself when that does not happen. When the computer does not say whether a server still runs, you get that as an error, and no second one starts on its world. That works on one computer, so do not share a run folder between two of them or between containers. A systemd service needs `KillMode=process` for that, or systemd ends the servers along with it.
 - **Commands get their own answers**, over a [connection](#how-your-program-reaches-a-server) that needs no setting up and also works in a sandbox.
 - **Live players and lag**, read straight from Minecraft. It costs the server next to nothing, prints nothing, and still answers while the server is frozen. `stack_trace` then says what it is stuck on.
 - **How it ended**, even when nobody was watching: stopped, crashed and where the report is, never got ready, out of memory, or killed.
