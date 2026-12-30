@@ -759,7 +759,11 @@ impl Servers {
                 }
                 Err(error)
             }
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // Another stop that failed meanwhile may have taken this back.
+                self.set_phase(id, Phase::Stopping);
+                Ok(())
+            }
         }
     }
 
