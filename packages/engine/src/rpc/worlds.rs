@@ -1,3 +1,4 @@
+use copal_run::ping::{Ping, Status};
 use futures::{Stream, StreamExt, TryStreamExt, stream};
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
@@ -23,7 +24,6 @@ use crate::launcher::{
 use crate::server_address::{parse_server_address, resolve_server_address};
 use crate::server_list::{self, ServerListProblem};
 use crate::state::{InstanceMetadata, ModLoader};
-use crate::util::{protocol_version, server_ping};
 
 import!({
     DesyncServerMode, InstanceNotFound, InstanceNotSyncing, InstanceWorld, InvalidServerAddress,
@@ -97,30 +97,31 @@ impl Handlers {
         let Ok((host, port)) = parse_server_address(&address) else {
             return Err(fail(InvalidServerAddress { address }));
         };
-        let version =
-            protocol_version.map(|version| protocol_version::ProtocolVersion {
-                version: version.version,
-                legacy: version.legacy,
-            });
-        tracing::debug!("Pinging {address} with protocol version {version:?}");
+        tracing::debug!(
+            "Pinging {address} with protocol version {protocol_version:?}"
+        );
         let status = async {
             let (resolved, resolved_port) =
                 resolve_server_address(host, port).await?;
-            server_ping::get_server_status(
-                &(resolved.as_str(), resolved_port),
-                (host, port),
-                version,
-            )
-            .await
+            let ping = Ping::new(resolved, resolved_port).called(host, port);
+            let ping = match &protocol_version {
+                Some(asks) if asks.legacy => {
+                    ping.protocol_before_1_7(asks.version as u8)
+                }
+                Some(asks) => ping.protocol(asks.version),
+                None => ping,
+            };
+            Ok(ping.send().await?)
         }
         .await;
-        let status = status.map_err(|error| {
+        let status = status.map_err(|error: crate::Error| {
             fail(ServerUnreachable {
                 cause: cause(&error),
                 address: address.clone(),
             })
         })?;
-        Ok(server_status(status))
+        let legacy = protocol_version.is_some_and(|asks| asks.legacy);
+        Ok(server_status(status, legacy))
     }
 
     async fn set_world_display_status(
@@ -426,7 +427,7 @@ fn list_failure<E: From<InvalidServerList>>(error: crate::Error) -> Failure<E> {
     }
 }
 
-fn server_status(status: server_ping::ServerStatus) -> ServerStatus {
+fn server_status(status: Status, legacy: bool) -> ServerStatus {
     ServerStatus {
         description: status
             .description
@@ -446,10 +447,12 @@ fn server_status(status: server_ping::ServerStatus) -> ServerStatus {
         version: status.version.map(|version| ServerVersion {
             name: version.name,
             protocol: version.protocol,
-            legacy: version.legacy,
+            legacy,
         }),
-        favicon: status.favicon.map(|url| url.to_string()),
+        favicon: status.favicon,
         enforces_secure_chat: status.enforces_secure_chat,
-        ping: status.ping,
+        ping: status
+            .ping
+            .and_then(|ping| i64::try_from(ping.as_millis()).ok()),
     }
 }
