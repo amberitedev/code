@@ -259,6 +259,8 @@ fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
             action: action("variable", "PATH"),
             works: true,
         },
+        // Windows needs a permission for it, which its own tests give.
+        #[cfg(not(windows))]
         Row {
             rules: SandboxRules {
                 this_computer: true,
@@ -267,8 +269,7 @@ fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
                 ..Default::default()
             },
             action: action("connect", port),
-            // Nobody gave the permission that Windows needs for it.
-            works: !cfg!(windows),
+            works: true,
         },
         #[cfg(not(target_os = "linux"))]
         Row {

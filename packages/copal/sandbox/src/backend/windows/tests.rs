@@ -215,6 +215,31 @@ async fn a_sandbox_cannot_take_another_ones_label() {
     owner.finish().await;
 }
 
+/// Changes a setting of the whole computer. Without an administrator it fails, and never asks for one.
+#[cfg_attr(windows, ignore = "needs an administrator")]
+#[tokio::test]
+async fn an_administrator_can_let_sandboxes_reach_this_computer() {
+    let fixture = Fixture::new();
+    fixture.sid();
+    let sid =
+        appcontainer::app_container_sid(fixture.identity.as_ref()).unwrap();
+    let env = SandboxEnv::new().await.unwrap();
+    assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
+    appcontainer::reaches_this_computer(&sid.as_psid(), true).unwrap();
+    assert!(env.this_computer_is_allowed(&fixture.identity).unwrap());
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for internet in [true, false] {
+        let mut command = fixture.command("a", &[action("connect", port)]);
+        command.rules.internet = internet;
+        command.rules.this_computer = true;
+        let mut sandbox = fixture.start(command).await;
+        assert_eq!(sandbox.next(), OK, "with the internet: {internet}");
+        sandbox.finish().await;
+    }
+}
+
 #[tokio::test]
 async fn a_game_can_join_a_server_on_the_same_computer() {
     let fixture = Fixture::new();

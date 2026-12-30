@@ -15,8 +15,14 @@ pub struct LocalPrograms {
 #[derive(Clone, Debug)]
 pub(crate) struct LocalProgram {
     #[cfg_attr(
-        target_os = "linux",
-        expect(dead_code, reason = "the network is all or nothing there")
+        any(
+            target_os = "linux",
+            all(target_os = "macos", not(feature = "os-sandbox"))
+        ),
+        expect(
+            dead_code,
+            reason = "Linux has the network or not, and macOS needs its backend"
+        )
     )]
     pub(crate) real: SocketAddr,
     pub(crate) inside: SocketAddr,

@@ -360,9 +360,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 		const unavailableReason = AsyncResult.isSuccess(h.queries.unavailable)
 			? h.queries.unavailable.value
 			: null
-		// Windows gives it to every instance at once, so it is only in the App's own settings.
 		const needsAllowing =
-			!instance &&
 			settings.allowNetwork &&
 			AsyncResult.isSuccess(h.queries.needsAllowing) &&
 			h.queries.needsAllowing.value

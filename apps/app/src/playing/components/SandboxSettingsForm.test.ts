@@ -21,13 +21,15 @@ const settings = {
 	extraPaths: ['C:/Shared'],
 } as const
 
-const scene = Effect.map(HtmlScene.make(SandboxSettingsFormNoDeps, { settings }), (scene) =>
-	scene
-		.shared(I18n, englishIntl)
-		.loaded('unavailable', null)
-		.loaded('needsAllowing', true)
-		.expectMount(FocusInputOnClick({})),
-)
+const sceneOf = (props: { readonly instance?: boolean }) =>
+	Effect.map(HtmlScene.make(SandboxSettingsFormNoDeps, { settings, ...props }), (scene) =>
+		scene
+			.shared(I18n, englishIntl)
+			.loaded('unavailable', null)
+			.loaded('needsAllowing', true)
+			.expectMount(FocusInputOnClick({})),
+	)
+const scene = sceneOf({})
 
 const acknowledge = { _tag: 'Toggled', checked: true } as const
 const disable = HtmlLocator.role('button', { name: 'Disable sandbox' })
@@ -49,8 +51,9 @@ it.effect('turns the sandbox off only once every risk is acknowledged', () =>
 	),
 )
 
-it.effect('says when Windows did not allow this PC, and can ask again', () =>
-	Effect.map(scene, (s) => {
+// Its App settings are off when only this instance is sandboxed.
+it.effect('an instance says when Windows did not allow this PC, and can ask again', () =>
+	Effect.map(sceneOf({ instance: true }), (s) => {
 		const allow = HtmlLocator.role('button', { name: 'Allow' })
 		return s
 			.click(allow)

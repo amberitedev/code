@@ -61,7 +61,7 @@ mod lock;
 mod relay;
 pub(crate) mod runas;
 mod sid;
-#[cfg(test)]
+#[cfg(all(test, feature = "os-sandbox"))]
 pub(super) mod tests;
 
 pub(crate) use appcontainer::AppContainerChild;

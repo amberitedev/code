@@ -467,7 +467,6 @@ static PROTECT: &str = r#"
 (deny file-read-xattr file-write-xattr (xattr-prefix "com.apple.security.private."))
 "#;
 
-/// The last rule that matches a connection counts.
 fn network(
     internet: bool,
     this_computer: bool,
@@ -476,13 +475,15 @@ fn network(
     let mut profile = String::new();
     if internet {
         profile.push_str(INTERNET);
-        profile
-            .push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
     }
-    let programs = &local_programs.programs;
     if this_computer {
         profile.push_str(THIS_COMPUTER);
-    } else if !programs.is_empty() {
+        return profile;
+    }
+    // The last rule that matches a connection counts.
+    profile.push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
+    let programs = &local_programs.programs;
+    if !programs.is_empty() {
         profile.push_str("(system-network)\n");
     }
     for program in programs {

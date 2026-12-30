@@ -957,7 +957,7 @@ pub(super) fn create_app_container(
 }
 
 /// The identity with this name, whether it exists yet or not.
-fn app_container_sid(name: &OsStr) -> Result<Sid> {
+pub(super) fn app_container_sid(name: &OsStr) -> Result<Sid> {
     let name = wide(name);
     let sid = unsafe {
         DeriveAppContainerSidFromAppContainerName(PCWSTR(name.as_ptr()))
@@ -971,7 +971,10 @@ fn app_container_sid(name: &OsStr) -> Result<Sid> {
 
 /// Whether the sandbox may connect to every program on this computer. `allow` lets it, which only an
 /// administrator can.
-fn reaches_this_computer(app_container: &PSID, allow: bool) -> Result<bool> {
+pub(super) fn reaches_this_computer(
+    app_container: &PSID,
+    allow: bool,
+) -> Result<bool> {
     let mut current_count: u32 = 0;
     let mut current_containers: *mut SID_AND_ATTRIBUTES = std::ptr::null_mut();
 
