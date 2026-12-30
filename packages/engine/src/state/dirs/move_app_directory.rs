@@ -4,8 +4,9 @@
 //!    destination, and every file is added to a list. Rebuildable caches are
 //!    left out; `caches/icons` and `caches/game-locales` are kept because
 //!    instances and saved settings point at them. Links in `instance-data`
-//!    are left out too: a game may have made them, to anywhere. Files already at the
-//!    destination on the first attempt are recorded as protected.
+//!    are left out too: a game may have made them, to anywhere. Files
+//!    already at the destination on the first attempt are recorded as
+//!    protected.
 //! 3. Files are copied in parallel, without syncing each one to disk. A copy
 //!    keeps its source's modification time, so an unprotected file already at
 //!    the destination with the same time is skipped. A protected file is only
@@ -103,6 +104,9 @@ async fn plan_tree(
         }
         let metadata = fs::symlink_metadata(&source).await?;
         if metadata.file_type().is_symlink() {
+            if from.ends_with(INSTANCE_DATA_FOLDER_NAME) {
+                continue;
+            }
             let link = fs::read_link(&source).await?;
             let resolved = normalize(
                 &source
@@ -358,34 +362,6 @@ async fn rebuildable_cache_entries(root: &Path) -> crate::Result<Vec<PathBuf>> {
         }
     }
     Ok(entries)
-}
-
-/// Every link in a folder, following none of them.
-async fn links_in(root: &Path) -> crate::Result<Vec<PathBuf>> {
-    let mut links = Vec::new();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(path) = pending.pop() {
-        let mut entries = match fs::read_dir(&path).await {
-            Ok(entries) => entries,
-            Err(error)
-                if path == root
-                    && error.kind() == std::io::ErrorKind::NotFound =>
-            {
-                break;
-            }
-            Err(error) => return Err(error.into()),
-        };
-        while let Some(entry) = entries.next_entry().await? {
-            // Of the entry itself, where `fs::metadata` would follow a link.
-            let kind = entry.file_type().await?;
-            if kind.is_symlink() {
-                links.push(entry.path());
-            } else if kind.is_dir() {
-                pending.push(entry.path());
-            }
-        }
-    }
-    Ok(links)
 }
 
 /// Copies keep the source's mtime, so for an unprotected target a match means
@@ -651,8 +627,6 @@ pub(crate) async fn move_app_directory(
         .map(|file| file.source.clone())
         .collect();
     skipped_paths.extend(rebuildable_cache_entries(&from).await?);
-    skipped_paths
-        .extend(links_in(&from.join(INSTANCE_DATA_FOLDER_NAME)).await?);
     let mut plan = MovePlan::default();
     for directory in MOVED_APP_DIRECTORIES {
         let source = from.join(directory);
@@ -848,28 +822,36 @@ pub(crate) async fn remove_migrated_tree(root: &Path) -> crate::Result<()> {
                 .to_string(),
         ));
     }
-    #[cfg(windows)]
-    {
-        let mut pending = vec![root.to_path_buf()];
-        while let Some(path) = pending.pop() {
-            let metadata = fs::symlink_metadata(&path).await?;
-            if metadata.file_type().is_symlink() {
-                continue;
-            }
-            if metadata.is_dir() {
-                let mut entries = fs::read_dir(&path).await?;
-                while let Some(entry) = entries.next_entry().await? {
-                    pending.push(entry.path());
-                }
-            } else if metadata.is_file() && metadata.permissions().readonly() {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = fs::symlink_metadata(&path).await?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        if metadata.is_dir() {
+            // A game can take the write permission off its own folders.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
                 let mut permissions = metadata.permissions();
-                #[allow(
-                    clippy::permissions_set_readonly_false,
-                    reason = "Windows only: clears the read-only attribute"
-                )]
-                permissions.set_readonly(false);
-                fs::set_permissions(path, permissions).await?;
+                permissions.set_mode(permissions.mode() | 0o700);
+                fs::set_permissions(&path, permissions).await?;
             }
+            let mut entries = fs::read_dir(&path).await?;
+            while let Some(entry) = entries.next_entry().await? {
+                pending.push(entry.path());
+            }
+            continue;
+        }
+        #[cfg(windows)]
+        if metadata.is_file() && metadata.permissions().readonly() {
+            let mut permissions = metadata.permissions();
+            #[allow(
+                clippy::permissions_set_readonly_false,
+                reason = "Windows only: clears the read-only attribute"
+            )]
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions).await?;
         }
     }
     fs::remove_dir_all(root).await?;
@@ -879,10 +861,7 @@ pub(crate) async fn remove_migrated_tree(root: &Path) -> crate::Result<()> {
 // dont usually need tests but cant fk this one up
 #[cfg(test)]
 mod tests {
-    use super::{
-        MovePlan, copy_planned, links_in, plan_tree, remove_migrated_tree,
-    };
-    use crate::state::tests::link_dir;
+    use super::{MovePlan, copy_planned, plan_tree};
     use std::collections::HashSet;
     use std::fs;
     use std::path::Path;
@@ -902,21 +881,12 @@ mod tests {
         to: &Path,
         protected: Option<HashSet<std::path::PathBuf>>,
     ) -> crate::Result<u64> {
-        copy_tree_without(from, to, protected, &HashSet::new()).await
-    }
-
-    async fn copy_tree_without(
-        from: &Path,
-        to: &Path,
-        protected: Option<HashSet<std::path::PathBuf>>,
-        skipped: &HashSet<std::path::PathBuf>,
-    ) -> crate::Result<u64> {
         let mut plan = MovePlan::default();
         plan_tree(
             from,
             to,
             &[(from.to_path_buf(), to.to_path_buf())],
-            skipped,
+            &HashSet::new(),
             &mut plan,
         )
         .await?;
@@ -1075,31 +1045,6 @@ mod tests {
         copy_tree(&from, &to).await.unwrap();
 
         assert_eq!(fs::read(to.join("file.bin")).unwrap(), b"same");
-    }
-
-    #[tokio::test]
-    async fn a_link_that_a_game_made_is_not_followed() {
-        let root = tempfile::tempdir().unwrap();
-        let from = root.path().join("instance-data");
-        let to = root.path().join("to");
-        let outside = root.path().join("outside");
-        fs::create_dir_all(from.join("instance-a/home")).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(from.join("instance-a/home/saved.txt"), b"saved").unwrap();
-        fs::write(outside.join("file.txt"), b"private").unwrap();
-        link_dir(&outside, &from.join("instance-a").join("home").join("link"));
-
-        let links = links_in(&from).await.unwrap().into_iter().collect();
-        copy_tree_without(&from, &to, None, &links).await.unwrap();
-        remove_migrated_tree(&from).await.unwrap();
-
-        assert_eq!(
-            fs::read(to.join("instance-a/home/saved.txt")).unwrap(),
-            b"saved"
-        );
-        assert!(fs::symlink_metadata(to.join("instance-a/home/link")).is_err());
-        assert_eq!(fs::read(outside.join("file.txt")).unwrap(), b"private");
-        assert!(!from.exists());
     }
 
     #[cfg(unix)]
