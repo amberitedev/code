@@ -15,17 +15,20 @@ import java.nio.file.StandardOpenOption;
 final class FolderLock {
     private static final String FILE = "copal-run.lock";
     /** Far behind the end, as Windows lets nobody read what is locked, and a backup may want to. */
-    private static final long PLACE = 1L << 40;
+    private static final long PLACE = 1L << 30;
     /** Windows may take a moment to let go of that of a server that just ended. */
     private static final long WITHIN_NANOS = 10_000_000_000L;
 
-    /** Never closed, as that lets go of it. */
+    /**
+     * Never closed, as that lets go of it. Outside Windows, so does a mod that opens and closes the
+     * same file, such as one that backs up the whole folder. Then only our record is left.
+     */
     private static FileChannel held;
 
     private FolderLock() {}
 
     /** Whether this is the only server here. Java starts in the folder of the server. */
-    static boolean take(String start) throws InterruptedException {
+    static boolean take(String start) {
         try {
             held = FileChannel.open(
                     Paths.get(FILE), StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
@@ -45,13 +48,20 @@ final class FolderLock {
         } catch (IOException error) {
             // Not every network drive has locks, and we also write down what runs.
             System.err.println("[copal-run] Could not lock the folder of this server: " + error);
+        } catch (InterruptedException stop) {
+            return false;
         }
         return true;
     }
 
-    private static String holder() throws IOException {
+    private static String holder() {
         ByteBuffer start = ByteBuffer.allocate(256);
-        held.read(start, 0);
+        try {
+            held.read(start, 0);
+        } catch (IOException error) {
+            // Somebody has it, whoever that is.
+            return "";
+        }
         return new String(start.array(), 0, start.position(), StandardCharsets.UTF_8);
     }
 }

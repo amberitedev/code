@@ -512,6 +512,7 @@ async fn never_runs_beside_another(name: &'static str) {
     assert!(!printed.contains("minecraft server"), "{name}: {printed}");
     assert!(answer.is_ok(), "{name}: {answer:?}");
     lock.unwrap();
+    // The first one ended later, and says nothing about the second.
     assert_eq!(test.ended().await, End::NeverReady { report: None });
 }
 

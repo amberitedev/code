@@ -196,7 +196,7 @@ impl Start {
     /// have to stay yours: with them, a mod could keep this server from ever starting again, choose
     /// what [`Server::kill`] ends, or keep every program from connecting. So Java must not be able to
     /// replace them either: on Unix, keep the run folder yours, with the sticky bit, in a folder that
-    /// Java cannot write to.
+    /// Java cannot write to. In the server's own folder it needs to be allowed to lock a file.
     ///
     /// On Unix it also needs a process group of its own for [`Server::kill`]. To end it
     /// you need to be allowed to, which takes more than a normal user when it runs as another one.
@@ -229,10 +229,11 @@ impl Start {
         if Server::find_now(&run_folder)?.is_some() {
             return Err(StartError::AlreadyRunning);
         }
+        // First, so that a server nobody could find no longer notes here how it ended.
+        remove_notes(&run_folder)?;
         for stale in LEFTOVERS {
             remove(&run_folder.join(stale))?;
         }
-        remove_notes(&run_folder)?;
         // Java 1 may be slow, and read what is there for Java 2. So it is told this itself.
         let id = secret()?;
         create_new(&run_folder.join("copal-run-agent.jar"))?
@@ -251,7 +252,7 @@ impl Start {
 
         let mut option = OsString::from("-javaagent:");
         option.push(run_folder.join("copal-run-agent.jar"));
-        option.push(format!("={id} "));
+        option.push(format!("={id},"));
         option.push(&run_folder);
         let mut crash = OsString::from("-XX:ErrorFile=");
         // Java puts its pid in the place of `%p`.

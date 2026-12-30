@@ -19,12 +19,15 @@ final class End {
 
     private End() {}
 
-    static void watch(File folder) {
+    /** {@code recorded} is gone once another server has started in the same run folder. */
+    static void watch(File folder, File recorded) {
         // By name, because the clock may change.
         Set<String> earlier = new HashSet<>(Arrays.asList(reports()));
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
-                write(folder, end(earlier));
+                if (recorded.exists()) {
+                    write(folder, end(earlier));
+                }
             } catch (Throwable error) {
                 System.err.println("[copal-run] Could not note how the server ended: " + error);
             }
