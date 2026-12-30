@@ -2,6 +2,7 @@
 //! name, and whole: its files gather in a folder beside the worlds and move in together, last. A
 //! world that is there is someone's: no install writes to it, removes it or puts back a copy of it.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -176,10 +177,10 @@ impl NewWorlds {
         };
         let gathered = gathered(world);
         let mut seen = self.seen();
-        if !seen.gathered.contains_key(&name_on_disk(world)) {
+        if let Entry::Vacant(new) = seen.gathered.entry(name_on_disk(world)) {
             // An install that stopped may have left some of it.
             self.folder.remove(&gathered)?;
-            seen.gathered.insert(name_on_disk(world), world.to_owned());
+            new.insert(world.to_owned());
         }
         Ok(Some(format!("{gathered}{}", &path[world.len()..])))
     }
@@ -196,29 +197,36 @@ impl NewWorlds {
 
     /// Moves in the gathered worlds, once all their files are placed.
     pub(crate) async fn move_in(&self, state: &Engine) -> crate::Result<()> {
-        let worlds = self.clone();
-        tokio::task::spawn_blocking(move || worlds.move_in_now()).await??;
+        self.move_in_gathered().await?;
         crate::changes::worlds(&state.pool, &self.instance_id);
         Ok(())
     }
 
-    fn move_in_now(&self) -> std::io::Result<()> {
+    async fn move_in_gathered(&self) -> crate::Result<()> {
         let new = std::mem::take(&mut self.seen().gathered);
         for world in new.values() {
             let gathered = gathered(world);
             if !self.folder.exists(&gathered) {
                 continue;
             }
-            if self.is_there(world) {
-                self.folder.remove(&gathered)?;
-            } else {
-                // Or a power cut could leave the world with empty files.
-                sync(&self.root.join(&gathered))?;
-                patient(world, || self.folder.rename(&gathered, world))?;
-                self.folder.sync_beside(world)?;
-            }
-            let _ = self.folder.remove_empty_dir(&gathering(world));
+            // Or a power cut could leave the world with empty files.
+            let path = self.root.join(&gathered);
+            tokio::task::spawn_blocking(move || sync(&path)).await??;
+            // On this task: after a cancel another thread would still move it, while the undo is
+            // deleting it.
+            self.move_in_one(world, &gathered)?;
         }
+        Ok(())
+    }
+
+    fn move_in_one(&self, world: &str, gathered: &str) -> std::io::Result<()> {
+        if self.is_there(world) {
+            self.folder.remove(gathered)?;
+        } else {
+            patient(world, || self.folder.rename(gathered, world))?;
+            self.folder.sync_beside(world)?;
+        }
+        let _ = self.folder.remove_empty_dir(&gathering(world));
         Ok(())
     }
 }
@@ -278,8 +286,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_new_world_is_there_only_once_all_of_it_is() {
+    #[tokio::test]
+    async fn a_new_world_is_there_only_once_all_of_it_is() {
         const LEVEL: &str = "saves/Lobby/level.dat";
         const REGION: &str = "saves/Lobby/region/r.0.0.mca";
         let instance = Instance::new();
@@ -292,7 +300,7 @@ mod tests {
         instance.place(&retried, LEVEL, "whole");
         instance.place(&retried, REGION, "whole");
         assert!(!instance.0.path().join("saves/Lobby").exists());
-        retried.move_in_now().unwrap();
+        retried.move_in_gathered().await.unwrap();
         assert_eq!(instance.read(LEVEL).as_deref(), Some("whole"));
         assert_eq!(instance.read(REGION).as_deref(), Some("whole"));
         assert_eq!(instance.read("saves/Lobby/old.txt"), None);
@@ -300,15 +308,15 @@ mod tests {
         assert_eq!(saves.count(), 1, "nothing is left beside the world");
     }
 
-    #[test]
-    fn a_world_made_while_one_was_gathered_is_kept() {
+    #[tokio::test]
+    async fn a_world_made_while_one_was_gathered_is_kept() {
         const LEVEL: &str = "saves/Lobby/level.dat";
         let instance = Instance::new();
         let worlds = instance.worlds(None);
         instance.place(&worlds, LEVEL, "pack");
         instance.write(LEVEL, "mine");
         assert_eq!(worlds.target(LEVEL).unwrap(), None);
-        worlds.move_in_now().unwrap();
+        worlds.move_in_gathered().await.unwrap();
         assert_eq!(instance.read(LEVEL).as_deref(), Some("mine"));
     }
 

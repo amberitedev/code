@@ -1200,9 +1200,7 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
         }),
         ..Default::default()
     };
-    crate::state::edit_instance(id, link, &engine)
-        .await
-        .unwrap();
+    engine.instances.apply_edit(id, link).await.unwrap();
     let instance = engine.directories.instances_dir().join("played");
     let write = |path: &str, text: &str| {
         let path = instance.join(path);
@@ -1227,6 +1225,7 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
         assert_eq!(read("saves/Lobby/region/b.mca"), None);
         assert_eq!(read("saves/New/level.dat"), None, "it is not whole yet");
     };
+    let gathered = || read("saves/.amberite-installing/New/level.dat");
 
     let update = InstallPackToExistingInstance {
         run_id: "played".into(),
@@ -1247,6 +1246,7 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
     };
     watch_until(&client, failed).await;
     assert_eq!(read("config/a.txt").as_deref(), Some("two"));
+    assert_eq!(gathered().as_deref(), Some("made"));
     worlds_are_as_played();
 
     write("config/a.txt", "before the retry");

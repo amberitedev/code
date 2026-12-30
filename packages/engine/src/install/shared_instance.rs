@@ -1278,7 +1278,6 @@ async fn install_shared_instance_downloads(
             ProjectType::from_name(&file.file_type)
                 == Some(ProjectType::DataPack)
         });
-    let writer = state.files.writer(instance_id).await?;
     for (mods, content_files, shared_files) in [
         (mods, content_files, shared_files),
         (mod_packs, file_packs, Vec::new()),
@@ -1327,6 +1326,7 @@ async fn install_shared_instance_downloads(
         )
         .await?;
 
+        let writer = state.files.writer(instance_id).await?;
         report_shared_instance_installs(
             futures::stream::iter(
                 shared_files
@@ -1736,9 +1736,7 @@ mod tests {
                 link: Some(shared_instance_link(None)),
                 ..Default::default()
             };
-            crate::state::edit_instance(MEMBER, link, &engine)
-                .await
-                .unwrap();
+            engine.instances.apply_edit(MEMBER, link).await.unwrap();
             let instance = engine.directories.instances_dir().join("member");
             std::fs::create_dir_all(&instance).unwrap();
             Self {
@@ -1847,7 +1845,8 @@ mod tests {
         assert!(!member.instance.join("saves/Map").exists());
     }
 
-    /// A data pack goes in the server's world, and the first one makes the folder.
+    /// A data pack goes in the server's world, and the first one makes the folder. A server gets a
+    /// share's as Modrinth versions, which are placed at the same moment as this file.
     #[tokio::test]
     async fn a_servers_new_world_is_not_kept_out_by_the_shares_data_pack() {
         let server = Member::new(true).await;
