@@ -409,9 +409,9 @@ fn vendor_outputs<R: Read + Seek>(
 /// The maven coordinate of a repository-relative jar path.
 fn coordinate(path: &str) -> Result<String> {
     let coordinate =
-        copal_install::meta::util::MavenCoordinate::from_maven_path(
-            &format!("maven/{path}"),
-        )?;
+        copal_install::meta::util::MavenCoordinate::from_maven_path(&format!(
+            "maven/{path}"
+        ))?;
     let mut name = format!(
         "{}:{}:{}",
         coordinate.group_id, coordinate.artifact_id, coordinate.version
