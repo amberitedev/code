@@ -293,14 +293,14 @@ pub fn handlers(
                 let host = host.clone();
                 async move {
                     let desktop = host.ready().await?;
-                    crate::sandbox::allow_this_computer(&desktop)
-                        .await
-                        .map_err(|error| {
+                    crate::sandbox::allow_this_computer(&desktop).await.map_err(
+                        |error| {
                             ThisComputerNotAllowed {
                                 detail: format!("{error:#}"),
                             }
                             .into()
-                        })
+                        },
+                    )
                 }
             }
         })
