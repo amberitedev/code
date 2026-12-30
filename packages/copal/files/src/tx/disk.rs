@@ -149,6 +149,10 @@ impl Disk {
 
     /// Whether the plain file with this SHA-256 is at `path`.
     pub fn is_file(&self, path: &str, sha256: &str) -> io::Result<bool> {
+        // Windows says "access denied" for opening a folder.
+        if !matches!(self.look(path)?, There::File { .. }) {
+            return Ok(false);
+        }
         let found = patient(path, || {
             self.folder
                 .open_file(path)?

@@ -813,32 +813,43 @@ async fn one_transaction_runs_at_a_time() {
 
 #[tokio::test]
 async fn a_hand_edit_is_kept_and_so_is_the_old_file() {
-    let dir = tempfile::tempdir().unwrap();
-    lay(dir.path(), &old());
-    let fs = fs(dir.path()).await;
-    let conflict = fs
-        .with_transaction(async |tx| {
-            change(tx).await?;
-            tx.apply().await?;
-            std::fs::write(dir.path().join("mods/sodium.jar"), "mine").unwrap();
-            // A file of theirs in a folder of ours.
-            std::fs::write(dir.path().join("shaders/theirs"), "x").unwrap();
-            Err::<(), _>(TxError::Conflict { path: "x".into() })
-        })
-        .await;
-    assert!(
-        matches!(conflict, Err(TxError::Conflict { path }) if path == "mods/sodium.jar")
-    );
-    let mut expected = old();
-    expected.insert("mods/sodium.jar".into(), Some("mine".into()));
-    expected.insert("mods/sodium.jar.old".into(), Some("sodium 1".into()));
-    expected.insert("shaders".into(), None);
-    expected.insert("shaders/theirs".into(), Some("x".into()));
-    assert_eq!(tree(dir.path()), expected);
-    // It is over: the next one is not in its way.
-    fs.with_transaction(async |tx| tx.remove("mods/sodium.jar.old").await)
-        .await
-        .unwrap();
+    for by_folder in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let fs = fs(dir.path()).await;
+        let conflict = fs
+            .with_transaction(async |tx| {
+                change(tx).await?;
+                tx.apply().await?;
+                let placed = dir.path().join("mods/sodium.jar");
+                if by_folder {
+                    std::fs::remove_file(&placed).unwrap();
+                    std::fs::create_dir(&placed).unwrap();
+                } else {
+                    std::fs::write(&placed, "mine").unwrap();
+                }
+                // A file of theirs in a folder of ours.
+                std::fs::write(dir.path().join("shaders/theirs"), "x").unwrap();
+                Err::<(), _>(TxError::Conflict { path: "x".into() })
+            })
+            .await;
+        assert!(
+            matches!(conflict, Err(TxError::Conflict { path }) if path == "mods/sodium.jar")
+        );
+        let mut expected = old();
+        expected.insert(
+            "mods/sodium.jar".into(),
+            (!by_folder).then(|| "mine".into()),
+        );
+        expected.insert("mods/sodium.jar.old".into(), Some("sodium 1".into()));
+        expected.insert("shaders".into(), None);
+        expected.insert("shaders/theirs".into(), Some("x".into()));
+        assert_eq!(tree(dir.path()), expected);
+        // It is over: the next one is not in its way.
+        fs.with_transaction(async |tx| tx.remove("mods/sodium.jar.old").await)
+            .await
+            .unwrap();
+    }
 }
 
 #[tokio::test]
