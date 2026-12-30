@@ -17,8 +17,8 @@ import { ChildProcess, CommandLine } from 'effect/process'
 import * as Stream from 'effect/Stream'
 
 import { heavyStepsAtOnce, runAll, summarize } from './check-steps.ts'
+import { importedPackages, inputContents, submodules } from './checkout.ts'
 import { sameCode } from './rust-source.ts'
-import { importedPackages, inputContents, submodules } from '@amberite/prewarm'
 
 const root = git(['rev-parse', '--show-toplevel'])
 const base = git(['merge-base', 'HEAD', process.argv[2] ?? 'origin/main'])
@@ -62,12 +62,6 @@ const PACKAGES = [
 		folder: 'packages/fixtures',
 		test: false,
 		reachedBy: ['packages/fixtures', 'packages/contracts'],
-	},
-	{
-		name: '@amberite/prewarm',
-		folder: 'packages/prewarm',
-		test: false,
-		reachedBy: ['packages/prewarm'],
 	},
 	{
 		name: '@amberite/modrinth-ui-dev',
@@ -321,8 +315,7 @@ function shareBuildInfo(file: string, direction: 'in' | 'out'): void {
  */
 function checkoutHash(): string {
 	const hash = NodeCrypto.createHash('sha256')
-	for (const [file, blob] of inputContents(root, { inputs: ['.'] }))
-		hash.update(`${file}\0${blob}\0`)
+	for (const [file, blob] of inputContents(root, ['.'])) hash.update(`${file}\0${blob}\0`)
 	const installed = NodePath.join(root, 'node_modules', '.pnpm', 'lock.yaml')
 	hash.update(NodeFS.existsSync(installed) ? NodeFS.readFileSync(installed) : 'none').update('\0')
 	// How many jobs a build queue allowed this run changes no result.

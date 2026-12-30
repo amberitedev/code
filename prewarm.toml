@@ -1,0 +1,27 @@
+# Settings for prewarm, which compiles the Rust of every checkout. scripts/prewarm.ts installs it.
+
+target-dir = "target/dev"
+# The generated Rust that the `rsfx` crate compiles in.
+copy = ["rsfx"]
+# Tauri only checks that the frontend's build folder exists.
+create = ["apps/app/dist"]
+# `rsfx::import!` reads the contracts, and the App takes its version from the frontend.
+inputs = ["packages/contracts", "packages/assets/models", "apps/app/package.json"]
+# What the engine's build and the settings file it picks compile in.
+env = ["AMBERITE_ENV", "MODRINTH_*", "VITE_*"]
+env-files = [".env.local", "apps/core/.env.local"]
+# C: takes over twice as long as D: for the many small files the engine's tests write.
+test-temp = "target/dev/tmp"
+timings = ".data/timings.jsonl"
+
+[set]
+SQLX_OFFLINE = "true"
+TAURI_CONFIG = { file = "apps/desktop/tauri-local.conf.json" }
+
+[programs]
+packages = ["amberite-app", "amberite-core"]
+# Without `custom-protocol` the App loads its frontend from the dev server.
+args = ["--no-default-features"]
+bins = ["amberite-app", "core-cli"]
+cache = "target/dev-bin"
+workflow = ".github/workflows/dev-programs.yml"

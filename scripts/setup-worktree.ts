@@ -8,12 +8,8 @@
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
-import {
-	fetchPrograms,
-	processIsRunning,
-	readSharedEnv,
-	recordTiming,
-} from '../packages/prewarm/src/index.ts'
+import { processIsRunning, recordTiming } from './checkout.ts'
+import { askPrewarm } from './prewarm.ts'
 
 /** `.data/setup.json`. */
 type SetupStatus = {
@@ -81,7 +77,7 @@ if (installed === undefined || cancelled) {
 	finish(true)
 	console.log('[setup] done')
 	// `dev` is about to look for them itself.
-	if (!ifNeeded) await prefetchPrograms()
+	if (!ifNeeded) prefetchPrograms()
 }
 
 /**
@@ -98,11 +94,10 @@ async function installCurrent(): Promise<string | undefined> {
 	}
 }
 
-async function prefetchPrograms(): Promise<void> {
+function prefetchPrograms(): void {
 	try {
-		const paths = { primary: primaryWorktree(worktree), worktree }
 		console.log('[setup] looking for the App and Core CI built. Everything else is ready.')
-		const found = await fetchPrograms(paths, readSharedEnv(paths))
+		const found = askPrewarm({ primary: primaryWorktree(worktree), worktree }, ['fetch'])
 		console.log(
 			found
 				? '[setup] the App and Core are ready'

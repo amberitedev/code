@@ -19,21 +19,10 @@ import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
-import {
-	checkCrates,
-	clippyCrates,
-	ensureProgram,
-	processIsRunning,
-	programFile,
-	programKey,
-	programsArtifact,
-	programsBuild,
-	readSharedEnv,
-	recordTiming,
-	testCrates,
-} from '@amberite/prewarm'
 import { handoffFile } from '@rsfx/platform-tauri/vite'
 
+import { processIsRunning, programFile, readSharedEnv, recordTiming } from './checkout.ts'
+import { askPrewarm, prewarm, runPrewarm } from './prewarm.ts'
 import { SCHEMA_STAMP, schemaStamp, writeLocalWranglerConfig } from './wrangler-config.ts'
 import {
 	type ConnectedRunner,
@@ -331,9 +320,10 @@ async function main(): Promise<void> {
 	if (command === 'shell') return openShell(paths)
 	if (command === 'logs') return openLogs(paths)
 	if (command === 'build') return buildPrograms(paths, commandArgs)
-	if (command === 'test') return testCrates(paths, readSharedEnv(paths), commandArgs)
-	if (command === 'check') return checkCrates(paths, readSharedEnv(paths), commandArgs)
-	if (command === 'clippy') return clippyCrates(paths, readSharedEnv(paths), commandArgs)
+	if (command === 'test' || command === 'check' || command === 'clippy') {
+		process.exitCode = runPrewarm(paths, [command, ...commandArgs])
+		return
+	}
 	if (command !== 'dev') {
 		throw new DevRunnerError(
 			`Unknown command ${command ?? ''}. Expected dev, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, check or clippy.`,
@@ -472,6 +462,8 @@ function launcherLayer(setup: {
 			const builds = new Set<NodeChildProcess.ChildProcess>()
 			const children = new Set<NodeChildProcess.ChildProcess>()
 			let stopping = false
+			// Programs that start together share one build, so one that fails is not repeated for each.
+			let building: Promise<string | undefined> | undefined
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
 					stopping = true
@@ -485,15 +477,19 @@ function launcherLayer(setup: {
 			const alongside = (args: ReadonlyArray<string>) => void runSelf(paths, args, children)
 			return Launcher.of({
 				build: (label) =>
-					Effect.promise(() =>
-						ensureProgram(
-							paths.worktree,
-							{ env, label },
-							programsBuild(paths, env),
-							builds,
-							() => stopping,
-						),
-					).pipe(Effect.map(Option.fromUndefinedOr)),
+					Effect.promise(
+						() =>
+							(building ??= builtPrograms(paths, label, builds)
+								.catch((error: unknown) => {
+									runnerLog('error', error instanceof Error ? error.message : String(error))
+									return undefined
+								})
+								.finally(() => {
+									building = undefined
+								})),
+					).pipe(
+						Effect.map((folder) => (stopping ? Option.none() : Option.fromUndefinedOr(folder))),
+					),
 				spawn: (spec, program) =>
 					Effect.acquireRelease(
 						Effect.sync(() => spawnProcess(paths.worktree, spec, program)),
@@ -907,16 +903,38 @@ async function buildPrograms(paths: WorktreePaths, args: ReadonlyArray<string>):
 	if (args.some((arg) => arg !== '--artifact')) {
 		throw new DevRunnerError('build takes only `--artifact`.')
 	}
-	const env = createRuntimeEnvironment({ baseEnv: readSharedEnv(paths), ports: portsForOffset(0) })
-	const build = programsBuild(paths, env)
 	if (args.includes('--artifact')) {
-		console.log(programsArtifact(programKey(paths.worktree, build)))
+		const answer = askPrewarm(paths, ['key'])
+		if (answer === undefined) process.exitCode = 1
+		else console.log((JSON.parse(answer) as { artifact: string }).artifact)
 		return
 	}
-	const spec = { env, label: 'build' }
-	if (!(await ensureProgram(paths.worktree, spec, build, new Set(), () => false))) {
-		process.exitCode = 1
-	}
+	process.exitCode = runPrewarm(paths, ['build'])
+}
+
+/** The folder with the App and Core for this checkout's current Rust. `undefined` when they did not build. */
+async function builtPrograms(
+	paths: WorktreePaths,
+	label: string,
+	builds: Set<NodeChildProcess.ChildProcess>,
+): Promise<string | undefined> {
+	// With this shell's environment, as every other build here: the stack's settings are for running.
+	const build = NodeChildProcess.spawn(prewarm(paths), ['build'], {
+		cwd: paths.worktree,
+		detached: process.platform !== 'win32',
+		stdio: ['ignore', 'pipe', 'pipe'],
+		windowsHide: true,
+	})
+	builds.add(build)
+	pipeOutput(build.stderr, label, process.stderr)
+	let folder = ''
+	build.stdout.setEncoding('utf8').on('data', (text: string) => (folder += text))
+	const code = await new Promise<number>((resolve) => {
+		build.once('error', () => resolve(1))
+		build.once('close', (code) => resolve(code ?? 1))
+	})
+	builds.delete(build)
+	return code === 0 ? folder.trim() : undefined
 }
 
 /** The programs every stack runs beside its Cores and Apps. */
