@@ -377,7 +377,7 @@ fn spawn(
 
     // Namespaces
     builder.push("--unshare-all");
-    if command.allow_network {
+    if command.rules.internet {
         builder.push("--share-net");
     }
 

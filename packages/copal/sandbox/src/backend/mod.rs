@@ -115,7 +115,7 @@ impl SandboxCommand {
         let mut read_only_paths =
             read_only_set.iter().cloned().collect::<Vec<_>>();
 
-        let mut rules = PathRules::new(std::mem::take(&mut self.path_rules));
+        let mut rules = PathRules::new(self.rules.path_rules());
         for path in &read_only_paths {
             rules.add_bind(path, PathPermission::ReadOnly)?;
         }
@@ -140,15 +140,14 @@ impl SandboxCommand {
     pub(crate) fn take_environment(
         &mut self,
     ) -> BTreeMap<SandboxArg, SandboxArg> {
-        let mut passthrough_upper =
-            std::mem::take(&mut self.passthrough_environment)
-                .into_iter()
-                .map(|k| {
-                    let mut k = k.into_os_string();
-                    k.make_ascii_uppercase();
-                    k
-                })
-                .collect::<HashSet<_>>();
+        let mut passthrough_upper = std::mem::take(&mut self.rules.environment)
+            .into_iter()
+            .map(|k| {
+                let mut k = k.into_os_string();
+                k.make_ascii_uppercase();
+                k
+            })
+            .collect::<HashSet<_>>();
 
         if cfg!(windows) {
             passthrough_upper.insert("APPDATA".into());

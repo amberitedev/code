@@ -88,7 +88,7 @@ fn spawn(
         std::env::var_os("HOME").context("`HOME` not set in environment")?;
     let mut sandbox_profile = SandboxProfile::new(home);
 
-    if command.allow_network {
+    if command.rules.internet {
         sandbox_profile.push(NETWORK);
     }
 

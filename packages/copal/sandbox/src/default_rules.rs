@@ -1,9 +1,140 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    PathRule,
+    PathRule, SandboxRules,
     path_access::{normalize_path, resolve_existing},
 };
+
+impl SandboxRules {
+    /// What Minecraft and its mods need.
+    pub fn game() -> Self {
+        Self {
+            paths: soft_path_rules(),
+            never: hard_path_rules(),
+            registry_keys: vec![SIGNALRGB_REGISTRY_KEY.to_owned()],
+            environment: GAME_ENVIRONMENT
+                .iter()
+                .map(|name| (*name).into())
+                .collect(),
+            internet: true,
+            this_computer: false,
+        }
+    }
+}
+
+/// Used by the illuminate mod (https://github.com/creeperkatze/mc-mods/blob/main/illuminate/)
+const SIGNALRGB_REGISTRY_KEY: &str =
+    r"Software\WhirlwindFX\SignalRgb\effects\selected";
+
+#[cfg(windows)]
+const GAME_ENVIRONMENT: &[&str] = &[
+    "COMPUTERNAME",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "HOSTNAME",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL",
+    "PROCESSOR_REVISION",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "PUBLIC",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "USERDOMAIN",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ALLUSERSPROFILE",
+    "PATH",
+    "PATHEXT",
+    "COMMONPROGRAMFILES",
+    "COMSPEC",
+    "DRIVERDATA",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL",
+    "SESSIONNAME",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+    "TEMP",
+];
+
+#[cfg(target_os = "macos")]
+const GAME_ENVIRONMENT: &[&str] = &[
+    "PATH",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_ADDRESS",
+    "LC_COLLATE",
+    "LC_CTYPE",
+    "LC_IDENTIFICATION",
+    "LC_MEASUREMENT",
+    "LC_MESSAGES",
+    "LC_MONETARY",
+    "LC_NAME",
+    "LC_NUMERIC",
+    "LC_PAPER",
+    "LC_TELEPHONE",
+    "LC_TIME",
+];
+
+#[cfg(target_os = "linux")]
+const GAME_ENVIRONMENT: &[&str] = &[
+    "PATH",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_ADDRESS",
+    "LC_COLLATE",
+    "LC_CTYPE",
+    "LC_IDENTIFICATION",
+    "LC_MEASUREMENT",
+    "LC_MESSAGES",
+    "LC_MONETARY",
+    "LC_NAME",
+    "LC_NUMERIC",
+    "LC_PAPER",
+    "LC_TELEPHONE",
+    "LC_TIME",
+    "GDMSESSION",
+    "DESKTOP_SESSION",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XAUTHORITY",
+    "XDG_SESSION_TYPE",
+    "PIPEWIRE_REMOTE",
+    "PULSE_SERVER",
+    "TZ",
+    "DRI_PRIME",
+    "MESA_LOADER_DRIVER_OVERRIDE",
+    "MESA_VK_DEVICE_SELECT",
+    "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE",
+    "LIBGL_ALWAYS_SOFTWARE",
+    "__GLX_VENDOR_LIBRARY_NAME",
+    "__NV_PRIME_RENDER_OFFLOAD",
+    "__NV_PRIME_RENDER_OFFLOAD_PROVIDER",
+    "__VK_LAYER_NV_optimus",
+    "__GL_THREADED_OPTIMIZATIONS",
+    "VK_DRIVER_FILES",
+    "VK_ICD_FILENAMES",
+    "VK_LAYER_PATH",
+    "VK_LOADER_DRIVERS_SELECT",
+    "VK_LOADER_DRIVERS_DISABLE",
+    "FREETYPE_PROPERTIES",
+    "ALSOFT_DRIVERS",
+    "SDL_AUDIODRIVER",
+    "GLFW_IM_MODULE",
+    "XMODIFIERS",
+    "SDL_IM_MODULE",
+];
 
 /// Credentials of other programs, as well as files that could be used to run code
 /// outside of the sandbox. Users can't override these, so this only contains specific
@@ -165,7 +296,7 @@ fn vanilla_dir() -> Option<PathBuf> {
 
 /// Folders which can't be exposed unless the launcher or user explicitly gives
 /// access to something inside of them.
-pub fn soft_path_rules() -> Vec<PathRule> {
+fn soft_path_rules() -> Vec<PathRule> {
     let mut rules = Vec::new();
 
     #[cfg(windows)]
@@ -224,7 +355,7 @@ pub fn soft_path_rules() -> Vec<PathRule> {
 }
 
 /// Known sensitive paths, which the launcher and user can't give access to.
-pub fn hard_path_rules() -> Vec<PathRule> {
+fn hard_path_rules() -> Vec<PathRule> {
     let mut rules = Vec::new();
 
     if let Some(home) = std::env::home_dir() {

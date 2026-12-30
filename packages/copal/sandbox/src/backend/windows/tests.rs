@@ -55,7 +55,8 @@ use super::{
     sid::{Sid, wide},
 };
 use crate::{
-    LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv, SandboxStdio,
+    LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv, SandboxRules,
+    SandboxStdio,
 };
 
 /// The test that a sandbox runs. Outside of one it does nothing.
@@ -104,7 +105,10 @@ impl Fixture {
                 .into(),
             extra_environment: [(ACTIONS.into(), actions.join("\n").into())]
                 .into(),
-            passthrough_environment: ["SystemRoot".into()].into(),
+            rules: SandboxRules {
+                environment: ["SystemRoot".into()].into(),
+                ..Default::default()
+            },
             private_dir: self.dir.path().join("private").join(label),
             label: label.into(),
             // Never show an administrator prompt from a test.
@@ -337,13 +341,13 @@ async fn a_game_can_join_a_server_on_the_same_computer() {
     let fixture = Fixture::new();
     let mut command =
         fixture.command("server", &["listen".into(), "hold".into()]);
-    command.allow_network = true;
+    command.rules.internet = true;
     let mut server = fixture.start(command).await;
     let port = server.next();
     assert_eq!(server.next(), "holding");
 
     let mut command = fixture.command("game", &[action("connect", port)]);
-    command.allow_network = true;
+    command.rules.internet = true;
     let mut game = fixture.start(command).await;
     assert_eq!(game.next(), OK);
     game.finish().await;
@@ -844,7 +848,10 @@ fn start_sandbox(
                         .map(Into::into)
                         .into(),
                     extra_environment: [(ACTIONS.into(), "park".into())].into(),
-                    passthrough_environment: ["SystemRoot".into()].into(),
+                    rules: SandboxRules {
+                        environment: ["SystemRoot".into()].into(),
+                        ..Default::default()
+                    },
                     private_dir: dir.join("private"),
                     label: "server".into(),
                     may_elevate: false,

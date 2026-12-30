@@ -194,7 +194,7 @@ async fn spawn(
         | SpawnFlags::SANDBOX
         | SpawnFlags::WATCH_BUS
         | SpawnFlags::EMPTY_APP;
-    if !command.allow_network {
+    if !command.rules.internet {
         flags |= SpawnFlags::NO_NETWORK;
     }
 

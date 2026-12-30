@@ -85,7 +85,7 @@ use crate::{
         SandboxHandle, SandboxHandleOp,
         pathset::{PathSet, ReadWritePathSet},
     },
-    default_path_rules::get_known_folder,
+    default_rules::get_known_folder,
     helper::MakeHelper,
     minecraft::{JAVA_AGENT_JVM_ARGUMENT, create_sandbox_agent},
     path_access::{PathPermission, PathRules},
@@ -220,7 +220,7 @@ fn spawn(
 
     let mut owned_capabilities: Vec<OwnedCapability> = Vec::new();
 
-    if command.allow_network {
+    if command.rules.internet {
         owned_capabilities
             .push(OwnedCapability::new(WinCapabilityInternetClientSid)?);
         owned_capabilities
@@ -360,7 +360,8 @@ fn spawn(
 
     instance_grants.extend(
         command
-            .registry_read_keys
+            .rules
+            .registry_keys
             .iter()
             .filter_map(|key| Grant::from_registry_key(&identity_text, key)),
     );
@@ -514,7 +515,7 @@ fn spawn(
         );
     }
 
-    if command.allow_localhost
+    if command.rules.this_computer
         && let Err(err) = try_set_network_isolation(&identity.as_psid())
     {
         if !is_access_denied(&err) {

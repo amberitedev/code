@@ -266,9 +266,9 @@ pub(super) fn prepare_command(
         .shared_read_only_paths
         .push(input.directories.libraries_dir());
     command.read_write_paths = input.granted_paths.read_write;
-    command.allow_network = input.allow_network;
+    command.rules.internet = input.allow_network;
     command.local_programs = local_programs;
-    command.path_rules = vec![
+    command.rules.paths.extend([
         // Holds, unless the data directory was moved, the host's database
         PathRule::HardBlock(input.directories.config_dir.clone()),
         // These are inside of the data directory, we need to downgrade the hard
@@ -280,7 +280,7 @@ pub(super) fn prepare_command(
         // We might want to drag-and-drop a resourcepack from one instance to another,
         // so we unblock the other instance directories
         PathRule::UnblockRead(input.directories.instances_dir()),
-    ];
+    ]);
     command.jvm_args = jvm_args.into_iter().map(Into::into).collect();
     command.main_class = THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS.into();
     command.main_class_args = launcher_args;
